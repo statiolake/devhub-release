@@ -1179,6 +1179,29 @@ describe("following again after the machine failed it", () => {
 		expect(most).toBe(1);
 		await conversation.stop();
 	});
+
+	it("is stopped only once the idle record it began writing is written", async () => {
+		const host = new FakeHost();
+		answeringCli(host);
+		let write: (() => void) | undefined;
+		host.markIdle = () =>
+			new Promise<void>((resolve) => {
+				write ??= resolve;
+			});
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		expect(write).toBeDefined();
+		let stopped = false;
+		const stopping = conversation.stop().then(() => {
+			stopped = true;
+		});
+		await settle();
+		expect(stopped).toBe(false);
+		write!();
+		await stopping;
+		expect(stopped).toBe(true);
+	});
 });
 
 /**

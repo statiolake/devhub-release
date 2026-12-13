@@ -790,7 +790,12 @@ a mouse move, press, release or wheel (`Input.dispatchMouseEvent`), a key
 or typed text — is held at the tab's one attachment (`DebuggerMux`) until
 the cursor has arrived where it acts: the person sees it go to the button,
 then the press land there with its ripple, not a press and a cursor
-catching up. One mechanism for every road (a CLI verb, a script, a CDP
+catching up. Arrived is what the window's document drew, not a clock in
+main: each glide is numbered, and the document says when its transition
+has drawn the cursor at the glide's end (at once under Reduce Motion, where
+it jumps), however late it got the state or drew it. A document that does
+not say so within 2 s past the glide is an anomaly, said in main's log,
+and the act goes then. One mechanism for every road (a CLI verb, a script, a CDP
 client) and every pointer act (`click`, `hover`, `drag` — each end of it —,
 a wheel, a checkbox of `fill-form`); a key or typed text waits for the
 cursor to reach the field it types into, on its way since the field was

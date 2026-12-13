@@ -18,6 +18,7 @@
 
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -47,6 +48,7 @@ import { keyLabels } from "./keyLabel";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 import type { ViewKeys } from "./viewKeys";
+import { CommandLine } from "../CommandLine";
 import { feedbackOf, plainText } from "../feedback";
 
 /** The Editor's theme as this page wears it; none until main's first word. */
@@ -600,22 +602,35 @@ function useViewKeys(keys: ViewKeys | undefined): number {
 }
 
 /**
- * The line `/` or `?` waits for, under the view: a `PAGE_INPUT`, so the
- * page's listeners leave its keys to it. `<CR>` searches, `<Esc>` cancels;
- * either gives the keys back to the page. Otherwise the engine's last word
- * is said there, as the Editor's windows say it (`feedback.ts`): a key that
- * cannot do anything (a search that found nothing) says nothing, another
- * error its words without Vim's code (a change in the read-only view).
+ * The line `/` or `?` waits for, under the view: the one command line
+ * (`CommandLine.tsx`), drawn in the flow under the view, run in its engine
+ * (`ViewKeys.lineContext`). It is the Editor's `/` `?`: the same field and
+ * keys, history, and what it finds shown as it is typed. Done or cancelled,
+ * the page has the keys again. Otherwise the engine's last word is said
+ * there, as the Editor's windows say it (`feedback.ts`): a key that cannot
+ * do anything (a search that found nothing) says nothing, another error its
+ * words without Vim's code (a change in the read-only view).
  */
 export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   useViewKeys(keys);
-  const input = useRef<HTMLInputElement | null>(null);
+  const holder = useRef<HTMLDivElement | null>(null);
   const kind = keys?.line;
-  useEffect(() => {
-    if (kind !== undefined) input.current?.focus();
-  }, [kind]);
+  // One context per line opened: the line keeps the one it was made with.
+  // What had the keys when `/` was typed (the side area's page, the
+  // Editor's own field) has them again when the line is left.
+  const context = useMemo(() => {
+    if (keys === undefined || (kind !== "/" && kind !== "?")) return undefined;
+    const had = document.activeElement;
+    return keys.lineContext(kind, () => {
+      const element = holder.current;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && element?.contains(active))
+        active.blur();
+      if (had instanceof HTMLElement && had.isConnected) had.focus();
+    });
+  }, [keys, kind]);
   if (keys === undefined) return null;
-  if (kind !== "/" && kind !== "?") {
+  if (context === undefined || (kind !== "/" && kind !== "?")) {
     const message = keys.message;
     if (message === undefined || message.text === "") return null;
     const error = message.error || /^E\d+:/u.test(message.text);
@@ -631,23 +646,12 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
     );
   }
   return (
-    <div className="devhub-extension-page-filter devhub-view-line">
-      <input
-        ref={input}
-        className={PAGE_INPUT}
-        aria-label={kind === "/" ? "前方検索" : "後方検索"}
-        placeholder={kind}
-        spellCheck={false}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key !== "Enter" && event.key !== "Escape") return;
-          event.preventDefault();
-          event.stopPropagation();
-          const element = event.currentTarget;
-          leave(element);
-          if (event.key === "Enter") keys.submitLine(element.value);
-          else keys.cancelLine();
-        }}
+    <div ref={holder} className="devhub-view-line">
+      <CommandLine
+        kind={kind}
+        start=""
+        note={keys.lineNote}
+        context={context}
       />
     </div>
   );

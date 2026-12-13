@@ -520,6 +520,20 @@ describe("validateManifest", () => {
 			},
 			"parts.ui.servers[0].enabledBy: names interval, which is not a boolean",
 		],
+		[
+			"a server's status command that is no palette entry",
+			(m) => {
+				m.parts.ui.servers = [
+					{
+						id: "s",
+						command: ["s"],
+						languages: ["*"],
+						statusCommand: "dashboard",
+					},
+				];
+			},
+			`parts.ui.servers[0].statusCommand: names "dashboard", which is not one of this extension's command.palette ids`,
+		],
 	])("refuses %s", (_what, change, expected) => {
 		expect(refusals(change).join("\n")).toContain(expected);
 	});
@@ -887,6 +901,14 @@ describe("no when on the extension side", () => {
 			`page.when: ${NO_WHEN}`,
 			`command.palette[0].when: ${NO_WHEN}`,
 		]);
+	});
+
+	it("takes a server's status command that names a palette entry", () => {
+		const draft = structuredClone(docker()) as Draft;
+		draft.parts.ui.servers = [
+			{ id: "s", command: ["s"], languages: ["*"], statusCommand: "open" },
+		];
+		expect(valid(draft).parts.ui?.servers[0]?.statusCommand).toBe("open");
 	});
 
 	it("shows a page and lists a palette entry with no condition", () => {

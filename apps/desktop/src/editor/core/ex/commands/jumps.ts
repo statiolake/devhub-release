@@ -1,16 +1,13 @@
 /**
  * `:jumps` and `:changes` (`:help :jumps`, `:help :changes`): the lists as
- * the pager shows them. `:jumps` also tidies the list, as Vim does, so an
+ * their output buffer shows them. `:jumps` also tidies the list, as Vim does, so an
  * entry on a line a later one is on is gone; `:clearjumps` empties it.
  */
 
 import { bufferName, bufferOf } from "../../../session/model";
-import type { TableCell } from "../../table";
 import type { Pos } from "../../types";
 import {
   changeList,
-  changesTable,
-  jumpsTable,
   type JumpEntry,
   emptyJumps,
   cleanJumps,
@@ -32,26 +29,17 @@ export const jumps = defineEx({
   run(ctx) {
     const list = cleanJumps(ctx.get(jumpList));
     ctx.set(jumpList, list);
-    const describe = (entry: JumpEntry): TableCell => {
+    const describe = (entry: JumpEntry): string => {
       if (entry.buffer === ctx.buffer.id) {
         const last = ctx.buffer.getLineCount();
-        return {
-          text: text(
-            ctx.buffer.getLineContent(Math.min(entry.pos.lineNumber, last)),
-          ),
-          mono: true,
-        };
+        return text(
+          ctx.buffer.getLineContent(Math.min(entry.pos.lineNumber, last)),
+        );
       }
       const { state } = ctx.session;
-      return {
-        text: bufferName(state, bufferOf(state, entry.buffer)),
-        dim: true,
-      };
+      return bufferName(state, bufferOf(state, entry.buffer));
     };
-    ctx.table(
-      jumpsTable(list, describe),
-      formatJumps(list, (entry) => describe(entry).text),
-    );
+    ctx.output(formatJumps(list, describe), ":jumps");
   },
 });
 
@@ -75,6 +63,6 @@ export const changes = defineEx({
         ),
       );
     const list = ctx.get(changeList);
-    ctx.table(changesTable(list, describe), formatChanges(list, describe));
+    ctx.output(formatChanges(list, describe), ":changes");
   },
 });

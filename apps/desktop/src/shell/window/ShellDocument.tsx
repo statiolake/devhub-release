@@ -52,6 +52,7 @@ import { PickerApp } from "../picker/PickerApp";
 import { ToastsApp } from "../toasts/ToastsApp";
 import { TooltipApp } from "../tooltip/TooltipApp";
 import { mountEditor } from "../../editor/page/mount";
+import { wearEditorTheme } from "../../editor/monaco/theme";
 import { useWindowLayout } from "./arrangement";
 import { shellBridge } from "./bridge";
 import {
@@ -245,6 +246,16 @@ export function ShellDocument() {
   // The person's bindings in the Editor's modes, for every Editor and code
   // view of this document (`editor/page/personKeymap.ts`).
   useEffect(() => shellBridge().onEditorKeybindings(setPersonBindings), []);
+  // The Editor's theme and font, worn by the document: every Monaco it
+  // draws (a right area's code views, the command line's sheet) is drawn
+  // as the Editor is (`editor/monaco/theme.ts`).
+  useEffect(
+    () =>
+      shellBridge().onEditorTheme((wire) => {
+        wearEditorTheme(wire, document);
+      }),
+    [],
+  );
 
   // Every webview laid out again when any region moved, came or went.
   useLayoutEffect(() => {

@@ -178,31 +178,3 @@ export function requestState(
     };
   return { kind: "pending", waitedMs: waited };
 }
-
-/** The `initialize` answer in a stream, its server's name, version and capabilities. */
-export function serverInfoOf(stream: TraceStream): {
-  readonly name?: string;
-  readonly version?: string;
-  readonly capabilities: readonly string[];
-} {
-  for (let i = stream.entries.length - 1; i >= 0; i--) {
-    const entry = stream.entries[i]!;
-    if (entry.kind !== "response" || entry.method !== "initialize") continue;
-    const result = entry.payload as
-      | {
-          serverInfo?: { name?: unknown; version?: unknown };
-          capabilities?: Record<string, unknown>;
-        }
-      | undefined;
-    const info = result?.serverInfo;
-    return {
-      ...(typeof info?.name === "string" ? { name: info.name } : {}),
-      ...(typeof info?.version === "string" ? { version: info.version } : {}),
-      capabilities: Object.entries(result?.capabilities ?? {})
-        .filter(([, value]) => value !== false && value !== null)
-        .map(([name]) => name.replace(/Provider$/u, ""))
-        .sort(),
-    };
-  }
-  return { capabilities: [] };
-}

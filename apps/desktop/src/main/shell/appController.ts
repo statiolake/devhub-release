@@ -22,7 +22,10 @@ import {
 	type FileValues,
 	type SettingDeclaration,
 } from "../../model/settingLayers.js";
-import type { EditorSettingsWire } from "../../ipc/contract.js";
+import type {
+	CommandLineEntryWire,
+	EditorSettingsWire,
+} from "../../ipc/contract.js";
 import { GroupService } from "../group/groupService.js";
 import { groupsOnDisk } from "../group/groupStore.js";
 import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
@@ -682,6 +685,7 @@ import {
 import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
 import { ExtensionHosts } from "../extensionHosts/hosts.js";
 import { languageServersWire } from "../extensionHosts/servers.js";
+import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
 import { trustChain } from "../extensionHosts/trustChain.js";
 import { LanguageServerPackages } from "../languageServers/packages.js";
 import { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
@@ -944,7 +948,11 @@ import {
 	commandLineTable,
 	lineWords,
 } from "../../model/commandLineEntries.js";
-import { helpText, readLine } from "../../model/commandLine.js";
+import {
+	helpText,
+	readLine,
+	type LineAnswer,
+} from "../../model/commandLine.js";
 import {
 	isAppHistorySurface,
 	isDestinationSurface,
@@ -1095,6 +1103,13 @@ const MAX_DRAIN_ROUNDS = 512;
 
 /** How many lines the command line keeps run (Vim's `history` default). */
 const COMMAND_LINE_HISTORY = 50;
+
+/** What the command line names now, and what its lines act on (`commandLineNow`). */
+interface CommandLineNow {
+	readonly entries: readonly CommandLineEntryWire[];
+	readonly workspaceId: WorkspaceId | undefined;
+	readonly taskId: number | undefined;
+}
 
 /** How long the shutdown waits for the effects under way to end. */
 const EFFECTS_AT_QUIT_MS = 1_000;
@@ -1731,6 +1746,9 @@ export class AppController {
 			},
 			runBoundCommand: (workspaceId, command, args) =>
 				this.runCommandFromEditor(workspaceId, command, args),
+			commandLineEntries: async () =>
+				(await this.commandLineNow())?.entries ?? [],
+			runCommandLine: (line) => this.runCommandLineFromEditor(line),
 			theme: () => themePublicationIfInstalled()?.current(),
 			font: () => this.editorFont(),
 			readClipboard: () => electron.clipboard.readText(),
@@ -2095,13 +2113,18 @@ export class AppController {
 			serverProblems: (workspaceId, source, problems) =>
 				workspaceSettingsStore.serverProblems(workspaceId, source, problems),
 			devhubVersion: electron.app.getVersion(),
-			languageServers: (_workspace, roles, place) =>
+			languageServers: (_workspace, roles, place, installed) =>
 				languageServersWire(
 					this.config.editor,
 					roles,
 					place,
 					languageServerPackages,
+					installed,
+					this.settledInstalls,
 				),
+			// Said beside every server while it stands: the servers are those
+			// of what DevHub runs on instead.
+			settingsRefusal: () => this.settings.refusal,
 			now: () => Date.now(),
 			log: (line) => console.warn(`[extension hosts] ${line}`),
 			failed: (_workspace, message) =>
@@ -4123,6 +4146,9 @@ export class AppController {
 	 */
 	private readonly openedPages = new Map<string, Set<string>>();
 
+	/** A settings server's package install that ended after its host was answered (`languageServersWire`). */
+	private readonly settledInstalls = new Map<string, LspServerConfigWire>();
+
 	/** `[extensions."o/r"] page`, for a configured extension (`always` when absent). */
 	private presenceOf(repository: string) {
 		return pagePresence(this.config.extensions[repository] ?? {});
@@ -4809,16 +4835,12 @@ export class AppController {
 
 	/**
 	 * `Cmd+Q :` — the command line (`docs/keybindings.md` "The command
-	 * line"): every command that would do something now, by the name a key
-	 * binds it with, run through the key's own path.
-	 *
-	 * The entries are the registry, the extensions' and the person's
-	 * commands and the keys in effect; availability is the chord resolver
-	 * itself, asked about the snapshot the line opens on. The line comes
-	 * back as text and is read by the interpreter (`readLine`): a line it
-	 * refuses, or a command with nothing to act on, opens the line again
-	 * with what was typed and why under it. The sheet is gone before the
-	 * command runs, so a command that opens a sheet of its own meets an
+	 * line") where no Editor has the keys: the sheet, holding what it names
+	 * now (`commandLineNow`). The line comes back as text and runs as an
+	 * Editor's `:` line naming DevHub's command does (`runCommandLineText`):
+	 * a line refused, or a command with nothing to act on, opens the line
+	 * again with what was typed and why under it. The sheet is gone before
+	 * the command runs, so a command that opens a sheet of its own meets an
 	 * empty modal layer.
 	 */
 	private async openCommandLine(
@@ -4826,8 +4848,52 @@ export class AppController {
 		start = "",
 		note?: string,
 	): Promise<void> {
+		const now = await this.commandLineNow();
+		if (now === undefined) return;
+		// The line is the person's to type in: the key that opened it from
+		// another of DevHub's windows (Settings) brings this one to the front,
+		// or the keys would go on to that window (`ShellWindow.raise`).
+		if (!shellWindow().window.isFocused()) shellWindow().raise();
+		const line = await shellWindow().modals.line({
+			kind: "command-line",
+			entries: now.entries,
+			extensionEditorCommands: this.enabledExtensionsValue.flatMap(
+				(extension) => {
+					const ex = extensionCommandWire(extension)?.ex;
+					return ex === undefined ? [] : [ex];
+				},
+			),
+			history: this.commandLineHistory,
+			start,
+			...(note === undefined ? {} : { note }),
+		});
+		if (line === undefined) return;
+		if (line.trim() !== "")
+			this.commandLineHistory = [
+				...this.commandLineHistory.filter((one) => one !== line),
+				line,
+			].slice(-COMMAND_LINE_HISTORY);
+		// The sheet has nowhere else to show what the line says back: under
+		// the line, opened again.
+		const answer = this.runCommandLineText(host, now, line);
+		if (answer !== undefined)
+			void this.openCommandLine(
+				host,
+				line,
+				answer.kind === "refused" ? answer.why : answer.text,
+			);
+	}
+
+	/**
+	 * What the command line names now: every command that would do
+	 * something, by the name a key binds it with — the registry, the
+	 * extensions' and the person's commands, the keys in effect — and the
+	 * Workspace and task its lines act on. Availability is the chord
+	 * resolver itself, asked about the snapshot the line opens on.
+	 */
+	private async commandLineNow(): Promise<CommandLineNow | undefined> {
 		const snapshot = this.chordSnapshot();
-		if (!snapshot) return;
+		if (!snapshot) return undefined;
 		// The extensions' commands run for the Workspace in view, with or
 		// without an Agent.
 		const inView = resolveChord("show_editor", snapshot);
@@ -4842,11 +4908,20 @@ export class AppController {
 			besideAgent === undefined
 				? undefined
 				: this.orchestrator?.taskOfAgent(besideAgent.id)?.id;
-		const fail = (failure: unknown): void => {
-			this.report(this.noticeOf(errorWire(failure, "コマンドライン")));
-		};
 		let user: readonly string[] = [];
-		if (workspaceId !== undefined && this.extensionHosts !== undefined) {
+		// The person's commands are asked of their commands.ts only when it
+		// runs: with none there is nothing to ask, and one that cannot run is
+		// said once by the running extensions, not on every line.
+		const userRuns = this.runningExtensions()
+			.config()
+			.extensions.some(
+				(extension) => extension.repository === USER_COMMANDS_REPOSITORY,
+			);
+		if (
+			userRuns &&
+			workspaceId !== undefined &&
+			this.extensionHosts !== undefined
+		) {
 			try {
 				user = await this.extensionHosts.listCommands(
 					workspaceId,
@@ -4854,7 +4929,7 @@ export class AppController {
 				);
 			} catch (failure: unknown) {
 				// The line opens without them; why is said.
-				fail(failure);
+				this.report(this.noticeOf(errorWire(failure, "コマンドライン")));
 			}
 		}
 		const entries = commandLineEntries({
@@ -4897,53 +4972,66 @@ export class AppController {
 						})),
 			user,
 		});
-		// The line is the person's to type in: the key that opened it from
-		// another of DevHub's windows (Settings) brings this one to the front,
-		// or the keys would go on to that window (`ShellWindow.raise`).
-		if (!shellWindow().window.isFocused()) shellWindow().raise();
-		const line = await shellWindow().modals.line({
-			kind: "command-line",
-			entries,
-			history: this.commandLineHistory,
-			start,
-			...(note === undefined ? {} : { note }),
-		});
-		if (line === undefined) return;
-		if (line.trim() !== "")
-			this.commandLineHistory = [
-				...this.commandLineHistory.filter((one) => one !== line),
-				line,
-			].slice(-COMMAND_LINE_HISTORY);
-		const again = (why: string): void => {
-			void this.openCommandLine(host, line, why);
+		return { entries, workspaceId, taskId };
+	}
+
+	/**
+	 * A command line naming DevHub's command, read by the interpreter
+	 * (`readLine`) and run through the path its key takes, from the sheet or
+	 * an Editor's `:` alike: what it says back (`LineAnswer`: refused and
+	 * why, or the command's `--help`), or nothing when it ran. A failure while it runs is said as a notice.
+	 */
+	private runCommandLineText(
+		host: ChordHost,
+		now: CommandLineNow,
+		line: string,
+	): LineAnswer | undefined {
+		const fail = (failure: unknown): void => {
+			this.report(this.noticeOf(errorWire(failure, "コマンドライン")));
 		};
-		const read = readLine(commandLineTable(entries), line);
-		if (read.kind === "refused") {
-			again(read.message);
-			return;
-		}
-		if (read.kind === "help") {
-			again(helpText(read.command));
-			return;
-		}
+		const read = readLine(commandLineTable(now.entries), line);
+		if (read.kind === "refused") return { kind: "refused", why: read.message };
+		if (read.kind === "help")
+			return {
+				kind: "help",
+				command: `:${read.command.name} --help`,
+				text: helpText(read.command),
+			};
 		const name = read.invocation.command.name;
 		if (isExtensionRowId(name)) {
 			const extensionRow = parseExtensionRowId(name);
 			if (extensionRow.action.kind === "task") {
-				if (taskId !== undefined)
+				if (now.taskId !== undefined)
 					this.runTaskCommand(
-						taskId,
+						now.taskId,
 						extensionRow.repository,
 						extensionRow.action.id,
 					).catch(fail);
-				return;
+				return undefined;
 			}
-			if (workspaceId !== undefined)
-				this.runExtensionRow(workspaceId, extensionRow);
-			return;
+			if (now.workspaceId !== undefined)
+				this.runExtensionRow(now.workspaceId, extensionRow);
+			return undefined;
 		}
 		if (!runCommand(host, name, lineWords(read.invocation.text), "explicit"))
-			again(`${name}: 今は何もできません`);
+			return { kind: "refused", why: `${name}: 今は何もできません` };
+		return undefined;
+	}
+
+	/** An Editor's `:` line naming DevHub's command (`EditorBridge.runCommandLine`). */
+	private async runCommandLineFromEditor(
+		line: string,
+	): Promise<LineAnswer | null> {
+		const host = this.chordHost;
+		if (host === undefined)
+			return { kind: "refused", why: "the keyboard's host is not ready" };
+		const now = await this.commandLineNow();
+		if (now === undefined)
+			return {
+				kind: "refused",
+				why: "DevHub has nothing in view to run it on",
+			};
+		return this.runCommandLineText(host, now, line) ?? null;
 	}
 
 	/**
@@ -4962,7 +5050,10 @@ export class AppController {
 			return;
 		}
 		const kind = row.action.kind;
-		this.showWorkspacePage(workspaceId, "editor", { focus: true })
+		// A command's output: the Editor is shown with it below its current
+		// window, the keys staying where they were (`docs/editor.md`
+		// "Command output").
+		this.showWorkspacePage(workspaceId, "editor", { focus: false })
 			.then(() => {
 				this.editors?.showExtension(workspaceId, row.repository, kind);
 			})
@@ -15882,6 +15973,8 @@ export class AppController {
 			refused: (notice) => {
 				this.report(this.noticeOf(notice, { key: SETTINGS_REFUSED }));
 				publishSettingsSnapshot();
+				// The hosts say the refusal beside their servers while it stands.
+				this.extensionHosts?.reconfigure();
 			},
 		});
 		const stopWatching = this.settings.watch();
@@ -16595,10 +16688,6 @@ export class AppController {
 				(pickerEvent: WorkspacePickerEvent) => {
 					this.send(CHANNELS.workspacePicker, pickerEvent);
 				},
-				undefined,
-				this.coordinator.model.workspaces.flatMap((workspace) =>
-					workspace.location.kind === "local" ? [workspace.location.path] : [],
-				),
 			);
 			return operationId;
 		});

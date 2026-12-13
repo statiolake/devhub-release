@@ -32,6 +32,7 @@ function world() {
   const versions = new Map<BufferNumber, number>([[a, 4]]);
   const applied: WorkspaceEdit[] = [];
   const appended: [BufferNumber, string][] = [];
+  const bufferSettings: [BufferNumber, string, unknown][] = [];
   let changed = 0;
   const diagnostics = new ExtensionDiagnostics(() => (changed += 1));
   const editor = new ExtensionEditor({
@@ -54,12 +55,18 @@ function world() {
       apply(ok(appendList(session, buffer, text)));
     },
     changed: () => (changed += 1),
+    setInBuffer: (buffer, key, value) => {
+      if (key === "copilot.nope") return "copilot.nope has no buffer value";
+      bufferSettings.push([buffer, key, value]);
+      return undefined;
+    },
   });
   return {
     editor,
     a,
     applied,
     appended,
+    bufferSettings,
     diagnostics,
     get session() {
       return session;
@@ -92,6 +99,22 @@ describe("an extension's editor on the page (XT15)", () => {
       version: 4,
     });
     expect(editor.read("/work/src/b.rs")).toBeNull();
+  });
+
+  it("sets an extension's setting as a file's buffer's own value (settings.set at a file), and refuses a file with no buffer and a refused scope", () => {
+    const w = world();
+    w.editor.setBufferSetting("/work/src/a.rs", "copilot.enabled", false);
+    w.editor.setBufferSetting("/work/src/a.rs", "copilot.enabled", null);
+    expect(w.bufferSettings).toEqual([
+      [w.a, "copilot.enabled", false],
+      [w.a, "copilot.enabled", undefined],
+    ]);
+    expect(() => {
+      w.editor.setBufferSetting("/work/src/b.rs", "copilot.enabled", true);
+    }).toThrow("E: /work/src/b.rs is not open in the Editor");
+    expect(() => {
+      w.editor.setBufferSetting("/work/src/a.rs", "copilot.nope", true);
+    }).toThrow("E: copilot.nope has no buffer value");
   });
 
   it("edits at the version through the edit applier, and refuses another version, no buffer, and E21", async () => {

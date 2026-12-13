@@ -22,6 +22,7 @@ import {
 	type EditorNoticeActionWire,
 	type EditorFileReadWire,
 	type EditorFileWrittenWire,
+	type CommandLineEntryWire,
 	type EditorOpenWire,
 	type EditorOpensWire,
 	type EditorPathDoneWire,
@@ -53,6 +54,7 @@ import {
 	type WindowArrangementWire,
 	type ClosedLinkWire,
 } from "../ipc/contract.js";
+import type { LineAnswer } from "../model/commandLine.js";
 import type { AppOutcome } from "../ipc/appShell.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
 import type { TrustAnswerWire } from "../ipc/trust.js";
@@ -120,6 +122,15 @@ function sendFor(instance: number, channel: string, ...args: unknown[]): void {
 	ipcRenderer.send(channel, instance, ...args);
 }
 
+/** The settings' global layers: as main has them, then each change. */
+function onEditorSettings(listener: (layers: EditorSettingsWire) => void) {
+	return onCurrent<EditorSettingsWire>(
+		CHANNELS.getEditorSettings,
+		CHANNELS.editorSettingsChanged,
+		listener,
+	);
+}
+
 /** The Editor's theme: none before main's first publication. */
 function onEditorTheme(listener: (theme: EditorThemeWire) => void) {
 	return onCurrent<EditorThemeWire | null>(
@@ -157,7 +168,6 @@ function sideBridge(instance: number): SideBridge {
 		startSidePages: () => {
 			sendFor(instance, CHANNELS.startSidePages);
 		},
-		onEditorTheme,
 		writeClipboard,
 		frames,
 	};
@@ -170,12 +180,14 @@ function editorBridge(instance: number): EditorBridge {
 			invokeFor<EditorStartWire>(instance, CHANNELS.getEditorStart),
 		runBoundCommand: (command, args) =>
 			invokeFor<void>(instance, CHANNELS.runBoundCommand, command, args),
-		onEditorSettings: (listener) =>
-			onCurrent<EditorSettingsWire>(
-				CHANNELS.getEditorSettings,
-				CHANNELS.editorSettingsChanged,
-				listener,
+		commandLineEntries: () =>
+			invokeFor<readonly CommandLineEntryWire[]>(
+				instance,
+				CHANNELS.commandLineEntries,
 			),
+		runCommandLine: (line) =>
+			invokeFor<LineAnswer | null>(instance, CHANNELS.runCommandLine, line),
+		onEditorSettings,
 		setEditorSetting: (key, value, language) => {
 			sendFor(instance, CHANNELS.setEditorSetting, key, value, language);
 		},
@@ -632,6 +644,8 @@ const api: ShellBridge = {
 		ipcRenderer.invoke(CHANNELS.browserPageClosed, page) as Promise<void>,
 	onBrowserOverlay: (listener) =>
 		on<BrowserOverlayWire>(CHANNELS.browserOverlay, listener),
+	browserCursorArrived: (arrived) =>
+		ipcRenderer.invoke(CHANNELS.browserCursorArrived, arrived) as Promise<void>,
 	onBrowserGuests: (listener) => {
 		// Every browser's webviews as they are now, then each as it changes.
 		let listening = true;
@@ -658,6 +672,8 @@ const api: ShellBridge = {
 			command,
 			args,
 		) as Promise<void>,
+	onEditorTheme,
+	onEditorSettings,
 	onEditorKeybindings: (listener) =>
 		onCurrent<EditorKeybindingsWire>(
 			CHANNELS.getEditorKeybindings,

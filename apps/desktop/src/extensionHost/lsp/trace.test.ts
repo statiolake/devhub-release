@@ -216,6 +216,159 @@ describe("recording", () => {
   });
 });
 
+describe("kept whatever the level", () => {
+  it("keeps the last initialize in short with recording off: client, root, option keys, server and capabilities, redacted", () => {
+    const trace = new LspTrace();
+    const ring = trace.ring("copilot", "/w");
+    expect(ring.init).toBeUndefined();
+    ring.message("out", {
+      jsonrpc: "2.0",
+      id: 0,
+      method: "initialize",
+      params: {
+        processId: 1,
+        clientInfo: { name: "DevHub", version: "0.1.0" },
+        rootUri: "file:///w",
+        capabilities: { textDocument: {} },
+        initializationOptions: {
+          editorInfo: { name: "DevHub" },
+          githubToken: "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        },
+      },
+    });
+    expect(ring.init).toMatchObject({
+      client: "DevHub 0.1.0",
+      root: "file:///w",
+      initOptions: ["editorInfo", "githubToken"],
+    });
+    expect(ring.init!.capabilities).toBeUndefined();
+    ring.message("in", {
+      jsonrpc: "2.0",
+      id: 0,
+      result: {
+        serverInfo: {
+          name: "GitHub Copilot Language Server",
+          version: "1.576.0",
+        },
+        capabilities: {
+          inlineCompletionProvider: {},
+          executeCommandProvider: { commands: [] },
+          hoverProvider: false,
+          textDocumentSync: { change: 2 },
+        },
+      },
+    });
+    // Off: no line was kept, the summary was.
+    expect(ring.entries).toEqual([]);
+    expect(ring.init).toMatchObject({
+      server: "GitHub Copilot Language Server 1.576.0",
+      capabilities: ["executeCommand", "inlineCompletion", "textDocumentSync"],
+    });
+    expect(JSON.stringify(ring.init)).not.toContain("ghp_");
+    // Read by a page, and sent with what is added.
+    expect(trace.read()[0]!.init).toEqual(ring.init);
+    // A later response with the same id is no initialize answer.
+    ring.message("in", { jsonrpc: "2.0", id: 0, result: { capabilities: {} } });
+    expect(ring.init!.capabilities).toHaveLength(3);
+    // A start that fails says so.
+    ring.message("out", {
+      jsonrpc: "2.0",
+      id: 0,
+      method: "initialize",
+      params: {},
+    });
+    ring.message("in", {
+      jsonrpc: "2.0",
+      id: 0,
+      error: { code: -32603, message: "no" },
+    });
+    expect(ring.init).toMatchObject({
+      client: "?",
+      root: "(none)",
+      error: "-32603 internal error: no",
+    });
+  });
+
+  it("keeps the lines kept while off at their own times, before the one that says recording began", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const trace = new LspTrace();
+    const ring = trace.ring("fake", "/w");
+    ring.message("in", {
+      jsonrpc: "2.0",
+      method: "window/logMessage",
+      params: { type: 2, message: "first" },
+    });
+    vi.setSystemTime(1_000_277);
+    ring.system("anomaly", "something");
+    vi.setSystemTime(1_022_446);
+    trace.level(page(), { on: true, full: [] });
+    expect(ring.entries.map((one) => one.at - 1_000_000)).toEqual([
+      0, 277, 22_446,
+    ]);
+  });
+});
+
+describe("an anomaly said again", () => {
+  it("is one line at its first time, counting the times and the last, whatever the level", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(5_000);
+    const trace = new LspTrace();
+    const watcher = page();
+    const ring = trace.ring("copilot", "/w");
+    const unheard =
+      "the notification statusNotification, which nothing here hears";
+    ring.system("anomaly", unheard);
+    vi.setSystemTime(6_000);
+    ring.system(
+      "anomaly",
+      "the notification didChangeStatus/v2, which nothing here hears",
+    );
+    ring.system("devhub", "between");
+    vi.setSystemTime(7_000);
+    ring.system("anomaly", unheard);
+    vi.setSystemTime(8_000);
+    ring.system("anomaly", unheard);
+    expect(
+      ring.entries.map((one) => [one.seq, one.text, one.repeats, one.lastAt]),
+    ).toEqual([
+      [1, unheard, 3, 8_000],
+      [
+        2,
+        "the notification didChangeStatus/v2, which nothing here hears",
+        undefined,
+        undefined,
+      ],
+      [3, "between", undefined, undefined],
+    ]);
+    expect(ring.entries[0]!.at).toBe(5_000);
+    // To a page that wants it: the counted line again, by its seq.
+    trace.level(watcher, { on: true, full: [] });
+    vi.advanceTimersByTime(TRACE_FLUSH_MS);
+    ring.system("anomaly", unheard);
+    vi.advanceTimersByTime(TRACE_FLUSH_MS);
+    expect(watcher.heard.at(-1)![0]!.entries).toEqual([
+      expect.objectContaining({ seq: 1, repeats: 4 }),
+    ]);
+    // Once its line is gone (cleared, or let go), the next is a new line.
+    trace.clear();
+    ring.system("anomaly", unheard);
+    expect(ring.entries.map((one) => [one.text, one.repeats])).toEqual([
+      [unheard, undefined],
+    ]);
+  });
+
+  it("counts on a line still in the record only: past the count, it is said afresh", () => {
+    const { ring } = recording();
+    ring.system("anomaly", "again");
+    for (let i = 0; i < TRACE_ENTRIES; i++)
+      ring.system("devhub", `line ${String(i)}`);
+    ring.system("anomaly", "again");
+    expect(ring.entries.at(-1)).toMatchObject({ text: "again" });
+    expect(ring.entries.at(-1)!.repeats).toBeUndefined();
+  });
+});
+
 describe("limits", () => {
   it("cuts a long string and a long array, saying so and the payload's whole size", () => {
     const { ring } = recording();

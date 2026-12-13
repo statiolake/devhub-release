@@ -1,31 +1,43 @@
 /**
- * OpenCode's side of the GUI: `opencode acp`, the Agent Client Protocol
- * (https://agentclientprotocol.com, protocol version 1) as JSON-RPC 2.0, one
- * message per line on stdin and stdout.
+ * The Agent Client Protocol (https://agentclientprotocol.com, protocol
+ * version 1) as JSON-RPC 2.0, one message per line on stdin and stdout: the
+ * one adapter for every ACP agent DevHub drives — `opencode acp`,
+ * `cursor-agent acp`, and any other declared as `kind = "acp"` (Antigravity's
+ * `agy acp`, for one). What differs between them is at the edges only
+ * (`AcpAgentKind`): how each is signed in, OpenCode's rewind and `/resume`,
+ * and Cursor's own extension requests.
  *
  * DevHub is the ACP client. It greets with `initialize`, opens the session
  * with `session/new` (or `session/load` for one it resumes, `session/resume`
- * after a restart), and each message the person sends is a `session/prompt`
- * whose answer, with its `stopReason`, is the end of the turn. Everything said
- * meanwhile arrives as `session/update` notifications; the CLI asks for
- * permission with `session/request_permission`, a request DevHub answers.
+ * after a restart, where the agent advertises it), and each message the person
+ * sends is a `session/prompt` whose answer, with its `stopReason`, is the end
+ * of the turn. Everything said meanwhile arrives as `session/update`
+ * notifications; the agent asks for permission with
+ * `session/request_permission`, a request DevHub answers.
+ *
+ * DevHub offers the agent no files and no terminals (`fs` and `terminal`
+ * false in `initialize`): the agent reads, writes and runs commands itself,
+ * in the Workspace it was started in. A request for one anyway (`fs/*`,
+ * `terminal/*`) is refused with a JSON-RPC error and said in the transcript,
+ * as is anything else DevHub does not offer.
  *
  * As every adapter, it learns what DevHub said only from `sent(line)` and what
- * the CLI said only from `received(line)`: what it writes in a step is only a
+ * the agent said only from `received(line)`: what it writes in a step is only a
  * proposal until it comes back through `sent`, which is what makes a replay
  * of the journal fold to the same transcript as the live run.
  *
- * # What was checked against the real CLI
+ * # What was checked against a real agent
  *
  * The shapes read here were captured from `opencode acp` 1.19.6 without an
- * account, on the free model it offers to anyone (`fixtures/`): the
- * handshake, a session's settings and commands, streamed thinking and text,
- * tool calls (a command, a read, an edit), a permission asked and answered
- * either way, a cancelled turn, `session/load`'s replay and `session/resume`.
- * What only an account (OpenCode Go, another provider) shows — a refused
- * prompt for want of sign-in, plan entries, and the usage limits of a
- * subscription — is read as the ACP specification describes it, and is said
- * so in `docs/agent-gui.md`.
+ * account, on the free model it offers to anyone (`../opencode/fixtures/`):
+ * the handshake, a session's settings and commands, streamed thinking and
+ * text, tool calls (a command, a read, an edit), a permission asked and
+ * answered either way, a cancelled turn, `session/load`'s replay and
+ * `session/resume`. A generic agent is driven in `acpAgent.test.ts` by a fake
+ * agent written on the official SDK (`@agentclientprotocol/sdk`). What only an
+ * account shows — a refused prompt for want of sign-in, plan entries, and the
+ * usage limits of a subscription — is read as the ACP specification
+ * describes it, and is said so in `docs/agent-gui.md`.
  */
 
 import {
@@ -73,18 +85,22 @@ import {
 /** The ACP version DevHub speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
 
-export interface OpenCodeAdapterOptions {
+/**
+ * The profile kinds an ACP connection is behind: `opencode` (`opencode acp`),
+ * `cursor` (`cursor-agent acp`, which adds an `authenticate` step and its own
+ * blocking requests, `cursor/ask_question` and `cursor/create_plan`), and
+ * `acp`, any other agent that speaks the protocol, known only by what it
+ * says of itself in `initialize`.
+ */
+export type AcpAgentKind = "opencode" | "cursor" | "acp";
+
+export interface AcpAdapterOptions {
 	readonly clientVersion: string;
 	/** The Agent's working directory, which ACP wants absolute. */
 	readonly cwd: string;
 	/** A session to go on with (`session/load`), rather than a new one. */
 	readonly resumeSessionId: string | undefined;
-	/**
-	 * Which CLI is behind this ACP connection: `opencode acp` (the default),
-	 * or Cursor's `cursor-agent acp`, which adds an `authenticate` step and
-	 * its own blocking requests (`cursor/ask_question`, `cursor/create_plan`).
-	 */
-	readonly flavor?: "opencode" | "cursor";
+	readonly kind: AcpAgentKind;
 }
 
 /**
@@ -106,26 +122,25 @@ export function opencodeRewindMark(from: EntryId, fresh: boolean): string {
 }
 
 /**
- * DevHub's own commands, offered beside OpenCode's: `/resume`, since ACP
- * has no picker of its own, and `/restart`, since only DevHub can start the
- * CLI again.
+ * DevHub's own commands, offered beside the agent's: `/restart`, since only
+ * DevHub can start the CLI again, and for OpenCode, whose past sessions
+ * DevHub lists (`../opencode/sessions.ts`), `/resume`, since ACP has no
+ * picker of its own.
  */
-const DEVHUB_COMMANDS: readonly SlashCommand[] = [
-	{
-		trigger: "/",
-		name: "resume",
-		description: "Go on with an earlier session in this Workspace",
-		argumentHint: undefined,
-		route: "resume",
-	},
-	{
-		trigger: "/",
-		name: "restart",
-		description: "Restart the session: start the CLI again",
-		argumentHint: undefined,
-		route: "restart",
-	},
-];
+const RESUME_COMMAND: SlashCommand = {
+	trigger: "/",
+	name: "resume",
+	description: "Go on with an earlier session in this Workspace",
+	argumentHint: undefined,
+	route: "resume",
+};
+const RESTART_COMMAND: SlashCommand = {
+	trigger: "/",
+	name: "restart",
+	description: "Restart the session: start the CLI again",
+	argumentHint: undefined,
+	route: "restart",
+};
 
 /** ACP's error code for a request refused for want of authentication (`auth_required`). */
 const ACP_AUTH_REQUIRED = -32000;
@@ -248,7 +263,7 @@ function choiceTone(kind: string): RequestChoice["tone"] {
 }
 
 /**
- * What DevHub knows of one OpenCode process: the calls it made of it, and
+ * What DevHub knows of one agent process: the calls it made of it, and
  * the permissions it has open. All of it goes with the process (a restart,
  * a rewind); the conversation's stays.
  */
@@ -272,14 +287,14 @@ function newCliScope(): CliScope {
 	};
 }
 
-export class OpenCodeAdapter implements ProtocolAdapter {
+export class AcpAdapter implements ProtocolAdapter {
 	private readonly fold = new TranscriptFold();
 	private spent = false;
 	private broken = false;
 	private version: string | undefined;
 
 	/**
-	 * What DevHub knows of the OpenCode running now; a new one (a restart, a
+	 * What DevHub knows of the agent process running now; a new one (a restart, a
 	 * rewind) replaces this whole.
 	 */
 	private cli = newCliScope();
@@ -303,6 +318,18 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 
 	// What the CLI said (from `received`).
 	private session: string | undefined;
+	/** `agentInfo.title` (else `.name`) of `initialize`, for an agent of kind `acp`. */
+	private agentName: string | undefined;
+	/** The sign-in methods the agent advertised (`initialize`'s `authMethods`). */
+	private authMethods: readonly {
+		readonly id: string;
+		readonly name: string | undefined;
+		readonly description: string | undefined;
+	}[] = [];
+	/** Whether the agent advertised `session/resume` (`sessionCapabilities.resume`). */
+	private canResume = false;
+	/** Whether the agent advertised `session/load` (`agentCapabilities.loadSession`). */
+	private canLoad = false;
 	/** `session/resume` (a restart) or `session/load` (a `/resume`) to make once greeted. */
 	private reopen: { readonly how: "resume" | "load"; readonly session: string };
 	private settings: {
@@ -329,7 +356,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private events: ConversationEvent[] = [];
 	private writes: string[] = [];
 
-	constructor(private readonly options: OpenCodeAdapterOptions) {
+	constructor(private readonly options: AcpAdapterOptions) {
 		this.reopen =
 			options.resumeSessionId === undefined
 				? { how: "load", session: "" }
@@ -354,8 +381,9 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private initialize(): void {
 		this.call("initialize", {
 			protocolVersion: ACP_PROTOCOL_VERSION,
-			// DevHub neither reads nor writes files for the CLI, nor runs its
-			// terminals: OpenCode does both itself.
+			// DevHub neither reads nor writes files for the agent, nor runs
+			// its terminals: the agent does both itself, in the Workspace it
+			// was started in (`onRequest` refuses any such request).
 			clientCapabilities: {
 				fs: { readTextFile: false, writeTextFile: false },
 				terminal: false,
@@ -376,21 +404,21 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 					return this.send(command.text, command.images, command.origin);
 				case "interrupt":
 					if (this.session === undefined || this.prompt === undefined) {
-						throw new Error("no OpenCode turn is running to interrupt");
+						throw new Error(`no ${this.name} turn is running to interrupt`);
 					}
 					return this.notify("session/cancel", { sessionId: this.session });
 				case "answer":
 					return this.answer(command.request, command.answer);
 				case "instruct":
-					throw new Error("OpenCode's subagents take no messages over ACP");
+					throw new Error(`${this.name}'s subagents take no messages over ACP`);
 				case "stop-task":
-					throw new Error("OpenCode reports no background tasks over ACP");
+					throw new Error(`${this.name} reports no background tasks over ACP`);
 				case "background":
 					throw new Error(
-						"OpenCode has no way over ACP to move a call to the background",
+						`${this.name} has no way over ACP to move a call to the background`,
 					);
 				case "mcp":
-					throw new Error("OpenCode reports no MCP servers over ACP");
+					throw new Error(`${this.name} reports no MCP servers over ACP`);
 			}
 		});
 	}
@@ -401,12 +429,14 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		_origin: SentOrigin,
 	): void {
 		if (this.session === undefined) {
-			throw new Error("OpenCode has no session open yet");
+			throw new Error(`${this.name} has no session open yet`);
 		}
 		if (this.prompt !== undefined) {
 			// ACP takes one prompt at a time: DevHub holds the message until
 			// the turn ends.
-			throw new Error("an OpenCode turn is running; the message waits for it");
+			throw new Error(
+				`a ${this.name} turn is running; the message waits for it`,
+			);
 		}
 		this.call("session/prompt", {
 			sessionId: this.session,
@@ -424,7 +454,9 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private answer(request: RequestId, answer: RequestAnswer): void {
 		const open = this.cli.open.get(request);
 		if (open === undefined) {
-			throw new Error(`${request} is not a question OpenCode is waiting on`);
+			throw new Error(
+				`${request} is not a question ${this.name} is waiting on`,
+			);
 		}
 		if (open.cursor?.kind === "questions") {
 			if (answer.kind !== "answers")
@@ -463,7 +495,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		}
 		if (answer.kind !== "choice") {
 			throw new Error(
-				"an OpenCode permission is answered with one of its choices",
+				`a ${this.name} permission is answered with one of its choices`,
 			);
 		}
 		if (open.cursor?.kind === "plan") {
@@ -488,7 +520,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		}
 		if (!open.options.some((option) => option.id === answer.choiceId)) {
 			throw new Error(
-				`${answer.choiceId} is not one of the choices OpenCode offered`,
+				`${answer.choiceId} is not one of the choices ${this.name} offered`,
 			);
 		}
 		this.writes.push(
@@ -505,10 +537,10 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	configure(which: SettingName, id: string): AdapterStep {
 		this.refuseIfSpent();
 		if (!this.settings[which].choices.some((choice) => choice.id === id)) {
-			throw new Error(`${id} is not a ${which} this OpenCode offers`);
+			throw new Error(`${id} is not a ${which} this ${this.name} offers`);
 		}
 		if (this.session === undefined) {
-			throw new Error("OpenCode has no session open yet");
+			throw new Error(`${this.name} has no session open yet`);
 		}
 		const session = this.session;
 		return this.step(() => {
@@ -526,11 +558,17 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 
 	rewind(message: EntryId): RewindPlan {
 		this.refuseIfSpent();
+		// ACP has no request that takes turns back: OpenCode's is its own
+		// server's fork (`OPENCODE_FORK_SCRIPT`), and no other agent has one.
+		if (this.options.kind !== "opencode")
+			throw new Error(
+				`${this.name} cannot be rewound: ACP has no request for it`,
+			);
 		this.refuseUnlessIdle("rewind");
 		const at = this.said.findIndex((each) => each.id === message);
 		const cut = this.said[at]?.cut;
 		if (at < 0 || (at > 0 && cut === undefined) || this.session === undefined) {
-			throw new Error(`${message} is not a message OpenCode can rewind to`);
+			throw new Error(`${message} is not a message ${this.name} can rewind to`);
 		}
 		if (at === 0) {
 			return {
@@ -555,12 +593,17 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			requests.length > 0
 		) {
 			throw new Error(
-				`the OpenCode conversation is not idle, so it cannot ${what} now`,
+				`the ${this.name} conversation is not idle, so it cannot ${what} now`,
 			);
 		}
 	}
 
 	resumeSession(session: string, history: readonly string[]): RewindPlan {
+		// Only OpenCode's past sessions are listed (`../opencode/sessions.ts`).
+		if (this.options.kind !== "opencode")
+			throw new Error(
+				`DevHub lists no past sessions of ${this.name} to go on with`,
+			);
 		if (history.length > 0) {
 			throw new Error(
 				"OpenCode hands back a session's past itself: a resume takes no history",
@@ -577,8 +620,8 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 
 	restart(): RewindPlan & { readonly kind: "restart" } {
 		this.refuseIfSpent();
-		// `opencode acp` takes no session on its command line: the new CLI is
-		// handed the session in the handshake.
+		// An ACP agent takes no session on its command line: the new one is
+		// handed the session in the handshake (`openSession`).
 		return { kind: "restart", session: [], mark: [RESTART_MARK] };
 	}
 
@@ -644,7 +687,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private refuseIfSpent(): void {
 		if (this.spent) {
 			throw new Error(
-				"this OpenCode adapter is spent: an earlier line broke it, and it takes nothing further",
+				`this ${this.name} adapter is spent: an earlier line broke it, and it takes nothing further`,
 			);
 		}
 	}
@@ -652,7 +695,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private refuseIfBroken(): void {
 		if (this.broken) {
 			throw new Error(
-				"the OpenCode conversation is broken and takes no more commands",
+				`the ${this.name} conversation is broken and takes no more commands`,
 			);
 		}
 	}
@@ -673,7 +716,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		this.writes = [];
 		work();
 		if (this.events.length > 0) {
-			throw new Error("encoding an OpenCode command produced events");
+			throw new Error(`encoding a ${this.name} command produced events`);
 		}
 		return this.writes;
 	}
@@ -731,22 +774,59 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		});
 	}
 
-	private noticeOnce(key: string, words: string, raw: JsonValue | undefined) {
+	private noticeOnce(
+		key: string,
+		words: string,
+		raw: JsonValue | undefined,
+		level: "info" | "warning" = "info",
+	) {
 		if (this.noticed.has(key)) return;
 		this.noticed.add(key);
-		this.notice("info", words, raw);
+		this.notice(level, words, raw);
 	}
 
 	private get cursor(): boolean {
-		return this.options.flavor === "cursor";
+		return this.options.kind === "cursor";
 	}
 
+	/**
+	 * How to sign the agent in: OpenCode's and Cursor's documented commands;
+	 * for any other agent, the sign-in methods it advertised in
+	 * `initialize` (`authMethods`), since DevHub knows nothing of it beyond
+	 * what it says. DevHub signs in to none of them itself.
+	 */
 	private get signIn(): string {
-		return this.cursor ? CURSOR_SIGN_IN : OPENCODE_SIGN_IN;
+		switch (this.options.kind) {
+			case "cursor":
+				return CURSOR_SIGN_IN;
+			case "opencode":
+				return OPENCODE_SIGN_IN;
+			case "acp": {
+				const offered =
+					this.authMethods.length === 0
+						? "It advertised no sign-in method in `initialize`."
+						: `It advertised these sign-in methods: ${this.authMethods
+								.map(
+									(method) =>
+										`\`${method.id}\` (${[method.name, method.description]
+											.filter((part) => part !== undefined && part !== "")
+											.join(": ")})`,
+								)
+								.join(", ")}.`;
+				return `${offered} Sign it in as its own documentation says, in a terminal on this Agent's machine, then restart the session.`;
+			}
+		}
 	}
 
+	/** The agent as it named itself in `initialize`, else its kind's program. */
 	private get name(): string {
-		const base = this.cursor ? "cursor-agent" : "opencode";
+		const base =
+			this.agentName ??
+			(this.options.kind === "cursor"
+				? "cursor-agent"
+				: this.options.kind === "opencode"
+					? "opencode"
+					: "the ACP agent");
 		return this.version === undefined ? base : `${base} ${this.version}`;
 	}
 
@@ -761,11 +841,14 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			mode: this.settings.mode,
 			commands: [
 				...this.commands,
-				...DEVHUB_COMMANDS.filter(
+				...(this.options.kind === "opencode"
+					? [RESUME_COMMAND, RESTART_COMMAND]
+					: [RESTART_COMMAND]
+				).filter(
 					(own) => !this.commands.some((command) => command.name === own.name),
 				),
 			],
-			canRewind: true,
+			canRewind: this.options.kind === "opencode",
 		};
 		if (JSON.stringify(session) !== JSON.stringify(this.current.session))
 			this.emit({ type: "session", session });
@@ -1017,18 +1100,57 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		switch (method) {
 			case "initialize": {
 				const info = field(body, "agentInfo");
-				if (isObject(info)) this.version = text(info, "version");
+				if (isObject(info)) {
+					this.version = text(info, "version");
+					if (this.options.kind === "acp")
+						this.agentName = text(info, "title") ?? text(info, "name");
+				}
+				const methods = field(body, "authMethods");
+				this.authMethods = (Array.isArray(methods) ? methods : []).flatMap(
+					(method) => {
+						if (!isObject(method)) return [];
+						const id = text(method, "id");
+						return id === undefined
+							? []
+							: [
+									{
+										id,
+										name: text(method, "name"),
+										description: text(method, "description"),
+									},
+								];
+					},
+				);
+				const capabilities = field(body, "agentCapabilities");
+				const sessions = isObject(capabilities)
+					? field(capabilities, "sessionCapabilities")
+					: undefined;
+				const resume = isObject(sessions)
+					? field(sessions, "resume")
+					: undefined;
+				this.canResume = resume !== undefined && resume !== null;
+				this.canLoad =
+					isObject(capabilities) && field(capabilities, "loadSession") === true;
+				const version = field(body, "protocolVersion");
+				if (version !== ACP_PROTOCOL_VERSION) {
+					// The agent answered with a version DevHub does not speak:
+					// the specification has the client disconnect.
+					this.broken = true;
+					this.publishSession();
+					this.setState({
+						phase: "broken",
+						failure: {
+							code: "refused",
+							detail: `${this.name} speaks ACP protocol version ${JSON.stringify(version ?? null)}; DevHub speaks version ${String(ACP_PROTOCOL_VERSION)} only`,
+						},
+					});
+					return;
+				}
 				this.publishSession();
 				// Cursor wants its login method named before any session: the
 				// one it advertises (`cursor_login`), whatever it is called.
 				if (this.cursor) {
-					const methods = field(body, "authMethods");
-					const ids = (Array.isArray(methods) ? methods : []).flatMap(
-						(method) =>
-							isObject(method) && text(method, "id") !== undefined
-								? [text(method, "id")!]
-								: [],
-					);
+					const ids = this.authMethods.map((method) => method.id);
 					const methodId = ids.includes("cursor_login")
 						? "cursor_login"
 						: ids[0];
@@ -1088,6 +1210,18 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			return;
 		}
 		const { how, session } = this.reopen;
+		if (how === "resume" ? !this.canResume : !this.canLoad) {
+			// The agent did not advertise the request that would go on with
+			// the session (`sessionCapabilities.resume`, `loadSession`): a
+			// new session is begun, and said so.
+			this.notice(
+				"warning",
+				`${this.name} cannot go on with session ${session}: it did not advertise \`${how === "resume" ? "session/resume" : "session/load"}\`. A new session was begun; the conversation above is not in it.`,
+				undefined,
+			);
+			this.call("session/new", { cwd, mcpServers: [] });
+			return;
+		}
 		if (how === "load") {
 			if (this.session !== undefined && this.session !== session) {
 				this.emit({ type: "session-switched", session });
@@ -1303,8 +1437,9 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				return this.askQuestions(id, params);
 			if (method === "cursor/create_plan") return this.askPlan(id, params);
 		}
-		// DevHub offered no files or terminals (`initialize`), and OpenCode
-		// does both itself: anything else it asks is refused as unknown.
+		// DevHub offered no files or terminals (`initialize`), and the agent
+		// does both itself: anything else it asks (`fs/*`, `terminal/*`, an
+		// extension DevHub does not read) is refused, and said.
 		this.writes.push(
 			JSON.stringify({
 				jsonrpc: "2.0",
@@ -1316,6 +1451,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			`request/${method}`,
 			`${this.name} asked DevHub for \`${method}\`, which DevHub does not offer; it was refused.`,
 			message,
+			"warning",
 		);
 	}
 
@@ -1716,7 +1852,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			change: change ?? was?.change,
 			asked: undefined,
 			denial: denied
-				? { summary: "OpenCode の問い合わせ時に拒否", detail: undefined }
+				? { summary: `${this.name} の問い合わせ時に拒否`, detail: undefined }
 				: undefined,
 		};
 		this.emit({ type: "entry", entry });

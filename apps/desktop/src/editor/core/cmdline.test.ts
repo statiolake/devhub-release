@@ -1,5 +1,5 @@
 /**
- * The command line's reducer and the pager's. Ported from devhubVim's
+ * The command line's reducer. Ported from devhubVim's
  * "DevHub Vim prompt: the line's commands" (`vimCmdline.test.ts`).
  */
 
@@ -9,8 +9,6 @@ import {
   cmdlineKeyRoute,
   cmdlineTyped,
   openCmdline,
-  openPager,
-  pagerKey,
   registerAsLine,
   wordBeforeCaret,
   type CmdlineEnv,
@@ -171,19 +169,9 @@ describe("the command line's keys", () => {
     expect(registerAsLine("a\nb\n")).toBe("a b");
   });
 
-  it("<D-v> pastes the clipboard as one line; <Tab> asks for completion", () => {
-    const e: CmdlineEnv = {
-      ...env({}, { "+": "one\ntwo\n" }),
-      complete: (state, direction) => ({
-        ...state,
-        text: `${state.text}<${direction}>`,
-      }),
-    };
+  it("<D-v> pastes the clipboard as one line; <Tab> completes nothing", () => {
+    const e: CmdlineEnv = env({}, { "+": "one\ntwo\n" });
     expect(line(":", "e |", e).keys("<D-v>").shown).toBe("e one two|");
-    expect(line(":", "e", e).keys("<Tab><S-Tab>").state.text).toBe(
-      "e<next><previous>",
-    );
-    // without completion <Tab> does nothing
     expect(line(":", "e").keys("<Tab>").state.text).toBe("e");
   });
 
@@ -205,38 +193,5 @@ describe("the command line's keys", () => {
     expect(cmdlineKeyRoute({ ...some, awaitingRegister: true }, "a")).toBe(
       "reducer",
     );
-  });
-});
-
-describe("the pager", () => {
-  const text = Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join(
-    "\n",
-  );
-
-  it("j k <Space> b d u G g move within the lines", () => {
-    let p = openPager(text, 4);
-    const press = (keys: string) => {
-      for (const key of parseKeys(keys)) p = pagerKey(p, key).state;
-      return p.top;
-    };
-    expect(press("j")).toBe(1);
-    expect(press("k")).toBe(0);
-    expect(press("k")).toBe(0);
-    expect(press("<Space>")).toBe(4);
-    expect(press("<Space>")).toBe(6);
-    expect(press("b")).toBe(2);
-    expect(press("u")).toBe(0);
-    expect(press("d")).toBe(2);
-    expect(press("G")).toBe(6);
-    expect(press("g")).toBe(0);
-  });
-
-  it("<CR> <Esc> q close it; : closes it and starts a command line", () => {
-    const p = openPager(text, 4);
-    for (const k of ["<CR>", "<Esc>", "q"]) {
-      expect(pagerKey(p, k).close).toBe(true);
-    }
-    expect(pagerKey(p, ":")).toMatchObject({ close: true, then: ":" });
-    expect(pagerKey(p, "x").close).toBeUndefined();
   });
 });

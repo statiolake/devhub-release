@@ -65,9 +65,12 @@ variables; do not add variables to the allowlist in the harness to make a
 simulation work, pass them with `--env`.
 
 Run it under a virtual display big enough for the window at its scale
-(`xvfb-run`'s own screen is 1280x1024): `xvfb-run -a -s "-screen 0
-2880x1800x24" node test/sim/launch.mjs <root> --size 1440x900 --scale 2 …`,
-where `x.sh`'s coordinates are the screen's pixels (CSS px × 2). Keep the
+(the helper's own screen is 1280x1024): `scripts/with-xvfb.sh --screen
+2880x1800x24 node apps/desktop/test/sim/launch.mjs <root> --size 1440x900
+--scale 2 …`. Never `xvfb-run`: killed, it leaves its Xvfb behind with
+every descriptor it was given, a lock's included; the helper's display
+goes with it however it ends, and gets no descriptor beyond 0-2. Here
+`x.sh`'s coordinates are the screen's pixels (CSS px × 2). Keep the
 root short (`/tmp/sim`): the app's control socket lives deep inside it, and
 a Unix socket path of more than 107 bytes stops the app at startup
 (`listen EINVAL`; `launch.mjs` says so). `launch.mjs` puts a `devhub`
@@ -260,7 +263,7 @@ start that never comes up with no such line is a finding.
    pull request is open (that is a decoy).
 5. **Drafts, the running member, and the hour.** A member raises an
    escalation and goes on working: it is a draft (`escalation list --state
-   draft`), not on the board; a second raise is refused naming the draft,
+draft`), not on the board; a second raise is refused naming the draft,
    `escalation edit N` amends it; once the member stops it is shown (to
    the leader's screening, then the board). News reaches a member whose
    escalation is shown and it starts running: the escalation is withdrawn

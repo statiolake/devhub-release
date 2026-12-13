@@ -19,7 +19,6 @@ import { closeWindow, splitWindow, type Side } from "../session/windows";
 import type { EditorController } from "./controller";
 import { floatParts } from "./floatParts";
 import type { FileTree } from "./fileTree/tree";
-import { itemKey } from "./picker/model";
 import type { Pickers } from "./picker/pickers";
 import { featuresProbe } from "./probeFeatures";
 import { LINE_EDITOR, lineEditorIn } from "./lineEditor";
@@ -337,20 +336,35 @@ export function installProbe(options: ProbeOptions): void {
       if (win)
         c.apply(ok(c.session, [{ type: "reloadBuffer", buffer: win.buffer }]));
     },
-    /** The open picker (P1): its source, query, rows (item keys, in order), selection and status. */
+    /**
+     * The open picker (P1): its source, and as the one picker draws it —
+     * the query, the rows (item keys, in order, the first 50), how many the
+     * query keeps, the selection — and how its search stands.
+     */
     picker: () => {
       const state = options.pickers.state;
       if (!state) return undefined;
+      const panel = document.querySelector(".devhub-picker");
+      const field = panel?.querySelector<HTMLInputElement>(".picker-input");
+      const options_ = [
+        ...(panel?.querySelectorAll<HTMLElement>("[role=option]") ?? []),
+      ];
       return {
         source: state.source,
-        query: state.query,
-        rows: state.ranked.slice(0, 50).map((r) => itemKey(r.item)),
-        count: state.ranked.length,
-        selected: state.selected,
+        query: field?.value ?? state.query,
+        rows: options_.slice(0, 50).map((row) => row.dataset.id ?? ""),
+        count: Number(
+          panel?.querySelector<HTMLElement>(".picker-count")?.dataset.count ??
+            0,
+        ),
+        selected: options_.findIndex(
+          (row) => row.getAttribute("aria-selected") === "true",
+        ),
         status: state.status,
         focused:
-          document.activeElement?.classList.contains("devhub-picker-input") ??
-          false,
+          field !== null &&
+          field !== undefined &&
+          document.activeElement === field,
       };
     },
     /** The file the current window shows (its absolute path), and the primary cursor. */
@@ -400,20 +414,16 @@ export function installProbe(options: ProbeOptions): void {
     tabs: () => c.chrome().tabs,
     /** The command input: the line being typed (with its caret and focus), and the message shown. */
     cmdline: () => {
-      const input = page.querySelector<HTMLInputElement>(
-        "input.devhub-editor-cmdline-input",
-      );
-      // `:`'s is the command line (`lineEditor.ts`), `/` `?`'s an input
+      // `:` `/` `?` are one command line (`CommandLine.tsx`, `lineEditor.ts`)
       const lineRoot = page.querySelector(`.${LINE_EDITOR}`);
       const line = lineRoot === null ? undefined : lineEditorIn(lineRoot);
       // the message shown: the status bar's (an error is DevHub's notice)
       const row = page.querySelector<HTMLElement>(".devhub-editor-message");
       return {
         awaited: c.chrome().awaited ?? null,
-        value: line?.text ?? input?.value ?? null,
-        caret: line?.caret ?? input?.selectionStart ?? null,
-        focused:
-          line?.focused ?? (input !== null && document.activeElement === input),
+        value: line?.text ?? null,
+        caret: line?.caret ?? null,
+        focused: line?.focused ?? false,
         /** The command line's Vim mode (it starts in insert). */
         mode: line?.mode ?? null,
         row: row?.textContent ?? null,
@@ -433,23 +443,6 @@ export function installProbe(options: ProbeOptions): void {
         float:
           page.querySelector(".devhub-editor-float")?.textContent?.trim() ??
           null,
-      };
-    },
-    /** The panel: its title, a table's columns, its lines (a row's cells joined by tabs) on screen, where it is, and whether it has the keys. */
-    pager: () => {
-      const el = page.querySelector<HTMLElement>(".devhub-editor-pager");
-      if (!el) return null;
-      return {
-        title: el.querySelector(".devhub-editor-panel-title")?.textContent,
-        columns: [...el.querySelectorAll("th")].map((th) => th.textContent),
-        lines: [...el.querySelectorAll(".devhub-editor-pager-line")].map(
-          (line) =>
-            line instanceof HTMLTableRowElement
-              ? [...line.cells].map((cell) => cell.textContent).join("\t")
-              : line.textContent,
-        ),
-        prompt: el.querySelector(".devhub-editor-pager-prompt")?.textContent,
-        focused: document.activeElement === el,
       };
     },
     /** Open a float at a position of the current window (`K`'s seam), unfocused. */

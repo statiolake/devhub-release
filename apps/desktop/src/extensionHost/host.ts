@@ -190,7 +190,9 @@ export class ExtensionHost {
       rpc.on("host/suspend", () => this.#lsp.suspend());
       rpc.on("host/resume", () => this.#lsp.resume());
       // The UI host's servers again, after an install or an approval.
-      rpc.on("host/servers", ({ servers }) => this.#lsp.reconfigure(servers));
+      rpc.on("host/servers", ({ servers, problems }) =>
+        this.#lsp.reconfigure(servers, problems),
+      );
       // Trust changed: each running server's program asked again.
       rpc.on("host/recheck", () => this.#lsp.recheck());
       // The Workspace's settings, changed by DevHub.

@@ -133,6 +133,12 @@ function Bubble({
         ) : null}
         <span className="lsp-trace-source">{entry.source}</span>
         <span className="lsp-trace-system-text">{entry.text}</span>
+        {entry.repeats === undefined ? null : (
+          <span className="lsp-trace-repeats">
+            × {entry.repeats}
+            {entry.lastAt === undefined ? "" : `, last ${clock(entry.lastAt)}`}
+          </span>
+        )}
       </div>
     );
   }

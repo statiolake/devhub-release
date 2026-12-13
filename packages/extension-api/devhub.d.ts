@@ -307,17 +307,20 @@ export interface Settings {
    */
   get<T extends Json>(name: string, at?: { readonly languageId: string }): T;
   /**
-   * Set a setting for this run, as `:setglobal` (or, `at`, `:setlanguage`
-   * for that language) does: DevHub's one run-time layer, which every
-   * Editor and `:set` show; `undefined` drops it, so the files' value
-   * shows through. Gone when DevHub quits. Rejects for a name the manifest
-   * does not declare, a value its type refuses, or a language scope it
-   * does not admit.
+   * Set a setting for this run, as `:setglobal` (or, `at` a language,
+   * `:setlanguage` for that language) does: DevHub's one run-time layer,
+   * which every Editor and `:set` show; or, `at` a file, as `:setbuffer`
+   * in that file's buffer does, in the Editor whose current window
+   * `ui.active()` reads (`file` as it names it). `undefined` drops it, so
+   * the value under it shows through. Gone when DevHub quits (a buffer's,
+   * when the buffer goes). Rejects for a name the manifest does not
+   * declare, a value its type refuses, a scope it does not admit, or a
+   * file with no buffer in that Editor.
    */
   set(
     name: string,
     value: boolean | number | string | undefined,
-    at?: { readonly languageId: string },
+    at?: { readonly languageId: string } | { readonly file: string },
   ): Promise<void>;
   /** A value `get` gives changed (a file, this run's, a manifest). */
   onDidChange(fn: () => void): Disposable;
@@ -599,6 +602,19 @@ export interface Languages {
    * both hold (`docs/editor-extensions.md` "Serving per document").
    */
   setStatus(server: string, status: ServerStatus | undefined): void;
+  /**
+   * The server's notifications this part deliberately does not hear, each
+   * with why (`{ "statusNotification": "the legacy form of didChangeStatus" }`):
+   * DevHub takes them as heard, so they are no anomaly in the LSP trace,
+   * and `:lsp info` lists them with their reasons. The whole set, each
+   * call replacing the last, until the part ends; `{}` clears it. A
+   * notification neither heard nor declared here is an anomaly, as it was
+   * (`docs/editor-extensions.md`, "The LSP trace").
+   */
+  ignoreNotifications(
+    server: string,
+    methods: { readonly [method: string]: string },
+  ): void;
   /**
    * Resolve how the server starts, each time it starts (decision 23): `fn`
    * is given the launch DevHub would use (its declared command, or the

@@ -840,6 +840,8 @@ export interface LspServerInfo {
 	readonly name: string;
 	/** The Monaco language ids it takes; `"*"` takes every language. */
 	readonly languages: readonly string[];
+	/** Where it is declared: `settings` (`[editor.language_servers]`), else its extension's repository. */
+	readonly from?: string;
 	/**
 	 * `idle`: none of its documents is open; `starting`; `running`;
 	 * `failed`: it could not start, or died past the restart rule
@@ -855,6 +857,16 @@ export interface LspServerInfo {
 	 * whose effective value is `false` is not given to it.
 	 */
 	readonly enabledBy?: string;
+	/** What a click on its word in the status bar runs (`LspServerConfigWire.statusCommand`). */
+	readonly statusCommand?: string;
+	/**
+	 * The notifications its part deliberately does not hear, each with why
+	 * (`languages.ignoreNotifications`): no anomaly, listed by `:lsp info`.
+	 */
+	readonly ignored?: readonly {
+		readonly method: string;
+		readonly reason: string;
+	}[];
 }
 
 /**
@@ -872,6 +884,55 @@ export interface LspServerStatus {
 
 export interface LspServers {
 	readonly servers: readonly LspServerInfo[];
+	/**
+	 * What keeps servers from this host that main would otherwise have
+	 * named (`HostConfiguration.problems`): said in `:lsp info` and the
+	 * status item, as long as it holds.
+	 */
+	readonly problems?: readonly string[];
+}
+
+/**
+ * How one server stands for one document: serving it, or why not. The
+ * host decides it where it decides to serve (`LspClient`'s placement), so
+ * what `:lsp info` and the status item say is what happened.
+ *
+ * - `running`, `starting`, `stopping`: its instance for the document's
+ *   root, in that state (`reason`, when running, what it has switched off:
+ *   `disable`).
+ * - `stopped`: by `:lsp stop`, or its Workspace inactive (`host/suspend`).
+ * - `failed`: it could not start, or died past the restart rule; or main
+ *   could not make it (`unavailable`: a package, a program not trusted).
+ * - `installing`: main is installing its package.
+ * - `off`: withheld from the document by its `enabledBy` setting, or by its
+ *   part (`serving: false`).
+ * - `none`: not given the document: no root (`root_required`), the file in
+ *   no mount of the container, the same path open in another Workspace.
+ */
+export interface LspStanding {
+	readonly name: string;
+	readonly state:
+		| "running"
+		| "starting"
+		| "stopping"
+		| "stopped"
+		| "failed"
+		| "installing"
+		| "off"
+		| "none";
+	/** Why it is not serving the document; what a running one has switched off. */
+	readonly reason?: string;
+	readonly root?: string;
+	readonly pid?: number;
+	/** How many documents its instance has. */
+	readonly documents?: number;
+	readonly restarts?: number;
+}
+
+/** `lsp/standing`: every server of the host that takes the document's language, for it; the whole list each time it changes. */
+export interface LspDocStanding {
+	readonly doc: number;
+	readonly servers: readonly LspStanding[];
 }
 
 /**
@@ -963,6 +1024,8 @@ export interface RpcNotifications {
 	"lsp/cancel": LspCancel;
 	/** A host to the page: its servers changed (one started, failed, ...). */
 	"lsp/serversChanged": LspServers;
+	/** A host to the page: how its servers stand for one of its documents. */
+	"lsp/standing": LspDocStanding;
 	"lsp/provides": LspProvides;
 	"lsp/diagnostics": LspDiagnostics;
 }
@@ -1026,6 +1089,12 @@ export interface LspServerConfigWire {
 	 */
 	readonly unavailable?: string;
 	/**
+	 * Main is installing its package (`main/languageServers/`): what and
+	 * since when. The host does not start it; main sends the servers again
+	 * (`host/servers`) once the install has ended, either way.
+	 */
+	readonly installing?: string;
+	/**
 	 * How many words at the start of `command` are DevHub's own, as main
 	 * resolved them: a package DevHub installed and delivered (decision
 	 * 23: its file, after DevHub's Node or Python and `-I`), or `${node}`,
@@ -1050,6 +1119,12 @@ export interface LspServerConfigWire {
 	 * document only to the servers not withheld from it.
 	 */
 	readonly enabledBy?: string;
+	/**
+	 * A part's server: the command its word in the Editor's status bar
+	 * runs when clicked, as a binding names it (`ext:<owner/repo>:<id>`,
+	 * from the manifest's `statusCommand`).
+	 */
+	readonly statusCommand?: string;
 	/**
 	 * The words of `command` that named `${root}` (a part's), by index:
 	 * each is judged as a program would be, at the start too.
@@ -1144,6 +1219,13 @@ export interface HostConfiguration {
 	 * it changes.
 	 */
 	readonly workspaceSettings: { readonly [key: string]: JsonValue };
+	/**
+	 * What keeps servers from this host that would otherwise be named: the
+	 * settings file refused (so its servers are the defaults' or the last
+	 * accepted), a part's server not run (its name taken). Sent again with
+	 * `host/servers`; shown in `:lsp info` and the status item.
+	 */
+	readonly problems?: readonly string[];
 }
 
 /** One running (or failed) server: one per (name, root). */
@@ -1221,6 +1303,35 @@ export interface LspTraceEntry {
 	/** `system`: where the line came from, and the line. */
 	readonly source?: "stderr" | "devhub" | "anomaly";
 	readonly text?: string;
+	/**
+	 * An anomaly said again, word for word: kept once, at its first time,
+	 * with how many times it was said in all (`× N`) and when last.
+	 */
+	readonly repeats?: number;
+	readonly lastAt?: number;
+}
+
+/**
+ * A server's last `initialize`, in short, kept whatever the level (once
+ * per start), so a record from before recording began still says what
+ * the server is. Redacted as the record is; `initializationOptions` by
+ * its keys alone.
+ */
+export interface LspTraceInit {
+	/** When DevHub asked it. */
+	readonly at: number;
+	/** `clientInfo`: `DevHub 0.1.0`. */
+	readonly client: string;
+	/** `rootUri` (or `rootPath`), as sent. */
+	readonly root: string;
+	/** The keys of `initializationOptions`. */
+	readonly initOptions: readonly string[];
+	/** Its answer: `serverInfo`'s name and version, when it says them. */
+	readonly server?: string;
+	/** Its capabilities' names (`completion`, `inlineCompletion`), once it answered. */
+	readonly capabilities?: readonly string[];
+	/** Its error answer, in one line. */
+	readonly error?: string;
 }
 
 /** The most lines one server's trace keeps: the host's record, and the page's copy of it. */
@@ -1231,6 +1342,8 @@ export interface LspTraceStream {
 	readonly server: string;
 	readonly root: string;
 	readonly entries: readonly LspTraceEntry[];
+	/** Its last `initialize`, kept whatever the level; none before its first start. */
+	readonly init?: LspTraceInit;
 }
 
 /**
@@ -1380,7 +1493,10 @@ export interface RpcNotifications {
 	 * after an install, a change of the extensions or an approval. The UI
 	 * host lives as long as DevHub, so it does not wait for its next start.
 	 */
-	"host/servers": { readonly servers: readonly LspServerConfigWire[] };
+	"host/servers": {
+		readonly servers: readonly LspServerConfigWire[];
+		readonly problems?: readonly string[];
+	};
 	/**
 	 * Main to a host: which folders are trusted changed. Each running
 	 * server's program is asked again (`host/program`); one now refused is

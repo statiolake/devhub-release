@@ -215,6 +215,7 @@ function setup(
 		workspaceSettings?: ExtensionHostsPorts["workspaceSettings"];
 		programsCovered?: ExtensionHostsPorts["programsCovered"];
 		languageServers?: ExtensionHostsPorts["languageServers"];
+		settingsRefusal?: ExtensionHostsPorts["settingsRefusal"];
 	} = {},
 ) {
 	let now = 0;
@@ -263,6 +264,9 @@ function setup(
 		...(options.personSettings === undefined
 			? {}
 			: { personSettings: options.personSettings }),
+		...(options.settingsRefusal === undefined
+			? {}
+			: { settingsRefusal: options.settingsRefusal }),
 		...(options.workspaceSettings === undefined
 			? {}
 			: { workspaceSettings: options.workspaceSettings }),
@@ -1700,6 +1704,76 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				{ settings: {}, restart: true },
 				{ settings: { b: 2 } },
 			]);
+		hosts.dispose();
+	});
+
+	it("sends a Workspace's host its servers again when the settings change, with a refused file said beside them, and once a package is installed", async () => {
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		let refusal: string | undefined;
+		let names: string[] = [];
+		let installed: (() => void) | undefined;
+		const { hosts } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				languageServers: (_workspace, _roles, _place, done) => {
+					installed = done;
+					return Promise.resolve(
+						names.map((name) => ({
+							name,
+							source: { kind: "settings" as const },
+							command: [name],
+							languages: ["go"],
+							rootMarkers: [],
+							rootRequired: false,
+							disable: [],
+							settings: {},
+							initOptions: {},
+						})),
+					);
+				},
+				settingsRefusal: () => refusal,
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		const told: unknown[] = [];
+		rpc.on("host/servers", ({ servers, problems }) =>
+			told.push([servers.map((one) => one.name), problems ?? []]),
+		);
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		expect((await rpc.request("host/configuration", null)).servers).toEqual([]);
+		// `[editor.language_servers.gopls]` added while the host runs.
+		names = ["gopls"];
+		hosts.reconfigure();
+		await expect.poll(() => told).toEqual([[["gopls"], []]]);
+		// The file refused: the servers are what DevHub runs on, and why.
+		refusal = "settings.toml: editor は拒否されました: unknown_key";
+		hosts.reconfigure();
+		await expect
+			.poll(() => told.at(-1))
+			.toEqual([
+				["gopls"],
+				["settings.toml: editor は拒否されました: unknown_key"],
+			]);
+		// A package installed after the host was answered: told again.
+		refusal = undefined;
+		installed!();
+		await expect.poll(() => told.at(-1)).toEqual([["gopls"], []]);
 		hosts.dispose();
 	});
 

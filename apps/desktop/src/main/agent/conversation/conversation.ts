@@ -533,6 +533,8 @@ export class AgentConversation {
 	 * the host's `idle` record is about this period.
 	 */
 	#idleFrom: number | undefined;
+	/** The host's `idle` records being written: `stop` waits for them. */
+	readonly #markingIdle = new Set<Promise<void>>();
 	/** Attaching again: when, and what the host said of how long the Agent had sat. */
 	#found: { readonly at: number; readonly activity: LastActivity } | undefined;
 	/** This idle period's sleep could not be done (`releaseFailure`); it is not tried again until the next. */
@@ -1149,19 +1151,23 @@ export class AgentConversation {
 	}
 
 	#markIdle(offset: number, agoSeconds: number): void {
-		this.#host.markIdle(offset, agoSeconds).catch((error: unknown) => {
-			// Stopped meanwhile (the Agent ended, the engine went): nobody reads it.
-			if (this.#cancel.isCancelled) return;
-			if (!(error instanceof HostLinkFailure)) {
-				this.#crash(error);
-				return;
-			}
-			// Said, and then lived with: a DevHub attaching again counts from
-			// the journal's last change instead, which is never earlier.
-			console.warn(
-				`[devhub] a GUI Agent's idle time will count from its journal's last change after a restart of DevHub: ${error.message}`,
-			);
-		});
+		const marking = this.#host
+			.markIdle(offset, agoSeconds)
+			.catch((error: unknown) => {
+				// Stopped meanwhile (the Agent ended, the engine went): nobody reads it.
+				if (this.#cancel.isCancelled) return;
+				if (!(error instanceof HostLinkFailure)) {
+					this.#crash(error);
+					return;
+				}
+				// Said, and then lived with: a DevHub attaching again counts from
+				// the journal's last change instead, which is never earlier.
+				console.warn(
+					`[devhub] a GUI Agent's idle time will count from its journal's last change after a restart of DevHub: ${error.message}`,
+				);
+			});
+		this.#markingIdle.add(marking);
+		void marking.finally(() => this.#markingIdle.delete(marking));
 	}
 
 	/**
@@ -1612,7 +1618,12 @@ export class AgentConversation {
 		});
 	}
 
-	/** Stop following. The host and its CLI are untouched. */
+	/**
+	 * Stop following. The host and its CLI are untouched, and an `idle`
+	 * record this conversation began writing is written (or failed, within
+	 * its own time limit) by the time it returns: nothing of it lands in the
+	 * host's directory afterwards.
+	 */
 	async stop(): Promise<void> {
 		this.#stopped = true;
 		this.#followAgain = false;
@@ -1621,6 +1632,7 @@ export class AgentConversation {
 		this.#cacheKeeper.stop();
 		this.#idleTimerDisarm();
 		await this.#following;
+		await Promise.all(this.#markingIdle);
 	}
 
 	async #follow(): Promise<void> {

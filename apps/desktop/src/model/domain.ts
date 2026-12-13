@@ -641,9 +641,29 @@ export const AGENT_PROFILE_KINDS = [
   "claude",
   "cursor",
   "opencode",
+  "acp",
   "custom",
 ] as const;
 export type AgentProfileKind = (typeof AGENT_PROFILE_KINDS)[number];
+
+/**
+ * The kinds DevHub can draw a conversation for (a GUI Agent): those whose
+ * CLI has a structured protocol DevHub reads. `acp` is any agent that speaks
+ * the Agent Client Protocol on stdio, declared by its command alone
+ * (`docs/agent-gui.md`, "Any ACP agent").
+ */
+export const GUI_AGENT_KINDS = [
+  "claude",
+  "codex",
+  "opencode",
+  "cursor",
+  "acp",
+] as const satisfies readonly AgentProfileKind[];
+export type GuiAgentKind = (typeof GUI_AGENT_KINDS)[number];
+
+export function isGuiAgentKind(kind: string): kind is GuiAgentKind {
+  return (GUI_AGENT_KINDS as readonly string[]).includes(kind);
+}
 
 /**
  * How an Agent is shown: its CLI's own screen in a terminal, or DevHub's
@@ -665,22 +685,19 @@ export function agentPresentation(raw: string): AgentPresentation {
 }
 
 /**
- * The presentations a kind can have.
+ * The presentations a kind can have, the one it falls back to first.
  *
- * GUI needs a structured protocol to read, and only Claude, Codex,
- * OpenCode (`opencode acp`) and Cursor (`cursor-agent acp`) have one.
- * A custom profile is a terminal whatever it asks for, so asking for
- * anything else is refused rather than quietly shown as a terminal.
+ * GUI needs a structured protocol to read (`GUI_AGENT_KINDS`). A custom
+ * profile is a terminal whatever it asks for, and an `acp` profile is a GUI
+ * whatever it asks for: its command is the agent's protocol server, which
+ * draws no screen. Asking either for the other is refused rather than
+ * quietly shown the other way.
  */
 export function presentationsFor(
   kind: AgentProfileKind,
 ): readonly AgentPresentation[] {
-  return kind === "claude" ||
-    kind === "codex" ||
-    kind === "opencode" ||
-    kind === "cursor"
-    ? ["tui", "gui"]
-    : ["tui"];
+  if (kind === "acp") return ["gui"];
+  return isGuiAgentKind(kind) ? ["tui", "gui"] : ["tui"];
 }
 
 export function validDisplayName(value: string): boolean {

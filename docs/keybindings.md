@@ -178,49 +178,72 @@ Every command is also run by name, with one grammar
 
 ### Where it is typed
 
-One component, wherever a command is typed by name
-(`editor/page/lineEditor.ts`): **one line of the Editor's own**, Monaco and
-the Vim engine with the person's bindings, opened in insert mode. The lines
-run before are the lines above it, as in Vim's command-line window, so
-`<Up>` and `k` reach them, `<Esc>` is normal mode and `<C-r>` puts a
-register.
+**One component and one mechanism, wherever a line is typed**
+(`editor/page/CommandLine.tsx`): the Editor's `:`, `/` and `?` and
+DevHub's `<D-q>:` and a code view's `/` and `?` (an extension page's
+`codeView` or `diffView`) open the same thing, and only two things depend
+on where it was opened — **where it is drawn** (over the Editor, as VS
+Code's Quick Input for `:` and its find widget for `/` `?`; as a sheet for
+`<D-q>:`; under the view for a view's) and **what it runs in**
+(`LineTarget`: the Editor it was opened in, the view's engine, or none).
+A search line shows what it finds as it is typed wherever it runs
+(`editor/page/lineSearch.ts`). Nothing else
+has a second version: the markup and styles, the font (the Editor's, worn
+by the document: `editor/monaco/theme.ts`), the completion menu, the keys
+and the table.
 
-- **The Editor's `:`** opens it over the Editor (`ExLine.tsx`): its lines
-  are the Editor's `:` history, what it runs is an ex command, and a line
-  that failed opens again with why under it. `/` and `?` keep their search
-  field (`CommandLine.tsx`): a pattern is not a command line.
-- **`<D-q>:`** (`open_command_line`) opens it anywhere else, as a sheet
-  (`CommandLineSheet.tsx`). It names every command that would do something
-  now by the name a binding gives it — DevHub's (`new_workspace`), a page's
-  (`show_page:<owner/repo>`, `close_page:…`), an extension's
-  (`ext:<owner/repo>:<id>`), yours (`user:<id>`) — plus an extension's
-  `extension_info:` and `extension_log:` and a task entry on the task in
-  view (`task:<owner/repo>:<id>`), each with the keys in effect in its
-  title (`model/commandLineEntries.ts`). An extension's or your command
-  takes the words after its name, as a binding's `args`. What it names runs
-  through `runCommand`, the path its key takes; a name it does not know, or
-  a command with nothing to act on now, opens the line again with the
-  line and why under it.
+- **It is one line of the Editor's own component** (`lineEditor.ts`):
+  Monaco and the Vim engine with the person's bindings, opened in insert
+  mode. The lines of its kind run before are the lines above it, as in
+  Vim's command-line window, so `<Up>` and `k` reach them, `<Esc>` is
+  normal mode and `<Esc>` there leaves, `<C-r>` puts a register. Its
+  registers and settings are the Editor's it is in; with no Editor, the
+  document's (the person's settings, `shell/window/documentLine.ts`).
+- **One table** names every command, wherever the line is: DevHub's that
+  would do something now (`new_workspace`; a page's `show_page:<owner/repo>`
+  and `close_page:…`; an extension's `ext:<owner/repo>:<id>` and its
+  `extension_info:` and `extension_log:`; yours, `user:<id>`; a task entry
+  on the task in view, `task:<owner/repo>:<id>`; each with the keys in
+  effect in its title, `model/commandLineEntries.ts`), and the Editor's (its
+  ex commands and the enabled extensions' `:Name`, declared
+  `needs: "editor"`). An extension's or your command takes the words after
+  its name, as a binding's `args`.
+- **Who runs a line is its head's** (`whoRuns`): a line naming DevHub's
+  command is read and run by main through `runCommand`, the path its key
+  takes; any other line is the Editor's, which reads it (an ex command, a
+  range alone, `:!`). Where there is no Editor, such a line is refused
+  under the line, saying why (`write はエディタのコマンドです: ここにエディタはありません`);
+  never silently dropped. A `/` `?` line is a pattern, always the Editor's.
+  What a line DevHub ran says back (`LineAnswer`) shows where the line was
+  opened: refused, or a command with nothing to act on now, the line opens
+  again with what was typed and why under it; a command's usage
+  (`--help`) is the output buffer `:{name} --help` in the Editor, as the
+  Editor's own commands' is (`docs/editor.md` "Command output"), and under
+  the line in the sheet, which has no buffers.
 - **Its own keys** are few, as a list's Return is a widget's: `<CR>` runs
   the cursor's line as it reads, whatever the menu shows, `<C-c>` and
   `<Esc>` in normal mode close it, and `<Tab>` / `<S-Tab>` complete in
   insert mode as Vim's wildmenu does: `<Tab>` opens the menu with its first
   item selected, or selects the next. A paste is one line.
-- **The selected item is in the line.** Selecting an item (`<Tab>`,
-  `<S-Tab>`, `<C-n>`, `<C-p>`) puts its text in the line in place of what
-  was typed, as Neovim's wildmenu inserts the match it goes to (`:help
-  c_<Tab>`: "The match ... is inserted in place of the pattern"), and the
-  menu keeps the items it offered for what was typed, so `<Tab>` goes on
-  through them. There is no accepting: `:wal<Tab><CR>` runs `wall` with
-  one `<CR>`, and `:w<CR>` writes while the menu merely offers `wall`,
-  since nothing selected is nothing in the line. Typing never selects
-  (`editor.completion.preselect` is a buffer's). `<C-e>` puts back what was
-  typed and closes the menu (`:help 'wildmenu'`); any other key goes on
-  from the line as it reads.
-- **Completion** is the Editor's menu over the line's language features
-  (`lineFeatures.ts`): what the interpreter says the table offers at the
-  caret (`complete`), or, on the Editor's `:`, an ex command's own
-  (`cmdlineComplete.ts`: files, buffers, settings).
+- **Completion is the Editor's**: its one completion menu (Monaco's suggest
+  widget, `page/completion.ts`, drawn by the same rules as in a buffer)
+  over the line's language features (`lineFeatures.ts`), which answer from
+  the one table (`lineCompletion.ts`, `complete`): a command's name, or what
+  its signatures expect at the caret. Past the name of a command that reads
+  its own line, that command's own completion answers (the Editor's:
+  `cmdlineComplete.ts`, files, buffers, settings, an extension's words;
+  with no Editor, nothing).
+- **Typing never selects.** `<C-n>` (`<C-x><C-o>`) opens the menu with
+  nothing selected, and typing opens it so when `editor.completion.auto` is
+  on (`editor.completion.preselect` is a buffer's). Selecting an item
+  (`<Tab>`, `<S-Tab>`, `<C-n>`, `<C-p>`, a click) puts its text in the
+  line in place of what was typed, as Neovim's wildmenu inserts the match
+  it goes to (`:help c_<Tab>`), and the menu keeps the items it offered for
+  what was typed, so `<Tab>` goes on through them. There is no accepting:
+  `:wal<Tab><CR>` runs `wall` with one `<CR>`, and `:w<CR>` writes while
+  the menu merely offers `wall`, since nothing selected is nothing in the
+  line. `<C-e>` puts back what was typed and closes the menu
+  (`:help 'wildmenu'`); any other key goes on from the line as it reads.
 
 ### Schemas
 

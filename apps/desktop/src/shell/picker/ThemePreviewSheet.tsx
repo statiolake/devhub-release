@@ -14,6 +14,7 @@ import { useCallback, useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import type { ThemePreviewRowWire } from "../../ipc/contract";
 import { shellBridge } from "../window/bridge";
+import { searchText } from "../../model/fuzzy";
 
 export interface ThemePreviewSheetProps {
   readonly rows: readonly ThemePreviewRowWire[];
@@ -32,7 +33,7 @@ export function ThemePreviewSheet({
       id: String(index),
       label: row.label,
       detail: row.detail,
-      searchText: `${row.label} ${row.name}`,
+      searchText: searchText([row.label, row.name]),
     }));
     const first = all[current];
     return first ? [first, ...all.filter((item) => item !== first)] : all;

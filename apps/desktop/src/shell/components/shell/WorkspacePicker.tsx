@@ -1,9 +1,13 @@
 /**
  * Open Quickly, for workspaces.
  *
- * The control is `Picker`; this is the source behind it. The candidates come
- * from the sources in `config.toml`, streamed as each one answers, and "Other…"
- * is the native folder chooser for a folder no source knows about.
+ * The control is `Picker`; this is the source behind it. It answers one
+ * question — a Sidebar entry, or a new one — Sidebar first. Every Workspace the
+ * Sidebar lists is a row, whatever machine it is on, and choosing it selects
+ * it; it never opens anything. Below them are the new ones: the folders the
+ * sources in `config.toml` find, streamed as each one answers (less the ones
+ * that are already Sidebar entries), and "Other…", the native folder chooser
+ * for a folder no source knows about.
  *
  * **What arrives is kept.** A query cannot be answered locally — a source can
  * only be asked, and a narrower query may reach rows the last one never
@@ -37,7 +41,13 @@ import {
   sshHostItems,
   useSshHosts,
 } from "./SshSheets";
-import type { AgentLaunchWire } from "../../../ipc/appShell";
+import {
+  sidebarOrder,
+  sidebarWorkspaces,
+  type AgentLaunchWire,
+  type AppSnapshotWire,
+} from "../../../ipc/appShell";
+import { searchText } from "../../../model/fuzzy";
 import type { BranchListWire, WorkspacePlaceWire } from "../../../ipc/contract";
 import { relativeTime } from "./sessionRows";
 import { displayKeys } from "../../../model/keyNotation";
@@ -70,6 +80,63 @@ const BRANCH_ROW = "devhub:branch:";
 const NEW_BRANCH_ROW = "devhub:new-branch:";
 /** The row that opens a typed path: the prefix, then the path as typed. */
 const TYPED_PATH_ROW = "devhub:typed-path:";
+/** A Sidebar entry's row: the prefix, then the Workspace's id. */
+const SIDEBAR_ROW = "devhub:workspace:";
+
+type SidebarSnapshot = Pick<
+  AppSnapshotWire,
+  "workspaces" | "scratchWorkspaceId" | "orchestratorWorkspaceId"
+>;
+
+/**
+ * Every Workspace the Sidebar lists, in its order, as rows that select it.
+ *
+ * The Sidebar is the one account of what is open, so it is the one source of
+ * these rows: a Workspace on another machine is here as much as a local one,
+ * and choosing either goes to it rather than opening its path again on this
+ * Mac. A row shows its folder's name, as every row in this sheet does, and
+ * says where it is under it — `SSH: host` first when that is not this Mac, as
+ * the Sidebar says it — and "開いている" at its right end, as a branch that is
+ * checked out somewhere says it. It is found by its folder name, its path, or
+ * what the Sidebar calls it (`searchText`): today's daily folder by
+ * "scratch".
+ */
+export function sidebarEntryItems(
+  snapshot: SidebarSnapshot,
+): readonly PickerItem[] {
+  return sidebarOrder(sidebarWorkspaces(snapshot)).map((workspace) => {
+    const cut = workspace.root.lastIndexOf("/");
+    const folder = workspace.root.slice(cut + 1) || workspace.root;
+    return {
+      id: `${SIDEBAR_ROW}${workspace.id}`,
+      label: folder,
+      detail:
+        workspace.location.kind === "ssh"
+          ? `SSH: ${workspace.location.host} · ${workspace.displayRoot}`
+          : workspace.displayRoot,
+      searchText: searchText([workspace.root, workspace.label]),
+      glyph:
+        workspace.location.kind === "ssh" ? <HostGlyph /> : <FolderGlyph />,
+      accessory: () => "開いている",
+      open: true,
+    };
+  });
+}
+
+/**
+ * The folders on this Mac that are already Sidebar entries, by path.
+ *
+ * A source naming one of them is naming that entry, so its row is the entry's
+ * and not a second one. Only local ones: the sources walk this Mac, and a
+ * folder of the same path on another machine is another folder.
+ */
+function openLocalRoots(snapshot: SidebarSnapshot): ReadonlySet<string> {
+  return new Set(
+    sidebarOrder(sidebarWorkspaces(snapshot)).flatMap((workspace) =>
+      workspace.location.kind === "local" ? [workspace.root] : [],
+    ),
+  );
+}
 
 /**
  * The row for a path typed into the field: `/srv/app`, `~/work/calc`. The
@@ -283,6 +350,8 @@ function FolderGlyph() {
  * same whether an agent was asked for or not.
  */
 type Chosen =
+  /** A Sidebar entry: selected, wherever it is. */
+  | { readonly kind: "select"; readonly workspaceId: string }
   | { readonly kind: "open"; readonly path: string; readonly create: boolean }
   | { readonly kind: "new"; readonly query: string }
   | { readonly kind: "clone"; readonly query: string }
@@ -333,7 +402,22 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     listSelectionBranches,
     openBranchWorkspace,
     reportFailure,
+    state,
+    dispatch,
   } = usePicker();
+
+  // The Sidebar's entries, from the projection this page already has; none
+  // before the first one arrives.
+  const snapshot = state?.status === "ready" ? state.snapshot : undefined;
+  const sidebarItems = useMemo(
+    () => (snapshot === undefined ? [] : sidebarEntryItems(snapshot)),
+    [snapshot],
+  );
+  const openRoots = useMemo(
+    () =>
+      snapshot === undefined ? new Set<string>() : openLocalRoots(snapshot),
+    [snapshot],
+  );
 
   // The selection's repository's branches, read once as the sheet opens:
   // the folders come from the sources as they are typed for, the branches
@@ -404,7 +488,10 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           byPath.set(candidate.path, {
             id: candidate.path,
             label: candidate.label,
-            searchText: candidate.path,
+            // Main's, so the sheet ranks by what main matched: the path, and
+            // the Sidebar's name for a folder that is open ("Scratch"). The
+            // row still shows the folder's name (`label`).
+            searchText: candidate.searchText,
             detail: candidate.missing ? (
               // The row is an offer to make it, so it says so where every
               // other row says where it is. A path that is not there yet,
@@ -485,6 +572,25 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   const run = useCallback(
     (row: Chosen, agent: AgentLaunchWire | undefined) => {
       switch (row.kind) {
+        case "select":
+          // Going there, and starting the Agent in it when one was asked for:
+          // it is open already, so there is nothing to wait on first.
+          finish(async () => {
+            await dispatch({
+              type: "select_context",
+              context: { kind: "workspace", workspaceId: row.workspaceId },
+              reason: "explicit",
+            });
+            if (agent !== undefined)
+              await dispatch({
+                type: "request_create_agent",
+                workspaceId: row.workspaceId,
+                profileId: agent.profileId,
+                split: false,
+                presentation: agent.presentation,
+              });
+          });
+          return;
         case "open":
           finish(() => selectWorkspacePicker(row.path, row.create, agent));
           return;
@@ -519,6 +625,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     [
       ask,
       cancelWorkspacePicker,
+      dispatch,
       finish,
       openBranchWorkspace,
       openSshWorkspace,
@@ -610,17 +717,21 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       />
     );
 
-  const typedPath = typedPathItem(query, (path) =>
-    pool.some((item) => item.id === path),
+  const typedPath = typedPathItem(
+    query,
+    (path) => openRoots.has(path) || pool.some((item) => item.id === path),
   );
+  // A folder a source names that is already a Sidebar entry is that entry.
+  const newFolders = pool.filter((item) => !openRoots.has(item.id));
 
   return (
     <Picker
       title="ワークスペースを開く"
       question={undefined}
       items={[
+        ...sidebarItems,
         ...(typedPath === undefined ? [] : [typedPath]),
-        ...pool,
+        ...newFolders,
         ...branches,
         ...(newBranch === undefined ? [] : [newBranch]),
         ...sshHostItems(sshHosts),
@@ -674,21 +785,26 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
                 ? { kind: "clone", query: choice.query }
                 : choice.id === SSH_CONNECT
                   ? { kind: "ssh-connect" }
-                  : alias !== undefined
-                    ? { kind: "ssh", host: alias }
-                    : {
-                        kind: "open",
-                        path: choice.id.startsWith(TYPED_PATH_ROW)
-                          ? choice.id.slice(TYPED_PATH_ROW.length)
-                          : choice.id,
-                        // Only a row that said it is missing may make a folder, and
-                        // the row said it because the source it came from said so.
-                        // Nothing here decides it, and nothing here looks at the disk
-                        // to second-guess it.
-                        create:
-                          pool.find((item) => item.id === choice.id)?.missing ??
-                          false,
-                      };
+                  : choice.id.startsWith(SIDEBAR_ROW)
+                    ? {
+                        kind: "select",
+                        workspaceId: choice.id.slice(SIDEBAR_ROW.length),
+                      }
+                    : alias !== undefined
+                      ? { kind: "ssh", host: alias }
+                      : {
+                          kind: "open",
+                          path: choice.id.startsWith(TYPED_PATH_ROW)
+                            ? choice.id.slice(TYPED_PATH_ROW.length)
+                            : choice.id,
+                          // Only a row that said it is missing may make a folder, and
+                          // the row said it because the source it came from said so.
+                          // Nothing here decides it, and nothing here looks at the disk
+                          // to second-guess it.
+                          create:
+                            pool.find((item) => item.id === choice.id)
+                              ?.missing ?? false,
+                        };
         if (choice.alternate) {
           void cancelWorkspacePicker();
           setChosen(row);

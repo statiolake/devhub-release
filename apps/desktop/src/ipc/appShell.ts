@@ -48,6 +48,7 @@ export type AgentProfileKindWire =
 	| "claude"
 	| "cursor"
 	| "opencode"
+	| "acp"
 	| "custom";
 /**
  * How an Agent is shown: its CLI's own screen in a terminal, or DevHub's

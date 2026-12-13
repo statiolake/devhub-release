@@ -7,7 +7,8 @@
  *   (`PageHosts.traceLevel`), so a server starting then is recorded.
  * - **The copy.** Turning on, and a new end while on, reads the host's
  *   record whole (`lsp/trace/read`); what is added comes every 100 ms
- *   (`lsp/trace/entries`), a line already had (by its `seq`) dropped. Each
+ *   (`lsp/trace/entries`); a line already had (by its `seq`) replaces it
+ *   (an anomaly said again, counted on its first line). Each
  *   server's copy keeps its last `LSP_TRACE_ENTRIES` lines, as the host's.
  *   Off, the copy is kept as it is (the view shows it again), and nothing
  *   is added.
@@ -18,6 +19,7 @@
 import {
   LSP_TRACE_ENTRIES,
   type LspTraceEntry,
+  type LspTraceInit,
   type LspTraceLevel,
   type LspTraceStream,
 } from "../../../ipc/extensionHost";
@@ -30,6 +32,27 @@ export interface TraceStream {
   readonly server: string;
   readonly root: string;
   readonly entries: readonly LspTraceEntry[];
+  /** Its last `initialize`, in short, as the host keeps it whatever the level. */
+  readonly init?: LspTraceInit;
+}
+
+/** `had` with each line of `again` (by its `seq`) in place of the one it counts again. */
+function counted(
+  had: readonly LspTraceEntry[],
+  again: readonly LspTraceEntry[],
+): readonly LspTraceEntry[] {
+  if (again.length === 0 || had.length === 0) return had;
+  const first = had[0]!.seq;
+  const out = [...had];
+  for (const entry of again) {
+    const index = entry.seq - first;
+    const at =
+      out[index]?.seq === entry.seq
+        ? index
+        : out.findIndex((one) => one.seq === entry.seq);
+    if (at >= 0) out[at] = entry;
+  }
+  return out;
 }
 
 /** What the store needs of the page's hosts (`PageHosts`). */
@@ -191,8 +214,10 @@ export class LspTraceStore {
       const end = one.entries.at(-1)?.seq ?? 0;
       entries = [...one.entries, ...had.filter((entry) => entry.seq > end)];
     } else {
-      if (added.length === 0 && known !== undefined) return;
-      entries = [...had, ...added];
+      const again = one.entries.filter((entry) => entry.seq <= last);
+      if (added.length === 0 && again.length === 0 && known !== undefined)
+        return;
+      entries = [...counted(had, again), ...added];
     }
     if (entries.length > LSP_TRACE_ENTRIES)
       entries = entries.slice(entries.length - LSP_TRACE_ENTRIES);
@@ -202,6 +227,9 @@ export class LspTraceStore {
       server: one.server,
       root: one.root,
       entries,
+      ...((one.init ?? known?.init) === undefined
+        ? {}
+        : { init: one.init ?? known?.init }),
     });
   }
 

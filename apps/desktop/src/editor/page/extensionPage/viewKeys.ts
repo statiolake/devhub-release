@@ -15,8 +15,10 @@
  * - Side by side, `CTRL-W h`/`CTRL-W l` (and `<C-h>`/`<C-l>`, `<Left>`/`<Right>`
  *   after it) move the keys between the sides, where `CTRL-W` is the page's
  *   (the right area).
- * - `/` and `?` wait for a line: `line` says so, and the view draws its
- *   field (`ViewKeys.submitLine`, `cancelLine`).
+ * - `/` and `?` wait for a line: `line` says so, and the view draws the
+ *   one command line (`CommandLine.tsx`) under it, this engine its target
+ *   (`lineContext`): what it finds is shown as it is typed, as in the
+ *   Editor's windows (`lineSearch.ts`).
  * - A click or drag moves the engine's cursor or makes its visual selection
  *   (`listenMouse`), the first cursor alone, and gives the view the page's
  *   keys (`ExtensionPage.clickView`).
@@ -30,7 +32,18 @@ import type {
   ViewSelection as WireSelection,
 } from "../../../../../../packages/extension-api/devhub";
 import { builtinRegistry } from "../../core/builtins";
-import { createEngine } from "../../core/execute";
+import {
+  cmdlineEnv,
+  createEngine,
+  EditorHub,
+  StateStore,
+  type Services,
+} from "../../core/execute";
+import { endIncsearch, type HighlightHost } from "../../core/actions/highlight";
+import type { CmdlineKind } from "../../core/cmdline";
+import type { LineContext, LineTarget } from "../CommandLine";
+import type { LineNote } from "../controller";
+import { previewLineSearch } from "../lineSearch";
 import { personKeymap } from "../personKeymap";
 import type { Engine, Message } from "../../core/engine";
 import type { LineKind } from "../../core/parser";
@@ -98,6 +111,7 @@ interface SideEngine {
   readonly buffer: ViewBuffer;
   readonly view: MonacoView;
   engine: Engine;
+  readonly services: Services;
   mouse: monaco.IDisposable;
   /** The model's version the cursor was last known in. */
   version: number;
@@ -112,6 +126,10 @@ export class ViewKeys implements PageView {
   #line: LineKind | undefined;
   #version = 0;
   #message: Message | undefined;
+  /** What the search line finds so far (`3/17`), at its end. */
+  #lineNote: LineNote | undefined;
+  /** Where the view was when the line opened: `<Esc>` scrolls back there. */
+  #lineScroll: { readonly top: number; readonly left: number } | undefined;
   readonly #listeners = new Set<() => void>();
   readonly #detach: () => void;
 
@@ -208,6 +226,7 @@ export class ViewKeys implements PageView {
         buffer,
         view,
         engine,
+        services,
         mouse,
         version: buffer.getVersionId(),
       };
@@ -273,17 +292,85 @@ export class ViewKeys implements PageView {
     return () => this.#listeners.delete(listener);
   }
 
-  submitLine(text: string): void {
-    const engine = this.#engines[this.#focused]?.engine;
-    engine?.handleLine(text);
-    this.#lineChanged(engine?.awaitedLine);
-    this.#messageChanged(engine?.message);
+  /** What the search line finds so far, said at its end. */
+  get lineNote(): LineNote | undefined {
+    return this.#lineNote;
   }
 
-  cancelLine(): void {
-    const engine = this.#engines[this.#focused]?.engine;
-    engine?.cancelLine();
-    this.#lineChanged(engine?.awaitedLine);
+  /**
+   * What the one command line (`CommandLine.tsx`) is opened with here: this
+   * view's engine is what it runs in; `focus` gives the page its keys back.
+   * A view has no `:` line, no DevHub commands to run and nothing of the
+   * Editor's to complete.
+   */
+  lineContext(kind: CmdlineKind, focus: () => void): LineContext {
+    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    if (one === undefined) throw new Error("view keys: a line with no engine");
+    const target: LineTarget = {
+      handleLine: (text) => {
+        endIncsearch(this.#highlightHost(one));
+        this.#lineScroll = undefined;
+        this.#setNote(undefined);
+        one.engine.handleLine(text);
+        this.#lineChanged(one.engine.awaitedLine);
+        this.#messageChanged(one.engine.message);
+      },
+      cancelLine: () => {
+        endIncsearch(this.#highlightHost(one));
+        const scroll = this.#lineScroll;
+        if (scroll !== undefined) {
+          one.side.editor.setScrollPosition({
+            scrollTop: scroll.top,
+            scrollLeft: scroll.left,
+          });
+        }
+        this.#lineScroll = undefined;
+        this.#setNote(undefined);
+        one.engine.cancelLine();
+        this.#lineChanged(one.engine.awaitedLine);
+      },
+      lineOpened: () => {
+        this.#lineScroll = {
+          top: one.view.geometry.targetScrollTop(),
+          left: one.side.editor.getScrollLeft(),
+        };
+      },
+      lineEdited: () => undefined,
+      previewSearch: (kind, text) => {
+        if (kind === ":") return;
+        const set = one.engine.cursors;
+        this.#setNote(
+          previewLineSearch(
+            this.#highlightHost(one),
+            (pos) => {
+              one.view.reveal(pos, "centerIfOutside");
+            },
+            kind,
+            text,
+            set.cursors[set.primary].head,
+          ),
+        );
+      },
+      focus,
+    };
+    const { registers, options } = one.services;
+    return {
+      target,
+      entries: () => Promise.resolve([]),
+      editorCommands: [],
+      history: cmdlineEnv(one.services, one.buffer).history(kind),
+      runDevHub: (line) => {
+        throw new Error(`a view's ${kind} line ran DevHub's ${line}`);
+      },
+      cancel: () => undefined,
+      commands: this.options.page.commands,
+      shared: {
+        registers,
+        options,
+        state: new StateStore(),
+        hub: new EditorHub(),
+      },
+    };
   }
 
   /** The node's actions as `g?` lists them, the refused with why. */
@@ -434,6 +521,29 @@ export class ViewKeys implements PageView {
       ...(merged.old === undefined ? {} : { old: merged.old }),
       ...(merged.new === undefined ? {} : { new: merged.new }),
     };
+  }
+
+  #highlightHost(one: SideEngine): HighlightHost {
+    const { options, state } = one.services;
+    return {
+      buffer: one.buffer,
+      view: one.view,
+      option: (ref) => options.get(ref.name, one.buffer) as never,
+      get: (ref) => state.get(ref, one.buffer.id),
+      set: (ref, value) => {
+        state.set(ref, one.buffer.id, value);
+      },
+    };
+  }
+
+  #setNote(note: LineNote | undefined): void {
+    if (
+      note?.text === this.#lineNote?.text &&
+      note?.error === this.#lineNote?.error
+    )
+      return;
+    this.#lineNote = note;
+    this.#changed();
   }
 
   #messageChanged(message: Message | undefined): void {

@@ -1,26 +1,23 @@
 /**
- * Tab completion of the `:` line (`docs/editor.md` "The command line"): pure,
- * no I/O. The page gives it what it can complete from (`CompletionSource`:
+ * The Editor's own completion of the lines its commands read
+ * (`docs/keybindings.md` "The command line": past the name of an ex
+ * command, the command line asks it, `page/lineCompletion.ts`): pure, no
+ * I/O. The page gives it what it can complete from (`CompletionSource`:
  * the registry, the buffers, a directory's listing the page fetched from the
- * Workspace's machine) and draws the menu (`page/CompletionMenu.tsx`).
+ * Workspace's machine); the items are drawn in the Editor's completion menu.
  *
  * - **Where**: the line up to the caret is read as an ex line
  *   (`parseExLine`). A caret at the end of a command's name completes the
  *   command's name; one in the argument of a command that says what it
  *   takes (`ExSpec.complete`: `file`, `option`, `buffer`) completes the
  *   blank-separated word it is in. Anything else has no completion.
- * - **What**: commands by name; settings by key (`:set`'s first word); files of the typed directory
- *   (`fileNames.ts`); the listed buffers by name.
- * - **Keys**: `<Tab>` puts the first match in the line (`'wildmode'`
- *   `full`), the next `<Tab>` the next, past the last the line as typed
- *   again; `<S-Tab>` goes the other way. An edit ends the cycle. A lone
- *   directory completed goes on with its entries at the next `<Tab>`.
- * - **The menu** is every match, shown as the line is typed (`menuFor`).
+ * - **What**: commands by name (a command after `|`); settings by key
+ *   (`:set`'s first word); files of the typed directory (`fileNames.ts`);
+ *   the listed buffers by name.
  */
 
 import { completionTarget, completeNames, type NameEnv } from "./fileNames";
 import { parseExLine } from "./ex/parse";
-import type { CmdlineEnv, CmdlineState } from "./cmdline";
 import type { Registry } from "./registry";
 import {
   SETTING_COMMANDS,
@@ -335,175 +332,4 @@ export function candidatesAt(
       break;
   }
   return all.slice(0, MAX_CANDIDATES);
-}
-
-// ---- cycling -------------------------------------------------------------------------
-
-/** A `<Tab>` cycle: the line as typed, the matches, and which one is in the line. */
-export interface CompletionSession {
-  readonly site: CompletionSite;
-  readonly candidates: readonly Candidate[];
-  /** The line and caret before the first `<Tab>`. */
-  readonly original: { readonly text: string; readonly caret: number };
-  /** The match in the line, or -1 for the line as typed. */
-  readonly index: number;
-  /** The line the cycle put there: an edit after it ends the cycle. */
-  readonly shown: string;
-}
-
-function place(
-  session: Omit<CompletionSession, "shown">,
-  state: CmdlineState,
-): { state: CmdlineState; session: CompletionSession } {
-  const { site, candidates, original, index } = session;
-  if (index < 0) {
-    return {
-      state: {
-        ...state,
-        text: original.text,
-        caret: original.caret,
-        walk: undefined,
-      },
-      session: { ...session, shown: original.text },
-    };
-  }
-  const text =
-    original.text.slice(0, site.from) +
-    candidates[index].text +
-    original.text.slice(original.caret);
-  return {
-    state: {
-      ...state,
-      text,
-      caret: site.from + candidates[index].text.length,
-      walk: undefined,
-    },
-    session: { ...session, shown: text },
-  };
-}
-
-/** Whether `session` is still the line's cycle (nothing was typed since). */
-export function continues(
-  session: CompletionSession | undefined,
-  state: CmdlineState,
-): session is CompletionSession {
-  return session !== undefined && session.shown === state.text;
-}
-
-/**
- * `<Tab>` (`"next"`) or `<S-Tab>` on `state`: the line with the next match
- * and the cycle it is in, or `undefined` when there is nothing to complete
- * (Vim beeps).
- */
-export function completeStep(
-  session: CompletionSession | undefined,
-  state: CmdlineState,
-  direction: "next" | "previous",
-  source: CompletionSource,
-): { state: CmdlineState; session: CompletionSession } | undefined {
-  if (state.kind !== ":") return undefined;
-  if (continues(session, state)) {
-    const n = session.candidates.length;
-    const dived =
-      n === 1 &&
-      direction === "next" &&
-      session.index === 0 &&
-      session.candidates[0].kind === "directory";
-    if (!dived) {
-      // -1, 0 … n-1 round: past either end is the line as typed
-      let index = session.index + (direction === "next" ? 1 : -1);
-      if (index >= n) index = -1;
-      else if (index < -1) index = n - 1;
-      return place({ ...session, index }, state);
-    }
-  }
-  const site = completionSite(state.text, state.caret, source.registry);
-  if (site === undefined) return undefined;
-  const candidates = candidatesAt(site, source);
-  if (candidates.length === 0) return undefined;
-  const original = { text: state.text, caret: state.caret };
-  return place(
-    {
-      site,
-      candidates,
-      original,
-      index: direction === "next" ? 0 : candidates.length - 1,
-    },
-    state,
-  );
-}
-
-/** A mutable place for the cycle, which the page keeps for the life of one line. */
-export interface CompletionHolder {
-  session: CompletionSession | undefined;
-}
-
-/** `CmdlineEnv.complete` over `source`, keeping its cycle in `holder`. */
-export function completer(
-  source: CompletionSource,
-  holder: CompletionHolder,
-): NonNullable<CmdlineEnv["complete"]> {
-  return (state, direction) => {
-    const step = completeStep(holder.session, state, direction, source);
-    if (step === undefined) return undefined;
-    holder.session = step.session;
-    return step.state;
-  };
-}
-
-// ---- the menu ------------------------------------------------------------------------
-
-/** What the menu shows for the line. */
-export interface Menu {
-  readonly site: CompletionSite;
-  readonly candidates: readonly Candidate[];
-  /** The match in the line, or -1 for none. */
-  readonly selected: number;
-}
-
-/**
- * The matches to show for `state`: the cycle's while one is on, else those
- * of the word being typed. A word not typed yet (a bare `:`) shows none,
- * nor does one already complete.
- */
-export function menuFor(
-  state: CmdlineState,
-  session: CompletionSession | undefined,
-  source: CompletionSource,
-): Menu | undefined {
-  if (state.kind !== ":") return undefined;
-  if (continues(session, state)) {
-    return session.index < 0 && session.candidates.length === 0
-      ? undefined
-      : {
-          site: session.site,
-          candidates: session.candidates,
-          selected: session.index,
-        };
-  }
-  const site = completionSite(state.text, state.caret, source.registry);
-  if (site === undefined || site.typed === "") return undefined;
-  const candidates = candidatesAt(site, source);
-  if (candidates.length === 0) return undefined;
-  if (candidates.length === 1 && candidates[0].text === site.typed) {
-    return undefined;
-  }
-  return { site, candidates, selected: -1 };
-}
-
-/** The line with match `index` of `menu` in it (a pick with the pointer), as the cycle has it. */
-export function pick(
-  menu: Menu,
-  state: CmdlineState,
-): { state: CmdlineState; session: CompletionSession } {
-  const original = { text: state.text, caret: state.caret };
-  return place(
-    {
-      site: menu.site,
-      candidates: menu.candidates,
-      original,
-      index: menu.selected,
-    },
-    state,
-  );
 }

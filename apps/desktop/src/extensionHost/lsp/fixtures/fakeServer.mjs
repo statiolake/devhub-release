@@ -6,8 +6,9 @@
 // - a hover in a document holding SLOW is answered only by a cancel
 //   (RequestCancelled);
 // - every open and change publishes one diagnostic naming the version;
-// - `initialized` asks `workspace/configuration` (section `fake`) and says
-//   `window/showMessage` with what it was given;
+// - `initialized` logs `window/logMessage` (info: `[certificates] Removed 2
+//   expired certificates`), then asks `workspace/configuration` (section
+//   `fake`) and says `window/showMessage` with what it was given;
 // - a rename renames the document's first word, at the version it has;
 // - a change whose text holds APPLY sends `workspace/applyEdit` (a file
 //   `made.txt` beside the document created, the change's first line
@@ -128,6 +129,14 @@ function handle(message) {
       });
       return;
     case "initialized":
+      // A log line, as servers send them at their start: the trace's alone.
+      send({
+        method: "window/logMessage",
+        params: {
+          type: 3,
+          message: "[certificates] Removed 2 expired certificates",
+        },
+      });
       void ask("workspace/configuration", {
         items: [{ section: "fake" }],
       }).then((answer) =>

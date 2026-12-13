@@ -36,6 +36,14 @@ function goplsStream(): TraceStream {
     host: "machine+toolchain",
     server: "gopls",
     root: "/w",
+    init: {
+      at: T0 + 4,
+      client: "DevHub",
+      root: "file:///w",
+      initOptions: [],
+      server: "gopls v0.20.0",
+      capabilities: ["completion", "hover"],
+    },
     entries: [
       entry(1, 0, {
         source: "devhub",
@@ -201,9 +209,10 @@ describe("the transcript", () => {
         "# server: gopls (gopls v0.20.0)",
         "# root: /w",
         "# host: machine+toolchain",
+        "# client: DevHub; initializationOptions: (none)",
         "# capabilities: completion, hover",
         "# DevHub 0.1.0, Electron 44.12.2",
-        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly; time in seconds since the first line; secrets are ‹redacted›",
+        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ‹redacted›",
         "+0.000 · devhub: started: /usr/bin/gopls (pid 42) in /w",
         "+0.004 → initialize #0 file:///w, DevHub",
         "+0.161 ← initialize #0 157ms gopls v0.20.0, 2 capabilities",
@@ -263,6 +272,108 @@ describe("the transcript", () => {
     ]);
   });
 
+  it("of a record kept while off: the header from the kept initialize, words whole, an anomaly said again counted, each line at its time", () => {
+    const long = `[fetchCompletions] Request 39ee at <https://proxy.example.test/v1/engines/some-model/completions> finished with 200 status after ${"9".repeat(160)} ms`;
+    const stream: TraceStream = {
+      key: "ui/copilot/w#1",
+      host: "ui",
+      server: "copilot",
+      root: "/w",
+      init: {
+        at: T0 - 60_000,
+        client: "DevHub 0.1.0",
+        root: "file:///w",
+        initOptions: ["editorInfo", "editorPluginInfo"],
+        server: "GitHub Copilot Language Server 1.576.0",
+        capabilities: [
+          "executeCommand",
+          "inlineCompletion",
+          "textDocumentSync",
+        ],
+      },
+      entries: [
+        entry(1, 0, {
+          kind: "notification",
+          dir: "in",
+          method: "window/logMessage",
+          summary: "warning: [relatedFiles] unknown language go",
+          payload: { type: 2, message: "[relatedFiles] unknown language go" },
+        }),
+        entry(2, 0, {
+          source: "anomaly",
+          text: "the notification statusNotification, which nothing here hears",
+          repeats: 6,
+          lastAt: T0 + 1_364,
+        }),
+        entry(3, 277, {
+          kind: "notification",
+          dir: "in",
+          method: "window/logMessage",
+          summary: `info: ${long.slice(0, 160)}…`,
+          payload: { type: 3, message: long },
+        }),
+        entry(4, 300, {
+          kind: "error",
+          dir: "in",
+          method: "checkQuota",
+          id: 3,
+          summary: "-32603 internal error: Not signed in",
+          payload: { code: -32603, message: "Not signed in\nsign in first" },
+        }),
+        entry(5, 22_446, {
+          source: "devhub",
+          text: "recording the conversation (a page wants the LSP trace)",
+        }),
+      ],
+    };
+    const rows = traceRows([stream], { kinds: ALL_KINDS, text: "", doc: "" });
+    expect(transcript(rows, [stream], new Set(), {}, T0 + 30_000)).toBe(
+      [
+        "# DevHub LSP trace",
+        "# server: copilot (GitHub Copilot Language Server 1.576.0)",
+        "# root: /w",
+        "# host: ui",
+        "# client: DevHub 0.1.0; initializationOptions: editorInfo, editorPluginInfo",
+        "# capabilities: executeCommand, inlineCompletion, textDocumentSync",
+        "# DevHub ?, Electron ?",
+        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ‹redacted›",
+        "+0.000 ← window/logMessage warning: [relatedFiles] unknown language go",
+        "+0.000 ! anomaly: the notification statusNotification, which nothing here hears × 6, last +1.364",
+        `+0.277 ← window/logMessage info: ${long.slice(0, 160)}…`,
+        `    | ${long}`,
+        "+0.300 ← error checkQuota #3 -32603 internal error: Not signed in",
+        "    | Not signed in",
+        "    | sign in first",
+        "+22.446 · devhub: recording the conversation (a page wants the LSP trace)",
+        "",
+      ].join("\n"),
+    );
+    // A server never started, or not answered yet, says so.
+    const bare: TraceStream = { ...stream, init: undefined };
+    expect(
+      transcript(
+        traceRows([bare], { kinds: ALL_KINDS, text: "", doc: "" }),
+        [bare],
+        new Set(),
+        {},
+        T0,
+      ),
+    ).toContain("# capabilities: (not started)");
+    const asking = {
+      ...stream,
+      init: { ...stream.init!, capabilities: undefined },
+    };
+    expect(
+      transcript(
+        traceRows([asking], { kinds: ALL_KINDS, text: "", doc: "" }),
+        [asking],
+        new Set(),
+        {},
+        T0,
+      ),
+    ).toContain("# capabilities: (no initialize answer yet)");
+  });
+
   it("reads DevHub's and Electron's versions from the user agent", () => {
     expect(
       versionsOf(
@@ -314,7 +425,7 @@ describe("the page's copy", () => {
     expect(hosts.levels).toEqual([{ on: true, full: [] }]);
     await flush();
     expect(store.streams().map((one) => one.entries.length)).toEqual([1]);
-    // What a host adds: a line already had is dropped.
+    // What a host adds: a line already had replaces it.
     store.entries("machine", [
       {
         server: "gopls",
@@ -340,6 +451,59 @@ describe("the page's copy", () => {
       on: true,
       full: ["textDocument/didOpen"],
     });
+  });
+
+  it("takes a line counted again in place, by its seq, and keeps the server's initialize", async () => {
+    const hosts = new FakeHosts();
+    const init = {
+      at: T0,
+      client: "DevHub",
+      root: "file:///w",
+      initOptions: [],
+      server: "copilot 1",
+      capabilities: ["inlineCompletion"],
+    };
+    hosts.records.set("ui", [
+      {
+        server: "copilot",
+        root: "/w",
+        init,
+        entries: [
+          entry(1, 0, { source: "anomaly", text: "unheard" }),
+          entry(2, 1, { text: "b" }),
+        ],
+      },
+    ]);
+    const store = new LspTraceStore(hosts, (failure) => {
+      throw failure;
+    });
+    store.connected("ui");
+    store.open();
+    await flush();
+    store.entries("ui", [
+      {
+        server: "copilot",
+        root: "/w",
+        entries: [
+          entry(1, 0, {
+            source: "anomaly",
+            text: "unheard",
+            repeats: 2,
+            lastAt: T0 + 5,
+          }),
+          entry(3, 6, { text: "c" }),
+        ],
+      },
+    ]);
+    const [copy] = store.streams();
+    expect(
+      copy!.entries.map((one) => [one.seq, one.text, one.repeats]),
+    ).toEqual([
+      [1, "unheard", 2],
+      [2, "b", undefined],
+      [3, "c", undefined],
+    ]);
+    expect(copy!.init).toEqual(init);
   });
 
   it("keeps a host's earlier end's copy apart from its new one, and clears both ends", async () => {

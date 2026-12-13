@@ -41,7 +41,7 @@
  */
 
 import { END_OF_OPTIONS, optionShaped } from "../main/cli/words.js";
-import { score } from "./fuzzy.js";
+import { fuzzyMatch } from "./fuzzy.js";
 import {
   coerceJson,
   coerceString,
@@ -674,6 +674,51 @@ export function readLine(table: CommandTable, line: string): ReadResult {
   });
 }
 
+/**
+ * What a line DevHub ran says back, nothing when it ran: refused, with why
+ * (the line opens again with it), or a command's usage (`--help`), the
+ * output of `:{name} --help`. Where it shows is where the line was opened
+ * (`docs/keybindings.md` "Where it is typed").
+ */
+export type LineAnswer =
+  | { readonly kind: "refused"; readonly why: string }
+  | { readonly kind: "help"; readonly command: string; readonly text: string };
+
+/**
+ * Who runs a typed line: what its head names decides, the same wherever the
+ * line was typed. A command that needs no Editor is DevHub's, and main runs
+ * it through the path its key takes. Any other line is the Editor's: the
+ * Editor it was typed in reads it (an ex command, a range alone, `:!`),
+ * and where there is no Editor it is refused, saying why.
+ */
+export type LineRunner =
+  | { readonly kind: "devhub" }
+  | { readonly kind: "editor" }
+  | { readonly kind: "refused"; readonly message: string };
+
+export function whoRuns(
+  table: CommandTable,
+  line: string,
+  editor: boolean,
+): LineRunner {
+  const command = readHead(table, line).command;
+  if (command !== undefined && command.needs !== "editor")
+    return { kind: "devhub" };
+  if (editor) return { kind: "editor" };
+  if (command !== undefined)
+    return { kind: "refused", message: needsAnEditor(command.name) };
+  const read = readLine(table, line);
+  return {
+    kind: "refused",
+    message: read.kind === "refused" ? read.message : "no command",
+  };
+}
+
+/** Why an Editor's command is refused where there is no Editor. */
+export function needsAnEditor(name: string): string {
+  return `${name} はエディタのコマンドです: ここにエディタはありません`;
+}
+
 function readTokens(
   command: CommandDeclaration,
   lexed: Lexed | Refusal,
@@ -829,8 +874,10 @@ function ranked(
       seen.add(item.insert);
       return true;
     })
-    .map((item) => ({ item, s: typed === "" ? 1 : score(text(item), typed) }))
-    .filter((x) => x.s > 0)
+    .flatMap((item) => {
+      const match = fuzzyMatch(typed, text(item), { path: true });
+      return match === undefined ? [] : [{ item, s: match.score }];
+    })
     .sort((a, b) => b.s - a.s)
     .map((x) => x.item);
 }

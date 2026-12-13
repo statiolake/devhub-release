@@ -10,10 +10,16 @@
  *   in the host's memory only. It is never written anywhere; a page reads it
  *   (`lsp/trace/read`) and hears what is added (`lsp/trace/entries`).
  * - **The level.** Messages are recorded while a page wants them (its view
- *   is open, or `editor.lsp_trace`); otherwise a message costs one check.
- *   What the server says to the person (`window/logMessage`,
+ *   is open, or `editor.lsp_trace`); otherwise a message costs a check or
+ *   two. What the server says to the person (`window/logMessage`,
  *   `window/showMessage`, stderr) and what happens to its process are
- *   always kept, as the server's log always was.
+ *   always kept, as the server's log always was, each at its own time; so
+ *   is its last `initialize` in short (`LspTraceInit`, once per start), so
+ *   a record from before recording began still says what the server is.
+ * - **An anomaly said again** word for word is kept once, at its first
+ *   time, counting the times (`repeats`) and the last (`lastAt`): a
+ *   notification nothing hears is one finding per (server, method), not a
+ *   line per message, and none is dropped.
  * - **Cut.** A string longer than `TRACE_STRING` characters, an array longer
  *   than `TRACE_ITEMS` and whatever is past `TRACE_NODES` values are cut,
  *   saying so in place and the payload's whole size; a method the page asks
@@ -31,6 +37,7 @@ import {
   LSP_TRACE_ENTRIES as TRACE_ENTRIES,
   type JsonValue,
   type LspTraceEntry,
+  type LspTraceInit,
   type LspTraceLevel,
   type LspTraceStream,
 } from "../../ipc/extensionHost.js";
@@ -526,6 +533,23 @@ export function summaryOf(
   return redactText(firstLine(summary, 240), known);
 }
 
+/** `name version`, of an `{ name, version }` (`clientInfo`, `serverInfo`). */
+function nameOf(info: unknown): string | undefined {
+  const one = record(info);
+  if (typeof one?.["name"] !== "string") return undefined;
+  return typeof one["version"] === "string"
+    ? `${one["name"]} ${one["version"]}`
+    : one["name"];
+}
+
+/** A server's capabilities by name: those it has (not `false` or `null`), `Provider` dropped, sorted. */
+export function capabilityNames(capabilities: unknown): string[] {
+  return Object.entries(record(capabilities) ?? {})
+    .filter(([, value]) => value !== false && value !== null)
+    .map(([name]) => name.replace(/Provider$/u, ""))
+    .sort();
+}
+
 // ---- the record ------------------------------------------------------------------
 
 /** What a connection records into (`LspConnectionOptions.trace`). */
@@ -573,6 +597,11 @@ export class TraceRing implements TraceSink {
   readonly #asked = new Map<string, Asked>();
   /** A stderr line not ended yet. */
   #stderr = "";
+  /** Its last `initialize`, in short; and the id of that request while unanswered. */
+  #init: LspTraceInit | undefined;
+  #initId: unknown;
+  /** Each anomaly's line by its text, while the line is in the record: one said again counts there. */
+  readonly #anomalies = new Map<string, number>();
 
   constructor(owner: LspTrace, server: string, root: string) {
     this.#owner = owner;
@@ -584,6 +613,11 @@ export class TraceRing implements TraceSink {
     return this.#entries;
   }
 
+  /** Its last `initialize`, in short; none before its first start. */
+  get init(): LspTraceInit | undefined {
+    return this.#init;
+  }
+
   /** How many characters it holds, as its limit counts them. */
   get chars(): number {
     return this.#chars;
@@ -592,6 +626,15 @@ export class TraceRing implements TraceSink {
   message(dir: "out" | "in", message: unknown): void {
     const m = record(message);
     const method = typeof m?.["method"] === "string" ? m["method"] : undefined;
+    // Its `initialize`, whatever the level: once per start.
+    if (method === "initialize" && dir === "out") this.#asking(m!);
+    else if (
+      this.#initId !== undefined &&
+      method === undefined &&
+      dir === "in" &&
+      m?.["id"] === this.#initId
+    )
+      this.#answered(m);
     if (!this.#owner.on) {
       // Off: nothing waits for its answer, and only what is always kept is.
       if (this.#asked.size > 0) this.#asked.clear();
@@ -710,22 +753,72 @@ export class TraceRing implements TraceSink {
     this.#system("stderr", line);
   }
 
+  /** Forget its lines (not what its last `initialize` said: the server is as it was). */
   clear(): void {
     this.#entries = [];
     this.#costs = [];
     this.#chars = 0;
     this.#asked.clear();
+    this.#anomalies.clear();
+  }
+
+  #asking(m: Record<string, unknown>): void {
+    const known = this.#owner.known;
+    const params = record(m["params"]);
+    const root = params?.["rootUri"] ?? params?.["rootPath"];
+    this.#initId = m["id"];
+    this.#init = {
+      at: Date.now(),
+      client: redactText(nameOf(params?.["clientInfo"]) ?? "?", known),
+      root: redactText(typeof root === "string" ? root : "(none)", known),
+      initOptions: Object.keys(
+        record(params?.["initializationOptions"]) ?? {},
+      ).sort(),
+    };
+  }
+
+  #answered(m: Record<string, unknown>): void {
+    this.#initId = undefined;
+    const init = this.#init;
+    if (init === undefined) return;
+    if ("error" in m) {
+      this.#init = {
+        ...init,
+        error: summaryOf("error", "initialize", m["error"], this.#owner.known),
+      };
+      return;
+    }
+    const result = record(m["result"]);
+    const server = nameOf(result?.["serverInfo"]);
+    this.#init = {
+      ...init,
+      ...(server === undefined
+        ? {}
+        : { server: redactText(server, this.#owner.known) }),
+      capabilities: capabilityNames(result?.["capabilities"]),
+    };
   }
 
   #system(source: "stderr" | "devhub" | "anomaly", text: string): void {
-    this.#push({
-      seq: 0,
-      at: Date.now(),
-      kind: "system",
-      source,
-      summary: "",
-      text: keptText(text, false, this.#owner.known).text,
-    });
+    const at = Date.now();
+    const kept = keptText(text, false, this.#owner.known).text;
+    if (source === "anomaly") {
+      const seq = this.#anomalies.get(kept);
+      if (seq !== undefined && this.#again(seq, at)) return;
+    }
+    this.#push({ seq: 0, at, kind: "system", source, summary: "", text: kept });
+    if (source === "anomaly") this.#anomalies.set(kept, this.#seq);
+  }
+
+  /** The anomaly at `seq` said again at `at`: counted on its line. Whether that line is still here. */
+  #again(seq: number, at: number): boolean {
+    const index = seq - (this.#entries[0]?.seq ?? seq + 1);
+    const entry = this.#entries[index];
+    if (entry?.seq !== seq) return false;
+    const counted = { ...entry, repeats: (entry.repeats ?? 1) + 1, lastAt: at };
+    this.#entries[index] = counted;
+    this.#owner.added(this, counted);
+    return true;
   }
 
   #message(
@@ -766,8 +859,13 @@ export class TraceRing implements TraceSink {
       this.#entries.length > 1 &&
       (this.#entries.length > TRACE_ENTRIES || this.#chars > TRACE_CHARS)
     ) {
-      this.#entries.shift();
+      const gone = this.#entries.shift();
       this.#chars -= this.#costs.shift() ?? 0;
+      if (
+        gone?.source === "anomaly" &&
+        this.#anomalies.get(gone.text ?? "") === gone.seq
+      )
+        this.#anomalies.delete(gone.text ?? "");
     }
     this.#owner.added(this, numbered);
   }
@@ -834,6 +932,7 @@ export class LspTrace {
       server: ring.server,
       root: ring.root,
       entries: [...ring.entries],
+      ...(ring.init === undefined ? {} : { init: ring.init }),
     }));
   }
 
@@ -861,6 +960,7 @@ export class LspTrace {
       server: ring.server,
       root: ring.root,
       entries,
+      ...(ring.init === undefined ? {} : { init: ring.init }),
     }));
     this.#queued.clear();
     for (const [page, level] of this.#pages)

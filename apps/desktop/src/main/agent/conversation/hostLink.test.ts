@@ -1,9 +1,19 @@
 /** The host and its link (`hostLink.suite.ts`), on this machine. */
 
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ORCHESTRATOR_CHARTER } from "../../orchestrator/orchestratorCharter.js";
-import { argvWords } from "./hostScript.js";
+import { ENDING_SCRIPT, argvWords } from "./hostScript.js";
 import { AWKWARD_WORDS, describeHostLink } from "./hostLink.suite.js";
 
 describe("an argv as the host is given it", () => {
@@ -29,6 +39,44 @@ describe("an argv as the host is given it", () => {
 
 	it("refuses a NUL, which no argv can hold", () => {
 		expect(() => argvWords(["a\0b"])).toThrow("NUL");
+	});
+});
+
+describe("the ending of a host", () => {
+	it("is the exit the host wrote as it ended between the two looks, not a vanishing", () => {
+		const root = mkdtempSync(
+			join(
+				fileURLToPath(new URL("../../../../../../.spike/", import.meta.url)),
+				"devhub-ending-",
+			),
+		);
+		try {
+			const directory = join(root, "state");
+			const shims = join(root, "bin");
+			mkdirSync(directory);
+			mkdirSync(shims);
+			// A host that is gone: a process that has already been waited for.
+			const gone = spawnSync("/bin/sh", ["-c", ":"]).pid;
+			writeFileSync(join(directory, "pid"), `${String(gone)}\n`);
+			// The host's last act, `exit`, lands just as its pid is read: after
+			// the first look for it and before the check that the host is alive.
+			writeFileSync(
+				join(shims, "cat"),
+				`#!/bin/sh\ncase $1 in */pid) printf '3\\n' >"\${1%/pid}/exit" ;; esac\nPATH=${process.env.PATH ?? ""} exec cat "$@"\n`,
+			);
+			chmodSync(join(shims, "cat"), 0o755);
+			const verdict = execFileSync(
+				"/bin/sh",
+				["-c", ENDING_SCRIPT, "devhub-agent-ending", directory],
+				{
+					encoding: "utf8",
+					env: { ...process.env, PATH: `${shims}:${process.env.PATH ?? ""}` },
+				},
+			);
+			expect(verdict.split("\n")[0]).toBe("exit 3");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

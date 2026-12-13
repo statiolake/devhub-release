@@ -10,7 +10,6 @@
  * and makes the other page's editors.
  */
 
-import type { Table, TableRow } from "../core/table";
 import { leaf, windowsOf } from "./layout";
 import {
   addEntry,
@@ -322,34 +321,6 @@ export function tabLabel(session: Session, tab: TabPage): string {
   const entry = win && session.buffers.get(win.buffer);
   if (!entry) return "[無名]";
   return bufferName(session, entry);
-}
-
-/** `:tabs` as a table: a row per window, with its tab page's number; the current window marked. */
-export function tabsTable(session: Session): Table {
-  const here = currentWindow(session).id;
-  const rows = session.tabPages.flatMap((tab, i) =>
-    windowsOf(tab.layout).map((w, j): TableRow => {
-      const win = session.windows.get(w);
-      const entry = win && session.buffers.get(win.buffer);
-      return {
-        cells: [
-          j === 0 ? String(i + 1) : "",
-          entry ? bufferName(session, entry) : "[無名]",
-          { text: entry?.modified === true ? "modified" : "", dim: true },
-        ],
-        ...(w === here ? { current: true } : {}),
-      };
-    }),
-  );
-  return {
-    title: "タブページ",
-    columns: [
-      { label: "タブ", align: "end" },
-      { label: "ウインドウ" },
-      { label: "状態" },
-    ],
-    rows,
-  };
 }
 
 /**

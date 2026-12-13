@@ -1711,12 +1711,14 @@ export function AgentsSection({
                   ["claude", "Claude"],
                   ["cursor", "Cursor"],
                   ["opencode", "OpenCode"],
+                  ["acp", "ACP エージェント（GUI のみ）"],
                   ["custom", "その他（状態なし）"],
                 ]}
                 onChange={(kind) => {
-                  // A kind with no GUI takes the profile back to the terminal,
-                  // on screen in the row below, rather than keeping a default
-                  // the file would refuse.
+                  // A kind without the profile's presentation takes the first
+                  // it has (a kind with no GUI the terminal, `acp` the GUI),
+                  // on screen in the row below, rather than keeping a
+                  // presentation the file would refuse.
                   replace({
                     ...profile,
                     kind,
@@ -1724,12 +1726,15 @@ export function AgentsSection({
                       profile.presentation === "default" ||
                       presentationsFor(kind).includes(profile.presentation)
                         ? profile.presentation
-                        : "tui",
+                        : presentationsFor(kind)[0]!,
                   });
                 }}
               />
             </Row>
-            <Row label="表示方法" help="GUI は Claude と Codex のみ。">
+            <Row
+              label="表示方法"
+              help="GUI は Claude・Codex・OpenCode・Cursor・ACP エージェントのみ。ACP エージェントは GUI のみ。"
+            >
               <Popup
                 label="エージェントの表示方法"
                 value={profile.presentation}
@@ -1837,7 +1842,8 @@ function defaultPresentationOf(
   kind: SettingsAgentProfileWire["kind"],
   wanted: "tui" | "gui",
 ): "tui" | "gui" {
-  return presentationsFor(kind).includes(wanted) ? wanted : "tui";
+  const offered = presentationsFor(kind);
+  return offered.includes(wanted) ? wanted : offered[0]!;
 }
 
 /**

@@ -1355,8 +1355,9 @@ one extension's own declared fact.
   text when the server's `save.includeText` asks.
 - **Paths.** `PathMap` both ways (`pathMapFromMounts` of the mounts): a
   machine file in through the binds, a `toolchain` file as it is; a
-  machine file no mount holds is never sent, and said once (`lsp/message`
-  and the host's log). In an answer a path maps out, or is
+  machine file no mount holds is never sent, and said as how its servers
+  stand for it (`none`, `lsp/standing`) as long as it is open, and in the
+  host's log. In an answer a path maps out, or is
   `{ on: "toolchain" }`. Diagnostics are matched to documents by the
   decoded path, not the URI's spelling.
 - **Requests.** `lsp/request` → the feature's method
@@ -1418,9 +1419,10 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   servers.
 - **`:lsp`** (`core/ex/commands/lsp.ts`, the core's `ExContext.lsp:
 LspHost`, given as `createEngine({ lsp })`; the page's in
-  `page/languageServers.ts` over `PageHosts.info`/`act`):
-  `:lsp [info]` a table (name, host, state, root, pid, documents,
-  restarts, message; a configured server with no document is `idle`),
+  `page/languageServers.ts` over `PageHosts.view`/`act`):
+  `:lsp [info]` is how every server stands for the current buffer
+  ("How a server stands for a document" below), in its output buffer
+  (`editor.md` "Command output"), kept up to date while it is open;
   `:lsp restart [name]`, `:lsp stop [name]` (every server without a name;
   `Restarted …`, `Stopped …`, or `No language server is running to …`),
   `:lsp trace [name]` the LSP trace ("The LSP trace"). Each
@@ -1429,6 +1431,48 @@ server is named … here`. New rows: `host/configuration`, `lsp/info`,
   `lsp/restart`, `lsp/stop`, `lsp/trace/*`, `lsp/ask`, `lsp/showDocument`,
   `lsp/applyEdit` (requests), `lsp/message`, `lsp/progress`
   (notifications); `LspServerInfo` is unchanged.
+- **How a server stands for a document** (`lsp/standing`, `LspStanding`).
+  What decides whether a server serves a document — the host's
+  `LspClient` (`#serve`, `#placement`, `#standing`), the page's
+  `syncHosts` (which buffers are sent at all) and main (which servers a
+  host is given) — also says so, and `:lsp info` and the status item show
+  what it said; nothing works it out again. For each open document the
+  host tells its page, whenever it changes, every server of the document's
+  language with its state and why it is not serving it:
+  - `running` / `starting` / `stopping`, with the root, pid, documents and
+    restarts of its instance for the document's root (`disable: …` beside a
+    running one that has features switched off);
+  - `failed`: its program not found on `PATH` (the directories searched),
+    not trusted in its folder (main's `host/program` refusal), past the
+    restart rule (its last stderr), or made `unavailable` by main (a package
+    that could not be installed, an extension not delivered, `${root}` not
+    mounted, `${node}` not there);
+  - `installing`: main is installing its package (what, where, since when);
+    main sends `host/servers` again when the install ends, with its outcome
+    (`languageServersWire`);
+  - `stopped`: by `:lsp stop` (`:lsp restart` starts it again for the
+    documents it had), or its Workspace inactive (`host/suspend`);
+  - `off`: its `enabled_by` setting is false for the buffer (the page says
+    where it is set so), or its extension withholds it (`serving: false`,
+    its words);
+  - `none`: no root (`root_required`: which markers, from which folder),
+    the file in no mount of the container, the same path open in another
+    Workspace (a UI host's server), or (the page's) the buffer not a file,
+    not read yet, or in the large-file mode; or not for its language.
+
+  Beside the servers, `LspServers.problems` (`HostConfiguration.problems`,
+  `host/servers`) says what keeps servers away while it holds: the
+  settings file refused (the servers are those DevHub runs on instead),
+  an extension's server whose name is taken. The page adds the hosts not
+  connected (starting, disconnected, down) and a host that has not said
+  its servers yet. The status item lists every server configured for the
+  buffer's language, in the warning's colour while one is not serving it
+  (`failed`, `none`, `installing`) or something keeps servers away.
+- **Settings reach every host at once.** A change of
+  `[editor.language_servers]` (or of the extensions) is sent to every
+  running host (`ExtensionHosts.reconfigure`, `host/servers`): a server
+  whose definition changed is restarted, a new one given the open
+  documents; a refused settings file is said with them.
 - **Imports from `main/`.** The host imports one pure `main/` module,
   `main/runtime/pathMap.ts` (one fact in one place); `purity.test.ts`
   allows exactly it and checks that it imports nothing but `node:`. The
@@ -1447,17 +1491,18 @@ A `ui` part's servers, in the UI host on this Mac:
   extension's directory here, `${node}` this Mac's Node
   (`ExtensionHostsPorts.uiNode()`, `localRuntime().nodeProgram()`: the
   app's Electron, `{ ELECTRON_RUN_AS_NODE: "1" }`); a command using
-  `${root}`, or a name already taken, is not run, and said in main's log
-  and the UI host's. `partServersWire` resolves `${node}` too, with the
-  place's `nodeProgram()`; a Node unavailable there is said and the server
-  not run. `LspServerConfigWire.env` carries the program's environment,
+  `${root}` is `unavailable` with why (the host shows it `failed` for each
+  document of its languages), and a name already taken is one of the
+  host's `problems`. `partServersWire` resolves `${node}` too, with the
+  place's `nodeProgram()`; a Node unavailable there makes the server
+  `unavailable`. `LspServerConfigWire.env` carries the program's environment,
   set on top of the host's for that server only (the host still deletes
   `ELECTRON_RUN_AS_NODE` from its own). The UI host's `host/configuration`
   is `{ folder: null, servers, mounts: null }` (`UI_CONFIGURATION` is
   gone).
-- **Live.** The UI host lives as long as DevHub, so its servers are not
-  "the next host start's": main sends `host/servers` (main → the UI host)
-  after `reconfigure()` (an install, an Allow, a change of the extensions). `LspClient.reconfigure(servers)`: a server no longer
+- **Live.** No host's servers are "the next host start's": main sends
+  `host/servers` (main → every running host) after `reconfigure()` (an
+  install, an Allow, a change of the extensions or the settings). `LspClient.reconfigure(servers)`: a server no longer
   named, or named with another command, is stopped and forgotten
   (`#retire`); a new one is given every open document of its languages;
   the pages hear `lsp/serversChanged` and open or close their documents as
@@ -1483,8 +1528,9 @@ A `ui` part's servers, in the UI host on this Mac:
   pages holding its documents (every page when it holds none).
 - **One path, one document.** Two Workspaces may hold the same path (two
   machines, or the same folder twice). A server is sent one `didOpen` per
-  URI: the second page's document is not given to it, and that page is
-  told (`lsp/message`, a warning) and the server's log says so.
+  URI: the second page's document is not given to it, which is how the
+  server stands for it there (`none`, `lsp/standing`), and the server's
+  trace says so.
 - **A part's messages to them**. The broker is in the UI
   host, so there is no port between it and the UI host's client: `entry.ts`
   makes an in-process pair (`localChannels()` in `host.ts`: JSON-copied
@@ -1692,8 +1738,16 @@ the server's log is part.
   document its URI (`doc`). Around them, `system` lines: what DevHub did
   (`started: …`, the exit code or signal, `restarting (n)`, the program a
   setting chose), each stderr line, and every anomaly (a message nothing
-  hears, a request DevHub does not answer, stdout that is not LSP, a
-  response to no request in the record, a message that is not JSON-RPC).
+  hears and no part declares it ignores, a request DevHub does not answer,
+  stdout that is not LSP, a response to no request in the record, a
+  message that is not JSON-RPC).
+- **An anomaly said again** word for word is one line, at its first time,
+  counting the times (`repeats`) and the last (`lastAt`): the view shows
+  `× N, last <time>`, a transcript `× N, last +t`. So a notification nothing
+  hears is one finding per (server, method) however often it comes, and
+  none is dropped; once its line has left the record the next one is a new
+  line. Anomalies on a message (a response to no request) stay on their
+  messages, which are content.
 - **One record per server**, by (name, root), in the host's memory
   (`extensionHost/lsp/trace.ts`, `TraceRing`): the last 20,000 lines
   (`LSP_TRACE_ENTRIES`) or 8 MiB of payload and text (`TRACE_CHARS`),
@@ -1711,8 +1765,15 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
   first on each new end, before any document opens). Off, a message costs
   one check; what the server says to the person (`window/logMessage`,
   `window/showMessage`), its stderr and its process are kept all the
-  same, as the server's log always was. Each record says when recording
-  starts and stops, so a response to a request from before is understood.
+  same, as the server's log always was, each at the time it came (a
+  transcript counts from its first line). So is the server's last
+  `initialize` in short (`LspTraceInit`, one per start, sent with the
+  record): the client, the root, the keys of `initializationOptions` (not
+  their values), the server's name and version and its capabilities'
+  names, redacted as the record is. The transcript's header is read from
+  it, so a record from before recording began still says what the server
+  is. Each record says when recording starts and stops, so a response to
+  a request from before is understood.
 - **Redaction, by one rule** (`redact`, `redactText`): before anything is
   kept, a value is replaced with `‹redacted›` (the call log's mark) when
   its key names a secret (in lower case without separators, it ends in
@@ -1764,17 +1825,27 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
   # server: gopls (gopls v0.20.0)
   # root: /home/me/project
   # host: machine+toolchain
+  # client: DevHub 0.1.0; initializationOptions: (none)
   # capabilities: codeAction, completion, definition, hover, …
   # DevHub 0.1.0, Electron 44.12.2
-  # → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly; …
+  # → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); …
   +0.000 · devhub: started: /usr/bin/gopls (pid 4242) in /home/me/project
   +0.004 → initialize #0 file:///home/me/project, DevHub
   +0.161 ← initialize #0 157ms gopls v0.20.0, 31 capabilities
   +1.204 → textDocument/completion #7 main.go:5:3
   +1.246 ← textDocument/completion #7 42ms 42 items, incomplete
+  +1.250 ← window/logMessage warning: go.work: 2 modules replaced
+      | go.work: 2 modules replaced
+      | example.com/a => ../a
+      | example.com/b => ../b
+  +1.300 ! anomaly: the notification gopls/progressReport, which nothing here hears × 12, last +9.880
   ```
 
-  With several servers each line names its own (`[gopls]`).
+  With several servers each line names its own (`[gopls]`). What the
+  server says in words (`window/logMessage`, `showMessage`,
+  `showMessageRequest`, an error's message) and a system line follow
+  whole, as the host kept them (cut past 4,096 characters), on `    | `
+  lines when the line's one-line summary does not hold them.
 
 ### Features, keys and how each is drawn
 
@@ -2302,6 +2373,16 @@ another part's, another extension's and the settings' servers are refused.
   does not answer itself (its own are never handed over);
   **`onNotification`** hears a notification, beside DevHub where DevHub
   hears it too (`textDocument/publishDiagnostics`).
+- **`ignoreNotifications(server, { method: why })`** declares the server's
+  notifications the part deliberately does not hear, each with its
+  reason, rather than an empty handler: DevHub takes them as heard, so
+  they are no anomaly in the trace, and `:lsp info` lists them with their
+  reasons (its `Ignored` column, there when a part says some). The whole
+  set, each call replacing the last; the broker holds it for the part, as `setStatus`, and drops it
+  when the part ends. A notification neither heard nor declared is an
+  anomaly as before. Copilot's server says each status change three times
+  (`didChangeStatus`, `statusNotification`, `didChangeStatus/v2`): its
+  part hears the first and declares the other two.
 - **`middleware(server, methods, { send, receive })`** sees DevHub's own
   traffic with the server for the named methods only, so the rest never
   leaves the host: `send` is given each request or notification DevHub's
@@ -2324,13 +2405,13 @@ another part's, another extension's and the settings' servers are refused.
   changes (`lsp/part/hooks`), so a part that ends takes its hooks with it.
   The call log names the server and the method, never params.
 - `API_MEMBERS`: `languages.sendRequest` (call),
-  `sendNotification` (notify), `onRequest` and `middleware` (register),
-  `onNotification` (subscribe), all `languages`; `BROKER_MESSAGES`:
+  `sendNotification` and `ignoreNotifications` (notify), `onRequest` and
+  `middleware` (register), `onNotification` (subscribe), all `languages`; `BROKER_MESSAGES`:
   `languages.notification`, `languages.serverRequest`, `languages.send`,
   `languages.receive` (the renamed `request`/`notify` were never built).
   The wire (`ipc/extensionBroker.ts`, `EXTENSION_HOST_PROTOCOL` 3): the
   broker → the host `lsp/part/request`, `lsp/part/notify`,
-  `lsp/part/hooks` (`LspPartHooks`); the host → the broker
+  `lsp/part/hooks` (`LspPartHooks`, with `status` and `ignored`); the host → the broker
   `lsp/part/notification`, `lsp/part/asked`, `lsp/part/hook`, each an
   `LspPartMessage` (`extension`, `server`, `method`, `params`). The
   broker's side is `broker/languages.ts` (`BrokerLanguages`; a host is
@@ -2470,7 +2551,9 @@ worker, net }`, its paths absolute or starting with `${root}` or
     `enabledBy` names one of the extension's own boolean settings that
     gates its serving per document ([Serving per
     document](#serving-per-document)); one that names no setting, or one
-    that is not a boolean, is refused;
+    that is not a boolean, is refused. Its `statusCommand` names one of
+    the extension's `command.palette` ids, run by a click on the server's
+    word in the status bar; one that names no palette id is refused;
   - a secret slot names a part that declares `secrets`, and `secrets` needs
     a slot; `settings` are `{ type: string|integer|number|boolean, scope:
 person|workspace, scopes?, default, description }`, `scope` required
@@ -2575,8 +2658,13 @@ each time a part starts on it, and keeps the run's layer,
 `broker/runSettings`). A part that does not subscribe keeps what it
 started with. `ctx.settings.set(name, value, { languageId }?)` sets this
 run's value, global or for a language, as `:setglobal` / `:setlanguage`
-do (`undefined` drops it); it needs no capability, since it changes
-only the extension's own settings, and only for this run.
+do (`undefined` drops it); `ctx.settings.set(name, value, { file })` sets
+that file's buffer's own value, as `:setbuffer` in it does, in the
+Editor page whose current window `ui.active()` reads (the broker asks
+that page, `editor/setBufferSetting`; a file with no buffer there, or a
+setting with no buffer scope, is refused in words). It needs no
+capability, since it changes only the extension's own settings, and
+only for this run (a buffer's, while the buffer lasts).
 
 **Trust and the layers.** `scope: "person"` and a server's `personOnly`
 key keep their meaning in every layer the files hold: a language's copy
@@ -3694,10 +3782,10 @@ commands are palette entries (below).
   part asks (`ui.input`/`ui.pick`).
 - **Info and log.** The エディタ tab is shown and `CHANNELS.editorShowExtension`
   (`EditorShowExtensionWire`, `bridge.onEditorShowExtension`) has the page's
-  `EditorController.showExtension` show the extension's info, a table
-  (part, place, state, Workspace, what it wants, what is approved,
-  message; the grants in the text form, from `ext/info`), or its log, a
-  list buffer in a split below (`ext/log`).
+  `EditorController.showExtension` show the extension's info (part,
+  place, state, Workspace, what it wants, what is approved, message; the
+  grants, from `ext/info`) or its log (`ext/log`), each its command's
+  output buffer (`editor.md` "Command output"), the keys where they were.
 
 #### Task entries (`command.task`)
 
@@ -4640,10 +4728,11 @@ Close <title>`) while it is open in the Workspace in view
   gives the view the page's keys (`ExtensionPage.clickView`, the model's
   `clickView`). New text from the part (a file read again) puts the cursor
   back inside it.
-- **Under the view** (`viewParts.tsx`): `ViewLine`, the field `/` and `?`
-  wait for (a `PAGE_INPUT`; `<CR>` searches, `<Esc>` cancels, the keys back
-  to the page), else the engine's last word (`E21`, a pattern not found);
-  `ViewRefused`.
+- **Under the view** (`viewParts.tsx`): `ViewLine`, the line `/` and `?`
+  wait for — the one command line (`docs/keybindings.md` "Where it is
+  typed"), run in the view's engine (`ViewKeys.lineContext`); left, the
+  keys go back to what had them — else the engine's last word (`E21`, a
+  pattern not found); `ViewRefused`.
 - **The carets** moved from `page/editor.css` to `monaco/view.css`
   (imported by `view.ts`), so a right area draws them too; the Editor's
   hollow caret of a window without the keys stays in `editor.css`.
@@ -5569,8 +5658,18 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   `languages`; `EXTENSION_HOST_PROTOCOL` 4). The broker keeps it for the
   part (`broker/languages.ts`) and drops it when the part ends; the host's
   client (`LspPartHooks.status`) puts it in `LspServerInfo.status`, so the
-  Editor's language item says `copilot: You are not signed into GitHub.`
-  (its tone the item's colour, `data-tone`; the detail in its tooltip).
+  Editor's language item says `copilot: Not signed in` (its tone the
+  item's colour, `data-tone`; the detail in its tooltip, never in the
+  bar).
+- **A click on a server's word**: a part's server may name one of its
+  extension's `command.palette` ids as `statusCommand` (Copilot's
+  `"statusCommand": "dashboard"`); main gives it to the host as a binding
+  names it (`ext:<owner/repo>:<id>`, `LspServerConfigWire.statusCommand`),
+  the host to the page (`LspServerInfo.statusCommand`), and the language
+  item draws that server's word as a button that runs it as a key bound
+  to it would (`runBoundCommand`), its failure said. It is a
+  declaration, so the word is a button whether or not the part has said
+  a status. One that names no palette id is refused at install.
   `serving: false` withholds the server's features from the page
   (`lsp/provides` with none) while it is running: signed out, the page
   asks no ghost text rather than say `E: copilot: Not authenticated` at

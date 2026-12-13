@@ -48,7 +48,7 @@ import {
   type SuggestInternals,
 } from "../monaco/load";
 import { editorOptions } from "../monaco/options";
-import { THEME_NAME } from "../monaco/theme";
+import { THEME_NAME, wornEditorTheme } from "../monaco/theme";
 import { MonacoBuffer } from "../monaco/buffer";
 import { MonacoView } from "../monaco/view";
 import { registerAsLine } from "../core/cmdline";
@@ -94,8 +94,6 @@ export interface LineEditorOptions {
   readonly commands: BoundCommands;
   /** The registers and settings of the Editor it is opened in; default: its own. */
   readonly shared?: SharedServices;
-  readonly fontFamily?: string;
-  readonly fontSize?: number;
   readonly optionIsMeta: () => boolean;
 }
 
@@ -123,6 +121,11 @@ export class LineEditor {
       monaco.languages.register({ id: LINE_LANGUAGE });
       registered = true;
     }
+    const theme = wornEditorTheme();
+    if (theme === undefined)
+      throw new Error(
+        "the command line was made before the Editor's theme was worn",
+      );
     const value = [...options.history, options.start].join("\n");
     this.#model = monaco.editor.createModel(value, LINE_LANGUAGE);
     this.#text = options.start;
@@ -141,10 +144,9 @@ export class LineEditor {
       overviewRulerLanes: 0,
       automaticLayout: true,
       fixedOverflowWidgets: true,
-      ...(options.fontFamily === undefined
-        ? {}
-        : { fontFamily: options.fontFamily }),
-      ...(options.fontSize === undefined ? {} : { fontSize: options.fontSize }),
+      // The Editor's font, wherever the line is: one fact (`wearEditorTheme`).
+      fontFamily: theme.fontFamily,
+      fontSize: theme.fontSize,
     });
     // One line shows, whole: the root is one line of the editor high, so
     // the lines run before (above it, as history) never show a sliver.

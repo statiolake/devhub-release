@@ -1,10 +1,11 @@
 /**
- * The command line and the pager as pure reducers (`docs/editor.md` "The
- * chrome"). The page draws them (a real `<input>` for the line:
- * `page/CommandLine.tsx`, `page/Panel.tsx`) and gives them the keys that
- * are theirs (`isCmdlineKey`); plain text and IME compositions go to the
- * input itself, which reports its text back (`cmdlineTyped`). The test
- * harness and fed keys (`:normal`, a macro) give every key here.
+ * A line's keys as a pure reducer (`docs/editor.md` "The chrome"). Fed
+ * keys (`:normal`, a macro) type a command line here, where nothing is
+ * drawn; the page's command line is the Editor's own component
+ * (`page/CommandLine.tsx`). The Editor's picker types its query with them
+ * (a real `<input>`: `page/picker/Picker.tsx`); plain text and IME
+ * compositions go to the input itself, which reports its text back
+ * (`cmdlineTyped`).
  *
  * The line's keys (`:help cmdline-editing`): `<CR>` (`CTRL-M`, `CTRL-J`)
  * runs it; `<Esc>` (`CTRL-C`, `CTRL-[`) and `<BS>` (`CTRL-H`) on an empty
@@ -12,9 +13,9 @@
  * caret when the walk began, `CTRL-P` / `CTRL-N` (`<S-Up>` `<S-Down>`
  * `<PageUp>` `<PageDown>`) all of it; `CTRL-R {reg}` inserts a register as
  * one line; `CTRL-W` deletes the word before the caret, `CTRL-U` all before
- * it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<Tab>` /
- * `<S-Tab>` ask `CmdlineEnv.complete` (E7's); `<D-v>` pastes the clipboard
- * as one line.
+ * it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<D-v>`
+ * pastes the clipboard as one line. Nothing completes here: completion is
+ * the drawn line's (`page/lineCompletion.ts`).
  */
 
 import { isPlainChar } from "./keys";
@@ -51,17 +52,12 @@ export interface CmdlineState {
   readonly walk?: Walk;
 }
 
-/** What the reducer reads: the history, the registers, completion. */
+/** What the reducer reads: the history and the registers. */
 export interface CmdlineEnv {
   /** The history of `kind`'s lines, oldest first. */
   history(kind: CmdlineKind): readonly string[];
   /** A register's text, or `undefined` when it is empty or no register. */
   register(name: string): string | undefined;
-  /** `<Tab>` (`"next"`) and `<S-Tab>`: the line completed, or `undefined` (E7). */
-  complete?(
-    state: CmdlineState,
-    direction: "next" | "previous",
-  ): CmdlineState | undefined;
 }
 
 export interface CmdlineResult {
@@ -307,77 +303,7 @@ export function cmdlineKey(
       return {
         state: cmdlineInsert(state, registerAsLine(env.register("+") ?? "")),
       };
-    case "<Tab>":
-    case "<S-Tab>":
-      return {
-        state:
-          env.complete?.(state, key === "<Tab>" ? "next" : "previous") ?? state,
-      };
   }
   if (isPlainChar(key)) return { state: cmdlineInsert(state, key) };
-  return { state };
-}
-
-// ---- the pager -----------------------------------------------------------------
-
-/** Output longer than one line, shown over the bottom of the page (Vim's more and hit-enter prompts). */
-export interface PagerState {
-  readonly lines: readonly string[];
-  /** The first line shown. */
-  readonly top: number;
-  /** The lines that fit. */
-  readonly height: number;
-}
-
-export function openPager(text: string, height: number): PagerState {
-  return { lines: text.split("\n"), top: 0, height: Math.max(1, height) };
-}
-
-export interface PagerResult {
-  readonly state: PagerState;
-  /** The pager closes; `then` is a key for the editor after it (`:`). */
-  readonly close?: boolean;
-  readonly then?: Key;
-}
-
-/** `<CR>` `<Esc>` `q` close; `j k <Space> b d u G g` and the arrows move; `:` closes and starts a command line. */
-export function pagerKey(state: PagerState, key: Key): PagerResult {
-  const last = Math.max(0, state.lines.length - state.height);
-  const to = (top: number) => ({
-    state: { ...state, top: Math.max(0, Math.min(last, top)) },
-  });
-  const half = Math.max(1, Math.floor(state.height / 2));
-  switch (key) {
-    case "<CR>":
-    case "<Esc>":
-    case "<C-c>":
-    case "q":
-      return { state, close: true };
-    case ":":
-      return { state, close: true, then: ":" };
-    case "j":
-    case "<Down>":
-      return to(state.top + 1);
-    case "k":
-    case "<Up>":
-      return to(state.top - 1);
-    case " ":
-    case "f":
-    case "<PageDown>":
-    case "<C-f>":
-      return to(state.top + state.height);
-    case "b":
-    case "<PageUp>":
-    case "<C-b>":
-      return to(state.top - state.height);
-    case "d":
-      return to(state.top + half);
-    case "u":
-      return to(state.top - half);
-    case "G":
-      return to(last);
-    case "g":
-      return to(0);
-  }
   return { state };
 }

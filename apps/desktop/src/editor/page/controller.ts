@@ -63,10 +63,19 @@ import { sourceWords } from "../../model/settingCommands";
 import type { TextBuffer } from "../core/buffer";
 import { builtinRegistry } from "../core/builtins";
 import {
+  candidatesAt,
+  completionSite,
   extensionKey,
+  extensionNeeded,
+  listingNeeded,
   type CompletionSource,
   type DirectoryEntry,
 } from "../core/cmdlineComplete";
+import { exHistory } from "../core/cmdline";
+import type { Completions, LineAnswer } from "../../model/commandLine";
+import type { CommandLineEntryWire } from "../../ipc/contract";
+import { editorCommandNames } from "./lineCompletion";
+import type { LineContext } from "./CommandLine";
 import type { Registry } from "../core/registry";
 import type { Keymap } from "../core/parser";
 import type { BoundCommands } from "../core/execute";
@@ -81,7 +90,7 @@ import {
 } from "../core/fileNames";
 import { cursorsThrough, reload } from "../core/reload";
 import { clampPos, mapPos } from "../core/cursors";
-import type { Engine, Message } from "../core/engine";
+import type { Engine } from "../core/engine";
 import {
   cmdlineEnv,
   createEngine,
@@ -95,14 +104,12 @@ import type { CmdlineEnv, CmdlineKind } from "../core/cmdline";
 import {
   endIncsearch,
   followScroll,
-  searchCount,
-  showIncsearch,
   type HighlightHost,
 } from "../core/actions/highlight";
 import { OptionStore } from "../core/optionStore";
 import type { Clock } from "../core/pending";
 import { RegisterStore, type ClipboardPort } from "../core/registers";
-import { lastSearch } from "../core/search";
+import { lastSearch, pushHistory } from "../core/search";
 import {
   comparePos,
   type CursorPlaces,
@@ -113,6 +120,7 @@ import {
 import type { Disposable, ContentChange } from "../core/buffer";
 import type {
   CommandContext,
+  LspInfoView,
   Question,
   ShellHost,
   ShellOutcome,
@@ -258,9 +266,11 @@ import {
   placeHotExit,
   restoreFile,
 } from "./hotExit";
-import { COMMAND_LINE_INPUT } from "./CommandLine";
 import { LINE_EDITOR } from "./lineEditor";
-import { MessageCenter } from "./messages";
+import { previewLineSearch } from "./lineSearch";
+import { MessageCenter, type CommandOutput } from "./messages";
+import { outputBuffer, refreshOutput, showOutput } from "../session/output";
+import { LSP_INFO, lspInfoText } from "../core/lspInfo";
 import { EditorNotices, errorNotice, type EditorNotice } from "./notices";
 import { feedbackOf, unsavedAnswers, type Origin } from "./feedback";
 import { ServerFailures } from "./serverFailures";
@@ -296,8 +306,8 @@ import { floatParts, type FloatPart } from "./floatParts";
 import {
   EditorPages,
   extensionCommandEntries,
-  extensionInfoMessage,
-  extensionLogStep,
+  extensionInfoText,
+  extensionLogText,
 } from "./extensionPage/editorPages";
 import type { ExtensionPage } from "./extensionPage/surface";
 import { LspTraceStore } from "./lspTrace/store";
@@ -351,6 +361,13 @@ export interface EditorPagePorts {
    * DevHub's, an extension's or their own; rejects with what went wrong.
    */
   runBoundCommand(command: string, args: readonly string[]): Promise<void>;
+  /** DevHub's commands that would do something now, for the command line (`commandLineEntries`). */
+  commandLineEntries(): Promise<readonly CommandLineEntryWire[]>;
+  /**
+   * A command line naming DevHub's command, read and run by main through
+   * the path its key takes: why it was refused (or its `--help`), or nothing.
+   */
+  runCommandLine(line: string): Promise<LineAnswer | null>;
   /**
    * A file of the Workspace, on its machine or a container file.
    * `large`: even past the large-file confirmation limit (the person said yes).
@@ -474,8 +491,6 @@ export interface Chrome {
   readonly lineSerial: number;
   /** The one-line message shown (`messages.ts`): never an error. */
   readonly message: string | undefined;
-  /** The panel's message (a listing, an output), while it is open. */
-  readonly pager: Message | undefined;
   /** What the current engine asks (`:s///c`), shown as a notification while it waits. */
   readonly question: Question | undefined;
   /** The float, while one is open (`openFloat`). */
@@ -758,6 +773,7 @@ export class EditorController {
       },
       changed: () => {
         this.semantic.refresh();
+        this.refreshLspInfo();
         this.changed();
       },
       ui: (rpc) => {
@@ -972,8 +988,8 @@ export class EditorController {
         return current().engine.awaitsChar;
       },
       handleKey: (key: Key) => {
-        // The command line or the pager lost the focus (a click into a
-        // window): the key is theirs, which take the focus back.
+        // The command line lost the focus (a click into a window): the
+        // key is its, which takes the focus back.
         const waiting = this.shellWaiting();
         if (waiting) {
           // Windows share buffers: while a command waits its engine has the
@@ -1097,6 +1113,104 @@ export class EditorController {
   }
 
   /**
+   * What a command line opened in this Editor is given (`CommandLine.tsx`):
+   * this Editor, DevHub's commands now and the Editor's, the lines of its
+   * kind run before, its registers and settings.
+   */
+  lineContext(kind: CmdlineKind): LineContext {
+    return {
+      target: this,
+      entries: () =>
+        kind === ":" ? this.ports.commandLineEntries() : Promise.resolve([]),
+      editorCommands: editorCommandNames(this.registry),
+      history: this.cmdlineEnv().history(kind),
+      runDevHub: (line) => {
+        this.runDevHubLine(line);
+      },
+      cancel: () => undefined,
+      commands: this.boundCommands,
+      shared: this.lineServices(),
+    };
+  }
+
+  /**
+   * A `:` line naming DevHub's command: it goes into the `:` history and the
+   * `":` register as any line does (`exCommandLine`), the line closes, and
+   * main runs it. A refusal opens the line again with what was typed and
+   * why, as a failed ex line does; a command's usage (`--help`) is its
+   * output buffer, as the Editor's own commands' is.
+   */
+  private runDevHubLine(line: string): void {
+    const m = this.current();
+    this.shared.state.set(
+      exHistory,
+      m.lines.id,
+      pushHistory(this.shared.state.get(exHistory, m.lines.id), line),
+    );
+    if (line.trim() !== "") this.shared.registers.setReadOnly(":", line);
+    this.cancelLine();
+    this.focus();
+    this.ports
+      .runCommandLine(line)
+      .then((answer) => {
+        if (answer === null) return;
+        if (answer.kind === "refused") {
+          this.reopenLine(":", { text: line, why: answer.why });
+          return;
+        }
+        // From outside a command, as `showExtension`'s: settled after.
+        this.showOutput(
+          { command: answer.command, text: answer.text },
+          this.current().buffer,
+        );
+        this.afterCommand(undefined);
+      })
+      .catch((failure: unknown) => {
+        this.report({
+          summary: failure instanceof Error ? failure.message : String(failure),
+        });
+      });
+  }
+
+  /**
+   * The Editor's own completion of a line one of its commands reads
+   * (`core/cmdlineComplete.ts`): files, buffers, settings, an extension's
+   * words. The directory a file word needs is listed, and an extension's
+   * command asked, before the items are given; what was listed is kept for
+   * the line's life.
+   */
+  lineCompletion(): (text: string, caret: number) => Promise<Completions> {
+    const listings = new Map<string, readonly DirectoryEntry[]>();
+    const answers = new Map<string, readonly string[]>();
+    const source = () => this.completionSource(listings, answers);
+    return async (text, caret) => {
+      const site = completionSite(text, caret, source().registry);
+      if (site === undefined) return { from: caret, to: caret, items: [] };
+      const asked = extensionNeeded(site);
+      if (asked !== undefined) {
+        const key = extensionKey(asked.command, asked.before);
+        if (!answers.has(key))
+          answers.set(
+            key,
+            await this.completeForExtension(asked.command, asked.before),
+          );
+      }
+      const directory = listingNeeded(site, source().names);
+      if (directory !== undefined && !listings.has(directory))
+        listings.set(directory, await this.listForCompletion(directory));
+      return {
+        from: site.from,
+        to: caret,
+        items: candidatesAt(site, source()).map((one) => ({
+          insert: one.text,
+          label: one.label,
+          ...(one.detail === undefined ? {} : { detail: one.detail }),
+        })),
+      };
+    };
+  }
+
+  /**
    * A command line that failed opens again holding what was typed, and why
    * under it, as a quick input keeps its text with a validation message
    * (`docs/editor.md` "Feedback"). Only from normal mode: a line that left
@@ -1201,6 +1315,19 @@ export class EditorController {
     });
   }
 
+  /**
+   * A server's word in the status bar was clicked: the command its part
+   * declared (`statusCommand`, `ext:<owner/repo>:<id>`), run as a key
+   * bound to it is; its failure said as a command's.
+   */
+  runStatusCommand(command: string): void {
+    this.ports.runBoundCommand(command, []).catch((failure: unknown) => {
+      this.report({
+        summary: failure instanceof Error ? failure.message : String(failure),
+      });
+    });
+  }
+
   /** An ex command line, as if typed after `:` (a notice's answer). */
   runLine(line: string): void {
     if (this.current().engine.mode !== "normal") this.target.handleKey("<Esc>");
@@ -1231,19 +1358,13 @@ export class EditorController {
   }
 
   /**
-   * While a command line is typed or the pager is open, the keys are
-   * theirs: their element takes the focus again. False when neither is.
+   * While a command line is typed, the keys are its: its element takes
+   * the focus again. False when none is.
    */
   private giveBackFocus(): boolean {
-    if (
-      this.current().engine.awaitedLine === undefined &&
-      this.messages.pager === undefined
-    )
-      return false;
+    if (this.current().engine.awaitedLine === undefined) return false;
     this.windowsEl.ownerDocument
-      .querySelector<HTMLElement>(
-        `.${COMMAND_LINE_INPUT}, .${LINE_EDITOR} textarea`,
-      )
+      .querySelector<HTMLElement>(`.${LINE_EDITOR} textarea`)
       ?.focus();
     return true;
   }
@@ -1348,21 +1469,15 @@ export class EditorController {
       return;
     }
     const set = m.engine.cursors;
-    const head = set.cursors[set.primary].head;
-    const host = this.highlightHost(m);
-    const start = showIncsearch(host, text, kind, head);
-    if (start) m.view.reveal(start, "centerIfOutside");
-    // What the line finds, in its field (`3/17`, `0/0`), as VS Code's find widget.
-    const count = searchCount(host, text, kind, head);
-    this.lineNote =
-      count === undefined
-        ? undefined
-        : count.kind === "invalid"
-          ? { text: "無効なパターン", error: true }
-          : {
-              text: `${String(count.index)}/${String(count.total)}`,
-              error: count.total === 0,
-            };
+    this.lineNote = previewLineSearch(
+      this.highlightHost(m),
+      (pos) => {
+        m.view.reveal(pos, "centerIfOutside");
+      },
+      kind,
+      text,
+      set.cursors[set.primary].head,
+    );
     this.redraw();
   }
 
@@ -1388,7 +1503,6 @@ export class EditorController {
       get: (ref) => state.get(ref, m.lines.id),
       set: () => undefined,
       message: () => undefined,
-      table: () => undefined,
       output: () => undefined,
       error: () => undefined,
       fail: () => undefined,
@@ -1401,14 +1515,6 @@ export class EditorController {
     const preview = substituteLinePreview(ctx, text, this.registry);
     if (preview) showSubstitutePreview(host, preview.spans, preview.args);
     else endSubstitutePreview(host);
-  }
-
-  /** The pager closed; `then` is a key for the editor (`:` from the pager). */
-  closePager(then?: Key): void {
-    this.messages.closePager();
-    this.changed();
-    this.focus();
-    if (then !== undefined) this.target.handleKey(then);
   }
 
   private highlightHost(m: Mounted): HighlightHost {
@@ -1592,12 +1698,58 @@ export class EditorController {
       this.messages.note(one.engine);
       const error = this.messages.takeError();
       if (error !== undefined) this.sayError(error, one);
+      const output = this.messages.takeOutput();
+      if (output !== undefined) this.showOutput(output, one.buffer);
       this.showQuestion(one);
       this.noteCursorsOf(one);
     }
     this.store.update((now) => this.liveModified(now));
     this.checkFloat();
     this.settle();
+  }
+
+  /**
+   * A command's output of more than one line: its output buffer, below
+   * the current window, the focus where it was (`session/output.ts`).
+   * `about`: the buffer the command ran in.
+   */
+  private showOutput(output: CommandOutput, about: BufferNumber): void {
+    const step = showOutput(
+      this.store.state,
+      { command: output.command, text: output.text, about },
+      this.geometry(),
+    );
+    if (isFailed(step)) {
+      this.stepFailed(step.error ?? "出力を表示できませんでした");
+      return;
+    }
+    this.store.apply(step);
+  }
+
+  /** A `refreshLspInfo` is waiting for the turn to end. */
+  private lspInfoQueued = false;
+
+  /**
+   * `:lsp info`'s output buffer, while there is one, says what the hosts
+   * say now of the buffer it is about: after whatever changed, once, when
+   * the turn ends (a change can come in the middle of carrying out a step).
+   */
+  private refreshLspInfo(): void {
+    if (this.lspInfoQueued) return;
+    this.lspInfoQueued = true;
+    queueMicrotask(() => {
+      this.lspInfoQueued = false;
+      const s = this.store.state;
+      const buffer = outputBuffer(s, LSP_INFO);
+      if (buffer === undefined) return;
+      const about = s.buffers.get(buffer)?.list?.about;
+      if (about === undefined || !s.buffers.has(about)) return;
+      const step = refreshOutput(s, LSP_INFO, lspInfoText(this.lspInfo(about)));
+      if (step.session === s) return;
+      this.store.apply(step);
+      // Outside a command: its `listText` is carried out here.
+      this.settle();
+    });
   }
 
   /** `m`'s cursors to the session, while its window still shows its buffer. */
@@ -1763,6 +1915,9 @@ export class EditorController {
         case "reloadBuffer":
           this.readFileAgain(effect.buffer);
           break;
+        case "listText":
+          this.replaceListText(effect.buffer);
+          break;
         case "writeFile":
           writes.push(
             effect.rename
@@ -1823,12 +1978,7 @@ export class EditorController {
     // The file tree or a picker has the keys (FT1, P1): nothing takes them from it.
     if (this.keysElsewhere()) return;
     const m = this.mounted.get(currentWindowId(this.store.state));
-    if (
-      !m ||
-      m.engine.awaitedLine !== undefined ||
-      this.messages.pager !== undefined
-    )
-      return;
+    if (!m || m.engine.awaitedLine !== undefined) return;
     if (!m.editor.hasTextFocus()) m.editor.focus();
   }
 
@@ -2194,7 +2344,7 @@ export class EditorController {
         }
       }),
       listenMouse(editor, lines, (reported, unit) => {
-        // A click while a line is typed or the pager is open moves nothing.
+        // A click while a line is typed moves nothing.
         if (this.giveBackFocus()) {
           view.showCursors(engine.cursors, engine.mode);
           return;
@@ -2444,32 +2594,37 @@ export class EditorController {
       applyEdit: (edit) => this.applyWorkspaceEdit(edit),
       openLink: (url) => this.ports.openLink(url),
       extensionDiagnostics: () => this.extensionDiagnostics.files(),
+      lspInfo: () => this.lspInfo(),
     };
   }
 
   /**
-   * An extension's info (a table message) or call log (a list buffer in a
-   * split below), from the command line; a failure is said.
+   * An extension's info or call log, from the command line: each its
+   * command's output buffer (`extension_info:`, `extension_log:`), the
+   * focus where it was; a failure is said.
    */
   async showExtension(repository: string, what: "info" | "log"): Promise<void> {
     try {
       if (what === "info") {
-        const { table, text } = extensionInfoMessage(
+        const text = extensionInfoText(
           await this.pages.surface.info(repository),
         );
-        const m = this.current();
-        m.engine.setMessage({ text, error: false, table });
-        this.messages.note(m.engine);
-        this.chromeNow = undefined;
+        this.showOutput(
+          { command: `extension_info:${repository}`, text },
+          this.current().buffer,
+        );
+        this.afterCommand(undefined);
         return;
       }
       const lines = await this.pages.surface.log(repository);
-      const step = extensionLogStep(this.store.state, repository, lines);
-      if (isFailed(step)) {
-        this.report(errorNotice(step.error ?? "ログを表示できませんでした"));
-        return;
-      }
-      this.apply(step);
+      this.showOutput(
+        {
+          command: `extension_log:${repository}`,
+          text: extensionLogText(repository, lines),
+        },
+        this.current().buffer,
+      );
+      this.afterCommand(undefined);
     } catch (failure: unknown) {
       this.report({
         summary: failure instanceof Error ? failure.message : String(failure),
@@ -3199,7 +3354,54 @@ export class EditorController {
       changed: () => {
         this.changed();
       },
+      setInBuffer: (buffer, key, value) => {
+        const refused = this.shared.options.setIn(key, value, "buffer", buffer);
+        if (refused === undefined) this.changed();
+        return refused;
+      },
     };
+  }
+
+  /**
+   * A list buffer's text replaced in the session (an output run again,
+   * `:lsp info` following its buffer): into its model with no undo step
+   * and not modified; each window's cursors stay on their lines, as far as
+   * the text reaches.
+   */
+  private replaceListText(buffer: BufferNumber): void {
+    const text = this.store.state.buffers.get(buffer)?.list?.text;
+    const loaded = this.models.get(buffer);
+    if (text === undefined || !loaded) return;
+    const model = loaded.model;
+    if (model.getValue() === text) return;
+    const on = [...this.mounted.values()].filter(
+      (m) => m.model === model && m.gen === loaded.gen,
+    );
+    const before = new Map(on.map((m) => [m, places(m.engine.cursors)]));
+    this.outside(() => {
+      model.applyEdits([{ range: model.getFullModelRange(), text }]);
+    });
+    loaded.savedAlt = model.getAlternativeVersionId();
+    const last = model.getLineCount();
+    for (const m of on) {
+      const was = before.get(m)!;
+      const head = was.cursors[was.primary]!.head;
+      const lineNumber = Math.min(head.lineNumber, last);
+      const at = {
+        lineNumber,
+        column: Math.min(head.column, model.getLineMaxColumn(lineNumber)),
+      };
+      // After the effects are carried out: not a command inside another.
+      queueMicrotask(() => {
+        if (this.mounted.get(m.window) !== m) return;
+        this.run(m, () => {
+          m.engine.handleViewCursors({
+            cursors: [{ head: at, anchor: at }],
+            primary: 0,
+          });
+        });
+      });
+    }
   }
 
   /**
@@ -3571,9 +3773,8 @@ export class EditorController {
     }
   }
 
-  /** Put the keys in the current window's editor (not while the pager is open: it has them). */
+  /** Put the keys in the current window's editor. */
   focus(): void {
-    if (this.messages.pager !== undefined) return;
     if (this.openFloatState?.focused === true) return;
     this.current().editor.focus();
   }
@@ -3772,6 +3973,36 @@ export class EditorController {
   }
 
   /**
+   * Why buffer `number` is not given to the hosts (`syncHosts`), in words
+   * `:lsp info` and the status item say beside each server of its
+   * language; `undefined`: it is given.
+   */
+  private unsent(number: BufferNumber): string | undefined {
+    const entry = this.store.state.buffers.get(number);
+    if (entry === undefined || fileRefOf(entry) === undefined)
+      return "this buffer is not a file: no language server can read it";
+    const loaded = this.models.get(number);
+    if (loaded === undefined || loaded.file?.status !== "ready")
+      return "its file has not been read yet";
+    if (isLargeModel(loaded.model))
+      return "the file is large (Monaco's large-file mode): it is not given to language servers";
+    return undefined;
+  }
+
+  /** `:lsp info` for the current window's buffer (`LspHost.info`). */
+  private lspInfo(buffer = this.current().buffer): LspInfoView {
+    const m = [...this.mounted.values()].find((one) => one.buffer === buffer);
+    const language =
+      m?.model.getLanguageId() ??
+      this.models.get(buffer)?.model.getLanguageId() ??
+      "plaintext";
+    return {
+      buffer: bufferName(this.store.state, bufferOf(this.store.state, buffer)),
+      ...this.hosts.view(buffer, language, this.unsent(buffer)),
+    };
+  }
+
+  /**
    * Tell the hosts which buffers they may have (`PageHosts.documents`): a
    * file's, read, not in Monaco's large-file mode. Never a `list` or `page`
    * buffer, nor an untitled one, which no server can name. Their
@@ -3786,11 +4017,7 @@ export class EditorController {
       for (const loaded of this.models.values()) {
         const entry = s.buffers.get(loaded.number);
         const file = entry === undefined ? undefined : fileRefOf(entry);
-        if (
-          file === undefined ||
-          loaded.file?.status !== "ready" ||
-          isLargeModel(loaded.model)
-        )
+        if (file === undefined || this.unsent(loaded.number) !== undefined)
           continue;
         let source = this.hostSources.get(loaded.model);
         if (source === undefined) {
@@ -3849,7 +4076,6 @@ export class EditorController {
       lineNote: this.lineNote,
       lineSerial: this.lineSerial,
       message: this.messages.shown,
-      pager: this.messages.pager,
       question: current?.engine.question,
       float: this.floatShown(frames),
     };
@@ -3985,7 +4211,7 @@ export class EditorController {
         : {}),
       ...(isLargeModel(m.model) ? { largeFile: LARGE_FILE_NOTE } : {}),
       ...statusCounts(this.diagnosticsOf(m.buffer)),
-      ...this.hosts.status(id, m.buffer),
+      ...this.hosts.status(id, m.buffer, this.unsent(m.buffer)),
     };
   }
 

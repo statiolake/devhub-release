@@ -53,7 +53,6 @@ import type {
 } from "./types";
 import type { Registers } from "./registers";
 import type { InsertLogItem } from "./repeat";
-import type { Table } from "./table";
 import type { HighlightKind, InsertPrimitives, WindowView } from "./view";
 import type { WindowGeometry } from "../session/host";
 import type { Direction } from "../session/layout";
@@ -281,10 +280,13 @@ export interface CommandContext {
   set<T>(ref: StateRef<T>, value: T): void;
   /** Show a message. */
   message(text: string): void;
-  /** Show a listing: `table` in the panel, `text` its plain form. */
-  table(table: Table, text: string): void;
-  /** Show a shell command's output, monospace in the panel. */
-  output(text: string): void;
+  /**
+   * Show a command's output, `title` the command (`:ls`, `:lsp info`):
+   * more than one line is that command's read-only output buffer in a
+   * split, the focus left where it is (`docs/editor.md` "Command
+   * output"); one line is the message line.
+   */
+  output(text: string, title: string): void;
   /** Show an error (`E…: …`) and fail the command. */
   error(text: string): void;
   /** Fail the command with no message (Vim's beep): a macro stops, `.` records nothing. */
@@ -703,17 +705,63 @@ export interface TerminalHost {
 }
 
 /** One language server as `:lsp info` lists it: one per (name, root), or one not running. */
+/**
+ * One server as it stands for a buffer (`LspInfoView`): every server a
+ * host is given, of the buffer's language or not.
+ *
+ * - `running`, `starting`, `stopping`: its instance for the buffer's root;
+ * - `stopped`: by `:lsp stop`, or its Workspace inactive;
+ * - `failed`: it could not start (its program not found, its folder not
+ *   trusted, its package not installed), or died past the restart rule;
+ * - `installing`: DevHub is installing its package;
+ * - `off`: withheld from the buffer by its `enabled_by` setting, or by its
+ *   extension (`serving: false`);
+ * - `none`: not given the buffer: not for its language, no root
+ *   (`root_required`), the buffer not a file a server can read, ...
+ *
+ * `reason` says why it is not serving the buffer, said where that is
+ * decided (the host's `LspClient`, the page's `syncHosts`).
+ */
 export interface LspServerRow {
   readonly name: string;
   /** Which host runs it (`machine+toolchain`, `toolchain`, `ui`). */
   readonly host: string;
-  /** `idle` when none of its documents is open (no root yet). */
-  readonly state: "idle" | "starting" | "running" | "stopping" | "failed";
+  /** Where it is declared: `settings`, or its extension's repository. */
+  readonly from?: string;
+  readonly state:
+    | "running"
+    | "starting"
+    | "stopping"
+    | "stopped"
+    | "failed"
+    | "installing"
+    | "off"
+    | "none";
+  readonly reason?: string;
   readonly root?: string;
   readonly pid?: number;
-  readonly documents: number;
-  readonly restarts: number;
-  readonly message?: string;
+  readonly documents?: number;
+  readonly restarts?: number;
+  /** It takes the buffer's language: the status item's servers are these. */
+  readonly forLanguage: boolean;
+  /** The notifications its part does not hear, each with why (`LspServerInfo.ignored`). */
+  readonly ignored?: readonly {
+    readonly method: string;
+    readonly reason: string;
+  }[];
+}
+
+/** `:lsp info`: the servers as they stand for one buffer, and what keeps others away. */
+export interface LspInfoView {
+  /** The buffer's name, as `:ls` says it. */
+  readonly buffer: string;
+  readonly language: string;
+  readonly rows: readonly LspServerRow[];
+  /**
+   * What keeps servers away that would otherwise be rows: a host not
+   * connected, the settings file refused, an extension's server not run.
+   */
+  readonly problems: readonly string[];
 }
 
 /**
@@ -722,7 +770,8 @@ export interface LspServerRow {
  * Each rejects, in words, when it cannot.
  */
 export interface LspHost {
-  info(): Promise<readonly LspServerRow[]>;
+  /** The current buffer's view: what the page holds now, never asked. */
+  info(): LspInfoView;
   /** The names restarted; `undefined`: every server. */
   restart(name: string | undefined): Promise<readonly string[]>;
   /** The names stopped; `undefined`: every server. */

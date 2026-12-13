@@ -97,22 +97,14 @@ describe(":set", () => {
     v.keys(
       ":set editor.ignore_case true | set editor.text_width 3<CR>:set<CR>",
     );
-    expect(v.engine.message?.table?.rows).toEqual([
-      {
-        cells: [
-          { text: "editor.text_width", mono: true },
-          { text: "3", mono: true },
-          { text: "this buffer", dim: true },
-        ],
-      },
-      {
-        cells: [
-          { text: "editor.ignore_case", mono: true },
-          { text: "true", mono: true },
-          { text: "set for this run", dim: true },
-        ],
-      },
-    ]);
+    expect(v.engine.message?.output).toBe(":set");
+    expect(said(v)).toBe(
+      [
+        "設定",
+        "editor.text_width = 3 (this buffer)",
+        "editor.ignore_case = true (set for this run)",
+      ].join("\n"),
+    );
   });
 
   it("a failing :set fails the line: a `|` after it does not run", () => {

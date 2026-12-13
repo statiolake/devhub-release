@@ -562,6 +562,14 @@ async function main() {
     assert.equal(contents?.hostWebContents, ui.webContents);
     browserFor(guest.workspaceId).attachGuest(guest.tab, contents);
   });
+  ipcMain.handle(CHANNELS.browserCursorArrived, (event, arrived) => {
+    if (!standalone.has(arrived.workspaceId) && currentHost !== undefined)
+      return currentHost.handlers.get(CHANNELS.browserCursorArrived)(
+        event,
+        arrived,
+      );
+    standalone.get(arrived.workspaceId)?.cursor.arrived(arrived.glide);
+  });
   ipcMain.handle(CHANNELS.browserPageClosed, (event, page) => {
     if (!standalone.has(page.workspaceId) && currentHost !== undefined)
       return currentHost.handlers.get(CHANNELS.browserPageClosed)(event, page);

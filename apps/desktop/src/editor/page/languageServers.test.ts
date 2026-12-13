@@ -1,58 +1,10 @@
-/** The page's side of the LSP client: `:lsp info`'s rows, and a server's edit given to the applier. */
+/** The page's side of the LSP client: a server's messages, and its edit given to the applier. */
 
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../core/languageFeatures";
-import {
-  joinFileDiagnostics,
-  pageServerPorts,
-  serverRows,
-} from "./languageServers";
+import { joinFileDiagnostics, pageServerPorts } from "./languageServers";
 
 describe("the page's side of the LSP client", () => {
-  it("lists one row per (name, root), and a server with none idle", () => {
-    expect(
-      serverRows([
-        {
-          host: "machine+toolchain",
-          info: {
-            servers: [
-              { name: "ra", languages: ["rust"], state: "running" },
-              { name: "py", languages: ["python"], state: "idle" },
-            ],
-            instances: [
-              {
-                name: "ra",
-                root: "/w",
-                state: "running",
-                pid: 9,
-                command: ["/bin/ra"],
-                documents: ["/w/a.rs", "/w/b.rs"],
-                restarts: 1,
-              },
-            ],
-          },
-        },
-      ]),
-    ).toEqual([
-      {
-        name: "ra",
-        host: "machine+toolchain",
-        state: "running",
-        root: "/w",
-        pid: 9,
-        documents: 2,
-        restarts: 1,
-      },
-      {
-        name: "py",
-        host: "machine+toolchain",
-        state: "idle",
-        documents: 0,
-        restarts: 0,
-      },
-    ]);
-  });
-
   it("gives a server's edit to the applier, a refusal with its label DevHub's notice; opens a URI as a link, a failure a notice", async () => {
     const said: string[] = [];
     const failed: string[] = [];
@@ -63,6 +15,9 @@ describe("the page's side of the LSP client", () => {
       },
       apply: () => undefined,
       extensionDiagnostics: () => new Map(),
+      lspInfo: () => {
+        throw new Error("not asked");
+      },
       say: (text) => said.push(text),
       report: (notice) => failed.push(notice.summary),
       ask: () => Promise.resolve(-1),
@@ -123,6 +78,9 @@ describe("the page's side of the LSP client", () => {
       },
       apply: () => undefined,
       extensionDiagnostics: () => new Map(),
+      lspInfo: () => {
+        throw new Error("not asked");
+      },
       say: (text) => said.push(text),
       report: (notice) => failed.push(notice.summary),
       ask: () => Promise.resolve(-1),

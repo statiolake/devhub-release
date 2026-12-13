@@ -7,9 +7,14 @@
  *
  * **The cursor gets there first.** An Agent's input — a move, a press, a
  * wheel, a key — waits for the cursor to arrive where it acts before it is
- * sent (`glideMs`, by distance, at most 300 ms; at once under Reduce Motion),
- * so the person sees the cursor go to the button and then the press land
- * there, not a press and then a cursor catching up. Only while the cursor
+ * sent, so the person sees the cursor go to the button and then the press
+ * land there, not a press and then a cursor catching up. Arriving is what
+ * the document drew, not a clock of main's: each glide (`glideMs`, by
+ * distance, at most 300 ms) is numbered, and the document says when it has
+ * drawn the cursor at that glide's end (`arrived`) — however late it got
+ * the state, and at once under Reduce Motion, where it jumps. A document
+ * that never says so within `ARRIVAL_SLACK_MS` past the glide is an
+ * anomaly, said in main's log, and the act goes then. Only while the cursor
  * is on screen: a tab not in front, a page not on screen, waits for nothing.
  *
  * **Never in the page, never in the way.** It is drawn by the window's
@@ -110,6 +115,11 @@ export const GLIDE_MIN_MS = 120;
 export const GLIDE_MAX_MS = 300;
 /** Closer than this is a nudge: drawn at once, nothing to watch. */
 const NUDGE_PX = 8;
+/**
+ * How long past a glide's own length the document may take to say it drew
+ * the cursor there before the act goes without it, said as an anomaly.
+ */
+export const ARRIVAL_SLACK_MS = 2_000;
 
 /**
  * How long the cursor takes from where it was drawn to `to`: a hop is
@@ -179,21 +189,37 @@ export class AgentCursor {
 	private follow: ReturnType<typeof setInterval> | undefined;
 	/** The person moved over the page: hidden until the Agent's next act. */
 	private personHere = false;
-	/** When the cursor is where it was last drawn: the end of its glide there. */
-	private arriving: Promise<void> = Promise.resolve();
-	/** The glide under way: how long it was drawn over, and when it ends. */
-	private gliding: { readonly ms: number; readonly ends: number } | undefined;
+	/**
+	 * The glide under way, until the document says it drew the cursor at its
+	 * end: its number, how long it is drawn over, and the acts waiting for it
+	 * (each from a glide up to this one: a glide turned elsewhere midway
+	 * arrives where the last one ends).
+	 */
+	private gliding:
+		| {
+				readonly n: number;
+				readonly ms: number;
+				readonly arrived: Promise<void>;
+				readonly arrive: () => void;
+				readonly late: ReturnType<typeof setTimeout>;
+		  }
+		| undefined;
+	/** The number of the last glide. */
+	private glides = 0;
 	private readonly unsubscribe = new Map<CursorTab, () => void>();
 	/** The gestures heard, drawn in turn (`watch`). */
 	private gestures: Promise<void> = Promise.resolve();
 	private readonly driving: (tab: CursorTab) => boolean;
-	private readonly output: (state: CursorState, glideMs: number) => void;
+	private readonly output: (state: CursorState, glide: Glide) => void;
 
 	constructor(options: {
 		/** An Agent drives this tab now, switched on, nobody else holding it. */
 		readonly driving: (tab: CursorTab) => boolean;
-		/** What the document is to draw now, the cursor gliding for `glideMs`. */
-		readonly output?: (state: CursorState, glideMs: number) => void;
+		/**
+		 * What the document is to draw now, the cursor gliding as `glide`
+		 * says; the document says back when it is drawn at its end (`arrived`).
+		 */
+		readonly output?: (state: CursorState, glide: Glide) => void;
 	}) {
 		this.driving = options.driving;
 		this.output = options.output ?? (() => undefined);
@@ -263,6 +289,25 @@ export class AgentCursor {
 		for (const off of this.unsubscribe.values()) off();
 		this.unsubscribe.clear();
 		this.stopFollowing();
+		this.landed();
+	}
+
+	/**
+	 * The document drew the cursor at the end of glide `n`: what waits for
+	 * it, or for a glide before it, goes. A number from before the glide
+	 * under way (a glide turned elsewhere midway) is no arrival.
+	 */
+	arrived(n: number): void {
+		if (this.gliding !== undefined && n >= this.gliding.n) this.landed();
+	}
+
+	/** No glide under way any more: what waited for one goes. */
+	private landed(): void {
+		const gliding = this.gliding;
+		if (gliding === undefined) return;
+		this.gliding = undefined;
+		clearTimeout(gliding.late);
+		gliding.arrive();
 	}
 
 	private reset(): void {
@@ -469,38 +514,56 @@ export class AgentCursor {
 
 	/**
 	 * Draw `state`, the cursor gliding from where it was drawn; answers when
-	 * it has arrived — at once when nobody can see it go (not shown: the tab
-	 * not in front, its page not on screen).
+	 * the document says it is drawn there — at once when nobody can see it
+	 * go (not shown: the tab not in front, its page not on screen) or there
+	 * is no glide to watch (a first appearance, a nudge).
 	 */
 	private render(state: CursorState): Promise<void> {
 		const before = this.state;
 		this.state = state;
-		const now = Date.now();
-		const going = this.gliding !== undefined && now < this.gliding.ends;
 		const moved =
 			before.cursor?.x !== state.cursor?.x ||
 			before.cursor?.y !== state.cursor?.y;
-		if (!state.shown || !before.shown) this.gliding = undefined;
-		else if (moved) {
-			const ms = glideMs(before.cursor, state.cursor);
-			this.gliding = ms > 0 ? { ms, ends: now + ms } : undefined;
-		} else if (!going) this.gliding = undefined;
-		// Drawn where it already is (a caret, a box, a label) while a glide
-		// is under way, the glide's duration is said again: the document's
-		// transition is cancelled by a duration of 0 (measured: the cursor
-		// jumped to the end of its glide at the next state).
-		this.output(state, this.gliding?.ms ?? 0);
-		// The document glides it over that long (`BrowserOverlay.tsx`): the
-		// act waits for it, the time the person watches it go. Drawn where it
-		// already is, it arrives when the glide still going there ends: a
-		// press right after the element was found is not before the cursor.
-		if (this.gliding === undefined) this.arriving = Promise.resolve();
-		else if (moved) {
-			const ends = this.gliding.ends;
-			this.arriving = new Promise((arrived) => setTimeout(arrived, ends - now));
+		const ms =
+			state.shown && before.shown && moved
+				? glideMs(before.cursor, state.cursor)
+				: 0;
+		if (ms > 0) {
+			// Turned elsewhere midway: what waited for the glide before waits
+			// for this one, which ends where the cursor now goes.
+			const turned = this.gliding;
+			if (turned !== undefined) clearTimeout(turned.late);
+			let arrive: () => void = () => undefined;
+			const arrived = new Promise<void>((resolve) => (arrive = resolve));
+			if (turned !== undefined) void arrived.then(turned.arrive);
+			this.glides += 1;
+			const n = this.glides;
+			const late = setTimeout(() => {
+				console.warn(
+					`[devhub] browser: the Agent's cursor: the document did not say it drew glide ${String(n)} (${String(ms)} ms) at its end within ${String(ARRIVAL_SLACK_MS)} ms after; the Agent's act goes without it`,
+				);
+				this.arrived(n);
+			}, ms + ARRIVAL_SLACK_MS);
+			late.unref?.();
+			this.gliding = { n, ms, arrived, arrive, late };
+		} else if (!state.shown || !before.shown || moved) {
+			// Hidden, first drawn, or a jump: nothing glides any more.
+			this.landed();
 		}
-		return this.arriving;
+		// Drawn where it already is (a caret, a box, a label) while a glide
+		// is under way, the glide is said again: the document's transition
+		// is cancelled by a duration of 0 (measured: the cursor jumped to the
+		// end of its glide at the next state).
+		const gliding = this.gliding;
+		this.output(state, { ms: gliding?.ms ?? 0, n: gliding?.n ?? 0 });
+		return gliding?.arrived ?? Promise.resolve();
 	}
+}
+
+/** The glide the document draws the cursor over: how long, and its number (0: none). */
+export interface Glide {
+	readonly ms: number;
+	readonly n: number;
 }
 
 function centre(box: PaneRect): { x: number; y: number } {

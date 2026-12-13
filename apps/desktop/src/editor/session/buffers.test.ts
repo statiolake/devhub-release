@@ -6,7 +6,6 @@
 import { describe, expect, it } from "vitest";
 import {
   addBuffer,
-  bufferTable,
   bufferFlags,
   deleteBuffers,
   editAlternate,
@@ -136,10 +135,6 @@ describe("session buffers: numbers and names", () => {
       '  7     c "container:/etc/hosts"        行 0',
     );
     expect(listBuffers(t, { flags: "c" }).map((b) => b.number)).toEqual([7]);
-    expect(bufferTable(t, [entry]).rows[0].cells[2]).toEqual({
-      text: "container",
-      dim: true,
-    });
     // The machine's /etc/hosts is another buffer; the container's is found again.
     expect(addBuffer(t, "/etc/hosts").buffer).toBe(8);
     expect(addBuffer(t, "/etc/hosts", "toolchain").buffer).toBe(7);

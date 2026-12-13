@@ -50,7 +50,9 @@ function setup(files: readonly FileDiagnostics[] | Error) {
   const v = vim("fn é() {}\n|x", { entries: [diagnostics], session });
   const asked: string[] = [];
   const host: LspHost = {
-    info: () => Promise.reject(new Error("not asked")),
+    info: () => {
+      throw new Error("not asked");
+    },
     restart: () => Promise.reject(new Error("not asked")),
     stop: () => Promise.reject(new Error("not asked")),
     trace: () => Promise.reject(new Error("not asked")),

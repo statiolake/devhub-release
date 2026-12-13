@@ -240,7 +240,6 @@ describe("editor.incremental_command preview", () => {
       get: (ref) => services.state.get(ref, v.buffer.id),
       set: () => undefined,
       message: () => undefined,
-      table: () => undefined,
       output: () => undefined,
       error: () => undefined,
       fail: () => undefined,

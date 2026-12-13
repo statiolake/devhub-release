@@ -4,9 +4,11 @@
  * JSON Lines. Both are made from the record as it is, already redacted by
  * the host, so a copy holds no secret the view does not.
  *
- * The transcript: a header per server (its name and version as its
- * `initialize` answered, its capabilities, root, host, DevHub's and
- * Electron's versions), then one line per message, oldest first:
+ * The transcript: a header per server (its name and version as its last
+ * `initialize` answered, its capabilities, root, host, the client and the
+ * keys of `initializationOptions`, DevHub's and Electron's versions: the
+ * host's `LspTraceInit`, kept whatever the level), then one line per
+ * message, oldest first:
  *
  * ```
  * +1.204 → textDocument/completion #7 main.go:5:3
@@ -16,12 +18,17 @@
  *
  * `→` is DevHub to the server, `←` the server to DevHub, `·` what DevHub
  * did, `!` stderr and anomalies; the time is seconds since the first line;
- * `#7` the JSON-RPC id. A message expanded in the view (or chosen to be
- * copied whole) is followed by its payload, indented, as JSON.
+ * `#7` the JSON-RPC id. What the server says in words (`window/logMessage`,
+ * `showMessage`, `showMessageRequest`, an error's message) and a system
+ * line follow whole (as the host kept them, cut past 4,096 characters) on
+ * `    | ` lines when the line does not hold them (cut, or several lines).
+ * An anomaly said again is one line, `× N, last +t`. A message expanded in
+ * the view (or chosen to be copied whole) is followed by its payload,
+ * indented, as JSON.
  */
 
 import type { LspTraceEntry } from "../../../ipc/extensionHost";
-import { requestState, serverInfoOf, tracePairs, type TraceRow } from "./model";
+import { requestState, tracePairs, type TraceRow } from "./model";
 import type { TraceStream } from "./store";
 
 export interface TranscriptVersions {
@@ -48,17 +55,53 @@ function idOf(entry: LspTraceEntry): string {
   return entry.id === undefined ? "" : ` #${String(entry.id)}`;
 }
 
+/** What the server said to the person, in words: kept whole, not only in the summary. */
+const SAID: ReadonlySet<string> = new Set([
+  "window/logMessage",
+  "window/showMessage",
+  "window/showMessageRequest",
+]);
+
+/** The words a line is about, whole: a system line's text, a message said to the person, an error's message. */
+export function wordsOf(entry: LspTraceEntry): string | undefined {
+  if (entry.kind === "system") return entry.text;
+  const payload = entry.payload;
+  const message =
+    typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? (payload as { readonly [key: string]: unknown })["message"]
+      : undefined;
+  if (typeof message !== "string") return undefined;
+  return entry.kind === "error" ||
+    (entry.method !== undefined && SAID.has(entry.method))
+    ? message
+    : undefined;
+}
+
+/** The `    | ` lines that follow a line whose words it does not hold whole. */
+function wordLines(entry: LspTraceEntry, line: string): string[] {
+  const words = wordsOf(entry);
+  if (words === undefined || (!words.includes("\n") && line.includes(words)))
+    return [];
+  return words.split("\n").map((one) => `    | ${one.replace(/\r$/u, "")}`);
+}
+
 /** One message's line, after its time: `→ method #id 42ms summary`. */
 export function lineOf(
   row: TraceRow,
   rows: ReadonlyMap<string, TraceRow>,
   now: number,
   pairs: ReturnType<typeof tracePairs>,
+  start = row.entry.at,
 ): string {
   const entry = row.entry;
   if (entry.kind === "system") {
     const mark = entry.source === "devhub" ? "·" : "!";
-    return `${mark} ${entry.source ?? "system"}: ${entry.text ?? ""}`;
+    const text = entry.text ?? "";
+    const repeats =
+      entry.repeats === undefined
+        ? ""
+        : ` × ${String(entry.repeats)}${entry.lastAt === undefined ? "" : `, last ${seconds(entry.lastAt - start)}`}`;
+    return `${mark} ${entry.source ?? "system"}: ${text.split("\n", 1)[0] ?? ""}${repeats}`;
   }
   const arrow = entry.dir === "out" ? "→" : "←";
   const bits: string[] = [arrow];
@@ -82,12 +125,27 @@ export function lineOf(
 }
 
 function headerOf(stream: TraceStream, versions: TranscriptVersions): string[] {
-  const info = serverInfoOf(stream);
+  const init = stream.init;
+  const capabilities =
+    init === undefined
+      ? "(not started)"
+      : init.error !== undefined
+        ? `(initialize failed: ${init.error})`
+        : init.capabilities === undefined
+          ? "(no initialize answer yet)"
+          : init.capabilities.length === 0
+            ? "(none)"
+            : init.capabilities.join(", ");
   return [
-    `# server: ${stream.server}${info.name === undefined ? "" : ` (${info.name}${info.version === undefined ? "" : ` ${info.version}`})`}`,
+    `# server: ${stream.server}${init?.server === undefined ? "" : ` (${init.server})`}`,
     `# root: ${stream.root}`,
     `# host: ${stream.host}`,
-    `# capabilities: ${info.capabilities.length === 0 ? "(no initialize answer in the record)" : info.capabilities.join(", ")}`,
+    ...(init === undefined
+      ? []
+      : [
+          `# client: ${init.client}; initializationOptions: ${init.initOptions.length === 0 ? "(none)" : init.initOptions.join(", ")}`,
+        ]),
+    `# capabilities: ${capabilities}`,
     `# DevHub ${versions.devhub ?? "?"}, Electron ${versions.electron ?? "?"}`,
   ];
 }
@@ -109,7 +167,7 @@ export function transcript(
   ];
   for (const stream of shown) lines.push(...headerOf(stream, versions));
   lines.push(
-    "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly; time in seconds since the first line; secrets are ‹redacted›",
+    "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ‹redacted›",
   );
   if (rows.length === 0) {
     lines.push("(no messages)");
@@ -126,9 +184,9 @@ export function transcript(
   const named = shown.length > 1;
   for (const row of rows) {
     const who = named ? ` [${row.stream.server}]` : "";
-    lines.push(
-      `${seconds(row.entry.at - start)}${who} ${lineOf(row, byKey, now, pairs)}`,
-    );
+    const line = lineOf(row, byKey, now, pairs, start);
+    lines.push(`${seconds(row.entry.at - start)}${who} ${line}`);
+    lines.push(...wordLines(row.entry, line));
     if (whole.has(row.key) && row.entry.payload !== undefined)
       for (const line of JSON.stringify(row.entry.payload, null, 2).split("\n"))
         lines.push(`    ${line}`);

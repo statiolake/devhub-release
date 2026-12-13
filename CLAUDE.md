@@ -3,8 +3,9 @@
 - Run the full suite locally: `pnpm test:local` (`scripts/test-local.sh`). It
   reproduces CI on this machine — Linux included — fmt, lint, every typecheck
   (the desktop's main process included), vitest, `test:pty` under DevHub's own
-  Electron, the script tests and the app smoke test under `xvfb-run` against
-  the packaged layout. Beyond `pnpm install` it needs Go on PATH, for the
+  Electron, the script tests and the app smoke test on a display of their own
+  (`scripts/with-xvfb.sh`, never `xvfb-run`) against the packaged layout.
+  Beyond `pnpm install` it needs Go on PATH, for the
   `devhub` CLI in `cli/` (`docs/devhub-cli.md`); there is no VS Code to
   provision any more (`docs/without-vscode.md`).
 - Iterate locally with `scripts/test-local.sh --changed` (fmt/lint on the
@@ -36,3 +37,30 @@
 - See `CONTRIBUTING.md` (Local checks) and `docs/ci.md` for what runs where.
 - At the end of a big change, check it by simulated use (docs/simulated-use.md),
   scoped to what changed.
+
+## Design principles
+
+- One simple mechanism flows through the centre; only the edges branch. Build
+  the same kind of thing with the same mechanism (one command line, one
+  completion menu, one binding table, one settings resolver, one output
+  buffer). What may differ is the entry point offered for convenience (how it
+  is opened) and the very last step of output (where it is mounted, where the
+  result goes). A second widget or code path for the same thing is a defect,
+  even when it looks the same: delete it, do not align it.
+- Do not fix cases one by one. When two cases differ, find the general rule
+  both follow and let them join it; the simplest design and implementation
+  that achieves the same essence is the right one. Remove complexity that is
+  not needed.
+- One fact lives in one place; everything else derives from it (signatures
+  from declarations, settings from the schema).
+- Never swallow an anomaly. Something declared that is not working says so,
+  with the reason, where the person looks.
+- DevHub is its own editor, not Neovim. Stock Neovim's defaults are the
+  starting point for Editor defaults, but its historical distinctions and
+  option mini-languages are not brought in: settings are typed keys.
+- Settings hold values, not logic. Where the person needs to configure
+  logic (a condition, a computed value, a sequence of steps), they write
+  TypeScript: a sandboxed user command in their own config (`commands.ts`)
+  or an extension. Never invent an expression syntax, a flag string or a
+  small language inside a setting for it.
+- No compatibility shims or aliases; a big-bang change is fine.

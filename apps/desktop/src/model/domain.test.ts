@@ -243,7 +243,7 @@ describe("agent naming", () => {
 
 describe("how an Agent is shown", () => {
   const profile = (
-    kind: "codex" | "claude" | "cursor" | "custom",
+    kind: "codex" | "claude" | "cursor" | "acp" | "custom",
     presentation?: "tui" | "gui",
   ) =>
     AgentProfile.create(
@@ -261,6 +261,15 @@ describe("how an Agent is shown", () => {
     expect(presentationsFor("codex")).toEqual(["tui", "gui"]);
     expect(presentationsFor("cursor")).toEqual(["tui", "gui"]);
     expect(presentationsFor("custom")).toEqual(["tui"]);
+    // An ACP agent's command is its protocol server: a GUI only.
+    expect(presentationsFor("acp")).toEqual(["gui"]);
+  });
+
+  it("refuses an ACP agent's profile that asks for a terminal", () => {
+    expect(codeOf(() => profile("acp", "tui"))).toBe(
+      DomainErrorCode.InvalidProfile,
+    );
+    expect(profile("acp", "gui").presentation).toBe("gui");
   });
 
   it("is a terminal when a profile does not say", () => {

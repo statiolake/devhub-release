@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld("devhub", {
   browserPageClosed: (page) =>
     ipcRenderer.invoke(channels.browserPageClosed, page),
   onBrowserOverlay: (listener) => on(channels.browserOverlay, listener),
+  browserCursorArrived: (arrived) =>
+    ipcRenderer.invoke(channels.browserCursorArrived, arrived),
   onBrowserGuests: (listener) => {
     let listening = true;
     const stop = on(channels.browserGuestsChanged, listener);

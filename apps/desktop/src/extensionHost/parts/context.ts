@@ -462,7 +462,11 @@ export class PartContext {
           await this.#call("settings.set", [
             name,
             value ?? null,
-            at === undefined ? null : { languageId: at.languageId },
+            at === undefined
+              ? null
+              : "file" in at
+                ? { file: at.file }
+                : { languageId: at.languageId },
           ]);
         },
         onDidChange: (fn) => this.#subscribe("settings.onDidChange", [], fn),
@@ -571,6 +575,12 @@ export class PartContext {
           ),
         setStatus: (server, status) => {
           this.#notify("languages.setStatus", [server, status ?? null]);
+        },
+        ignoreNotifications: (server, methods) => {
+          this.#notify("languages.ignoreNotifications", [
+            server,
+            { ...methods },
+          ]);
         },
         middleware: (server, methods, hooks) => {
           // `undefined` from a hook leaves the value as it was.

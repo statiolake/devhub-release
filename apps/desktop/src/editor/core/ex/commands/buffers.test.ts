@@ -122,25 +122,10 @@ describe(":ls", () => {
     expect(t).toContain('3  h   \\"c\\"');
   });
 
-  it("is a table: number, name, state in words, line; the current buffer marked", () => {
+  it("is the :ls output: more than one line goes to its buffer", () => {
     const { v } = three();
     v.keys(":ls<CR>");
-    const table = v.engine.message?.table;
-    expect(table?.columns.map((c) => c.label)).toEqual([
-      "No.",
-      "名前",
-      "状態",
-      "行",
-    ]);
-    expect(table?.rows[0]).toEqual({
-      cells: ["1", "a", { text: "current, shown", dim: true }, "1"],
-      current: true,
-    });
-    expect(table?.rows[1].cells.slice(0, 3)).toEqual([
-      "2",
-      "b",
-      { text: "hidden", dim: true },
-    ]);
+    expect(v.engine.message?.output).toBe(":ls");
   });
 
   it("takes flags and !, and has the names :files and :buffers", () => {

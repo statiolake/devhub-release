@@ -94,6 +94,7 @@ import {
 } from "./conversation.js";
 import {
   AGENT_PRESENTATIONS,
+  AGENT_PROFILE_KINDS,
   isSecretName,
   maskPlaintext,
   ORCHESTRATOR_LAUNCH_ID,
@@ -104,6 +105,7 @@ import {
   presentationsFor,
   SECRET_NAME,
   type AgentPresentation,
+  type AgentProfileKind,
 } from "./domain.js";
 import { currentProfile, type ProfileLocations } from "./profile.js";
 import {
@@ -271,12 +273,7 @@ export interface DateSource {
 
 export type WorkspaceSource = FilesystemSource | CommandSource | DateSource;
 
-export type AgentProfileKind =
-  | "codex"
-  | "claude"
-  | "cursor"
-  | "opencode"
-  | "custom";
+export type { AgentProfileKind };
 
 /**
  * The program a known kind runs when the file does not name one.
@@ -293,7 +290,7 @@ export type AgentProfileKind =
  * while the sidebar waited for a screen the manifest describes.
  */
 export function defaultCommandForKind(
-  kind: Exclude<AgentProfileKind, "custom">,
+  kind: Exclude<AgentProfileKind, "custom" | "acp">,
 ): string {
   return kind === "cursor" ? "cursor-agent" : kind;
 }
@@ -477,9 +474,10 @@ export function profilePresentation(
   // A bare session is DevHub's conversation view only (`bare`).
   if (profile.bare === true) return "gui";
   if (profile.presentation !== undefined) return profile.presentation;
-  return presentationsFor(profile.kind).includes(agents.default_presentation)
+  const offered = presentationsFor(profile.kind);
+  return offered.includes(agents.default_presentation)
     ? agents.default_presentation
-    : "tui";
+    : offered[0]!;
 }
 
 export interface GeneralConfig {
@@ -3120,16 +3118,14 @@ function agentProfileFromTable(
     ],
     prefix,
   );
-  const kind = table["kind"];
+  const named = table["kind"];
   if (
-    kind !== "codex" &&
-    kind !== "claude" &&
-    kind !== "cursor" &&
-    kind !== "opencode" &&
-    kind !== "custom"
+    typeof named !== "string" ||
+    !(AGENT_PROFILE_KINDS as readonly string[]).includes(named)
   ) {
     fail("invalid_profile_kind", `${prefix}.kind`);
   }
+  const kind = named as AgentProfileKind;
   const presentation =
     table["presentation"] === undefined
       ? undefined
@@ -3167,10 +3163,10 @@ function agentProfileFromTable(
     kind,
     // A known kind's command defaults to the program that kind runs — see
     // `defaultCommandForKind`, which is not always the kind's own name.
-    // `custom` has no such program: the whole of what it says is "run this",
-    // so it has to say it.
+    // `custom` and `acp` have no such program: the whole of what they say
+    // is "run this", so they have to say it.
     command:
-      kind === "custom"
+      kind === "custom" || kind === "acp"
         ? requiredString(table, "command", prefix)
         : optionalString(table, "command", prefix, defaultCommandForKind(kind)),
     args: optionalStringArray(table, "args", prefix, []),

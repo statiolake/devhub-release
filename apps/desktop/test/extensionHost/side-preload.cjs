@@ -31,15 +31,6 @@ const side = {
   startSidePages: () => {
     ipcRenderer.send(channels.startSidePages, 1);
   },
-  onEditorTheme: (listener) => {
-    const handler = (_event, theme) => listener(theme);
-    ipcRenderer.on(channels.editorThemeChanged, handler);
-    void ipcRenderer.invoke(channels.getEditorTheme).then((theme) => {
-      if (theme !== null) listener(theme);
-    });
-    return () =>
-      ipcRenderer.removeListener(channels.editorThemeChanged, handler);
-  },
   writeClipboard: (text) => ipcRenderer.invoke("side-test:clipboard", text),
   // As `preload/bridge.ts`'s `webFramesBridge` (XT14).
   frames: {
@@ -63,6 +54,16 @@ contextBridge.exposeInMainWorld("devhub", {
     ipcRenderer.send("side-test:failure", error);
   },
   onTheme: none,
+  // The Editor's theme the window's document wears (`ShellDocument`).
+  onEditorTheme: (listener) => {
+    const handler = (_event, theme) => listener(theme);
+    ipcRenderer.on(channels.editorThemeChanged, handler);
+    void ipcRenderer.invoke(channels.getEditorTheme).then((theme) => {
+      if (theme !== null) listener(theme);
+    });
+    return () =>
+      ipcRenderer.removeListener(channels.editorThemeChanged, handler);
+  },
   // What the page slot listens for: nothing is drawn over a page here.
   onBrowserOverlay: none,
   showContextMenu: () => Promise.resolve(undefined),

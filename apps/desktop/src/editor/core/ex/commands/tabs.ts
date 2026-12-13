@@ -16,7 +16,6 @@ import { openPath } from "../../../session/open";
 import {
   goToTab,
   listTabs,
-  tabsTable,
   nextTab,
   previousTab,
   tabClose,
@@ -197,9 +196,5 @@ export const tabs = defineEx({
   name: "tabs",
   bar: true,
   args: "none",
-  run: (ctx) =>
-    ctx.table(
-      tabsTable(ctx.session.state),
-      listTabs(ctx.session.state).join("\n"),
-    ),
+  run: (ctx) => ctx.output(listTabs(ctx.session.state).join("\n"), ":tabs"),
 });

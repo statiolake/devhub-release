@@ -1579,6 +1579,7 @@ describe("a part's own servers (decision 14)", () => {
         send: ["textDocument/hover"],
         receive: [],
         status: null,
+        ignored: {},
       });
     // Its word on the server: sent with the hooks, checked.
     rpc.notify("ext/notify", {
@@ -1599,6 +1600,35 @@ describe("a part's own servers (decision 14)", () => {
     await expect
       .poll(() => (hooks.at(-1) as { status: unknown }).status)
       .toEqual({ text: "Ready", tone: "info", serving: true });
+    // The notifications it does not hear, each with why: sent with the hooks.
+    rpc.notify("ext/notify", {
+      extension: "me/sample",
+      role: "machine",
+      member: "languages.ignoreNotifications",
+      args: ["ra", { "x/legacy": "the old form of x/status" }],
+    });
+    await expect
+      .poll(() => (hooks.at(-1) as { ignored: unknown }).ignored)
+      .toEqual({ "x/legacy": "the old form of x/status" });
+    // One without a reason is refused: the last set stands.
+    rpc.notify("ext/notify", {
+      extension: "me/sample",
+      role: "machine",
+      member: "languages.ignoreNotifications",
+      args: ["ra", { "x/other": "" }],
+    });
+    rpc.notify("ext/notify", {
+      extension: "me/sample",
+      role: "machine",
+      member: "languages.setStatus",
+      args: ["ra", { text: "Ready again" }],
+    });
+    await expect
+      .poll(() => (hooks.at(-1) as { status: { text: string } }).status.text)
+      .toBe("Ready again");
+    expect((hooks.at(-1) as { ignored: unknown }).ignored).toEqual({
+      "x/legacy": "the old form of x/status",
+    });
     // Back from the host: to the part's subscriptions.
     rpc.notify("lsp/part/notification", {
       extension: "me/sample",
@@ -1666,6 +1696,7 @@ describe("a part's own servers (decision 14)", () => {
         send: [],
         receive: [],
         status: null,
+        ignored: {},
       });
   });
 });
@@ -2073,6 +2104,7 @@ describe("a ui part's own servers (LS14)", () => {
         send: [],
         receive: [],
         status: null,
+        ignored: {},
       });
     lsp.notify("lsp/part/notification", {
       extension: "me/ghost",

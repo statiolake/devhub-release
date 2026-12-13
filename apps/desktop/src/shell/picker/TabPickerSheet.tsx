@@ -18,6 +18,7 @@ import { Picker, type PickerItem } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
 import { sidebarOrder, sidebarWorkspaces } from "../../ipc/appShell";
 import { displayKeys } from "../../model/keyNotation";
+import { searchText } from "../../model/fuzzy";
 
 const EMPTY: readonly never[] = [];
 
@@ -48,9 +49,10 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
         id: rowId("workspace", workspace.id),
         label: workspace.label,
         detail: workspace.selectedPath,
-        // The path as well as the label, because two worktrees of one
-        // repository are two rows whose labels differ by very little.
-        searchText: `${workspace.label} ${workspace.root}`,
+        // Its folder and what the Sidebar calls it, as every list finds a
+        // folder (`searchText`): two worktrees of one repository are two rows
+        // whose labels differ by very little.
+        searchText: searchText([workspace.root, workspace.label]),
       });
       for (const agent of workspace.agents) {
         rows.push({
@@ -62,7 +64,9 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
           detail: agent.activity
             ? `${workspace.label} — ${agent.activity}`
             : workspace.label,
-          searchText: `${agent.displayName} ${workspace.label}`,
+          // Its name and its Workspace's: "claude dev" finds the Claude in
+          // devhub.
+          searchText: searchText([agent.displayName, workspace.label]),
         });
       }
     }

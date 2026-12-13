@@ -19,7 +19,6 @@ import {
   editBuffer,
   edgeBuffer,
   findBuffer,
-  bufferTable,
   formatBufferLine,
   listBuffers,
   stepBuffer,
@@ -149,7 +148,7 @@ export const blast = defineEx({
   run: (ctx) => edge(ctx, true),
 });
 
-/** `:ls[!] [flags]` and its names: the buffer list in the pager (one line: the message row). */
+/** `:ls[!] [flags]` and its names: the buffer list as its output (one line: the message line). */
 function list(ctx: ExContext): void {
   const { state } = ctx.session;
   const entries = listBuffers(state, {
@@ -157,9 +156,9 @@ function list(ctx: ExContext): void {
     flags: ctx.command.args,
   });
   if (entries.length === 0) return;
-  ctx.table(
-    bufferTable(state, entries),
+  ctx.output(
     entries.map((entry) => formatBufferLine(state, entry)).join("\n"),
+    `:${ctx.command.name}`,
   );
 }
 

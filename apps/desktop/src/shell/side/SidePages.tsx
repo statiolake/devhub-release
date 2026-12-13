@@ -11,7 +11,8 @@
  * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
  * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
  * They are taken in the capture phase, so a view's Monaco, which a
- * click focuses, never hears one; a `PAGE_INPUT` field keeps its own.
+ * click focuses, never hears one; a `PAGE_INPUT` field and the command
+ * line (`LINE_EDITOR`) keep their own.
  */
 
 import { useEffect, useReducer, useRef, useSyncExternalStore } from "react";
@@ -24,6 +25,7 @@ import {
 import { channelOfMessagePort } from "../../editor/page/hosts";
 import { readKey } from "../../editor/monaco/keys";
 import { PAGE_INPUT } from "../../editor/page/extensionPage/List";
+import { LINE_EDITOR } from "../../editor/page/lineEditor";
 import { ExtensionPageView } from "../../editor/page/extensionPage/Page";
 import {
   PageSurface,
@@ -68,13 +70,8 @@ export function sideSurface({ instance, bridge }: SideRegion): PageSurface {
   made.boundCommands = documentCommands;
   // Web frames: main asks the area for their files.
   made.useFrames(bridge.frames);
-  // The Editor's theme and font, which a page's `codeView` and `diffView`
-  // wear: Monaco is loaded with it, only once an area has a side page.
-  bridge.onEditorTheme((wire) => {
-    void import("../../editor/monaco/theme").then(({ wearEditorTheme }) => {
-      wearEditorTheme(wire, document);
-    });
-  });
+  // The Editor's theme and font its views wear is the document's
+  // (`ShellDocument`).
   area.surface = made;
   let newest = 0;
   // The port comes posted to the document, marked with the instance it is
@@ -181,9 +178,11 @@ export function SidePage({ wire }: { readonly wire: SidePageWire }) {
       className="side-page"
       tabIndex={0}
       onKeyDownCapture={(event) => {
+        // A page's field and a code view's `/` `?` line keep their keys.
         if (
           event.target instanceof HTMLElement &&
-          event.target.classList.contains(PAGE_INPUT)
+          (event.target.classList.contains(PAGE_INPUT) ||
+            event.target.closest(`.${LINE_EDITOR}`) !== null)
         )
           return;
         const read = readKey(event.nativeEvent, false);

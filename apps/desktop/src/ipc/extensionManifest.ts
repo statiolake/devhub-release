@@ -181,6 +181,7 @@ export const API_MEMBERS = {
 	"languages.middleware": m("register", "languages"),
 	"languages.resolveLaunch": m("register", "languages"),
 	"languages.setStatus": m("notify", "languages"),
+	"languages.ignoreNotifications": m("notify", "languages"),
 	"log.info": m("notify", null),
 	"log.error": m("notify", null),
 	"workspace.attachContainer": m("call", "workspaces.attach"),
@@ -374,6 +375,12 @@ export interface ServerDeclaration {
 	 * "Serving per document").
 	 */
 	readonly enabledBy?: string;
+	/**
+	 * One of this extension's `command.palette` ids: the server's word in
+	 * the Editor's status bar runs it when clicked (Copilot's opens its
+	 * dashboard). Without one the word is not a button.
+	 */
+	readonly statusCommand?: string;
 }
 
 export interface PartManifest {
@@ -969,12 +976,17 @@ function servers(
 			"settings",
 			"personOnly",
 			"enabledBy",
+			"statusCommand",
 		]);
 		if (!record) return;
 		const enabledBy =
 			record.enabledBy === undefined
 				? undefined
 				: checker.string(record.enabledBy, join(at, "enabledBy"));
+		const statusCommand =
+			record.statusCommand === undefined
+				? undefined
+				: checker.string(record.statusCommand, join(at, "statusCommand"));
 		const pkg =
 			record.package === undefined
 				? undefined
@@ -1051,6 +1063,7 @@ function servers(
 				...(version === undefined ? {} : { version }),
 				...(typeof section === "string" ? { initOptionsSection: section } : {}),
 				...(enabledBy === undefined ? {} : { enabledBy }),
+				...(statusCommand === undefined ? {} : { statusCommand }),
 			});
 	});
 	return out;
@@ -1735,6 +1748,17 @@ export function validateManifest(value: unknown): ManifestResult {
 				);
 			else if (gate.schema.type !== "boolean")
 				checker.refuse(at, `names ${server.enabledBy}, which is not a boolean`);
+		});
+	// A server's status command is one of the extension's palette entries.
+	const paletteIds = new Set(command?.palette.map((entry) => entry.id) ?? []);
+	for (const role of PART_ROLES)
+		parts[role]?.servers.forEach((server, index) => {
+			if (server.statusCommand === undefined) return;
+			if (!paletteIds.has(server.statusCommand))
+				checker.refuse(
+					`parts.${role}.servers[${String(index)}].statusCommand`,
+					`names ${JSON.stringify(server.statusCommand)}, which is not one of this extension's command.palette ids`,
+				);
 		});
 
 	if (

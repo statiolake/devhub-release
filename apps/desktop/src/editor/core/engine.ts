@@ -68,7 +68,6 @@ import {
   type InsertLogItem,
 } from "./repeat";
 import { BUSY_AFTER_MS, NO_CLOCK, type Clock, type Pending } from "./pending";
-import type { Table } from "./table";
 import type { CursorPlaces, CursorSet, Key, Mode } from "./types";
 import type { WindowView } from "./view";
 
@@ -83,10 +82,12 @@ export interface Message {
   readonly text: string;
   /** An error (`E…`), drawn in the error colour. */
   readonly error: boolean;
-  /** A listing (`:ls`, `:reg`), drawn as a table in the panel. */
-  readonly table?: Table;
-  /** A shell command's output (`:!`), drawn monospace in the panel. */
-  readonly output?: boolean;
+  /**
+   * A command's output (`:ls`, `:reg`, `:!`, `:lsp info`, `--help`), named
+   * by the command (`:ls`): more than one line is the page's output buffer
+   * of that name (`page/output.ts`), one line the message line.
+   */
+  readonly output?: string;
 }
 
 /** How a command went: `failed` is Vim's beep (a macro stops, no `.` record). */

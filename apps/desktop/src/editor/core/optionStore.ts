@@ -162,6 +162,18 @@ export class OptionStore {
       : this.resolve(name, buffer, window);
   }
 
+  /** `set` in an attached buffer, by its id: why not when none is attached. */
+  setIn(
+    name: string,
+    value: OptionValue | undefined,
+    scope: SettingScope,
+    id: BufferId,
+  ): string | undefined {
+    const buffer = this.buffers.get(id);
+    if (buffer === undefined) return "its buffer is not loaded";
+    return this.set(name, value, scope, buffer);
+  }
+
   /** The extensions' settings (`declare`). */
   extensionSettings(): readonly Setting[] {
     return [...this.declared.values()];

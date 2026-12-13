@@ -105,6 +105,21 @@ describe("a settings file DevHub cannot use at launch", () => {
 		expect(settings.launchRefusal).toBeDefined();
 	});
 
+	it("is the refusal that stands, while it stands: what the language servers' views say beside them", async () => {
+		write(BROKEN);
+		const settings = await opened();
+		expect(settings.refusal).toBe(settings.launchRefusal?.detail);
+		expect(settings.refusal).toContain("appearance は拒否されました");
+		write(GOOD);
+		await settings.check();
+		expect(settings.refusal).toBeUndefined();
+		write(BROKEN);
+		await settings.check();
+		expect(settings.refusal).toMatch(
+			/appearance は拒否されました: invalid_appearance.*DevHub は最後に受け付けた設定で動作し続けています。$/,
+		);
+	});
+
 	it("leaves the Settings window the store's diagnostic rather than a second read", async () => {
 		write(BROKEN);
 		const settings = await opened();

@@ -303,7 +303,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "editor.language_servers.*.command",
         type: "array of strings (required without `package`)",
         means:
-          "A language server's argv, one `[editor.language_servers.<name>]` table per server; the program is resolved in the toolchain, as the person's own programs are. There are no built-in servers. A change takes effect at the next host start.",
+          "A language server's argv, one `[editor.language_servers.<name>]` table per server; the program is resolved in the toolchain, as the person's own programs are. There are no built-in servers. A change reaches every running host at once: a server whose definition changed is restarted, and `:lsp info` shows each one's state.",
         example: '["rust-analyzer"]',
         machine: true,
       },
@@ -742,15 +742,16 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "agent_profiles[].kind",
-        type: '"codex" | "claude" | "cursor" | "opencode" | "custom" (required)',
-        means: "Which CLI it is.",
+        type: '"codex" | "claude" | "cursor" | "opencode" | "acp" | "custom" (required)',
+        means:
+          "Which CLI it is. acp: any agent that speaks the Agent Client Protocol on stdio, started by command and args alone (GUI only).",
         example: '"claude"',
       },
       {
         key: "agent_profiles[].command",
         type: "string",
         means:
-          "The program; unset: the kind's (claude, codex, cursor-agent, opencode).",
+          "The program; unset: the kind's (claude, codex, cursor-agent, opencode). Required for acp and custom.",
         example: '"~/.local/bin/claude"',
         machine: true,
       },
@@ -776,7 +777,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "agent_profiles[].presentation",
-        type: '"tui" | "gui" (gui: claude, codex and opencode only)',
+        type: '"tui" | "gui" (gui: claude, codex, opencode, cursor and acp; acp: gui only)',
         means: "Overrides [agents] default_presentation.",
         example: '"gui"',
       },

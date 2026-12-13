@@ -465,11 +465,16 @@ export const STDERR_TAIL_BYTES = 4096;
  *
  * The first line is the verdict — `missing`, `running`, `vanished` or `exit
  * <what the host wrote>` — and everything after it is the tail of `err`.
+ * `exit` is looked for again once the host is found gone: a host writes it
+ * as its last act, so it can be written between the first look and the
+ * check that the host is alive, and that host ended as it says, not
+ * vanished.
  */
 export const ENDING_SCRIPT = `D=$1
 [ -d "$D" ] || { echo missing; exit 0; }
 if [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 elif [ -f "$D/pid" ] && kill -0 "$(cat "$D/pid")" 2>/dev/null; then echo running
+elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 else echo vanished
 fi
 [ ! -f "$D/err" ] || exec tail -c ${STDERR_TAIL_BYTES} "$D/err"

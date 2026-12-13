@@ -2395,6 +2395,8 @@ export function signInCommand(kind: string): string {
       return "opencode auth login";
     case "cursor":
       return "cursor-agent login";
+    case "acp":
+      return "エージェント自身のドキュメントにあるサインイン手順";
     default:
       return `${kind} のサインイン`;
   }

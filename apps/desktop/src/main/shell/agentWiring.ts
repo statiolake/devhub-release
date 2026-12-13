@@ -41,7 +41,7 @@ import { AgentScreenFreshness } from "../agent/screenFreshness.js";
 import { AgentSessions } from "../agent/sessions.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { CodexAdapter } from "../agent/conversation/codex/adapter.js";
-import { OpenCodeAdapter } from "../agent/conversation/opencode/adapter.js";
+import { AcpAdapter } from "../agent/conversation/acp/adapter.js";
 import {
 	AgentConversation,
 	hostOn,
@@ -116,6 +116,7 @@ import type {
 	RuntimeHealth,
 	WorkspaceId,
 } from "../../model/domain.js";
+import { isGuiAgentKind } from "../../model/domain.js";
 import type {
 	AgentLaunchResult,
 	AgentStopResult,
@@ -464,12 +465,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const known = trustOutcomes.get(agentId);
 		if (known !== undefined) return known;
 		const kind = profile.kind;
-		if (
-			kind !== "claude" &&
-			kind !== "codex" &&
-			kind !== "opencode" &&
-			kind !== "cursor"
-		)
+		if (!isGuiAgentKind(kind))
 			throw new Error(`a ${kind} Agent cannot be a GUI Agent`);
 		const run = options.folderTrust
 			.check(options.machineRuntime(machine), machine, root, name, {
@@ -589,12 +585,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		if (existing !== undefined) return existing;
 		const engine = options.engine;
 		if (engine?.available === true) {
-			if (
-				profile.kind !== "claude" &&
-				profile.kind !== "codex" &&
-				profile.kind !== "opencode" &&
-				profile.kind !== "cursor"
-			)
+			if (!isGuiAgentKind(profile.kind))
 				throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
 			const kind = profile.kind;
 			return registry.open(agentId, () =>
@@ -1866,17 +1857,16 @@ function adapterFor(
 				...(profile.bare ? { bare: true } : {}),
 			});
 		case "opencode":
-			return new OpenCodeAdapter({
-				clientVersion: context.clientVersion,
-				cwd: context.cwd,
-				resumeSessionId: resumedSession("opencode", profile.args),
-			});
 		case "cursor":
-			return new OpenCodeAdapter({
+		case "acp":
+			return new AcpAdapter({
 				clientVersion: context.clientVersion,
 				cwd: context.cwd,
-				resumeSessionId: undefined,
-				flavor: "cursor",
+				resumeSessionId:
+					profile.kind === "opencode"
+						? resumedSession("opencode", profile.args)
+						: undefined,
+				kind: profile.kind,
 			});
 		default:
 			throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);

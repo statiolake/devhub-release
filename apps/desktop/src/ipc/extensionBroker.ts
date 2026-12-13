@@ -455,6 +455,11 @@ export interface LspPartHooks {
 	readonly receive: readonly string[];
 	/** What its part says of it (`languages.setStatus`); `null` nothing. */
 	readonly status: LspServerStatus | null;
+	/**
+	 * The notifications its parts deliberately do not hear, each with why
+	 * (`languages.ignoreNotifications`): heard, so no anomaly.
+	 */
+	readonly ignored: { readonly [method: string]: string };
 }
 
 /**
@@ -661,6 +666,19 @@ export interface BrokerMethods {
 	/** The broker to the Editor page: a list buffer wiped. */
 	"editor/listClose": {
 		readonly params: { readonly id: string };
+		readonly result: null;
+	};
+	/**
+	 * The broker to the Editor page: an extension's setting's own value in
+	 * a file's buffer (`key` in full, `<extension>.<setting>`; `null`
+	 * drops it), as `:setbuffer` there; refused in words.
+	 */
+	"editor/setBufferSetting": {
+		readonly params: {
+			readonly file: string;
+			readonly key: string;
+			readonly value: boolean | number | string | null;
+		};
 		readonly result: null;
 	};
 	/**

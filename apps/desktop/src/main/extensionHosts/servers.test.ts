@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { ExtensionManifest } from "../../ipc/extensionManifest.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
@@ -124,6 +125,84 @@ describe("the servers a host runs", () => {
 		expect(asked).toEqual(["lua:lua-language-server"]);
 	});
 
+	it("say a package still being installed, and give its outcome, not a second install, once it has ended", async () => {
+		const editor = {
+			options: {},
+			languageServers: {
+				gopls: {
+					command: [],
+					package: "gopls",
+					languages: ["go"],
+					rootMarkers: ["go.mod"],
+					rootRequired: false,
+					disable: [],
+				},
+			},
+		} as never;
+		const place = { id: "box", where: " on box" } as never;
+		let finish: (wire: LspServerConfigWire) => void = () => undefined;
+		let installs = 0;
+		const packages = {
+			serverWire: () => {
+				installs += 1;
+				return new Promise<LspServerConfigWire>((resolve) => {
+					finish = resolve;
+				});
+			},
+		};
+		const settled = new Map<string, LspServerConfigWire>();
+		let told = 0;
+		const first = await languageServersWire(
+			editor,
+			["toolchain"],
+			place,
+			packages,
+			() => {
+				told += 1;
+			},
+			settled,
+			1,
+			() => new Date(2026, 0, 1, 10, 0, 0),
+		);
+		expect(first.map((one) => [one.name, one.installing])).toEqual([
+			[
+				"gopls",
+				"DevHub is installing the package gopls on box (since 10:00:00); the server starts once it is installed",
+			],
+		]);
+		const failed = {
+			...first[0]!,
+			installing: undefined,
+			unavailable:
+				"the language server package gopls on box: go was not found on PATH (searched /usr/bin, /bin)",
+		};
+		finish(failed);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(told).toBe(1);
+		// The host is answered again with the outcome: no second install.
+		const again = await languageServersWire(
+			editor,
+			["toolchain"],
+			place,
+			packages,
+			() => undefined,
+			settled,
+		);
+		expect(again).toEqual([failed]);
+		expect(installs).toBe(1);
+		// Asked later (a host's next start): installed again, as before.
+		void languageServersWire(
+			editor,
+			["toolchain"],
+			place,
+			packages,
+			() => undefined,
+			settled,
+			1,
+		);
+		expect(installs).toBe(2);
+	});
+
 	it("resolve a part's server's package as a settings server's, the part its source (decision 23)", async () => {
 		const asked: unknown[] = [];
 		const said: string[] = [];
@@ -231,20 +310,28 @@ describe("the servers a host runs", () => {
 				from: { kind: "part", extension: "o/python" },
 			},
 		]);
-		// No packages to install with: not run, and said.
+		// No packages to install with: not run, unavailable with why (the
+		// host shows it failed for each document of its languages), and said.
 		expect(
-			await partServersWire(
-				source,
-				["toolchain"],
-				container,
-				"/Users/me/w",
-				new Set(),
-				"9.9.9",
-				(line) => said.push(line),
-			),
-		).toEqual([]);
+			(
+				await partServersWire(
+					source,
+					["toolchain"],
+					container,
+					"/Users/me/w",
+					new Set(),
+					"9.9.9",
+					(line) => said.push(line),
+				)
+			).map((one) => [one.name, one.unavailable]),
+		).toEqual([
+			[
+				"ruff",
+				"it names the package ruff, and no package can be installed in box",
+			],
+		]);
 		expect(said).toEqual([
-			"the server ruff of o/python is not run in box: it names the package ruff, and no package can be installed here",
+			"the server ruff of o/python is not run: it names the package ruff, and no package can be installed in box",
 		]);
 	});
 
@@ -275,9 +362,16 @@ describe("the servers a host runs", () => {
 			"9.9.9",
 			(line) => said.push(line),
 		);
-		expect(servers.map((one) => one.command)).toEqual([["/ext/o/plain/ls"]]);
+		expect(servers.map((one) => [one.name, one.unavailable])).toEqual([
+			[
+				"tool-ls",
+				"its ${root} names the Workspace's folder, /Users/me/elsewhere, which is not mounted in box",
+			],
+			["plain-ls", undefined],
+		]);
+		expect(servers[1]!.command).toEqual(["/ext/o/plain/ls"]);
 		expect(said).toEqual([
-			"the server tool-ls of o/tools is not run in box: its ${root} names the Workspace's folder, /Users/me/elsewhere, which is not mounted there",
+			"the server tool-ls of o/tools is not run: its ${root} names the Workspace's folder, /Users/me/elsewhere, which is not mounted in box",
 		]);
 	});
 
@@ -349,11 +443,25 @@ describe("the servers a host runs", () => {
 				// The delivered extension's own file.
 				extensionWords: ["/home/x/.devhub-server/ext/o/tools/server/ls"],
 			},
+			// Not delivered: unavailable with why, not left out.
+			{
+				name: "far",
+				source: { kind: "part", extension: "o/far" },
+				command: ["f"],
+				languages: ["pahcer"],
+				rootMarkers: [],
+				rootRequired: false,
+				disable: [],
+				settings: {},
+				initOptions: {},
+				unavailable:
+					"its extension o/far could not be delivered in box: ssh dropped",
+			},
 		]);
 		expect(delivered).toEqual(["o/tools", "o/dup", "o/far"]);
 		expect(said).toEqual([
 			"the server ra of o/dup is not run: another server is named ra",
-			"the servers of o/far (far) are not run in box: it could not be delivered: ssh dropped",
+			"the server far of o/far is not run: its extension o/far could not be delivered in box: ssh dropped",
 		]);
 	});
 
@@ -410,8 +518,15 @@ describe("the servers a host runs", () => {
 			"9.9.9",
 			(line) => said.push(line),
 		);
-		expect(servers.map((one) => [one.name, one.command])).toEqual([
-			["ghost", ["ghost-ls", "/mac/dir/x"]],
+		expect(
+			servers.map((one) => [one.name, one.command, one.unavailable]),
+		).toEqual([
+			["ghost", ["ghost-ls", "/mac/dir/x"], undefined],
+			[
+				"rooted",
+				["r", "${root}"],
+				"a ui part's server serves every Workspace, so ${root} names nothing",
+			],
 		]);
 		expect(asked).toBe(0);
 		expect(said).toEqual([
@@ -445,6 +560,7 @@ describe("the servers a host runs", () => {
 										list: ["${devhub.version}", 1, true, null],
 									},
 									settings: { http: { proxy: "" } },
+									statusCommand: "dashboard",
 								},
 							],
 						} as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>,
@@ -469,5 +585,7 @@ describe("the servers a host runs", () => {
 				{ http: { proxy: "" } },
 			],
 		]);
+		// Its status command, as a binding names it.
+		expect(servers[0]?.statusCommand).toBe("ext:o/copilot:dashboard");
 	});
 });

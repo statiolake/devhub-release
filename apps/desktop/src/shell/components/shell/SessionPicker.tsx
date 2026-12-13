@@ -31,6 +31,7 @@ import {
   sessionTitle,
   useSessionPreview,
 } from "./sessionRows";
+import { searchText } from "../../../model/fuzzy";
 
 /** Where the sheet reads what it lists, bound to the Workspace or the Agent it asks for. */
 export interface SessionSource {
@@ -107,7 +108,12 @@ export function SessionPicker({
           id: session.id,
           label: sessionTitle(session),
           ...(detail === undefined ? {} : { detail }),
-          searchText: `${session.agentName ?? ""} ${session.title} ${session.worktree?.branch ?? session.branch ?? ""} ${session.cwd ?? ""}`,
+          searchText: searchText([
+            session.agentName ?? "",
+            session.title,
+            session.worktree?.branch ?? session.branch ?? "",
+            session.cwd ?? "",
+          ]),
           ...(session.resumableHere || there
             ? {}
             : {

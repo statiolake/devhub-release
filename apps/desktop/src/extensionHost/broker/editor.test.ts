@@ -121,6 +121,10 @@ function world() {
       got.push(["close", id]);
       return null;
     });
+    rpc.handle("editor/setBufferSetting", ({ file, key, value }) => {
+      got.push(["setting", file, key, value]);
+      return null;
+    });
     rpc.on("editor/decorations", (params) => got.push(["decorations", params]));
     rpc.on("editor/diagnostics", (params) => got.push(["diagnostics", params]));
     return { rpc, got };
@@ -138,6 +142,38 @@ function world() {
 }
 
 describe("a Workspace's editor (XT15)", () => {
+  it("sets a setting in a file's buffer on the Workspace's Editor page, a toolchain's file as the machine names it, and refuses without a page", async () => {
+    const w = world();
+    await expect(
+      w.editor.setBufferSetting(
+        caller("ui"),
+        "w1",
+        "/work/a.rs",
+        "sample.enabled",
+        false,
+      ),
+    ).rejects.toThrow("w1 has no Editor page");
+    const { got } = w.page("w1");
+    await w.editor.setBufferSetting(
+      caller("ui"),
+      "w1",
+      "/work/a.rs",
+      "sample.enabled",
+      false,
+    );
+    await w.editor.setBufferSetting(
+      caller("toolchain"),
+      "w1",
+      "/workspace/a.rs",
+      "sample.enabled",
+      null,
+    );
+    expect(got).toEqual([
+      ["setting", "/work/a.rs", "sample.enabled", false],
+      ["setting", "/work/a.rs", "sample.enabled", null],
+    ]);
+  });
+
   it("lists, reads and edits through the Editor page, and refuses another version", async () => {
     const { page, call } = world();
     const { got } = page("w1");

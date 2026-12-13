@@ -150,19 +150,53 @@ export function commandLineEntries(input: {
  */
 export function commandLineTable(
   entries: readonly CommandLineEntryWire[],
+  editor: {
+    /** The Editor's commands by name (its registry's, `editorCommandNames`). */
+    readonly commands: readonly EditorCommandName[];
+    /** Whether the line is in an Editor: where there is none, their title says so. */
+    readonly here: boolean;
+  } = { commands: [], here: false },
 ): CommandTable {
-  const declarations = entries.map(
-    (entry): CommandDeclaration => ({
-      name: entry.name,
-      title:
-        entry.keys.length === 0
-          ? entry.title
-          : `${entry.title} (${entry.keys.join(", ")})`,
-      needs: "nothing",
-      ...(entry.words ? { ownLine: true } : {}),
-    }),
-  );
+  const declarations = [
+    ...entries.map(
+      (entry): CommandDeclaration => ({
+        name: entry.name,
+        title:
+          entry.keys.length === 0
+            ? entry.title
+            : `${entry.title} (${entry.keys.join(", ")})`,
+        needs: "nothing",
+        ...(entry.words ? { ownLine: true } : {}),
+      }),
+    ),
+    ...editor.commands.map(
+      (command): CommandDeclaration => ({
+        name: command.name,
+        title: editor.here
+          ? "エディタ"
+          : "エディタ (ここにエディタはありません)",
+        needs: "editor",
+        ownLine: true,
+        ...(command.abbreviation === undefined
+          ? {}
+          : { abbreviation: command.abbreviation }),
+        ...(command.range ? { range: true } : {}),
+      }),
+    ),
+  ];
   return { all: () => declarations };
+}
+
+/**
+ * One of the Editor's commands as the line names it: an ex command of its
+ * registry (`:substitute`, `:s`), or an extension's.
+ */
+export interface EditorCommandName {
+  readonly name: string;
+  /** The shortest prefix that names it (`s`), when shorter than its name. */
+  readonly abbreviation?: string;
+  /** It may be preceded by a range of lines. */
+  readonly range: boolean;
 }
 
 /** The words an `ownLine` entry is given: the line after its name, split at blanks. */

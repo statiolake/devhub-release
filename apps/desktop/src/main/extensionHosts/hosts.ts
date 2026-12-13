@@ -171,7 +171,15 @@ export interface ExtensionHostsPorts {
 		workspace: string,
 		roles: readonly HostRole[],
 		place: ToolchainRuntime,
+		/** Called when a package that was still being installed has been installed, or failed. */
+		installed?: () => void,
 	): Promise<readonly LspServerConfigWire[]>;
+	/**
+	 * Why `settings.toml` is refused now, naming what DevHub runs on
+	 * instead, or `undefined` when it is not: a host's servers are said to
+	 * be those of the defaults or the last accepted settings.
+	 */
+	settingsRefusal?(): string | undefined;
 	/** This Mac's Node (`localRuntime().nodeProgram()`): a `ui` part's server's `${node}`. */
 	uiNode(): Promise<NodeProgram>;
 	/** What resolves a part's server's `package`; none: such a server is not run. */
@@ -655,17 +663,21 @@ export class ExtensionHosts {
 			ui,
 			control.port1,
 			"the UI host",
-			async () => ({
-				folder: null,
-				servers: this.#given(ui, await this.#uiServers()),
-				workspaceSettings: await this.#treeFor(
-					ui,
-					undefined,
-					"the UI host",
-					this.#ports.personSettings,
-				),
-				mounts: null,
-			}),
+			async () => {
+				const named = await this.#uiServers();
+				return {
+					folder: null,
+					servers: this.#given(ui, named.servers),
+					...problemsOf(named),
+					workspaceSettings: await this.#treeFor(
+						ui,
+						undefined,
+						"the UI host",
+						this.#ports.personSettings,
+					),
+					mounts: null,
+				};
+			},
 			(asked) =>
 				this.#judgeProgram(
 					ui,
@@ -853,11 +865,13 @@ export class ExtensionHosts {
 				async () => {
 					if (restart)
 						try {
-							const servers = this.#given(
-								host,
-								await this.#servers(record!, host),
-							);
-							if (!control.closed) control.notify("host/servers", { servers });
+							const named = await this.#servers(record!, host);
+							const servers = this.#given(host, named.servers);
+							if (!control.closed)
+								control.notify("host/servers", {
+									servers,
+									...problemsOf(named),
+								});
 						} catch (failure: unknown) {
 							const line = `its servers could not be built again before the restart, so it restarts on those it has; each asks again at its spawn: ${text(failure)}`;
 							this.#ports.log(line);
@@ -904,13 +918,47 @@ export class ExtensionHosts {
 		this.#ui?.control?.notify("broker/themeChanged", null);
 	}
 
-	/** The extensions changed (settings, an install): the broker is told, and the UI host its servers. */
+	/**
+	 * The settings or the extensions changed (an edit accepted or refused,
+	 * an install): the broker is told, and every host its servers again
+	 * (`host/servers`), so a server added to `[editor.language_servers]`
+	 * is there at once, not at the host's next start.
+	 */
 	reconfigure(): void {
 		const control = this.#ui?.control;
 		if (control !== undefined) {
 			this.#configure(control);
 			this.#tellUiServers(control);
 		}
+		for (const record of [...this.#workspaces.values()])
+			for (const host of record.hosts ?? []) this.#tellServers(record, host);
+	}
+
+	/**
+	 * A Workspace host's servers built again and sent (`host/servers`):
+	 * the host keeps each one that is the same and starts what changed.
+	 * One not yet configured asks for them when it is.
+	 */
+	#tellServers(record: WorkspaceRecord, host: LinkHost): void {
+		const control = host.run?.control;
+		if (control === undefined || control.closed) return;
+		const next = (this.#settingsTold.get(control) ?? Promise.resolve()).then(
+			async () => {
+				try {
+					const named = await this.#servers(record, host);
+					if (control.closed) return;
+					control.notify("host/servers", {
+						servers: this.#given(host, named.servers),
+						...problemsOf(named),
+					});
+				} catch (failure: unknown) {
+					const line = `its servers could not be built again after the settings changed, so it keeps those it has: ${text(failure)}`;
+					this.#ports.log(line);
+					keep(host.log, { level: "error", text: line });
+				}
+			},
+		);
+		this.#settingsTold.set(control, next);
 	}
 
 	/**
@@ -918,14 +966,16 @@ export class ExtensionHosts {
 	 * at its start, and sent again (`host/servers`) at each change of the
 	 * extensions and after an approval.
 	 */
-	async #uiServers(): Promise<LspServerConfigWire[]> {
+	async #uiServers(): Promise<Named> {
 		let config: BrokerConfig;
 		try {
 			config = this.#ports.extensions.config();
 		} catch (failure: unknown) {
-			this.#ports.log(`no ui part's server can run: ${text(failure)}`);
-			return [];
+			const line = `no ui part's server can run: ${text(failure)}`;
+			this.#ports.log(line);
+			return { servers: [], problems: [line] };
 		}
+		const problems: string[] = [];
 		const say = (line: string): void => {
 			this.#ports.log(line);
 			if (this.#ui !== undefined)
@@ -936,6 +986,10 @@ export class ExtensionHosts {
 			() => this.#ports.uiNode(),
 			this.#ports.devhubVersion,
 			say,
+			(line) => {
+				say(line);
+				problems.push(line);
+			},
 		);
 		// Their defaults that name a program (`PROGRAM_SETTINGS`): with no
 		// folder, one in "the Workspace's folder" is left out, and one by
@@ -969,16 +1023,17 @@ export class ExtensionHosts {
 				`the server ${server.name}'s default ${JSON.stringify(one.key)} names ${JSON.stringify(one.value)}, and ${why}; it is left out`,
 			);
 		}
-		return out;
+		return { servers: out, problems };
 	}
 
 	#tellUiServers(control: RpcPeer): void {
 		const ui = this.#ui;
 		if (ui === undefined) return;
-		void this.#uiServers().then((servers) => {
+		void this.#uiServers().then((named) => {
 			if (!control.closed)
 				control.notify("host/servers", {
-					servers: this.#given(ui, servers),
+					servers: this.#given(ui, named.servers),
+					...problemsOf(named),
 				});
 		});
 	}
@@ -1594,7 +1649,8 @@ export class ExtensionHosts {
 		record: WorkspaceRecord,
 		host: LinkHost,
 	): Promise<HostConfiguration> {
-		const servers = this.#given(host, await this.#servers(record, host));
+		const named = await this.#servers(record, host);
+		const servers = this.#given(host, named.servers);
 		const workspaceSettings = await this.#treeFor(
 			host,
 			record.id,
@@ -1605,6 +1661,7 @@ export class ExtensionHosts {
 		return {
 			folder: host.folder,
 			servers,
+			...problemsOf(named),
 			workspaceSettings,
 			mounts:
 				host.place.paths.mounts === undefined
@@ -1622,15 +1679,27 @@ export class ExtensionHosts {
 	 * program in an untrusted folder (`#gated`). The settings tree is not
 	 * read for them, so building them again (`trustChanged`) tells nothing.
 	 */
-	async #servers(
-		record: WorkspaceRecord,
-		host: LinkHost,
-	): Promise<LspServerConfigWire[]> {
+	async #servers(record: WorkspaceRecord, host: LinkHost): Promise<Named> {
+		const problems: string[] = [];
+		// The settings' servers are the toolchain's: a refused settings file
+		// is said where they would be.
+		const refusal = host.roles.includes("toolchain")
+			? this.#ports.settingsRefusal?.()
+			: undefined;
+		if (refusal !== undefined) problems.push(refusal);
 		const settings = await this.#ports.languageServers(
 			record.id,
 			host.roles,
 			host.place,
+			// A package installed after the host was answered: its servers again.
+			() => {
+				this.#tellServers(record, host);
+			},
 		);
+		const say = (line: string): void => {
+			this.#ports.log(line);
+			keep(host.log, { level: "warn", text: line });
+		};
 		const parts = await partServersWire(
 			this.#ports.extensions,
 			host.roles,
@@ -1638,13 +1707,17 @@ export class ExtensionHosts {
 			host.folder,
 			new Set(settings.map((one) => one.name)),
 			this.#ports.devhubVersion,
-			(line) => {
-				this.#ports.log(line);
-				keep(host.log, { level: "warn", text: line });
-			},
+			say,
 			this.#ports.packages,
+			(line) => {
+				say(line);
+				problems.push(line);
+			},
 		);
-		return this.#gated(record.id, host, [...settings, ...parts]);
+		return {
+			servers: await this.#gated(record.id, host, [...settings, ...parts]),
+			problems,
+		};
 	}
 
 	/**
@@ -1816,10 +1889,11 @@ export class ExtensionHosts {
 		const uiControl = ui?.control;
 		if (ui !== undefined && uiControl !== undefined && !uiControl.closed)
 			try {
-				const servers = this.#given(ui, await this.#uiServers());
+				const named = await this.#uiServers();
+				const servers = this.#given(ui, named.servers);
 				if (generation !== this.#trustGeneration) return;
 				if (!uiControl.closed) {
-					uiControl.notify("host/servers", { servers });
+					uiControl.notify("host/servers", { servers, ...problemsOf(named) });
 					uiControl.notify("host/recheck", null);
 				}
 			} catch (failure: unknown) {
@@ -1833,10 +1907,11 @@ export class ExtensionHosts {
 				const control = host.run?.control;
 				if (control === undefined || control.closed) continue;
 				try {
-					const servers = this.#given(host, await this.#servers(record, host));
+					const named = await this.#servers(record, host);
+					const servers = this.#given(host, named.servers);
 					if (generation !== this.#trustGeneration) return;
 					if (control.closed) continue;
-					control.notify("host/servers", { servers });
+					control.notify("host/servers", { servers, ...problemsOf(named) });
 					control.notify("host/recheck", null);
 				} catch (failure: unknown) {
 					const message = `its servers could not be judged again after the trust changed, so each asks again as it runs: ${text(failure)}`;
@@ -2018,4 +2093,15 @@ function lastLines(stderr: string): string {
 /** A failure as words: a named one's summary and detail (`failureText`). */
 function text(failure: unknown): string {
 	return failureText(failure);
+}
+
+/** A host's servers, and what keeps others from it (`HostConfiguration.problems`). */
+interface Named {
+	readonly servers: LspServerConfigWire[];
+	readonly problems: readonly string[];
+}
+
+/** `problems` on the wire, when there are any. */
+function problemsOf(named: Named): { readonly problems?: readonly string[] } {
+	return named.problems.length === 0 ? {} : { problems: named.problems };
 }

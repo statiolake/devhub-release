@@ -186,7 +186,9 @@ try {
     "send-keys",
     "-t",
     pane,
-    `i=0; while :; do i=$((i+1)); echo "line $i"; echo $i > ${join(root, "count")}; sleep 0.02; done`,
+    // The count is put in place whole (a rename), never truncated and then
+    // written, so that a read between the two cannot see it empty.
+    `i=0; while :; do i=$((i+1)); echo "line $i"; echo $i > ${join(root, "count.new")}; mv ${join(root, "count.new")} ${join(root, "count")}; sleep 0.02; done`,
     "Enter",
   );
   // Not waited for: the Agent is told to work, and works on.
@@ -237,12 +239,22 @@ try {
       `${error.message}; devhub said: ${said}; drawn: ${await doc.evaluate("document.body.innerText.slice(-800) + ' | transcripts: ' + [...document.querySelectorAll('.conversation-transcript')].map((one) => one.getBoundingClientRect().width + ':' + one.textContent.slice(0, 200)).join(' / ')")}`,
     );
   });
+  /** How many lines the terminal's program has printed: 0 before its first. */
   const counted = () => {
+    let text;
     try {
-      return Number(readFileSync(join(root, "count"), "utf8").trim()) || 0;
-    } catch {
-      return 0;
+      text = readFileSync(join(root, "count"), "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return 0;
+      throw error;
     }
+    const count = Number(text.trim());
+    if (!Number.isSafeInteger(count) || text.trim() === "") {
+      throw new Error(
+        `the terminal's program wrote an unreadable count: ${JSON.stringify(text)}`,
+      );
+    }
+    return count;
   };
   /** The highest round of the stream the transcript shows, and whether every one before it down to `from` is there. */
   const rounds = (from) =>

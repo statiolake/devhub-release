@@ -162,8 +162,19 @@ describe("a view's keys", () => {
     expect(keys.key(":")).toBe("beep");
     keys.key("/");
     expect(keys.line).toBe("/");
-    keys.submitLine("b");
+    // The one command line runs in this view's engine (`lineContext`).
+    let focused = 0;
+    const line = keys.lineContext("/", () => {
+      focused += 1;
+    });
+    line.target?.lineOpened();
+    line.target?.previewSearch("/", "b");
+    expect(keys.lineNote).toEqual({ text: "1/1", error: false });
+    line.target?.handleLine("b");
     expect(keys.line).toBeUndefined();
+    expect(keys.lineNote).toBeUndefined();
+    line.target?.focus();
+    expect(focused).toBe(1);
     keys.dispose();
   });
 

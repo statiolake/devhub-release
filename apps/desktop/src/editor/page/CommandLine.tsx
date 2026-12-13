@@ -1,67 +1,45 @@
 /**
- * The command input while `:`, `/` or `?` is typed (`docs/editor.md` "The
- * chrome"): drawn as VS Code's Quick Input for `:` and as its
- * find widget for `/` `?` (`Chrome.tsx` places it), and the Vim command
- * line underneath: a real one-line `<input>`, always inserting, so the
- * caret, the selection, IME and paste work as in any input. The page's
- * capture listener lets every event at it through (`COMMAND_LINE_INPUT`);
- * here each keydown is read as a Vim key and routed by `cmdlineKeyRoute`:
- * the line's own keys go to the `cmdline.ts` reducer, text and the keys an
- * input edits with go to the input, any other key is swallowed. A paste is
- * one line (`registerAsLine`). A `/` or `?` line previews its match as it
- * changes (`editor.incremental_search`, `controller.previewSearch`).
+ * The command line (`docs/keybindings.md` "The command line"): the one
+ * component every line is typed in, the Editor's `:` `/` `?` and DevHub's
+ * `<D-q>:` alike. One line of the Editor's own component (`lineEditor.ts`),
+ * its completion the one table's (`lineCompletion.ts`) in the Editor's
+ * completion menu, its look the same markup and styles wherever it is.
  *
- * It is made anew for each line (Chrome mounts it while one is awaited),
- * starting with the engine's `lineStart` (`'<,'>`), or with a line that
- * failed, opened again. Under the field it says why that line failed, or
- * what a search line finds (`3/17`, `0/0`), as VS Code's quick input and
- * find widget do (`Chrome.lineNote`, `docs/editor.md` "Feedback").
+ * Only two things come from where it is opened (`LineContext`): where it
+ * is drawn (`rect`: over an Editor; none: in the flow of what holds it, the
+ * sheet `<D-q>:` opens, a code view's `/` `?` under the view), and what it
+ * runs in (`LineTarget`): the Editor it is in, a code view's engine
+ * (`extensionPage/viewKeys.ts`), or none.
+ * What a line runs is decided by its head (`whoRuns`): DevHub's command
+ * goes to main; any other line is the Editor's, and with no Editor it is
+ * refused here, with why under the line. A `/` `?` line is a pattern,
+ * always the Editor's: it is drawn with the matches it finds at its end
+ * (`editor.incremental_search`) and offers nothing to complete.
  */
 
 import {
   useEffect,
-  useMemo,
   useReducer,
   useRef,
-  type ClipboardEvent,
+  useState,
+  useSyncExternalStore,
   type CSSProperties,
-  type KeyboardEvent,
-  type SyntheticEvent,
 } from "react";
-import { BaseKeys } from "../../shell/surfaces/baseKeys";
+import type { CommandLineEntryWire } from "../../ipc/contract";
+import { whoRuns } from "../../model/commandLine";
 import {
-  cmdlineInsert,
-  cmdlineKey,
-  cmdlineKeyRoute,
-  cmdlineTyped,
-  openCmdline,
-  registerAsLine,
-  type CmdlineKind,
-  type CmdlineState,
-} from "../core/cmdline";
-import type { Key } from "../core/types";
-import {
-  completer,
-  completionSite,
-  extensionKey,
-  extensionNeeded,
-  listingNeeded,
-  menuFor,
-  pick,
-  type CompletionHolder,
-  type DirectoryEntry,
-} from "../core/cmdlineComplete";
-import { readKey } from "../monaco/keys";
+  commandLineTable,
+  type EditorCommandName,
+} from "../../model/commandLineEntries";
+import type { CmdlineKind } from "../core/cmdline";
+import type { BoundCommands, SharedServices } from "../core/execute";
+import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
 import type { Rect } from "../session/layout";
-import {
-  COMPLETION_LIST_ID,
-  CompletionMenu,
-  completionRowId,
-} from "./CompletionMenu";
-import type { EditorController, LineNote } from "./controller";
-
-/** The class the command line's input (and the pager) carries: the page's listeners let its events through. */
-export const COMMAND_LINE_INPUT = "devhub-editor-cmdline-input";
+import type { LineNote } from "./controller";
+import type { LineCompleter } from "./lineFeatures";
+import { lineCompleter } from "./lineCompletion";
+import { LineEditor } from "./lineEditor";
+import "./editor.css";
 
 export const box = (r: Rect): CSSProperties => ({
   left: r.x,
@@ -70,268 +48,191 @@ export const box = (r: Rect): CSSProperties => ({
   height: r.height,
 });
 
-/** Events of the input that the page's own window listeners must not hear. */
-const stop = (event: SyntheticEvent) => {
-  event.stopPropagation();
-};
+/**
+ * What a line typed here runs in: an Editor's current window, or a code
+ * view's engine (`ViewKeys`). It reads the line, says what a search finds
+ * as it is typed, and takes the keys back.
+ */
+export interface LineTarget {
+  handleLine(text: string): void;
+  cancelLine(): void;
+  /** The line opened: where the view was, for `<Esc>` after an incsearch scrolled it. */
+  lineOpened(): void;
+  lineEdited(): void;
+  previewSearch(kind: CmdlineKind, text: string): void;
+  focus(): void;
+  /** What a `:` line completes from in it (the Editor's buffers, files…); none: the table alone. */
+  lineCompletion?(): LineCompleter;
+}
+
+/** What the line is opened with: all that differs between where it is opened. */
+export interface LineContext {
+  /** What it runs in; none: the Editor's commands are refused, with why. */
+  readonly target: LineTarget | undefined;
+  /** DevHub's commands that would do something now (main's `commandLineEntries`). */
+  readonly entries: () => Promise<readonly CommandLineEntryWire[]>;
+  /** The Editor's commands by name, named even where there is no Editor. */
+  readonly editorCommands: readonly EditorCommandName[];
+  /** The lines of this kind run before, oldest first. */
+  readonly history: readonly string[];
+  /** A line DevHub runs: main reads it, and a refusal opens the line again with why. */
+  readonly runDevHub: (line: string) => void;
+  /** Closed without running. */
+  readonly cancel: () => void;
+  /** DevHub's commands for the line's own bindings. */
+  readonly commands: BoundCommands;
+  /** The registers and settings it shares: the Editor's, or the document's. */
+  readonly shared: SharedServices;
+}
 
 export function CommandLine({
-  rect,
   kind,
   start,
   note,
-  controller,
+  rect,
+  context,
 }: {
-  readonly rect: Rect;
   readonly kind: CmdlineKind;
   readonly start: string;
+  /** Why the line before failed (under it), or what a search finds (at its end). */
   readonly note: LineNote | undefined;
-  readonly controller: EditorController;
+  /** Where it is drawn over an Editor; none: in the flow of what holds it. */
+  readonly rect?: Rect;
+  readonly context: LineContext;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  const state = useRef<CmdlineState>(openCmdline(kind, start));
-  const layout = useMemo(() => new BaseKeys(), []);
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
-  /** `<Tab>`'s cycle, and the directories listed for file names (one line's). */
-  const holder = useRef<CompletionHolder>({ session: undefined });
-  const listings = useRef(new Map<string, readonly DirectoryEntry[]>());
-  const loads = useRef(new Map<string, Promise<void>>());
-  /** What extensions' commands completed, by `extensionKey`. */
-  const answers = useRef(new Map<string, readonly string[]>());
-
-  /** The directory a file word needs is listed (once), then the menu is drawn again. */
-  const prefetch = (at: CmdlineState): Promise<void> => {
-    const source = controller.completionSource(
-      listings.current,
-      answers.current,
-    );
-    const site = completionSite(at.text, at.caret, source.registry);
-    const asked = extensionNeeded(site);
-    if (asked !== undefined) {
-      const key = extensionKey(asked.command, asked.before);
-      if (answers.current.has(key)) return Promise.resolve();
-      let load = loads.current.get(key);
-      if (load === undefined) {
-        load = controller
-          .completeForExtension(asked.command, asked.before)
-          .then((words) => {
-            answers.current.set(key, words);
-            loads.current.delete(key);
-            redraw();
-          });
-        loads.current.set(key, load);
-      }
-      return load;
-    }
-    const directory = listingNeeded(site, source.names);
-    if (directory === undefined || listings.current.has(directory)) {
-      return Promise.resolve();
-    }
-    let load = loads.current.get(directory);
-    if (load === undefined) {
-      load = controller.listForCompletion(directory).then((entries) => {
-        listings.current.set(directory, entries);
-        loads.current.delete(directory);
-        redraw();
-      });
-      loads.current.set(directory, load);
-    }
-    return load;
-  };
-
-  /** The reducer's state with what the input holds now (typed, the caret moved). */
-  const synced = (): CmdlineState => {
-    const el = input.current;
-    if (!el) return state.current;
-    state.current = cmdlineTyped(
-      state.current,
-      el.value,
-      el.selectionStart ?? el.value.length,
-    );
-    return state.current;
-  };
-
-  const show = (next: CmdlineState) => {
-    const before = state.current;
-    state.current = next;
-    const el = input.current;
-    if (el) {
-      if (el.value !== next.text) el.value = next.text;
-      el.setSelectionRange(next.caret, next.caret);
-    }
-    if (next.text !== before.text) {
-      controller.lineEdited();
-      controller.previewSearch(kind, next.text);
-    }
-    redraw();
-    void prefetch(next);
-  };
-
-  const press = (key: Key) => {
-    const result = cmdlineKey(synced(), key, {
-      ...controller.cmdlineEnv(),
-      complete: completer(
-        controller.completionSource(listings.current, answers.current),
-        holder.current,
-      ),
-    });
-    if (result.done === "submit") {
-      controller.handleLine(result.state.text);
-      controller.focus();
-    } else if (result.done === "cancel") {
-      controller.cancelLine();
-      controller.focus();
-    } else {
-      show(result.state);
-    }
-  };
+  const root = useRef<HTMLDivElement>(null);
+  const theme = useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
+  /** A line refused here, opened again with it and why; a completion's failure. */
+  const [again, setAgain] = useState<
+    { readonly text: string; readonly why: string } | undefined
+  >();
+  const [failure, setFailure] = useState<string | undefined>();
+  /** The line was edited since it opened: why the line before failed is about another text. */
+  const [edited, setEdited] = useState(false);
+  const worn = theme !== undefined;
+  const [serial, bump] = useReducer((n: number) => n + 1, 0);
+  // The context is fixed for the line's life: whoever draws the line again
+  // (a notice, another modal) hands the same one.
+  const made = useRef(context);
 
   useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.value = start;
-    el.setSelectionRange(start.length, start.length);
-    el.focus();
-    controller.lineOpened();
-  }, [controller, start]);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    const native = event.nativeEvent;
-    if (native.isComposing || native.keyCode === 229) return;
-    const read = readKey(native, false, layout);
-    if (read.kind === "compose") return;
-    layout.learn(native);
-    if (read.kind === "none") return;
-    const now = synced();
-    const route = cmdlineKeyRoute(now, read.key);
-    if (route === "input") return;
-    event.preventDefault();
-    if (route === "none") return;
-    if (read.key === "<Tab>" || read.key === "<S-Tab>") {
-      // the entries of the directory typed are asked for as it is typed: wait for them
-      void prefetch(now).then(() => {
-        press(read.key);
+    const element = root.current;
+    // The line is drawn in the Editor's font: it waits for the theme.
+    if (!element || !worn) return;
+    const ctx = made.current;
+    const editor = ctx.target;
+    let entries: readonly CommandLineEntryWire[] = [];
+    let open = true;
+    const table = () =>
+      commandLineTable(entries, {
+        commands: ctx.editorCommands,
+        here: editor !== undefined,
       });
-    } else {
-      press(read.key);
-    }
-  };
-
-  const onChange = () => {
-    const before = state.current.text;
-    const now = synced();
-    if (now.text !== before) {
-      controller.lineEdited();
-      controller.previewSearch(kind, now.text);
-    }
-    redraw();
-    void prefetch(now);
-  };
-
-  const onPaste = (event: ClipboardEvent<HTMLInputElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const text = event.clipboardData.getData("text/plain");
-    show(cmdlineInsert(synced(), registerAsLine(text)));
-  };
-
-  const source = controller.completionSource(listings.current, answers.current);
-  const menu = menuFor(state.current, holder.current.session, source);
-  const el = input.current;
-  // the menu's left edge is at the word being completed, as the input draws the text before it
-  const wordAt = (): number => {
-    if (!menu || !el) return rect.x;
-    const base =
-      el.getBoundingClientRect().left -
-      el.ownerDocument.body.getBoundingClientRect().left;
-    const canvas = el.ownerDocument.createElement("canvas").getContext("2d");
-    if (!canvas) return base;
-    canvas.font = el.ownerDocument.defaultView?.getComputedStyle(el).font ?? "";
-    return (
-      base +
-      canvas.measureText(state.current.text.slice(0, menu.site.from)).width
+    ctx.entries().then(
+      (got) => {
+        entries = got;
+      },
+      (failed: unknown) => {
+        if (open)
+          setFailure(failed instanceof Error ? failed.message : String(failed));
+      },
     );
-  };
-  const left = menu
-    ? Math.max(rect.x, Math.min(wordAt(), rect.x + rect.width - 360))
-    : 0;
-  // (the menu opens below the input, as VS Code's suggest widget does)
+    const line = new LineEditor({
+      root: element,
+      history: ctx.history,
+      start: again?.text ?? start,
+      complete:
+        kind === ":"
+          ? lineCompleter(table, editor?.lineCompletion?.())
+          : (_text, caret) => ({ from: caret, to: caret, items: [] }),
+      submit: (text) => {
+        const runner =
+          kind === ":"
+            ? whoRuns(table(), text, editor !== undefined)
+            : ({ kind: "editor" } as const);
+        if (runner.kind === "devhub") {
+          ctx.runDevHub(text);
+        } else if (runner.kind === "refused") {
+          // Refused here: the line again, with why under it.
+          setAgain({ text, why: runner.message });
+          bump();
+        } else {
+          if (editor === undefined)
+            throw new Error(`a ${kind} line was typed with no Editor`);
+          editor.handleLine(text);
+          editor.focus();
+        }
+      },
+      cancel: () => {
+        if (editor !== undefined) {
+          editor.cancelLine();
+          editor.focus();
+        }
+        ctx.cancel();
+      },
+      edited: (text) => {
+        setAgain(undefined);
+        setFailure(undefined);
+        setEdited(true);
+        editor?.lineEdited();
+        editor?.previewSearch(kind, text);
+      },
+      say: setFailure,
+      shared: ctx.shared,
+      commands: ctx.commands,
+      optionIsMeta: () => false,
+    });
+    // The keyboard placed on a modal layer lands in the line (`window/keyboard.ts`).
+    element.querySelector("textarea")?.setAttribute("data-focus-home", "");
+    editor?.lineOpened();
+    return () => {
+      open = false;
+      line.dispose();
+    };
+    // `again` is read when the line is made again (`serial`), not followed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, start, worn, serial]);
 
+  const search = kind !== ":";
+  const notes = [
+    search || edited ? undefined : note?.text,
+    again?.why,
+    failure,
+  ].filter((text): text is string => text !== undefined);
   return (
-    <>
-      <div
-        className="devhub-editor-cmdline"
-        data-kind={kind === ":" ? "command" : "search"}
-        style={box(rect)}
-      >
-        <div className="devhub-editor-cmdline-field">
-          <span className="devhub-editor-cmdline-kind" aria-hidden="true">
-            {kind === ":" ? ":" : <SearchGlyph backward={kind === "?"} />}
-          </span>
-          <input
-            ref={input}
-            className={COMMAND_LINE_INPUT}
-            defaultValue={start}
-            spellCheck={false}
-            autoComplete="off"
-            aria-label={
-              kind === ":" ? "コマンド" : kind === "/" ? "前方検索" : "後方検索"
-            }
-            onKeyDown={onKeyDown}
-            onChange={onChange}
-            onPaste={onPaste}
-            onInput={stop}
-            onCompositionStart={stop}
-            onCompositionEnd={stop}
-            onBlur={stop}
-            role="combobox"
-            aria-expanded={menu !== undefined}
-            aria-controls={menu ? COMPLETION_LIST_ID : undefined}
-            aria-autocomplete="list"
-            aria-activedescendant={
-              menu && menu.selected >= 0
-                ? completionRowId(menu.selected)
-                : undefined
-            }
-          />
-          {note !== undefined && kind !== ":" ? (
-            <span
-              className="devhub-editor-cmdline-count"
-              data-none={note.error ? "" : undefined}
-              aria-live="polite"
-            >
-              {note.text}
-            </span>
-          ) : null}
-          {state.current.awaitingRegister ? (
-            <span
-              className="devhub-editor-cmdline-register"
-              title="CTRL-R: レジスタ名"
-            >
-              &quot;
-            </span>
-          ) : null}
-        </div>
-        {note !== undefined && kind === ":" ? (
-          <div className="devhub-editor-cmdline-note" role="alert">
+    <div
+      className="devhub-editor-page devhub-editor-cmdline"
+      data-kind={search ? "search" : "command"}
+      data-placed={rect === undefined ? "flow" : "over"}
+      style={rect === undefined ? undefined : box(rect)}
+    >
+      <div className="devhub-editor-cmdline-field">
+        <span className="devhub-editor-cmdline-kind" aria-hidden="true">
+          {search ? <SearchGlyph backward={kind === "?"} /> : ":"}
+        </span>
+        <div
+          ref={root}
+          className="devhub-editor-cmdline-line"
+          aria-label={
+            kind === ":" ? "コマンド" : kind === "/" ? "前方検索" : "後方検索"
+          }
+        />
+        {search && note !== undefined ? (
+          <span
+            className="devhub-editor-cmdline-count"
+            data-none={note.error ? "" : undefined}
+            aria-live="polite"
+          >
             {note.text}
-          </div>
+          </span>
         ) : null}
       </div>
-      {menu ? (
-        <CompletionMenu
-          menu={menu}
-          left={left}
-          top={rect.y + rect.height + 2}
-          onPick={(index) => {
-            const picked = pick({ ...menu, selected: index }, synced());
-            holder.current.session = picked.session;
-            show(picked.state);
-            input.current?.focus();
-          }}
-        />
-      ) : null}
-    </>
+      {notes.length === 0 ? null : (
+        <div className="devhub-editor-cmdline-note" role="alert">
+          {notes.join("\n")}
+        </div>
+      )}
+    </div>
   );
 }
 

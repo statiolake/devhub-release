@@ -24,6 +24,7 @@ import type { TaskState, TaskStateKind } from "../model/taskState.js";
 import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { EditorMode } from "../model/keybindings.js";
+import type { LineAnswer } from "../model/commandLine.js";
 import type { FileValues, SettingDeclaration } from "../model/settingLayers.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
@@ -1694,14 +1695,25 @@ export interface DrawnPin {
  * main (`browserOverlay`): the Agent's cursor, gliding to where it is for
  * `glideMs`, or the person's comment pins (`main/browser/agentCursor.ts`,
  * `commentPins.ts`). Plain DOM over the page, taking no input.
+ *
+ * `glide` numbers the glide under way (0: none). The Agent's act there
+ * waits for the document to say the cursor is drawn where it went
+ * (`browserCursorArrived`), not for a clock of main's own.
  */
 export type BrowserOverlayWire =
 	| {
 			readonly workspaceId: string;
 			readonly cursor: CursorState;
 			readonly glideMs: number;
+			readonly glide: number;
 	  }
 	| { readonly workspaceId: string; readonly pins: readonly DrawnPin[] };
+
+/** The document drew the Agent's cursor at the end of glide `glide`. */
+export interface BrowserCursorArrivedWire {
+	readonly workspaceId: string;
+	readonly glide: number;
+}
 
 /**
  * The `<webview>`s the document is to hold for one Workspace's browser
@@ -2862,6 +2874,18 @@ export interface ShellBridge
 	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
 
 	/**
+	 * The Editor's theme and font, as main publishes it, then each change:
+	 * the document wears it (`wearEditorTheme`), so every Monaco it draws,
+	 * the command line's sheet included, is drawn as the Editor is.
+	 */
+	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
+	/**
+	 * The settings' global layers, as main has them, then each change: the
+	 * settings of the command line the document opens itself (`<D-q>:`).
+	 */
+	onEditorSettings(listener: (layers: EditorSettingsWire) => void): () => void;
+
+	/**
 	 * What the window holds (`WindowArrangementWire`): as it is when the
 	 * document starts listening, then each change.
 	 */
@@ -2884,6 +2908,8 @@ export interface ShellBridge
 	browserPageClosed(page: BrowserPageClosedWire): Promise<void>;
 	/** What to draw over a browser's page in front (`BrowserOverlayWire`). */
 	onBrowserOverlay(listener: (overlay: BrowserOverlayWire) => void): () => void;
+	/** The Agent's cursor is drawn at the end of its glide (`BrowserCursorArrivedWire`). */
+	browserCursorArrived(arrived: BrowserCursorArrivedWire): Promise<void>;
 	/** Every Workspace's browser's webviews, as they are now, then as they change. */
 	onBrowserGuests(listener: (guests: BrowserGuestsWire) => void): () => void;
 }
@@ -3285,12 +3311,6 @@ export interface SideBridge {
 	 * the row's index, the text typed, or -1 when cancelled.
 	 */
 	askPage(request: QuickPickRequestWire): Promise<number | string>;
-	/**
-	 * The Editor's theme and font, for an extension page's `codeView` and
-	 * `diffView`: the Editor page's own (`EditorBridge.onEditorTheme`),
-	 * told again on every change.
-	 */
-	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
 	/** A view's `<D-c>`: main's clipboard, as the Editor's. */
 	writeClipboard(text: string): Promise<void>;
 	/** An extension page's web frames. */
@@ -3746,6 +3766,19 @@ export interface EditorBridge {
 	 */
 	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
 	/**
+	 * DevHub's commands that would do something now, by the names a binding
+	 * gives them (`model/commandLineEntries.ts`): what the Editor's `:` line
+	 * names besides the Editor's own.
+	 */
+	commandLineEntries(): Promise<readonly CommandLineEntryWire[]>;
+	/**
+	 * A command line naming one of DevHub's commands, typed in the Editor's
+	 * `:`: main reads and runs it as it runs `Cmd+Q :`'s. Settles with what
+	 * it says back (refused and why, or the command's `--help`), or `null`
+	 * when it ran.
+	 */
+	runCommandLine(line: string): Promise<LineAnswer | null>;
+	/**
 	 * `:setglobal`, `:setlanguage`: a run-time value of a setting (`null`:
 	 * dropped), global or (`language`) for that language, for every page.
 	 */
@@ -4050,6 +4083,8 @@ export const CHANNELS = {
 	browserPageClosed: "devhub:browser-page-closed",
 	/** What to draw over a browser's page in front (`BrowserOverlayWire`). */
 	browserOverlay: "devhub:browser-overlay",
+	/** The Agent's cursor is drawn where it glided (`BrowserCursorArrivedWire`). */
+	browserCursorArrived: "devhub:browser-cursor-arrived",
 	/** The webviews of the browsers (`BrowserGuestsWire`): asked, then pushed per Workspace. */
 	getBrowserGuests: "devhub:get-browser-guests",
 	browserGuestsChanged: "devhub:browser-guests-changed",
@@ -4110,6 +4145,8 @@ export const CHANNELS = {
 	editorKeybindingsChanged: "devhub:editor:keybindings-changed",
 	runDocumentBoundCommand: "devhub:shell:run-bound-command",
 	runBoundCommand: "devhub:editor:run-bound-command",
+	commandLineEntries: "devhub:editor:command-line-entries",
+	runCommandLine: "devhub:editor:run-command-line",
 	editorThemeChanged: "devhub:editor:theme-changed",
 	readEditorFile: "devhub:editor:read-file",
 	getEditorContainer: "devhub:editor:get-container",
@@ -4356,6 +4393,8 @@ export type ModalRequest =
 	| {
 			readonly kind: "command-line";
 			readonly entries: readonly CommandLineEntryWire[];
+			/** The enabled extensions' Editor commands (`:review`): named, refused here for want of an Editor. */
+			readonly extensionEditorCommands: readonly string[];
 			readonly history: readonly string[];
 			readonly start: string;
 			readonly note?: string;

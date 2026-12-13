@@ -267,7 +267,38 @@ const fakeHost = {
   /** The resolved items (`completionResolve`, `at.item`), and a hold on the answers while set. */
   resolves: [],
   resolveHeld: undefined,
+  /** What keeps servers away (`LspServers.problems`), with its servers. */
+  problems: [],
+  /**
+   * How a server stands for each document it is sent (`lsp/standing`), by
+   * name; one not named here is running (`failed` with its message).
+   */
+  standings: {},
 };
+/** The fake host's `lsp/standing` for document `doc` of `language`. */
+function fakeStanding(doc, language) {
+  return {
+    doc,
+    servers: fakeHost.servers
+      .filter((one) =>
+        one.languages.some((taken) => taken === "*" || taken === language),
+      )
+      .map(
+        (one) =>
+          fakeHost.standings[one.name] ??
+          (one.state === "failed"
+            ? { name: one.name, state: "failed", reason: one.message }
+            : {
+                name: one.name,
+                state: "running",
+                root: "/w",
+                pid: 4242,
+                documents: 1,
+                restarts: 0,
+              }),
+      ),
+  };
+}
 /** The fake server's completion items: no range, as pyright gives them. */
 const FAKE_ITEMS = ["foo", "fooBar", "food"].map((label) => ({
   label,
@@ -315,11 +346,17 @@ function startFakeHost(contents) {
   });
   rpc.handle("lsp/servers", () => {
     askedServers = true;
-    return { servers: fakeHost.servers };
+    return {
+      servers: fakeHost.servers,
+      ...(fakeHost.problems.length === 0
+        ? {}
+        : { problems: fakeHost.problems }),
+    };
   });
   rpc.on("doc/open", (open) => {
     fakeHost.docs.set(open.doc, { ...open });
     fakeHost.log.push(`open ${open.file.path} ${open.language}`);
+    rpc.notify("lsp/standing", fakeStanding(open.doc, open.language));
     rpc.notify("lsp/provides", {
       doc: open.doc,
       servers: [fakeHost.provides],
@@ -555,6 +592,16 @@ function answerTheEditorPage() {
     backups.delete(number);
   });
   ipcMain.handle(CHANNELS.getEditorTheme, () => themeWire());
+  // No DevHub stands behind this Editor: its command line names only the
+  // Editor's commands, and a DevHub line never reaches here.
+  ipcMain.handle(CHANNELS.commandLineEntries, () => []);
+  ipcMain.handle(CHANNELS.runCommandLine, (_event, line) => {
+    throw new Error(`no DevHub in this test to run ${line}`);
+  });
+  // A bound command (a key's, a status bar word's): kept, as main would run it.
+  ipcMain.handle(CHANNELS.runBoundCommand, (_event, command, args) => {
+    boundCommandsRun.push([command, args]);
+  });
   ipcMain.on(CHANNELS.saveEditorSession, (_event, session) => {
     sessions.push(session);
   });
@@ -837,6 +884,8 @@ let editorSettingsHeld;
 let editorSettingsTo;
 /** Each `--persist` the page asked: `[key, value, language]`. */
 const persistedSettings = [];
+/** The bound commands the page asked main to run (`runBoundCommand`). */
+const boundCommandsRun = [];
 const flushWaiters = [];
 const takeViews = () => {
   const views = flushedViews;
@@ -881,6 +930,12 @@ async function main() {
 
   const page = (js) => win.webContents.executeJavaScript(js);
   const probe = (call) => page(`window.devhubEditorProbe.${call}`);
+  /** Where the focus is: `where()` but the count of windows, which an output window changes. */
+  const here = async () => {
+    const where = await probe("where()");
+    delete where.windows;
+    return where;
+  };
 
   /**
    * The page's count of the input it has dispatched (a listener on the
@@ -2061,7 +2116,9 @@ async function main() {
       /notes\.txt がディスク上で変更されました。エディタにも保存していない変更があります$/u,
     );
     assert.deepEqual(conflict.actions, ["再読み込み", "上書き保存"]);
-    assert.doesNotMatch(conflict.summary, /W12|E\d/u);
+    // No Vim code, which is written `W12:` / `E37:` (not an `E7` inside
+    // the test's random directory name, `devhub-editor-test-CE7Ho8`).
+    assert.doesNotMatch(conflict.summary, /\b(?:W12|E\d+):/u);
     // Said once while it holds, not in the status bar.
     assert.doesNotMatch((await message()) ?? "", /W12|ディスク/u);
     assert.equal(await value(), "ne\ntwo");
@@ -2468,7 +2525,12 @@ async function main() {
     const top = await probe("scrollTop()");
     await type("/need");
     assert.ok((await probe("scrollTop()")) > top);
+    // the command line's own rule, as for `:`: <Esc> is its normal mode,
+    // and <Esc> there leaves it
     await key("Escape");
+    assert.equal((await probe("cmdline()")).mode, "normal");
+    await key("Escape");
+    assert.equal((await probe("cmdline()")).awaited, null);
     assert.equal(await probe("scrollTop()"), top);
     await type("/needle");
     await key("Enter");
@@ -2510,6 +2572,8 @@ async function main() {
     assert.equal(line.count, "無効なパターン");
     assert.equal(line.none, true);
     await key("Escape");
+    await key("Escape");
+    assert.equal((await probe("cmdline()")).awaited, null);
     // A mark that is not set: the key does nothing.
     await key("'");
     await key("z");
@@ -2563,7 +2627,7 @@ async function main() {
     assert.equal(await probe("value()"), "one a\ntwo a a\nthree");
   });
 
-  await test("a listing opens the panel as a table; it has the keys until q", async () => {
+  await test("a command's output is a read-only buffer below, the focus where it was; every key, search, yank and :q is the buffer's own", async () => {
     await probe(
       `setValue(${JSON.stringify(Array.from({ length: 60 }, (_, i) => `l${String(i)}`).join("\n"))})`,
     );
@@ -2572,38 +2636,71 @@ async function main() {
       for (const digit of String(i)) await probe(`key("${digit}")`);
       await probe(`key("G")`);
     }
+    const before = {
+      where: await here(),
+      cursors: await probe("cursors()"),
+      mode: await probe("mode()"),
+    };
+    const windowsBefore = (await probe("windows()")).length;
     await type(":jumps");
     await key("Enter");
-    let pager = await probe("pager()");
-    assert.ok(pager);
-    assert.equal(pager.focused, true);
-    // a listing is a table
-    assert.equal(pager.title, "ジャンプ");
-    assert.deepEqual(pager.columns, [
-      "ジャンプ",
-      "行",
-      "列",
-      "ファイル / テキスト",
-    ]);
-    // Opens and `:e`, `:b` of the tests before are jumps too (the list is
-    // the editor's): the forty are the newest.
-    const total = Number(/^1–\d+ \/ (\d+)$/u.exec(pager.prompt)?.[1]);
-    assert.ok(total >= 40, pager.prompt);
-    assert.match(pager.lines[0], /^\d+\t\d+\t0\t/u);
-    await key("G", ["shift"]);
-    pager = await probe("pager()");
-    assert.match(
-      pager.prompt,
-      new RegExp(`–${String(total)} / ${String(total)}$`, "u"),
+    // Below, in a window of its own; the focus, the cursor and the mode
+    // exactly where they were.
+    let windows = await probe("windows()");
+    assert.equal(windows.length, windowsBefore + 1);
+    const output = windows.find((one) =>
+      (one.value ?? "").startsWith(" jump line  col file/text"),
     );
-    // the editor hears nothing meanwhile
-    const before = await probe("cursors()");
-    await key("j");
-    assert.deepEqual(await probe("cursors()"), before);
-    await key("q");
-    assert.equal(await probe("pager()"), null);
+    assert.ok(output, "the :jumps output in a window");
+    assert.equal(output.current, false);
+    assert.deepEqual(await here(), before.where);
+    assert.deepEqual(await probe("cursors()"), before.cursors);
+    assert.equal(await probe("mode()"), before.mode);
     assert.equal(await probe("currentFocused()"), true);
-    assert.equal((await probe("cmdline()")).row, "");
+    // Run again while it is shown: the same window, its text again, the
+    // focus where it was.
+    await type(":jumps");
+    await key("Enter");
+    windows = await probe("windows()");
+    assert.equal(windows.length, windowsBefore + 1);
+    assert.deepEqual(await here(), before.where);
+    assert.deepEqual(await probe("cursors()"), before.cursors);
+    // The person goes there with the window commands: it is a buffer.
+    await key("w", ["control"]);
+    await key("j");
+    const there = await probe("where()");
+    assert.equal(there.name, ":jumps");
+    assert.equal(there.readOnly, true);
+    await key("G", ["shift"]);
+    assert.ok((await probe("cursors()")).cursors[0][0] >= 40);
+    await type("/l1");
+    await key("Enter");
+    const found = await probe("where()");
+    const lines = (await probe("value()")).split("\n");
+    assert.match(lines[found.cursor[0] - 1], / l1$/u);
+    await type("yy");
+    // Read-only: an edit is refused, the text as it was.
+    const text = await probe("value()");
+    await type("dd");
+    assert.equal(await probe("value()"), text);
+    // `:q` closes it; the window above has the keys again.
+    await type(":q");
+    await key("Enter");
+    assert.equal((await probe("windows()")).length, windowsBefore);
+    assert.equal((await probe("where()")).number, before.where.number);
+    assert.equal(await probe("currentFocused()"), true);
+    // What `yy` yanked there is in the unnamed register: `P` puts it here.
+    const mine = await probe("value()");
+    await type("P");
+    assert.ok(
+      (await probe("value()")).includes(`${lines[found.cursor[0] - 1]}\n`),
+    );
+    await type("u");
+    assert.equal(await probe("value()"), mine);
+    // One line stays on the message line: no window.
+    await type(":=");
+    await key("Enter");
+    assert.equal((await probe("windows()")).length, windowsBefore);
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -2871,7 +2968,7 @@ async function main() {
       assert.equal(p.source, "buffers");
       // the alternate (fuzzy.ts) first, the current one (README.md) last
       const names = await page(
-        `[...document.querySelectorAll(".devhub-picker-row .devhub-picker-name")].map((e) => e.textContent)`,
+        `[...document.querySelectorAll(".devhub-picker [role=option] .picker-label")].map((e) => e.textContent)`,
       );
       assert.equal(names[0], "fuzzy.ts");
       assert.equal(names.at(-1), "README.md");
@@ -2922,7 +3019,7 @@ async function main() {
       ]);
       assert.equal(
         await page(
-          `document.querySelector(".devhub-picker-row .devhub-picker-match")?.textContent`,
+          `document.querySelector(".devhub-picker [role=option] .devhub-picker-match")?.textContent`,
         ),
         "then",
       );
@@ -3905,7 +4002,9 @@ async function main() {
         .find((one) => one.actions?.length === 2);
       assert.match(asked.summary, /only\.txt に保存していない変更があります$/u);
       assert.deepEqual(asked.actions, ["保存して閉じる", "破棄して閉じる"]);
-      assert.doesNotMatch(asked.summary, /E\d/u);
+      // No Vim code, which is written `E37:` (not an `E7` inside the
+      // random directory name).
+      assert.doesNotMatch(asked.summary, /\bE\d+:/u);
       assert.equal((await probe("buffer()")).path, file);
       pressNotice(asked, answer);
       await until(`answer ${String(answer)}: the buffer closed`, closedToEmpty);
@@ -4090,6 +4189,188 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
+  await test("LSP info: `:lsp info` and the status item say every server for the buffer and why it is not serving it (no program, no root, a folder not trusted, settings refused), live, the focus never moving", async () => {
+    await probe(`ex("qa!")`);
+    const folder = join(scratch, "lsp-info");
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, "main.go");
+    writeFileSync(file, "package main\n");
+    const refusal =
+      "settings.toml: editor.language_servers.gopls.root_markers は拒否されました（3 行目、1 列目）: invalid_type。DevHub は最後に受け付けた設定で動作し続けています。";
+    // As the real host says them (`extension-host-under-electron.mjs` has
+    // a real host decide each): the reasons are the host's words.
+    fakeHost.servers = [
+      { name: "gopls", languages: ["go"], from: "settings", state: "idle" },
+      {
+        name: "missing-ls",
+        languages: ["go"],
+        from: "settings",
+        state: "failed",
+        message:
+          "missing-ls: no-such-language-server was not found on PATH (searched /usr/bin, /bin)",
+      },
+      {
+        name: "untrusted-ls",
+        languages: ["go"],
+        from: "settings",
+        state: "failed",
+        message: `untrusted-ls is not run: ${folder} is not trusted`,
+      },
+      {
+        name: "pyright",
+        languages: ["python"],
+        from: "settings",
+        state: "idle",
+      },
+    ];
+    fakeHost.problems = [refusal];
+    fakeHost.standings = {
+      gopls: {
+        name: "gopls",
+        state: "none",
+        reason: `root_required: none of go.work, go.mod is in ${folder} or a folder above it`,
+      },
+    };
+    fakeHost.rpc.notify("lsp/serversChanged", {
+      servers: fakeHost.servers,
+      problems: fakeHost.problems,
+    });
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("main.go in the host", () =>
+      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
+    );
+    const [number] = [...fakeHost.docs].find(
+      ([, doc]) => doc.file.path === file,
+    );
+    const item = () =>
+      page(`(() => {
+        const servers = document.querySelector(".devhub-editor-statusbar-servers");
+        return servers && {
+          label: servers.textContent,
+          tone: servers.dataset.tone,
+          detail: document.querySelector(".devhub-editor-statusbar-language").title,
+        };
+      })()`);
+    // The status item: every server configured for Go, not running ones too.
+    await until("the servers in the status item", async () =>
+      /gopls: 未起動/u.test((await item())?.label ?? ""),
+    );
+    const shown = await item();
+    assert.equal(
+      shown.label,
+      "gopls: 未起動, missing-ls: 失敗, untrusted-ls: 失敗",
+    );
+    assert.equal(shown.tone, "warning");
+    assert.match(
+      shown.detail,
+      /gopls（未起動、machine\+toolchain）: root_required: none of go\.work, go\.mod/u,
+    );
+    assert.match(
+      shown.detail,
+      /missing-ls（失敗、machine\+toolchain）: .*not found on PATH/u,
+    );
+    assert.match(
+      shown.detail,
+      /untrusted-ls（失敗、machine\+toolchain）: .*is not trusted/u,
+    );
+    assert.match(shown.detail, /settings\.toml: editor\.language_servers/u);
+    // `:lsp info`: its output buffer below, the focus where it was.
+    const before = {
+      where: await here(),
+      cursors: await probe("cursors()"),
+      mode: await probe("mode()"),
+    };
+    await type(":lsp info");
+    await key("Enter");
+    const info = async () =>
+      (await probe("windows()")).find((one) =>
+        /^言語サーバー: (?:\S+\/)?main\.go \(go\)\n/u.test(one.value ?? ""),
+      );
+    await until(
+      "the :lsp info output",
+      async () => (await info()) !== undefined,
+    );
+    let lines = (await info()).value.split("\n");
+    assert.equal((await info()).current, false);
+    assert.deepEqual(await here(), before.where);
+    assert.deepEqual(await probe("cursors()"), before.cursors);
+    assert.equal(await probe("mode()"), before.mode);
+    assert.equal(await probe("currentFocused()"), true);
+    assert.match(
+      lines[1],
+      /^Name +Host +From +State +Root +Pid +Documents +Restarts +Reason$/u,
+    );
+    assert.match(
+      lines[2],
+      /^gopls +machine\+toolchain +settings +none .*root_required: none of go\.work, go\.mod is in /u,
+    );
+    assert.match(
+      lines[3],
+      /^missing-ls +machine\+toolchain +settings +failed .*not found on PATH/u,
+    );
+    assert.match(lines[4], /^untrusted-ls +.* +failed .*is not trusted/u);
+    assert.match(
+      lines[5],
+      /^pyright +.* +none .*it is not for go \(it takes python\)/u,
+    );
+    assert.deepEqual(lines.slice(-2), [
+      "Problems:",
+      `  machine+toolchain: ${refusal}`,
+    ]);
+    // Live: the host says gopls runs now, and the file is accepted again.
+    fakeHost.problems = [];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    fakeHost.rpc.notify("lsp/standing", {
+      doc: number,
+      servers: [
+        {
+          name: "gopls",
+          state: "running",
+          root: folder,
+          pid: 777,
+          documents: 1,
+          restarts: 0,
+        },
+        {
+          name: "missing-ls",
+          state: "failed",
+          reason: fakeHost.servers[1].message,
+        },
+        {
+          name: "untrusted-ls",
+          state: "failed",
+          reason: fakeHost.servers[2].message,
+        },
+      ],
+    });
+    await until("the output updated in place", async () =>
+      /^gopls +machine\+toolchain +settings +running +\S+ +777 +1 +0/mu.test(
+        (await info())?.value ?? "",
+      ),
+    );
+    lines = (await info()).value.split("\n");
+    assert.ok(!lines.includes("Problems:"));
+    assert.deepEqual(await here(), before.where);
+    await until("gopls in the status item", async () =>
+      /^gopls, missing-ls: 失敗/u.test((await item())?.label ?? ""),
+    );
+    // Run again while it is open: one window, the focus where it was.
+    const count = (await probe("windows()")).length;
+    await type(":lsp info");
+    await key("Enter");
+    assert.equal((await probe("windows()")).length, count);
+    assert.deepEqual(await here(), before.where);
+    assert.deepEqual(await probe("cursors()"), before.cursors);
+    assert.equal(await probe("mode()"), before.mode);
+    assert.equal(await probe("currentFocused()"), true);
+    fakeHost.servers = [];
+    fakeHost.standings = {};
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+    await until("the documents closed", () => fakeHost.docs.size === 0);
+    await probe(`ex("qa!")`);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
   await test("an extension's setting in the Editor: :set and :setlanguage on it, its language value said and persisted; the server it gates is withheld the buffer where it is false, and given it again", async () => {
     await probe(`ex("qa!")`);
     // As main declares them from a manifest (`settings.enabled` with the
@@ -4109,6 +4390,7 @@ async function main() {
         name: "fake-ls",
         languages: ["rust"],
         enabledBy: "fake.enabled",
+        statusCommand: "ext:octo/fake.devhub:dashboard",
         state: "running",
       },
     ];
@@ -4128,6 +4410,22 @@ async function main() {
       (await page(
         `document.querySelector(".devhub-editor-statusbar-servers")?.textContent`,
       )) ?? "";
+    // Its word in the status bar runs the command its part declared.
+    await until("its word is a button", async () =>
+      Boolean(
+        await page(
+          `document.querySelector(".devhub-editor-statusbar-command")?.textContent === "fake-ls"`,
+        ),
+      ),
+    );
+    await page(
+      `document.querySelector(".devhub-editor-statusbar-command").click()`,
+    );
+    await until("the status command run", () =>
+      boundCommandsRun.some(
+        ([command]) => command === "ext:octo/fake.devhub:dashboard",
+      ),
+    );
     await probe(`ex("set fake.enabled")`);
     assert.equal(await probe("message()"), "fake.enabled = true (the default)");
     // Off for Rust, this run: the host is told, the status bar says it.
@@ -6598,6 +6896,68 @@ async function main() {
         `document.querySelector("[data-type='diffView'] .devhub-view-message")?.textContent === "読み取り専用のため変更できません"`,
       ),
     );
+    // `/` in the view is the Editor's `/`: the one command line
+    // (`CommandLine.tsx`) under the view, in the Editor's font, its keys,
+    // what it finds counted as it is typed; <CR> moves the view's cursor
+    // there, <Esc> leaves it where it was. Either gives the page its keys.
+    const cursorLine = async (n) => {
+      const before = fakeUi.events.length;
+      await type("c");
+      await until(`c, the ${String(n)}th`, async () =>
+        fakeUi.events
+          .slice(before)
+          .some((e) => e.event === "action" && e.name === "comment"),
+      );
+      return fakeUi.events
+        .slice(before)
+        .find((e) => e.event === "action" && e.name === "comment").item.view
+        .cursor.line;
+    };
+    await key("Escape");
+    await type("/");
+    await until("the view's / line", async () =>
+      page(
+        `!!document.querySelector("[data-type='diffView'] .devhub-view-line .devhub-editor-cmdline[data-kind='search'] .devhub-editor-cmdline-field .devhub-line-editor")`,
+      ),
+    );
+    await until(
+      "the line has the keys",
+      async () => (await probe("cmdline()")).focused,
+    );
+    assert.equal(
+      await page(
+        `getComputedStyle(document.querySelector(".devhub-view-line .devhub-line-editor .view-lines")).fontFamily === getComputedStyle(document.querySelector("[data-layout='inline'] .view-lines")).fontFamily`,
+      ),
+      true,
+    );
+    await type("gamma");
+    await until(
+      "what it finds, counted as typed",
+      async () => (await probe("cmdline()")).count === "1/1",
+    );
+    await key("Enter");
+    await until("closed", async () =>
+      page(`!document.querySelector(".devhub-view-line")`),
+    );
+    // gamma is the merged model's 4th line
+    assert.equal(await cursorLine(1), 4);
+    await type("/");
+    await until(
+      "the line again",
+      async () => (await probe("cmdline()")).focused,
+    );
+    await type("delta");
+    await until(
+      "delta found",
+      async () => (await probe("cmdline()")).count === "1/1",
+    );
+    // <Esc> is the line's normal mode, as in the Editor's; again, it cancels.
+    await key("Escape");
+    await key("Escape");
+    await until("cancelled", async () =>
+      page(`!document.querySelector(".devhub-view-line")`),
+    );
+    assert.equal(await cursorLine(2), 4);
     assert.deepEqual(failures.slice(failedBefore), []);
     assert.deepEqual(notices.slice(noticedBefore), []);
     await type(":q");
@@ -6853,27 +7213,26 @@ async function main() {
       await type(":frob");
       await key("Enter");
       await shot(`${base}-error`);
-      // :ls as a table, in the panel
+      // :ls, its output buffer below, the keys where they were
       await type(":ls");
       await key("Enter");
-      await shot(`${base}-ls-table`);
-      await key("q");
-      // :reg, buffer text monospace in its cells
+      await shot(`${base}-ls-output`);
+      // :reg, another command's output: a buffer of its own
       await probe("setCursors([[1, 1]])");
       await type('"ayy');
       await type(":reg");
       await key("Enter");
-      await shot(`${base}-reg-table`);
-      await key("q");
-      // :!ls, terminal output monospace in the same panel
+      await shot(`${base}-reg-output`);
+      // :!ls, the shell's output, in its own buffer too
       await type(":!ls -l");
       await key("Enter");
-      await until(
-        "the output shown",
-        async () => (await probe("pager()")) !== null,
+      await until("the output shown", async () =>
+        (await probe("windows()")).some((one) =>
+          (one.value ?? "").startsWith(":!ls -l"),
+        ),
       );
       await shot(`${base}-shell-output`);
-      await key("q");
+      await probe(`ex("only")`);
       await fresh();
       await key("e", ["control"]);
       await until("the files listed", async () => {

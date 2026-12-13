@@ -1,17 +1,13 @@
-/** Tab completion of the `:` line: where, what, the cycle, the menu. */
+/** The Editor's own completion of its commands' lines: where, and what. */
 
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
 import { defineEx } from "./registry";
-import { cmdlineKey, openCmdline, type CmdlineEnv } from "./cmdline";
 import {
   candidatesAt,
-  completer,
   completionSite,
   extensionNeeded,
   listingNeeded,
-  menuFor,
-  type CompletionHolder,
   type CompletionSource,
 } from "./cmdlineComplete";
 
@@ -45,35 +41,6 @@ const source: CompletionSource = {
           : undefined
       : undefined,
 };
-
-function line(shown: string) {
-  const caret = shown.indexOf("|");
-  const text = shown.replace("|", "");
-  let state = {
-    ...openCmdline(":", text),
-    caret: caret < 0 ? text.length : caret,
-  };
-  const holder: CompletionHolder = { session: undefined };
-  const env: CmdlineEnv = {
-    history: () => [],
-    register: () => undefined,
-    complete: completer(source, holder),
-  };
-  const self = {
-    keys(...keys: string[]) {
-      for (const key of keys) state = cmdlineKey(state, key, env).state;
-      return self;
-    },
-    get shown() {
-      return `${state.text.slice(0, state.caret)}|${state.text.slice(state.caret)}`;
-    },
-    get state() {
-      return state;
-    },
-    holder,
-  };
-  return self;
-}
 
 const texts = (shown: string): string[] => {
   const caret = shown.indexOf("|");
@@ -186,75 +153,7 @@ describe("what is offered", () => {
   });
 });
 
-describe("<Tab> and <S-Tab>", () => {
-  it("cycle through the matches and back to the line as typed", () => {
-    const l = line("e |");
-    l.keys("<Tab>");
-    expect(l.shown).toBe("e README.md|");
-    l.keys("<Tab>");
-    expect(l.shown).toBe("e my\\ file.txt|");
-    l.keys("<Tab>", "<Tab>");
-    expect(l.shown).toBe("e |");
-    l.keys("<S-Tab>");
-    expect(l.shown).toBe("e src/|");
-    l.keys("<S-Tab>");
-    expect(l.shown).toBe("e my\\ file.txt|");
-  });
-
-  it("keep what follows the caret", () => {
-    const l = line("se| nu").keys("<Tab>");
-    expect(l.shown.endsWith("| nu")).toBe(true);
-    expect(l.state.text.endsWith(" nu")).toBe(true);
-  });
-
-  it("a lone directory goes on into its entries", () => {
-    const l = line("e s").keys("<Tab>");
-    expect(l.shown).toBe("e src/|");
-    l.keys("<Tab>");
-    expect(l.shown).toBe("e src/a.ts|");
-  });
-
-  it("an edit ends the cycle; nothing to complete changes nothing", () => {
-    const l = line("e R").keys("<Tab>");
-    expect(l.shown).toBe("e README.md|");
-    l.keys("x", "<Tab>");
-    expect(l.shown).toBe("e README.mdx|");
-    expect(line("normal x").keys("<Tab>").shown).toBe("normal x|");
-  });
-
-  it("<S-Tab> first takes the last match", () => {
-    expect(line("set editor.s").keys("<S-Tab>").shown).toBe(
-      "set editor.start_of_line|",
-    );
-  });
-});
-
-describe("the menu", () => {
-  const menu = (shown: string) => {
-    const l = line(shown);
-    return menuFor(l.state, l.holder.session, source);
-  };
-
-  it("shows the matches of the word typed, none selected", () => {
-    const m = menu("e s");
-    expect(m?.candidates.map((c) => c.label)).toEqual(["src/"]);
-    expect(m?.selected).toBe(-1);
-  });
-
-  it("is not shown for a bare colon, a word not begun or one already complete", () => {
-    expect(menu("")).toBeUndefined();
-    expect(menu("tabstop")).toBeUndefined();
-    expect(menu("set editor.tab_width")).toBeUndefined();
-    expect(menu("e zzz")).toBeUndefined();
-  });
-
-  it("follows the cycle: the selected match", () => {
-    const l = line("e ").keys("<Tab>", "<Tab>");
-    const m = menuFor(l.state, l.holder.session, source);
-    expect(m?.selected).toBe(1);
-    expect(m?.candidates).toHaveLength(3);
-  });
-
+describe("an extension's command", () => {
   it("completes an extension's subcommands and then its part's words", () => {
     const withDocker = registry.with([
       defineEx({

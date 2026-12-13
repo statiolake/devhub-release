@@ -18,7 +18,7 @@
 
 import type { AgentWire, AgentFailureStateWire } from "../../ipc/appShell.js";
 import { agentFailureSummary } from "../../model/agentFailureWords.js";
-import { agentRestart } from "../../model/domain.js";
+import { agentRestart, presentationsFor } from "../../model/domain.js";
 import type { Notice, NoticeAction } from "./noticeBoard.js";
 
 /**
@@ -91,13 +91,16 @@ export function agentFailureNotice(
 		// A terminal Agent's failures are DevHub's with its tmux pane, not its
 		// CLI's: starting the CLI again in the pane is no answer to them.
 		actions.push({ label: "再試行", run: () => buttons.restart(id) });
-	// The way out (design §6.1): the Agent's own CLI in a terminal.
+	// The way out (design §6.1): the Agent's own CLI in a terminal — where
+	// its profile can be one (an `acp` profile's command is the agent's
+	// protocol server, which draws no screen to sign in on).
 	switch (failure.code) {
 		case "conversation_not_signed_in":
-			actions.push({
-				label: "ターミナルを開いてサインイン",
-				run: () => buttons.openTerminal(agent),
-			});
+			if (presentationsFor(agent.profileKind).includes("tui"))
+				actions.push({
+					label: "ターミナルを開いてサインイン",
+					run: () => buttons.openTerminal(agent),
+				});
 			break;
 		default:
 			if (

@@ -256,8 +256,15 @@ fi
 # to it and reaped at once, as launchd and a real init do. A container's PID 1
 # need not reap at all, and the tests that kill a process tree and then ask
 # whether a descendant is gone (`kill(pid, 0)`) would see its zombie.
+#
+# Being every orphan's parent, it also sees what the command left running:
+# once the command has ended (by itself, or by a signal passed on to it),
+# anything still below it after a few seconds (a watcher's last poll is a
+# second) is a leak: named, killed, and the command's run failed. A test
+# that starts a process ends it, pass, fail or cut short; an Agent's host or
+# a tmux server a run leaves behind gathers by the hundred otherwise.
 REAPER='
-import ctypes, os, signal, sys
+import ctypes, os, signal, sys, time
 ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
 child = os.fork()
 if child == 0:
@@ -273,7 +280,61 @@ while True:
     if pid == child:
         status = os.waitstatus_to_exitcode(raw)
         status = 128 - status if status < 0 else status
-        break  # what is still running (a leaked server) goes back to PID 1
+        break
+
+def below():
+    """Every live process under this one, parents first."""
+    children = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = open(f"/proc/{entry}/stat").read()
+        except OSError:
+            continue
+        fields = stat[stat.rindex(")") + 2:].split()
+        if fields[0] != "Z":
+            children.setdefault(int(fields[1]), []).append(int(entry))
+    found, todo = [], [os.getpid()]
+    while todo:
+        for pid in children.get(todo.pop(), []):
+            found.append(pid)
+            todo.append(pid)
+    return found
+
+def reap():
+    try:
+        while os.waitpid(-1, os.WNOHANG)[0] != 0:
+            pass
+    except ChildProcessError:
+        pass
+
+deadline = time.monotonic() + 5
+while below() and time.monotonic() < deadline:
+    reap()
+    time.sleep(0.1)
+left = below()
+if left:
+    def describe(pid):
+        try:
+            words = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+            line = " ".join(w.decode(errors="replace") for w in words if w)
+            user = os.stat(f"/proc/{pid}").st_uid
+        except OSError:
+            return f"{pid} (gone)"
+        return f"{pid} (uid {user}) {line[:200]}"
+    print(f"test-local: {sys.argv[1:]!r} ended and left {len(left)} process(es) running; killed:", file=sys.stderr)
+    for pid in left:
+        print(f"  {describe(pid)}", file=sys.stderr)
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    while below():
+        reap()
+        time.sleep(0.05)
+    status = status or 1
 sys.exit(status)
 '
 reaped() {
@@ -861,45 +922,48 @@ stage_app() {
 		# answering while its pages and frames load, a press at the window
 		# reaching the browser's page, what it draws and keeps doing while
 		# minimized, a launch that restores an Agent with a notice to say
-		# before its runtimes are up, and the smoke test
+		# before its runtimes are up, the command line, the one picker
+		# (Go to and the Editor's files, one component), and the smoke test
 		# of the packaged app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" started=$SECONDS
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" started=$SECONDS
 		(
 			cd apps/desktop || exit 1
-			../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
 			scrolled=$?
-			../../scripts/with-xvfb.sh node test/app/cli-open-focus.mjs >"$focus" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/cli-open-focus.mjs >"$focus" 2>&1
 			focused=$?
-			../../scripts/with-xvfb.sh node test/app/shell-crash.mjs >"$crash" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/shell-crash.mjs >"$crash" 2>&1
 			crashed=$?
-			../../scripts/with-xvfb.sh node test/app/shell-security.mjs >"$secured" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/shell-security.mjs >"$secured" 2>&1
 			secured_=$?
-			../../scripts/with-xvfb.sh node test/app/side-regions.mjs >"$sides" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/side-regions.mjs >"$sides" 2>&1
 			sided=$?
-			../../scripts/with-xvfb.sh node test/app/browser-clicks.mjs >"$clicks" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/browser-clicks.mjs >"$clicks" 2>&1
 			clicked=$?
-			../../scripts/with-xvfb.sh node test/app/background-drawing.mjs >"$behind" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/background-drawing.mjs >"$behind" 2>&1
 			drawn=$?
-			../../scripts/with-xvfb.sh node test/app/restored-agents-start.mjs >"$restored" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/restored-agents-start.mjs >"$restored" 2>&1
 			restarted=$?
-			../../scripts/with-xvfb.sh node test/app/command-line.mjs >"$line" 2>&1
+			reaped ../../scripts/with-xvfb.sh node test/app/command-line.mjs >"$line" 2>&1
 			lined=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ]
+			../../scripts/with-xvfb.sh node test/app/pickers.mjs >"$picked" 2>&1
+			picked_=$?
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ] && [ "$picked_" = 0 ]
 		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
 			local args=()
 			# Chromium refuses to run as root with its sandbox on.
 			[ "$(id -u)" = 0 ] && args+=(--electron-arg=--no-sandbox)
-			scripts/with-xvfb.sh scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || smoked=1
+			reaped scripts/with-xvfb.sh scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || smoked=1
 			echo "(smoke test: $((SECONDS - started))s)"
 		else
 			tail -40 "$build"
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line"
-		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, and the command line: exit $scrolled)"
+		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line" "$picked"
+		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, the command line, and the one picker: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
@@ -917,7 +981,7 @@ stage_quit() {
 	fi
 	prepare_binaries >"$LOG_DIR/quit-binaries.log" 2>&1 || { tail -40 "$LOG_DIR/quit-binaries.log"; return 1; }
 	if [ "$OS" = Linux ]; then
-		(cd apps/desktop && ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
+		(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
 	else
 		(cd apps/desktop && node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
 	fi

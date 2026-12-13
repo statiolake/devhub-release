@@ -51,6 +51,14 @@ export interface ListContent {
   readonly language?: string;
   /** An extension's list buffer: a window on its last line stays there as text is appended. */
   readonly follow?: boolean;
+  /**
+   * A command's output buffer (`output.ts`): the command that made it
+   * (`:ls`, `:lsp info`), one buffer per command, its text replaced at
+   * each run.
+   */
+  readonly output?: string;
+  /** An output about one buffer (`:lsp info`'s): that buffer, whose state it follows. */
+  readonly about?: BufferNumber;
 }
 
 /**
@@ -186,6 +194,8 @@ export type Effect =
     }
   /** Take the file's text from disk again (F10, E3's `:e!`): one undo step, the changes one `u` away. */
   | { readonly type: "reloadBuffer"; readonly buffer: BufferNumber }
+  /** A list buffer's text was replaced (`list.text`, an output run again): its model takes it. */
+  | { readonly type: "listText"; readonly buffer: BufferNumber }
   /**
    * Write the buffer's lines to `path` (E3: `:w {file}`, `:w >>`,
    * `:[range]w`, `:sav`): `spans` of it (none: all, as `:w` writes it),

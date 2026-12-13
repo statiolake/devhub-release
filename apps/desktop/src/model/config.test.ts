@@ -1847,7 +1847,9 @@ describe("round trip", () => {
         'id = "agent"',
         'display_name = "Agent"',
         `kind = "${kind}"`,
-        ...(kind === "custom" ? ['command = "my-agent"'] : []),
+        ...(kind === "custom" || kind === "acp"
+          ? ['command = "my-agent"']
+          : []),
         ...(presentation === undefined
           ? []
           : [`presentation = "${presentation}"`]),
@@ -1881,6 +1883,54 @@ describe("round trip", () => {
         'version = 3\n[agents]\ndefault_presentation = "gui"',
       );
       expect(effective(source)).toBe("tui");
+    });
+
+    it("is a GUI for an ACP agent even when the default is a terminal", () => {
+      expect(effective(current(profile("acp")))).toBe("gui");
+      expect(
+        parseConfig(profile("acp", "gui")).agentProfiles[0]?.presentation,
+      ).toBe("gui");
+    });
+
+    it("reads the Antigravity declaration docs/agent-gui.md gives, as written", () => {
+      // The lines added to a settings file, which names its version.
+      const source = [
+        `version = ${String(CONFIG_SCHEMA_VERSION)}`,
+        "",
+        "[[agent_profiles]]",
+        'id = "antigravity"',
+        'display_name = "Antigravity"',
+        'kind = "acp"',
+        'command = "agy"',
+        'args = ["acp"]',
+        "",
+      ].join("\n");
+      const config = parseConfig(source);
+      expect(config.agentProfiles).toHaveLength(1);
+      expect(config.agentProfiles[0]).toMatchObject({
+        id: "antigravity",
+        kind: "acp",
+        command: "agy",
+        args: ["acp"],
+      });
+      expect(profilePresentation(config.agentProfiles[0]!, config.agents)).toBe(
+        "gui",
+      );
+    });
+
+    it("refuses an ACP agent's profile with no command: there is no default one", () => {
+      const source = profile("acp").replace('command = "my-agent"\n', "");
+      expect(pathOf(() => parseConfig(source))).toBe(
+        "agent_profiles[0].command",
+      );
+    });
+
+    it("refuses a terminal on an ACP agent's profile, naming the key", () => {
+      const source = profile("acp", "tui");
+      expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+      expect(pathOf(() => parseConfig(source))).toBe(
+        "agent_profiles[0].presentation",
+      );
     });
 
     it("overrides the app-wide default when the profile says", () => {

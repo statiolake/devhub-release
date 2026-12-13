@@ -26,9 +26,10 @@
 import { posix } from "node:path";
 import { parseTomlValue } from "../../model/tomlDocument.js";
 import type { Runtime } from "../runtime/runtime.js";
+import type { GuiAgentKind } from "../../model/domain.js";
 
 /** The kinds of Agent that can be GUI Agents. */
-export type GuiCli = "claude" | "codex" | "opencode" | "cursor";
+export type GuiCli = GuiAgentKind;
 
 /** More than any of these files is: a bigger one is refused, not cut short. */
 export const CONFIG_MAX_BYTES = 1024 * 1024;
@@ -94,6 +95,10 @@ export function mcpFilesFor(
 			);
 		case "cursor":
 			return [posix.join(folder, ".cursor/mcp.json")];
+		case "acp":
+			// An agent declared by its command alone: DevHub knows no project
+			// file it reads servers from (`docs/agent-gui.md`, "Any ACP agent").
+			return [];
 		case "codex":
 			return topDown(folder, toplevel).map((dir) =>
 				posix.join(dir, ".codex/config.toml"),
@@ -142,6 +147,8 @@ export function serversIn(
 			return codexServers(file, text);
 		case "opencode":
 			return opencodeServers(file, text);
+		case "acp":
+			return [];
 	}
 }
 

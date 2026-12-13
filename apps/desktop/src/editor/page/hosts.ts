@@ -30,6 +30,7 @@
  */
 
 import type { ContentChange, Disposable } from "../core/buffer";
+import type { LspInfoView, LspServerRow } from "../core/context";
 import { sortDiagnostics } from "../core/languageFeatures";
 import type {
   Answer,
@@ -59,11 +60,13 @@ import {
   type LspAsk,
   type LspFeature,
   type LspTriggers,
-  type LspInfo,
   type LspInlineEvent,
   type LspMessage,
   type LspProgress,
   type LspServerInfo,
+  type LspServerStatus,
+  type LspServers,
+  type LspStanding,
   type LspShowDocument,
   type LspTraceLevel,
   type LspTraceStream,
@@ -231,6 +234,10 @@ interface Connection {
   readonly rpc: RpcPeer;
   /** Its servers, once it has said them. */
   servers: readonly LspServerInfo[] | undefined;
+  /** What keeps servers from it (`LspServers.problems`). */
+  problems: readonly string[];
+  /** Per document, how each of its servers stands for it (`lsp/standing`). */
+  readonly standings: Map<number, ReadonlyMap<string, LspStanding>>;
   /** Each server's work in progress (`$/progress`), by token. */
   readonly progress: Map<string, Map<string, LspProgress>>;
   /** The documents open in it: each buffer's id for this open. */
@@ -256,28 +263,22 @@ interface Tracked {
   subscription: Disposable;
 }
 
-/** One server's state for the status bar, and where it runs. */
-export interface ServerStatus {
-  readonly name: string;
-  readonly state: LspServerInfo["state"];
-  readonly message?: string;
-  /** Its work in progress, the newest: `indexing 40%`. */
-  readonly progress?: string;
-  /** What its part says of it (`languages.setStatus`): `Not signed in`. */
-  readonly status?: LspServerInfo["status"];
-  /** `UI ホスト`, `このワークスペースの machine+toolchain ホスト`. */
-  readonly host: string;
-  /**
-   * Its `enabledBy` setting is `false` for the buffer: where it is set
-   * so. The buffer is not given to it.
-   */
-  readonly off?: string;
+/** One server's word in the language item, and what a click on it runs. */
+export interface StatusPart {
+  readonly text: string;
+  /** As a binding names it (`ext:<owner/repo>:<id>`). */
+  readonly command?: string;
 }
 
 /** The status bar's items of the hosts (`StatusBar.servers`, `.hosts`). */
 export interface HostsStatus {
   readonly servers?: {
-    readonly label: string;
+    /**
+     * Each server's word (`rust-analyzer`, `copilot: Not signed in`), in
+     * order, or `言語サーバーなし`; with the command a click on it runs,
+     * when its part declares one (`LspServerInfo.statusCommand`).
+     */
+    readonly parts: readonly StatusPart[];
     readonly detail: string;
     /**
      * Drawn in the warning role when a server failed or its part warns,
@@ -340,6 +341,8 @@ export class PageHosts {
       ui,
       rpc,
       servers: undefined,
+      problems: [],
+      standings: new Map(),
       progress: new Map(),
       open: new Map(),
       byId: new Map(),
@@ -363,8 +366,17 @@ export class PageHosts {
       this.#connections.delete(key);
       this.#options.changed();
     });
-    rpc.on("lsp/serversChanged", ({ servers }) => {
-      this.#servers(connection, servers);
+    rpc.on("lsp/serversChanged", (said) => {
+      this.#servers(connection, said);
+    });
+    rpc.on("lsp/standing", ({ doc: id, servers }) => {
+      const doc = this.#bufferOf(connection, id, name);
+      if (doc === undefined) return;
+      connection.standings.set(
+        doc,
+        new Map(servers.map((one) => [one.name, one])),
+      );
+      this.#options.changed();
     });
     const ports = this.#options.servers;
     rpc.on("lsp/message", (message) => {
@@ -409,8 +421,8 @@ export class PageHosts {
       this.#options.changed();
     });
     rpc.request("lsp/servers", null).then(
-      ({ servers }) => {
-        this.#servers(connection, servers);
+      (said) => {
+        this.#servers(connection, said);
       },
       (failure: unknown) => {
         // A port replaced or closed meanwhile is no fault of the host's.
@@ -553,17 +565,6 @@ export class PageHosts {
   }
 
   // ---- :lsp --------------------------------------------------------------------
-
-  /** `:lsp info`: every host's servers, by the host's name (`ui`, `machine+toolchain`). */
-  async info(): Promise<readonly { host: string; info: LspInfo }[]> {
-    this.#reconnectIfDropped();
-    return Promise.all(
-      [...this.#connections.values()].map(async (connection) => ({
-        host: connection.key,
-        info: await connection.rpc.request("lsp/info", null),
-      })),
-    );
-  }
 
   /** `:lsp restart`, `:lsp stop`: on every host that has the server (all of them for `null`). */
   async act(
@@ -750,56 +751,146 @@ export class PageHosts {
 
   // ---- the status bar ---------------------------------------------------------------
 
-  /** The servers that take `language`, in every host the page holds. */
-  servers(language: string, doc?: number): readonly ServerStatus[] {
-    const found: ServerStatus[] = [];
-    const tracked = doc === undefined ? undefined : this.#tracked.get(doc);
+  /**
+   * How every server of every host the page holds stands for buffer
+   * `doc` of `language` (`:lsp info`, the status item): what the hosts
+   * said of it (`lsp/standing`), decided where its serving is decided.
+   * `unsent` is why the page does not give the buffer to any host (not a
+   * file, not read, too large): said for each server of its language.
+   */
+  view(
+    doc: number,
+    language: string,
+    unsent?: string,
+  ): Omit<LspInfoView, "buffer"> {
+    const rows: LspServerRow[] = [];
+    const problems: string[] = [];
+    const tracked = this.#tracked.get(doc);
     for (const connection of this.#ordered()) {
-      for (const server of connection.servers ?? []) {
-        if (!takes(server, language)) continue;
-        const off =
-          tracked === undefined ? undefined : offOf(tracked.doc, server);
-        const work = [
-          ...(connection.progress.get(server.name)?.values() ?? []),
-        ].at(-1);
-        found.push({
+      const host = connection.key;
+      if (connection.servers === undefined) {
+        problems.push(`${host}: it has not said its servers yet`);
+        continue;
+      }
+      for (const one of connection.problems) problems.push(`${host}: ${one}`);
+      for (const server of connection.servers) {
+        const row = {
           name: server.name,
-          state: server.state,
-          ...(server.message === undefined ? {} : { message: server.message }),
-          ...(work === undefined ? {} : { progress: progressText(work) }),
-          ...(server.status === undefined ? {} : { status: server.status }),
-          ...(off === undefined ? {} : { off }),
-          host: connection.ui
-            ? "UI ホスト"
-            : `このワークスペースの ${connection.key} ホスト`,
+          host,
+          ...(server.from === undefined ? {} : { from: server.from }),
+          ...(server.ignored === undefined ? {} : { ignored: server.ignored }),
+        };
+        if (!takes(server, language)) {
+          rows.push({
+            ...row,
+            state: "none",
+            reason: `it is not for ${language} (it takes ${server.languages.join(", ")})`,
+            forLanguage: false,
+          });
+          continue;
+        }
+        rows.push({
+          ...row,
+          ...this.#standing(connection, server, doc, tracked, unsent),
+          forLanguage: true,
         });
       }
     }
-    return found;
+    for (const [key, state] of this.#states) {
+      if (state.state === "running" && this.#connections.has(key)) continue;
+      problems.push(
+        `${key}: ${HOST_STATE_WORDS[state.state]}${state.message === undefined ? "" : `: ${state.message}`}`,
+      );
+    }
+    return { language, rows, problems };
+  }
+
+  /** `view`'s row for one server that takes the buffer's language. */
+  #standing(
+    connection: Connection,
+    server: LspServerInfo,
+    doc: number,
+    tracked: Tracked | undefined,
+    unsent: string | undefined,
+  ): Omit<LspServerRow, "name" | "host" | "from" | "forLanguage"> {
+    if (unsent !== undefined) return { state: "none", reason: unsent };
+    if (tracked === undefined)
+      return {
+        state: "none",
+        reason: "this buffer is not given to the language servers",
+      };
+    if (!this.#wants(connection, tracked.doc))
+      return {
+        state: "none",
+        reason: `the file is in the container: only the toolchain host's servers can read it`,
+      };
+    // Where its gate is set off, which the host does not know.
+    const off = offOf(tracked.doc, server);
+    if (off !== undefined)
+      return {
+        state: "off",
+        reason: `${server.enabledBy ?? "its setting"} is false (${off})`,
+      };
+    const standing = connection.standings.get(doc)?.get(server.name);
+    if (standing === undefined)
+      return {
+        state: "none",
+        reason: "being sent to its host",
+      };
+    const work = [...(connection.progress.get(server.name)?.values() ?? [])].at(
+      -1,
+    );
+    const { name: _name, ...rest } = standing;
+    if (standing.state === "running" && work !== undefined)
+      return { ...rest, reason: progressText(work) };
+    // The part's word; its detail is the tooltip's (`status`), not the bar's.
+    if (standing.state === "running" && server.status !== undefined)
+      return { ...rest, reason: server.status.text };
+    return rest;
   }
 
   /**
-   * The status bar's items for a buffer of `language` (buffer `doc`,
-   * whose servers' gates it says).
+   * The status bar's items for buffer `doc` of `language`: every server
+   * that takes the language, as `view` says it, configured or not
+   * running included; and the hosts that dropped.
    */
-  status(language: string, doc?: number): HostsStatus {
-    const servers = this.servers(language, doc);
+  status(language: string, doc: number, unsent?: string): HostsStatus {
+    const view = this.view(doc, language, unsent);
+    const servers = view.rows.filter((row) => row.forLanguage);
     const lost = [...this.#states.values()].filter(
       (one) => one.state === "disconnected" || one.state === "down",
     );
+    const statuses = new Map<string, LspServerStatus>();
+    const commands = new Map<string, string>();
+    for (const connection of this.#connections.values())
+      for (const one of connection.servers ?? []) {
+        if (one.status !== undefined) statuses.set(one.name, one.status);
+        if (one.statusCommand !== undefined)
+          commands.set(one.name, one.statusCommand);
+      }
     return {
-      ...(servers.length === 0
+      ...(servers.length === 0 && view.problems.length === 0
         ? {}
         : {
             servers: {
-              label: servers.map(serverLabel).join(", "),
-              detail: servers
-                .map(
-                  (one) =>
-                    `${one.name}（${one.off === undefined ? SERVER_STATE_WORDS[one.state] : `オフ: ${one.off}`}、${one.host}）${one.message === undefined ? "" : `: ${one.message}`}${one.status === undefined ? "" : `\n  ${one.status.text}${one.status.detail === undefined ? "" : `: ${one.status.detail}`}`}`,
-                )
-                .join("\n"),
-              ...serversTone(servers),
+              parts:
+                servers.length === 0
+                  ? [{ text: "言語サーバーなし" }]
+                  : servers.map((one) => {
+                      const command = commands.get(one.name);
+                      return {
+                        text: serverLabel(one, statuses.get(one.name)),
+                        ...(command === undefined ? {} : { command }),
+                      };
+                    }),
+              detail: [
+                ...servers.map((one) => {
+                  const more = statuses.get(one.name)?.detail;
+                  return `${one.name}（${SERVER_STATE_WORDS[one.state]}、${one.host}）${one.reason === undefined ? "" : `: ${one.reason}`}${more === undefined ? "" : `\n${more}`}`;
+                }),
+                ...view.problems,
+              ].join("\n"),
+              ...serversTone(servers, view.problems, statuses),
             },
           }),
       ...(lost.length === 0
@@ -844,9 +935,10 @@ export class PageHosts {
     return found;
   }
 
-  #servers(connection: Connection, servers: readonly LspServerInfo[]): void {
+  #servers(connection: Connection, { servers, problems }: LspServers): void {
     if (this.#connections.get(connection.key) !== connection) return;
     connection.servers = servers;
+    connection.problems = problems ?? [];
     for (const tracked of this.#tracked.values()) {
       const want = this.#wants(connection, tracked.doc);
       const open = connection.open.has(tracked.doc.doc);
@@ -995,6 +1087,7 @@ export class PageHosts {
     connection.triggers.delete(doc);
     connection.diagnostics.delete(doc);
     connection.withheld.delete(doc);
+    connection.standings.delete(doc);
     connection.rpc.notify("doc/close", { doc: id });
     this.#options.changed();
   }
@@ -1077,16 +1170,26 @@ function merge(
   }
 }
 
-/**
- * One server in the language item: its state when it is not running, else
- * its work in progress, else its part's word on it, else its name alone.
- */
-/** A language server's state in a person's words. */
-const SERVER_STATE_WORDS: Readonly<Record<ServerStatus["state"], string>> = {
-  idle: "待機中",
-  starting: "起動中",
+/** A server's state for a buffer in a person's words. */
+const SERVER_STATE_WORDS: Readonly<Record<LspServerRow["state"], string>> = {
   running: "実行中",
+  starting: "起動中",
+  stopping: "停止中",
+  stopped: "停止",
   failed: "失敗",
+  installing: "インストール中",
+  off: "オフ",
+  none: "未起動",
+};
+
+/** A host not (yet) connected to the page, in a person's words. */
+const HOST_STATE_WORDS: Readonly<
+  Record<ExtensionHostStateWire["state"], string>
+> = {
+  starting: "the host is starting: its servers are not known yet",
+  running: "the host is running, but not connected to this page yet",
+  disconnected: "the host is disconnected: the next request starts it again",
+  down: "the host is down",
 };
 
 /** Where a server's gate is off for the document; `undefined`: it is on. */
@@ -1103,25 +1206,44 @@ function withheldFrom(connection: Connection, doc: HostDocument): string[] {
     .map((server) => server.name);
 }
 
-function serverLabel(one: ServerStatus): string {
-  if (one.off !== undefined) return `${one.name}: オフ`;
-  if (one.state !== "running") {
+/**
+ * One server in the language item: its name while it serves the buffer
+ * (with its work or its extension's word, when it has one), its
+ * extension's word when that withholds it (`Not signed in`), else its
+ * state too.
+ */
+function serverLabel(
+  one: LspServerRow,
+  status: LspServerStatus | undefined,
+): string {
+  if (one.state === "off" && status !== undefined && !status.serving)
+    return `${one.name}: ${status.text}`;
+  if (one.state !== "running")
     return `${one.name}: ${SERVER_STATE_WORDS[one.state]}`;
-  }
-  if (one.progress !== undefined) return `${one.name}: ${one.progress}`;
-  if (one.status !== undefined) return `${one.name}: ${one.status.text}`;
-  return one.name;
+  return one.reason === undefined ? one.name : `${one.name}: ${one.reason}`;
 }
 
-/** The language item's colour: the error's for a part's error, the warning's for a failure or a part's warning. */
-function serversTone(servers: readonly ServerStatus[]): {
-  readonly tone?: "warning" | "error";
-} {
-  if (servers.some((one) => one.status?.tone === "error"))
+/**
+ * The language item's colour: the error's for an extension's error; the
+ * warning's for a server configured for the buffer but not serving it
+ * (failed, not started, being installed) or an extension's warning, and
+ * for anything keeping servers away.
+ */
+function serversTone(
+  servers: readonly LspServerRow[],
+  problems: readonly string[],
+  statuses: ReadonlyMap<string, LspServerStatus>,
+): { readonly tone?: "warning" | "error" } {
+  if (servers.some((one) => statuses.get(one.name)?.tone === "error"))
     return { tone: "error" };
   if (
+    problems.length > 0 ||
     servers.some(
-      (one) => one.state === "failed" || one.status?.tone === "warning",
+      (one) =>
+        one.state === "failed" ||
+        one.state === "none" ||
+        one.state === "installing" ||
+        statuses.get(one.name)?.tone === "warning",
     )
   )
     return { tone: "warning" };

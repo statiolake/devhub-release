@@ -218,6 +218,16 @@ export class RunningSettings implements SettingsReader {
 		return this.#launchRefusal;
 	}
 
+	/**
+	 * The refusal that stands now, if the file is refused: its sentence
+	 * (the file, the key, the reason, and what DevHub runs on instead).
+	 * Level-triggered: what a view of the settings' effects says while it
+	 * holds, beside the one notice.
+	 */
+	get refusal(): string | undefined {
+		return this.#lastRefusal;
+	}
+
 	/** Be told when the settings change, or when an edit is refused. */
 	subscribe(listener: SettingsListener): () => void {
 		this.#listeners.add(listener);

@@ -219,7 +219,7 @@ apps/desktop/src/editor/
   session/         pure: buffers, windows, layout tree, tab pages, `:q` rules
   monaco/          the adapter: MonacoBuffer, MonacoView, key interception, IME, theme;
                    load.ts (the one import of monaco-editor), options.ts (creation options)
-  page/            the page: React chrome, layout of windows, tab strip, status bar, command input, messages, panel
+  page/            the page: React chrome, layout of windows, tab strip, status bar, command input, messages
 apps/desktop/src/main/editorHost/   main: files, watches, `:!` on the Workspace's machine
 ```
 
@@ -915,8 +915,8 @@ window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
   had. `:b {N|name}` matches names Vim's way (`E93` / `E94`). `:bn` `:bp`
   `:bf` `:bl` `]b` `[b` `]B` `[B` `CTRL-^` `:bd[!]` `:bw[!]` all work
   (`E89`). Each window has its own alternate buffer, and a split starts with
-  the alternate of the window it was split from. `:ls` is a table in the
-  panel instead of a quick pick.
+  the alternate of the window it was split from. `:ls` is the `:ls` output
+  buffer ([Command output](#command-output)) instead of a quick pick.
 - **CTRL-W** keys work between this page's windows: `h j k l` (by the
   geometry of `layoutRects`), `w W p t b`, `s v n`, `c q o`, `= _ | + - < >`,
   `H J K L`, `T`, and `x r`. `x` and `r` were gaps in devhubVim. In insert
@@ -949,7 +949,7 @@ trip. CONTRIBUTING's "frontend code consumes immutable snapshots" has a
 stated exception here: main owns files, persistence and the external-change
 policy's inputs, and the page owns the editing state.
 
-## The chrome: tab strip, status bar, command input, messages, panel
+## The chrome: tab strip, status bar, command input, messages
 
 DevHub draws all of these, none of them a Monaco widget, and draws them as
 VS Code draws its chrome (decision 9): DevHub's UI font, laid out as UI.
@@ -982,26 +982,17 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   a slim row above each window with its file as a breadcrumb and a dot when
   modified. The current window's is in the text's ink, the others' dimmed;
   a press on it makes that window current.
-- **The command line** (`ExLine.tsx`): there only while `:` is being
-  typed, floating as VS Code's Quick Input, centred at the top of the
-  windows. It is one line of the Editor's own component, the line every
-  command is typed in (`docs/keybindings.md` "The command line",
-  `lineEditor.ts`): Monaco and the Vim engine with the person's bindings,
-  in insert mode, the `:` lines run before above it as in Vim's
-  command-line window (`<Up>` and `k` reach them; `<Esc>` is normal mode;
-  `<C-r> {reg}` puts a register). `<CR>` runs the cursor's line, `<C-c>`
-  and `<Esc>` in normal mode leave, `<Tab>` completes in insert mode
-  (Monaco's suggest widget, from `cmdlineComplete.ts`), and a paste is one
-  line. `:` in visual mode starts with `'<,'>`. `{count}:` starts with
-  `.,.+{count-1}`. 'inccommand' previews are view decorations.
-- **The search field** (`CommandLine.tsx`): there only while `/` or `?` is
-  typed, as VS Code's find widget at the top right of the current window.
-  Underneath it is Vim's search line: a real one-line `<input>` always in
-  insert mode, its special keys through a pure `cmdline.ts` reducer: `<CR>`,
-  `<Esc>`, `<BS>` on an empty line, `<Up>`/`<Down>` history by prefix,
-  `CTRL-P`/`CTRL-N`, `CTRL-R {reg}`, `CTRL-W`, `CTRL-U`, `CTRL-B`/`CTRL-E`.
-  `d/foo<CR>` keeps the operator. 'incsearch' previews are view
-  decorations.
+- **The command line** (`CommandLine.tsx`): there only while `:`, `/` or
+  `?` is being typed, floating as VS Code's Quick Input centred at the top
+  of the windows for `:`, as its find widget at the top right of the
+  current window for `/` `?`. It is the one command line
+  (`docs/keybindings.md` "The command line": one component, one table, one
+  completion menu, the same as `<D-q>:`'s): one line of the Editor's own
+  component in insert mode, the lines of its kind run before above it.
+  `:` in visual mode starts with `'<,'>`, `{count}:` with
+  `.,.+{count-1}`; `d/foo<CR>` keeps the operator. 'inccommand' and
+  'incsearch' previews are view decorations, and a search line says what
+  it finds at its end.
 - **A question** (`:s///c`, `ChangeContext.ask`): a command asks for one
   key, and a notification at the bottom right of the windows shows what it
   asks (UI font, the quoted replacement monospace) with each answer as a
@@ -1025,20 +1016,40 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   the cursor when it is a reply to what was typed, or DevHub's notice
   (`notices.ts`, `EditorPagePorts.report`) when it is a failure or a state
   the person must know.
-- **The panel** (`Panel.tsx`): what a command says in more than one line
-  docks over the bottom of the windows, as VS Code's panel. A command gives
-  it structure (`core/table.ts`): a listing is `ctx.table({ title,
-columns, rows }, text)` and is drawn as a real table — `:ls` / `:files`
-  / `:buffers`, `:tabs`, `:reg` / `:di`, `:marks`, `:jumps`, `:changes` and
-  a `:set` listing — with buffer text in its cells monospace and the
-  current entry (Vim's `>` / `%`) marked; a shell command's output is
-  `ctx.output(text)` (`:!`, `:w !`, a failed filter) and is drawn
-  monospace; other text is lines in the UI font. The `Message` keeps the
-  plain text Vim prints (`text`), which the tests read. The panel is Vim's
-  hit-enter prompt underneath: `<CR>` / `<Esc>` / `q` close it, `j k
-<Space> b d u G g` move in it, `:` closes it and starts a command line,
-  and its header says where in it the view is. Everything is reachable
-  from the keyboard.
+- **Command output** of more than one line is not the status bar's: it is
+  a buffer ([Command output](#command-output)).
+
+## Command output
+
+What a command says in more than one line — `:ls` / `:files` /
+`:buffers`, `:tabs`, `:reg` / `:di`, `:marks`, `:jumps`, `:changes`, a
+`:set` listing, `:set --help`, `:!cmd` (and `:w !`, a failed filter),
+`:lsp info`, an extension's info and log — is a read-only buffer of no
+file, Neovim's scratch (`nofile`) buffer, in a window below the current
+one, at most 'previewheight' (12) lines high (`session/output.ts`). A
+command says it with `ctx.output(text, title)` (`ExContext`); the page
+takes it from the `Message` (`messages.ts` `takeOutput`). It is a `list`
+buffer named by its command, so every motion, search, yank, window command
+and `:q` / `:bd` work on it as on any buffer, and the one binding table
+applies: it has no keys of its own. Running the command again replaces the
+text of the buffer it made, in the window that shows it (one buffer per
+command); `:lsp info`'s is kept up to date while it is open. One line is
+not output: it stays the message line.
+
+**The focus never moves to a command's output.** Running a command whose
+output opens or updates its buffer leaves the focus, the cursor and the
+mode exactly where they were, in every case: the first run, a run again,
+from the Editor's `:` and from `Cmd+Q :` elsewhere. The person goes into
+the output with the window commands (`CTRL-W j`, a click) and closes it
+with `:q`, `:bd` or the window commands. There is no exception per
+command and no setting for it.
+
+The command line elsewhere (`Cmd+Q :`, `CommandLineSheet.tsx`) has no
+window of its own to split: its message line is the note under the line
+it opens again (a refusal, `--help`'s usage). A command it runs that
+writes output of more than one line in the Editor (`extension_info:`,
+`extension_log:`) writes the output buffer of the Workspace's Editor,
+shown below its current window, and the keys stay where they were.
 
 ## Feedback: what a modern editor says, and where
 
@@ -1060,7 +1071,7 @@ the person with Vim's code. Four places:
    - **The command line** (`:`): a line that failed opens again with what
      was typed, and why under the field, as a quick input's validation
      message (`EditorController.reopenLine`); editing the line takes the
-     note away, `<Esc>` leaves it.
+     note away.
    - **At the cursor**: a key in a window that cannot do what it asks
      (`K` with no hover, `CTRL-]` with no definition, a change in a read-only
      buffer) says so in a float at the cursor, as VS Code's "No definition
@@ -1169,12 +1180,9 @@ phase, sees every key before Monaco's own listeners. It works like this:
    multi-cursor typing as they are, and every typed character still passes
    through the engine for `.`, macros and `".`.
 
-**The command line, the search field and the pager are the exception to
-step 2.** The command line is an Editor of its own, with its own listener
-(`lineEditor.ts`); while the search field's `<input>` or the pager has the
-focus, the listener gives only its special keys (`editor.md` "The command
-line") to the `cmdline.ts` reducer, and lets plain text and compositions
-through to the input.
+**The command line is the exception to step 2.** The command line
+(`:` `/` `?`) is an Editor of its own, with its own listener
+(`lineEditor.ts`).
 
 So the only input Monaco ever handles by itself is an IME composition in
 insert or replace mode, plus the mouse. Its features that would bring their
@@ -1654,8 +1662,9 @@ stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
   - `:{range}!cmd` filters the lines.
   - `:r !cmd` reads the command's output.
   - `:[range]w !cmd` gives lines to the command as input.
-  - `:!cmd` runs without a terminal and shows its output, monospace, in the
-    panel, which is what Neovim's GUIs do. Interactive programs belong in the terminal.
+  - `:!cmd` runs without a terminal and shows its output in the `:!`
+    output buffer ([Command output](#command-output)), which is what
+    Neovim's GUIs do. Interactive programs belong in the terminal.
   - `%` / `%:p` / `%:h` / `%:t` / `%:r` / `%:e`, `!` (the previous
     command) and `\%` `\!` work as devhubVim had them.
   - `CTRL-C` cancels a running command, and a filter that is cancelled
@@ -2260,7 +2269,7 @@ registered (they were not).
 | Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                                 |
 | Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor region; across DevHub it is `Cmd+Q`                                                     |
 | `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (in the only one, its buffer). `:qa` returns to an empty editor; `:restart` restarts the Editor                     |
-| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the panel; filters as before, through `Runtime.exec`                                                                   |
+| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in its output buffer; filters as before, through `Runtime.exec`                                                           |
 | `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                                    |
 | Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                                 |
 | Folds were VS Code's folding                                                                                              | Monaco's folding provider (indentation folding) with `zo zc za zR zM zj zk`; no `zf` until there is a fold model of DevHub's own         |
@@ -2347,10 +2356,12 @@ The design's open questions, as the master answered them:
    editor that keeps Vim's keys and mental model (modes, ex commands,
    buffers, windows, tab pages); it does not reproduce Neovim or a
    terminal. Nothing outside the text is drawn on a character grid: the
-   tab line, status lines, command line, messages and pager use DevHub's UI
-   font and are laid out as UI (a listing such as `:ls` or `:reg` is a
-   table, not space-aligned text). Monospace is only for the buffer text,
-   quoted buffer text (a register's contents) and terminal output (`:!`).
+   tab line, status lines, command line and messages use DevHub's UI
+   font and are laid out as UI. A command's output of more than one line
+   (`:ls`, `:reg`, `:!`) is a buffer ([Command output](#command-output)),
+   so it is buffer text, monospace, its columns aligned in screen cells.
+   Monospace is only for buffer text, quoted buffer text (a register's
+   contents) and terminal output.
    The core (keys, modes, commands, semantics) may follow Vim and Neovim;
    the look must never: no Vim/Neovim-style status line, tab line,
    messages, colours or highlight-group thinking. The look is in the line

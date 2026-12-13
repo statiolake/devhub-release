@@ -24,7 +24,7 @@ import type {
 	Usage,
 } from "../../model/conversation.js";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
-import type { AgentId } from "../../model/domain.js";
+import type { AgentId, GuiAgentKind } from "../../model/domain.js";
 import type { ClaudeStarted } from "../../model/cliDefaults.js";
 import type { AppErrorWire } from "../../ipc/appShell.js";
 import type { CacheKeepSettings } from "../agent/conversation/cacheKeeper.js";
@@ -58,7 +58,7 @@ export interface EngineSettings {
 
 /** What a conversation is made of, as main knows it when it opens one. */
 export interface OpenSpec {
-	readonly kind: "claude" | "codex" | "opencode" | "cursor";
+	readonly kind: GuiAgentKind;
 	/** Names this boot of DevHub in the adapters' control requests. */
 	readonly bootId: string;
 	readonly cwd: string;
@@ -92,7 +92,7 @@ export interface OpenSpec {
  * environment is not in it: that is asked at each start (`process-env`).
  */
 export interface CliProfile {
-	readonly kind: "claude" | "codex" | "opencode" | "cursor";
+	readonly kind: GuiAgentKind;
 	readonly command: string;
 	readonly args: readonly string[];
 	/** A bare profile's (`AgentProfile.bare`, `bare.ts`). */

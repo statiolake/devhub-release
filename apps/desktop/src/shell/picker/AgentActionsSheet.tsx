@@ -17,6 +17,7 @@ import type { AgentActionWire } from "../../ipc/contract";
 import { TRIGGER_NAMES } from "../../model/agentActions";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
+import { searchText } from "../../model/fuzzy";
 
 export interface AgentActionsSheetProps {
   readonly agentId: string;
@@ -57,7 +58,10 @@ export function AgentActionsSheet({
       // What fires it ordinarily, so a list that mixes all four triggers still
       // says which button each row is the keyboard version of.
       detail: TRIGGER_NAMES[action.trigger],
-      searchText: `${action.displayName} ${TRIGGER_NAMES[action.trigger]}`,
+      searchText: searchText([
+        action.displayName,
+        TRIGGER_NAMES[action.trigger],
+      ]),
     }),
   );
 

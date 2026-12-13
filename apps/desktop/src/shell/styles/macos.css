@@ -841,18 +841,12 @@
   clip-path: inset(50%);
 }
 
-/* The command line (`CommandLineSheet.tsx`): one line of the Editor's own
-   component after a colon, as the Editor's `:` draws it. */
-.command-line-colon {
-  flex: none;
-  font-weight: 600;
-  color: var(--secondary);
-}
-
-/* Its height is one of its lines' (`LineEditor`). */
-.command-line-editor {
-  flex: 1;
-  min-width: 0;
+/* The command line's sheet (`PickerApp.tsx`): the command line
+   (`editor/page/CommandLine.tsx`) in the flow of the sheet, drawn as it is
+   over an Editor. */
+.command-line-sheet {
+  padding: var(--space-2);
+  overflow: visible;
 }
 
 .picker-search-glyph {
@@ -1164,6 +1158,58 @@
   padding: var(--space-3) var(--space-4);
   border-left: 1px solid var(--line-soft);
   font-size: 12px;
+}
+
+/* The characters the query matched, in a row's name and its description:
+   the accent's ink, bold — as VS Code's Quick Open marks them. */
+.picker-mark {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* On the selected row the accent is the background: the marks keep the
+   row's ink and stay bold. */
+.mac-list-row[aria-selected="true"] .picker-mark,
+.mac-list-row.is-selected .picker-mark {
+  color: inherit;
+}
+
+/* What a row says after its name on the same line: a file's folder, a
+   symbol's kind. Dimmed, and the first to give way. */
+.picker-description {
+  margin-left: var(--space-2);
+}
+
+/* How many there are, at the field's end: "12", or "3 / 12" once typing
+   narrows them; "+" when the source stopped at its cap. */
+.picker-count {
+  flex: none;
+  color: var(--tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Over what holds it (`PickerProps.rect`): the Editor's pickers, a panel
+   over its windows. The layer is that area's and clear — a press on it
+   closes the list, as the scrim's does — and the sheet is where it was
+   placed, a panel with all four corners, its list beside its aside. */
+.mac-scrim.is-placed {
+  position: absolute;
+  display: block;
+  background: transparent;
+}
+
+.mac-sheet.picker.is-placed {
+  position: absolute;
+  max-height: none;
+  border-radius: var(--radius-panel);
+}
+
+.mac-sheet.picker.is-placed .picker-body.has-aside > .picker-list {
+  flex: 1 1 55%;
+}
+
+.mac-sheet.picker.is-placed .picker-aside {
+  flex: 1 1 45%;
 }
 
 .picker-unavailable {

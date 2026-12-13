@@ -18,8 +18,8 @@
  */
 
 import type { QuickPickRequestWire } from "../../ipc/contract";
-import type { LspApplied, LspInfo } from "../../ipc/extensionHost";
-import type { FileDiagnostics, LspHost, LspServerRow } from "../core/context";
+import type { LspApplied } from "../../ipc/extensionHost";
+import type { FileDiagnostics, LspHost, LspInfoView } from "../core/context";
 import {
   sortDiagnostics,
   type Diagnostic,
@@ -49,6 +49,8 @@ export interface ServersTarget {
   openLink(url: string): Promise<void>;
   /** The extensions' diagnostics (`editor.diagnostics`), by machine path. */
   extensionDiagnostics(): ReadonlyMap<string, readonly Diagnostic[]>;
+  /** `:lsp info` for the current buffer (`PageHosts.view`). */
+  lspInfo(): LspInfoView;
 }
 
 export function pageServerPorts(target: ServersTarget): PageServerPorts {
@@ -118,33 +120,6 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
   };
 }
 
-/** `:lsp info`'s rows from every host's answer: one per (name, root), or the name idle. */
-export function serverRows(
-  answers: readonly { host: string; info: LspInfo }[],
-): LspServerRow[] {
-  return answers.flatMap(({ host, info }) =>
-    info.servers.flatMap((server): LspServerRow[] => {
-      const instances = info.instances.filter(
-        (one) => one.name === server.name,
-      );
-      if (instances.length === 0)
-        return [
-          { name: server.name, host, state: "idle", documents: 0, restarts: 0 },
-        ];
-      return instances.map((one) => ({
-        name: one.name,
-        host,
-        state: one.state,
-        root: one.root,
-        ...(one.pid === undefined ? {} : { pid: one.pid }),
-        documents: one.documents.length,
-        restarts: one.restarts,
-        ...(one.message === undefined ? {} : { message: one.message }),
-      }));
-    }),
-  );
-}
-
 /**
  * The servers' diagnostics of every file joined with the extensions',
  * each file's sorted, the files by where they are (`machine` before
@@ -184,7 +159,7 @@ export function lspHost(
         await hosts.allDiagnostics(),
         target.extensionDiagnostics(),
       ),
-    info: async () => serverRows(await hosts.info()),
+    info: () => target.lspInfo(),
     restart: (name) => hosts.act("lsp/restart", name ?? null),
     stop: (name) => hosts.act("lsp/stop", name ?? null),
     trace: (name) => {

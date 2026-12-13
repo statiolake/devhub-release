@@ -7,14 +7,22 @@
  * places, taking no input (`pointer-events: none`), so every press reaches
  * the page and the page can neither see nor break what is drawn over it.
  * Main says what to draw (`onBrowserOverlay`); the document only draws it,
- * the cursor gliding over the `glideMs` main waits before it acts.
+ * the cursor gliding over `glideMs`, and says when it has drawn the cursor
+ * at the glide's end (`browserCursorArrived`): the Agent's act there waits
+ * for that, so the cursor gets there first however late this document got
+ * the state or drew the glide.
  */
-import { useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { CursorState, DrawnPin } from "../../ipc/contract";
+import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
 
 interface Drawn {
-  readonly cursor?: { readonly state: CursorState; readonly glideMs: number };
+  readonly cursor?: {
+    readonly state: CursorState;
+    readonly glideMs: number;
+    readonly glide: number;
+  };
   readonly pins: readonly DrawnPin[];
 }
 
@@ -36,7 +44,11 @@ function subscribe(listener: () => void): () => void {
         ? { ...before, pins: overlay.pins }
         : {
             ...before,
-            cursor: { state: overlay.cursor, glideMs: overlay.glideMs },
+            cursor: {
+              state: overlay.cursor,
+              glideMs: overlay.glideMs,
+              glide: overlay.glide,
+            },
           },
     );
     for (const changed of listeners) changed();
@@ -62,7 +74,12 @@ export function BrowserOverlay({
         <Pin key={pin.n} pin={pin} />
       ))}
       {drawn.cursor?.state.shown === true && (
-        <Cursor state={drawn.cursor.state} glideMs={drawn.cursor.glideMs} />
+        <Cursor
+          workspaceId={workspaceId}
+          state={drawn.cursor.state}
+          glideMs={drawn.cursor.glideMs}
+          glide={drawn.cursor.glide}
+        />
       )}
     </div>
   );
@@ -92,11 +109,15 @@ function Pin({ pin }: { pin: DrawnPin }): ReactNode {
 }
 
 function Cursor({
+  workspaceId,
   state,
   glideMs,
+  glide,
 }: {
+  workspaceId: string;
   state: CursorState;
   glideMs: number;
+  glide: number;
 }): ReactNode {
   const box = state.box;
   // Ripples and frames are for presses and reads from now on, not for the
@@ -135,23 +156,59 @@ function Cursor({
         />
       )}
       {state.cursor !== undefined && (
-        <Pointer at={state.cursor} glideMs={glideMs} typing={state.typing} />
+        <Pointer
+          workspaceId={workspaceId}
+          at={state.cursor}
+          glideMs={glideMs}
+          glide={glide}
+          typing={state.typing}
+        />
       )}
     </>
   );
 }
 
 function Pointer({
+  workspaceId,
   at,
   glideMs,
+  glide,
   typing,
 }: {
+  workspaceId: string;
   at: { readonly x: number; readonly y: number };
   glideMs: number;
+  glide: number;
   typing: boolean;
 }): ReactNode {
+  const pointer = useRef<HTMLDivElement>(null);
+  // Glide `glide` drawn to its end: its transition finished, or there was
+  // none to run (Reduce Motion jumps). A transition cancelled is one turned
+  // elsewhere midway; the glide that turned it says its own arrival.
+  useEffect(() => {
+    const element = pointer.current;
+    if (glide === 0 || element === null) return;
+    const gliding = element
+      .getAnimations()
+      .filter(
+        (one) =>
+          one instanceof CSSTransition &&
+          one.transitionProperty === "transform",
+      );
+    void Promise.all(gliding.map((one) => one.finished)).then(
+      () => {
+        shellBridge()
+          .browserCursorArrived({ workspaceId, glide })
+          .catch((error: unknown) => {
+            shellBridge().raiseFailure(toAppError(error));
+          });
+      },
+      () => undefined,
+    );
+  }, [workspaceId, glide]);
   return (
     <div
+      ref={pointer}
       className="browser-agent-cursor"
       style={{
         transform: `translate(${at.x - 3}px, ${at.y - 2}px)`,

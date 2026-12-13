@@ -6,19 +6,22 @@
  *
  * The keys are the page's, taken before the engine (`fromEditor`), as the
  * file tree's `<C-b>` is: opening a picker is not a command of a window,
- * and the session port reaches no page UI. While a picker is open its
- * query's input has the keys (`Picker.tsx`): typing edits the query with
- * the command line's input keys, `<C-n> <C-p> <Down> <Up>` move, `<CR>`
- * opens in the current window, `<C-v>` in a split to the left (`:vs`),
- * `<C-x>` in one above (`:sp`), `<Esc>` closes.
+ * and the session port reaches no page UI. While a picker is open it is
+ * the one picker (`shell/components/shell/Picker.tsx`), its keys the one
+ * table's: typing edits the query with the command line's input keys,
+ * `<C-n> <C-p> <Down> <Up>` move, `<CR>` opens in the current window,
+ * `<C-v>` (Option-Return, "to the side") in a split to the left (`:vs`),
+ * `<C-x>` (Command-Return, "the other way") in one above (`:sp`), `<Esc>`
+ * closes.
  *
  * The files come from main's search on the Workspace's machine (P0,
  * `main/editorHost/search.ts`): one search per page, so events of another
  * search id are not this picker's. A closed picker is kept as it was
- * (query, items, selection) for `<C-s>`.
+ * (query, items, the row it was on) for `<C-s>`.
  *
  * **Live grep** (P2, `<C-f>`): each change of the query runs P0's grep
- * again, 120 ms after the last keystroke (the run before it cancelled);
+ * again, 120 ms after the last keystroke (the one picker's pause before
+ * `onQueryChange`; the run before it cancelled);
  * the old rows stay until the new search answers. `<CR>` opens at the
  * match. `<C-q>` sends the query as a whole grep to a result list: a
  * read-only buffer of `rg --vimgrep` lines in a split below, in which
@@ -52,16 +55,10 @@ import { openPath } from "../../session/open";
 import { goToWindow, splitWindow, type Side } from "../../session/windows";
 import type { EditorController } from "../controller";
 import {
-  addItems,
-  moveSelection,
-  restartItems,
-  openPicker,
-  selectedItem,
-  setQuery,
-  setStatus,
+  itemKey,
   type PickerItem,
   type PickerSource,
-  type PickerState,
+  type PickerStatus,
 } from "./model";
 import {
   matcher,
@@ -74,7 +71,7 @@ import {
 import type { PreviewTarget } from "./preview";
 
 /** How long the live grep waits after a keystroke before it searches. */
-const GREP_DEBOUNCE = 120;
+export const GREP_DEBOUNCE = 120;
 
 /** `<C-q>`'s whole grep: its search, the query, where it was sent from, the matches so far. */
 interface Collecting {
@@ -94,22 +91,32 @@ export interface PickerPorts {
 /** Where `<CR>`, `<C-v>` and `<C-x>` open. */
 export type OpenIn = "window" | Side;
 
-/** The keys a picker takes for itself; any other edits the query. */
-export const PICKER_KEYS: ReadonlyMap<
-  Key,
-  "down" | "up" | "close" | "send" | OpenIn
-> = new Map([
-  ["<C-n>", "down"],
-  ["<Down>", "down"],
-  ["<C-p>", "up"],
-  ["<Up>", "up"],
-  ["<CR>", "window"],
-  ["<C-v>", "left"],
-  ["<C-x>", "above"],
-  ["<Esc>", "close"],
-  ["<C-c>", "close"],
-  ["<C-q>", "send"],
-]);
+/** What a choice's modifiers open in: to the side is a split to the left, the other way one above. */
+export function openIn(choice: {
+  readonly split: boolean;
+  readonly alternate: boolean;
+}): OpenIn {
+  return choice.split ? "left" : choice.alternate ? "above" : "window";
+}
+
+/**
+ * An open picker: its source's candidates and how its search stands, and
+ * the query and the row as the one picker last said them (what `<C-s>`
+ * opens again).
+ */
+export interface OpenPicker {
+  readonly source: PickerSource;
+  readonly items: readonly PickerItem[];
+  readonly status: PickerStatus;
+  readonly query: string;
+  /** The row the person was on (`itemKey`). */
+  readonly active?: string;
+  /** Each opening's own: the one picker starts again from what is here. */
+  readonly serial: number;
+}
+
+const LOADING: PickerStatus = { loading: true, capped: false };
+const DONE: PickerStatus = { loading: false, capped: false };
 
 /** The keys of normal mode that open a picker. */
 const OPENERS: ReadonlyMap<Key, PickerSource | "resume"> = new Map([
@@ -121,14 +128,21 @@ const OPENERS: ReadonlyMap<Key, PickerSource | "resume"> = new Map([
 
 export class Pickers {
   /** The open picker, or `undefined`. */
-  private now: PickerState | undefined;
-  private last: PickerState | undefined;
+  private now: OpenPicker | undefined;
+  private last: OpenPicker | undefined;
+  private serial = 0;
+  /** The row the one picker is on, by `itemKey`. */
+  private activeId: string | undefined;
+  /** The items by `itemKey`, for the list they were made from. */
+  private byKey: {
+    items: readonly PickerItem[];
+    map: Map<string, PickerItem>;
+  } = { items: [], map: new Map() };
   private search: number | undefined;
   private nextId = 1;
   private readonly listeners = new Set<() => void>();
   /** grep: the query's regex (a match's length), the debounce, and whether the rows await a new search. */
   private grepRegex: RegExp | undefined;
-  private grepTimer: ReturnType<typeof setTimeout> | undefined;
   private replacing = false;
   /** `<C-q>`'s whole grep, while it runs. */
   private collecting: Collecting | undefined;
@@ -140,7 +154,7 @@ export class Pickers {
 
   // ---- what the view reads ---------------------------------------------------------
 
-  get state(): PickerState | undefined {
+  get state(): OpenPicker | undefined {
     return this.now;
   }
 
@@ -160,7 +174,8 @@ export class Pickers {
 
   /** What the preview shows for the selected item. */
   previewTarget(): PreviewTarget | undefined {
-    const item = this.now && selectedItem(this.now);
+    const item =
+      this.activeId === undefined ? undefined : this.item(this.activeId);
     if (!item) return undefined;
     const s = this.controller.session;
     switch (item.kind) {
@@ -188,7 +203,7 @@ export class Pickers {
   /**
    * A key typed in a window: `<C-e>` `<C-t>` `<C-s>` open a picker when the
    * window is in normal mode with nothing pending (no count, no operator,
-   * no question of `:s///c`), no command line and no pager. True when it was taken.
+   * no question of `:s///c`), no command line. True when it was taken.
    */
   fromEditor(key: Key): boolean {
     const opener = OPENERS.get(key);
@@ -201,14 +216,14 @@ export class Pickers {
   show(source: PickerSource): void {
     this.cancelSearch();
     if (source === "buffers") {
-      this.set(openPicker("buffers", bufferItems(this.controller.session)));
+      this.opened("buffers", bufferItems(this.controller.session));
       return;
     }
     if (source === "grep") {
-      this.set(openPicker("grep"));
+      this.opened("grep", []);
       return;
     }
-    this.set(openPicker(source, [], { loading: true }));
+    this.opened(source, [], LOADING);
     this.startSearch({ kind: "files" });
   }
 
@@ -230,75 +245,66 @@ export class Pickers {
       );
       return;
     }
-    this.set(openPicker("symbols", symbolItems(symbols, path)));
+    this.opened("symbols", symbolItems(symbols, path));
   }
 
   /** `<C-s>`: the last picker as it was closed. */
   resume(): void {
     // Nothing to resume: the key does nothing.
     if (this.last === undefined) return;
-    this.set(this.last);
+    this.activeId = this.last.active;
+    this.set({ ...this.last, serial: ++this.serial });
+  }
+
+  private opened(
+    source: PickerSource,
+    items: readonly PickerItem[],
+    status: PickerStatus = DONE,
+  ): void {
+    this.activeId = undefined;
+    this.set({ source, items, status, query: "", serial: ++this.serial });
   }
 
   // ---- in the picker ----------------------------------------------------------------
 
-  setQuery(query: string): void {
+  /** The one picker's query, after its pause: live grep searches it. */
+  queried(query: string): void {
     if (!this.now) return;
-    const before = this.now.query;
-    this.set(setQuery(this.now, query));
-    if (this.now.source === "grep" && query !== before) {
-      clearTimeout(this.grepTimer);
-      this.grepTimer = setTimeout(() => {
-        this.grepTimer = undefined;
-        this.runGrep();
-      }, GREP_DEBOUNCE);
-    }
+    this.now = { ...this.now, query };
+    if (this.now.source === "grep") this.runGrep();
   }
 
-  /** A picker key (`PICKER_KEYS`); false for any other. */
-  key(key: Key): boolean {
-    const action = PICKER_KEYS.get(key);
-    if (action === undefined || !this.now) return false;
-    if (action === "down") this.set(moveSelection(this.now, 1));
-    else if (action === "up") this.set(moveSelection(this.now, -1));
-    else if (action === "close") this.close();
-    else if (action === "send") this.send();
-    else this.accept(action);
-    return true;
+  /** The row the one picker is on: the preview follows it. */
+  activeChanged(key: string | undefined): void {
+    if (key === this.activeId) return;
+    this.activeId = key;
+    this.changed();
   }
 
-  /** The query's input takes the keys again (`Picker.tsx` sets it). */
+  /** The field of the one picker takes the keys again (`Picker.tsx` sets it). */
   focusQuery: () => void = () => undefined;
 
   /**
-   * A key that reached the page's listeners while a picker is open (the
-   * query's input had lost the focus): a picker key does its work, and the
-   * input takes the focus back.
+   * A key that reached the page's listeners while a picker is open (its
+   * field had lost the focus): the field takes the focus back, and the
+   * next key is its.
    */
-  strayKey(key: Key): void {
-    this.key(key);
+  strayKey(): void {
     if (this.open) this.focusQuery();
   }
 
-  /** Move the selection by `by` rows (the wheel, a page). */
-  move(by: number): void {
-    if (this.now) this.set(moveSelection(this.now, by));
-  }
-
-  /** Select row `index` (a click). */
-  select(index: number): void {
-    if (this.now) this.set(moveSelection(this.now, index - this.now.selected));
-  }
-
-  /** Open the selected item where `where` says, and close. */
-  accept(where: OpenIn): void {
-    const state = this.now;
-    if (!state) return;
-    const item = selectedItem(state);
+  /** A row chosen: opened where its modifiers say, and the picker closed. */
+  choose(choice: {
+    readonly id: string;
+    readonly split: boolean;
+    readonly alternate: boolean;
+    readonly query: string;
+  }): void {
+    const item = this.item(choice.id);
     if (!item) return;
-    this.close();
+    this.close(choice.query);
     const s = this.controller.session;
-    const step = openItem(s, item, where);
+    const step = openItem(s, item, openIn(choice));
     if (!isFailed(step)) this.controller.markJump(currentWindowId(s));
     this.controller.apply(step);
     if (step.error !== undefined) this.controller.stepFailed(step.error);
@@ -306,18 +312,34 @@ export class Pickers {
     if (!isFailed(step)) this.controller.focus();
   }
 
-  close(): void {
+  /** Closed, with the query it had: kept as it was for `<C-s>`. */
+  close(query?: string): void {
     if (!this.now) return;
-    clearTimeout(this.grepTimer);
-    this.grepTimer = undefined;
     this.replacing = false;
     this.cancelSearch();
-    this.last = this.now.status.loading
-      ? setStatus(this.now, { ...this.now.status, loading: false })
-      : this.now;
+    const now = this.now;
+    this.last = {
+      ...now,
+      query: query ?? now.query,
+      ...(this.activeId === undefined ? {} : { active: this.activeId }),
+      status: now.status.loading
+        ? { ...now.status, loading: false }
+        : now.status,
+    };
     this.now = undefined;
     this.changed();
     this.controller.focus();
+  }
+
+  private item(key: string): PickerItem | undefined {
+    const items = this.now?.items ?? [];
+    if (this.byKey.items !== items) {
+      this.byKey = {
+        items,
+        map: new Map(items.map((item) => [itemKey(item), item])),
+      };
+    }
+    return this.byKey.map.get(key);
   }
 
   // ---- the search ---------------------------------------------------------------------
@@ -332,46 +354,47 @@ export class Pickers {
     if (!this.now) return;
     if (this.replacing && (event.kind === "matches" || event.kind === "done")) {
       this.replacing = false;
-      this.now = restartItems(this.now);
+      this.now = { ...this.now, items: [] };
     }
+    const now = this.now;
     switch (event.kind) {
       case "files":
-        this.set(
-          addItems(
-            this.now,
-            event.paths.map((path): PickerItem => ({ kind: "file", path })),
-          ),
-        );
+        this.set({
+          ...now,
+          items: [
+            ...now.items,
+            ...event.paths.map((path): PickerItem => ({ kind: "file", path })),
+          ],
+        });
         break;
       case "matches": {
         const regex = this.grepRegex;
-        this.set(
-          addItems(
-            this.now,
-            event.matches.map((m) => matchItem(m, regex)),
-          ),
-        );
+        this.set({
+          ...now,
+          items: [
+            ...now.items,
+            ...event.matches.map((m) => matchItem(m, regex)),
+          ],
+        });
         break;
       }
       case "done":
         this.search = undefined;
-        this.set(
-          setStatus(this.now, {
+        this.set({
+          ...now,
+          status: {
             loading: false,
             capped: event.capped,
             ...(event.warning === undefined ? {} : { warning: event.warning }),
-          }),
-        );
+          },
+        });
         break;
       case "error":
         this.search = undefined;
-        this.set(
-          setStatus(this.now, {
-            loading: false,
-            capped: false,
-            error: event.message,
-          }),
-        );
+        this.set({
+          ...now,
+          status: { loading: false, capped: false, error: event.message },
+        });
         break;
     }
   }
@@ -384,12 +407,12 @@ export class Pickers {
     const query = parseGrepQuery(now.query);
     if (query.pattern === "") {
       this.replacing = false;
-      this.set(setStatus(restartItems(now), { loading: false, capped: false }));
+      this.set({ ...now, items: [], status: DONE });
       return;
     }
     this.grepRegex = matcher(query.pattern);
     this.replacing = true;
-    this.set(setStatus(now, { loading: true, capped: false }));
+    this.set({ ...now, status: LOADING });
     this.startSearch({ kind: "grep", ...query });
   }
 
@@ -397,13 +420,13 @@ export class Pickers {
    * `<C-q>`: the query as a whole grep, its matches to a result list. An
    * empty query does nothing (`lib/grep.lua`'s `send_to_rg`).
    */
-  private send(): void {
+  send(typed: string): void {
     const now = this.now;
     if (now?.source !== "grep") return;
-    const query = parseGrepQuery(now.query);
+    const query = parseGrepQuery(typed);
     if (query.pattern.trim() === "") return;
     const from = currentWindowId(this.controller.session);
-    this.close();
+    this.close(typed);
     const id = this.startSearch({ kind: "grep", ...query });
     this.collecting = { id, query, from, matches: [] };
   }
@@ -526,12 +549,11 @@ export class Pickers {
       engine.mode === "normal" &&
       !engine.pending &&
       engine.question === undefined &&
-      engine.awaitedLine === undefined &&
-      this.controller.chrome().pager === undefined
+      engine.awaitedLine === undefined
     );
   }
 
-  private set(state: PickerState): void {
+  private set(state: OpenPicker): void {
     this.now = state;
     this.changed();
   }

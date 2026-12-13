@@ -38,7 +38,6 @@ import { shown } from "../../../../model/schema";
 import type { ExContext, OptionInfo, OptionValue } from "../../context";
 import { DEADLINE_MS } from "../../pending";
 import { defineEx, type ExEntry } from "../../registry";
-import type { TableRow } from "../../table";
 
 /** The five commands' declarations over the settings this page has (DevHub's and the extensions'). */
 function declarations(ctx: ExContext): readonly CommandDeclaration[] {
@@ -66,7 +65,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     return;
   }
   if (read.kind === "help") {
-    ctx.output(helpText(read.command));
+    ctx.output(helpText(read.command), `:${name} --help`);
     return;
   }
   const request = settingRequest(read.invocation);
@@ -75,25 +74,15 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     return;
   }
   if (request.kind === "list") {
-    const rows: TableRow[] = [];
+    const rows: string[] = [];
     for (const info of ctx.options.list()) {
-      const { value, source, language } = ctx.options.resolve(info.name);
-      if (value === info.default) continue;
-      rows.push({
-        cells: [
-          { text: info.name, mono: true },
-          { text: shown(value), mono: true },
-          { text: sourceWords(source, info.name, language), dim: true },
-        ],
-      });
+      if (ctx.options.resolve(info.name).value === info.default) continue;
+      rows.push(said(info, ctx));
     }
-    ctx.table(
-      {
-        title: "設定",
-        columns: [{ label: "設定" }, { label: "値" }, { label: "どこの値か" }],
-        rows,
-      },
-      rows.length === 0 ? "すべて既定値です" : `${String(rows.length)} 件`,
+    // One changed setting is still a listing: its own buffer, as `:set`'s.
+    ctx.output(
+      rows.length === 0 ? "すべて既定値です" : ["設定", ...rows].join("\n"),
+      `:${name}`,
     );
     return;
   }

@@ -20,6 +20,7 @@ import type { SshHostWire } from "../../../ipc/contract";
 import { toAppError } from "../../failure";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
+import { searchText } from "../../../model/fuzzy";
 
 /** The row that means "the destination typed above". */
 const CONNECT_TYPED = "devhub:ssh-connect-typed";
@@ -68,7 +69,7 @@ export function sshHostItems(
   return hosts.map((host) => ({
     id: sshHostRowId(host.alias),
     label: `SSH: ${host.alias}`,
-    searchText: `ssh ${host.alias} ${hostDetail(host) ?? ""}`,
+    searchText: searchText(["ssh", host.alias, hostDetail(host) ?? ""]),
     detail: hostDetail(host),
     glyph: <HostGlyph />,
   }));

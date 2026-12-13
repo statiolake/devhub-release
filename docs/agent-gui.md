@@ -7,10 +7,13 @@ shows its status and unread mark, injections reach it through the same queue,
 and Stop and close work as they do for a terminal Agent. What changes is what
 runs inside the session and what the Agents page draws for it.
 
-Only Claude Code, Codex, OpenCode and Cursor can be GUI Agents, because only
-they have a structured mode to talk to. Custom profiles are always
-terminals. Cursor's GUI has no past sessions to resume, rewind or restart
-into: a restart begins a new session.
+Only Claude Code, Codex, OpenCode, Cursor and any agent that speaks the
+Agent Client Protocol (a profile of `kind = "acp"`, [Any ACP
+agent](#any-acp-agent-antigravity)) can be GUI Agents, because only they have
+a structured mode to talk to. Custom profiles are always terminals, and `acp`
+profiles always GUIs. Cursor's and an `acp` agent's GUI have no past sessions
+to resume or rewind to: a restart goes on with the session only where the
+agent advertises `session/resume`, and otherwise begins a new one, saying so.
 
 ## Choosing a terminal or a GUI
 
@@ -83,7 +86,7 @@ profile's own arguments first and its own flags after them, so a
       <command> <profile args> acp
 
   (`cursor-agent acp`) speaks the same Agent Client Protocol as OpenCode, and
-  the same adapter (`opencode/adapter.ts`, flavor `cursor`) reads it. The
+  the same adapter (`acp/adapter.ts`, kind `cursor`) reads it. The
   profile's arguments come before `acp`, since they are the root command's
   (`-e`). A key is not one of them: an argument is on the command line, for
   `ps` to show. Keep it in DevHub's secret store and name it in the profile,
@@ -117,8 +120,13 @@ profile's own arguments first and its own flags after them, so a
   (documented as `--force`'s alias) and `--auto-review` still asked, so do not
   count on either here.
 
+- **Any ACP agent** (`kind = "acp"`): the profile's `command` and `args`
+  exactly as written, nothing added — `agy acp` for Antigravity. The same
+  adapter (`acp/adapter.ts`) reads it; [Any ACP
+  agent](#any-acp-agent-antigravity) says what it maps to what.
+
 `main/agent/conversation/claude/argv.ts` and `codex/argv.ts` hold these
-(OpenCode's and Cursor's are in `hostCommand.ts`). The
+(OpenCode's, Cursor's and an ACP agent's are in `hostCommand.ts`). The
 [sources](#sources) are where each flag and message comes from.
 
 ## Bare profiles
@@ -1980,9 +1988,11 @@ stops (_Authentication failed_):
   as a turn that failed with `codexErrorInfo` `unauthorized`, or whose
   words say so (a refresh token expired, revoked or already used), with its
   message.
-- OpenCode and Cursor (ACP) report it as a refusal (`auth_required`, or
-  words such as "Authentication required") of the session's opening or of
-  a turn.
+- OpenCode, Cursor and any `acp` agent report it as a refusal
+  (`auth_required`, or words such as "Authentication required") of the
+  session's opening or of a turn. For an `acp` agent the reason lists the
+  sign-in methods it advertised in `initialize` (`authMethods`), since DevHub
+  knows no command of its own for it.
 
 The words are read in one place (`signInSaid`), so the stop is the same
 condition whichever CLI said it (`signInStop`), in a plain conversation and
@@ -1990,8 +2000,11 @@ for an orchestrator member alike (docs/orchestrator.md, "Stopped members").
 
 The fix is the CLI's own sign-in, in a terminal on the Agent's machine:
 `claude auth login` (or `/login` inside claude), `codex login`,
-`opencode auth login` or `cursor-agent login`. DevHub never signs in on
-your behalf. Then **再試行** restarts the Agent's CLI on the same session
+`opencode auth login`, `cursor-agent login`, or what an `acp` agent's own
+documentation says (Antigravity: `agy`, or `agy acp --login`). DevHub never
+signs in on your behalf, and never sends an `acp` agent `authenticate`. An
+`acp` Agent's failure offers no "open a terminal to sign in": its profile's
+command is the protocol server, which has no screen to sign in on. Then **再試行** restarts the Agent's CLI on the same session
 ([Restart Session](#restarting-the-session)) — a fresh process, so it reads
 the new sign-in — and nothing is lost: once it is ready DevHub writes, for
 you, 「サインインが切れて止まっていました。…止まったところから作業を続けてください。」
@@ -2629,6 +2642,7 @@ kind of GUI Agent, because the CLIs do not agree on what they do unasked
 | Codex    | Loads a project's `.codex/config.toml` (MCP servers, hooks, rules) only when the project is trusted, marked in the user's own config (`projects.<path>.trust_level`). What an unmarked project gets, and whether `app-server` asks, is not documented. |
 | opencode | Connects the servers of a project's `opencode.json` / `.opencode/` automatically, with no trust prompt; its security policy puts MCP servers outside its trust boundary.                                                                               |
 | Cursor   | Asks for its own approval of a project's `.cursor/mcp.json` servers (`agent mcp enable`, `--approve-mcps`) and for workspace trust (`--trust`, headless).                                                                                              |
+| `acp`    | Unknown to DevHub: an agent declared by its command alone. DevHub asks about the repository or folder as for every kind, lists no project MCP server for it (it knows no file the agent reads them from), and tells the agent nothing of the answer.   |
 
 So DevHub asks before a GUI Agent's CLI runs (a launch, before its session
 starts the CLI; or DevHub finding the Agent again after a restart; not each
@@ -2925,7 +2939,120 @@ and changes it for this session.
     - Token usage reports (the Tasks screen's Tokens view): DevHub reads them
       from Claude's and Codex's own session files; OpenCode's sessions are in
       its database, which DevHub does not read.
+- **Any ACP agent** (`kind = "acp"`): driven end to end — the real host,
+  adapter and conversation — by a fake agent written on the official SDK,
+  `@agentclientprotocol/sdk` 2.12.0 (`acp/acpAgent.test.ts`,
+  `test/fixtures/agent-conversation/fake-acp-agent.mjs`): the handshake, a
+  streamed turn, a permission allowed and refused, `fs/*` and
+  `terminal/create` refused inside the Workspace and out, an unknown
+  notification and request, a cancelled turn, a restart by
+  `session/resume`, a refusal for want of sign-in, and the agent crashing.
+  One real agent's handshake is a capture: Google's Gemini CLI 0.71.1
+  (`gemini --acp`, from npm, signed out), whose `session/new` is refused with
+  `auth_required` and read as not signed in, naming its four sign-in methods
+  (`acp/realAgent.test.ts`, `acp/fixtures/`). **Antigravity
+  itself (`agy acp`) has not been run against DevHub**; see [Any ACP
+  agent](#any-acp-agent-antigravity).
 - **SSH Agents** have not been checked on a real remote host.
+
+## Any ACP agent (Antigravity)
+
+Any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+(version 1) on stdio is a GUI Agent by declaration alone: a profile of
+`kind = "acp"` whose `command` and `args` start the agent's ACP server.
+There is no code for any one such agent: the one ACP adapter
+(`main/agent/conversation/acp/adapter.ts`) that reads OpenCode and Cursor
+reads it, and it is known by what it says of itself in `initialize`
+(`agentInfo`). An `acp` profile is GUI only (its command draws no screen),
+and both `command` and `args` are required as written: DevHub adds nothing.
+
+### Google Antigravity
+
+Antigravity's CLI, `agy`, has an ACP server, `agy acp` ("ACP server (agy
+acp)", Antigravity CLI docs), and Google publishes it in the ACP registry as
+`antigravity-acp`. Install the CLI and sign in once, in a terminal on the
+Agent's machine, as Google's docs say — an interactive `agy` session, or
+`agy acp --login` — then add
+to `~/.config/devhub/settings.toml`:
+
+```toml
+[[agent_profiles]]
+id = "antigravity"
+display_name = "Antigravity"
+kind = "acp"
+command = "agy"
+args = ["acp"]
+```
+
+`command` may be a full path (`~/.local/bin/agy`). The ACP registry's own
+entry starts it as `antigravity acp --process-per-session` from its archive;
+`--process-per-session` is that entry's, and not needed here, since DevHub
+starts one agent process per Agent. A key, if Antigravity is to read one from
+the environment, is never in `args` or `env`: keep it in DevHub's secret
+store and name it in `secrets` (`secrets = { NAME = "secret-name" }`). What
+variable Antigravity reads a key from is not something DevHub has checked.
+
+**Not checked against the real Antigravity.** What DevHub knows of it is
+Google's documentation (read through search results: `antigravity.google`
+could not be fetched from where this was written) and the ACP registry's
+entry and protocol probe of 2026-12-12 (`antigravity-acp` 1.5.29:
+`initialize` answers with protocol version 1, `loadSession`, `session/list`,
+`session/fork` and `session/resume`, and the sign-in method type `agent`;
+`session/new` signed out answers `auth_required`). The binary was not run
+here. So a signed-in session, its turns, tool calls, permissions, modes and
+config options are read only as the ACP specification describes them; expect
+a notice where it differs.
+
+### What is mapped to what
+
+| ACP                                                                                                | In DevHub                                                                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initialize` (`agentInfo`, `authMethods`, `agentCapabilities`)                                     | The agent's name and version; the sign-in methods named when it is not signed in; whether a restart can go on with the session. A protocol version other than 1 stops the conversation, saying so. |
+| `session/new` with the Workspace's folder as `cwd`, no MCP servers                                 | The conversation's session.                                                                                                                                                                        |
+| `session/prompt`, its `stopReason`                                                                 | A message you send, and the end of its turn (completed, interrupted, failed; `max_tokens`, `max_turn_requests`, `refusal` said).                                                                   |
+| `session/update`: `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`               | Streamed text and thinking in the transcript.                                                                                                                                                      |
+| `tool_call`, `tool_call_update` (`diff` content, text content)                                     | Tool calls with their status, output and diffs.                                                                                                                                                    |
+| `plan`, `available_commands_update`, `current_mode_update`, `config_option_update`, `usage_update` | The plan, slash commands, Mode, Model and Effort pickers, and context and cost under the composer.                                                                                                 |
+| `session/request_permission`                                                                       | DevHub's permission card with the agent's own options; answered there or with `devhub --tell agent answer`, as any other.                                                                          |
+| `session/cancel`                                                                                   | Stop (interrupt).                                                                                                                                                                                  |
+| `session/set_mode`, `session/set_config_option`                                                    | The Mode, Model and Effort pickers.                                                                                                                                                                |
+| `session/resume`, where advertised                                                                 | Restart session going on with the session; without it, a new session, with a warning saying so.                                                                                                    |
+| The agent exiting                                                                                  | As for every GUI Agent: a notice naming the Agent, the exit code and the end of its stderr.                                                                                                        |
+
+**Never swallowed**: an update kind, a notification or a request DevHub does
+not read is said in the transcript (once per kind); a request is also
+answered with JSON-RPC's `-32601`, so the agent is never left waiting.
+
+### What is not supported
+
+- **Files and terminals.** DevHub tells the agent it offers neither
+  (`clientCapabilities`: `fs` and `terminal` false). ACP lets an agent use
+  the editor's files and terminals instead of its own, but DevHub's
+  conversation is a replay of the agent's journal on whichever machine the
+  Agent runs on (local, SSH, a container), with no I/O of its own; the agent
+  reads, writes and runs commands itself, in the Workspace's folder, under
+  its own permissions — which it puts to you as permission cards. An
+  `fs/*` or `terminal/*` request anyway, inside the Workspace or out, is
+  refused and said.
+- **Sign-in from DevHub**: no `authenticate`, no key passing. Sign in as the
+  agent documents; a key goes only through `secrets`.
+- **`/resume`, the earlier sessions in New Agent, and Rewind**: DevHub lists
+  no past sessions of an agent it knows nothing of, and ACP has no request
+  that takes turns back. `session/list`, `session/load` and `session/fork`
+  are not used.
+- **Continue in terminal**, a terminal profile, and status from a screen:
+  the command is a protocol server.
+- **DevHub's own additions**: the `/devhub` skill, the link instructions and
+  the orchestrator's charter are not given to an `acp` agent (ACP v1 has no
+  request for instructions that every agent takes), so it does not know the
+  `devhub` CLI unless you tell it.
+- **MCP servers**: none are handed over (`mcpServers: []`), the `/mcp`
+  panel is not offered, and DevHub lists none of the project's for folder
+  trust.
+- **Messages into a running turn, subagents, background tasks, usage-limit
+  windows, token reports**: as for OpenCode, ACP has no way to them.
+- **ACP's newer, unstable methods** (`session/close`, `session/delete`,
+  elicitation, the v2 draft): not used.
 
 ## Usage limits in the Sidebar
 
@@ -3289,7 +3416,22 @@ found`, exactly as it would for a terminal Agent.
 
 ## Sources
 
-What this page says about the transports and the terms rests on these,
+The Agent Client Protocol and Antigravity, read on 2026-12-13:
+
+- The ACP schema, protocol version 1, in `@agentclientprotocol/sdk` 2.15.0
+  (`schema/v1/schema.json`), and the SDK's own README — Apache-2.0,
+  <https://github.com/agentclientprotocol/typescript-sdk>
+- The ACP registry, `antigravity-acp/agent.json` (version 1.5.29, authors
+  "Google LLC", binaries on `storage.googleapis.com/antigravity-public`,
+  started as `antigravity acp --process-per-session`), `AUTHENTICATION.md`,
+  and `.protocol-matrix/latest.json` of 2026-12-12 —
+  <https://github.com/agentclientprotocol/registry>
+- Antigravity CLI, "ACP server (agy acp)" —
+  <https://antigravity.google/docs/cli/acp/>, and its command reference —
+  <https://antigravity.google/docs/cli/reference/> (read through search
+  results only: the site could not be fetched from where this was written)
+
+What this page says about the other transports and the terms rests on these,
 read on 2026-09-25:
 
 - Claude Code headless mode and CLI reference —

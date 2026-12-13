@@ -1,5 +1,5 @@
 #!/bin/sh
-# Real X input and screenshots on the isolated app's display (xvfb-run).
+# Real X input and screenshots on the isolated app's display (scripts/with-xvfb.sh).
 #   x.sh <root> key ctrl+shift+p      any xdotool command, on the app's display
 #   x.sh <root> --shot name           whole X screen to <root>/name.png
 # The display is read from the app's own environment, so this never touches

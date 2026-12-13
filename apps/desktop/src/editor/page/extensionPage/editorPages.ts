@@ -7,9 +7,10 @@
  * (`onDidShow`), the rest hidden.
  *
  * The command line's `Extension: Show Info of …` and `Show Log of …` rows
- * come here as `EditorController.showExtension`: the info as
- * a table of the extension's parts and where they run (from the broker), the
- * log as a list buffer in a split below.
+ * come here as `EditorController.showExtension`: each its command's
+ * output buffer (`session/output.ts`), the info
+ * (`extension_info:<owner/repo>`: the extension's parts and where they
+ * run, from the broker) and the call log (`extension_log:<owner/repo>`).
  *
  * An Editor extension (`"editor": true`) may add an ex command
  * (`command.ex`): one `defineEx` made from the manifests main gave the
@@ -22,12 +23,9 @@
 import { DEADLINE_MS, type Pending } from "../../core/pending";
 import { defineEx, type ExEntry } from "../../core/registry";
 import type { BufferNumber, Session } from "../../session/model";
-import { addList } from "../../session/buffers";
-import { currentWindowId } from "../../session/model";
 import { openPage } from "../../session/open";
-import { splitWindow } from "../../session/windows";
 import type { ExContext } from "../../core/context";
-import type { Table } from "../../core/table";
+import { columns } from "../../core/columns";
 import type {
   EditorCommandWire,
   ExtensionInfoWire,
@@ -99,11 +97,8 @@ function showPage(after: ExContext, info: ExtensionInfoWire): void {
   );
 }
 
-/** An extension's parts, where each runs and what it may do, as the info message. */
-export function extensionInfoMessage(info: ExtensionInfoWire): {
-  readonly table: Table;
-  readonly text: string;
-} {
+/** An extension's parts, where each runs and what it may do: the text of its info output. */
+export function extensionInfoText(info: ExtensionInfoWire): string {
   const rows = info.parts.flatMap((part) => {
     const approved =
       part.approved === null
@@ -128,7 +123,6 @@ export function extensionInfoMessage(info: ExtensionInfoWire): {
   const grants = info.grants.map(
     ([host, capabilities]) => `${host}: ${capabilities.join(" ")}`,
   );
-  const title = `${info.title} ${info.version} (${info.name}, ${info.repository} ${info.tag})`;
   const header = [
     "パート",
     "場所",
@@ -138,43 +132,19 @@ export function extensionInfoMessage(info: ExtensionInfoWire): {
     "許可済み",
     "メッセージ",
   ];
-  return {
-    table: {
-      title,
-      columns: header.map((label) => ({ label })),
-      rows: rows.map((row) => ({
-        cells: row.map((text, at) =>
-          at === 1 || at === 3 || at === 6 ? { text, dim: true } : text,
-        ),
-      })),
-    },
-    text: [
-      title,
-      header.join("  "),
-      ...rows.map((row) => row.join("  ")),
-      ...grants.map((g) => `grant ${g}`),
-    ].join("\n"),
-  };
+  return [
+    `${info.title} ${info.version} (${info.name}, ${info.repository} ${info.tag})`,
+    ...columns([header, ...rows]),
+    ...grants.map((g) => `grant ${g}`),
+  ].join("\n");
 }
 
-/** An extension's call log: a list buffer below the current window, or why it could not be shown. */
-export function extensionLogStep(
-  session: Session,
+/** An extension's call log as its output buffer's text (`extension_log:`). */
+export function extensionLogText(
   name: string,
   lines: readonly string[],
-) {
-  const from = currentWindowId(session);
-  const added = addList(session, {
-    title: `拡張機能のログ: ${name}`,
-    text:
-      lines.length === 0 ? `(${name} のログはありません)` : lines.join("\n"),
-    from,
-  });
-  return splitWindow(added.session, {
-    side: "below",
-    window: from,
-    buffer: added.buffer,
-  });
+): string {
+  return lines.length === 0 ? `(${name} のログはありません)` : lines.join("\n");
 }
 
 /** One `defineEx` per extension that has a command: `:Name sub args…`. */

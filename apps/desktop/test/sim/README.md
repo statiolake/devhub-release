@@ -14,7 +14,7 @@ stage runs them, and they are only formatted and linted.
 Never start DevHub any other way (`CLAUDE.md`). Typical run:
 
 ```sh
-xvfb-run -a -s "-screen 0 2880x1800x24" \
+scripts/with-xvfb.sh --screen 2880x1800x24 \
   node apps/desktop/test/sim/launch.mjs /tmp/sim --size 1440x900 --scale 2 \
   --puppet --settings-tail my-tail.toml --env SIM_DIR=/tmp/sim-dir &
 node apps/desktop/test/sim/cdp.mjs /tmp/sim-root my-step.mjs

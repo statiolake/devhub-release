@@ -312,7 +312,9 @@ export class Broker {
       nameOf: (repository) => this.#extensions.get(repository)?.manifest.name,
     });
     // `settings.set`: a part's own setting for this run, the value
-    // `:setglobal` or `:setlanguage` would set (main's one run-time layer).
+    // `:setglobal` or `:setlanguage` would set (main's one run-time layer),
+    // or with `file` the value `:setbuffer` would set in that file's
+    // buffer, in the Editor page `ui.active` reads (the part's Workspace).
     this.serve("settings.set", async (caller, args) => {
       const [name, value, options] = args;
       const { manifest } = caller.extension;
@@ -327,14 +329,35 @@ export class Broker {
         typeof value !== "string"
       )
         throw refused(`a setting's value is a boolean, a number or a string`);
-      const languageId =
+      const at =
         typeof options === "object" &&
         options !== null &&
         !Array.isArray(options)
-          ? (options as { readonly [key: string]: JsonValue }).languageId
-          : undefined;
+          ? (options as { readonly [key: string]: JsonValue })
+          : {};
+      const { languageId, file } = at;
       if (languageId !== undefined && typeof languageId !== "string")
         throw refused("languageId is a language's id");
+      if (file !== undefined) {
+        if (typeof file !== "string") throw refused("file is a file's path");
+        if (languageId !== undefined)
+          throw refused(
+            "a setting is set at a language or at a file, not both",
+          );
+        const workspace = this.#workspaceOf(caller);
+        if (workspace === null)
+          throw refused(
+            "no Workspace's Editor has activated this part, so it has no file's buffer to set",
+          );
+        await this.#editorOf.setBufferSetting(
+          caller,
+          workspace,
+          file,
+          extensionSettingKey(manifest, name),
+          value,
+        );
+        return null;
+      }
       await this.#mainPeer().request(
         "broker/setSetting",
         {

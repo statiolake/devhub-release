@@ -24,7 +24,12 @@ import {
 import { MonacoBuffer, createModel } from "../monaco/buffer";
 import { monacoUnderJsdom } from "../monaco/jsdom.testing";
 import { monaco } from "../monaco/load";
-import { HOVER_SEPARATOR, PageHosts, type HostDocument } from "./hosts";
+import {
+  HOVER_SEPARATOR,
+  PageHosts,
+  type HostDocument,
+  type HostsStatus,
+} from "./hosts";
 
 beforeAll(monacoUnderJsdom);
 
@@ -59,6 +64,10 @@ function pair(): [RpcChannel, RpcChannel] {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The language item's text, as the status bar draws its parts. */
+const labelOf = (status: HostsStatus): string | undefined =>
+  status.servers?.parts.map((part) => part.text).join(", ");
 
 /** Apply a change to a text the way a server does: in order, each on the last's result. */
 function applied(text: string, eol: string, change: DocChange): string {
@@ -120,6 +129,7 @@ class FakeHost {
     this.rpc.on("doc/open", (open) => {
       expect(this.docs.has(open.doc)).toBe(false);
       this.docs.set(open.doc, { open, text: open.text, version: open.version });
+      this.stand(open.doc, open.withheld ?? []);
       this.log.push(
         `open ${String(open.doc)} ${open.language} v${String(open.version)}`,
       );
@@ -132,12 +142,40 @@ class FakeHost {
       doc.version = change.version;
     });
     this.rpc.on("doc/save", ({ doc }) => this.log.push(`save ${String(doc)}`));
-    this.rpc.on("doc/withheld", ({ doc, withheld }) =>
-      this.log.push(`withheld ${String(doc)} [${withheld.join(",")}]`),
-    );
+    this.rpc.on("doc/withheld", ({ doc, withheld }) => {
+      this.log.push(`withheld ${String(doc)} [${withheld.join(",")}]`);
+      this.stand(doc, withheld);
+    });
     this.rpc.on("doc/close", ({ doc }) => {
       expect(this.docs.delete(doc)).toBe(true);
       this.log.push(`close ${String(doc)}`);
+    });
+  }
+
+  /**
+   * How its servers stand for document `id` (`lsp/standing`), as a host
+   * says it: from each server's state, withheld ones `off`.
+   */
+  stand(id: number, withheld: readonly string[]): void {
+    const doc = this.docs.get(id);
+    if (doc === undefined) return;
+    this.rpc.notify("lsp/standing", {
+      doc: id,
+      servers: this.servers
+        .filter((one) =>
+          one.languages.some((l) => l === "*" || l === doc.open.language),
+        )
+        .map((one) =>
+          withheld.includes(one.name)
+            ? { name: one.name, state: "off" as const, reason: "withheld" }
+            : one.state === "idle"
+              ? { name: one.name, state: "none" as const }
+              : {
+                  name: one.name,
+                  state: one.state,
+                  ...(one.message === undefined ? {} : { reason: one.message }),
+                },
+        ),
     });
   }
 
@@ -409,7 +447,7 @@ describe("documents", () => {
     hosts.state({ roles: ["machine", "toolchain"], state: "disconnected" });
     await settle();
     expect(hosts.provides(1, "hover")).toBe(false);
-    expect(hosts.status("rust").hosts?.label).toBe("拡張機能ホストが切断");
+    expect(hosts.status("rust", 1).hosts?.label).toBe("拡張機能ホストが切断");
     edit(model, [[1, 1, 1, 1, "z"]]);
     hosts.documents([one, doc(2, createModel("other"))]);
     hosts.documents([one, doc(2, createModel("other again"))]);
@@ -419,7 +457,7 @@ describe("documents", () => {
     await settle();
     expect(after.text("/w/1.rs")).toBe("za\n");
     expect(after.log[0]).toMatch(/^open 1 rust v\d+$/u);
-    expect(hosts.status("rust").hosts).toBeUndefined();
+    expect(hosts.status("rust", 1).hosts).toBeUndefined();
   });
 
   it("drops an end older than the one it has", async () => {
@@ -436,7 +474,9 @@ describe("documents", () => {
     hosts.connect({ generation: 4, peer: { kind: "ui" } }, older);
     await settle();
     expect(closed).toBe(true);
-    expect(hosts.servers("rust").map((one) => one.name)).toEqual(["copilot"]);
+    expect(hosts.view(1, "rust").rows.map((one) => one.name)).toEqual([
+      "copilot",
+    ]);
     void ui;
   });
 });
@@ -710,7 +750,7 @@ describe("features", () => {
     expect(hosts.diagnostics(1)).toEqual([]);
   });
 
-  it("shows the servers of a language and their states", async () => {
+  it("shows the servers of a buffer's language and how each stands for it", async () => {
     const { hosts, attach } = setup();
     attach(
       ["machine", "toolchain"],
@@ -722,21 +762,42 @@ describe("features", () => {
           state: "failed",
           message: "not found",
         },
+        {
+          name: "pyright",
+          languages: ["python"],
+          state: "idle",
+          ignored: [{ method: "pyright/beginProgress", reason: "a reason" }],
+        },
       ],
     );
     await settle();
-    const status = hosts.status("rust");
-    expect(status.servers?.label).toBe("rust-analyzer, clippy-ls: 失敗");
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([doc(1, model)]);
+    await settle();
+    const status = hosts.status("rust", 1);
+    expect(labelOf(status)).toBe("rust-analyzer, clippy-ls: 失敗");
     expect(status.servers?.tone).toBe("warning");
     expect(status.servers?.detail).toContain(
-      "clippy-ls（失敗、このワークスペースの machine+toolchain ホスト）: not found",
+      "clippy-ls（失敗、machine+toolchain）: not found",
     );
-    expect(hosts.status("python").servers).toBeUndefined();
+    // A server of another language is in `:lsp info`, not in the item.
+    expect(status.servers?.detail).not.toContain("pyright");
+    expect(hosts.view(1, "rust").rows).toContainEqual({
+      name: "pyright",
+      host: "machine+toolchain",
+      state: "none",
+      reason: "it is not for rust (it takes python)",
+      forLanguage: false,
+      // What its part does not hear goes with it, whatever its standing.
+      ignored: [{ method: "pyright/beginProgress", reason: "a reason" }],
+    });
+    expect(hosts.status("go", 2).servers).toBeUndefined();
   });
 
   it("says a part's word on its server beside its name, in its tone (CP2)", async () => {
     const { hosts, attach } = setup();
-    attach("ui", [
+    const ui = attach("ui", [
       {
         name: "copilot",
         languages: ["*"],
@@ -749,13 +810,77 @@ describe("features", () => {
         },
       },
     ]);
-    attach(["machine", "toolchain"], [rust()]);
+    const machine = attach(["machine", "toolchain"], [rust()]);
     await settle();
-    const status = hosts.status("rust");
-    expect(status.servers?.label).toBe("rust-analyzer, copilot: Not signed in");
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([doc(1, model)]);
+    await settle();
+    // Its host says it withholds the document, with its extension's word.
+    machine.rpc.notify("lsp/standing", {
+      doc: machine.id("/w/1.rs"),
+      servers: [{ name: "rust-analyzer", state: "running" }],
+    });
+    ui.rpc.notify("lsp/standing", {
+      doc: ui.id("/w/1.rs"),
+      servers: [
+        {
+          name: "copilot",
+          state: "off",
+          reason:
+            "its extension withholds it: Not signed in (You are not signed into GitHub.)",
+        },
+      ],
+    });
+    await settle();
+    const status = hosts.status("rust", 1);
+    expect(labelOf(status)).toBe("rust-analyzer, copilot: Not signed in");
     expect(status.servers?.tone).toBe("error");
     expect(status.servers?.detail).toContain(
-      "  Not signed in: You are not signed into GitHub.",
+      "copilot（オフ、ui）: its extension withholds it: Not signed in (You are not signed into GitHub.)",
+    );
+  });
+});
+
+describe("a server's word in the status bar", () => {
+  it("is its part's text alone, the detail in the tooltip, and a button running the command its part declared (statusCommand)", async () => {
+    const { hosts, attach } = setup();
+    const ui = attach("ui", [
+      {
+        name: "copilot",
+        languages: ["*"],
+        state: "running",
+        statusCommand: "ext:octo/copilot.devhub:dashboard",
+        status: {
+          text: "ready",
+          tone: "info",
+          detail: "Plan: individual\nCode completions: 12% used",
+          serving: true,
+        },
+      },
+    ]);
+    const machine = attach(["machine", "toolchain"], [rust()]);
+    await settle();
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([doc(1, model)]);
+    await settle();
+    machine.rpc.notify("lsp/standing", {
+      doc: machine.id("/w/1.rs"),
+      servers: [{ name: "rust-analyzer", state: "running" }],
+    });
+    ui.rpc.notify("lsp/standing", {
+      doc: ui.id("/w/1.rs"),
+      servers: [{ name: "copilot", state: "running" }],
+    });
+    await settle();
+    const status = hosts.status("rust", 1);
+    expect(status.servers?.parts).toEqual([
+      { text: "rust-analyzer" },
+      { text: "copilot: ready", command: "ext:octo/copilot.devhub:dashboard" },
+    ]);
+    expect(status.servers?.detail).toContain(
+      "copilot（実行中、ui）: ready\nPlan: individual\nCode completions: 12% used",
     );
   });
 });
@@ -793,9 +918,9 @@ describe("a server's gate (enabledBy)", () => {
     );
     expect(new Set(asked)).toEqual(new Set(["copilot.enabled"]));
     const status = hosts.status("rust", 1);
-    expect(status.servers?.label).toBe("rust-analyzer, copilot: オフ");
+    expect(labelOf(status)).toBe("rust-analyzer, copilot: オフ");
     expect(status.servers?.detail).toContain(
-      "copilot（オフ: rust, editor-settings.toml、UI ホスト）",
+      "copilot（オフ、ui）: copilot.enabled is false (rust, editor-settings.toml)",
     );
     // Unchanged: nothing sent again.
     hosts.documents([gated()]);
@@ -805,9 +930,7 @@ describe("a server's gate (enabledBy)", () => {
     off = undefined;
     hosts.documents([gated()]);
     await settle();
-    expect(hosts.status("rust", 1).servers?.label).toBe(
-      "rust-analyzer, copilot",
-    );
+    expect(labelOf(hosts.status("rust", 1))).toBe("rust-analyzer, copilot");
     off = "this buffer";
     hosts.documents([gated()]);
     await settle();
@@ -887,10 +1010,6 @@ describe("a server's messages and :lsp (LS1)", () => {
   it("shows a message, a question's answer, its progress in the status item, and :lsp over the hosts", async () => {
     const { hosts, attach, messages } = setup();
     const host = attach(["machine", "toolchain"], [rust()]);
-    host.rpc.handle("lsp/info", () => ({
-      servers: host.servers,
-      instances: [],
-    }));
     host.rpc.handle("lsp/stop", ({ server }) => ({
       servers: server === null ? ["rust-analyzer"] : [server],
     }));
@@ -909,6 +1028,10 @@ describe("a server's messages and :lsp (LS1)", () => {
       }),
     ).toEqual({ choice: 1 });
     expect(messages).toEqual(["rust-analyzer: hello"]);
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([doc(1, model)]);
+    await settle();
     host.rpc.notify("lsp/progress", {
       server: "rust-analyzer",
       token: "t",
@@ -917,7 +1040,7 @@ describe("a server's messages and :lsp (LS1)", () => {
       done: false,
     });
     await settle();
-    expect(hosts.status("rust").servers?.label).toBe(
+    expect(labelOf(hosts.status("rust", 1))).toBe(
       "rust-analyzer: Indexing 40%",
     );
     host.rpc.notify("lsp/progress", {
@@ -927,13 +1050,7 @@ describe("a server's messages and :lsp (LS1)", () => {
       done: true,
     });
     await settle();
-    expect(hosts.status("rust").servers?.label).toBe("rust-analyzer");
-    expect(await hosts.info()).toEqual([
-      {
-        host: "machine+toolchain",
-        info: { servers: [rust()], instances: [] },
-      },
-    ]);
+    expect(labelOf(hosts.status("rust", 1))).toBe("rust-analyzer");
     expect(await hosts.act("lsp/stop", null)).toEqual(["rust-analyzer"]);
     hosts.knowsServer("rust-analyzer");
     expect(hosts.serverNames()).toEqual(["rust-analyzer"]);
@@ -957,5 +1074,90 @@ describe("a server's messages and :lsp (LS1)", () => {
       await hosts.traceRead(undefined, (failure) => failed.push(failure)),
     ).toEqual([{ host: "machine+toolchain", streams: [stream] }]);
     expect(failed).toHaveLength(1);
+  });
+});
+
+describe("how the servers stand for a buffer (:lsp info, the status item)", () => {
+  it("says what keeps servers away: a host not yet connected, one that has not said its servers, one's problems", async () => {
+    const { hosts, attach } = setup();
+    // Main says the Workspace's host is starting: no end yet.
+    hosts.state({ roles: ["machine", "toolchain"], state: "starting" });
+    const model = createModel("package main\n");
+    monaco.editor.setModelLanguage(model, "go");
+    hosts.documents([doc(1, model, "/w/main.go")]);
+    expect(hosts.view(1, "go").problems).toEqual([
+      "machine+toolchain: the host is starting: its servers are not known yet",
+    ]);
+    // A buffer whose language no server takes: the status item says why
+    // there are none, in the warning's colour.
+    expect(hosts.status("go", 1).servers).toEqual({
+      parts: [{ text: "言語サーバーなし" }],
+      detail:
+        "machine+toolchain: the host is starting: its servers are not known yet",
+      tone: "warning",
+    });
+    const host = attach(["machine", "toolchain"], []);
+    hosts.state({ roles: ["machine", "toolchain"], state: "running" });
+    expect(hosts.view(1, "go").problems).toEqual([
+      "machine+toolchain: it has not said its servers yet",
+    ]);
+    await settle();
+    expect(hosts.view(1, "go")).toEqual({
+      language: "go",
+      rows: [],
+      problems: [],
+    });
+    expect(hosts.status("go", 1).servers).toBeUndefined();
+    // Its servers again, with what keeps others away (a refused settings file).
+    host.servers = [
+      { name: "gopls", languages: ["go"], from: "settings", state: "idle" },
+    ];
+    host.rpc.notify("lsp/serversChanged", {
+      servers: host.servers,
+      problems: ["settings.toml: editor は拒否されました"],
+    });
+    await settle();
+    const view = hosts.view(1, "go");
+    expect(view.problems).toEqual([
+      "machine+toolchain: settings.toml: editor は拒否されました",
+    ]);
+    expect(view.rows.map((one) => [one.name, one.from, one.state])).toEqual([
+      ["gopls", "settings", "none"],
+    ]);
+    const status = hosts.status("go", 1);
+    expect(labelOf(status)).toBe("gopls: 未起動");
+    expect(status.servers?.tone).toBe("warning");
+    expect(status.servers?.detail).toContain(
+      "machine+toolchain: settings.toml: editor は拒否されました",
+    );
+  });
+
+  it("says why a buffer the page does not give is served by none, and a host that dropped", async () => {
+    const { hosts, attach } = setup();
+    attach(["machine", "toolchain"], [rust()]);
+    await settle();
+    expect(
+      hosts.view(
+        3,
+        "rust",
+        "this buffer is not a file: no language server can read it",
+      ).rows,
+    ).toEqual([
+      {
+        name: "rust-analyzer",
+        host: "machine+toolchain",
+        state: "none",
+        reason: "this buffer is not a file: no language server can read it",
+        forLanguage: true,
+      },
+    ]);
+    hosts.state({
+      roles: ["machine", "toolchain"],
+      state: "down",
+      message: "it exited with code 1",
+    });
+    expect(hosts.view(3, "rust").problems).toEqual([
+      "machine+toolchain: the host is down: it exited with code 1",
+    ]);
   });
 });

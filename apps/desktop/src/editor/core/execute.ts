@@ -89,7 +89,6 @@ import {
   type WorkspaceEdits,
 } from "./languageFeatures";
 import { RegisterStore, type ClipboardPort } from "./registers";
-import type { Table } from "./table";
 import type { InsertLogItem } from "./repeat";
 import type {
   Command,
@@ -445,11 +444,8 @@ class Run
   message(text: string): void {
     this.core.setMessage({ text, error: false });
   }
-  table(table: Table, text: string): void {
-    this.core.setMessage({ text, error: false, table });
-  }
-  output(text: string): void {
-    this.core.setMessage({ text, error: false, output: true });
+  output(text: string, title: string): void {
+    this.core.setMessage({ text, error: false, output: title });
   }
   error(text: string): void {
     this.core.setMessage({ text, error: true });

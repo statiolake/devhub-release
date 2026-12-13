@@ -13,6 +13,8 @@ import {
 import { pageBridge } from "../../src/shell/bridge";
 import { ignoreMonacoCancellations } from "../../src/editor/monaco/load";
 import "../../src/shell/styles/tokens.css";
+// The window's document wears these too: the one picker's look.
+import "../../src/shell/styles/macos.css";
 
 const window_ =
   pageBridge<Pick<ShellBridge, "raiseFailure" | "editor">>("window");

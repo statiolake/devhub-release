@@ -21,7 +21,7 @@ import { createRoot } from "react-dom/client";
 import type { EditorBridge, EditorThemeWire } from "../../ipc/contract";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
-import { Chrome, COMMAND_LINE_INPUT } from "./Chrome";
+import { Chrome } from "./Chrome";
 import { LINE_EDITOR } from "./lineEditor";
 import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
@@ -102,7 +102,7 @@ export async function mountEditor(
 ): Promise<void> {
   watchDocument();
   const page = document.createElement("div");
-  page.className = "devhub-editor-page";
+  page.className = "devhub-editor-page devhub-editor-root";
   const windowsLayer = document.createElement("div");
   const chromeLayer = document.createElement("div");
   page.append(windowsLayer, chromeLayer);
@@ -163,6 +163,8 @@ export async function mountEditor(
     openContainerTerminal: () => bridge.openContainerTerminal(),
     openLink: (url) => bridge.openEditorLink(url),
     runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
+    commandLineEntries: () => bridge.commandLineEntries(),
+    runCommandLine: (line) => bridge.runCommandLine(line),
     setRunSetting: (key, value, language) => {
       bridge.setEditorSetting(key, value, language);
     },
@@ -385,7 +387,7 @@ export async function mountEditor(
     cursors: () => controller.current().view.insert.cursors(),
   };
   // The keys: the tree's while it has the focus. From the editor, `<C-b>`
-  // in normal mode (nothing pending, no command line or pager) gives them
+  // in normal mode (nothing pending, no command line) gives them
   // to the tree; `CTRL-W h` at the windows' left edge does through the
   // controller (`leftOfWindows`).
   const editorIdle = () => {
@@ -394,8 +396,7 @@ export async function mountEditor(
       engine.mode === "normal" &&
       !engine.pending &&
       engine.question === undefined &&
-      engine.awaitedLine === undefined &&
-      controller.chrome().pager === undefined
+      engine.awaitedLine === undefined
     );
   };
   const target: InputTarget = {
@@ -416,7 +417,7 @@ export async function mountEditor(
       }
       // A picker's query has the keys; one that strays here goes back to it.
       if (pickers.open) {
-        pickers.strayKey(key);
+        pickers.strayKey();
         return;
       }
       if (tree.focused) {
@@ -458,10 +459,11 @@ export async function mountEditor(
       // `[terminal] mac_option_is_meta` is the terminal's; the Editor's
       // Option types its character (an option of its own is later's).
       optionIsMeta: () => false,
-      // The command line's input takes its own keys, pastes and drops.
+      // The command line's and a picker's fields take their own keys,
+      // pastes and drops.
       passThrough: (event) =>
         event.target instanceof HTMLElement &&
-        (event.target.classList.contains(COMMAND_LINE_INPUT) ||
+        (event.target.closest(".picker") !== null ||
           event.target.closest(`.${LINE_EDITOR}`) !== null ||
           event.target.classList.contains(FLOAT_INPUT) ||
           event.target.classList.contains(TREE_FILTER_INPUT) ||

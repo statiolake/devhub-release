@@ -23,6 +23,7 @@ import {
 	type BrowserChromeWire,
 	type BrowserGuestWire,
 	type BrowserGuestsWire,
+	type BrowserCursorArrivedWire,
 	type BrowserPageClosedWire,
 	type BrowserOverlayWire,
 	type SideAction,
@@ -741,6 +742,18 @@ export class BrowserHost {
 				throw new Error(`${guest.workspaceId} has no browser.`);
 			browser.attachGuest(guest.tab, contents);
 		});
+		handle(
+			CHANNELS.browserCursorArrived,
+			(event, arrived: BrowserCursorArrivedWire) => {
+				const shell = this.ports.shell();
+				if (shell === undefined || event.sender !== shell.contents)
+					throw new Error(
+						"Only the window's document draws the Agent's cursor.",
+					);
+				// Gone already (its Workspace closed) waits for nothing.
+				this.browsers.get(arrived.workspaceId)?.cursor.arrived(arrived.glide);
+			},
+		);
 		handle(CHANNELS.browserPageClosed, (event, page: BrowserPageClosedWire) => {
 			const shell = this.ports.shell();
 			if (shell === undefined || event.sender !== shell.contents)

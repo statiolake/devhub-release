@@ -21,9 +21,10 @@
  *   the host asks (`lsp/part/launch`); the declaring part is started first
  *   (its `activate` run), then each `resolveLaunch` hook is given the
  *   launch as the one before left it and returns another or nothing.
- * - **A part's word on its server** (`setStatus`): held here per part
- *   and sent with its hooks, so a part that ends takes it with it
- *   (`ended`).
+ * - **A part's word on its server** (`setStatus`) and the notifications
+ *   it deliberately does not hear, each with why (`ignoreNotifications`):
+ *   held here per part and sent with its hooks, so a part that ends takes
+ *   them with it (`ended`).
  */
 
 import {
@@ -154,6 +155,20 @@ function statusOf(value: JsonValue | undefined): LspServerStatus | null {
   };
 }
 
+/** The notifications a part does not hear, as it sent them (method → why), checked. */
+function ignoredOf(value: JsonValue | undefined): { [method: string]: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw refused("ignoreNotifications takes an object of methods to reasons");
+  const out: { [method: string]: string } = {};
+  for (const [method, why] of Object.entries(value)) {
+    if (method === "") throw refused("ignoreNotifications names each method");
+    if (typeof why !== "string" || why.trim() === "")
+      throw refused(`ignoreNotifications gives no reason for ${method}`);
+    out[method] = why;
+  }
+  return out;
+}
+
 /** Whose status: a part (repository, role, Workspace) and its server. */
 interface StatusOwner {
   readonly repository: string;
@@ -185,6 +200,14 @@ export class BrokerLanguages {
   readonly #statuses = new Map<
     string,
     { readonly owner: StatusOwner; readonly status: LspServerStatus }
+  >();
+  /** The notifications each part does not hear (`languages.ignoreNotifications`), by `statusKey`. */
+  readonly #ignored = new Map<
+    string,
+    {
+      readonly owner: StatusOwner;
+      readonly ignored: { readonly [method: string]: string };
+    }
   >();
 
   constructor(broker: LanguagesBroker) {
@@ -218,6 +241,22 @@ export class BrokerLanguages {
       };
       if (checked === null) this.#statuses.delete(statusKey(owner));
       else this.#statuses.set(statusKey(owner), { owner, status: checked });
+      this.#push(owner.repository, owner.role, owner.workspace, owner.server);
+      return null;
+    });
+    broker.serve("languages.ignoreNotifications", (caller, args) => {
+      const [server, methods] = args;
+      this.#host(caller, server);
+      const ignored = ignoredOf(methods);
+      const owner: StatusOwner = {
+        repository: caller.extension.repository,
+        role: caller.role,
+        workspace: caller.workspace,
+        server: server as string,
+      };
+      if (Object.keys(ignored).length === 0)
+        this.#ignored.delete(statusKey(owner));
+      else this.#ignored.set(statusKey(owner), { owner, ignored });
       this.#push(owner.repository, owner.role, owner.workspace, owner.server);
       return null;
     });
@@ -409,16 +448,17 @@ export class BrokerLanguages {
 
   /** A part ended (stopped, crashed, its port gone): what it said of its servers goes. */
   ended(repository: string, role: PartRole, workspace: string | null): void {
-    for (const [key, { owner }] of this.#statuses) {
-      if (
-        owner.repository !== repository ||
-        owner.role !== role ||
-        owner.workspace !== workspace
-      )
-        continue;
-      this.#statuses.delete(key);
-      this.#push(repository, role, workspace, owner.server);
-    }
+    for (const held of [this.#statuses, this.#ignored])
+      for (const [key, { owner }] of held) {
+        if (
+          owner.repository !== repository ||
+          owner.role !== role ||
+          owner.workspace !== workspace
+        )
+          continue;
+        held.delete(key);
+        this.#push(repository, role, workspace, owner.server);
+      }
   }
 
   #push(
@@ -467,6 +507,9 @@ export class BrokerLanguages {
       status:
         this.#statuses.get(statusKey({ repository, role, workspace, server }))
           ?.status ?? null,
+      ignored:
+        this.#ignored.get(statusKey({ repository, role, workspace, server }))
+          ?.ignored ?? {},
     });
   }
 

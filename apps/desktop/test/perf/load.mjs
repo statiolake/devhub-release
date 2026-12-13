@@ -10,7 +10,7 @@
 // --profile, takes main's CPU profile through `devhub --tell debug
 // cpu-profile`, as a person would on their Mac.
 //
-//   xvfb-run -a node test/perf/load.mjs [--claude 4] [--codex 1] [--tasks 20]
+//   ../../scripts/with-xvfb.sh node test/perf/load.mjs [--claude 4] [--codex 1] [--tasks 20]
 //       [--seconds 20] [--idle] [--profile] [--out <dir>]
 //
 // --idle: the agents are started but never told anything (the idle case).

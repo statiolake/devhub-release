@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { fuzzyFilter, fuzzyMatch } from "./fuzzy";
+import { fuzzyMatch, searchText } from "./fuzzy.js";
+import { openPicker } from "./picker.js";
 
 const positions = (q: string, c: string, path = true) =>
   fuzzyMatch(q, c, { path })?.positions;
 
 const ranked = (q: string, items: readonly string[]) =>
-  fuzzyFilter(q, items, (s) => s, { path: true }).map((r) => r.item);
+  openPicker(
+    items.map((label) => ({ id: label, label })),
+    { query: q },
+  ).rows.map((r) => r.item.label);
 
 describe("fuzzyMatch", () => {
   it("matches a subsequence and gives its positions", () => {
@@ -51,7 +55,7 @@ describe("fuzzyMatch", () => {
   });
 });
 
-describe("fuzzyFilter", () => {
+describe("ranking (the one picker's, `picker.ts`)", () => {
   it("ranks a basename match above a match through the folders", () => {
     expect(
       ranked("fuzzy", [
@@ -82,5 +86,24 @@ describe("fuzzyFilter", () => {
       "xyz.ts",
       "x/y/z",
     ]);
+  });
+});
+
+describe("names", () => {
+  it("matches each term in the name it matches best, positions in the whole text", () => {
+    const text = searchText(["Claude", "devhub"]);
+    expect(text).toBe("Claude\ndevhub");
+    expect(fuzzyMatch("claude dev", text)?.positions).toEqual([
+      0, 1, 2, 3, 4, 5, 7, 8, 9,
+    ]);
+    expect(fuzzyMatch("claudedev", text)).toBeUndefined();
+  });
+
+  it("leaves out a name that is another's last path component, or said twice", () => {
+    expect(searchText(["/work/devhub", "devhub"])).toBe("/work/devhub");
+    expect(searchText(["/work/2026-12-13", "Scratch"])).toBe(
+      "/work/2026-12-13\nScratch",
+    );
+    expect(searchText(["a", "", "a"])).toBe("a");
   });
 });

@@ -19,7 +19,7 @@
 //     it: a run that quits an idle app proves nothing;
 //   - a second quit (`twice`) that did not join the shutdown under way.
 //
-//   xvfb-run -a node test/app/quit-fuzz.mjs [--seeds 8] [--first 1]
+//   ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs [--seeds 8] [--first 1]
 //       [--stride 1] [--scenario agents|orchestrator|terminal|cli|github]
 //       [--quit term|int|twice|hidden|cli] [--keep] [--verbose]
 //

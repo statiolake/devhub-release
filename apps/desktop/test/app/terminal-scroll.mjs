@@ -6,7 +6,7 @@
 // glide (one picture taken from tmux, never a line first and the rest a round
 // trip later), and it rests exactly where tmux's copy mode is.
 //
-//   xvfb-run -a node test/app/terminal-scroll.mjs     (after the app's build)
+//   ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs     (after the app's build)
 //
 // The content's place is read from what the page put on screen: line n of
 // the pane is printed on the background rgb(n & 255, n >> 8, 77), and each

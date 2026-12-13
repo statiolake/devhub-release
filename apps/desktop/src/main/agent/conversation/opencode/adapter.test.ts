@@ -14,11 +14,11 @@ import {
 import { RESTART_MARK } from "../protocolAdapter.js";
 import { OPENCODE_FORK_ARG } from "../resume.js";
 import {
-	OpenCodeAdapter,
+	AcpAdapter,
 	opencodeResumeMark,
 	opencodeRewindMark,
 	wholeFileDiff,
-} from "./adapter.js";
+} from "../acp/adapter.js";
 
 const CWD = "/home/user/project";
 
@@ -34,17 +34,18 @@ function capture(name: string): readonly Crossed[] {
 		.map((line) => JSON.parse(line) as Crossed);
 }
 
-function adapter(resumeSessionId?: string): OpenCodeAdapter {
-	return new OpenCodeAdapter({
+function adapter(resumeSessionId?: string): AcpAdapter {
+	return new AcpAdapter({
 		clientVersion: "0.1.0",
 		cwd: CWD,
 		resumeSessionId,
+		kind: "opencode",
 	});
 }
 
 /** Feed a capture through, as a replay of the journal and `in.log` does. */
 function replay(
-	target: OpenCodeAdapter,
+	target: AcpAdapter,
 	lines: readonly Crossed[],
 	until?: (crossed: Crossed) => boolean,
 ): void {
@@ -70,7 +71,7 @@ function answering(request: string, answer: string): string {
  * put to the id the adapter's own call had.
  */
 function converse(
-	target: OpenCodeAdapter,
+	target: AcpAdapter,
 	lines: readonly Crossed[],
 	queued: string[],
 ): void {
@@ -493,25 +494,25 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 	it.each([
 		[
 			"a restart, a permission open",
-			(): OpenCodeAdapter => {
+			(): AcpAdapter => {
 				const target = adapter();
 				replay(target, capture("allow.capture.ndjson"), (each) =>
 					each.line.includes('"method":"session/request_permission"'),
 				);
 				return target;
 			},
-			(target: OpenCodeAdapter) => target.restart(),
+			(target: AcpAdapter) => target.restart(),
 		],
 		[
 			"a rewind, a mode asked for and not answered",
-			(): OpenCodeAdapter => {
+			(): AcpAdapter => {
 				const target = adapter();
 				replay(target, capture("rewind.capture.ndjson"));
 				for (const line of target.configure("mode", "plan").replies)
 					target.sent(line);
 				return target;
 			},
-			(target: OpenCodeAdapter) =>
+			(target: AcpAdapter) =>
 				target.rewind(users(target.transcript.entries)[0]!.id),
 		],
 	])(
@@ -519,7 +520,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		(_how, before, plan) => {
 			// What a scope holds, keys aside: the calls' ids count on across
 			// CLIs (the conversation's), what they are does not.
-			const shape = (target: OpenCodeAdapter): unknown =>
+			const shape = (target: AcpAdapter): unknown =>
 				Object.fromEntries(
 					Object.entries((target as unknown as { cli: object }).cli).map(
 						([key, value]) => [
@@ -651,7 +652,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 });
 
 describe("what only an account shows, read from the ACP specification", () => {
-	function ready(): OpenCodeAdapter {
+	function ready(): AcpAdapter {
 		const target = adapter();
 		replay(target, capture("turn.capture.ndjson"), (each) =>
 			each.line.includes('"method":"session/prompt"'),

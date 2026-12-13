@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { complete, readLine } from "./commandLine.js";
+import { complete, readLine, whoRuns } from "./commandLine.js";
 import {
   commandLineEntries,
   commandLineTable,
@@ -188,5 +188,60 @@ describe("a line read against the entries", () => {
     expect(found.items[0]?.insert).toBe("toggle_sidebar");
     const add = complete(table, "add_workspace", 13, () => []).items[0];
     expect(add?.detail).toBe("ワークスペース: ワークスペースを追加… (⌘Q f)");
+  });
+});
+
+describe("one table: DevHub's commands and the Editor's", () => {
+  const entries = commandLineEntries({ bindings, available: () => true });
+  const editor = [
+    { name: "write", abbreviation: "w", range: true },
+    { name: "substitute", abbreviation: "s", range: true },
+    { name: "setlanguage", range: false },
+  ];
+  const inEditor = commandLineTable(entries, { commands: editor, here: true });
+  const inSheet = commandLineTable(entries, { commands: editor, here: false });
+
+  it("names both, wherever it is typed; where there is no Editor, the title says so", () => {
+    for (const table of [inEditor, inSheet]) {
+      const names = complete(table, "", 0, () => []).items.map((i) => i.insert);
+      expect(names).toContain("toggle_sidebar");
+      expect(names).toContain("setlanguage");
+    }
+    const detail = (table: typeof inEditor) =>
+      complete(table, "setlang", 7, () => []).items.find(
+        (i) => i.insert === "setlanguage",
+      )?.detail;
+    expect(detail(inEditor)).toBe("エディタ");
+    expect(detail(inSheet)).toBe("エディタ (ここにエディタはありません)");
+  });
+
+  it("who runs a line is its head's: DevHub's command main, any other the Editor", () => {
+    expect(whoRuns(inEditor, "toggle_sidebar", true)).toEqual({
+      kind: "devhub",
+    });
+    expect(whoRuns(inSheet, "toggle_sidebar", false)).toEqual({
+      kind: "devhub",
+    });
+    expect(whoRuns(inEditor, "%s/a/b/g", true)).toEqual({ kind: "editor" });
+    expect(whoRuns(inEditor, "w", true)).toEqual({ kind: "editor" });
+    // a range alone, a command the table does not name: the Editor reads it
+    expect(whoRuns(inEditor, "5", true)).toEqual({ kind: "editor" });
+    expect(whoRuns(inEditor, "frob", true)).toEqual({ kind: "editor" });
+  });
+
+  it("where there is no Editor, an Editor's line is refused with why", () => {
+    expect(whoRuns(inSheet, "w", false)).toEqual({
+      kind: "refused",
+      message: "write はエディタのコマンドです: ここにエディタはありません",
+    });
+    expect(whoRuns(inSheet, "%s/a/b/", false)).toMatchObject({
+      kind: "refused",
+      message:
+        "substitute はエディタのコマンドです: ここにエディタはありません",
+    });
+    expect(whoRuns(inSheet, "frob", false)).toEqual({
+      kind: "refused",
+      message: "frob is no command",
+    });
   });
 });

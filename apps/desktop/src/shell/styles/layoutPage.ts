@@ -3,9 +3,10 @@
  * the real stylesheets and samples, laid out by DevHub's own Electron
  * (`layoutProbe.mjs`), each sample's variants measured.
  *
- * The layout needs a display: on Linux without one it runs under `xvfb-run`
- * when there is one; `layoutCommand` is undefined when it cannot run at all,
- * and the tests that need it are skipped.
+ * The layout needs a display: on Linux without one it runs under
+ * `scripts/with-xvfb.sh` when Xvfb is there (never `xvfb-run`, whose Xvfb
+ * outlives a run killed at its timeout); `layoutCommand` is undefined when it
+ * cannot run at all, and the tests that need it are skipped.
  */
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -34,10 +35,10 @@ function electronCommand(): readonly string[] | undefined {
   }
   const args = [electron, "--no-sandbox"];
   if (process.platform !== "linux" || process.env["DISPLAY"]) return args;
-  const xvfb = spawnSync("sh", ["-c", "command -v xvfb-run"], {
-    encoding: "utf8",
-  });
-  return xvfb.status === 0 ? [xvfb.stdout.trim(), "-a", ...args] : undefined;
+  const xvfb = spawnSync("sh", ["-c", "command -v Xvfb"]);
+  return xvfb.status === 0
+    ? [join(REPO, "scripts", "with-xvfb.sh"), ...args]
+    : undefined;
 }
 
 export const layoutCommand = electronCommand();
@@ -135,8 +136,9 @@ export async function layOut(
       stdout: error.stdout ?? "",
       stderr: error.stderr ?? String(error),
     }));
-  // Once more when it came back with nothing: layout tests run side by
-  // side, and `xvfb-run -a` can lose the race for a display number.
+  // Once more when it came back with nothing: under a loaded machine
+  // Electron's GPU process can fail to start (`UnknownVizError`), and the
+  // page is then never drawn.
   let run = await probe();
   if (!run.stdout.includes("LAYOUT ")) run = await probe();
   const line = run.stdout.split("\n").find((one) => one.startsWith("LAYOUT "));

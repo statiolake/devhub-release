@@ -21,7 +21,9 @@
 // scratch HOME by name, or a path). Writes <root>/state.json for cdp.mjs
 // and x.sh. Stop it with SIGTERM to this node process (the app and its tmux
 // server), or SIGHUP for a restart (the app only); never by a pattern that
-// also matches xvfb-run or flock, which leaves Xvfb holding the lock.
+// also matches flock or the display's helper. Start it under
+// `scripts/with-xvfb.sh`, never `xvfb-run`: a killed xvfb-run leaves its
+// Xvfb behind, holding every descriptor it was given (a caller's lock too).
 //
 // Agents run `devhub --tell …`, which a person has on PATH from "Install
 // 'devhub' command in PATH" (`docs/devhub-cli.md`). The harness has none, so

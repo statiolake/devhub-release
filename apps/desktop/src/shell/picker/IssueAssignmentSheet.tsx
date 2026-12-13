@@ -57,6 +57,7 @@ import { placeLabel, type WorkspacePlaceWire } from "../../ipc/contract";
 import { spokenFailure, toAppError, UserFacingFailure } from "../failure";
 import { usePicker } from "./PickerContext";
 import { FolderAgentPicker } from "./AgentPickerSheet";
+import { searchText } from "../../model/fuzzy";
 
 export interface IssueAssignmentSheetProps {
   readonly onDismiss: () => void;
@@ -563,13 +564,17 @@ function folderRows(
             id: OPEN_CHECKOUT,
             label: `${existing} をそのワークツリーで開く`,
             detail: `${besideRoot(root, checkedOutAt)} にチェックアウト済み`,
-            searchText: `existing branch worktree ${existing} ${checkedOutAt}`,
+            searchText: searchText([
+              "existing branch worktree",
+              existing,
+              checkedOutAt,
+            ]),
           }
         : {
             id: EXISTING_BRANCH,
             label: `${existing} を新しいワークツリーで開く`,
             detail: `既存のブランチを ${besideRoot(root, worktreeDirectory(root, work, existing))} にチェックアウト`,
-            searchText: `existing branch worktree ${existing}`,
+            searchText: searchText(["existing branch worktree", existing]),
           },
     );
   }
@@ -578,7 +583,7 @@ function folderRows(
       id: NEW_WORKTREE,
       label: `${wip} を新しいワークツリーに作成`,
       detail: `デフォルトブランチからの新規ブランチ、${besideRoot(root, worktreeDirectory(root, work, wip))} に作成`,
-      searchText: `new branch worktree ${wip}`,
+      searchText: searchText(["new branch worktree", wip]),
       creates: true,
     });
   }
@@ -587,14 +592,14 @@ function folderRows(
       id: OPEN_CHECKOUT,
       label: `${existing} をルートのチェックアウトで開く`,
       detail: `${root} にチェックアウト済み`,
-      searchText: `existing branch root ${existing} ${root}`,
+      searchText: searchText(["existing branch root", existing, root]),
     });
   } else if (existing !== undefined && checkedOutAt === undefined) {
     rows.push({
       id: ROOT_EXISTING_BRANCH,
       label: `${existing} をルートのチェックアウトで開く`,
       detail: `${root} を既存のブランチに切り替える`,
-      searchText: `existing branch root switch ${existing} ${root}`,
+      searchText: searchText(["existing branch root switch", existing, root]),
     });
   }
   if (offerNew) {
@@ -602,7 +607,7 @@ function folderRows(
       id: ROOT_NEW_BRANCH,
       label: `${wip} をルートのチェックアウトに作成`,
       detail: `デフォルトブランチからの新規ブランチ、${root} で切り替え`,
-      searchText: `new branch root switch ${wip} ${root}`,
+      searchText: searchText(["new branch root switch", wip, root]),
       creates: true,
     });
   }
@@ -611,7 +616,7 @@ function folderRows(
       id: ROOT_CHECKOUT,
       label: "ルートのチェックアウトをそのまま開く",
       detail: `${root} のブランチは変更しない`,
-      searchText: `repository root as is ${root}`,
+      searchText: searchText(["repository root as is", root]),
     });
   }
   return rows;

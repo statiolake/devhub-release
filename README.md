@@ -65,6 +65,19 @@ normal clone and each linked worktree are separate Workspaces. Workspaces are
 transient: they are what you have open now, discovered by fuzzy-finding
 configured source directories rather than kept in a registry.
 
+`Cmd+Q f` asks one question: **a Sidebar entry, or a new one** — Sidebar
+first. Every Workspace the Sidebar lists is a row, whatever machine it is on
+(an SSH host's says `SSH: host` before its path), marked `開いている`, and
+choosing it selects it; it never opens anything. These rows lead the list for
+any query, in the Sidebar's order while nothing is typed. Below them are the
+new ones: the folders `workspace_sources` find on this Mac, less any that is
+already a Sidebar entry (a folder is the same one when it is on the same
+machine at the same path; a local folder named like one open on a NAS is a
+different folder and stays a new row, below that entry), the repository's
+branches and SSH hosts, with New Project…/Clone…/SSH/Other… where they
+always were. A row shows its folder's name; a Sidebar entry is also
+found by what the Sidebar calls it.
+
 Internally a Workspace knows its Git remote, so that a future "paste an issue
 URL and start working" flow can resolve which checkout to open.
 
@@ -100,6 +113,10 @@ called "Scratch", with the real folder in its tooltip and its accessible name; `
   leaves the last accepted settings in effect.
 - **Closing.** Today's Scratch cannot be closed; it stops being Scratch at
   midnight instead.
+- **In `Cmd+Q f`'s picker.** Scratch is a Sidebar entry there like any other
+  (see above), shown by its folder's name with its path beneath, and found by
+  `scratch` as well; choosing it selects it. Yesterday's folder is not called
+  Scratch on the Sidebar, so it is found only by its folder name and path.
 - **Opens.** `devhub <file>` for a file no open Workspace contains,
   `devhub -`, `devhub --wait`, and any request for an empty window go to
   today's Scratch. A terminal or editor that belongs to a Workspace — yesterday's
@@ -122,9 +139,11 @@ the same `tmux attach-session` over the same PTY as every Workspace terminal,
 so scrollback, copy mode, resize and byte-for-byte input are the terminal's
 rather than an imitation of one. See
 [`src/main/agent/sessions.ts`](apps/desktop/src/main/agent/sessions.ts).
-A Claude Code or Codex Agent can instead be a **GUI Agent**: the same tmux
-session runs the CLI in its structured mode, and DevHub draws the
-conversation itself. See [`docs/agent-gui.md`](docs/agent-gui.md).
+A Claude Code, Codex, OpenCode or Cursor Agent can instead be a **GUI
+Agent**: the same tmux session runs the CLI in its structured mode, and
+DevHub draws the conversation itself. So is any agent that speaks the Agent
+Client Protocol, such as Google Antigravity's `agy acp`, declared by its
+command alone (`kind = "acp"`). See [`docs/agent-gui.md`](docs/agent-gui.md).
 
 **Terminal** — tmux, DevHub's own: tmux 3.7c inside the app (`out/tmux`,
 the same build an SSH host is given), never the `tmux` on your PATH, which
@@ -578,7 +597,8 @@ id = "claude"
 display_name = "Claude"
 kind = "claude"             # codex | claude | cursor | custom
 presentation = "gui"        # optional override of [agents] default_presentation
-                            # (gui for claude and codex only). Unset, the default.
+                            # (gui for claude, codex, opencode, cursor and acp;
+                            # acp is gui only). Unset, the default.
                             # ⌘Return in New Agent, or in Assign Issue, opens one the
                             # other way. Both list "New Claude Session" first, then
                             # the earlier Claude and Codex sessions that ran in the
@@ -641,6 +661,16 @@ secrets = { CURSOR_API_KEY = "cursor-api-key" }
 # listing there. DevHub never removes that copy: it stays on the host, and in
 # a container's writable layer (and any image committed from it), until you
 # remove it there (rm ~/.devhub/secrets/<name>).
+
+[[agent_profiles]]
+id = "antigravity"
+display_name = "Antigravity"
+kind = "acp"                # any agent speaking the Agent Client Protocol on
+command = "agy"             # stdio, started by command and args exactly as
+args = ["acp"]              # written (required); always a GUI Agent. Sign in
+                            # first as the agent documents (`agy`, or
+                            # `agy acp --login`). See docs/agent-gui.md,
+                            # "Any ACP agent (Antigravity)".
 ```
 
 ### Agent actions and Smart Buttons

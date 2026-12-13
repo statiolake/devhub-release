@@ -89,7 +89,11 @@ export interface WorkspaceBrowserOptions {
 	/** What the document draws over the tab in front: the Agent's cursor, or the comments' pins. */
 	overlay(
 		part:
-			| { readonly cursor: CursorState; readonly glideMs: number }
+			| {
+					readonly cursor: CursorState;
+					readonly glideMs: number;
+					readonly glide: number;
+			  }
 			| { readonly pins: readonly DrawnPin[] },
 	): void;
 	/** The window a popup with features opens over (`webviews.ts`, rule f). */
@@ -248,7 +252,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				const state = this.control.state();
 				return !state.off && state.holder === "agent" && state.driving;
 			},
-			output: (cursor, glide) => options.overlay({ cursor, glideMs: glide }),
+			output: (cursor, glide) =>
+				options.overlay({ cursor, glideMs: glide.ms, glide: glide.n }),
 		});
 		this.pins = new CommentPins((pins) => options.overlay({ pins }));
 	}

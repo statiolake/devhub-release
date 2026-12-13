@@ -20,6 +20,8 @@
  * - **List buffers**: a `list` buffer below the current window, by the
  *   broker's id; text appended (`appendList`), the windows on its last line
  *   kept there when it follows; `close` wipes it.
+ * - **A buffer's setting** (`settings.set` with `file`): the extension's
+ *   setting's own value in that file's buffer, as `:setbuffer` there.
  */
 
 import type {
@@ -59,6 +61,15 @@ export interface ExtensionEditorTarget {
   appendToList(buffer: BufferNumber, text: string): void;
   /** Draw again (decorations). */
   changed(): void;
+  /**
+   * An extension's setting's own value in a buffer (`:setbuffer` there),
+   * `undefined` dropping it: why not, else `undefined` once set.
+   */
+  setInBuffer(
+    buffer: BufferNumber,
+    key: string,
+    value: boolean | number | string | undefined,
+  ): string | undefined;
 }
 
 function contains(range: EditorDecorationWire["range"], at: Pos): boolean {
@@ -109,6 +120,10 @@ export class ExtensionEditor {
     });
     rpc.handle("editor/listClose", ({ id }) => {
       this.closeList(id);
+      return null;
+    });
+    rpc.handle("editor/setBufferSetting", ({ file, key, value }) => {
+      this.setBufferSetting(file, key, value);
       return null;
     });
     rpc.on("editor/decorations", ({ extension, name, file, items }) => {
@@ -181,6 +196,24 @@ export class ExtensionEditor {
       { file: { on: "machine", path }, version, edits },
     ]);
     if (refused !== undefined) throw new Error(refused);
+  }
+
+  /**
+   * `settings.set` at a file's buffer: its own value of the setting `key`
+   * (`null` drops it), as `:setbuffer` in it sets; refused in words when
+   * the file has no buffer or the setting no buffer value.
+   */
+  setBufferSetting(
+    file: string,
+    key: string,
+    value: boolean | number | string | null,
+  ): void {
+    const path = this.#path(file);
+    const buffer = bufferForPath(this.target.session, path);
+    if (buffer === undefined)
+      throw new Error(`E: ${path} is not open in the Editor`);
+    const refused = this.target.setInBuffer(buffer, key, value ?? undefined);
+    if (refused !== undefined) throw new Error(`E: ${refused}`);
   }
 
   /** A buffer the hosts have changed: told to the broker (`editor.onDidChange`). */

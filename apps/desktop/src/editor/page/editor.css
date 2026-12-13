@@ -5,7 +5,11 @@
  * give the arrow pointer and the type.
  */
 
-.devhub-editor-page {
+/* `.devhub-editor-page` is where DevHub draws as the Editor: the page, and
+   the command line wherever it is mounted (`CommandLine.tsx`), so Monaco and
+   its completion menu are drawn by the same rules in both. The page's box
+   is `.devhub-editor-root`. */
+.devhub-editor-root {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -471,6 +475,19 @@
   color: var(--devhub-editor-error);
 }
 
+/* A server's word whose part declared a command (`statusCommand`): a click runs it. */
+.devhub-editor-statusbar-command {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.devhub-editor-statusbar-command:hover {
+  text-decoration: underline;
+}
+
 .devhub-editor-statusbar-message {
   flex: 1 1 0;
   min-width: 0;
@@ -478,7 +495,7 @@
   text-overflow: ellipsis;
 }
 
-/* ---- the command input: VS Code's Quick Input (`:`), its find widget (`/` `?`) */
+/* ---- the command line: VS Code's Quick Input (`:`), its find widget (`/` `?`) */
 
 .devhub-editor-cmdline {
   position: absolute;
@@ -486,6 +503,7 @@
   align-items: center;
   box-sizing: border-box;
   padding: 3px;
+  font-family: var(--font-ui);
   font-size: 13px;
   color: var(--devhub-editor-foreground);
   background: var(--devhub-editor-widget);
@@ -517,29 +535,12 @@
   color: var(--devhub-editor-dim);
 }
 
-.devhub-editor-cmdline input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-}
-
-/* The `:` line: one line of the Editor's own component (`lineEditor.ts`),
-   as high as one of its lines. */
+/* The line: one line of the Editor's own component (`lineEditor.ts`), as
+   high as one of its lines. */
 .devhub-editor-cmdline-line {
   flex: 1;
   min-width: 0;
   margin: 3px 0;
-}
-
-/* `CTRL-R` waits for a register name. */
-.devhub-editor-cmdline-register {
-  font-family: var(--devhub-editor-font);
-  color: var(--devhub-editor-accent);
 }
 
 /* What a search line finds, at the field's end (`3/17`; none: `0/0`). */
@@ -552,6 +553,19 @@
 
 .devhub-editor-cmdline-count[data-none] {
   color: var(--devhub-editor-error);
+}
+
+/* Mounted in the flow of what holds it (`<D-q>:`'s sheet) rather than over
+   an Editor: the same box, sized by its content, its note under it. */
+.devhub-editor-cmdline[data-placed="flow"] {
+  position: relative;
+}
+
+.devhub-editor-cmdline[data-placed="flow"] .devhub-editor-cmdline-note {
+  top: auto;
+  position: relative;
+  left: auto;
+  right: auto;
 }
 
 /* Why the line typed failed, under the field, as a quick input's validation message. */
@@ -643,141 +657,6 @@
   border-bottom-width: 2px;
   border-radius: 3px;
   background: var(--devhub-editor-background);
-}
-
-/* ---- the panel: a listing as a table, an output monospace ------------------ */
-
-.devhub-editor-panel {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  overflow: hidden;
-  font-size: 13px;
-  outline: none;
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-background);
-  box-shadow:
-    inset 0 1px 0 var(--devhub-editor-border),
-    0 -4px 12px color-mix(in srgb, #000 12%, transparent);
-  z-index: var(--z-chrome);
-}
-
-.devhub-editor-panel-header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 35px;
-  padding: 0 12px 0 20px;
-  white-space: nowrap;
-  user-select: none;
-}
-
-.devhub-editor-panel-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.devhub-editor-panel-where {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--devhub-editor-dim);
-}
-
-.devhub-editor-panel-keys {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--devhub-editor-dim);
-}
-
-.devhub-editor-panel-keys kbd:nth-of-type(3) {
-  margin-left: 8px;
-}
-
-.devhub-editor-panel-body {
-  flex: 1;
-  min-height: 0;
-  padding: 0 12px 6px 20px;
-  overflow: hidden;
-}
-
-.devhub-editor-panel-body > .devhub-editor-pager-line {
-  height: 22px;
-  line-height: 22px;
-  overflow: hidden;
-  white-space: pre;
-  text-overflow: ellipsis;
-}
-
-/* `:!`: terminal output, in the editor's font. */
-.devhub-editor-panel-body[data-output] > .devhub-editor-pager-line {
-  font-family: var(--devhub-editor-font);
-  font-size: 12px;
-  text-autospace: no-autospace;
-}
-
-.devhub-editor-panel-empty {
-  padding: 2px 0;
-  color: var(--devhub-editor-dim);
-}
-
-.devhub-editor-panel-table {
-  border-collapse: collapse;
-  min-width: 50%;
-  max-width: 100%;
-  table-layout: auto;
-}
-
-.devhub-editor-panel-table th,
-.devhub-editor-panel-table td {
-  height: 22px;
-  max-width: 60ch;
-  padding: 0 16px 0 8px;
-  overflow: hidden;
-  text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.devhub-editor-panel-table th {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--devhub-editor-dim);
-  box-shadow: inset 0 -1px 0 var(--devhub-editor-border);
-}
-
-.devhub-editor-panel-table [data-align="end"] {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
-.devhub-editor-panel-table tbody tr:nth-child(even) {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 3%,
-    transparent
-  );
-}
-
-.devhub-editor-panel-table tr[aria-current="true"] {
-  background: color-mix(in srgb, var(--devhub-editor-accent) 18%, transparent);
-}
-
-.devhub-editor-panel-table td[data-mono] {
-  font-family: var(--devhub-editor-font);
-  font-size: 12px;
-  white-space: pre;
-  text-autospace: no-autospace;
-}
-
-.devhub-editor-panel-table td[data-dim] {
-  color: var(--devhub-editor-dim);
 }
 
 /* ---- the pointer ----------------------------------------------------------- */
@@ -1058,179 +937,36 @@
 
 /* ---- the pickers (`page/picker/`) ------------------------------------------- */
 
-/* VS Code's Quick Open: a panel at the top of the windows, the UI's type
-   (tokens.css), the query field first, 22px rows, the base name in the
-   text's ink and the folder dimmed after it, the matched characters in the
-   accent and bold. The selection is the accent's fill with a hairline
-   inside the row; nothing outside a box, no side bar. The preview is a
-   read-only editor beside the list, in the editor font. */
-.devhub-picker-backdrop {
+/* The one picker (`shell/components/shell/Picker.tsx`, `macos.css`): its
+   look is its own wherever it is. What is the Editor's is where it is drawn
+   — over the windows (`.picker.is-placed`), this layer the area it is
+   placed in — and what its rows and aside hold: a grep match's line in the
+   editor font, a modified buffer's dot, the preview. */
+.devhub-picker {
   position: absolute;
   inset: 0;
 }
 
-.devhub-picker {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-sizing: border-box;
-  font-size: 13px;
-  color: var(--devhub-editor-foreground);
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-background) 96%,
-    var(--devhub-editor-foreground)
-  );
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-dialog);
-}
-
-.devhub-picker-query {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 6px;
-  padding: 0 8px;
-  height: 26px;
-  box-sizing: border-box;
-  background: var(--devhub-editor-background);
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 2px;
-}
-
-.devhub-picker-query:focus-within {
-  border-color: var(--devhub-editor-accent);
-}
-
-.devhub-picker-query-glyph {
-  flex: none;
-  display: flex;
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
-.devhub-picker-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-}
-
-.devhub-picker-input::placeholder {
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
-.devhub-picker-count {
-  flex: none;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
-.devhub-picker-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  border-top: 1px solid var(--devhub-editor-border);
-}
-
-.devhub-picker-list {
-  position: relative;
-  flex: 1 1 55%;
-  min-width: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.devhub-picker-rows {
-  position: relative;
-}
-
-.devhub-picker-row {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  white-space: nowrap;
-  overflow: hidden;
-  user-select: none;
-}
-
-.devhub-picker-row:hover {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 6%,
-    transparent
-  );
-}
-
-.devhub-picker-row[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-editor-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--devhub-editor-accent);
-}
-
-.devhub-picker-icon {
-  flex: none;
-  display: flex;
-  color: color-mix(in srgb, var(--devhub-editor-foreground) 72%, transparent);
-}
-
-.devhub-picker-name {
-  flex: none;
-  max-width: 70%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-autospace: no-autospace;
-}
-
-.devhub-picker-dir {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  text-autospace: no-autospace;
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
-.devhub-picker-hl {
-  font-weight: 700;
-  color: var(--devhub-editor-accent);
-  background: transparent;
-}
-
 .devhub-picker-dirty {
-  flex: none;
-  margin-left: auto;
   font-size: 10px;
-  color: var(--devhub-editor-status-ink-inactive);
 }
 
 .devhub-picker-note {
   margin: 0;
   padding: 6px 12px;
   font-size: 12px;
-  color: var(--devhub-editor-status-ink-inactive);
+  color: var(--secondary);
 }
 
-.devhub-picker-note[data-error] {
-  color: var(--devhub-editor-error);
+/* The preview fills the aside: a read-only editor in the editor font. */
+.picker-aside:has(> .devhub-picker-preview) {
+  position: relative;
+  padding: 0;
 }
 
 .devhub-picker-preview {
-  position: relative;
-  flex: 1 1 45%;
-  min-width: 0;
-  border-left: 1px solid var(--devhub-editor-border);
+  position: absolute;
+  inset: 0;
   background: var(--devhub-editor-background);
   /* It never takes the focus or a click: the query keeps the keys. */
   pointer-events: none;
@@ -1254,34 +990,11 @@
   background: var(--devhub-editor-incsearch);
 }
 
-/* A grep row: the file, then the line's text (buffer text: the editor
-   font), the match marked as the editor marks a search's. */
-.devhub-picker-location {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 45%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-}
-
-.devhub-picker-line {
-  flex: none;
-  margin-left: -4px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
+/* A grep row's line (buffer text: the editor font), the match marked as the
+   editor marks a search's. */
 .devhub-picker-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: pre;
   font-family: var(--devhub-editor-font);
-  font-size: 12px;
   text-autospace: no-autospace;
 }
 
@@ -1291,37 +1004,7 @@
   border-radius: 2px;
 }
 
-/* ---- the command line's completion menu: VS Code's suggest widget ---------- */
-
-.devhub-editor-suggest {
-  position: absolute;
-  width: 360px;
-  max-width: 100%;
-  max-height: 264px;
-  overflow-y: auto;
-  box-sizing: border-box;
-  padding: 2px 0;
-  font-size: 13px;
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-widget);
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px color-mix(in srgb, #000 36%, transparent);
-  z-index: var(--z-menu);
-}
-
-.devhub-editor-suggest-row {
-  display: flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px 0 6px;
-  white-space: nowrap;
-  user-select: none;
-}
-
-.devhub-editor-suggest-row[aria-selected="true"] {
-  background: var(--devhub-editor-widget-selected);
-}
+/* ---- the completion menu: Monaco's suggest widget, the one menu (LS10) ----- */
 
 /* Monaco's suggest widget (LS10) is drawn in the theme's colours
    (`monacoTheme.ts`); its labels are not the buffer's text, so they are the
@@ -1365,34 +1048,6 @@
   color: var(--devhub-editor-status-ink-inactive);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.devhub-editor-suggest-icon {
-  flex: none;
-  display: flex;
-  width: 16px;
-  height: 16px;
-  margin-right: 6px;
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
-.devhub-editor-suggest-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.devhub-editor-suggest-match {
-  font-weight: 700;
-  color: var(--devhub-editor-accent);
-}
-
-.devhub-editor-suggest-detail {
-  flex: none;
-  margin-left: 12px;
-  font-size: 12px;
-  color: var(--devhub-editor-status-ink-inactive);
 }
 
 /* ---- floats: VS Code's hover (`page/Float.tsx`) ------------------------------ */
@@ -1772,6 +1427,11 @@
 }
 
 .lsp-trace-source {
+  font-weight: 600;
+}
+
+.lsp-trace-repeats {
+  flex: none;
   font-weight: 600;
 }
 

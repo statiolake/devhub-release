@@ -24,6 +24,7 @@ import type {
   PopoverAnchorWire,
 } from "../../ipc/contract";
 import { NOTIFICATION_HISTORY } from "../../model/notificationHistory";
+import { searchText } from "../../model/fuzzy";
 
 export interface NotificationHistorySheetProps {
   readonly rows: readonly NotificationHistoryRowWire[];
@@ -46,7 +47,7 @@ export function NotificationHistorySheet({
           id: String(index),
           label: row.message,
           detail: row.detail,
-          searchText: `${row.message} ${row.detail}`,
+          searchText: searchText([row.message, row.detail]),
           ...(target === undefined ? {} : { accessory: () => target }),
         };
       }),

@@ -19,7 +19,7 @@
  * popover's body, the prompt's buttons — drawn once in Latin and once with
  * Japanese, 「」 and an emoji, at the same height, and the Sidebar row's text
  * not clipped. The layout half needs a display: on Linux without one it runs
- * under `xvfb-run` when there is one, and is skipped otherwise.
+ * under `scripts/with-xvfb.sh` when Xvfb is there, and is skipped otherwise.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";

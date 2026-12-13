@@ -7,6 +7,7 @@
 
 import type { HostRole, LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { Config, LanguageServerConfig } from "../../model/config.js";
+import { extensionCommandId } from "../../model/keybindings.js";
 import type { BrokerConfig } from "../../ipc/extensionBroker.js";
 import type {
 	ManifestJson,
@@ -25,42 +26,83 @@ export interface SettingsPackages {
 }
 
 /**
+ * How long a host's answer waits for a package being installed
+ * before it is told the server is `installing`: an install already made
+ * is answered at once, a first download or `go install` is not waited for.
+ */
+export const INSTALL_WAIT_MS = 2_000;
+
+/**
  * The settings' servers, for a host of `roles` on `place`: a server naming
  * a `package` resolved by `packages` (installed here and delivered to the
  * place, or `unavailable` with why), concurrently, in the settings' order.
+ * A package still being installed after `waitMs` is `installing`, and
+ * `installed` is called when its install ends, either way, for the host
+ * to be sent its servers again; that next answer is the install's outcome
+ * (kept in `settled` until then), not a second install, so a failing one
+ * is said `failed` rather than tried again and again.
  */
 export async function languageServersWire(
 	editor: Config["editor"],
 	roles: readonly HostRole[],
 	place: ToolchainRuntime,
 	packages: SettingsPackages,
+	installed: () => void = () => undefined,
+	settled: Map<string, LspServerConfigWire> = new Map(),
+	waitMs = INSTALL_WAIT_MS,
+	now: () => Date = () => new Date(),
 ): Promise<LspServerConfigWire[]> {
 	if (!roles.includes("toolchain")) return [];
 	return Promise.all(
-		Object.entries(editor.languageServers).map(([name, server]) =>
-			server.package === undefined
-				? Promise.resolve<LspServerConfigWire>({
-						name,
-						source: { kind: "settings" },
-						command: [...server.command],
-						languages: [...server.languages],
-						rootMarkers: [...server.rootMarkers],
-						rootRequired: server.rootRequired,
-						disable: [...server.disable],
-						// What it is told is the settings tree's:
-						// a settings server has no defaults of its own.
-						settings: {},
-						initOptions: {},
-						...(server.initOptionsSection === undefined
-							? {}
-							: { initOptionsSection: server.initOptionsSection }),
-					})
-				: packages.serverWire(
-						name,
-						{ ...server, package: server.package },
-						place,
-					),
-		),
+		Object.entries(editor.languageServers).map(([name, server]) => {
+			const base: LspServerConfigWire = {
+				name,
+				source: { kind: "settings" },
+				command: [...server.command],
+				languages: [...server.languages],
+				rootMarkers: [...server.rootMarkers],
+				rootRequired: server.rootRequired,
+				disable: [...server.disable],
+				// What it is told is the settings tree's:
+				// a settings server has no defaults of its own.
+				settings: {},
+				initOptions: {},
+				...(server.initOptionsSection === undefined
+					? {}
+					: { initOptionsSection: server.initOptionsSection }),
+			};
+			if (server.package === undefined) return Promise.resolve(base);
+			const key = `${place.id}\u0000${name}\u0000${server.package}@${server.version ?? ""}`;
+			const outcome = settled.get(key);
+			if (outcome !== undefined) {
+				settled.delete(key);
+				return Promise.resolve(outcome);
+			}
+			const since = now();
+			const wire = packages.serverWire(
+				name,
+				{ ...server, package: server.package },
+				place,
+			);
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const waited = new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => {
+					resolve(undefined);
+				}, waitMs);
+			});
+			return Promise.race([wire, waited]).then((done) => {
+				clearTimeout(timer);
+				if (done !== undefined) return done;
+				void wire.then((done) => {
+					settled.set(key, done);
+					installed();
+				});
+				return {
+					...base,
+					installing: `DevHub is installing the package ${server.package}${server.version === undefined ? "" : ` ${server.version}`}${place.where} (since ${since.toTimeString().slice(0, 8)}); the server starts once it is installed`,
+				};
+			});
+		}),
 	);
 }
 
@@ -79,9 +121,13 @@ export interface PartServerSource {
  * `${extension}` (the extension delivered on the place) and `${root}` (the
  * Workspace's folder as the place sees it) resolved.
  *
- * A name already taken (a settings server's, or another part's) is not
- * run, and said; so is a server whose extension could not be delivered.
- * A server naming a mason-registry `package` is resolved by
+ * A server that cannot be run here is never left out: it is
+ * `unavailable` with why (its extension not delivered, its `${root}` or
+ * `${node}` not there, a package with nothing to install it), so the host
+ * shows it failed for each document of its languages. A name already
+ * taken (a settings server's, or another part's) cannot be a second
+ * server of that name: it is `problem`, which the host shows as long as it
+ * holds. A server naming a mason-registry `package` is resolved by
  * `packages` as a settings server is, its arguments' `${extension}` and
  * `${root}` resolved likewise; one that could not be had is `unavailable`.
  */
@@ -94,6 +140,7 @@ export async function partServersWire(
 	devhubVersion: string,
 	log: (line: string) => void,
 	packages?: SettingsPackages,
+	problem: (line: string) => void = log,
 ): Promise<LspServerConfigWire[]> {
 	const names = new Set(taken);
 	// The folder as the place names it: none when it is not mounted there.
@@ -107,34 +154,45 @@ export async function partServersWire(
 			return part.servers;
 		});
 		if (declared.length === 0) continue;
-		let directory: string;
+		let directory: string | undefined;
+		let undelivered: string | undefined;
 		try {
 			directory = await source.deliver(extension.repository, place);
 		} catch (failure: unknown) {
-			log(
-				`the servers of ${extension.repository} (${declared.map((one) => one.id).join(", ")}) are not run${place.where}: it could not be delivered: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
-			continue;
+			undelivered = `its extension ${extension.repository} could not be delivered${place.where}: ${failure instanceof Error ? failure.message : String(failure)}`;
 		}
 		for (const server of declared) {
 			if (names.has(server.id)) {
-				log(
+				problem(
 					`the server ${server.id} of ${extension.repository} is not run: another server is named ${server.id}`,
 				);
+				continue;
+			}
+			const refuse = (why: string): void => {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run: ${why}`,
+				);
+				names.add(server.id);
+				out.push(
+					refused(extension.repository, extension.manifest.name, server, why),
+				);
+			};
+			if (directory === undefined) {
+				refuse(undelivered!);
 				continue;
 			}
 			if (
 				root === undefined &&
 				server.command.some((word) => word.includes("${root}"))
 			) {
-				log(
-					`the server ${server.id} of ${extension.repository} is not run${place.where}: its \${root} names the Workspace's folder, ${folder}, which is not mounted there`,
+				refuse(
+					`its \${root} names the Workspace's folder, ${folder}, which is not mounted${place.where}`,
 				);
 				continue;
 			}
 			const resolve = (word: string): string =>
 				word
-					.replaceAll("${extension}", directory)
+					.replaceAll("${extension}", directory!)
 					.replaceAll("${root}", root ?? "");
 			const variables: OptionVariables = {
 				devhubVersion,
@@ -142,8 +200,8 @@ export async function partServersWire(
 			};
 			if (server.package !== undefined) {
 				if (packages === undefined) {
-					log(
-						`the server ${server.id} of ${extension.repository} is not run${place.where}: it names the package ${server.package}, and no package can be installed here`,
+					refuse(
+						`it names the package ${server.package}, and no package can be installed${place.where}`,
 					);
 					continue;
 				}
@@ -184,21 +242,19 @@ export async function partServersWire(
 						: { extensionWords: own }),
 					settings: filledTable(server.settings, variables),
 					initOptions: filledTable(server.initializationOptions, variables),
-					...gate(extension.manifest.name, server),
+					...gate(extension.manifest.name, extension.repository, server),
 				});
 				continue;
 			}
 			const node = await nodeFor(server.command, () => place.nodeProgram());
 			if (node.kind === "unavailable") {
-				log(
-					`the server ${server.id} of ${extension.repository} is not run${place.where}: its \${node} is not there: ${node.reason}`,
-				);
+				refuse(`its \${node} is not there${place.where}: ${node.reason}`);
 				continue;
 			}
 			names.add(server.id);
 			out.push({
 				...serverWire(extension.repository, server, node, resolve, variables),
-				...gate(extension.manifest.name, server),
+				...gate(extension.manifest.name, extension.repository, server),
 			});
 		}
 	}
@@ -212,14 +268,16 @@ export async function partServersWire(
  * `command` has `${extension}` (the extension's directory here) and
  * `${node}` (DevHub's Electron as Node, its environment the server's)
  * resolved. Such a server serves every Workspace at once, so `${root}`
- * names nothing: one that uses it is not run, and said; so is a name
- * already taken.
+ * names nothing: one that uses it is `unavailable` with why, as is one
+ * naming a package or whose `${node}` is not there; a name already taken
+ * is `problem` (as `partServersWire`).
  */
 export async function uiServersWire(
 	extensions: BrokerConfig["extensions"],
 	node: () => Promise<NodeProgram>,
 	devhubVersion: string,
 	log: (line: string) => void,
+	problem: (line: string) => void = log,
 ): Promise<LspServerConfigWire[]> {
 	const names = new Set<string>();
 	const out: LspServerConfigWire[] = [];
@@ -228,29 +286,36 @@ export async function uiServersWire(
 		if (part === undefined || part.servers.length === 0) continue;
 		if (extension.approved.ui === undefined) continue;
 		for (const server of part.servers) {
-			if (server.package !== undefined) {
+			if (names.has(server.id)) {
+				problem(
+					`the server ${server.id} of ${extension.repository} is not run: another server is named ${server.id}`,
+				);
+				continue;
+			}
+			const refuse = (why: string): void => {
 				log(
-					`the server ${server.id} of ${extension.repository} is not run: a ui part's server cannot name a package (decision 23: a machine or toolchain part's can)`,
+					`the server ${server.id} of ${extension.repository} is not run: ${why}`,
+				);
+				names.add(server.id);
+				out.push(
+					refused(extension.repository, extension.manifest.name, server, why),
+				);
+			};
+			if (server.package !== undefined) {
+				refuse(
+					"a ui part's server cannot name a package (decision 23: a machine or toolchain part's can)",
 				);
 				continue;
 			}
 			if (server.command.some((word) => word.includes("${root}"))) {
-				log(
-					`the server ${server.id} of ${extension.repository} is not run: a ui part's server serves every Workspace, so \${root} names nothing`,
-				);
-				continue;
-			}
-			if (names.has(server.id)) {
-				log(
-					`the server ${server.id} of ${extension.repository} is not run: another server is named ${server.id}`,
+				refuse(
+					"a ui part's server serves every Workspace, so ${root} names nothing",
 				);
 				continue;
 			}
 			const program = await nodeFor(server.command, node);
 			if (program.kind === "unavailable") {
-				log(
-					`the server ${server.id} of ${extension.repository} is not run: its \${node} is not there: ${program.reason}`,
-				);
+				refuse(`its \${node} is not there: ${program.reason}`);
 				continue;
 			}
 			names.add(server.id);
@@ -262,7 +327,7 @@ export async function uiServersWire(
 					(word) => word.replaceAll("${extension}", extension.directory),
 					{ devhubVersion, extensionVersion: extension.manifest.version },
 				),
-				...gate(extension.manifest.name, server),
+				...gate(extension.manifest.name, extension.repository, server),
 			});
 		}
 	}
@@ -297,6 +362,31 @@ function extensionWords(
 		.map(resolve);
 }
 
+/**
+ * A part's server that cannot run: named, with its languages and gate,
+ * `unavailable` with why, so it is said for each document it would serve.
+ */
+function refused(
+	repository: string,
+	extension: string,
+	server: ServerDeclaration,
+	why: string,
+): LspServerConfigWire {
+	return {
+		name: server.id,
+		source: { kind: "part", extension: repository },
+		command: [...server.command],
+		languages: [...server.languages],
+		rootMarkers: [],
+		rootRequired: false,
+		disable: [],
+		settings: {},
+		initOptions: {},
+		unavailable: why,
+		...gate(extension, repository, server),
+	};
+}
+
 /** The Node a command's `${node}` names, asked only when it names one. */
 async function nodeFor(
 	command: readonly string[],
@@ -309,15 +399,25 @@ async function nodeFor(
 
 /**
  * A part's server's gate (`enabledBy`) by its full key, the extension's
- * name before the setting's (`extensionSettingDeclarations`).
+ * name before the setting's (`extensionSettingDeclarations`), and its
+ * status command (`statusCommand`) as a binding names it
+ * (`ext:<owner/repo>:<id>`).
  */
 function gate(
 	extension: string,
+	repository: string,
 	server: ServerDeclaration,
-): { readonly enabledBy?: string } {
-	return server.enabledBy === undefined
-		? {}
-		: { enabledBy: `${extension}.${server.enabledBy}` };
+): { readonly enabledBy?: string; readonly statusCommand?: string } {
+	return {
+		...(server.enabledBy === undefined
+			? {}
+			: { enabledBy: `${extension}.${server.enabledBy}` }),
+		...(server.statusCommand === undefined
+			? {}
+			: {
+					statusCommand: extensionCommandId(repository, server.statusCommand),
+				}),
+	};
 }
 
 /** What a server's options name (`SERVER_OPTION_VARIABLES`). */

@@ -6,21 +6,21 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { OpenCodeAdapter } from "./adapter.js";
+import { AcpAdapter } from "./adapter.js";
 
 const CWD = "/home/user/project";
 
-function cursor(): OpenCodeAdapter {
-	return new OpenCodeAdapter({
+function cursor(): AcpAdapter {
+	return new AcpAdapter({
 		clientVersion: "0.1.0",
 		cwd: CWD,
 		resumeSessionId: undefined,
-		flavor: "cursor",
+		kind: "cursor",
 	});
 }
 
 /** What DevHub wrote, handed back through `sent` as the host does. */
-function written(target: OpenCodeAdapter, lines: readonly string[]) {
+function written(target: AcpAdapter, lines: readonly string[]) {
 	for (const line of lines) target.sent(line);
 	return lines;
 }
@@ -32,7 +32,7 @@ function parse(
 }
 
 /** Greet the adapter and bring it to a ready session. */
-function ready(): OpenCodeAdapter {
+function ready(): AcpAdapter {
 	const target = cursor();
 	const [init] = parse(written(target, target.opening()));
 	expect(init?.method).toBe("initialize");

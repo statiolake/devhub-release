@@ -9,7 +9,7 @@
  * the conversation it belongs to.
  */
 
-import { score } from "../../model/fuzzy";
+import { fuzzyMatch } from "../../model/fuzzy";
 import type {
   SlashCommand,
   Transcript,
@@ -152,12 +152,12 @@ export function completions(
         query.trigger === "$" ||
         (command.route === "message" && midSentenceCommand(command.name)),
     )
-    .map((command, index) => ({
-      command,
-      index,
-      score: score(command.name, query.name),
-    }))
-    .filter((candidate) => candidate.score > 0)
+    .flatMap((command, index) => {
+      const match = fuzzyMatch(query.name, command.name, { path: true });
+      return match === undefined
+        ? []
+        : [{ command, index, score: match.score }];
+    })
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((candidate) => candidate.command);
 }

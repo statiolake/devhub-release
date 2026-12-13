@@ -208,6 +208,8 @@ export interface PartHookSet {
   readonly requests: ReadonlySet<string>;
   readonly send: ReadonlySet<string>;
   readonly receive: ReadonlySet<string>;
+  /** The notifications they deliberately do not hear, each with why: heard, no anomaly. */
+  readonly ignored: ReadonlyMap<string, string>;
 }
 
 /** A part's server's way to its parts (`languages`), through the broker. */
@@ -314,6 +316,16 @@ export class LanguageServer {
 
   get message(): string | undefined {
     return this.#message;
+  }
+
+  /** Its process's, while it has one. */
+  get pid(): number | undefined {
+    return this.#process?.pid;
+  }
+
+  /** How often it was started again after it died. */
+  get restarts(): number {
+    return this.#restarts;
   }
 
   /** What it provides now: none until it runs. */
@@ -906,8 +918,11 @@ export class LanguageServer {
     listener: ((params: Json) => void) | undefined,
   ): boolean {
     const link = this.#options.link;
-    const listened = link?.hooks()?.notifications.has(method) ?? false;
-    if (listener === undefined && !listened) return false;
+    const hooks = link?.hooks();
+    const listened = hooks?.notifications.has(method) ?? false;
+    if (listener === undefined && !listened)
+      // Declared not heard, with why (`ignoreNotifications`): heard.
+      return hooks?.ignored.has(method) ?? false;
     const deliver = (value: Json): void => {
       listener?.(value);
       if (listened) link?.notification(method, value);

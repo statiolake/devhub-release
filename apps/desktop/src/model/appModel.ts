@@ -2782,7 +2782,8 @@ export class AppModel {
    * collision needs.
    *
    * Scratch is called Scratch, and this is the one place that says so: the
-   * Sidebar's entry 0, the window title and the picker all read the label.
+   * Sidebar's entry 0, the window title and the pickers all read the label
+   * (`Cmd+Q F`'s finds a Sidebar entry by it, beside its folder's name).
    * It is called that only while it is today's folder — the same Workspace
    * after midnight is labelled by its folder like any other row. It takes no
    * part in the collisions either way, since nothing else is called Scratch.

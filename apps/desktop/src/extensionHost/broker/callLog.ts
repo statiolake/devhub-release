@@ -63,6 +63,7 @@ const ARGUMENT_KINDS: Readonly<Record<string, readonly ArgumentKind[]>> = {
   "workspace.settings.set": ["name", "name", "size"],
   "workspace.settings.onDidChange": ["name"],
   "languages.setStatus": ["name", "size"],
+  "languages.ignoreNotifications": ["name", "size"],
   "workspace.attachContainer": ["name", "size", "name"],
   "workspace.storage.get": ["name", "name"],
   "workspace.storage.set": ["name", "name", "size"],

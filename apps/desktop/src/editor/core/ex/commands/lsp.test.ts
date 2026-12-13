@@ -3,7 +3,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { FileDiagnostics, LspHost, LspServerRow } from "../../context";
+import type {
+  FileDiagnostics,
+  LspHost,
+  LspInfoView,
+  LspServerRow,
+} from "../../context";
+import { lspInfoText } from "../../lspInfo";
 import { flush } from "../../testing/pending";
 import { vim, type Vim } from "../../testing/vim";
 import { lsp, lspWords } from "./lsp";
@@ -16,11 +22,13 @@ const RUNNING: LspServerRow = {
   pid: 42,
   documents: 2,
   restarts: 0,
+  forLanguage: true,
 };
 
 class FakeServers implements LspHost {
   readonly asked: string[] = [];
   rows: readonly LspServerRow[] = [RUNNING];
+  problems: readonly string[] = [];
   refuse: string | undefined;
   #answer<T>(what: string, value: T): Promise<T> {
     this.asked.push(what);
@@ -28,8 +36,14 @@ class FakeServers implements LspHost {
       ? Promise.resolve(value)
       : Promise.reject(new Error(this.refuse));
   }
-  info() {
-    return this.#answer("info", this.rows);
+  info(): LspInfoView {
+    this.asked.push("info");
+    return {
+      buffer: "a.rs",
+      language: "rust",
+      rows: this.rows,
+      problems: this.problems,
+    };
   }
   restart(name: string | undefined) {
     return this.#answer(`restart ${String(name)}`, ["rust-analyzer"]);
@@ -57,21 +71,82 @@ function lspVim(): { v: Vim; host: FakeServers } {
 }
 
 describe(":lsp", () => {
-  it("lists the servers as a table, `:lsp` alone too", async () => {
+  it("shows the servers as they stand for the buffer in its output, `:lsp` alone too", () => {
     const { v, host } = lspVim();
     v.keys(":lsp<CR>");
-    expect(v.engine.waiting).toBe(true);
-    await flush();
+    // What the page holds now: nothing is waited for.
+    expect(v.engine.waiting).toBe(false);
     expect(host.asked).toEqual(["info"]);
-    expect(v.engine.message?.table?.title).toBe("言語サーバー");
+    expect(v.engine.message?.output).toBe(":lsp info");
+    expect(v.engine.message?.text).toBe(
+      [
+        "言語サーバー: a.rs (rust)",
+        "Name           Host               From  State    Root  Pid  Documents  Restarts  Reason",
+        "rust-analyzer  machine+toolchain  -     running  /w    42   2          0",
+      ].join("\n"),
+    );
+    // The notifications a server's part does not hear, each with why.
+    host.rows = [
+      {
+        ...RUNNING,
+        name: "copilot",
+        host: "ui",
+        ignored: [
+          { method: "statusNotification", reason: "the legacy form" },
+          { method: "didChangeStatus/v2", reason: "the same change again" },
+        ],
+      },
+    ];
+    v.keys(":lsp info<CR>");
+    expect(v.engine.message?.text.split("\n")[1]).toMatch(/Reason +Ignored$/u);
     expect(v.engine.message?.text).toContain(
-      "rust-analyzer  machine+toolchain  running  /w  42  2  0",
+      "statusNotification (the legacy form); didChangeStatus/v2 (the same change again)",
     );
     host.rows = [];
     v.keys(":lsp info<CR>");
-    await flush();
     expect(v.engine.message?.text).toBe(
       "このワークスペースには言語サーバーが設定されていません",
+    );
+    expect(v.engine.lastFailed).toBe(false);
+  });
+
+  it("says why each server is not serving the buffer, its language's first, then what keeps others away", () => {
+    const view: LspInfoView = {
+      buffer: "main.go",
+      language: "go",
+      rows: [
+        {
+          name: "pyright",
+          host: "machine+toolchain",
+          from: "settings",
+          state: "none",
+          reason: "it is not for go (it takes python)",
+          forLanguage: false,
+        },
+        {
+          name: "gopls",
+          host: "machine+toolchain",
+          from: "settings",
+          state: "none",
+          reason:
+            "root_required: none of go.work, go.mod is in /w/x or a folder above it",
+          forLanguage: true,
+        },
+      ],
+      problems: ["machine+toolchain: settings.toml: refused"],
+    };
+    expect(lspInfoText(view).split("\n")).toEqual([
+      "言語サーバー: main.go (go)",
+      "Name     Host               From      State  Root  Pid  Documents  Restarts  Reason",
+      "gopls    machine+toolchain  settings  none   -     -    -          -         root_required: none of go.work, go.mod is in /w/x or a folder above it",
+      "pyright  machine+toolchain  settings  none   -     -    -          -         it is not for go (it takes python)",
+      "",
+      "Problems:",
+      "  machine+toolchain: settings.toml: refused",
+    ]);
+    // Nothing but what keeps servers away is still said, never "none configured".
+    expect(lspInfoText({ ...view, rows: [] })).toContain(
+      "machine+toolchain: settings.toml: refused",
     );
   });
 

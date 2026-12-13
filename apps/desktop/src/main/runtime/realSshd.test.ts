@@ -437,7 +437,7 @@ describe.runIf(BUNDLED)("DevHub's own ssh, against a real sshd", () => {
 		// host. Only what reaching this sshd needs is added, as options.
 		const directory = join(makeSocketDir("real-system"), "c");
 		await mkdir(directory, { recursive: true, mode: 0o700 });
-		const said = await run(SSH, [
+		const reach = [
 			...sshOptionArgv(directory),
 			"-o",
 			`Port=${String(port)}`,
@@ -451,11 +451,19 @@ describe.runIf(BUNDLED)("DevHub's own ssh, against a real sshd", () => {
 			`UserKnownHostsFile=${join(scratch, "known_hosts")}`,
 			"-o",
 			"StrictHostKeyChecking=yes",
+		];
+		const said = await run(SSH, [
+			...reach,
 			"127.0.0.1",
 			"--",
 			"echo through the system config",
 		]);
-		await run(SSH, [...sshOptionArgv(directory), "-O", "exit", "127.0.0.1"]);
+		// The master it left is ended on the same options: its socket's
+		// name is a hash of the host, the port and the user, and without
+		// them `-O exit` asks a socket that is not there and the master
+		// (and its session in the sshd) outlive the run.
+		const ended = await run(SSH, [...reach, "-O", "exit", "127.0.0.1"]);
+		expect(ended.code, ended.stderr).toBe(0);
 		expect(said.stderr).not.toContain("Unsupported option");
 		expect(said.stderr).toBe("");
 		expect(said.stdout).toBe("through the system config\n");

@@ -106,6 +106,12 @@
   font-style: italic;
 }
 
+/* A code view's `/` `?` line: the one command line (`CommandLine.tsx`),
+   in the flow under the view. */
+.devhub-view-line {
+  padding: 4px 8px;
+}
+
 .devhub-extension-page-filter {
   padding: 4px 8px;
 }

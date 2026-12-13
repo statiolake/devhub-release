@@ -163,7 +163,7 @@ export function hostSessionCommand(
  * profile's as `profileProcess` made it (`process`), never the profile's own:
  * that is where a key given as plain text is refused.
  *
- * Only Claude, Codex, OpenCode and Cursor can be GUI Agents — the domain refuses any other kind
+ * Only the GUI kinds (`GUI_AGENT_KINDS`) can be GUI Agents — the domain refuses any other kind
  * a GUI presentation — so reaching another kind here is that rule broken.
  */
 export function guiAgentCli(
@@ -175,7 +175,9 @@ export function guiAgentCli(
 	const cli: AgentSessionCommand = {
 		file: profile.command,
 		args:
-			session === undefined || profile.kind === "cursor"
+			session === undefined ||
+			profile.kind === "cursor" ||
+			profile.kind === "acp"
 				? [...profile.args]
 				: withSession(profile.kind, profile.args, session),
 		env: { ...process.env },
@@ -194,6 +196,13 @@ export function guiAgentCli(
 			// `secrets`, read by the launch script, never an argument.
 			// A restart starts a new session: DevHub resumes none of Cursor's.
 			return { ...cli, args: [...cli.args, "acp"] };
+		case "acp":
+			// Any other ACP agent: the profile's command and arguments are the
+			// whole of how it is started on stdio (`agy acp`), and DevHub adds
+			// nothing to them. A key is never one of them: it is a variable
+			// from the profile's `secrets`, read by the launch script. The
+			// session is named in the handshake, never on the command line.
+			return cli;
 		default:
 			throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
 	}

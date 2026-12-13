@@ -2,8 +2,10 @@
  * `:lsp` (`docs/editor-extensions.md`, "What the client does"), after
  * Neovim 0.12's `:lsp`, over the Workspace's hosts (`ExContext.lsp`):
  *
- * - `:lsp info` (and `:lsp` alone): every server, one row per (name, root),
- *   with its host, state, pid, documents and restarts — a table;
+ * - `:lsp info` (and `:lsp` alone): every server the hosts are given, as
+ *   it stands for the current buffer — its state, and why when it is not
+ *   serving it — and what keeps other servers away (`lspInfoText`), in
+ *   the command output buffer, kept up to date while it is open;
  * - `:lsp restart [name]`: stop it and start it again, its documents
  *   opened again (every server without a name);
  * - `:lsp stop [name]`: stop it (every server without a name); a document
@@ -18,7 +20,7 @@
  * a host's refusal is an error in its words.
  */
 
-import type { ExContext, LspServerRow } from "../../context";
+import { LSP_INFO, lspInfoText } from "../../lspInfo";
 import { applyFormatting, formatOptions } from "../../formatting";
 import { noLanguageServer } from "../../languageFeatures";
 import { DEADLINE_MS, type Pending } from "../../pending";
@@ -54,55 +56,6 @@ export function lspWords(
   if (before.length === 0) return SUBCOMMANDS;
   if (before.length === 1 && NAMED.has(before[0]!)) return servers;
   return [];
-}
-
-function showInfo(ctx: ExContext, rows: readonly LspServerRow[]): void {
-  if (rows.length === 0) {
-    ctx.message("このワークスペースには言語サーバーが設定されていません");
-    return;
-  }
-  const line = (row: LspServerRow): string =>
-    [
-      row.name,
-      row.host,
-      row.state,
-      row.root ?? "-",
-      row.pid === undefined ? "-" : String(row.pid),
-      String(row.documents),
-      String(row.restarts),
-      row.message ?? "",
-    ].join("  ");
-  ctx.table(
-    {
-      title: "言語サーバー",
-      columns: [
-        { label: "名前" },
-        { label: "ホスト" },
-        { label: "状態" },
-        { label: "ルート" },
-        { label: "PID", align: "end" },
-        { label: "ドキュメント", align: "end" },
-        { label: "再起動", align: "end" },
-        { label: "メッセージ" },
-      ],
-      rows: rows.map((row) => ({
-        cells: [
-          row.name,
-          { text: row.host, dim: true },
-          row.state,
-          { text: row.root ?? "", dim: row.root === undefined },
-          row.pid === undefined ? "" : String(row.pid),
-          String(row.documents),
-          String(row.restarts),
-          { text: row.message ?? "", dim: true },
-        ],
-      })),
-    },
-    [
-      "Name  Host  State  Root  Pid  Documents  Restarts  Message",
-      ...rows.map(line),
-    ].join("\n"),
-  );
 }
 
 function acted(verb: string, names: readonly string[]): string {
@@ -153,11 +106,7 @@ export const lsp = defineEx({
     const wait = { deadlineMs: DEADLINE_MS.long };
     switch (sub) {
       case "info":
-        ctx.awaitResult(
-          asking(() => host.info(), "lsp info"),
-          showInfo,
-          wait,
-        );
+        ctx.output(lspInfoText(host.info()), LSP_INFO);
         return;
       case "restart":
       case "stop":

@@ -13,6 +13,7 @@
  */
 
 import type { Mode } from "../core/types";
+import type { StatusPart } from "./hosts";
 import {
   borders,
   layoutRects,
@@ -290,7 +291,8 @@ export interface StatusBar extends StatusLine {
   readonly largeFile?: { readonly label: string; readonly detail: string };
   /** The language servers that take the buffer's language, and their states. */
   readonly servers?: {
-    readonly label: string;
+    /** Each server's word, and the command a click on it runs (`HostsStatus`). */
+    readonly parts: readonly StatusPart[];
     readonly detail: string;
     /** Drawn in the warning role, or the error's (`HostsStatus`). */
     readonly tone?: "warning" | "error";

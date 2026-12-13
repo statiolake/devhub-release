@@ -66,6 +66,7 @@ import {
   sessionTitle,
   useSessionPreview,
 } from "./sessionRows";
+import { searchText } from "../../../model/fuzzy";
 
 /** What was chosen: the profile, how it is shown, and the session it goes on with. */
 export interface AgentChoice {
@@ -170,7 +171,7 @@ export function AgentProfilePicker({
         // differ — a second Claude with its own arguments, or a custom one
         // whose status will never be known.
         detail: kind === profile.displayName ? undefined : kind,
-        searchText: `new ${profile.displayName} ${profile.kind}`,
+        searchText: searchText(["new", profile.displayName, profile.kind]),
         accessory: presentationAccessory(profile),
       };
     });
@@ -204,7 +205,12 @@ export function AgentProfilePicker({
             id,
             label: `${profile.displayName} セッション: ${sessionTitle(session)}`,
             ...(detail === undefined ? {} : { detail }),
-            searchText: `${profile.displayName} ${session.worktree?.branch ?? session.branch ?? ""} ${session.agentName ?? ""} ${session.title}`,
+            searchText: searchText([
+              profile.displayName,
+              session.worktree?.branch ?? session.branch ?? "",
+              session.agentName ?? "",
+              session.title,
+            ]),
             accessory: presentationAccessory(profile),
           },
         });
@@ -462,6 +468,9 @@ function kindLabel(kind: AgentProfileKindWire): string {
       return "Cursor — 処理中と応答待ちのみ";
     case "opencode":
       return "OpenCode";
+    // Any agent declared by its ACP command (`agy acp`, …): GUI only.
+    case "acp":
+      return "ACP エージェント — GUI のみ";
     case "custom":
       return "その他 — 状態検出なし";
   }

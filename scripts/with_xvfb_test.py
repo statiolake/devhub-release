@@ -12,6 +12,7 @@ for good.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -153,6 +154,31 @@ class TestLocal(unittest.TestCase):
 		calls = [line for line in text.splitlines() if "xvfb-run" in line and not line.lstrip().startswith("#")]
 		self.assertEqual(calls, [])
 		self.assertIn("with-xvfb.sh", text)
+
+	def test_nothing_runs_xvfb_run(self) -> None:
+		"""No code, script or recipe in the tree starts xvfb-run.
+
+		The Xvfb a SIGTERM'd or SIGKILL'd xvfb-run leaves behind keeps every
+		descriptor it was given: a layout test killed at its timeout, or a
+		simulation started from a recipe under `flock`, held the lock of every
+		run waiting on it. Mentions in prose (what something ran under) are
+		not starts.
+		"""
+		root = SCRIPTS.parent
+		tracked = subprocess.run(
+			["git", "-c", "safe.directory=*", "ls-files", "-z"], cwd=root, capture_output=True, check=True
+		).stdout.decode().split("\0")
+		start = re.compile(r"xvfb-run\s+-|command -v xvfb-run|[\"']xvfb-run[\"']")
+		found = [
+			f"{name}:{number}: {line.strip()}"
+			for name in tracked
+			if name not in ("", "scripts/with_xvfb_test.py", "scripts/with-xvfb.sh") and (root / name).is_file()
+			for number, line in enumerate(
+				(root / name).read_text(errors="replace").splitlines(), 1
+			)
+			if start.search(line)
+		]
+		self.assertEqual(found, [])
 
 
 if __name__ == "__main__":

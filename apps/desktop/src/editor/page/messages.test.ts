@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Engine, Message } from "../core/engine";
-import { MessageCenter } from "./messages";
+import { MESSAGES_OUTPUT, MessageCenter } from "./messages";
 
 /** An engine as the message center reads it: its last message. */
 function engine(): { engine: Engine; say(message: Message): void } {
@@ -56,5 +56,29 @@ describe("a command line that said nothing", () => {
     // `:noh` after it says nothing: the message stays what it was
     expect(center.note(e.engine)).toBe(false);
     expect(center.shown).toBe('"a.txt" 2L, 7B 書込み');
+  });
+});
+
+describe("a command's output", () => {
+  it("of more than one line goes to its command's output buffer; one line stays the message line", () => {
+    const center = new MessageCenter();
+    const e = engine();
+    e.say({ text: "a\nb", error: false, output: ":ls" });
+    center.note(e.engine);
+    expect(center.shown).toBeUndefined();
+    expect(center.takeOutput()).toEqual({ command: ":ls", text: "a\nb" });
+    expect(center.takeOutput()).toBeUndefined();
+    // One line of the same command: the message line, no buffer.
+    e.say({ text: "a", error: false, output: ":ls" });
+    center.note(e.engine);
+    expect(center.shown).toBe("a");
+    expect(center.takeOutput()).toBeUndefined();
+    // More than one line no command named: the messages' buffer.
+    e.say({ text: "x\ny", error: false });
+    center.note(e.engine);
+    expect(center.takeOutput()).toEqual({
+      command: MESSAGES_OUTPUT,
+      text: "x\ny",
+    });
   });
 });

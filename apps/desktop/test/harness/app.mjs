@@ -200,11 +200,18 @@ export async function startApp(
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   };
-  // The app is its own group; this ends it if we end first (see the script).
-  spawn("/bin/sh", [watchGroup, String(process.pid), String(child.pid)], {
-    stdio: "ignore",
-    detached: true,
-  }).unref();
+  // The app is its own group, its tmux server outside it; this ends both if
+  // we end first (see the script).
+  const tmuxSocket = join(
+    paths.tmux,
+    `tmux-${String(process.getuid?.() ?? 0)}`,
+    `devhub-${PROFILE}`,
+  );
+  spawn(
+    "/bin/sh",
+    [watchGroup, String(process.pid), String(child.pid), tmux, tmuxSocket],
+    { stdio: "ignore", detached: true },
+  ).unref();
   // An app that never came up is ended here: the caller has no handle to.
   try {
     await waitForControlSocket();

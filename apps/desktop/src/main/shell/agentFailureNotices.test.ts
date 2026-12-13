@@ -135,6 +135,18 @@ describe("what a failure's toast offers", () => {
 		);
 	});
 
+	it("offers an ACP agent no terminal to sign in on: its command is a protocol server", () => {
+		const { notices, toast, buttons } = wired();
+		notices.observe([
+			agent(
+				{ code: "conversation_not_signed_in" },
+				{ profileId: "antigravity", profileKind: "acp" },
+			),
+		]);
+		expect(toast().actions).toEqual(["再試行"]);
+		expect(buttons.openTerminal).not.toHaveBeenCalled();
+	});
+
 	it("carries a conversation DevHub cannot follow on in a terminal, and no Restart", () => {
 		const { notices, toast, press, buttons } = wired();
 		notices.observe([agent({ code: "conversation_protocol_mismatch" })]);

@@ -148,6 +148,31 @@ export class BrokerEditor {
     });
   }
 
+  /**
+   * `settings.set` at a file: the extension's setting `key` (in full)
+   * as that file's buffer's own value in `workspace`'s Editor page
+   * (`null` drops it); refused without an Editor page.
+   */
+  async setBufferSetting(
+    caller: Caller,
+    workspace: string,
+    file: string,
+    key: string,
+    value: boolean | number | string | null,
+  ): Promise<void> {
+    const machine = await this.#inbound(caller, workspace, file);
+    const page = this.#broker.page(workspace);
+    if (page === undefined)
+      throw refused(
+        `${workspace} has no Editor page, so ${machine} has no buffer to set ${key} in`,
+      );
+    await page.request(
+      "editor/setBufferSetting",
+      { file: machine, key, value },
+      PAGE_TIMEOUT_MS,
+    );
+  }
+
   /** An Editor page of `workspace` attached: what is kept for it, drawn there. */
   pageAttached(workspace: string, page: RpcPeer): void {
     for (const kept of this.#kept.values()) {

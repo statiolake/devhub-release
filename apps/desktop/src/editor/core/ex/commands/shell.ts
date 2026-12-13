@@ -16,16 +16,16 @@
  * - **Expansion** (`expandShellBang`, then `expandShellPercent`): `!` is the
  *   previous command (`:!!`, E34 without one), `%` the file (with `:p :h :t
  *   :r :e`, E499 without one), `\!` and `\%` themselves.
- * - **`:!cmd`**: the output (and `shell returned N`) in the pager.
+ * - **`:!cmd`**: the output (and `shell returned N`) in the `:!` output buffer.
  * - **Filter** (`:{range}!cmd`): the range's lines are the command's input;
  *   its output replaces them, but only when it exits with 0 (Vim replaces
- *   them with its error text as well; here the output goes to the pager and
+ *   them with its error text as well; here the output goes to the `:!` output buffer and
  *   the command fails). One process per span (N cursors: `:.!cmd` filters
  *   each cursor's line), all applied together.
  * - **`:r !cmd`**: one process; its lines go below each span's last line
  *   (line 0: the top).
  * - **`:[range]w !cmd`**: one process, the lines of the spans (default the
- *   whole buffer) as its input; its output in the pager.
+ *   whole buffer) as its input; its output in the `:!` output buffer.
  *
  * `:r` and `:w` themselves are E3's (`ex/commands/files.ts`), which calls
  * `readShellCommand` / `readFromShell` and `writeShellCommand` /
@@ -249,7 +249,7 @@ function textOf(ctx: CommandContext, span: Span): string {
   return out;
 }
 
-/** What the pager shows: the command, what it printed, how it ended. */
+/** The output buffer's text: the command, what it printed, how it ended. */
 function report(command: string, result: ShellResultLike): string {
   const lines = [`:!${command}`, ...linesOf(result.output)];
   if (result.code !== 0) {
@@ -344,7 +344,7 @@ function filter(
     (c, results) => {
       const failed = results.find((r) => r.code !== 0);
       if (failed) {
-        c.output(report(cmd, failed));
+        c.output(report(cmd, failed), ":!");
         c.fail();
         return;
       }
@@ -390,7 +390,7 @@ export const shell = defineEx({
     }
     const cmd = prepared.cmd;
     ctx.shell.run([requestOf(ctx, prepared)], (c, [result]) => {
-      c.output(report(cmd, result));
+      c.output(report(cmd, result), ":!");
     });
   },
 });
@@ -466,7 +466,7 @@ export function readFromShell(
         primarySpan(c, spans),
       );
     }
-    if (result.code !== 0) c.output(report(cmd, result));
+    if (result.code !== 0) c.output(report(cmd, result), ":!");
   });
 }
 
@@ -483,6 +483,6 @@ export function writeToShell(
     .map((span) => textOf(ctx, span))
     .join("");
   ctx.shell.run([requestOf(ctx, prepared, input)], (c, [result]) => {
-    c.output(report(cmd, result));
+    c.output(report(cmd, result), ":!");
   });
 }

@@ -20,21 +20,11 @@ describe(":reg and :di", () => {
     );
   });
 
-  it("is a table: the name and the contents monospace, the type in words", () => {
+  it("is the :reg output, one line a message", () => {
     const v = vim("|a b\nc").keys('"ayw:reg a<CR>');
-    expect(v.engine.message?.table).toEqual({
-      title: "レジスタ",
-      columns: [{ label: "名前" }, { label: "種類" }, { label: "内容" }],
-      rows: [
-        {
-          cells: [
-            { text: '"a', mono: true },
-            { text: "characters", dim: true },
-            { text: "a ", mono: true },
-          ],
-        },
-      ],
-    });
+    expect(text(v)).toBe('Type Name Content\n  c  "a   a ');
+    // One buffer per command, whichever of its names ran it.
+    expect(v.engine.message?.output).toBe(":registers");
   });
 
   it("only the names given", () => {
@@ -50,18 +40,10 @@ describe(":marks", () => {
     expect(text(v)).toContain(" a      2    3 bc");
   });
 
-  it("is a table, the line's text monospace", () => {
+  it("is the :marks output", () => {
     const v = vim("a\n  |bc").keys("lma:marks a<CR>");
-    expect(v.engine.message?.table?.rows).toEqual([
-      {
-        cells: [
-          { text: "a", mono: true },
-          "2",
-          "3",
-          { text: "bc", mono: true },
-        ],
-      },
-    ]);
+    expect(text(v)).toBe("mark line  col file/text\n a      2    3 bc");
+    expect(v.engine.message?.output).toBe(":marks");
   });
 
   it("filters, and says when none match", () => {

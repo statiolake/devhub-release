@@ -31,7 +31,6 @@ let started = 0;
 /** The area's half of the window's bridge. */
 const BRIDGE = {
   onFocusAddress: () => () => undefined,
-  onEditorTheme: () => () => undefined,
   startSidePages: () => {
     started += 1;
   },

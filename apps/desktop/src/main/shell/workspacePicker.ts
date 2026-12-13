@@ -26,7 +26,7 @@ import type {
 } from "../../model/config.js";
 import { expandDateTemplate } from "../../model/dateTemplate.js";
 import type { WorkspacePickerEvent } from "../../ipc/contract.js";
-import { score } from "../../model/fuzzy.js";
+import { fuzzyMatch } from "../../model/fuzzy.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
 
 const MAX_CANDIDATES = 1000;
@@ -73,15 +73,6 @@ export function startWorkspacePicker(
 	 * day's folder and not two.
 	 */
 	now: () => Date = () => new Date(),
-	/**
-	 * The local folders open as Workspaces right now.
-	 *
-	 * A Workspace opened with "Other…" is in no source, so without these it
-	 * would be on the Sidebar and unreachable from this list until it was
-	 * closed. They are offered after every source (the rank past the last), so
-	 * a folder a source also names keeps the place Settings gave it.
-	 */
-	openFolders: readonly string[] = [],
 ): () => void {
 	const state: RunState = {
 		operationId,
@@ -127,8 +118,9 @@ export function startWorkspacePicker(
 				state.truncated = true;
 				return;
 			}
-			const value = score(path, query);
-			if (value === 0) return;
+			const match = fuzzyMatch(query, path, { path: true });
+			if (match === undefined) return;
+			const value = match.score;
 			seen.add(path);
 			state.candidateCount += 1;
 			// A folder that is not there yet is no checkout of anything.
@@ -148,11 +140,6 @@ export function startWorkspacePicker(
 				worktree,
 			});
 		};
-	};
-
-	const offerOpenFolders = async (): Promise<void> => {
-		const offer = offerFrom("open-workspaces", config.workspaceSources.length);
-		for (const path of openFolders) await offer(path, basename(path) || path);
 	};
 
 	const runSource = async (
@@ -197,7 +184,6 @@ export function startWorkspacePicker(
 	// order of `workspace_sources` is the order the person wrote in Settings.
 	void Promise.all([
 		...config.workspaceSources.map((source, rank) => runSource(source, rank)),
-		offerOpenFolders(),
 	]).then(() => {
 		if (state.cancelled) {
 			emit({ kind: "cancelled", operationId, sequence: next() });

@@ -168,7 +168,7 @@ describe(":machine", () => {
 });
 
 describe(":!cmd", () => {
-  it("runs the command and shows its output in the pager", () => {
+  it("runs the command and shows its output in the `:!` output buffer", () => {
     const { v, sh } = shellVim("|a\nb");
     v.keys(":!echo hi<CR>");
     expect(sh.started[0].requests).toEqual([{ command: "echo hi" }]);
@@ -179,14 +179,14 @@ describe(":!cmd", () => {
     v.is("|a\nb");
   });
 
-  it("says it as a command's output (monospace in the panel), not a listing", () => {
+  it("says it as the `:!` command's output", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!ls<CR>");
     sh.answer("x\n");
     expect(v.engine.message).toEqual({
       text: ":!ls\nx",
       error: false,
-      output: true,
+      output: ":!",
     });
   });
 

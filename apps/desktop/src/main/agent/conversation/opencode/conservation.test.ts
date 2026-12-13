@@ -10,7 +10,7 @@ import {
 	BareFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
-import { OpenCodeAdapter } from "./adapter.js";
+import { AcpAdapter } from "../acp/adapter.js";
 
 interface Crossed {
 	readonly dir: "in" | "out";
@@ -35,10 +35,11 @@ const OPEN = TURN.slice(
 );
 
 const fresh = () =>
-	new OpenCodeAdapter({
+	new AcpAdapter({
 		clientVersion: "0.1.0",
 		cwd: "/home/user/project",
 		resumeSessionId: undefined,
+		kind: "opencode",
 	});
 
 /** A captured answer, put to the call `request` made. */

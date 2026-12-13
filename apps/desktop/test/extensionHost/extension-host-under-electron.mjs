@@ -836,7 +836,7 @@ exports.activate = (ctx) => ctx.log.info(
         .get("ui")
         .rpc.request("lsp/servers", null, 30_000);
       assert.deepEqual(servers, [
-        { name: "ghost", languages: ["*"], state: "idle" },
+        { name: "ghost", languages: ["*"], from: "me/ghost", state: "idle" },
       ]);
       const open = (page, path) =>
         page.peers.get("ui").rpc.notify("doc/open", {
@@ -894,8 +894,8 @@ exports.activate = (ctx) => ctx.log.info(
       await until(
         "both didOpens in the trace",
         () =>
-          traced().filter((e) => e.method === "textDocument/didOpen")
-            .length === 2,
+          traced().filter((e) => e.method === "textDocument/didOpen").length ===
+          2,
       );
       const entries = traced();
       const asked = entries.find(
@@ -918,7 +918,10 @@ exports.activate = (ctx) => ctx.log.info(
       assert.doesNotMatch(said, /s3cret-api-key|pw-in-url/u);
       assert.ok(
         entries.some(
-          (e) => e.kind === "system" && e.source === "devhub" && /started/u.test(e.text ?? ""),
+          (e) =>
+            e.kind === "system" &&
+            e.source === "devhub" &&
+            /started/u.test(e.text ?? ""),
         ),
         "the process's start is in the trace",
       );
@@ -948,6 +951,160 @@ exports.activate = (ctx) => ctx.log.info(
           },
         ],
       );
+    } finally {
+      hosts.dispose();
+    }
+  });
+
+  await test("LSP info: the real Workspace host says how each server stands for a document, and why: no program on PATH, no root, a folder not trusted; and the refused settings beside them", async () => {
+    await buildExtensionHost(HOST_DIRECTORY);
+    const local = new LocalRuntime();
+    const fake = new URL(
+      "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
+      import.meta.url,
+    ).pathname;
+    const folder = join(scratch, "standing");
+    mkdirSync(folder, { recursive: true });
+    const untrusted = join(scratch, "untrusted.jsonl");
+    const server = (name, extra) => ({
+      name,
+      source: { kind: "settings" },
+      languages: ["go"],
+      rootMarkers: [],
+      rootRequired: false,
+      disable: [],
+      settings: {},
+      initOptions: {},
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+      ...extra,
+    });
+    const refusal =
+      "settings.toml: editor.language_servers.gopls.root_markers は拒否されました（3 行目、1 列目）: invalid_type。DevHub は最後に受け付けた設定で動作し続けています。";
+    const hosts = new ExtensionHosts({
+      channel: electronChannel,
+      launchUiHost: electronUiHost,
+      extensions: {
+        config: () => ({ extensions: [] }),
+        deliver: () => Promise.reject(new Error("not delivered here")),
+        runUi: () => Promise.reject(new Error("no ui part runs here")),
+        uiHostGone: () => undefined,
+      },
+      places: (workspace) =>
+        Promise.resolve({
+          info: {
+            id: workspace,
+            label: workspace,
+            folder,
+            machine: { kind: "local" },
+          },
+          machine: local,
+          toolchain: local,
+        }),
+      hostProgram: hostProgramOn(local.id),
+      hostDigest: () => appHostScript().then((script) => script.sha256),
+      uiNode: () => local.nodeProgram(),
+      languageServers: (_workspace, roles) =>
+        Promise.resolve(
+          roles.includes("toolchain")
+            ? [
+                server("missing", { command: ["no-such-language-server-xyz"] }),
+                server("rooted", {
+                  command: [
+                    process.execPath,
+                    fake,
+                    join(scratch, "rooted.jsonl"),
+                  ],
+                  rootMarkers: ["go.mod"],
+                  rootRequired: true,
+                }),
+                server("untrusted", {
+                  command: [process.execPath, fake, untrusted],
+                }),
+              ]
+            : [],
+        ),
+      settingsRefusal: () => refusal,
+      // The untrusted server's words are the folder's, which is not trusted.
+      programsCovered: (_workspace, targets) =>
+        Promise.resolve(
+          targets.map((target) =>
+            target === untrusted
+              ? `${folder} is not trusted: DevHub runs no program of it until it is`
+              : undefined,
+          ),
+        ),
+      serverProblems: () => undefined,
+      now: () => Date.now(),
+      log: (line) => console.log(`# ${line}`),
+    });
+    const page = testPage();
+    const heard = [];
+    const deliver = page.deliver;
+    page.deliver = (end, port) => {
+      if (end.peer.kind === "ui") {
+        deliver(end, port);
+        return;
+      }
+      const rpc = new RpcPeer(channelOfPort(port), {
+        name: "host",
+        anomaly: () => undefined,
+      });
+      rpc.on("lsp/standing", (params) => heard.push(params));
+      page.peers.set(end.peer.roles.join("+"), {
+        generation: end.generation,
+        rpc,
+      });
+    };
+    try {
+      hosts.sync(["w1"], new Set(["w1"]));
+      hosts.attachPage("w1", page);
+      await until("the Workspace's host end", () =>
+        page.peers.has("machine+toolchain"),
+      );
+      const host = page.peers.get("machine+toolchain").rpc;
+      const { servers, problems } = await host.request(
+        "lsp/servers",
+        null,
+        30_000,
+      );
+      assert.deepEqual(
+        servers.map((one) => one.name),
+        ["missing", "rooted", "untrusted"],
+      );
+      assert.deepEqual(problems, [refusal]);
+      host.notify("doc/open", {
+        doc: 1,
+        file: { on: "machine", path: join(folder, "main.go") },
+        language: "go",
+        version: 1,
+        text: "package main\n",
+        eol: "\n",
+      });
+      const now = () =>
+        new Map(
+          (heard.filter((one) => one.doc === 1).at(-1)?.servers ?? []).map(
+            (one) => [one.name, one],
+          ),
+        );
+      await until(
+        "every server's standing settled",
+        () =>
+          now().get("missing")?.state === "failed" &&
+          now().get("untrusted")?.state === "failed",
+      );
+      const stood = now();
+      assert.match(
+        stood.get("missing").reason,
+        /no-such-language-server-xyz was not found on PATH \(searched /u,
+      );
+      assert.deepEqual(stood.get("rooted"), {
+        name: "rooted",
+        state: "none",
+        reason: `root_required: none of go.mod is in ${folder} or a folder above it`,
+      });
+      assert.match(stood.get("untrusted").reason, /is not trusted/u);
+      // Nothing was spawned for the untrusted server.
+      assert.equal(existsSync(untrusted), false);
     } finally {
       hosts.dispose();
     }

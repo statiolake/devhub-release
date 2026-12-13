@@ -43,6 +43,8 @@ const editor = {
   },
   persistEditorSetting: (key, value, language) =>
     ipcRenderer.invoke(channels.persistEditorSetting, key, value, language),
+  commandLineEntries: () => ipcRenderer.invoke(channels.commandLineEntries),
+  runCommandLine: (line) => ipcRenderer.invoke(channels.runCommandLine, line),
   // A dropped file's path, as the real bridge reads it.
   pathForFile: (file) => webUtils.getPathForFile(file),
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),

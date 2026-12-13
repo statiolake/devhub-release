@@ -3,10 +3,10 @@
  * chrome"): in the line of VS Code, never of a terminal. The
  * tab strip (one tab per tab page), a slim title over each window when the
  * tab page is split, the separators, the status bar along the bottom, the
- * command line while `:` is typed (`ExLine.tsx`) and the search field
- * while `/` `?` is (`CommandLine.tsx`), a one-line
- * message in the status bar, a command's question (`Question.tsx`), and the
- * panel for a listing or an output (`Panel.tsx`). An error is none of these:
+ * command line while `:` `/` `?` is typed (`CommandLine.tsx`), a one-line
+ * message in the status bar and a command's question (`Question.tsx`). A
+ * command's output of more than one line is no chrome: it is a buffer in a
+ * window (`session/output.ts`). An error is none of these:
  * it is DevHub's notice (`notices.ts`). All of it is placed from
  * `frames.ts`, in DevHub's UI font; the editors themselves are the
  * controller's, outside React.
@@ -18,6 +18,7 @@
  */
 
 import {
+  Fragment,
   useRef,
   useState,
   useSyncExternalStore,
@@ -27,7 +28,6 @@ import {
 import type { Rect } from "../session/layout";
 import { box, CommandLine } from "./CommandLine";
 import type { EditorController } from "./controller";
-import { ExLine } from "./ExLine";
 import { FileGlyph } from "./fileTree/icons";
 import {
   CONFLICT_FLAG,
@@ -38,10 +38,7 @@ import {
   type TabLineItem,
 } from "./frames";
 import { Float } from "./Float";
-import { Panel } from "./Panel";
 import { Question } from "./Question";
-
-export { COMMAND_LINE_INPUT } from "./CommandLine";
 
 /** A press on the chrome that leaves the focus where it is (the editor keeps the keys). */
 const keepFocus = (event: MouseEvent) => {
@@ -102,34 +99,25 @@ export function Chrome({
         rect={frames.statusBar}
         status={chrome.statusBar}
         message={chrome.awaited !== undefined ? undefined : chrome.message}
+        onCommand={(command) => {
+          controller.runStatusCommand(command);
+        }}
       />
       {chrome.question !== undefined ? (
         <Question area={frames.windowArea} question={chrome.question} />
       ) : null}
-      {chrome.awaited === ":" ? (
-        <ExLine
-          key={chrome.lineSerial}
-          rect={commandInputRect(
-            chrome.awaited,
-            frames,
-            current?.editor ?? frames.windowArea,
-          )}
-          start={chrome.lineStart}
-          note={chrome.lineNote}
-          controller={controller}
-        />
-      ) : chrome.awaited === undefined ? null : (
+      {chrome.awaited === undefined ? null : (
         <CommandLine
           key={chrome.lineSerial}
+          kind={chrome.awaited}
           rect={commandInputRect(
             chrome.awaited,
             frames,
             current?.editor ?? frames.windowArea,
           )}
-          kind={chrome.awaited}
           start={chrome.lineStart}
           note={chrome.lineNote}
-          controller={controller}
+          context={controller.lineContext(chrome.awaited)}
         />
       )}
       {chrome.float === undefined ? null : (
@@ -146,13 +134,6 @@ export function Chrome({
           onClose={() => {
             controller.closeFloat();
           }}
-        />
-      )}
-      {chrome.pager === undefined ? null : (
-        <Panel
-          message={chrome.pager}
-          area={frames.windowArea}
-          controller={controller}
         />
       )}
     </>
@@ -497,10 +478,13 @@ function StatusBar({
   rect,
   status,
   message,
+  onCommand,
 }: {
   readonly rect: Rect;
   readonly status: StatusBarState | undefined;
   readonly message: string | undefined;
+  /** A server's word was clicked: the command its part declared. */
+  readonly onCommand: (command: string) => void;
 }) {
   return (
     <div
@@ -599,7 +583,24 @@ function StatusBar({
                 className="devhub-editor-statusbar-servers"
                 data-tone={status.servers.tone}
               >
-                {status.servers.label}
+                {status.servers.parts.map((part, at) => (
+                  <Fragment key={at}>
+                    {at === 0 ? null : ", "}
+                    {part.command === undefined ? (
+                      part.text
+                    ) : (
+                      <button
+                        type="button"
+                        className="devhub-editor-statusbar-command"
+                        onClick={() => {
+                          onCommand(part.command!);
+                        }}
+                      >
+                        {part.text}
+                      </button>
+                    )}
+                  </Fragment>
+                ))}
               </span>
             )}
           </span>

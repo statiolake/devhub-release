@@ -5,7 +5,6 @@
  * Vim computes them.
  */
 
-import type { Table, TableRow } from "../core/table";
 import { vcolOf } from "../core/text";
 import type { CursorPlaces, Pos } from "../core/types";
 import {
@@ -268,60 +267,6 @@ export function formatBufferLine(session: Session, entry: BufferEntry): string {
   const line = entry.lastCursor?.lineNumber ?? 0;
   const current = entry.number === currentWindow(session).buffer;
   return `${head}${" ".repeat(pad)}行 ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
-}
-
-/** What a buffer's flags say, in words (`:ls`'s table). */
-function bufferState(session: Session, entry: BufferEntry): string {
-  const win = currentWindow(session);
-  return [
-    entry.number === win.buffer
-      ? "current"
-      : entry.number === win.alternate
-        ? "alternate"
-        : undefined,
-    isShown(session, entry.number)
-      ? "shown"
-      : entry.loaded
-        ? "hidden"
-        : undefined,
-    entry.modified ? "modified" : undefined,
-    entry.readOnly === true ? "read-only" : undefined,
-    entry.on === "toolchain" ? "container" : undefined,
-    entry.listed ? undefined : "unlisted",
-  ]
-    .filter((word) => word !== undefined)
-    .join(", ");
-}
-
-/** `:ls` as a table: number, name, state, line; the current buffer marked. */
-export function bufferTable(
-  session: Session,
-  entries: readonly BufferEntry[],
-): Table {
-  const win = currentWindow(session);
-  const rows = entries.map((entry): TableRow => {
-    const line = entry.lastCursor?.lineNumber ?? 0;
-    const current = entry.number === win.buffer;
-    return {
-      cells: [
-        String(entry.number),
-        bufferName(session, entry),
-        { text: bufferState(session, entry), dim: true },
-        String(current || entry.loaded ? Math.max(line, 1) : line),
-      ],
-      ...(current ? { current } : {}),
-    };
-  });
-  return {
-    title: "バッファ",
-    columns: [
-      { label: "No.", align: "end" },
-      { label: "名前" },
-      { label: "状態" },
-      { label: "行", align: "end" },
-    ],
-    rows,
-  };
 }
 
 /**

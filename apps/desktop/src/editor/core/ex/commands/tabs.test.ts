@@ -140,7 +140,7 @@ describe(":tabc :tabo :tabm :tabs", () => {
     expect(v.engine.lastFailed).toBe(true);
   });
 
-  it(":tabs lists the pages in the pager", () => {
+  it(":tabs lists the pages in its output buffer", () => {
     const { v } = four();
     v.keys(":tabs<CR>");
     const message = v.engine.message;
