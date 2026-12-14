@@ -43,6 +43,7 @@ function editFound(ctx: ExContext, found: Found): void {
 
 export const buffer = defineEx({
   name: "buffer",
+  title: "番号か名前のバッファに切り替える",
   abbrev: "b",
   bang: true,
   bar: true,
@@ -92,6 +93,7 @@ function step(ctx: ExContext, sign: 1 | -1, arg: string): void {
 
 export const bnext = defineEx({
   name: "bnext",
+  title: "次のバッファ",
   abbrev: "bn",
   bang: true,
   bar: true,
@@ -101,6 +103,7 @@ export const bnext = defineEx({
 
 export const bprevious = defineEx({
   name: "bprevious",
+  title: "前のバッファ",
   abbrev: "bp",
   bang: true,
   bar: true,
@@ -110,6 +113,7 @@ export const bprevious = defineEx({
 
 export const bNext = defineEx({
   name: "bNext",
+  title: "前のバッファ（:bprevious と同じ）",
   abbrev: "bN",
   bang: true,
   bar: true,
@@ -123,6 +127,7 @@ function edge(ctx: ExContext, last: boolean): void {
 
 export const bfirst = defineEx({
   name: "bfirst",
+  title: "最初のバッファ",
   abbrev: "bf",
   bang: true,
   bar: true,
@@ -132,6 +137,7 @@ export const bfirst = defineEx({
 
 export const brewind = defineEx({
   name: "brewind",
+  title: "最初のバッファ（:bfirst と同じ）",
   abbrev: "br",
   bang: true,
   bar: true,
@@ -141,6 +147,7 @@ export const brewind = defineEx({
 
 export const blast = defineEx({
   name: "blast",
+  title: "最後のバッファ",
   abbrev: "bl",
   bang: true,
   bar: true,
@@ -164,6 +171,7 @@ function list(ctx: ExContext): void {
 
 export const ls = defineEx({
   name: "ls",
+  title: "バッファの一覧",
   bang: true,
   bar: true,
   args: "raw",
@@ -172,6 +180,7 @@ export const ls = defineEx({
 
 export const files = defineEx({
   name: "files",
+  title: "バッファの一覧（:ls と同じ）",
   bang: true,
   bar: true,
   args: "raw",
@@ -180,6 +189,7 @@ export const files = defineEx({
 
 export const buffers = defineEx({
   name: "buffers",
+  title: "バッファの一覧（:ls と同じ）",
   bang: true,
   bar: true,
   args: "raw",
@@ -235,6 +245,7 @@ function remove(ctx: ExContext, wipe: boolean): void {
 
 export const bdelete = defineEx({
   name: "bdelete",
+  title: "バッファを一覧から外して閉じる",
   range: "number",
   abbrev: "bd",
   bang: true,
@@ -246,6 +257,7 @@ export const bdelete = defineEx({
 
 export const bwipeout = defineEx({
   name: "bwipeout",
+  title: "バッファを閉じ、マークなどの記録も消す",
   range: "number",
   abbrev: "bw",
   bang: true,

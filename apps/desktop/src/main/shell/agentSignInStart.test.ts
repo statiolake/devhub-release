@@ -35,7 +35,7 @@ import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { FakePtyServer } from "../pty/fakePtyServer.js";
 import { agents } from "./adapters.js";
 import { wireAgents } from "./agentWiring.js";
 
@@ -114,7 +114,8 @@ function wired() {
 	);
 	const sessionsMade: string[] = [];
 	const changed: RuntimeId[] = [];
-	const launchAgent = async () => {
+	const server = new FakePtyServer();
+	server.spawn = async () => {
 		const made = await machine.exec({
 			argv: ["/bin/echo", "made"],
 			deadline: OperationDeadline.in(500),
@@ -128,8 +129,7 @@ function wired() {
 		sessionsMade.push(made.stdout.toString("utf8").trim());
 	};
 	const wiring = wireAgents({
-		runtimeFor: () =>
-			Promise.resolve({ launchAgent } as unknown as TmuxTerminalRuntime),
+		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineOf: () => machine.id,
 		machineRuntime: () =>

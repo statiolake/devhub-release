@@ -118,6 +118,32 @@ describe("what is offered", () => {
     expect(texts("set editor.tab_width")).toEqual(["editor.tab_width"]);
   });
 
+  it("a setting: its value in effect at the right; beside, its key, description, type, default, value and source", () => {
+    const site = completionSite("set editor.tab_w", 16, registry)!;
+    const [one] = candidatesAt(site, {
+      ...source,
+      resolve: (name) => ({
+        value: name === "editor.tab_width" ? 2 : undefined,
+        source: "buffer",
+      }),
+    });
+    expect(one?.detail).toBe("2");
+    expect(one?.signature).toBe("editor.tab_width");
+    const lines = one?.description?.split("\n") ?? [];
+    expect(lines[0]).toBe(registry.option("editor.tab_width")?.description);
+    expect(lines.slice(2)).toEqual([
+      "```text",
+      expect.stringMatching(/^type: a whole number/u),
+      "default: 4",
+      "value: 2 (this buffer)",
+      "```",
+    ]);
+    // Not known (no page to resolve it in): no value, the rest still said.
+    const [bare] = candidatesAt(site, source);
+    expect(bare?.detail).toBeUndefined();
+    expect(bare?.description).toContain("default: 4");
+  });
+
   it("settings that admit the command's scope (:setlanguage, :setwindow)", () => {
     expect(texts("setlanguage editor.ignore")).toEqual([]);
     expect(texts("setlanguage editor.tab")).toEqual(["editor.tab_width"]);
@@ -158,6 +184,7 @@ describe("an extension's command", () => {
     const withDocker = registry.with([
       defineEx({
         name: "Docker",
+        title: "Docker",
         args: "raw",
         complete: "extension",
         run() {},

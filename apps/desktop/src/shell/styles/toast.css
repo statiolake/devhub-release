@@ -49,47 +49,46 @@
 }
 
 .toast {
-  /* Row 1: mark, summary, actions, close. Row 2: the detail, under the summary
-     and the actions both. */
+  /* VS Code's notification on Atom's card (`docs/design-language.md`
+     "Notice"): the mark, the summary and the close button on the first
+     row; the detail under the summary; the actions on a row of their own
+     at the foot, ending at the right, so the summary has the whole width
+     and the buttons never squeeze it. */
   display: grid;
   align-items: start;
-  grid-template-columns: 16px minmax(0, 1fr) auto 20px;
+  grid-template-columns: var(--space-5) minmax(0, 1fr) auto;
   grid-template-areas:
-    "mark summary actions close"
-    ". detail detail close";
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+    "mark summary close"
+    ". detail ."
+    ". actions actions";
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--raised);
   box-shadow: var(--shadow-raised);
-  gap: var(--space-2);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
 }
 
-/* The one place a notice takes a colour: the mark, and only when something
-   actually failed. A standing condition is not an error the person caused, so
-   it stays in the quiet ink the Sidebar's own notes use. */
+/* A notice takes its severity's colour in its mark only (a notice's info
+   blue, a failure's red), and a failure its edge too: what failed is what
+   the person may be waiting on. */
 .toast[role="alert"] {
-  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  border-color: color-mix(in oklab, var(--severity-error) 38%, transparent);
 }
 
+/* The notice's kind: its severity's codicon on the severity's wash, a
+   small rounded square — Atom's notification icon, the completion menu's
+   kind badge. */
 .toast-mark {
   display: flex;
-  width: 16px;
-  height: 16px;
+  width: var(--space-5);
+  height: var(--space-5);
   grid-area: mark;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  margin-top: 1px;
-  background: var(--wash);
-  color: var(--secondary);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.toast[role="alert"] .toast-mark {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-  color: var(--danger);
+  border-radius: var(--radius-tag);
+  background: var(--severity-wash);
 }
 
 .toast-summary {
@@ -100,8 +99,10 @@
   user-select: text;
   overflow-wrap: anywhere;
   color: var(--primary);
-  font-size: 13px;
-  line-height: 1.35;
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  /* The mark's height: a one-line summary centres on it. */
+  line-height: var(--space-5);
   text-wrap: pretty;
 }
 
@@ -110,74 +111,36 @@
 .toast-detail {
   grid-area: detail;
   min-width: 0;
-  margin: 2px 0 0;
+  margin: 0;
   cursor: text;
   user-select: text;
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.4;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 
+/* The actions are the one button (`.mac-button`); the first is the
+   notice's own answer, the default (VS Code's primary button). */
 .toast-actions {
   display: flex;
   grid-area: actions;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-1);
+  margin-top: var(--space-2);
+  gap: var(--space-2);
 }
 
-.toast-action {
-  padding: 3px var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--primary);
-  font-size: 12px;
-  transition: background 120ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.toast-action:hover {
-  background: var(--wash);
-}
-
-.toast-action:active {
-  background: var(--wash-strong);
-}
-
+/* The close button is the one icon button, on the summary's line. */
 .toast-close {
-  display: flex;
-  width: 20px;
-  height: 20px;
   grid-area: close;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-control);
-  background: transparent;
   color: var(--tertiary);
 }
 
-.toast-close svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentcolor;
-  stroke-linecap: round;
-  stroke-width: 1.5;
-}
-
-.toast-close:hover {
-  background: var(--wash);
-  color: var(--primary);
-}
-
 /* The keyboard reaches every toast, so every toast has to show where it is. */
-.toast:focus-visible,
-.toast-action:focus-visible,
-.toast-close:focus-visible {
+.toast:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 0;
 }

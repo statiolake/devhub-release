@@ -13,7 +13,7 @@
  */
 
 import type { Mode } from "../core/types";
-import type { StatusPart } from "./hosts";
+import type { HostsStatus } from "./hosts";
 import {
   borders,
   layoutRects,
@@ -31,8 +31,23 @@ import {
 } from "../session/model";
 import { tabLabel } from "../session/tabs";
 import { windowsOf } from "../session/layout";
+import { TAB_STRIP_HEIGHT } from "../../shell/components/tabStrip/metrics";
 
-export const TAB_STRIP_HEIGHT = 35;
+/** A rectangle of the page as an element's place (`position: absolute`). */
+export const box = (
+  r: Rect,
+): {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+} => ({
+  left: r.x,
+  top: r.y,
+  width: r.width,
+  height: r.height,
+});
+
 export const WINDOW_TITLE_HEIGHT = 22;
 export const STATUS_BAR_HEIGHT = 22;
 export const SEPARATOR_WIDTH = 1;
@@ -289,20 +304,14 @@ export interface StatusBar extends StatusLine {
   readonly waiting?: string;
   /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
   readonly largeFile?: { readonly label: string; readonly detail: string };
-  /** The language servers that take the buffer's language, and their states. */
-  readonly servers?: {
-    /** Each server's word, and the command a click on it runs (`HostsStatus`). */
-    readonly parts: readonly StatusPart[];
-    readonly detail: string;
-    /** Drawn in the warning role, or the error's (`HostsStatus`). */
-    readonly tone?: "warning" | "error";
-  };
+  /** The language servers that take the buffer's language, and their states (`HostsStatus`). */
+  readonly servers?: HostsStatus["servers"];
   /** The buffer's errors and warnings from its servers and extensions, as VS Code counts them. */
   readonly diagnostics?: {
-    readonly label: string;
+    readonly errors: number;
+    readonly warnings: number;
+    /** Every severity's count in words: the tooltip. */
     readonly detail: string;
-    /** There is an error: drawn in the error role, else the warning's. */
-    readonly errors: boolean;
   };
   /** A Workspace's extension host, or the UI host, disconnected or down. */
   readonly hosts?: { readonly label: string; readonly detail: string };

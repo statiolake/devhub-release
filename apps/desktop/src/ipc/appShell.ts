@@ -12,6 +12,7 @@
  * snapshot from either implementation reads the same.
  */
 
+import type { WorkspaceLayout } from "../model/layoutTree.js";
 import type { TaskCommandsWire } from "./extensionManifest.js";
 
 export const APP_SHELL_SCHEMA_VERSION = 1 as const;
@@ -1385,6 +1386,8 @@ export interface WorkspaceWire {
 	readonly pinned?: true;
 	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
 	readonly sideTab?: Exclude<SideTabWire, "terminal">;
+	/** Its terminal's layout (`model/layoutTree.ts`); absent while it has none. */
+	readonly terminalLayout?: WorkspaceLayout;
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`

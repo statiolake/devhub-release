@@ -21,8 +21,11 @@ import { parseExLine } from "./ex/parse";
 import type { Registry } from "./registry";
 import {
   SETTING_COMMANDS,
+  settingMarkdown,
   type SettingCommand,
+  type SettingInEffect,
 } from "../../model/settingCommands";
+import { shown, type Schema } from "../../model/schema";
 
 export type CompletionKind =
   | "command"
@@ -56,8 +59,12 @@ export interface Candidate {
   /** What the menu names it by (a file: its name, without the typed directory). */
   readonly label: string;
   readonly kind: CompletionKind;
-  /** A dim second column: an option's type, a command's short form, a buffer's number. */
+  /** A dim second column: a command's short form, a buffer's number. */
   readonly detail?: string;
+  /** The details panel's first line, as code (a setting's key). */
+  readonly signature?: string;
+  /** What it is at length (Markdown; a setting's description, value and type): the details panel. */
+  readonly description?: string;
   /** The part of `label` the typed word matches, as `[from, to)`. */
   readonly match?: readonly [number, number];
 }
@@ -76,7 +83,11 @@ export interface CompletionSource {
     readonly name: string;
     readonly description: string;
     readonly scopes: readonly string[];
+    readonly schema: Schema;
+    readonly default: unknown;
   }[];
+  /** A setting's value in effect here and where it comes from (absent: not known). */
+  resolve?(name: string): SettingInEffect;
   /** The buffers `:b` can name, in number order. */
   buffers(): readonly { readonly number: number; readonly name: string }[];
   readonly names: NameEnv;
@@ -210,13 +221,28 @@ function optionCandidates(
         entry.name.startsWith(typed) &&
         (scope === undefined || entry.scopes.includes(scope)),
     )
-    .map((entry) => ({
-      text: entry.name,
-      label: entry.name,
-      kind: "option" as const,
-      detail: entry.description,
-      match: matchOf(entry.name, typed),
-    }))
+    .map((entry) => {
+      // The value in effect at the right; beside the menu, its key as
+      // code, its description, type, default, and the value and its source.
+      const now = source.resolve?.(entry.name);
+      return {
+        text: entry.name,
+        label: entry.name,
+        kind: "option" as const,
+        ...(now === undefined ? {} : { detail: shown(now.value) }),
+        signature: entry.name,
+        description: settingMarkdown(
+          {
+            key: entry.name,
+            schema: entry.schema,
+            default: entry.default,
+            description: entry.description,
+          },
+          now,
+        ),
+        match: matchOf(entry.name, typed),
+      };
+    })
     .sort(byText);
 }
 

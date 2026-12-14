@@ -21,6 +21,7 @@
  * nothing points at any more.
  */
 
+import { readLayout, type WorkspaceLayout } from "./layoutTree.js";
 import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
 import { modelOf, modelProblem } from "./agentModel.js";
 import { createHash } from "node:crypto";
@@ -622,6 +623,12 @@ export interface WorkspaceStateRecord {
   agents: AgentStateRecord[];
   /** Its right area is on ブラウザ, レビュー, エディタ or an extension's page (`model/sideArea.ts`); absent: ターミナル. */
   side_tab?: Exclude<SideTab, "terminal">;
+  /**
+   * Its terminal's layout (`layoutTree.ts`), as it writes it; absent: none.
+   * One that does not read is left out: the panes still running come back
+   * as tabs of their own (`main/pane/treeLayout.ts`).
+   */
+  terminal_layout?: WorkspaceLayout;
 }
 
 export interface NavigationState {
@@ -1942,6 +1949,15 @@ export function hydrateModel(
         ),
       ),
     });
+    model.restoreTerminalLayouts(
+      new Map(
+        state.workspaces.flatMap((record) =>
+          record.terminal_layout === undefined
+            ? []
+            : [[parseWorkspaceId(record.workspace_id), record.terminal_layout]],
+        ),
+      ),
+    );
     model.restoreTerminalZoom(state.terminal.zoom_percent);
     model.restoreSmartButtons(state.smart_buttons);
   });
@@ -2064,6 +2080,9 @@ export function stateFromSnapshot(
       ...(workspace.sideTab === "terminal"
         ? {}
         : { side_tab: workspace.sideTab }),
+      ...(workspace.terminalLayout === undefined
+        ? {}
+        : { terminal_layout: workspace.terminalLayout }),
       lifecycle: lifecycleFrom(workspace.state),
       agents: workspace.agents.map((agent) => ({
         agent_id: agent.id,
@@ -2698,7 +2717,15 @@ function decodeWorkspaceRecord(
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
     ...decodeSideTab(object["side_tab"]),
+    ...decodeTerminalLayout(object["terminal_layout"]),
   };
+}
+
+function decodeTerminalLayout(value: unknown): {
+  terminal_layout?: WorkspaceLayout;
+} {
+  const layout = value === undefined ? undefined : readLayout(value);
+  return layout === undefined ? {} : { terminal_layout: layout };
 }
 
 /**

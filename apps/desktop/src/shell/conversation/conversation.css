@@ -132,7 +132,7 @@
 }
 
 .conversation-find-count[data-none] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-find-button {
@@ -388,7 +388,7 @@
 
 .conversation-sash[data-orientation="horizontal"] {
   height: 8px;
-  margin: -4px 0;
+  margin: calc(-1 * var(--space-1)) 0;
   cursor: row-resize;
 }
 
@@ -397,7 +397,7 @@
   background: transparent;
   content: "";
   inset: 0;
-  transition: background-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .conversation-sash[data-orientation="vertical"]::after {
@@ -475,7 +475,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
+  padding: var(--space-1);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -711,7 +711,7 @@
 
 :is(.conversation-thinking, .conversation-notice-raw) > summary::after {
   content: "›";
-  transition: transform 120ms ease;
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 :is(.conversation-thinking, .conversation-notice-raw)[open] > summary::after {
@@ -768,7 +768,7 @@
   box-sizing: border-box;
   flex: none;
   border: 1.5px solid var(--tertiary);
-  border-radius: 3px;
+  border-radius: var(--radius-tag);
 }
 
 .conversation-checklist > li[data-status="in_progress"] {
@@ -1057,7 +1057,7 @@
 
 .conversation-markdown :not(pre) > code {
   padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: var(--wash);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
@@ -1343,7 +1343,7 @@ span.conversation-picture-box > img {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #ffffff;
+  background: var(--browser-canvas);
   color-scheme: light;
 }
 
@@ -1558,7 +1558,7 @@ span.conversation-picture-box > img {
   order: 2;
   color: var(--tertiary);
   content: "›";
-  transition: transform 120ms ease;
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .conversation-tool-summary::after {
@@ -1679,7 +1679,7 @@ span.conversation-picture-box > img {
   flex: none;
   order: 3;
   margin-left: auto;
-  padding: 1px 6px;
+  padding: 1px var(--space-2);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-control);
   background: transparent;
@@ -1749,11 +1749,11 @@ span.conversation-picture-box > img {
 }
 
 .conversation-output-note[data-failed] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-output[data-stream="stderr"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-output-note[data-persisted] {
@@ -1796,7 +1796,7 @@ span.conversation-picture-box > img {
 /* Failed: the output's words say so in the danger colour; its rule stays
    the neutral one, not a coloured stripe. */
 .conversation-command[data-failed] .conversation-command-output {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* A compaction: a hairline across the transcript with the words in it. */
@@ -2000,7 +2000,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-diff-line[data-line="remove"] {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: color-mix(in srgb, var(--severity-error) 16%, transparent);
 }
 
 .conversation-diff-line[data-line="hunk"] {
@@ -2053,7 +2053,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-diff-status[data-status="deleted"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-diff-binary {
@@ -2233,7 +2233,7 @@ span.conversation-picture-box > img {
 
 .conversation-workflow-agent[data-state="failed"]
   .conversation-workflow-agent-activity {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-workflow-agent-time {
@@ -2270,7 +2270,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-workflow-agent-result[data-error] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-workflow-agent-body > .conversation-workflow-facts {
@@ -2305,7 +2305,7 @@ span.conversation-picture-box > img {
 
 .conversation-subagent-model {
   padding: 0 0.5em;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--wash);
   color: var(--secondary);
   font-family: var(--font-mono);
@@ -2326,7 +2326,7 @@ span.conversation-picture-box > img {
 
 :is(.conversation-subagent, .conversation-subagent-pane)[data-state="failed"]
   .conversation-subagent-state {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* A message the Agent was given that the person did not send: on the left,
@@ -2412,7 +2412,7 @@ span.conversation-picture-box > img {
 .conversation-tool-denial {
   padding-left: var(--space-3);
   margin-top: 2px;
-  color: color-mix(in srgb, var(--danger) 75%, var(--secondary));
+  color: color-mix(in srgb, var(--severity-error) 75%, var(--secondary));
   font-size: 0.8em;
 }
 
@@ -2475,7 +2475,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-notice[data-level="error"] {
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  background: color-mix(in srgb, var(--severity-error) 10%, var(--surface));
   color: var(--primary);
 }
 
@@ -2575,7 +2575,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-turn-end[data-outcome="failed"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-turn-end[data-outcome="interrupted"] {
@@ -2677,7 +2677,7 @@ span.conversation-picture-box > img {
 
 /* What makes the call riskier than its target says (outside the sandbox). */
 .conversation-request-cwd[data-warning] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* What the call acts on — the command, the input, the diff — in a band of
@@ -2741,7 +2741,7 @@ span.conversation-picture-box > img {
   max-width: 100%;
   flex: 0 1 auto;
   align-items: center;
-  padding: calc(3px + var(--space-1) / 2)
+  padding: calc(var(--space-1) + var(--space-1) / 2)
     calc(var(--space-3) + var(--space-1) / 2);
   border: 0;
   border-radius: var(--radius-control);
@@ -2863,7 +2863,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-form-field[data-invalid] .conversation-form-input {
-  border-color: var(--danger);
+  border-color: var(--severity-error);
 }
 
 .conversation-form-check {
@@ -2883,7 +2883,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-form-problem {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* A question: its header a chip over its words, then its options. Questions
@@ -2916,7 +2916,7 @@ span.conversation-picture-box > img {
   max-width: 100%;
   box-sizing: border-box;
   padding: 1px var(--space-2);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
   font-size: 0.78em;
@@ -3029,9 +3029,9 @@ label.conversation-question-option:hover,
   box-sizing: border-box;
   border: 1.5px solid var(--tertiary);
   border-radius: 50%;
-  margin-top: calc((var(--question-line) - 14px) / 2);
+  margin-top: calc((var(--question-line) - var(--space-3)) / 2);
   color: var(--accent-ink);
-  font-size: 9px;
+  font-size: var(--text-caption);
   font-weight: 700;
   line-height: 1;
   transition:
@@ -3040,7 +3040,7 @@ label.conversation-question-option:hover,
 }
 
 [data-kind="checkbox"] > .conversation-question-mark {
-  border-radius: 3px;
+  border-radius: var(--radius-tag);
 }
 
 .conversation-question-option[data-picked] .conversation-question-mark,
@@ -3246,8 +3246,7 @@ label.conversation-question-option:hover,
   background: var(--material-float);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--status-waiting) 45%, var(--edge)),
-    0 1px 3px var(--shadow-soft),
-    0 4px 12px var(--shadow-mid);
+    var(--elevation-2-shadow);
   color: var(--primary);
   font: inherit;
   font-size: 0.85em;
@@ -3659,7 +3658,7 @@ label.conversation-question-option:hover,
 
 .conversation-activity-dots {
   display: inline-flex;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .conversation-activity-dots span {
@@ -4051,7 +4050,7 @@ button.conversation-background-line:hover {
 }
 
 .conversation-context[data-level="at"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-context:not([data-level="calm"])
@@ -4244,11 +4243,11 @@ button.conversation-background-line:hover {
 }
 
 .conversation-dictation[data-phase="recording"] {
-  background: var(--danger);
-  box-shadow: 0 0 0 calc(var(--dictation-level, 0) * 6px)
-    color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--severity-error);
+  box-shadow: 0 0 0 calc(var(--dictation-level, 0) * var(--space-2))
+    color-mix(in srgb, var(--severity-error) 35%, transparent);
   color: var(--surface);
-  transition: box-shadow 80ms linear;
+  transition: box-shadow var(--motion-instant) linear;
 }
 
 /* Pressed and not live yet — the microphone opening, or the recogniser
@@ -4344,13 +4343,13 @@ button.conversation-background-line:hover {
 }
 
 .conversation-dictation-setup[data-failed] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .conversation-dictation-retry {
   padding: 0 var(--space-1);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: transparent;
   color: var(--accent);
   font: inherit;
@@ -4359,7 +4358,7 @@ button.conversation-background-line:hover {
 .conversation-dictation-language {
   padding: 0 var(--space-1);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: transparent;
   color: var(--tertiary);
   font: inherit;
@@ -4661,7 +4660,7 @@ button.conversation-setting-face:focus-visible {
   max-width: 100%;
   max-height: var(--picture-cap);
   vertical-align: middle;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   box-shadow: 0 0 0 1px var(--line-soft);
   cursor: zoom-in;
 }

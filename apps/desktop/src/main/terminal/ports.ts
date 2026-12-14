@@ -274,7 +274,7 @@ export interface AgentTerminalTarget extends TerminalMachine {
 }
 
 /**
- * An Agent's own terminal (`Cmd+Q V`, `devhub --tell terminal open`), named by
+ * An Agent's own terminal (`Cmd+Q V`, `devhub --tell pane show terminal`), named by
  * its own id — the Agent's id for every one DevHub opens now — and marked
  * with its Agent's Workspace.
  *
@@ -306,7 +306,25 @@ export type TerminalTarget =
 	| ({ readonly kind: "scratch" } & TerminalMachine)
 	| ({ readonly kind: "workspace" } & WorkspaceTerminalTarget)
 	| ({ readonly kind: "agent" } & AgentTerminalTarget)
-	| ({ readonly kind: "terminal" } & PaneTerminalTarget);
+	| ({ readonly kind: "terminal" } & PaneTerminalTarget)
+	| ({ readonly kind: "resident" } & ResidentTerminalTarget);
+
+/** A pane of a Workspace's layout (`model/layoutTree.ts`): its PTY, by its id. */
+export interface ResidentTerminalTarget extends TerminalMachine {
+	readonly workspaceId: string;
+	readonly residentId: string;
+	/** Absolute, canonical: the root of the Workspace it belongs to. */
+	readonly root: string;
+}
+
+export function residentTarget(
+	machine: RuntimeId,
+	workspaceId: string,
+	residentId: string,
+	root: string,
+): TerminalTarget {
+	return { kind: "resident", machine, workspaceId, residentId, root };
+}
 
 /** The anchor session, on one machine. */
 export function scratchTarget(machine: RuntimeId): TerminalTarget {
@@ -356,6 +374,13 @@ export function sameTarget(
 	}
 	if (left.kind === "terminal") {
 		return right.kind === "terminal" && left.terminalId === right.terminalId;
+	}
+	if (left.kind === "resident") {
+		return (
+			right.kind === "resident" &&
+			left.workspaceId === right.workspaceId &&
+			left.residentId === right.residentId
+		);
 	}
 	return (
 		right.kind === "workspace" &&
@@ -412,24 +437,27 @@ export type OwnedSessionRecord =
 			readonly terminalId: string;
 			readonly workspaceId: string;
 			readonly sessionName: string;
+	  }
+	/**
+	 * The session every PTY behind the PTY server is a window of
+	 * (`pty/ptyServer.ts`): the server's, as Scratch is, never closed by a
+	 * sweep; its windows are what is accounted for.
+	 */
+	| { readonly kind: "pty-session"; readonly sessionName: string }
+	/** One PTY: a window of that session, named by DevHub's id for it. */
+	| {
+			readonly kind: "pty";
+			readonly ptyId: string;
+			readonly ptyKind: "agent" | "agent-host";
+			readonly workspaceId: string;
+			readonly sessionName: string;
 	  };
 
-/**
- * One Agent session as a listing found it.
- *
- * The record is the session's identity and nothing else — it is what a caller
- * builds from an id in order to address a session it has never listed. When it
- * last wrote is an *observation*, true only of the listing that made it, so it
- * travels beside the record rather than inside it.
- */
-export interface ListedAgentSession {
+/** A marked session as a listing finds it, with the DevHub that made it. */
+export interface MarkedSession {
 	readonly record: OwnedSessionRecord;
-	/**
-	 * `#{window_activity}`: when the Agent's pane last wrote, to the second.
-	 * `undefined` means the runtime did not say, and a reader that uses it to
-	 * skip work must not skip.
-	 */
-	readonly activity: string | undefined;
+	/** The owner id it carries; undefined for a session from before owners. */
+	readonly owner: string | undefined;
 }
 
 export function ownedSessionName(record: OwnedSessionRecord): string {
@@ -455,6 +483,14 @@ export function sameOwnedSession(
 		return (
 			right.kind === "terminal" &&
 			left.terminalId === right.terminalId &&
+			left.workspaceId === right.workspaceId
+		);
+	}
+	if (left.kind === "pty-session") return right.kind === "pty-session";
+	if (left.kind === "pty") {
+		return (
+			right.kind === "pty" &&
+			left.ptyId === right.ptyId &&
 			left.workspaceId === right.workspaceId
 		);
 	}

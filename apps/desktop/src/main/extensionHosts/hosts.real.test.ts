@@ -13,6 +13,7 @@
 
 import { spawn } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { identify, isRunning, signalProcess } from "../ownedProcess.testKit.js";
 import { ExtensionHost } from "../../extensionHost/host.js";
 import { encodeLinkFrame } from "../../ipc/frames.js";
 import {
@@ -234,7 +235,7 @@ describe.each([
 			.toBe("running");
 		const first = page.peers.get("machine+toolchain")!;
 		const { pid } = await first.rpc.request("host/ping", null);
-		process.kill(pid, "SIGKILL");
+		expect(signalProcess(identify(pid), "SIGKILL")).toBe(true);
 
 		await expect
 			.poll(() => page.peers.get("machine+toolchain")!.generation, {
@@ -248,11 +249,12 @@ describe.each([
 			.peer("machine+toolchain")
 			.request("host/ping", null);
 		expect(second.pid).not.toBe(pid);
+		const secondHost = identify(second.pid);
 
 		// EOF on its stdin when the Workspace closes: it ends.
 		supervisor.sync([], new Set());
 		await expect
-			.poll(() => alive(second.pid), { timeout: STARTS_MS })
+			.poll(() => isRunning(secondHost), { timeout: STARTS_MS })
 			.toBe(false);
 	}, 90_000);
 });
@@ -312,15 +314,6 @@ describe("a server's program, on this machine", () => {
 		expect(asked[0]?.[0]).toMatch(/^\/.*\/node$/u);
 	}, 60_000);
 });
-
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 describe("the host program on its own", () => {
 	/** The bundle as a link host, its stdio piped to this test. */

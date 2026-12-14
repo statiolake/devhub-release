@@ -19,6 +19,9 @@ import { usePicker } from "./PickerContext";
 import { sidebarOrder, sidebarWorkspaces } from "../../ipc/appShell";
 import { displayKeys } from "../../model/keyNotation";
 import { searchText } from "../../model/fuzzy";
+import { Glyph } from "../components/sidebar/icons";
+import { StatusMark } from "../components/sidebar/StatusMark";
+import { rowIdentity } from "../components/sidebar/rowDescription";
 
 const EMPTY: readonly never[] = [];
 
@@ -41,13 +44,21 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
     if (state.status !== "ready") return EMPTY;
     return sidebarOrder(sidebarWorkspaces(state.snapshot));
   }, [state]);
+  const scratchWorkspaceId =
+    state.status === "ready" ? state.snapshot.scratchWorkspaceId : "";
 
+  // Each row leads with the mark its Sidebar row leads with — Scratch's
+  // terminal, a Workspace's folder or host, an Agent's status — so the
+  // list reads as the Sidebar it lists.
   const items = useMemo((): readonly PickerItem[] => {
     const rows: PickerItem[] = [];
     for (const workspace of workspaces) {
       rows.push({
         id: rowId("workspace", workspace.id),
         label: workspace.label,
+        glyph: (
+          <Glyph name={rowIdentity(workspace, scratchWorkspaceId).glyph} />
+        ),
         detail: workspace.selectedPath,
         // Its folder and what the Sidebar calls it, as every list finds a
         // folder (`searchText`): two worktrees of one repository are two rows
@@ -58,6 +69,7 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
         rows.push({
           id: rowId("agent", agent.id),
           label: agent.displayName,
+          glyph: <StatusMark status={agent.status} unread={agent.unread} />,
           // Which workspace it is in, because an Agent's name says nothing
           // about where it is working and two workspaces may each have a
           // "Claude".
@@ -71,7 +83,7 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
       }
     }
     return rows;
-  }, [workspaces]);
+  }, [workspaces, scratchWorkspaceId]);
 
   return (
     <Picker

@@ -34,6 +34,7 @@ import {
   cmdlineEnv,
   createEngine,
   type BoundCommands,
+  type DevHubLines,
   type GlobalSettings,
   type LanguagePorts,
   type Services,
@@ -107,6 +108,10 @@ export interface VimOptions {
   readonly commands?: BoundCommands;
   /** Main's global settings layers (`createEngine`'s `settings`): `--persist` and the run's values. */
   readonly settings?: GlobalSettings;
+  /** The command line's history, the window's (`createEngine`'s `commandHistory`). */
+  readonly commandHistory?: readonly string[];
+  /** Who runs a line naming DevHub's command (`createEngine`'s `devhub`). */
+  readonly devhub?: DevHubLines;
 }
 
 export class Vim {
@@ -188,6 +193,10 @@ export class Vim {
       language: options.language,
       readOnly: options.readOnly,
       settings: options.settings,
+      ...(options.commandHistory === undefined
+        ? {}
+        : { commandHistory: () => options.commandHistory ?? [] }),
+      devhub: options.devhub,
     });
     this.engine = made.engine;
     this.services = made.services;

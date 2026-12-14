@@ -26,10 +26,12 @@ import time
 import unittest
 from pathlib import Path
 
+from owned_process import Session
 from smoke_packaged_app import (
 	NODE_BUILDS,
 	SMOKE_PROFILE,
 	check_app_layout,
+	check_tmux_server,
 	launch_command,
 	outlives,
 	source_launch_command,
@@ -106,11 +108,10 @@ class SourceLaunch(unittest.TestCase):
 class AfterTheOpen(unittest.TestCase):
 	"""The app has to outlive the file it opened, not just answer the socket."""
 
-	def start(self, script: str) -> subprocess.Popen:
-		process = subprocess.Popen([sys.executable, "-I", "-c", script])
-		self.addCleanup(process.wait)
-		self.addCleanup(process.kill)
-		return process
+	def start(self, script: str) -> Session:
+		app = Session(subprocess.Popen([sys.executable, "-I", "-c", script], start_new_session=True))
+		self.addCleanup(app.end)
+		return app
 
 	def test_passes_when_the_app_keeps_running(self) -> None:
 		self.assertIsNone(outlives(self.start("import time; time.sleep(30)"), settle=0.5))
@@ -118,6 +119,20 @@ class AfterTheOpen(unittest.TestCase):
 	def test_fails_when_the_app_dies_meanwhile(self) -> None:
 		problem = outlives(self.start("import time; time.sleep(0.2)"), settle=3)
 		self.assertIn("exited after opening the file", problem or "")
+
+
+class TmuxServer(unittest.TestCase):
+	"""The app's server is asked once it has started, and one that never does is said."""
+
+	def test_says_a_server_that_never_started(self) -> None:
+		with tempfile.TemporaryDirectory() as scratch:
+			started = time.monotonic()
+			problem = check_tmux_server(
+				Path("/nonexistent/tmux"), {"TMUX_TMPDIR": scratch}, time.monotonic() + 0.5
+			)
+			self.assertGreaterEqual(time.monotonic() - started, 0.5)
+			self.assertIn("never came up: no socket at", problem or "")
+			self.assertIn(f"{scratch}/tmux-", problem or "")
 
 
 class AppLayout(unittest.TestCase):

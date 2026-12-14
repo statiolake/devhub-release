@@ -45,7 +45,8 @@ import type {
 } from "../runtime/runtime.js";
 import { portFailure } from "../terminal/ports.js";
 import { signInFailure } from "../runtime/ssh.js";
-import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { FakePtyServer } from "../pty/fakePtyServer.js";
+import type { PtyInfo } from "../pty/ptyServer.js";
 import { agents } from "./adapters.js";
 import { wantedTerminal, wireAgents } from "./agentWiring.js";
 
@@ -118,38 +119,35 @@ function wired(options: WiredOptions = {}) {
 	const removals: string[] = [];
 	const reports: string[] = [];
 
-	const listed = () =>
+	const listed = (): PtyInfo[] =>
 		alive
 			? [
 					{
-						record: {
-							kind: "agent",
-							agentId: AGENT,
-							workspaceId: WORKSPACE,
-							sessionName: "agent",
-						},
+						id: AGENT,
+						kind: "agent-host",
+						workspaceId: WORKSPACE,
+						pid: 4242,
+						cols: 80,
+						rows: 24,
 						activity: "1",
+						command: "node",
+						cwd: "/",
+						title: "",
 					},
 				]
 			: [];
 	/** What every command on the machine fails with now, the round's own listing too. */
 	let machineFailure: Error | undefined;
-	const tmux = {
-		adapterAvailable: true,
-		agentRound: () =>
-			machineFailure !== undefined
-				? Promise.reject(machineFailure)
-				: Promise.resolve({
-						marker: "owned",
-						agents: listed(),
-						screens: new Map(),
-					}),
-		listAgents: () => Promise.resolve(listed()),
-		closeAgent: async () => {
-			alive = false;
-			await kill.promise;
-		},
-	} as unknown as TmuxTerminalRuntime;
+	/** The machine's PTY server: the Agent's host, until it is killed. */
+	const server = new FakePtyServer();
+	server.list = () =>
+		machineFailure !== undefined
+			? Promise.reject(machineFailure)
+			: Promise.resolve({ ptys: listed(), screens: new Map() });
+	server.kill = async () => {
+		alive = false;
+		await kill.promise;
+	};
 
 	const machine = {
 		where: "",
@@ -244,7 +242,7 @@ function wired(options: WiredOptions = {}) {
 	} as unknown as Runtime;
 
 	const wiring = wireAgents({
-		runtimeFor: () => Promise.resolve(tmux),
+		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineOf: () => "local",
 		machineRuntime: () => machine,

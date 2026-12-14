@@ -9,7 +9,15 @@ import { defineEx, Registry, type ExSpec } from "../registry";
 import { lineStart, parseExLine, type ParsedCommand } from "./parse";
 
 const ex = (name: string, abbrev?: string, more: Partial<ExSpec> = {}) =>
-  defineEx({ name, abbrev, range: true, args: "raw", run() {}, ...more });
+  defineEx({
+    name,
+    title: name,
+    abbrev,
+    range: true,
+    args: "raw",
+    run() {},
+    ...more,
+  });
 
 const registry = new Registry([
   ex("", undefined, { args: "none" }),

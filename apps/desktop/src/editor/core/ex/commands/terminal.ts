@@ -36,6 +36,7 @@ function opening(ctx: ExContext): Pending<void> {
 
 export const terminal = defineEx({
   name: "terminal",
+  title: "コンテナのシェルをターミナルで開く",
   abbrev: "ter",
   bar: true,
   args: "none",

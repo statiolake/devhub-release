@@ -72,7 +72,6 @@
 
 import { displayKeys } from "../../../model/keyNotation";
 import { NOTIFICATION_HISTORY } from "../../../model/notificationHistory";
-import { useLayoutEffect, useRef, useState } from "react";
 import { useShellPage } from "../../ShellPageContext";
 import type { AppIntent } from "../../../ipc/appShell";
 import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
@@ -229,43 +228,18 @@ export const FORWARD_TITLE = displayKeys("進む (Cmd+])");
 
 /**
  * The window's name, in the room the controls leave. Cut with an ellipsis when
- * it does not fit, and then the whole of it is the element's `title` (a
- * tooltip) — the text itself stays whole in the page for a screen reader.
+ * it does not fit; the whole of it is the window's own title (`setTitle`, the
+ * same string: the window menu and Mission Control say it), and the text stays
+ * whole in the page for a screen reader. Never a tooltip: the name is the drag
+ * handle's, cut or not, and a tooltip would need the pointer.
  */
 function TitleName({ text }: { readonly text: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const headRef = useRef<HTMLSpanElement>(null);
-  const [cut, setCut] = useState(false);
   // What identifies the window — the Workspace and DevHub, the last two
   // segments — is never the part that is cut; the element before it is.
   const { head, tail } = splitTitle(text);
-  useLayoutEffect(() => {
-    const element = headRef.current ?? ref.current;
-    if (element === null) return;
-    const measure = () => {
-      setCut(element.scrollWidth > element.clientWidth);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (ref.current !== null) observer.observe(ref.current);
-    return () => {
-      observer.disconnect();
-    };
-  }, [text]);
   return (
-    <div
-      ref={ref}
-      className="title-bar-name"
-      title={text === "" ? undefined : text}
-      {...(cut ? { "data-cut": "" } : {})}
-    >
-      {head === "" ? null : (
-        <span ref={headRef} className="title-bar-name-head">
-          {head}
-        </span>
-      )}
+    <div className="title-bar-name">
+      {head === "" ? null : <span className="title-bar-name-head">{head}</span>}
       <span className="title-bar-name-tail">{tail}</span>
     </div>
   );

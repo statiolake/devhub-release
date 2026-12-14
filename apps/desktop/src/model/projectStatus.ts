@@ -105,8 +105,8 @@ const COLOR_TOKENS: Readonly<Record<string, string>> = {
   BLUE: "--status-waiting",
   YELLOW: "--status-working",
   ORANGE: "--status-working",
-  RED: "--danger",
-  PINK: "--danger",
+  RED: "--severity-error",
+  PINK: "--severity-error",
   PURPLE: "--status-done",
 };
 

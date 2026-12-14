@@ -1,0 +1,338 @@
+import { describe, expect, it } from "vitest";
+import { helpText, readArgs, readLine } from "./commandLine.js";
+import {
+  PANE_DECLARATION,
+  PANE_DECLARATIONS,
+  TERM_DECLARATION,
+  mintResidentId,
+  paneRequest,
+  paneWhere,
+  readSelector,
+  readSize,
+  workspaceOf,
+  wordsReadOnly,
+  type PaneRequest,
+} from "./paneCommands.js";
+
+const TABLE = { all: () => PANE_DECLARATIONS };
+
+/** A line typed at `:`, read into a request (or its refusal). */
+function typed(line: string): PaneRequest | string {
+  const read = readLine(TABLE, line);
+  if (read.kind !== "run")
+    return read.kind === "refused" ? read.message : read.kind;
+  const request = paneRequest(read.invocation);
+  return "error" in request ? request.error : request;
+}
+
+/** The same words as `devhub --tell pane …` or a binding's args send them. */
+function told(name: "pane" | "term", ...words: string[]): PaneRequest | string {
+  const read = readArgs(
+    name === "pane" ? PANE_DECLARATION : TERM_DECLARATION,
+    words,
+  );
+  if (read.kind !== "run")
+    return read.kind === "refused" ? read.message : read.kind;
+  const request = paneRequest(read.invocation);
+  return "error" in request ? request.error : request;
+}
+
+describe("selectors", () => {
+  it("reads ids, focused, self and positions, in a tab or the one on screen", () => {
+    expect(readSelector("rab12cd34")).toEqual({ kind: "id", id: "rab12cd34" });
+    expect(readSelector("focused")).toEqual({ kind: "focused" });
+    expect(readSelector("self")).toEqual({ kind: "self" });
+    expect(readSelector("bottom-right")).toEqual({
+      kind: "position",
+      where: "bottom-right",
+    });
+    expect(readSelector("t2/left")).toEqual({
+      kind: "position",
+      where: "left",
+      tab: 2,
+    });
+  });
+
+  it("refuses what names no pane, saying what does", () => {
+    for (const bad of [
+      "%3",
+      "ws-abc:1.0",
+      "t0/left",
+      "t2/",
+      "rABCDEFGH",
+      "r123",
+    ])
+      expect(readSelector(bad)).toMatchObject({
+        error: expect.stringContaining("names no pane"),
+      });
+  });
+});
+
+describe("sizes", () => {
+  it("reads cells, steps and shares", () => {
+    expect(readSize("40")).toEqual({ kind: "cells", cells: 40 });
+    expect(readSize("+5")).toEqual({ kind: "step", cells: 5 });
+    expect(readSize("-5")).toEqual({ kind: "step", cells: -5 });
+    expect(readSize("30%")).toEqual({ kind: "percent", percent: 30 });
+  });
+  it("refuses the rest", () => {
+    for (const bad of ["0", "100%", "+5%", "x", "4.5"])
+      expect(readSize(bad)).toHaveProperty("error");
+  });
+});
+
+describe("pane", () => {
+  it("reads the same from the command line and from words", () => {
+    const line = typed("pane split right --size 30% --focus npm run dev");
+    const words = told(
+      "pane",
+      "split",
+      "right",
+      "--size",
+      "30%",
+      "--focus",
+      "npm",
+      "run",
+      "dev",
+    );
+    expect(line).toEqual(words);
+    expect(line).toEqual({
+      kind: "split",
+      direction: "right",
+      of: { kind: "focused" },
+      size: { kind: "percent", percent: 30 },
+      focus: true,
+      resident: {
+        kind: "terminal",
+        command: ["npm", "run", "dev"],
+        keep: false,
+      },
+    });
+  });
+
+  it("passes a command's own flags after --", () => {
+    expect(
+      told("pane", "split", "down", "--keep", "--", "pnpm", "test", "--watch"),
+    ).toMatchObject({
+      resident: {
+        kind: "terminal",
+        command: ["pnpm", "test", "--watch"],
+        keep: true,
+      },
+    });
+  });
+
+  it("reads a split's other residents, one at a time and without a terminal's flags", () => {
+    expect(
+      told("pane", "split", "right", "--browser", "http://x"),
+    ).toMatchObject({ resident: { kind: "browser", what: "http://x" } });
+    expect(
+      told("pane", "split", "right", "--browser", "a", "--editor", "b"),
+    ).toMatch(/one thing goes in a pane/);
+    expect(told("pane", "split", "right", "--editor", "a.ts", "vim")).toMatch(
+      /puts no terminal/,
+    );
+  });
+
+  it("reads every tab form", () => {
+    expect(told("pane", "tab", "new")).toEqual({
+      kind: "tab-new",
+      focus: false,
+      resident: { kind: "terminal", command: [], keep: false },
+    });
+    expect(told("pane", "tab", "next")).toEqual({
+      kind: "tab-select",
+      tab: "next",
+    });
+    expect(told("pane", "tab", "3")).toEqual({ kind: "tab-select", tab: 3 });
+    expect(told("pane", "tab", "move", "1")).toEqual({
+      kind: "tab-move",
+      to: 1,
+    });
+    expect(typeof told("pane", "tab", "0")).toBe("string");
+  });
+
+  it("reads moves to an edge, a new tab and tab N", () => {
+    expect(told("pane", "move", "left", "new-tab")).toEqual({
+      kind: "move",
+      pane: { kind: "position", where: "left" },
+      to: "new-tab",
+    });
+    expect(told("pane", "move", "rab12cd34", "tab", "2")).toEqual({
+      kind: "move",
+      pane: { kind: "id", id: "rab12cd34" },
+      to: { tab: 2 },
+    });
+  });
+
+  it("reads resize and needs a size", () => {
+    expect(told("pane", "resize", "self", "--width", "+4")).toEqual({
+      kind: "resize",
+      pane: { kind: "self" },
+      width: { kind: "step", cells: 4 },
+    });
+    expect(told("pane", "resize", "self")).toMatch(/--width or --height/);
+  });
+
+  it("zooms the focused pane when none is named", () => {
+    expect(told("pane", "zoom")).toEqual({
+      kind: "zoom",
+      pane: { kind: "focused" },
+    });
+  });
+
+  it("refuses a selector that names no pane", () => {
+    expect(told("pane", "close", "%3")).toMatch(/names no pane/);
+  });
+
+  it("reads asks and answers", () => {
+    expect(told("pane", "answer", "a1", "pane")).toEqual({
+      kind: "answer",
+      ask: "a1",
+      answer: "pane",
+    });
+    expect(typeof told("pane", "answer", "a1", "yes")).toBe("string");
+  });
+
+  it("takes --workspace on every form", () => {
+    for (const signature of [
+      ...(PANE_DECLARATION.signatures ?? []),
+      ...(TERM_DECLARATION.signatures ?? []),
+    ])
+      expect(signature.flags?.map((f) => f.name)).toContain("workspace");
+    const read = readArgs(PANE_DECLARATION, ["list", "--workspace", "alpha"]);
+    expect(read.kind === "run" && workspaceOf(read.invocation)).toBe("alpha");
+  });
+});
+
+describe("term", () => {
+  it("types the words as one text", () => {
+    expect(told("term", "type", "self", "echo", "hi")).toEqual({
+      kind: "type",
+      pane: { kind: "self" },
+      text: "echo hi",
+    });
+  });
+
+  it("keeps keys apart", () => {
+    expect(told("term", "keys", "focused", "<C-c>", "<CR>")).toEqual({
+      kind: "keys",
+      pane: { kind: "focused" },
+      keys: ["<C-c>", "<CR>"],
+    });
+  });
+
+  it("captures the last lines by default, or one other range", () => {
+    expect(told("term", "capture", "self")).toEqual({
+      kind: "capture",
+      pane: { kind: "self" },
+      range: { lines: 200 },
+      ansi: false,
+    });
+    expect(told("term", "capture", "self", "--screen", "--ansi")).toMatchObject(
+      {
+        range: "screen",
+        ansi: true,
+      },
+    );
+    expect(told("term", "capture", "self", "--screen", "--all")).toMatch(
+      /one of/,
+    );
+  });
+
+  it("waits for exactly one thing, and checks the pattern", () => {
+    expect(told("term", "wait", "self", "--text", "ready")).toEqual({
+      kind: "wait",
+      pane: { kind: "self" },
+      until: { kind: "text", pattern: "ready" },
+      timeoutSeconds: 60,
+    });
+    expect(told("term", "wait", "self")).toMatch(/one of/);
+    expect(told("term", "wait", "self", "--exit", "--idle", "2")).toMatch(
+      /one of/,
+    );
+    expect(told("term", "wait", "self", "--text", "(")).toMatch(/--text/);
+  });
+
+  it("runs a command, which it needs", () => {
+    expect(told("term", "run", "--timeout", "5", "--", "ls", "-la")).toEqual({
+      kind: "run",
+      command: ["ls", "-la"],
+      keep: false,
+      detach: false,
+      timeoutSeconds: 5,
+    });
+    expect(told("term", "run", "--detach", "--", "npm", "start")).toMatchObject(
+      { detach: true, keep: true },
+    );
+    expect(typeof told("term", "run")).toBe("string");
+  });
+
+  it("signals by name only", () => {
+    expect(told("term", "signal", "left", "INT")).toEqual({
+      kind: "signal",
+      pane: { kind: "position", where: "left" },
+      signal: "INT",
+    });
+    expect(typeof told("term", "signal", "left", "9")).toBe("string");
+  });
+});
+
+describe("the declarations", () => {
+  it("read every line one way", () => {
+    // `pane` and `term` take no line two signatures accept: helpText lists them all.
+    expect(helpText(PANE_DECLARATION)).toContain("pane split");
+    expect(helpText(TERM_DECLARATION)).toContain("term capture");
+  });
+
+  it("say which first words only read", () => {
+    expect(wordsReadOnly("pane", ["list"])).toBe(true);
+    expect(wordsReadOnly("pane", ["split", "right"])).toBe(false);
+    expect(wordsReadOnly("term", ["capture", "self"])).toBe(true);
+    expect(wordsReadOnly("term", ["keys", "self", "<CR>"])).toBe(false);
+  });
+});
+
+describe("where a pane is in its tab", () => {
+  const pane = (left: number, top: number, width: number, height: number) => ({
+    left,
+    top,
+    width,
+    height,
+  });
+  it("names corners, sides, the middle and the whole", () => {
+    const whole = pane(0, 0, 100, 40);
+    expect(paneWhere(whole, [whole])).toBe("whole");
+    const grid = [
+      pane(0, 0, 33, 20),
+      pane(34, 0, 33, 20),
+      pane(68, 0, 32, 20),
+      pane(0, 21, 100, 19),
+    ];
+    expect(grid.map((one) => paneWhere(one, grid))).toEqual([
+      "top-left",
+      "top-middle",
+      "top-right",
+      "bottom",
+    ]);
+  });
+  it("is said in the words a selector reads", () => {
+    const grid = [
+      pane(0, 0, 33, 20),
+      pane(34, 0, 33, 20),
+      pane(68, 0, 32, 20),
+      pane(0, 21, 100, 19),
+    ];
+    for (const one of grid)
+      expect(readSelector(paneWhere(one, grid))).toMatchObject({
+        kind: "position",
+      });
+  });
+});
+
+describe("resident ids", () => {
+  it("are what a selector reads as an id", () => {
+    for (let i = 0; i < 50; i++)
+      expect(readSelector(mintResidentId())).toMatchObject({ kind: "id" });
+  });
+});

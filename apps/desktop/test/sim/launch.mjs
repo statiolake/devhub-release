@@ -35,6 +35,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { appendFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import { cliBinary, startApp } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
@@ -102,81 +103,96 @@ writeFileSync(
   { mode: 0o755 },
 );
 env.PATH = `${bin}:${env.PATH ?? process.env.PATH}`;
-const logPath = join(root, `app-${Date.now()}.log`);
-const app = await startApp(paths, {
-  port,
-  size: [w, h],
-  scale: Number(opt("--scale") ?? 1),
-  logPath,
-  env,
-  seed: (userData) => {
-    if (trusted.length === 0) return;
-    const named = {
-      alpha: paths.workspaceA,
-      beta: paths.workspaceB,
-      home: paths.home,
-    };
-    const dir = join(userData, "devhub");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "folder-trust.json"),
-      JSON.stringify({
-        version: 3,
-        salt: randomBytes(32).toString("hex"),
-        units: trusted.map((name) => ({
-          unit: {
-            kind: "parent",
-            machine: "local",
-            path: realpathSync(named[name] ?? name),
-          },
-          grantedAt: new Date().toISOString(),
-        })),
-        servers: [],
-        legacyConfigs: [],
-      }),
-    );
-  },
-}).catch((error) => {
-  // The control socket lives deep in the scratch HOME (the user data
-  // directory), and a Unix socket path has at most 107 bytes: under a long
-  // root the app stops at startup with `listen EINVAL`.
-  if (/listen EINVAL/.test(readFileSync(logPath, "utf8")))
-    console.error(
-      `${root} is too long a root for the app's control socket (a Unix socket path is at most 107 bytes): use a short one, like /tmp/sim.`,
-    );
-  throw error;
-});
-writeFileSync(
-  join(root, "state.json"),
-  JSON.stringify({
+// One run of the app; a restart (SIGHUP) is another, by this same process,
+// so its tmux server lives on: the harness ends the server when this
+// process ends (`ownedProcess.testKit.ts watch`), which is what a SIGTERM is for.
+const start = async () => {
+  const logPath = join(root, `app-${Date.now()}.log`);
+  const app = await startApp(paths, {
     port,
-    socket: app.socket,
-    cliPath: app.cliPath,
-    pid: app.child.pid,
-    paths,
-    env: app.cliEnv,
-  }),
-);
-console.log(`up: cdp ${port}, socket ${app.socket}, state ${root}/state.json`);
+    size: [w, h],
+    scale: Number(opt("--scale") ?? 1),
+    logPath,
+    env,
+    seed: (userData) => {
+      if (trusted.length === 0) return;
+      const named = {
+        alpha: paths.workspaceA,
+        beta: paths.workspaceB,
+        home: paths.home,
+      };
+      const dir = join(userData, "devhub");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "folder-trust.json"),
+        JSON.stringify({
+          version: 3,
+          salt: randomBytes(32).toString("hex"),
+          units: trusted.map((name) => ({
+            unit: {
+              kind: "parent",
+              machine: "local",
+              path: realpathSync(named[name] ?? name),
+            },
+            grantedAt: new Date().toISOString(),
+          })),
+          servers: [],
+          legacyConfigs: [],
+        }),
+      );
+    },
+  }).catch((error) => {
+    // The control socket lives deep in the scratch HOME (the user data
+    // directory), and a Unix socket path has at most 107 bytes: under a long
+    // root the app stops at startup with `listen EINVAL`.
+    if (/listen EINVAL/.test(readFileSync(logPath, "utf8")))
+      console.error(
+        `${root} is too long a root for the app's control socket (a Unix socket path is at most 107 bytes): use a short one, like /tmp/sim.`,
+      );
+    throw error;
+  });
+  writeFileSync(
+    join(root, "state.json"),
+    JSON.stringify({
+      port,
+      socket: app.socket,
+      cliPath: app.cliPath,
+      pid: app.child.pid,
+      paths,
+      env: app.cliEnv,
+    }),
+  );
+  console.log(
+    `up: cdp ${port}, socket ${app.socket}, state ${root}/state.json`,
+  );
+  return app;
+};
+let app = await start();
+let restarting = false;
 const stop = () => {
   app.stop();
   process.exit(0);
 };
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-// SIGHUP: the app alone, as a person quitting it would — its tmux server
-// (and the Agents' hosts on it) stays for the next launch on this root, which
-// is what a restart is. SIGTERM ends both, for the end of a run.
-process.on("SIGHUP", () => {
-  try {
-    process.kill(-app.child.pid, "SIGKILL");
-  } catch {
-    // gone already
-  }
-  process.exit(0);
+// SIGHUP: a restart — the app alone ends, as a person quitting it would, and
+// starts again on this root; its tmux server (and the Agents on it) stays,
+// because this process does. SIGTERM ends both, for the end of a run.
+process.on("SIGHUP", async () => {
+  if (restarting) return;
+  restarting = true;
+  const ended = new Promise((resolve) => {
+    if (app.child.exitCode !== null || app.child.signalCode !== null) resolve();
+    else app.child.once("exit", resolve);
+  });
+  signalGroup(app.group, "SIGKILL");
+  await ended;
+  console.log("restarting");
+  app = await start();
+  restarting = false;
 });
 setInterval(() => {
-  if (app.child.exitCode !== null) {
+  if (!restarting && app.child.exitCode !== null) {
     console.log("the app exited", app.child.exitCode);
     process.exit(1);
   }

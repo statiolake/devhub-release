@@ -84,7 +84,7 @@ import {
 	terminalOwnedSessions,
 	terminalPreflight,
 	type AgentSessionCommand,
-	type AgentTerminalTarget,
+	type MarkedSession,
 	type OwnedSessionRecord,
 	type RequiredTerminalSet,
 	type RuntimeLaunchContext,
@@ -94,7 +94,6 @@ import {
 	type TerminalPreflight,
 	type TerminalTarget,
 	type WorkspaceTerminalTarget,
-	type ListedAgentSession,
 	type PaneTerminalTarget,
 } from "./ports.js";
 import { requiredTerminalSet, workspaceTarget } from "./ports.js";
@@ -109,6 +108,14 @@ import {
 } from "./paneTools.js";
 import { CLIPBOARD_TOOLS, clipboardShimScript } from "./clipboardShims.js";
 import { runtimesLetGo } from "../shell/lifecycle.js";
+import { PANE_STATE, PANE_STATE_FIELDS } from "../pty/tmux/restore.js";
+import { PTY_TARGET, type PtyMouseModes } from "../pty/tmux/input.js";
+import {
+	PTY_BELL_MESSAGE,
+	PTY_DIED_MESSAGE,
+	PTY_OPTION,
+	PTY_SESSION,
+} from "../pty/tmux/names.js";
 
 const PROTOCOL_OPTION = "@devhub-protocol";
 const PROTOCOL_VALUE = "1";
@@ -131,6 +138,20 @@ const CONTEXT_OPTION = "@devhub-context";
 const WORKSPACE_ID_OPTION = "@devhub-workspace-id";
 const ROOT_OPTION = "@devhub-root";
 const AGENT_ID_OPTION = "@devhub-agent-id";
+/**
+ * Which DevHub made the session: the id of the DevHub that wrote it
+ * (`DevHubOwner`, one per user-data directory). The marker tuple says a
+ * session is *a* DevHub's; this says whose. A host reached by two Macs, or
+ * by two profiles of one, has one server with every DevHub's sessions on it
+ * under the same markers, and only the owner may ever close one
+ * (`sessionSweep.ts`). Not identity: a session from before the owner existed
+ * has none, and is given its DevHub's when that DevHub's model names it.
+ */
+const OWNER_OPTION = "@devhub-owner";
+/** What an owner id may be: it is written into tmux's argv and config as is. */
+export function isOwnerId(value: string): boolean {
+	return /^[0-9a-f]{32}$/u.test(value);
+}
 const GLOBAL_CONTEXT = "global";
 const WORKSPACE_CONTEXT = "workspace";
 const AGENT_CONTEXT = "agent";
@@ -160,6 +181,7 @@ const SESSION_FIELDS = [
 	`#{${CONTEXT_OPTION}}`,
 	`#{${WORKSPACE_ID_OPTION}}`,
 	`#{${AGENT_ID_OPTION}}`,
+	`#{${OWNER_OPTION}}`,
 	// When the session's window last produced output, to the second.
 	//
 	// It rides along on the listing every reconcile round already runs, so
@@ -214,21 +236,11 @@ const MARKER_FORMAT =
 const LISTED_RECORD = "listed";
 const LISTED_FORMAT = LISTED_RECORD + RECORD_SEPARATOR;
 /**
- * What a batched round says before each screen it read.
- *
- * The Agent id is the ownership check, made in the same client queue as the
- * read it guards —
- * the id and the screen come out of one command run, so a session that was
- * replaced cannot be read as the one that was asked for — and the pane title
- * rides along because it is the other half of the same observation.
+ * What a batched listing says before each screen it read: the PTY's id, read
+ * in the same client queue as the screen it guards, so a window that was
+ * replaced cannot be read as the one asked for, and the title with it.
  */
 const CAPTURE_RECORD = "capture";
-const CAPTURE_FIELDS = [
-	CAPTURE_RECORD,
-	`#{${AGENT_ID_OPTION}}`,
-	"#{pane_title}",
-];
-const CAPTURE_FORMAT = CAPTURE_FIELDS.join(FIELD_SEPARATOR) + RECORD_SEPARATOR;
 /**
  * What closes a screen, so the record after it starts where DevHub says.
  *
@@ -239,15 +251,6 @@ const CAPTURE_FORMAT = CAPTURE_FIELDS.join(FIELD_SEPARATOR) + RECORD_SEPARATOR;
  * a cell, so `capture-pane` — which renders cells — can never emit one.
  */
 const CAPTURE_END_FORMAT = RECORD_SEPARATOR;
-/**
- * The guard that makes one Agent's dead session that Agent's business alone.
- *
- * `if-shell -F` evaluates a *format*, not a shell command, so this costs no
- * process and no round trip. A target tmux cannot resolve expands to the empty
- * string — which is false — rather than failing, so the guard itself can never
- * be the command that ends the queue. See `agentRound` for the measurement.
- */
-const SESSION_EXISTS_FORMAT = "#{session_name}";
 /**
  * How many screens one round will read.
  *
@@ -270,27 +273,6 @@ const MAX_WINDOWS = 256;
 const MAX_PANES = 1024;
 const POLL_INTERVAL_MS = 5;
 const DEFAULT_TIMEOUT_MS = 3_000;
-/**
- * How long to wait between finishing a paste and pressing Return.
- *
- * Not a guess, and not the "about a second" it feels like it should be. A TUI
- * that does not receive the bracketed-paste markers — some terminals never
- * send them — has to work out for itself whether a fast run of characters was
- * typed or pasted, and it does that on a timer. Codex's is in the open:
- * `PASTE_ENTER_SUPPRESS_WINDOW` in `tui/src/bottom_pane/paste_burst.rs` is
- * 120ms, and while that window is open a Return *inserts a newline instead of
- * submitting*. Worse for a multi-line instruction, each newline that lands
- * during the burst re-arms the window, so it runs from the last line rather
- * than the first — which is exactly the report: the text arrived, the Return
- * only added a blank line, and nothing was sent.
- *
- * So the wait has to clear that window with room for scheduling jitter, and
- * nothing is gained by making it longer: this is a race against a heuristic,
- * not against the Agent. Twice the documented window is the value, and when
- * the markers *do* arrive it costs a quarter second and changes nothing —
- * Codex clears its burst state outright on an explicit paste.
- */
-const PASTE_SUBMIT_DELAY_MS = 250;
 const BOOTSTRAP_ENV_ROOT = "DEVHUB_BOOTSTRAP_ROOT";
 const BOOTSTRAP_ENV_USER_CONFIG = "DEVHUB_USER_TMUX_CONFIG";
 /**
@@ -321,6 +303,12 @@ const BOOTSTRAP_ENV_PREFIX = "DEVHUB_BOOTSTRAP_E_";
  * what answers for it. See `routeOpen` in `../cli/route.ts`.
  */
 export const DEVHUB_ORIGIN = "DEVHUB_ORIGIN";
+
+/**
+ * A terminal pane's id (`r…`, its PTY's), in that pane's environment: the
+ * `devhub` run there sends it as the pane it runs in (`self`).
+ */
+export const DEVHUB_PANE = "DEVHUB_PANE";
 
 /**
  * `<machine>\t<workspaceId | "scratch">\t<agentId | "none">`.
@@ -369,7 +357,9 @@ function bootstrapEnvironment(
  */
 function bootstrapConfig(
 	sessionEnvironment: Readonly<Record<string, string>>,
+	owner: string,
 ): string {
+	if (!isOwnerId(owner)) throw new Error(`not an owner id: ${owner}`);
 	const names = Object.keys(sessionEnvironment).sort();
 	return [
 		// A copy reaches this Mac's clipboard (`%paste-buffer-changed`,
@@ -430,6 +420,7 @@ function bootstrapConfig(
 			`set-option -t ${SCRATCH_SESSION} ${WORKSPACE_ID_OPTION} ${GLOBAL_ID}`,
 			`set-option -t ${SCRATCH_SESSION} ${ROOT_OPTION} "$${BOOTSTRAP_ENV_ROOT}"`,
 			`set-option -t ${SCRATCH_SESSION} ${AGENT_ID_OPTION} ${NO_AGENT}`,
+			`set-option -t ${SCRATCH_SESSION} ${OWNER_OPTION} ${owner}`,
 			`set-option -g ${PROTOCOL_OPTION} ${PROTOCOL_VALUE}`,
 		].join(" ; "),
 		"",
@@ -456,35 +447,6 @@ export interface Inventory {
 	readonly serverPid?: string;
 }
 
-/** One Agent's visible screen and the title its program set. */
-export interface AgentScreenReading {
-	readonly screen: string;
-	readonly oscTitle: string;
-}
-
-/**
- * What one reconcile round learned, out of one tmux invocation.
- *
- * The listing and the screens are one observation for the same reason the
- * marker and the listing are: a screen read from a different moment than the
- * list that named its session could belong to a session that had already been
- * replaced.
- */
-export interface AgentRound {
-	readonly marker: MarkerState;
-	/** Empty unless the marker is `owned`; nothing else may be acted on. */
-	readonly agents: readonly ListedAgentSession[];
-	/**
-	 * By Agent id, for the screens this round asked for *and* tmux answered.
-	 *
-	 * A screen that is missing is not a status: the queue stopped before it, or
-	 * the pane turned out to belong to somebody else. Either way nobody knows
-	 * what that screen says, so the reading is not taken and the next round
-	 * asks again.
-	 */
-	readonly screens: ReadonlyMap<string, AgentScreenReading>;
-}
-
 /** The part of a listing that says whether DevHub wrote the session. */
 export type SessionMarking = Pick<
 	SessionInfo,
@@ -497,6 +459,8 @@ export interface SessionInfo {
 	readonly workspaceId: string | undefined;
 	readonly root: string | undefined;
 	readonly agentId: string | undefined;
+	/** The DevHub that made it (`OWNER_OPTION`); undefined for one from before. */
+	readonly owner: string | undefined;
 	/**
 	 * When this session's window last produced output, as tmux's
 	 * `#{window_activity}` — a unix time in whole seconds. `undefined` from a
@@ -649,6 +613,44 @@ function agentIdMarker(raw: string | undefined): string {
 }
 
 /**
+ * The tmux release a version names: DevHub's own build is the release plus
+ * the upstream fixes it carries (`3.7c+devhub.1`, `scripts/build_tmux.py`).
+ * What a server does with DevHub's commands is the release's, so a server of
+ * the same release built without those fixes — the one an earlier DevHub
+ * started — is still DevHub's to drive. Exported for its test.
+ */
+export function tmuxRelease(version: string): string {
+	return version.split("+", 1)[0] ?? version;
+}
+
+/**
+ * What a person is told when the terminal server DevHub was using dies: that
+ * it ended unexpectedly, what went with it, and what happens next. Exported
+ * for its test.
+ *
+ * tmux keeps no log unless its server is started with `-v`, which records
+ * every byte of every pane, so the server's own last words are not here; the
+ * sentence says which command saw it go.
+ */
+export function serverDiedDetail(
+	socket: string,
+	sessions: readonly string[] | undefined,
+	subcommand: string,
+): string {
+	const MAX_NAMED = 10;
+	const lost =
+		sessions === undefined
+			? "every session on it ended with it"
+			: sessions.length === 0
+				? "it held no sessions when DevHub last listed them"
+				: `the ${String(sessions.length)} session(s) it held when DevHub last listed them ended with it: ${sessions.slice(0, MAX_NAMED).join(", ")}${sessions.length > MAX_NAMED ? ", …" : ""}`;
+	return (
+		`The tmux server on socket "${socket}" ended unexpectedly while DevHub was using it ("server exited unexpectedly", under \`${subcommand}\`); ${lost}. ` +
+		"Every terminal and Agent that ran there has ended. DevHub starts a new server for what is opened next."
+	);
+}
+
+/**
  * What a person is told about a running server that is not DevHub's tmux:
  * which socket, both versions, that nothing was stopped, and the one command
  * that clears it. Exported for its test.
@@ -688,12 +690,326 @@ function sessionsFrom(records: readonly string[][]): SessionInfo[] {
 			context: markerValue(record[2]),
 			workspaceId: markerValue(record[3]),
 			agentId: agentIdMarker(markerValue(record[4])),
-			activity: markerValue(record[5]),
+			owner: markerValue(record[5]),
+			activity: markerValue(record[6]),
 			// Last, because it is the field whose value may itself contain a
 			// newline; the record separator is what ends it either way.
-			root: markerValue(record[6]),
+			root: markerValue(record[7]),
 		};
 	});
+}
+
+// --- The PTY session's names and records ----------------------------------
+
+/**
+ * The session's own marker context: it is the server's, as Scratch is, and
+ * no one Workspace's or Agent's.
+ */
+const PTY_CONTEXT = "pty";
+/**
+ * A PTY window's marks, window options: DevHub's id for it, the DevHub that
+ * made it, its Workspace, and what it is. Their own names, never a
+ * session's: a format reads an option from the pane, then the window, then
+ * the session, so a window without one of the session's markers would read
+ * the session's as its own.
+ */
+const PTY_OWNER_OPTION = "@devhub-pty-owner";
+const PTY_WORKSPACE_OPTION = "@devhub-pty-workspace";
+const PTY_KIND_OPTION = "@devhub-pty-kind";
+/**
+ * The kinds of PTY: an Agent's CLI or GUI host, each a window of
+ * `devhub-pty`; or a Workspace terminal's pane, which until DevHub lays its
+ * terminals out itself (`docs/decisions/layout.md`, step 3) is a pane of
+ * the Workspace's own session, marked where it is (`ptyMarkTerminal`).
+ */
+export type PtyWindowKind = "agent" | "agent-host" | "terminal";
+
+/**
+ * DevHub's ids: an Agent's uuid, or a terminal's resident id (`r…`, what
+ * `pane list` shows); either is a window name and a target word as it is.
+ */
+export function isPtyWindowId(id: string): boolean {
+	return isUuid(id) || /^r[a-z0-9]{8}$/u.test(id);
+}
+
+/** A PTY window as a target: exactly that name, in exactly that session. */
+export function ptyWindowTarget(id: string): string {
+	return `=${PTY_SESSION}:=${id}`;
+}
+
+export interface PtyWindowSpec {
+	readonly id: string;
+	readonly kind: PtyWindowKind;
+	readonly workspaceId: string;
+	readonly root: string;
+	readonly command?: AgentSessionCommand;
+	readonly size?: { readonly cols: number; readonly rows: number };
+	readonly keepAfterExit: boolean;
+}
+
+/** One PTY window as a listing reads it. */
+export interface PtyWindow {
+	readonly id: string;
+	/** tmux's pane id (`%N`): a target for a command, never shown. */
+	readonly pane: string;
+	/** Undefined: from before owners. */
+	readonly owner: string | undefined;
+	readonly workspaceId: string;
+	readonly kind: PtyWindowKind;
+	readonly pid: number;
+	readonly cols: number;
+	readonly rows: number;
+	readonly activity: string | undefined;
+	readonly exited?: { readonly status?: number; readonly signal?: string };
+	readonly mouse: PtyMouseModes;
+	/** What runs in front, by name (`vim`), as tmux reads it. */
+	readonly command: string;
+	/** Its program's directory, as tmux reads it. */
+	readonly cwd: string;
+	/** The command line of what runs in front, for a terminal's PTY when `ps` said. */
+	readonly argv?: string;
+	readonly title: string;
+}
+
+export interface PtyWindowListing {
+	readonly windows: readonly PtyWindow[];
+	readonly screens: ReadonlyMap<
+		string,
+		{ readonly screen: string; readonly title: string }
+	>;
+}
+
+const PTY_WINDOW_RECORD = "pty";
+const PTY_WINDOW_FIELDS = [
+	PTY_WINDOW_RECORD,
+	`#{${PTY_OPTION}}`,
+	"#{pane_id}",
+	`#{${PTY_OWNER_OPTION}}`,
+	`#{${PTY_WORKSPACE_OPTION}}`,
+	`#{${PTY_KIND_OPTION}}`,
+	"#{pane_pid}",
+	"#{window_width}",
+	"#{window_height}",
+	"#{window_activity}",
+	"#{pane_dead}",
+	"#{pane_dead_status}",
+	"#{pane_dead_signal}",
+	"#{mouse_any_flag}",
+	"#{mouse_button_flag}",
+	"#{mouse_standard_flag}",
+	"#{mouse_sgr_flag}",
+	"#{pane_current_command}",
+	"#{pane_current_path}",
+	// Last: the one a program writes.
+	"#{pane_title}",
+];
+const PTY_WINDOW_FORMAT =
+	PTY_WINDOW_FIELDS.join(FIELD_SEPARATOR) + RECORD_SEPARATOR;
+const PTY_CAPTURE_FORMAT =
+	[CAPTURE_RECORD, `#{${PTY_OPTION}}`, "#{pane_title}"].join(FIELD_SEPARATOR) +
+	RECORD_SEPARATOR;
+/** Every pane that carries DevHub's id for it: a window's, or its own. */
+const PTY_MARKED_FILTER = `#{!=:#{${PTY_OPTION}},}`;
+/** The guard before a screen is read: false for a window that is not there. */
+const PTY_WINDOW_EXISTS_FORMAT = "#{window_name}";
+
+/**
+ * The marks a PTY window is given, as commands to follow the one that made
+ * it in the same queue. No owner (`undefined`) is a window from before
+ * owners, moved as it was found.
+ */
+function ptyWindowMarks(
+	target: string,
+	marks: {
+		readonly id: string;
+		readonly owner: string | undefined;
+		readonly workspaceId: string;
+		readonly kind: PtyWindowKind;
+	},
+): string[] {
+	return [
+		[PTY_OPTION, marks.id],
+		...(marks.owner === undefined ? [] : [[PTY_OWNER_OPTION, marks.owner]]),
+		[PTY_WORKSPACE_OPTION, marks.workspaceId],
+		[PTY_KIND_OPTION, marks.kind],
+		["allow-rename", "off"],
+		["automatic-rename", "off"],
+	]
+		.flatMap(([option, value]) => [
+			";",
+			"set-option",
+			"-w",
+			"-t",
+			target,
+			option ?? "",
+			value ?? "",
+		])
+		.concat([
+			// The hook that says a kept PTY's end the moment it comes
+			// (`machineStream.ts` reads it as `%message`): `pane-died` is a
+			// window's hook, so each window is given it (a session's
+			// `set-hook` sets it on one window only).
+			";",
+			"set-hook",
+			"-w",
+			"-t",
+			target,
+			"pane-died",
+			`display-message "${PTY_DIED_MESSAGE} #{${PTY_OPTION}} #{pane_dead_status} #{pane_dead_signal}"`,
+		]);
+}
+
+/**
+ * The session's own options, set by the queue that makes it: its marker
+ * tuple (the server's, as Scratch's), `window-size manual` (a window is the
+ * size DevHub gives it), no status line (nothing draws tmux's), and the hook
+ * that says a bell (`machineStream.ts` reads it as `%message`); a window's
+ * end is its own hook (`ptyWindowMarks`).
+ */
+function ptySessionSetup(home: string): string[] {
+	const options: [string, string][] = [
+		[CONTEXT_OPTION, PTY_CONTEXT],
+		[WORKSPACE_ID_OPTION, GLOBAL_ID],
+		[ROOT_OPTION, home],
+		[AGENT_ID_OPTION, NO_AGENT],
+		["window-size", "manual"],
+		["status", "off"],
+	];
+	return [
+		...options.flatMap(([option, value]) => [
+			";",
+			"set-option",
+			"-t",
+			`=${PTY_SESSION}:`,
+			option,
+			value,
+		]),
+		";",
+		"set-hook",
+		"-t",
+		`=${PTY_SESSION}:`,
+		"alert-bell",
+		`display-message "${PTY_BELL_MESSAGE} #{${PTY_OPTION}}"`,
+	];
+}
+
+function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
+	const windows: PtyWindow[] = [];
+	for (const record of records) {
+		const fields = record.split(FIELD_SEPARATOR);
+		if (fields[0] !== PTY_WINDOW_RECORD) {
+			throw shapeFailure("a record from a listing DevHub did not ask for");
+		}
+		if (fields.length < PTY_WINDOW_FIELDS.length) {
+			throw shapeFailure("a record of the wrong width");
+		}
+		const id = fields[1] ?? "";
+		// A window with no id of DevHub's is not one DevHub made: nothing
+		// here acts on it (the sweep says it).
+		if (!isPtyWindowId(id)) continue;
+		const kind =
+			fields[5] === "agent-host" || fields[5] === "terminal"
+				? fields[5]
+				: "agent";
+		const dead = fields[10] === "1";
+		const status = fields[11] ?? "";
+		const signal = fields[12] ?? "";
+		windows.push({
+			id,
+			pane: fields[2] ?? "",
+			owner:
+				fields[3] === undefined || fields[3] === "" ? undefined : fields[3],
+			workspaceId: fields[4] ?? "",
+			kind,
+			pid: Number(fields[6]) || 0,
+			cols: Number(fields[7]) || 0,
+			rows: Number(fields[8]) || 0,
+			activity: fields[9] === "" ? undefined : fields[9],
+			...(dead
+				? {
+						exited: {
+							...(status === "" ? {} : { status: Number(status) }),
+							...(signal === "" ? {} : { signal }),
+						},
+					}
+				: {}),
+			mouse: {
+				any: fields[13] === "1",
+				button: fields[14] === "1",
+				standard: fields[15] === "1",
+				sgr: fields[16] === "1",
+			},
+			command: fields[17] ?? "",
+			cwd: fields[18] ?? "",
+			title: fields.slice(19).join(FIELD_SEPARATOR),
+		});
+	}
+	const ids = new Set<string>();
+	for (const window of windows) {
+		if (ids.has(window.id))
+			throw shapeFailure(`two PTY windows carrying one id (${window.id})`);
+		ids.add(window.id);
+	}
+	return windows;
+}
+
+/** What one `ptyList` queue answered, in the order it was asked. */
+function readPtyListing(
+	output: TmuxOutput,
+	wanted: readonly string[],
+):
+	| "absent"
+	| "wrong"
+	| {
+			readonly sessions: readonly SessionInfo[];
+			readonly windows: readonly PtyWindow[];
+			readonly screens: Map<string, { screen: string; title: string }>;
+	  } {
+	if (!output.success && output.stdout.byteLength === 0)
+		return output.noServer ? "absent" : "wrong";
+	const records = splitRecords(output.stdout);
+	const first = records[0]?.split(FIELD_SEPARATOR);
+	if (first === undefined || first[0] !== MARKER_RECORD)
+		throw shapeFailure("no marker where the marker record should be");
+	if (first[1] !== PROTOCOL_VALUE) return "wrong";
+	let index = 1;
+	const take = (): string[] => {
+		const taken: string[] = [];
+		for (; index < records.length; index += 1) {
+			const record = records[index] ?? "";
+			if (record === LISTED_RECORD) {
+				index += 1;
+				return taken;
+			}
+			taken.push(record);
+		}
+		if (output.noServer) return taken;
+		throw output.refusal();
+	};
+	const sessionRecords = take().map((record) => record.split(FIELD_SEPARATOR));
+	for (const fields of sessionRecords)
+		if (fields.length !== SESSION_FIELDS.length)
+			throw shapeFailure("a record of the wrong width");
+	const sessions = sessionsFrom(sessionRecords);
+	const windows = ptyWindowsFrom(take());
+	const screens = new Map<string, { screen: string; title: string }>();
+	if (records.length - index !== wanted.length * 2)
+		throw shapeFailure("a screen for every PTY the listing asked about");
+	for (const asked of wanted) {
+		const header = (records[index] ?? "").split(FIELD_SEPARATOR);
+		const screen = records[index + 1] ?? "";
+		index += 2;
+		if (header[0] !== CAPTURE_RECORD)
+			throw shapeFailure("a record of the wrong width");
+		// The window answered with its id, and it has to be the one asked
+		// for: a window that went answers with none, and is not read.
+		if (header[1] !== asked) continue;
+		screens.set(asked, {
+			screen,
+			title: header.slice(2).join(FIELD_SEPARATOR),
+		});
+	}
+	return { sessions, windows, screens };
 }
 
 export function isRootMetadata(value: string): boolean {
@@ -748,6 +1064,14 @@ export function isMarked(
 			isUuid(workspaceId) &&
 			isRootMetadata(root) &&
 			session.name === agentSessionName(agentId)
+		);
+	}
+	if (context === PTY_CONTEXT) {
+		return (
+			agentId === NO_AGENT &&
+			workspaceId === GLOBAL_ID &&
+			session.name === PTY_SESSION &&
+			isRootMetadata(root)
 		);
 	}
 	if (context === TERMINAL_CONTEXT) {
@@ -1048,8 +1372,7 @@ export interface TerminalSessionSample {
 
 /**
  * One tmux pane of a marked session: an Agent terminal's (the session may
- * hold several, split by the person) or a Workspace's editor terminal's, as
- * `devhub --tell terminal status` / `panes` report it.
+ * hold several, split by the person) or a Workspace's editor terminal's.
  */
 export interface MarkedPane {
 	readonly workspaceId: string;
@@ -1464,7 +1787,7 @@ const LAUNCH_SCRIPT_PREFIX = "devhub-launch";
 /**
  * What a session's pane runs for `command`, as the script `sh` reads: it
  * removes itself, then becomes the command (`exec`), so the pane's process is
- * the command itself (`agentPanePid`, the process tree) and nothing of its
+ * the command itself (a PTY's `pid`, the process tree) and nothing of its
  * argv is left on disk once it runs.
  *
  * The command means what it meant when tmux was handed it directly, which is
@@ -1517,9 +1840,10 @@ export interface TmuxTerminalRuntimeOptions {
 	readonly tmuxEnvironment?: Readonly<Record<string, string>>;
 	/**
 	 * The tmux version every server this runtime drives must be: the one it
-	 * runs (`product.json`'s `tmuxVersion`). A running server that answers
-	 * another — one an older DevHub started with the tmux on the PATH — is
-	 * refused, never driven and never stopped (`ensureVersion`). Absent: any.
+	 * runs (`product.json`'s `tmuxVersion`), up to the fixes DevHub's build
+	 * carries (`tmuxRelease`). A running server of another release — one an
+	 * older DevHub started with the tmux on the PATH — is refused, never
+	 * driven and never stopped (`ensureVersion`). Absent: any.
 	 */
 	readonly serverVersion?: string;
 	/** The configured `runtimes.shell`; only its basename is used, for inspection. */
@@ -1528,6 +1852,11 @@ export interface TmuxTerminalRuntimeOptions {
 	readonly tmuxArgs: readonly string[];
 	/** The configured `runtimes.tmux_socket_name`. */
 	readonly effectiveSocketName: string;
+	/**
+	 * This DevHub's owner id (`DevHubOwner`), written on every session it
+	 * makes (`OWNER_OPTION`): the sweep closes only sessions that carry it.
+	 */
+	readonly owner: string;
 	/**
 	 * The directory holding this machine's own `devhub` command, put in front
 	 * of every pane's PATH.
@@ -1730,6 +2059,11 @@ function tmuxSilence(
 export interface TmuxOutput extends CommandOutput {
 	/** The command failed because there is no server (`serverReach`). */
 	readonly noServer: boolean;
+	/**
+	 * Of those, the server was there and went away under the command
+	 * (`serverReach`'s `server_lost`).
+	 */
+	readonly serverLost: boolean;
 	refusal(): PortFailure;
 }
 
@@ -1754,6 +2088,8 @@ export function themeEnvironmentArgs(
 }
 
 export class TmuxTerminalRuntime {
+	/** This DevHub's owner id (`TmuxTerminalRuntimeOptions.owner`). */
+	readonly owner: string;
 	private readonly context: RuntimeLaunchContext;
 	private readonly tmux: RuntimeExecutable;
 	private readonly tmuxOwnEnvironment: Readonly<Record<string, string>>;
@@ -1791,10 +2127,30 @@ export class TmuxTerminalRuntime {
 	 * asked again next time, since the server DevHub then starts is its own.
 	 */
 	private acceptedServerOn: SocketName | undefined;
+	/**
+	 * The sessions each socket's server held when DevHub last listed them:
+	 * what a server that dies is said to have taken with it.
+	 */
+	private readonly listedSessions = new Map<SocketName, readonly string[]>();
+	/**
+	 * The sockets whose server DevHub may itself have ended: a command that
+	 * ends something (`kill-*`) is under way there, or has been and no command
+	 * has succeeded there since. Ending the last session ends the server, so
+	 * a server going away under a command there may be the end DevHub gave
+	 * it, and is not reported as a death; a command that succeeds afterwards
+	 * shows the server outlived the kill.
+	 */
+	private readonly endingOn = new Map<
+		SocketName,
+		{ underWay: number; settled: boolean }
+	>();
 	private readonly themeEnvironment: () => Readonly<Record<string, string>>;
 	readonly timeoutMs: number;
 
 	constructor(options: TmuxTerminalRuntimeOptions) {
+		if (!isOwnerId(options.owner))
+			throw new Error(`not an owner id: ${options.owner}`);
+		this.owner = options.owner;
 		this.context = options.context;
 		// One unsafe argument disables the adapter rather than being filtered
 		// out of it: a config that asked for something DevHub will not do must
@@ -2185,8 +2541,8 @@ export class TmuxTerminalRuntime {
 	 *
 	 * A terminal is a *place*: if it is not there it is created, because that
 	 * is what asking for a workspace's terminal means. An Agent is a *process*:
-	 * its session is created once, by `launchAgent`, with the command that is
-	 * the Agent — so a missing Agent session means the Agent ended, and
+	 * its PTY is made once, by `ptySpawn`, with the command that is the
+	 * Agent — so a missing Agent session means the Agent ended, and
 	 * recreating it here would resurrect it as an empty shell wearing its name.
 	 */
 	private async ensureSyncOnSocket(
@@ -2263,54 +2619,6 @@ export class TmuxTerminalRuntime {
 	}
 
 	// --- Agents ------------------------------------------------------------
-
-	/**
-	 * Start one Agent: a marked session whose session command is the Agent.
-	 *
-	 * There is no separate "is it already running" branch. The create is the
-	 * claim: if a session with this Agent's name already exists, tmux refuses
-	 * and the launch is a conflict, which is the truth — two DevHubs, or a
-	 * relaunch of an id that never died.
-	 */
-	async launchAgent(
-		target: AgentTerminalTarget,
-		command: AgentSessionCommand,
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const socket = this.socket();
-			const deadline = OperationDeadline.in(this.timeoutMs);
-			await this.ensureVersion(socket, cancel, deadline);
-			await this.ensureServer(socket, cancel, deadline);
-			const identity = this.targetIdentity({ kind: "agent", ...target }, []);
-			await this.createSession(
-				socket,
-				{
-					name: identity.sessionName,
-					root: identity.root,
-					context: identity.context,
-					workspaceId: identity.workspaceId,
-					agentId: identity.agentId,
-					command,
-				},
-				cancel,
-				deadline,
-			);
-			// Read the whole marker tuple back before calling the Agent started.
-			// A session that exists but is not this Agent's is somebody else's
-			// resource, and the row must not claim it.
-			const readBack = await this.listSessions(socket, cancel, deadline);
-			const created = readBack.find(
-				(session) => session.name === identity.sessionName,
-			);
-			if (!created || !sessionMatches(created, identity)) {
-				throw portFailure("conflict");
-			}
-		} finally {
-			release();
-		}
-	}
 
 	// --- Pane terminals ----------------------------------------------------
 
@@ -2422,6 +2730,72 @@ export class TmuxTerminalRuntime {
 		} finally {
 			release();
 		}
+	}
+
+	/**
+	 * One tmux command line (commands joined by `;` words) on this
+	 * machine's effective socket, under the operation gate: its stdout.
+	 * For the `pane` / `term` port (`pane/tmuxLayout.ts`, the layout seam), which names its
+	 * targets by pane and window id and reads the panes it acts on first.
+	 */
+	async paneCommand(
+		args: readonly string[],
+		cancel = new CancellationToken(),
+	): Promise<string> {
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			const output = await this.runTmux(
+				socket,
+				args,
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!output.success) {
+				const said = output.stderr.toString("utf8").trim();
+				throw said === "" ? output.refusal() : new Error(said);
+			}
+			return output.stdout.toString("utf8");
+		} finally {
+			release();
+		}
+	}
+
+	/**
+	 * Send `signal` (`INT`, `TERM`, …) to the process group in front of a
+	 * pane's terminal: the leader `ps` names for the pane's own process
+	 * (`tpgid`), never the shell's group when something else is in front.
+	 */
+	async signalForeground(
+		panePid: number,
+		signal: string,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (!/^[A-Z]+$/u.test(signal) || !(panePid > 0))
+			throw portFailure("failed");
+		const deadline = OperationDeadline.in(this.timeoutMs);
+		const run = (argv: readonly string[]) =>
+			this.host.exec({
+				argv: [...argv],
+				cwd: this.contextHome,
+				env: this.tmuxEnvironment(),
+				deadline,
+				cancel,
+				limits: TMUX_LIMITS,
+			});
+		const ps = await run(["ps", "-o", "tpgid=", "-p", String(panePid)]);
+		const group = Number(ps.stdout.toString("utf8").trim());
+		if (ps.code !== 0 || !(group > 0))
+			throw new Error(
+				`the pane's process ${String(panePid)} has no terminal group in front`,
+			);
+		const kill = await run(["kill", "-s", signal, "--", `-${String(group)}`]);
+		if (kill.code !== 0)
+			throw new Error(
+				`kill -s ${signal} -${String(group)}: ${kill.stderr.toString("utf8").trim()}`,
+			);
 	}
 
 	/**
@@ -2692,9 +3066,9 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * Type a line into a pane terminal's shell and press Return — what
-	 * `terminal open --command` means: the command runs *in* the shell, so
-	 * the terminal is still there, with its output, when the command ends.
+	 * Type a line into a pane terminal's shell and press Return: the
+	 * command runs *in* the shell, so the terminal is still there, with its
+	 * output, when the command ends.
 	 *
 	 * The pane is read back first, in the same held permit, and must be this
 	 * terminal's: a keystroke typed into the wrong pane cannot be taken back.
@@ -2752,224 +3126,21 @@ export class TmuxTerminalRuntime {
 		target: PaneTerminalTarget,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		await this.closeMarkedSession(
-			{
-				kind: "terminal",
-				terminalId: target.terminalId,
-				workspaceId: target.workspaceId,
-				sessionName: terminalSessionName(target.terminalId),
-			},
-			cancel,
-		);
-	}
-
-	/**
-	 * Every Agent session on the effective socket, by Agent id.
-	 *
-	 * This is the whole of "which Agents are alive". tmux destroys a session
-	 * when its command exits, so an id that is not in this list is an Agent
-	 * that has ended — there is no second signal to reconcile against.
-	 */
-	async listAgents(
-		cancel = new CancellationToken(),
-	): Promise<readonly ListedAgentSession[]> {
-		const round = await this.agentRound([], cancel);
-		if (round.marker === "wrong") throw portFailure("conflict");
-		return round.agents;
-	}
-
-	/**
-	 * One reconcile round: the Agent listing and the screens worth reading, in
-	 * one tmux invocation.
-	 *
-	 * A round used to be `inventory()` and then a `capture-pane` per Agent
-	 * whose pane had moved — one fork and one exec each, five times a second.
-	 * tmux takes a command queue, so all of it fits in one client: the marker,
-	 * the listing, and then a `display-message`/`capture-pane` pair per Agent,
-	 * with the records DevHub already frames its listings with telling the
-	 * answers apart. Locally that halves the process count of a busy round;
-	 * remotely it is the difference between one round trip per round and one
-	 * per Agent.
-	 *
-	 * **The batch is composed before the round runs, so `captureIds` comes from
-	 * the *previous* round's activity markers.** A round cannot both ask tmux
-	 * what changed and act on the answer in the same invocation, and one round
-	 * of lag is the price of one invocation: an Agent that writes is read on
-	 * the next round, 300 ms later, instead of this one. The freshness rule
-	 * that decides the set is unchanged (`agent/screenFreshness.ts`) — it was
-	 * always about `#{window_activity}` and never about wall-clock.
-	 *
-	 * **A session's absence is a fact about that session, never about the
-	 * machine.** tmux ends a client's queue at the first command that fails, so
-	 * one `capture-pane` naming a session that has gone used to take the whole
-	 * rest of the batch down with it: the Agents queued behind it were never
-	 * read that round, and the round's non-zero exit was the machine's answer
-	 * rather than that one session's. Measured against a real tmux 3.5:
-	 * `capture-pane -t <gone>` exits 1 and everything after it is dropped,
-	 * while `display-message -p -t <gone>` exits 0 and expands every field to
-	 * empty.
-	 *
-	 * So the only command in the batch that can fail on a target is guarded by
-	 * `if-shell -F -t <session> '#{session_name}'`, which is a format test
-	 * rather than a shell (no fork, no process, no round trip): it runs the
-	 * capture when the session is there and does nothing when it is not. The
-	 * guard and the capture are the same server-side queue run, so there is no
-	 * window between them for the session to die in. A session that is gone
-	 * therefore contributes an empty screen record and nothing else, the Agents
-	 * behind it are read exactly as if it had never been asked for, and the
-	 * *listing* — which ran first and is the only truth about which sessions
-	 * exist — is what marks that Agent as having exited.
-	 *
-	 * **Where a failure is attributed.** How far the answer got says which
-	 * command it was: nothing at all is the marker probe's (there is no
-	 * server), and the marker alone is the listing's. Those two are the
-	 * machine not answering, and they are the only things that are. Once the
-	 * end-of-listing record is in hand the round has the machine's answer, and
-	 * no later exit code may take it back.
-	 */
-	async agentRound(
-		captureIds: readonly string[],
-		cancel = new CancellationToken(),
-	): Promise<AgentRound> {
 		const release = await this.gate.acquireOperation(cancel);
 		try {
-			const socket = this.socket();
-			const deadline = OperationDeadline.in(this.timeoutMs);
-			await this.ensureVersion(socket, cancel, deadline);
-			const wanted = captureIds.slice(0, MAX_CAPTURES_PER_ROUND);
-			activityCounters.record(COUNTER.tmuxListSessions);
-			const output = await this.runTmux(
-				socket,
-				[
-					"display-message",
-					"-p",
-					MARKER_FORMAT,
-					";",
-					"list-sessions",
-					"-F",
-					SESSION_FORMAT,
-					";",
-					"display-message",
-					"-p",
-					LISTED_FORMAT,
-					...wanted.flatMap((agentId) => {
-						const session = agentSessionName(agentId);
-						return [
-							";",
-							"display-message",
-							"-p",
-							"-t",
-							session,
-							CAPTURE_FORMAT,
-							";",
-							// The one command here that can fail on its target, and
-							// the reason the whole batch used to fail with it.
-							"if-shell",
-							"-F",
-							"-t",
-							session,
-							SESSION_EXISTS_FORMAT,
-							`capture-pane -p -J -t ${session}`,
-							";",
-							"display-message",
-							"-p",
-							CAPTURE_END_FORMAT,
-						];
-					}),
-				],
-				this.contextHome,
+			await this.closeOwnedSessionSync(
+				this.socket(),
+				{
+					kind: "terminal",
+					terminalId: target.terminalId,
+					workspaceId: target.workspaceId,
+					sessionName: terminalSessionName(target.terminalId),
+				},
 				cancel,
-				deadline,
 			);
-			return this.readRound(output, wanted);
 		} finally {
 			release();
 		}
-	}
-
-	/** Read what one batched round answered, in the order it was asked. */
-	private readRound(output: TmuxOutput, wanted: readonly string[]): AgentRound {
-		const nothing = { agents: [], screens: new Map() } as const;
-		if (!output.success && output.stdout.byteLength === 0) {
-			// The marker probe itself did not answer. An absent server says so
-			// on stderr; anything else is a reachable server this command could
-			// not read, which is the same fail-closed conflict as a wrong
-			// marker. A socket that could not be used at all never gets here —
-			// `runTmuxSpec` throws what `serverReach` says about it — because
-			// no server was reached to be anybody's.
-			return {
-				marker: output.noServer ? "absent" : "wrong",
-				...nothing,
-			};
-		}
-		const records = splitRecords(output.stdout);
-		const first = records[0]?.split(FIELD_SEPARATOR);
-		if (first === undefined || first[0] !== MARKER_RECORD) {
-			throw shapeFailure("no marker where the marker record should be");
-		}
-		if (first[1] !== PROTOCOL_VALUE) return { marker: "wrong", ...nothing };
-		const sessions: string[][] = [];
-		let index = 1;
-		let listed = false;
-		for (; index < records.length; index += 1) {
-			const fields = (records[index] ?? "").split(FIELD_SEPARATOR);
-			if (fields.length === 1 && fields[0] === LISTED_RECORD) {
-				listed = true;
-				index += 1;
-				break;
-			}
-			if (fields.length !== SESSION_FIELDS.length) {
-				throw shapeFailure("a record of the wrong width");
-			}
-			sessions.push(fields);
-		}
-		if (!listed) {
-			// The server was DevHub's and went away between the two commands,
-			// which is the same answer an absent server gives: nothing is on it.
-			if (output.noServer) return { marker: "owned", ...nothing };
-			throw output.refusal();
-		}
-		const agents = sessionsFrom(sessions)
-			.filter(
-				(session) =>
-					session.context === AGENT_CONTEXT &&
-					isMarked(session, this.contextHome),
-			)
-			.map((session) => ({
-				record: this.ownedSessionRecord(session),
-				activity: session.activity,
-			}));
-		const screens = new Map<string, AgentScreenReading>();
-		// Every Agent the batch named answers with exactly two records — the
-		// header and the screen — whether its session was there or not, because
-		// nothing in the capture part of the queue is allowed to fail. So the
-		// answer is read *by position against what was asked for*, and a count
-		// that does not match is tmux disagreeing with the batch DevHub wrote:
-		// malformed output, not a partial reading to be used anyway.
-		if (records.length - index !== wanted.length * 2) {
-			throw shapeFailure("a screen for every Agent the round asked about");
-		}
-		for (const asked of wanted) {
-			const header = (records[index] ?? "").split(FIELD_SEPARATOR);
-			const screen = records[index + 1] ?? "";
-			index += 2;
-			if (
-				header.length !== CAPTURE_FIELDS.length ||
-				header[0] !== CAPTURE_RECORD
-			) {
-				throw shapeFailure("a record of the wrong width");
-			}
-			// The pane answered with an Agent id, and it has to be the one the
-			// queue named. A session that has gone answers with an empty one and
-			// a session that was replaced between the model reading it and tmux
-			// running the queue answers with somebody else's: neither is a
-			// slower answer to the question asked, so neither is taken. What
-			// became of that Agent is the listing's to say, not this record's.
-			if (header[1] !== asked) continue;
-			activityCounters.record(COUNTER.agentScreenCapture);
-			screens.set(asked, { oscTitle: header[2] ?? "", screen });
-		}
-		return { marker: "owned", agents, screens };
 	}
 
 	/**
@@ -3072,239 +3243,215 @@ export class TmuxTerminalRuntime {
 		}
 	}
 
-	/**
-	 * Type text into one Agent's prompt, as a paste, and submit it.
-	 *
-	 * The bytes are wrapped in the bracketed-paste markers a terminal sends
-	 * when a person pastes, because that is what tells the program on the other
-	 * end that a block of text arrived together. Without them a CLI reads the
-	 * line breaks as Enter and submits every line as its own message; with
-	 * them, a multi-line instruction lands in the prompt box as one message and
-	 * waits there. Verified against a real Claude Code: three lines went in as
-	 * one, and nothing was sent until the Enter that follows.
-	 *
-	 * The line breaks are carriage returns, not newlines. That is what a
-	 * terminal puts on the wire for the Return key, and it is what the program
-	 * inside a paste turns back into a line break — a bare newline is dropped,
-	 * which was three lines arriving as one run-on sentence until this was
-	 * measured.
-	 *
-	 * The Return goes separately, a beat later — see `PASTE_SUBMIT_DELAY_MS`
-	 * for the measured reason it cannot ride along in the same command.
-	 *
-	 * **Why the identity is read again first.** A round reads and then
-	 * checks, which is safe for a read: a screen that turned out to be somebody
-	 * else's is discarded. This writes, and there is no discarding a keystroke
-	 * that has already been typed into the wrong pane. So the check comes
-	 * first, in the same held permit, in the same shape `closeOwnedSession`
-	 * uses before it destroys anything.
-	 */
-	async injectAgentText(
-		record: OwnedSessionRecord,
-		text: string,
-		interrupts = false,
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		if (record.kind !== "agent") throw portFailure("failed");
-		if (text.trim().length === 0) throw portFailure("failed");
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const socket = this.socket();
-			const deadline = OperationDeadline.in(this.timeoutMs);
-			const identity = await this.runTmux(
-				socket,
-				[
-					"display-message",
-					"-p",
-					"-t",
-					record.sessionName,
-					`#{${AGENT_ID_OPTION}}`,
-				],
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!identity.success) throw portFailure("conflict");
-			if (parseCapture(identity.stdout).split("\n")[0] !== record.agentId) {
-				throw portFailure("conflict");
-			}
-			if (interrupts) {
-				const stopped = await this.runTmux(
-					socket,
-					["send-keys", "-t", record.sessionName, "Escape"],
-					this.contextHome,
-					cancel,
-					deadline,
-				);
-				if (!stopped.success) throw stopped.refusal();
-				// The CLI takes a moment to leave the turn; text typed into it
-				// before then is read as part of the turn it was stopping.
-				await new Promise((resolve) =>
-					setTimeout(resolve, PASTE_SUBMIT_DELAY_MS),
-				);
-				cancel.check();
-			}
-			const body = text.replaceAll(/\r\n|\n/gu, "\r");
-			const paste = `\u001b[200~${body}\u001b[201~`;
-			const typed = await this.runTmux(
-				socket,
-				["send-keys", "-t", record.sessionName, "-l", "--", paste],
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!typed.success) throw typed.refusal();
-			// The Return is a separate command a moment later, not the second
-			// half of this one. See `PASTE_SUBMIT_DELAY_MS`.
-			await new Promise((resolve) =>
-				setTimeout(resolve, PASTE_SUBMIT_DELAY_MS),
-			);
-			cancel.check();
-			const submitted = await this.runTmux(
-				socket,
-				["send-keys", "-t", record.sessionName, "Enter"],
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!submitted.success) throw submitted.refusal();
-		} finally {
-			release();
-		}
-	}
+	// --- The PTY session (`devhub-pty`) -------------------------------------
+	//
+	// Every PTY behind the PTY server (`pty/ptyServer.ts`) is one window of
+	// one session per server, `devhub-pty`, named by DevHub's id for it and
+	// carrying that id, its owner, its Workspace and its kind as window
+	// options (`PTY_WINDOW_OPTIONS`). The session is `window-size manual`:
+	// a window is the size DevHub gives it, whatever client is attached, and
+	// each is drawn on its own (`pty/tmux/machineStream.ts`). tmux has no say
+	// in where anything is drawn, and no window's layout is ever split.
+	//
+	// The session is no DevHub's: a host reached by two Macs, or a Mac with
+	// two DevHubs on one server, has one, and each window says whose it is.
+	// It goes when its last window does and is made again by the next spawn.
 
 	/**
-	 * The pid of the process tmux runs in an Agent's pane — the Agent's
-	 * command itself, which is where its CLI's processes are found.
-	 *
-	 * Read with the Agent id the session carries, in one command, so a
-	 * same-named session that is not this Agent's is a conflict rather than
-	 * somebody else's process.
+	 * Start one PTY: its window, made and marked by one client queue (so it
+	 * is never seen half-owned) and read back before it is called started.
 	 */
-	async agentPanePid(
-		record: OwnedSessionRecord,
-		cancel = new CancellationToken(),
-	): Promise<number> {
-		if (record.kind !== "agent") throw portFailure("failed");
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const socket = this.socket();
-			const deadline = OperationDeadline.in(this.timeoutMs);
-			const answer = await this.runTmux(
-				socket,
-				[
-					"display-message",
-					"-p",
-					"-t",
-					record.sessionName,
-					`#{${AGENT_ID_OPTION}}${FIELD_SEPARATOR}#{pane_pid}`,
-				],
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!answer.success) throw answer.refusal();
-			const [agentId, pid] = parseCapture(answer.stdout)
-				.split("\n")[0]!
-				.split(FIELD_SEPARATOR);
-			if (agentId !== record.agentId) throw portFailure("conflict");
-			if (pid === undefined || !/^[1-9]\d*$/.test(pid)) {
-				throw shapeFailure("no pane pid where the pane pid should be");
-			}
-			return Number(pid);
-		} finally {
-			release();
-		}
-	}
-
-	/**
-	 * Start an Agent's command again in its own pane: tmux kills the process
-	 * the pane runs and runs `command` there instead (`respawn-pane -k`), in
-	 * the Agent's folder — what Restart Session is for a terminal Agent.
-	 *
-	 * The session, its window and its pane stay, so every client attached to
-	 * it (the Agent's view) goes on drawing the same pane, the marker tuple is
-	 * untouched, and a reconcile round never sees the Agent gone: the session
-	 * outlives the kill because the pane is never empty. The session must be
-	 * this Agent's, whole marker tuple and all, before anything is killed —
-	 * the same exact-record rule a close uses — and the pane's title is
-	 * blanked again for the reason `createSession` blanks it.
-	 */
-	async respawnAgent(
-		target: AgentTerminalTarget,
-		command: AgentSessionCommand,
+	async ptySpawn(
+		spec: PtyWindowSpec,
 		cancel = new CancellationToken(),
 	): Promise<void> {
+		if (!isPtyWindowId(spec.id)) throw portFailure("failed");
 		const release = await this.gate.acquireOperation(cancel);
 		try {
 			const socket = this.socket();
 			const deadline = OperationDeadline.in(this.timeoutMs);
 			await this.ensureVersion(socket, cancel, deadline);
-			const identity = this.targetIdentity({ kind: "agent", ...target }, []);
-			if ((await this.host.stat(identity.root)) !== "directory") {
-				throw portFailure("root_missing");
-			}
+			await this.ensureServer(socket, cancel, deadline);
+			await this.checkPtyRoot(spec.root);
 			if ((await this.markerState(socket, cancel, deadline)) !== "owned") {
 				throw portFailure("conflict");
 			}
-			const listed = (await this.listSessions(socket, cancel, deadline)).find(
-				(session) => session.name === identity.sessionName,
-			);
-			if (!listed || !sessionMatches(listed, identity)) {
-				throw portFailure("conflict");
+			const before = await this.ptyWindows(socket, cancel, deadline);
+			if (before.some((window) => window.id === spec.id)) {
+				throw portFailure("conflict", {
+					detail: `A PTY ${spec.id} is already there: DevHub never takes one over by its id`,
+				});
 			}
 			const environment = envArguments({
-				...this.sessionEnvironment({
-					name: identity.sessionName,
-					root: identity.root,
-					context: identity.context,
-					workspaceId: identity.workspaceId,
-					agentId: identity.agentId,
-				}),
-				...command.env,
+				...this.ptyEnvironment(spec),
+				...spec.command?.env,
 			});
-			// What the pane runs now: a respawn that failed is one whose pane
-			// still runs it, so the script is known not to be taken.
-			const before = await this.panePidThere(
-				socket,
-				identity.sessionName,
-				cancel,
-			);
-			const launch = await this.launchScript(command);
-			const taken = async (): Promise<boolean | undefined> => {
-				if (before === undefined) return undefined;
-				const after = await this.panePidThere(
-					socket,
-					identity.sessionName,
-					cancel,
-				);
-				return after === undefined ? undefined : after !== before;
-			};
+			const launch =
+				spec.command === undefined
+					? undefined
+					: await this.launchScript(spec.command);
+			const program = launch === undefined ? [] : ["--", ...launch.argv];
+			const target = ptyWindowTarget(spec.id);
+			const marks = [
+				...ptyWindowMarks(target, {
+					id: spec.id,
+					owner: this.owner,
+					workspaceId: spec.workspaceId,
+					kind: spec.kind,
+				}),
+				...(spec.keepAfterExit
+					? [";", "set-option", "-w", "-t", target, "remain-on-exit", "on"]
+					: []),
+				// An Agent's pane starts with no title at all (see
+				// `createSession`): an empty title is one that has not spoken.
+				";",
+				"select-pane",
+				"-t",
+				target,
+				"-T",
+				"",
+				...(spec.size === undefined
+					? []
+					: [
+							";",
+							"resize-window",
+							"-t",
+							target,
+							"-x",
+							String(spec.size.cols),
+							"-y",
+							String(spec.size.rows),
+						]),
+			];
+			const window = [
+				"new-window",
+				"-d",
+				"-t",
+				`=${PTY_SESSION}:`,
+				"-n",
+				spec.id,
+				"-c",
+				spec.root,
+				...environment,
+				...program,
+				...marks,
+			];
+			const session = [
+				"new-session",
+				"-d",
+				"-s",
+				PTY_SESSION,
+				"-n",
+				spec.id,
+				"-c",
+				spec.root,
+				...environment,
+				...program,
+				...ptySessionSetup(this.contextHome),
+				...marks,
+			];
 			let output: TmuxOutput;
 			try {
+				const there = await this.ptySessionThere(socket, cancel, deadline);
 				output = await this.runTmux(
 					socket,
-					[
-						"respawn-pane",
-						"-k",
-						"-t",
-						identity.sessionName,
-						"-c",
-						identity.root,
-						...environment,
-						"--",
-						...launch.argv,
-						";",
-						"select-pane",
-						"-t",
-						identity.sessionName,
-						"-T",
-						"",
-					],
+					there ? window : session,
 					this.contextHome,
 					cancel,
 					deadline,
 				);
+				// Another DevHub made the session between the look and the
+				// create: the window goes into the one it made.
+				if (
+					!output.success &&
+					!there &&
+					/duplicate session/u.test(output.stderr.toString("utf8"))
+				) {
+					output = await this.runTmux(
+						socket,
+						window,
+						this.contextHome,
+						cancel,
+						deadline,
+					);
+				}
+			} catch (failure: unknown) {
+				await this.settleLaunch(
+					launch,
+					await this.ptyTaken(socket, spec.id, cancel),
+				);
+				throw failure;
+			}
+			if (!output.success) {
+				await this.settleLaunch(
+					launch,
+					await this.ptyTaken(socket, spec.id, cancel),
+				);
+				throw output.refusal();
+			}
+			const made = (await this.ptyWindows(socket, cancel, deadline)).find(
+				(window) => window.id === spec.id,
+			);
+			// A program that exited at once took its window with it: a PTY
+			// that did not start, not one to hand out.
+			if (
+				made === undefined ||
+				made.owner !== this.owner ||
+				made.workspaceId !== spec.workspaceId
+			) {
+				throw portFailure("conflict");
+			}
+		} finally {
+			release();
+		}
+	}
+
+	/** Run a PTY's command again in its window, which stays listed. */
+	async ptyRespawn(
+		spec: PtyWindowSpec,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (spec.command === undefined) throw portFailure("failed");
+		const command = spec.command;
+		await this.ptyOperation(spec.id, cancel, async (run, window, socket) => {
+			if (window.workspaceId !== spec.workspaceId)
+				throw portFailure("conflict");
+			await this.checkPtyRoot(spec.root);
+			const environment = envArguments({
+				...this.ptyEnvironment(spec),
+				...command.env,
+			});
+			const launch = await this.launchScript(command);
+			const target = ptyWindowTarget(spec.id);
+			const taken = async (): Promise<boolean | undefined> => {
+				const now = (
+					await this.ptyWindows(
+						socket,
+						cancel,
+						OperationDeadline.in(this.timeoutMs),
+					).catch(() => undefined)
+				)?.find((one) => one.id === spec.id);
+				return now === undefined ? undefined : now.pid !== window.pid;
+			};
+			let output: TmuxOutput;
+			try {
+				output = await run([
+					"respawn-pane",
+					"-k",
+					"-t",
+					target,
+					"-c",
+					spec.root,
+					...environment,
+					"--",
+					...launch.argv,
+					";",
+					"select-pane",
+					"-t",
+					target,
+					"-T",
+					"",
+				]);
 			} catch (failure: unknown) {
 				await this.settleLaunch(launch, await taken());
 				throw failure;
@@ -3313,27 +3460,640 @@ export class TmuxTerminalRuntime {
 				await this.settleLaunch(launch, await taken());
 				throw output.refusal();
 			}
+		});
+	}
+
+	/**
+	 * Every PTY window this DevHub may act on (its own, and those from
+	 * before owners), and the screens asked for, from one client queue: the
+	 * listing, then each screen behind a guard.
+	 * A window from the session an Agent had before `devhub-pty` that this
+	 * DevHub made is moved in first (`ptyAdoptSessions`), its program running on.
+	 */
+	async ptyList(
+		screensOf: readonly string[],
+		cancel = new CancellationToken(),
+	): Promise<PtyWindowListing> {
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			const wanted = screensOf
+				.filter(isPtyWindowId)
+				.slice(0, MAX_CAPTURES_PER_ROUND);
+			const read = () =>
+				this.runTmux(
+					socket,
+					[
+						"display-message",
+						"-p",
+						MARKER_FORMAT,
+						";",
+						"list-sessions",
+						"-F",
+						SESSION_FORMAT,
+						";",
+						"display-message",
+						"-p",
+						LISTED_FORMAT,
+						";",
+						"list-panes",
+						"-a",
+						"-f",
+						PTY_MARKED_FILTER,
+						"-F",
+						PTY_WINDOW_FORMAT,
+						";",
+						"display-message",
+						"-p",
+						LISTED_FORMAT,
+						...wanted.flatMap((id) => {
+							const target = ptyWindowTarget(id);
+							return [
+								";",
+								"display-message",
+								"-p",
+								"-t",
+								target,
+								PTY_CAPTURE_FORMAT,
+								";",
+								"if-shell",
+								"-F",
+								"-t",
+								target,
+								PTY_WINDOW_EXISTS_FORMAT,
+								`capture-pane -p -J -t ${target}`,
+								";",
+								"display-message",
+								"-p",
+								CAPTURE_END_FORMAT,
+							];
+						}),
+					],
+					this.contextHome,
+					cancel,
+					deadline,
+				);
+			let answer = readPtyListing(await read(), wanted);
+			if (answer === "absent") return { windows: [], screens: new Map() };
+			if (answer === "wrong") throw portFailure("conflict");
+			const own = answer.sessions.filter(
+				(session) =>
+					session.context === AGENT_CONTEXT &&
+					isMarked(session, this.contextHome) &&
+					session.owner === this.owner,
+			);
+			if (own.length > 0) {
+				await this.ptyAdoptSessions(socket, own, cancel, deadline);
+				answer = readPtyListing(await read(), wanted);
+				if (answer === "absent") return { windows: [], screens: new Map() };
+				if (answer === "wrong") throw portFailure("conflict");
+			}
+			const windows = answer.windows.filter(
+				(window) => window.owner === this.owner || window.owner === undefined,
+			);
+			// A terminal's command line is what `pane list` says it runs.
+			const argv = await this.foregroundArgs(
+				windows
+					.filter((window) => window.kind === "terminal")
+					.map((window) => window.pid),
+				cancel,
+				deadline,
+			);
+			return {
+				windows: windows.map((window) => {
+					const line =
+						window.kind === "terminal" ? argv.get(window.pid) : undefined;
+					return line === undefined ? window : { ...window, argv: line };
+				}),
+				screens: answer.screens,
+			};
 		} finally {
 			release();
 		}
 	}
 
 	/**
-	 * Kill one Agent's session, by the same exact-record rule as any other,
-	 * and everything its processes started with it (`processTree.ts`): a
-	 * tool's background shell or an MCP server in a group of its own does not
-	 * get tmux's hang-up, and outlived the Agent.
+	 * Every PTY window on the server, whoever's: what the sweep decides on
+	 * (`sessionSweep.ts`), as `markedSessions` is for sessions.
 	 */
-	async closeAgent(
-		record: OwnedSessionRecord,
+	async ptyWindowsAll(
 		cancel = new CancellationToken(),
-	): Promise<void> {
+	): Promise<readonly PtyWindow[]> {
 		const release = await this.gate.acquireOperation(cancel);
 		try {
-			await this.closeOwnedSessionSync(this.socket(), record, cancel, true);
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			const marker = await this.markerState(socket, cancel, deadline);
+			if (marker === "absent") return [];
+			if (marker === "wrong") throw portFailure("conflict");
+			return await this.ptyWindows(socket, cancel, deadline);
 		} finally {
 			release();
 		}
+	}
+
+	/**
+	 * Move Agents' sessions from before `devhub-pty` into it: each one's
+	 * pane becomes a window of its own, its process and its screen as they
+	 * were (`break-pane` keeps both), marked as a PTY of the same id and the
+	 * same owner; the session, empty, ends by itself. Only sessions whose
+	 * marker tuple is an Agent's; the caller decides whose (`ptyList` moves
+	 * this DevHub's own, the sweep those from before owners its model names).
+	 */
+	async ptyAdoptSessions(
+		socket: SocketName,
+		sessions: readonly SessionInfo[],
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<void> {
+		for (const session of sessions) {
+			if (session.context !== AGENT_CONTEXT || session.agentId === undefined)
+				continue;
+			if (!isPtyWindowId(session.agentId)) continue;
+			const id = session.agentId;
+			const panes = await this.runTmux(
+				socket,
+				[
+					"list-panes",
+					"-s",
+					"-t",
+					`=${session.name}`,
+					"-F",
+					`#{pane_id}${FIELD_SEPARATOR}#{${AGENT_ID_OPTION}}`,
+				],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!panes.success) throw panes.refusal();
+			const rows = parseCapture(panes.stdout)
+				.split("\n")
+				.filter((line) => line.length > 0)
+				.map((line) => line.split(FIELD_SEPARATOR));
+			// One pane, its session's Agent's: anything else is not an
+			// Agent's session as DevHub made it, and is left as it is.
+			if (rows.length !== 1 || rows[0]?.[1] !== id) {
+				this.reportAnomaly(
+					new Error(`${session.name} has ${String(rows.length)} panes`),
+					`Moving ${session.name} into ${PTY_SESSION}${this.where}: it is not one Agent's pane, so it was left where it is`,
+				);
+				continue;
+			}
+			const pane = rows[0][0] ?? "";
+			const there = await this.ptySessionThere(socket, cancel, deadline);
+			const target = ptyWindowTarget(id);
+			const marks = ptyWindowMarks(target, {
+				id,
+				owner: session.owner,
+				workspaceId: session.workspaceId ?? "",
+				kind: "agent",
+			});
+			const moved = await this.runTmux(
+				socket,
+				there
+					? [
+							"break-pane",
+							"-d",
+							"-s",
+							pane,
+							"-t",
+							`=${PTY_SESSION}:`,
+							"-n",
+							id,
+							...marks,
+						]
+					: // No `devhub-pty` yet: the session becomes it, so no
+						// window is ever made to start one.
+						[
+							"rename-session",
+							"-t",
+							`=${session.name}`,
+							PTY_SESSION,
+							";",
+							"rename-window",
+							"-t",
+							`=${PTY_SESSION}:`,
+							id,
+							...ptySessionSetup(this.contextHome),
+							...marks,
+						],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!moved.success) throw moved.refusal();
+		}
+	}
+
+	/** Give a PTY window from before owners this DevHub's id (the sweep's adopt). */
+	async ptyAdoptWindow(
+		id: string,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		await this.ptyOperation(
+			id,
+			cancel,
+			async (run, window) => {
+				if (window.owner !== undefined) {
+					if (window.owner === this.owner) return;
+					throw portFailure("conflict");
+				}
+				const output = await run([
+					"set-option",
+					"-w",
+					"-t",
+					ptyWindowTarget(id),
+					PTY_OWNER_OPTION,
+					this.owner,
+				]);
+				if (!output.success) throw output.refusal();
+			},
+			{ anyOwner: true },
+		);
+	}
+
+	/**
+	 * Send to a PTY: `compose` is given what the window says of its program
+	 * (its mouse modes) and answers the commands, each a `send-keys` or
+	 * buffer command whose target is filled in here. The window's id and
+	 * owner are read first, in the same held permit: a keystroke typed into
+	 * the wrong program cannot be taken back.
+	 */
+	async ptySend(
+		id: string,
+		compose: (window: PtyWindow) => readonly (readonly string[])[],
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		await this.ptyOperation(id, cancel, async (run, window) => {
+			const target = window.pane;
+			for (const words of compose(window)) {
+				const filled = words.map((word) =>
+					word === PTY_TARGET ? target : word,
+				);
+				const sent = await run(filled);
+				if (!sent.success) throw sent.refusal();
+			}
+		});
+	}
+
+	async ptyResize(
+		id: string,
+		cols: number,
+		rows: number,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (!(cols > 0 && rows > 0 && cols <= 10_000 && rows <= 10_000))
+			throw portFailure("failed");
+		await this.ptyOperation(id, cancel, async (run, window) => {
+			const output = await run([
+				"resize-window",
+				"-t",
+				window.pane,
+				"-x",
+				String(Math.floor(cols)),
+				"-y",
+				String(Math.floor(rows)),
+			]);
+			if (!output.success) throw output.refusal();
+		});
+	}
+
+	/** The window's program, as the listing reads it (its pid, its size). */
+	async ptyWindow(
+		id: string,
+		cancel = new CancellationToken(),
+	): Promise<PtyWindow> {
+		return this.ptyOperation(id, cancel, (_run, window) =>
+			Promise.resolve(window),
+		);
+	}
+
+	/**
+	 * End one PTY and everything its program started (`processTree.ts`): a
+	 * background job in a group of its own does not get tmux's hang-up. One
+	 * already gone is not a failure; one by that id that is another DevHub's
+	 * is a conflict. The window is read again just before the kill.
+	 */
+	async ptyKill(id: string, cancel = new CancellationToken()): Promise<void> {
+		if (!isPtyWindowId(id)) throw portFailure("failed");
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			const marker = await this.markerState(socket, cancel, deadline);
+			if (marker === "absent") return;
+			if (marker === "wrong") throw portFailure("conflict");
+			const window = (await this.ptyWindows(socket, cancel, deadline)).find(
+				(one) => one.id === id,
+			);
+			if (window === undefined) return;
+			if (window.owner !== undefined && window.owner !== this.owner)
+				throw portFailure("conflict", {
+					detail: `PTY ${id} is another DevHub's (${window.owner}), so this DevHub does not end it`,
+				});
+			// A kept PTY whose program has ended has no process to read a
+			// tree from: its pane is all there is to end.
+			const tree =
+				window.pid > 0 && window.exited === undefined
+					? await this.treeOf([window.pid], id, cancel)
+					: [];
+			const recheck = (await this.ptyWindows(socket, cancel, deadline)).find(
+				(one) => one.id === id,
+			);
+			if (recheck === undefined) return;
+			if (recheck.pane !== window.pane) throw portFailure("conflict");
+			const output = await this.runTmux(
+				socket,
+				["kill-pane", "-t", recheck.pane],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!output.success) throw output.refusal();
+			await this.reapTree(tree, cancel);
+		} finally {
+			release();
+		}
+	}
+
+	/** A PTY's whole state, for a fresh engine (`pty/tmux/restore.ts`). */
+	async ptySnapshot(
+		id: string,
+		history: number,
+		cancel = new CancellationToken(),
+	): Promise<{
+		readonly fields: readonly string[];
+		readonly lines: readonly string[];
+	}> {
+		return this.ptyOperation(id, cancel, async (run, window) => {
+			const state = await run([
+				"display-message",
+				"-p",
+				"-t",
+				window.pane,
+				PANE_STATE_FIELDS.join(FIELD_SEPARATOR),
+			]);
+			if (!state.success) throw state.refusal();
+			const fields =
+				parseCapture(state.stdout).split("\n")[0]?.split(FIELD_SEPARATOR) ?? [];
+			const alternate = fields[PANE_STATE.alternate] === "1";
+			const capture = await run([
+				"capture-pane",
+				"-p",
+				"-e",
+				"-N",
+				"-t",
+				window.pane,
+				"-S",
+				String(alternate ? 0 : -Math.max(0, Math.floor(history))),
+			]);
+			if (!capture.success) throw capture.refusal();
+			const lines = parseCapture(capture.stdout).split("\n");
+			if (lines.at(-1) === "") lines.pop();
+			return { fields, lines };
+		});
+	}
+
+	/**
+	 * A PTY's screen, its last `lines` or all it has, wrapped lines joined:
+	 * plain, or `styled` with the escape sequences that draw its colours;
+	 * and its title.
+	 */
+	async ptyText(
+		id: string,
+		range: "screen" | "all" | { readonly lines: number },
+		styled: boolean,
+		cancel = new CancellationToken(),
+	): Promise<{ readonly screen: string; readonly title: string }> {
+		return this.ptyOperation(id, cancel, async (run, window) => {
+			const capture = await run([
+				"capture-pane",
+				"-p",
+				"-J",
+				...(styled ? ["-e"] : []),
+				"-t",
+				window.pane,
+				...(range === "screen"
+					? []
+					: range === "all"
+						? ["-S", "-"]
+						: ["-S", String(-Math.max(1, Math.floor(range.lines)))]),
+			]);
+			if (!capture.success) throw capture.refusal();
+			return { screen: parseCapture(capture.stdout), title: window.title };
+		});
+	}
+
+	/**
+	 * Mark a pane of a Workspace's terminal session as a PTY of DevHub's:
+	 * its resident id (`r…`), this DevHub, its Workspace, `terminal`. The
+	 * pane is named by tmux's id, read in the same call that found it
+	 * (`pane/tmuxLayout.ts`), and only one that carries no id yet.
+	 */
+	async ptyMarkTerminal(
+		pane: string,
+		id: string,
+		workspaceId: string,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (!/^%[0-9]+$/u.test(pane) || !/^r[a-z0-9]{8}$/u.test(id))
+			throw portFailure("failed");
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			const output = await this.runTmux(
+				socket,
+				[
+					[PTY_OPTION, id],
+					[PTY_OWNER_OPTION, this.owner],
+					[PTY_WORKSPACE_OPTION, workspaceId],
+					[PTY_KIND_OPTION, "terminal"],
+				].flatMap(([option, value], i) => [
+					...(i === 0 ? [] : [";"]),
+					"set-option",
+					"-p",
+					"-t",
+					pane,
+					option ?? "",
+					value ?? "",
+				]),
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!output.success) throw output.refusal();
+		} finally {
+			release();
+		}
+	}
+
+	/** The foreground process group of a PTY's terminal, sent `signal`. */
+	async ptySignal(
+		id: string,
+		signal: string,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		const window = await this.ptyWindow(id, cancel);
+		if (window.exited !== undefined)
+			throw portFailure("failed", { detail: `PTY ${id}'s program has ended` });
+		await this.signalForeground(window.pid, signal, cancel);
+	}
+
+	/**
+	 * Hold the permit and act on one PTY window this DevHub may act on: its
+	 * own, or one from before owners (`anyOwner`: whoever's but another
+	 * DevHub's, which is always a conflict).
+	 */
+	private async ptyOperation<T>(
+		id: string,
+		cancel: CancellationToken,
+		work: (
+			run: (args: readonly string[]) => Promise<TmuxOutput>,
+			window: PtyWindow,
+			socket: SocketName,
+		) => Promise<T>,
+		options: { readonly anyOwner?: boolean } = {},
+	): Promise<T> {
+		if (!isPtyWindowId(id)) throw portFailure("failed");
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			if ((await this.markerState(socket, cancel, deadline)) !== "owned")
+				throw portFailure("conflict");
+			const window = (await this.ptyWindows(socket, cancel, deadline)).find(
+				(one) => one.id === id,
+			);
+			if (window === undefined)
+				throw portFailure("conflict", { detail: `No PTY ${id} is running` });
+			if (
+				!options.anyOwner &&
+				window.owner !== undefined &&
+				window.owner !== this.owner
+			)
+				throw portFailure("conflict", {
+					detail: `PTY ${id} is another DevHub's (${window.owner})`,
+				});
+			const run = (args: readonly string[]) =>
+				this.runTmux(socket, args, this.contextHome, cancel, deadline);
+			return await work(run, window, socket);
+		} finally {
+			release();
+		}
+	}
+
+	/** Every window of `devhub-pty`, whoever's. */
+	private async ptyWindows(
+		socket: SocketName,
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<PtyWindow[]> {
+		const output = await this.runTmux(
+			socket,
+			["list-panes", "-a", "-f", PTY_MARKED_FILTER, "-F", PTY_WINDOW_FORMAT],
+			this.contextHome,
+			cancel,
+			deadline,
+		);
+		if (!output.success) {
+			if (output.noServer) return [];
+			throw output.refusal();
+		}
+		return ptyWindowsFrom(splitRecords(output.stdout));
+	}
+
+	private async ptySessionThere(
+		socket: SocketName,
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<boolean> {
+		const sessions = await this.listSessions(socket, cancel, deadline);
+		return sessions.some((session) => session.name === PTY_SESSION);
+	}
+
+	/** After a spawn that failed: whether its window, and so its script, is there. */
+	private async ptyTaken(
+		socket: SocketName,
+		id: string,
+		cancel: CancellationToken,
+	): Promise<boolean | undefined> {
+		try {
+			const windows = await this.ptyWindows(
+				socket,
+				cancel,
+				OperationDeadline.in(this.timeoutMs),
+			);
+			return windows.some((window) => window.id === id);
+		} catch (failure: unknown) {
+			console.error(
+				`[devhub] after a failed start, DevHub could not read whether PTY ${id} is there${this.where}: ${failureText(failure)}`,
+			);
+			return undefined;
+		}
+	}
+
+	private async checkPtyRoot(root: string): Promise<void> {
+		if ((await this.host.stat(root)) !== "directory")
+			throw portFailure("root_missing");
+		let canonical: string;
+		try {
+			canonical = await this.host.realpath(root);
+		} catch (failure: unknown) {
+			throw portFailure("root_inaccessible", { cause: failure });
+		}
+		if (canonical !== root)
+			throw portFailure("conflict", {
+				detail: `A PTY was asked for at ${root}, which resolves to ${canonical}: its folder must be its canonical path`,
+			});
+	}
+
+	/** What a PTY's program is told of where it runs (`DEVHUB_ORIGIN`). */
+	/**
+	 * A PTY's variables: where it is (`DEVHUB_ORIGIN`: an Agent's, or its
+	 * Workspace's for a terminal pane) and, for a pane, its id
+	 * (`DEVHUB_PANE`), which the `devhub` run in it sends as `self`.
+	 */
+	private ptyEnvironment(spec: PtyWindowSpec): Record<string, string> {
+		const terminal = spec.kind === "terminal";
+		return {
+			...this.sessionEnvironment({
+				name: PTY_SESSION,
+				root: spec.root,
+				context: terminal ? WORKSPACE_CONTEXT : AGENT_CONTEXT,
+				workspaceId: spec.workspaceId,
+				agentId: terminal ? NO_AGENT : spec.id,
+			}),
+			...(terminal ? { [DEVHUB_PANE]: spec.id } : {}),
+		};
+	}
+
+	/** Every process under `roots`, read before they are ended. */
+	private async treeOf(
+		roots: readonly number[],
+		what: string,
+		cancel: CancellationToken,
+	): Promise<readonly number[]> {
+		const answer = await this.host.exec({
+			argv: ["/bin/sh", "-c", TREE_SCRIPT, "devhub-tree", ...roots.map(String)],
+			cwd: this.contextHome,
+			env: this.tmuxEnvironment(),
+			deadline: OperationDeadline.in(this.timeoutMs),
+			cancel,
+			limits: TMUX_LIMITS,
+		});
+		const tree = treePids(answer.stdout.toString("utf8"));
+		if (answer.code !== 0 || tree.length === 0) {
+			throw portFailure("failed", {
+				detail: `DevHub could not read which processes ${what} started: ${answer.stderr.toString("utf8").trim() || `ps listed none of them (exit ${String(answer.code ?? answer.signal)})`}`,
+			});
+		}
+		return tree;
 	}
 
 	/**
@@ -3345,20 +4105,134 @@ export class TmuxTerminalRuntime {
 	 * name the socket to ask about it is a second place the effective name
 	 * could be got wrong.
 	 */
+	/**
+	 * Every marked session on this machine's effective socket, with the
+	 * DevHub that made it (`OWNER_OPTION`): what the sweep decides on.
+	 */
 	async markedSessions(
 		cancel = new CancellationToken(),
-	): Promise<readonly OwnedSessionRecord[]> {
-		return (await this.inspectOwnedSessions(this.socket(), cancel)).sessions;
+	): Promise<readonly MarkedSession[]> {
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			const { marker, sessions } = await this.inventory(
+				socket,
+				cancel,
+				deadline,
+			);
+			if (marker === "absent") return [];
+			if (marker === "wrong") throw portFailure("conflict");
+			const windows = await this.ptyWindows(socket, cancel, deadline);
+			return [
+				...sessions
+					.filter((session) => isMarked(session, this.contextHome))
+					.map((session) => ({
+						record: this.ownedSessionRecord(session),
+						owner: session.owner,
+					})),
+				// Each PTY is accounted for as a window: whose it is, and
+				// whether this DevHub's model names it, is the window's.
+				// A Workspace terminal's pane is its session's, which is
+				// accounted for above.
+				...windows.flatMap((window) =>
+					window.kind === "terminal"
+						? []
+						: [
+								{
+									record: {
+										kind: "pty" as const,
+										ptyId: window.id,
+										ptyKind: window.kind,
+										workspaceId: window.workspaceId,
+										sessionName: PTY_SESSION,
+									},
+									owner: window.owner,
+								},
+							],
+				),
+			];
+		} finally {
+			release();
+		}
 	}
 
-	/** Kill one marked session on this machine's effective socket. */
+	/**
+	 * Kill one marked session on this machine's effective socket, which must
+	 * be this DevHub's (`OWNER_OPTION`) when it is killed: one that is not —
+	 * another DevHub's, or one from before owners that this DevHub has not
+	 * adopted — is a conflict and stays.
+	 */
 	async closeMarkedSession(
 		record: OwnedSessionRecord,
 		cancel = new CancellationToken(),
 	): Promise<void> {
+		if (record.kind === "pty-session") throw portFailure("conflict");
+		if (record.kind === "pty") {
+			// The sweep's rule, read on the window itself: only this DevHub's.
+			const window = (await this.ptyWindowsAll(cancel)).find(
+				(one) => one.id === record.ptyId,
+			);
+			if (window === undefined) return;
+			if (window.owner !== this.owner)
+				throw portFailure("conflict", {
+					detail: `PTY ${record.ptyId} is ${window.owner === undefined ? "no DevHub's own yet" : `another DevHub's (${window.owner})`}, so this DevHub does not end it`,
+				});
+			await this.ptyKill(record.ptyId, cancel);
+			return;
+		}
 		const release = await this.gate.acquireOperation(cancel);
 		try {
-			await this.closeOwnedSessionSync(this.socket(), record, cancel);
+			await this.closeOwnedSessionSync(
+				this.socket(),
+				record,
+				cancel,
+				false,
+				this.owner,
+			);
+		} finally {
+			release();
+		}
+	}
+
+	/**
+	 * Make a marked session from before owners this DevHub's: written only
+	 * on the exact session, and only when it has no owner yet.
+	 */
+	async adoptMarkedSession(
+		record: OwnedSessionRecord,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (record.kind === "pty-session") return;
+		if (record.kind === "pty") {
+			await this.ptyAdoptWindow(record.ptyId, cancel);
+			return;
+		}
+		// An Agent's session made this DevHub's is moved into `devhub-pty`
+		// by the next listing (`ptyList`), as every session of its own is.
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			if ((await this.markerState(socket, cancel, deadline)) !== "owned")
+				throw portFailure("conflict");
+			const current = await this.findOwned(socket, record, cancel, deadline);
+			if (!current) return;
+			if (current.owner === this.owner) return;
+			if (current.owner !== undefined)
+				throw portFailure("conflict", {
+					detail: `tmux session ${record.sessionName} is another DevHub's (${current.owner})`,
+				});
+			const output = await this.runTmux(
+				socket,
+				["set-option", "-t", record.sessionName, OWNER_OPTION, this.owner],
+				current.root ?? this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!output.success) throw output.refusal();
 		} finally {
 			release();
 		}
@@ -3392,6 +4266,9 @@ export class TmuxTerminalRuntime {
 	}
 
 	private ownedSessionRecord(session: SessionInfo): OwnedSessionRecord {
+		if (session.context === PTY_CONTEXT && session.name === PTY_SESSION) {
+			return { kind: "pty-session", sessionName: PTY_SESSION };
+		}
 		if (
 			session.context === GLOBAL_CONTEXT &&
 			session.workspaceId === GLOBAL_ID &&
@@ -3445,8 +4322,10 @@ export class TmuxTerminalRuntime {
 		socket: SocketName,
 		expected: OwnedSessionRecord,
 		cancel: CancellationToken,
-		/** Stop what its processes started too (`closeAgent`). */
+		/** Stop what its processes started too (as `ptyKill` does). */
 		withTree = false,
+		/** Kill it only when this DevHub made it (the sweep's rule). */
+		owner?: string,
 	): Promise<void> {
 		const deadline = OperationDeadline.in(this.timeoutMs);
 		await this.ensureVersion(socket, cancel, deadline);
@@ -3465,6 +4344,10 @@ export class TmuxTerminalRuntime {
 		if (recheck === "wrong") throw portFailure("conflict");
 		const current = await this.findOwned(socket, expected, cancel, deadline);
 		if (!current) return;
+		if (owner !== undefined && current.owner !== owner)
+			throw portFailure("conflict", {
+				detail: `tmux session ${expected.sessionName} is ${current.owner === undefined ? "no DevHub's own yet" : `another DevHub's (${current.owner})`}, so this DevHub does not close it`,
+			});
 
 		const root = current.root ?? this.contextHome;
 		// Read before the kill: once its processes are gone, what they
@@ -3545,6 +4428,10 @@ export class TmuxTerminalRuntime {
 				expected.sessionName === terminalSessionName(expected.terminalId)
 			);
 		}
+		// A PTY is a window, never a session of its own; its session is the
+		// server's and is never matched to be closed.
+		if (expected.kind === "pty" || expected.kind === "pty-session")
+			return false;
 		return (
 			session.context === WORKSPACE_CONTEXT &&
 			session.workspaceId === expected.workspaceId &&
@@ -3904,7 +4791,7 @@ export class TmuxTerminalRuntime {
 		);
 		if (!output.success) return;
 		const running = parseLines(output.stdout)[0] ?? "";
-		if (running !== expected) {
+		if (tmuxRelease(running) !== tmuxRelease(expected)) {
 			throw portFailure("incompatible", {
 				detail: serverVersionMismatch(
 					socket,
@@ -3947,6 +4834,10 @@ export class TmuxTerminalRuntime {
 				agentId: target.agentId,
 			};
 		}
+		if (target.kind === "resident")
+			throw portFailure("failed", {
+				detail: `pane ${target.residentId} is a PTY of the PTY session, not a session of its own`,
+			});
 		if (target.kind === "terminal") {
 			// Named by its id, with no fallback, for the Agent's reason: a
 			// collision is a second session claiming to be this terminal.
@@ -4389,30 +5280,6 @@ export class TmuxTerminalRuntime {
 		}
 	}
 
-	/** The pid an Agent's pane runs, or `undefined` when it cannot be read. */
-	private async panePidThere(
-		socket: SocketName,
-		name: string,
-		cancel: CancellationToken,
-	): Promise<string | undefined> {
-		try {
-			const answer = await this.runTmux(
-				socket,
-				["display-message", "-p", "-t", name, "#{pane_pid}"],
-				this.contextHome,
-				cancel,
-				OperationDeadline.in(this.timeoutMs),
-			);
-			if (!answer.success) throw answer.refusal();
-			return parseCapture(answer.stdout).split("\n")[0];
-		} catch (failure: unknown) {
-			console.error(
-				`[devhub] DevHub could not read which process ${name} runs${this.where}: ${failureText(failure)}`,
-			);
-			return undefined;
-		}
-	}
-
 	/** Answers the session list, read back in the same client as the create. */
 	private async createSession(
 		socket: SocketName,
@@ -4499,6 +5366,12 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			AGENT_ID_OPTION,
 			spec.agentId,
+			";",
+			"set-option",
+			"-t",
+			spec.name,
+			OWNER_OPTION,
+			this.owner,
 			// An Agent's pane starts with no title at all.
 			//
 			// tmux gives a new pane a default title — the host name — and the
@@ -4656,7 +5529,14 @@ export class TmuxTerminalRuntime {
 			if (output.noServer) return [];
 			throw output.refusal();
 		}
-		return sessionsFrom(parseRecords(output.stdout, SESSION_FIELDS.length));
+		const sessions = sessionsFrom(
+			parseRecords(output.stdout, SESSION_FIELDS.length),
+		);
+		this.listedSessions.set(
+			socket,
+			sessions.map((session) => session.name),
+		);
+		return sessions;
 	}
 
 	/**
@@ -4934,7 +5814,7 @@ export class TmuxTerminalRuntime {
 			this.host,
 			this.scratchDirectory,
 			"devhub-tmux-bootstrap",
-			bootstrapConfig(scratchEnvironment),
+			bootstrapConfig(scratchEnvironment, this.owner),
 		);
 		let output: TmuxOutput;
 		try {
@@ -5051,19 +5931,71 @@ export class TmuxTerminalRuntime {
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
 	): Promise<TmuxOutput> {
-		return this.runTmuxSpec(
-			{
-				file: this.executable().path,
-				args: [...this.tmuxArgs, "-L", socket, ...args],
-				// The client's working directory must stay usable even when a
-				// workspace has been deleted; session creation still receives its
-				// target root through tmux's explicit `-c` argument.
-				cwd: this.contextHome,
-				env: this.tmuxEnvironment(),
-			},
-			args,
-			cancel,
-			deadline,
+		const ending = tmuxSubcommand(args).startsWith("kill-");
+		const before = this.endingOn.get(socket);
+		if (ending) {
+			this.endingOn.set(socket, {
+				underWay: (before?.underWay ?? 0) + 1,
+				settled: false,
+			});
+		}
+		const vouched = !ending && before === undefined;
+		const afterEveryKill = !ending && before?.settled === true;
+		let output: TmuxOutput;
+		try {
+			output = await this.runTmuxSpec(
+				{
+					file: this.executable().path,
+					args: [...this.tmuxArgs, "-L", socket, ...args],
+					// The client's working directory must stay usable even when a
+					// workspace has been deleted; session creation still receives its
+					// target root through tmux's explicit `-c` argument.
+					cwd: this.contextHome,
+					env: this.tmuxEnvironment(),
+				},
+				args,
+				cancel,
+				deadline,
+			);
+		} finally {
+			const now = this.endingOn.get(socket);
+			if (ending && now !== undefined) {
+				now.underWay -= 1;
+				now.settled = now.underWay === 0;
+			}
+		}
+		const after = this.endingOn.get(socket);
+		if (
+			!ending &&
+			output.success &&
+			after !== undefined &&
+			after.settled &&
+			afterEveryKill
+		) {
+			// Started after every kill there had ended, and the server answered.
+			this.endingOn.delete(socket);
+		}
+		if (output.serverLost && vouched) this.serverDied(socket, args);
+		return output;
+	}
+
+	/**
+	 * The server DevHub was using went away under a command, and DevHub was
+	 * not ending it: it died, and every terminal and Agent session on it
+	 * ended with it. Said, never only survived: the caller goes on as with no
+	 * server, and the next thing opened starts a new, empty one, which is
+	 * exactly what would otherwise hide the loss.
+	 *
+	 * Once per server: the sessions listed for it go with it, and the next
+	 * server is version-checked as the new server it is.
+	 */
+	private serverDied(socket: SocketName, args: readonly string[]): void {
+		const sessions = this.listedSessions.get(socket);
+		this.listedSessions.delete(socket);
+		if (this.acceptedServerOn === socket) this.acceptedServerOn = undefined;
+		this.reportAnomaly(
+			new Error(serverDiedDetail(socket, sessions, tmuxSubcommand(args))),
+			`Keeping the terminal server on socket "${socket}"${this.where} running`,
 		);
 	}
 
@@ -5112,7 +6044,8 @@ export class TmuxTerminalRuntime {
 		return {
 			...answer,
 			success,
-			noServer: reach?.kind === "no_server",
+			noServer: reach?.kind === "no_server" || reach?.kind === "server_lost",
+			serverLost: reach?.kind === "server_lost",
 			refusal: () => tmuxRefusal(subcommand, answer.stderr),
 		};
 	}

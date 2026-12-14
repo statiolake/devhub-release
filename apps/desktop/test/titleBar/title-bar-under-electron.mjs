@@ -4,7 +4,7 @@
  * ellipsis in the room between the traffic lights and the Sidebar, Back and
  * Forward buttons on one side and the Keep awake and right-area buttons on the
  * other — and never reaches any of them. A short title is whole, and a cut one
- * carries its full text as its tooltip. The control: with the name placed as
+ * never takes the pointer (the band stays the window's handle). The control: with the name placed as
  * it was before (absolutely, inset from the Sidebar button only) the same
  * measurement finds it under Back and Forward, so it does measure what it
  * claims to.
@@ -74,7 +74,7 @@ const MEASURE = `(() => {
         tail.getBoundingClientRect().right <= name.getBoundingClientRect().right + 0.5,
     },
     tooltip: name.getAttribute("title"),
-    dataCut: name.hasAttribute("data-cut"),
+    pointer: getComputedStyle(name).pointerEvents,
     ellipsis: getComputedStyle(head ?? name).textOverflow,
     scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
@@ -158,8 +158,14 @@ async function main() {
         m.tail.inside,
         `${width}px: the suffix is outside the name ${JSON.stringify(m.tail.rects)}`,
       );
-      assert.equal(m.tooltip, COMMAND, `${width}px: no full text on hover`);
-      assert.ok(m.dataCut, `${width}px: a cut name does not take the pointer`);
+      // Cut or not, the name is the drag handle's: the whole of it is the
+      // window's own title, never a tooltip that needs the pointer.
+      assert.equal(m.tooltip, null, `${width}px: a cut name has a tooltip`);
+      assert.equal(
+        m.pointer,
+        "none",
+        `${width}px: a cut name takes the pointer`,
+      );
       // Back and Forward are the buttons the name once ran under.
       assert.deepEqual(m.buttons.map((b) => b.label).slice(0, 3), [
         "サイドバーの表示切替",
@@ -174,7 +180,7 @@ async function main() {
 
     const short = await measured(window, 1000, "index.ts — devhub — DevHub");
     assert.equal(short.cut, false);
-    assert.equal(short.dataCut, false);
+    assert.equal(short.pointer, "none");
     assert.deepEqual(overlaps(short, 1000), []);
     console.log(
       "ok - a short title is whole, and leaves the bar a drag handle",

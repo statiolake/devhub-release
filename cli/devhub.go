@@ -32,6 +32,9 @@ type Caller struct {
 	Origin  string // DEVHUB_ORIGIN
 	Machine string // DEVHUB_MACHINE
 	Context string // DEVHUB_CONTEXT: the session's role and subject
+	// Pane is DevHub's id for the pane this runs in (DEVHUB_PANE): what
+	// `pane …` and `term …` read `self` as.
+	Pane string
 }
 
 // RequestFor is the control request for a parsed command.
@@ -65,6 +68,7 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		return Request{
 			Kind: "tell", Argv: command.Args, Cwd: cwd, Home: home,
 			Machine: caller.Machine, Origin: caller.Origin, Context: caller.Context,
+			Pane: caller.Pane,
 		}, true
 	}
 	return Request{}, false
@@ -134,7 +138,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		fmt.Fprintf(io_.Stderr, "DEVHUB_CONTROL_SOCKET is not set. Run %s to write a launcher that sets it.\n", InstallCommandHint)
 		return 1
 	}
-	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"]}
+	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"], Pane: env["DEVHUB_PANE"]}
 	var launcher Launcher
 	if caller.Machine == "" || caller.Machine == "local" {
 		launch, err := ParseLaunchCommand(env[LaunchCommandVariable])

@@ -16,6 +16,7 @@ function spy() {
   const seen: { command: ExCommand; count: number | undefined }[] = [];
   const entry = defineEx({
     name: "spy",
+    title: "spy",
     range: true,
     bang: true,
     bar: true,
@@ -33,6 +34,7 @@ function spy() {
 /** `:mark`: a `!` at the end of each line of its spans (each cursor's line by default). */
 const mark = defineEx({
   name: "mark",
+  title: "mark",
   range: true,
   bar: true,
   args: "none",
@@ -59,6 +61,7 @@ function boom() {
   let runs = 0;
   const entry = defineEx({
     name: "boom",
+    title: "boom",
     args: "none",
     bar: true,
     run(ctx) {
@@ -285,15 +288,39 @@ describe('":, the history and @:', () => {
     expect(v.engine.message?.text).toBe("E999: boom");
   });
 
-  it("the : history, and / ? read the search history", () => {
-    const v = vim("|foo bar", { entries: [mark] });
-    v.keys(":mark<CR>:noh<CR>:<Up>");
+  it("the : history is the window's, the lines typed in the command line; / ? read the search history", () => {
+    // Kept by main for every line (`page/commandHistory.ts`); a line run
+    // by fed keys is not typed, and is not added (`:help cmdline-history`).
+    const v = vim("|foo bar", {
+      entries: [mark],
+      commandHistory: ["mark", "noh"],
+    });
+    v.keys(":mark<CR>:<Up>");
     expect(v.cmdline?.text).toBe("noh");
     v.keys("<Up>");
     expect(v.cmdline?.text).toBe("mark");
     v.keys("<Esc>/bar<CR>?<Up>");
     expect(v.cmdline?.text).toBe("bar");
     v.keys("<Esc>");
+  });
+
+  it("a line naming DevHub's command is DevHub's, however it came: typed or by @: (DevHubLines)", () => {
+    const ran: string[] = [];
+    const v = vim("|a", {
+      entries: [mark],
+      devhub: {
+        owns: (line) => line.trim().startsWith("new_workspace"),
+        run: (line) => ran.push(line),
+      },
+    });
+    v.keys(":new_workspace<CR>");
+    expect(ran).toEqual(["new_workspace"]);
+    // `@:` runs it again as it ran: DevHub's, not E492.
+    v.keys("@:");
+    expect(ran).toEqual(["new_workspace", "new_workspace"]);
+    expect(v.engine.message?.text ?? "").not.toMatch(/E492/u);
+    // The Editor's own lines stay the Editor's.
+    v.keys(":mark<CR>").is("|a!");
   });
 
   it("CTRL-R inserts a register in the line", () => {

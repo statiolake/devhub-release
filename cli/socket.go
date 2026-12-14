@@ -21,6 +21,7 @@ type Request struct {
 	Machine        string    `json:"machine,omitempty"`
 	Origin         string    `json:"origin,omitempty"`
 	Context        string    `json:"context,omitempty"`
+	Pane           string    `json:"pane,omitempty"` // tell: the pane this runs in (Caller.Pane)
 	Position       *Position `json:"position,omitempty"`
 	WaitMarkerPath string    `json:"waitMarkerPath,omitempty"`
 	ProfileID      string    `json:"profileId,omitempty"`

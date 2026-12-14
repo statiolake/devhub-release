@@ -71,11 +71,9 @@ const MONO_FACE =
 // sets.
 const CODE_ELEMENT = /(?:^|[\s>+~])(?:code|kbd|pre|samp)(?:[:[.][^,]*)?$/;
 
-const ROOTS = [
-  { file: "shell/styles/tokens.css", selector: ":root" },
-  { file: "settings/settings.css", selector: "body" },
-  { file: "taskManager/taskManager.css", selector: "body" },
-] as const;
+// The one root: every window's entry loads `tokens.css` (`lineHeight.test.ts`
+// holds them to it), so no window restates it.
+const ROOTS = [{ file: "shell/styles/tokens.css", selector: ":root" }] as const;
 
 describe("text spacing", () => {
   it("is turned on at the root of every window", () => {
@@ -94,10 +92,6 @@ describe("text spacing", () => {
     const controls = ruleFor(tokens, "button, input, textarea, select");
     expect(controls).toMatch(/font:\s*inherit;/);
     expect(controls).toMatch(INHERITED);
-    for (const file of ["settings/settings.css", "taskManager/taskManager.css"])
-      expect(ruleFor(read(file), "button, input, textarea, select")).toMatch(
-        INHERITED,
-      );
   });
 
   it("is left on in the fields a person types into", () => {

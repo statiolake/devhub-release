@@ -378,6 +378,7 @@ function offsetBefore(
 /** `:!cmd`, and with a range `:{range}!cmd`. */
 export const shell = defineEx({
   name: "!",
+  title: "シェルコマンドを実行する（範囲があればその行を通して置き換える）",
   range: true,
   machine: true,
   args: "required",

@@ -336,7 +336,13 @@ describe("the comments of a Workspace", () => {
 });
 
 /** A tab the picker runs on: its debugger's events are `emit`'s, its commands are kept. */
-function pickableBrowser(options: { readonly container?: number } = {}) {
+function pickableBrowser(
+	options: {
+		readonly container?: number;
+		/** Chromium's answer to turning its picker on, held until this settles. */
+		readonly armed?: Promise<void>;
+	} = {},
+) {
 	let listener:
 		| ((method: string, params: Record<string, unknown>) => void)
 		| undefined;
@@ -357,6 +363,11 @@ function pickableBrowser(options: { readonly container?: number } = {}) {
 						? `${method}:${String(params?.["mode"])}`
 						: method,
 				);
+				if (
+					method === "Overlay.setInspectMode" &&
+					params?.["mode"] === "searchForNode"
+				)
+					await options.armed;
 				if (method === "Page.getFrameTree")
 					return { frameTree: { frame: { id: "F" } } };
 				if (method === "Page.createIsolatedWorld")
@@ -400,6 +411,49 @@ function pickableBrowser(options: { readonly container?: number } = {}) {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("picking an element for the drawer", () => {
+	it("says it is picking only once Chromium's picker is on: a press before then is the page's", async () => {
+		let armed = () => undefined as void;
+		const { browser, sent } = pickableBrowser({
+			armed: new Promise<void>((resolve) => {
+				armed = resolve;
+			}),
+		});
+		const { comments } = host(browser, {});
+		const started = comments.startPicking("w1");
+		await settle();
+		// Asked, not yet on: whatever publishes now (the page's title, its
+		// load) must not show the drawer picking, or the person presses a
+		// page that still hears the press.
+		expect(sent).toContain("Overlay.setInspectMode:searchForNode");
+		expect(comments.wire("w1")?.picking ?? false).toBe(false);
+		armed();
+		await started;
+		expect(comments.wire("w1")?.picking).toBe(true);
+		expect(comments.isPicking("w1")).toBe(true);
+		comments.dispose();
+	});
+
+	it("stopped before Chromium's picker came on: never said, and off", async () => {
+		let armed = () => undefined as void;
+		const { browser, sent } = pickableBrowser({
+			armed: new Promise<void>((resolve) => {
+				armed = resolve;
+			}),
+		});
+		const { comments } = host(browser, {});
+		const started = comments.startPicking("w1");
+		await settle();
+		comments.stopPicking("w1");
+		armed();
+		await started;
+		expect(comments.wire("w1")).toBeUndefined();
+		expect(comments.isPicking("w1")).toBe(false);
+		expect(sent.at(-1)).toBe("Overlay.disable");
+		comments.dispose();
+	});
+});
 
 describe("picking an element for an extension (browser.pickElement)", () => {
 	it("answers the first element clicked, ends picking, and adds nothing to the drawer", async () => {

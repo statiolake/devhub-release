@@ -38,6 +38,7 @@ import {
 	type TerminalSize,
 } from "../../ipc/terminal.js";
 import type { PtyLaunch, PtyPlan } from "./pty.js";
+import type { PtyViewSpec } from "../ptyHost/protocol.js";
 import { CancellationToken, sameTarget, type TerminalTarget } from "./ports.js";
 
 /**
@@ -92,6 +93,11 @@ export interface AttachContext {
 	 * whatever is on screen, and this page is handed it (`ptyHost/host.ts`).
 	 */
 	readonly pool?: string;
+	/**
+	 * A view of one PTY (`ptyHost/ptyView.ts`): the client run is then the
+	 * machine's stream, shared by every view of its PTYs, and has no popups.
+	 */
+	readonly pty?: PtyViewSpec;
 }
 
 /** A pooled client to start with no page (`AttachmentManager.warm`). */
@@ -153,6 +159,7 @@ export interface HostedOpen {
 	readonly popupLaunch?: PtyLaunch;
 	/** The client's pool key (`AttachContext.pool`). */
 	readonly pool?: string;
+	readonly pty?: PtyViewSpec;
 }
 
 /** A pooled client for the pty host to start with no page. */
@@ -162,6 +169,7 @@ export interface HostedWarm {
 	readonly size: TerminalSize;
 	readonly launch: PtyLaunch;
 	readonly popupLaunch?: PtyLaunch;
+	readonly pty?: PtyViewSpec;
 }
 
 /**
@@ -365,6 +373,7 @@ export class AttachmentManager {
 	 * popup's SSH session is short and one at a time; its slot is not held.
 	 */
 	private popupLaunchOf(context: AttachContext): PtyLaunch | undefined {
+		if (context.pty !== undefined) return undefined;
 		try {
 			const plan = context.plan({
 				...this.launchOf(context),
@@ -442,6 +451,7 @@ export class AttachmentManager {
 				route,
 				launch: plan.launch,
 				...(popupLaunch === undefined ? {} : { popupLaunch }),
+				...(context.pty === undefined ? {} : { pty: context.pty }),
 				...(context.pool === undefined ? {} : { pool: context.pool }),
 			});
 		} catch (failure: unknown) {
@@ -497,6 +507,7 @@ export class AttachmentManager {
 				size: context.size,
 				launch: plan.launch,
 				...(popupLaunch === undefined ? {} : { popupLaunch }),
+				...(context.pty === undefined ? {} : { pty: context.pty }),
 			});
 		} catch (failure: unknown) {
 			plan.ended();

@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ownGroup, signalGroup } from "../ownedProcess.testKit.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/domain.js";
 import { shellQuote } from "../runtime/quote.js";
 import type { SecretLocation } from "./secretStore.js";
@@ -360,7 +361,8 @@ function hostAt(
 						if (!names.some((name) => name.startsWith(".devhub-secret.")))
 							return;
 						clearInterval(waiting);
-						process.kill(-child.pid!, "SIGHUP");
+						if (!signalGroup(ownGroup(child), "SIGHUP"))
+							throw new Error("the script's group was gone before its hang-up");
 						child.stdin.destroy();
 					}, 10);
 					return;

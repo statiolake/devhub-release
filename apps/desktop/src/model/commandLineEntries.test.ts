@@ -57,9 +57,10 @@ describe("the command line's entries", () => {
     expect(names.length).toBe(COMMANDS.length - 2);
   });
 
-  it("titles an entry by category and gives its keys", () => {
+  it("titles an entry, says where it belongs and gives its keys", () => {
     const add = entries().find((one) => one.name === "add_workspace");
-    expect(add?.title).toBe("ワークスペース: ワークスペースを追加…");
+    expect(add?.title).toBe("ワークスペースを追加…");
+    expect(add?.category).toBe("ワークスペース");
     expect(add?.keys).toEqual(["⌘Q f"]);
     const back = entries().find((one) => one.name === "navigate_back");
     // `⌘[` once, though it is bound in each region whose history it walks.
@@ -86,10 +87,10 @@ describe("the command line's entries", () => {
         { repository: "me/always", title: "Always", closable: false },
       ],
     });
-    expect(listed.map((e) => [e.name, e.title, e.keys])).toEqual([
-      ["show_page:me/pager", "ページ: Pager", []],
-      ["close_page:me/pager", "ページ: Pager を閉じる", ["⌘Q x"]],
-      ["show_page:me/always", "ページ: Always", []],
+    expect(listed.map((e) => [e.name, e.category, e.title, e.keys])).toEqual([
+      ["show_page:me/pager", "ページ", "Pager", []],
+      ["close_page:me/pager", "ページ", "Pager を閉じる", ["⌘Q x"]],
+      ["show_page:me/always", "ページ", "Always", []],
     ]);
   });
 
@@ -104,23 +105,35 @@ describe("the command line's entries", () => {
           palette: [{ id: "file", title: "Review: Open Current File" }],
         },
       ],
-      user: ["greet"],
+      user: [{ id: "greet" }, { id: "wave", title: "手を振る" }],
     });
-    expect(listed.map((e) => [e.name, e.title, e.keys, e.words])).toEqual([
-      ["ext:me/rev:file", "Review: Open Current File", ["⌘Q r"], true],
+    expect(
+      listed.map((e) => [e.name, e.category, e.title, e.keys, e.words]),
+    ).toEqual([
+      [
+        "ext:me/rev:file",
+        "Review Relay",
+        "Review: Open Current File",
+        ["⌘Q r"],
+        true,
+      ],
       [
         "extension_info:me/rev",
-        "拡張機能: Review Relay の情報を表示",
+        "拡張機能",
+        "Review Relay の情報を表示",
         [],
         false,
       ],
       [
         "extension_log:me/rev",
-        "拡張機能: Review Relay のログを表示",
+        "拡張機能",
+        "Review Relay のログを表示",
         [],
         false,
       ],
-      ["user:greet", "commands.ts: greet", [], true],
+      // A person's command is titled when its `register` gives one.
+      ["user:greet", "commands.ts", undefined, [], true],
+      ["user:wave", "commands.ts", "手を振る", [], true],
     ]);
     expect(parseExtensionRowId("extension_log:me/rev")).toEqual({
       repository: "me/rev",
@@ -139,9 +152,9 @@ describe("the command line's entries", () => {
         ],
       },
     });
-    expect(listed.map((e) => [e.name, e.title])).toEqual([
-      ["open_settings", expect.any(String)],
-      ["task:me/rev:open", "差分を開く (#7)"],
+    expect(listed.map((e) => [e.name, e.category, e.title])).toEqual([
+      ["open_settings", expect.any(String), expect.any(String)],
+      ["task:me/rev:open", "タスク #7", "差分を開く"],
     ]);
     expect(parseExtensionRowId("task:me/rev:open")).toEqual({
       repository: "me/rev",
@@ -155,7 +168,7 @@ describe("a line read against the entries", () => {
     commandLineEntries({
       bindings,
       available: () => true,
-      user: ["greet"],
+      user: [{ id: "greet" }],
     }),
   );
 
@@ -182,37 +195,78 @@ describe("a line read against the entries", () => {
     expect(lineWords("")).toEqual([]);
   });
 
-  it("completes a name from what is typed, its keys in the detail", () => {
+  it("completes a name from what is typed: its first key at the right, its help beside", () => {
     const found = complete(table, "tglsdbr", 7, () => []);
     expect(found.from).toBe(0);
     expect(found.items[0]?.insert).toBe("toggle_sidebar");
     const add = complete(table, "add_workspace", 13, () => []).items[0];
-    expect(add?.detail).toBe("ワークスペース: ワークスペースを追加… (⌘Q f)");
+    expect(add?.detail).toBe("⌘Q f");
+    // How it is typed (its signatures) as the details' code line; under
+    // it what it does, where it belongs and its keys, from the
+    // declaration: what `--help` says.
+    expect(add?.signature).toBe(":add_workspace");
+    expect(add?.description).toBe(
+      "ワークスペースを追加…\n\nワークスペース · キー: `⌘Q f`",
+    );
+    // Matched by what it does as well as by name.
+    expect(
+      complete(table, "ワークスペースを追加", 10, () => []).items[0]?.insert,
+    ).toBe("add_workspace");
+  });
+
+  it("a command no key reaches has nothing at the right: where it belongs is in its details", () => {
+    // Where it belongs reads alike on row after row: no column of it.
+    const greet = complete(table, "user:greet", 10, () => []).items[0];
+    expect(greet?.detail).toBeUndefined();
+    expect(greet?.description).toBe("commands.ts");
   });
 });
 
 describe("one table: DevHub's commands and the Editor's", () => {
   const entries = commandLineEntries({ bindings, available: () => true });
   const editor = [
-    { name: "write", abbreviation: "w", range: true },
-    { name: "substitute", abbreviation: "s", range: true },
-    { name: "setlanguage", range: false },
+    {
+      name: "write",
+      title: "ファイルに書き込む",
+      abbreviation: "w",
+      range: true,
+    },
+    {
+      name: "substitute",
+      title: "パターンに一致する部分を置き換える",
+      abbreviation: "s",
+      range: true,
+    },
+    { name: "setlanguage", title: "設定を言語で変える", range: false },
   ];
   const inEditor = commandLineTable(entries, { commands: editor, here: true });
   const inSheet = commandLineTable(entries, { commands: editor, here: false });
 
-  it("names both, wherever it is typed; where there is no Editor, the title says so", () => {
+  it("names both, wherever it is typed; where there is no Editor, its help says so", () => {
     for (const table of [inEditor, inSheet]) {
       const names = complete(table, "", 0, () => []).items.map((i) => i.insert);
       expect(names).toContain("toggle_sidebar");
       expect(names).toContain("setlanguage");
     }
-    const detail = (table: typeof inEditor) =>
+    const item = (table: typeof inEditor) =>
       complete(table, "setlang", 7, () => []).items.find(
         (i) => i.insert === "setlanguage",
-      )?.detail;
-    expect(detail(inEditor)).toBe("エディタ");
-    expect(detail(inSheet)).toBe("エディタ (ここにエディタはありません)");
+      );
+    // Its usage as the details' code line, what it does (its `defineEx`'s
+    // title) and where it belongs under it; nothing at the right, since
+    // no key reaches it.
+    expect(item(inEditor)?.detail).toBeUndefined();
+    expect(item(inEditor)?.kind).toBe("method");
+    expect(item(inEditor)?.signature).toBe(":setlanguage …");
+    expect(item(inEditor)?.description).toBe("設定を言語で変える\n\nエディタ");
+    expect(item(inSheet)?.description).toBe(
+      "設定を言語で変える（ここにエディタはありません）\n\nエディタ",
+    );
+    const write = complete(inEditor, "write", 5, () => []).items.find(
+      (i) => i.insert === "write",
+    );
+    expect(write?.signature).toBe(":[range]w[rite] …");
+    expect(write?.description).toBe("ファイルに書き込む\n\nエディタ");
   });
 
   it("who runs a line is its head's: DevHub's command main, any other the Editor", () => {

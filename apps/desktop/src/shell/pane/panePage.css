@@ -21,3 +21,66 @@
   min-height: 0;
   background: var(--terminal-background, var(--surface));
 }
+
+/* The layout's panes (`PaneApp.tsx`): each resident where its share of the
+   tab puts it, over the terminal's ground; one off screen is hidden. */
+.pane-layout {
+  overflow: hidden;
+}
+
+.pane-resident {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-resident[hidden] {
+  display: none;
+}
+
+/* A border between two panes: a hairline, its grab wider than it, the
+   accent under the pointer and while dragged (the Editor's sash). */
+.pane-border {
+  position: absolute;
+  z-index: var(--z-raised);
+  touch-action: none;
+}
+
+.pane-border[data-axis="row"] {
+  width: var(--space-2);
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+
+.pane-border[data-axis="column"] {
+  height: var(--space-2);
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.pane-border::after {
+  content: "";
+  position: absolute;
+  background: var(--line);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.pane-border[data-axis="row"]::after {
+  inset: 0 calc(50% - 0.5px);
+}
+
+.pane-border[data-axis="column"]::after {
+  inset: calc(50% - 0.5px) 0;
+}
+
+.pane-border:hover::after {
+  transition-delay: 300ms;
+  background: var(--accent);
+}
+
+.pane-border[data-dragging]::after {
+  transition-delay: 0ms;
+  background: var(--accent);
+}

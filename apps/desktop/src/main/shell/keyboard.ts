@@ -50,6 +50,10 @@
  * floating badge for it is not this module's call.
  */
 
+import {
+	isPaneCommandName,
+	type PaneCommandName,
+} from "../../model/paneCommands.js";
 import { electron } from "../electron.js";
 import { isModifierEvent, readKey } from "../../model/vimKeys.js";
 import {
@@ -122,6 +126,11 @@ export interface ChordHost {
 	swapSplitFocus(): void;
 	/** The next pane on screen, the terminal included (`Cmd+Q O`). */
 	cyclePaneFocus(): void;
+	/**
+	 * `pane …` / `term …` from a binding, its args the words after the
+	 * name: run for the person; a failure is said.
+	 */
+	runPaneCommand(name: PaneCommandName, args: readonly string[]): void;
 	/**
 	 * Show or hide the right area beside an Agent (`Cmd+Q V`): its
 	 * Workspace's terminal and browser, starting the terminal the first time.
@@ -593,6 +602,11 @@ function commandOutcome(
 	const extension = extensionCommandOf(commandId);
 	if (extension !== undefined) {
 		host.runExtensionCommand(extension, args);
+		return "done";
+	}
+	if (isPaneCommandName(commandId)) {
+		// `pane` / `term`: the words are the command's (`model/paneCommands.ts`).
+		host.runPaneCommand(commandId, args);
 		return "done";
 	}
 	if (!isBoundCommandId(commandId)) {

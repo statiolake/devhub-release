@@ -12,6 +12,7 @@ import { openPty, type PtyLaunch } from "../terminal/pty.js";
 import { spawnThroughHub, type HubRoute } from "../terminal/hubChild.js";
 import type { ControlProcess } from "./control/controlClient.js";
 import { LibGhosttyVt } from "./vt/libghosttyVt.js";
+import { TmuxMachineStream } from "../pty/tmux/machineStream.js";
 import { PtyHost, type HostPort } from "./host.js";
 import type { ToPtyHost } from "./protocol.js";
 
@@ -128,6 +129,15 @@ const host = new PtyHost({
 	spawn: openPty,
 	spawnPipes,
 	loadVt: async () => LibGhosttyVt.load(await readFile(VT_WASM)),
+	openStream: (launch, ended) =>
+		new TmuxMachineStream({
+			process: spawnPipes(launch),
+			ended,
+			// Said where the person looks for the host's own failures: its log.
+			anomaly: (text) => {
+				console.error(`[devhub] PTY stream: ${text}`);
+			},
+		}),
 });
 
 port.on("message", ({ data, ports }) => {

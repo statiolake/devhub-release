@@ -14,6 +14,7 @@ start.
 from __future__ import annotations
 
 import io
+import os
 import tarfile
 import tempfile
 import unittest
@@ -28,10 +29,14 @@ from build_tmux import (
 	TARGETS,
 	TERMINFO_ENTRIES,
 	TMUX,
+	TMUX_PATCH_DIR,
+	TMUX_PATCHES,
+	VERSION,
 	check_layout,
 	check_system_only,
 	download,
 	pack,
+	patch_tmux,
 	tarball_name,
 	top_level_dir,
 )
@@ -109,6 +114,43 @@ class Pins(unittest.TestCase):
 		self.assertEqual({s.name for s in SOURCES}, {"tmux", "libevent", "ncurses"})
 		self.assertIs(SOURCES[0], NCURSES)  # built first: libevent and tmux link it
 		self.assertIs(SOURCES[1], LIBEVENT)
+
+
+class Patches(unittest.TestCase):
+	"""The fixes DevHub carries on top of the release, and the version that says so."""
+
+	def test_each_patch_is_an_upstream_commit_in_the_repository(self) -> None:
+		for name in TMUX_PATCHES:
+			with self.subTest(patch=name):
+				self.assertRegex(name, r"^[0-9a-f]{8}-[a-z0-9-]+\.patch$")
+				text = (TMUX_PATCH_DIR / name).read_text()
+				# Named by the commit it is, so it is dropped when a release has it.
+				self.assertRegex(text, rf"upstream commit {name[:8]}[0-9a-f]{{32}}")
+		self.assertEqual(
+			sorted(p.name for p in TMUX_PATCH_DIR.iterdir()), sorted(TMUX_PATCHES)
+		)
+
+	def test_a_patched_build_is_a_version_of_its_own(self) -> None:
+		# A host keeps each version in its own directory; a patched build under
+		# the release's name would leave a host on the build it already has.
+		self.assertEqual(VERSION, f"{TMUX.version}+devhub.{len(TMUX_PATCHES)}")
+
+	def test_the_binary_is_made_to_say_the_version(self) -> None:
+		with tempfile.TemporaryDirectory() as tmp:
+			tree = Path(tmp)
+			(tree / "configure").write_text(
+				f"PACKAGE_VERSION='{TMUX.version}'\nif :; then\n VERSION='{TMUX.version}'\nfi\n"
+			)
+			with mock.patch("build_tmux.TMUX_PATCHES", ()):
+				patch_tmux(tree, dict(os.environ))
+			self.assertIn(f"\n VERSION='{VERSION}'\n", (tree / "configure").read_text())
+
+	def test_a_configure_that_does_not_set_the_version_once_is_refused(self) -> None:
+		with tempfile.TemporaryDirectory() as tmp:
+			tree = Path(tmp)
+			(tree / "configure").write_text("PACKAGE_VERSION='9.9'\n")
+			with mock.patch("build_tmux.TMUX_PATCHES", ()), self.assertRaises(SystemExit):
+				patch_tmux(tree, dict(os.environ))
 
 
 class Names(unittest.TestCase):

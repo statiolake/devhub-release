@@ -35,6 +35,14 @@ export interface TerminalSurfaceProps {
    * away (`REATTACH_ON_EXIT_MS`), which is a shell that cannot start.
    */
   readonly reattachOnExit?: boolean;
+  /**
+   * Whether it may take the keyboard by itself (coming on screen, attached):
+   * of a layout's panes, only the one with the keyboard. When it turns true
+   * the surface takes it, if its region has the keyboard. Default true.
+   */
+  readonly takesFocus?: boolean;
+  /** The title its program set (OSC 0/2), as it is and as it changes. */
+  readonly onTitle?: (title: string) => void;
 }
 
 export { ControlTerminalSurface as TerminalSurface } from "./control/ControlTerminalSurface";

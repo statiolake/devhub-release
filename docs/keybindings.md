@@ -105,16 +105,23 @@ your commands, in TypeScript:
 import type { ExtensionContext } from "@devhub/api";
 
 export function activate(ctx: ExtensionContext): void {
-  ctx.commands.register("copyPathWithLine", async () => {
-    const at = await ctx.ui.active();
-    if (at === undefined) throw new Error("no file in the Editor");
-    const line = at.selections[0]?.startLineNumber ?? 1;
-    await ctx.clipboard.write(`${at.file}:${String(line)}`);
-  });
+  ctx.commands.register(
+    "copyPathWithLine",
+    async () => {
+      const at = await ctx.ui.active();
+      if (at === undefined) throw new Error("no file in the Editor");
+      const line = at.selections[0]?.startLineNumber ?? 1;
+      await ctx.clipboard.write(`${at.file}:${String(line)}`);
+    },
+    { title: "ファイルのパスと行番号をコピー" },
+  );
 }
 ```
 
-and a binding names one as `user:copyPathWithLine`. It runs as an
+and a binding names one as `user:copyPathWithLine`. Its `title`
+(`CommandOptions`, optional) is what it does, in one line: the command
+line's completion shows it beside the menu and `--help` says it, as a
+built-in command's title; with none, they say its usage alone. It runs as an
 extension's `ui` part does: its types stripped, in the sandboxed UI runner,
 with the extension API alone and a fixed set of its capabilities (read and
 edit the Workspace's buffers, ask and tell, write the clipboard, open a
@@ -178,27 +185,77 @@ Every command is also run by name, with one grammar
 
 ### Where it is typed
 
-**One component and one mechanism, wherever a line is typed**
-(`editor/page/CommandLine.tsx`): the Editor's `:`, `/` and `?` and
-DevHub's `<D-q>:` and a code view's `/` and `?` (an extension page's
-`codeView` or `diffView`) open the same thing, and only two things depend
-on where it was opened — **where it is drawn** (over the Editor, as VS
-Code's Quick Input for `:` and its find widget for `/` `?`; as a sheet for
-`<D-q>:`; under the view for a view's) and **what it runs in**
-(`LineTarget`: the Editor it was opened in, the view's engine, or none).
-A search line shows what it finds as it is typed wherever it runs
-(`editor/page/lineSearch.ts`). Nothing else
-has a second version: the markup and styles, the font (the Editor's, worn
-by the document: `editor/monaco/theme.ts`), the completion menu, the keys
-and the table.
+**There is one command line.** `:` (in the Editor's normal or visual
+mode), `/` and `?` (in the Editor or a code view: an extension page's
+`codeView` or `diffView`), and `<D-q>:` (anywhere) are keys that open it;
+the key is the only thing that differs, and nothing after it knows which
+key it was. The rest follows from two facts, each in one place:
 
+- **Where it is** (`editor/page/lineLayer.ts`): one layer of the window's
+  document, at the top of the window where its sheets drop, over every
+  region and the Sidebar, with nothing dimmed — what a line previews
+  (`:s`'s matches, a search's) stays in sight. Every line is drawn there,
+  in one component (`editor/page/CommandLine.tsx`) with one markup and
+  one style: the font is the Editor's, worn by the document
+  (`editor/monaco/theme.ts`, put on by `ShellDocument` alone; the Editor
+  reads it), the menu is the one completion menu. A search line
+  (`editor/page/lineSearch.ts`) shows what it finds as it is typed, its
+  count at the field's end; why a line failed, and a command's usage
+  where there is no buffer, are under the field. A command's output of
+  more than one line is the Editor's output buffer, not the line's.
+- **It is there at once**, the first time as every time: it is drawn and
+  given the keys in the task of the key that opened it (`openCommandLine`
+  draws it with `flushSync`, `CommandLine` makes it in a layout effect),
+  so a key typed straight after `:` or `<D-q>:` is the line's. Nothing
+  asynchronous comes first: not the Editor's theme (a line opened before
+  it is worn takes its keys and shows them when it is, and an Editor drawn
+  after it takes none of them), not main (the
+  history is mirrored ahead, and DevHub's commands fill the menu in when
+  main answers). The document makes one line out of sight before it can
+  open one (`prepareLine`, in `DocumentCommandLine`, before any Editor is
+  drawn), so no line pays Monaco's first editor and the line's first run.
+- **What it runs in is what has the keys** (`LineTarget`), decided when it
+  opens: the Editor or code view the focus is in (or, the focus nowhere,
+  the region the keyboard is placed on), else none. `<D-q>:` with the keys
+  in an Editor opens the line there as `:` opens it — `{count}:`'s range,
+  a visual selection's `'<,'>`; from insert mode as `<C-o>:` — so in the
+  Editor the two are one key: the same line, the same place, the same
+  completion, the same effect (`<D-q>:w` writes the buffer). With no
+  Editor, the Editor's commands are named and refused with why. Its
+  registers and settings are the Editor's it runs in; with none, the
+  document's (the person's settings, `shell/window/documentLine.ts`).
+  Run, `<C-c>` or `<Esc>` in its normal mode close it and give the keys
+  back to what had them. The keys going elsewhere (a click outside it,
+  another region, a sheet) close it without running, the keys staying
+  where they went; a click in the Editor it runs in keeps it, and the
+  next key is the line's.
+- **It owns the keys** until it is run or closed (`keepLine` and `toLine`
+  in `editor/page/controller.ts`). Nothing that happens to the Editor
+  under it closes it: an open's position set, the file read again, an
+  edit from outside, another file opened in its window. It is opened
+  again in the current window's engine as its key opened it, with its
+  text and focus kept. The keys given to the Editor while it is open (a
+  file opened from outside places them there) are given to it; a key
+  that comes to a window goes into it, and so does one typed before it
+  was drawn (held while the window's file was read, say). No key typed
+  for the line reaches the buffer. If no window can take it (a question
+  or a running command holds the keys), it is closed and a notice says
+  why. What was typed in it is not lost: it is the newest line of its
+  history, and the notice says that `<Up>` in the next line brings it
+  back.
+
+- **One history** (`editor/page/commandHistory.ts`): main keeps the `:`
+  lines typed, for the window, whichever key opened the line and whatever
+  it ran in, so a line typed after `:` comes back after `<D-q>:` and on
+  the Sidebar. As in Vim (`:help cmdline-history`), it holds the lines
+  typed, not the ones fed (a mapping, `:normal`). A `/` `?` line is a
+  pattern, another kind of line: its history is the Editor's search
+  history (`core/search.ts`).
 - **It is one line of the Editor's own component** (`lineEditor.ts`):
   Monaco and the Vim engine with the person's bindings, opened in insert
-  mode. The lines of its kind run before are the lines above it, as in
+  mode. The lines of its kind typed before are the lines above it, as in
   Vim's command-line window, so `<Up>` and `k` reach them, `<Esc>` is
-  normal mode and `<Esc>` there leaves, `<C-r>` puts a register. Its
-  registers and settings are the Editor's it is in; with no Editor, the
-  document's (the person's settings, `shell/window/documentLine.ts`).
+  normal mode and `<Esc>` there leaves, `<C-r>` puts a register.
 - **One table** names every command, wherever the line is: DevHub's that
   would do something now (`new_workspace`; a page's `show_page:<owner/repo>`
   and `close_page:…`; an extension's `ext:<owner/repo>:<id>` and its
@@ -207,19 +264,22 @@ and the table.
   effect in its title, `model/commandLineEntries.ts`), and the Editor's (its
   ex commands and the enabled extensions' `:Name`, declared
   `needs: "editor"`). An extension's or your command takes the words after
-  its name, as a binding's `args`.
-- **Who runs a line is its head's** (`whoRuns`): a line naming DevHub's
-  command is read and run by main through `runCommand`, the path its key
-  takes; any other line is the Editor's, which reads it (an ex command, a
-  range alone, `:!`). Where there is no Editor, such a line is refused
+  its name, as a binding's `args`. One set of ports reaches main for every
+  line (`CommandLineBridge`).
+- **Who runs a line is its head's** (`whoRuns`). In an Editor every line
+  it is given is the Editor's to read, however it came — typed, `@:`, a
+  mapping, `:normal` — and one naming DevHub's command it hands to main
+  (`DevHubLines`, read in `runEx`), which runs it through `runCommand`,
+  the path its key takes; so `@:` runs a DevHub line again as DevHub's.
+  With no Editor, DevHub's command goes to main and any other is refused
   under the line, saying why (`write はエディタのコマンドです: ここにエディタはありません`);
-  never silently dropped. A `/` `?` line is a pattern, always the Editor's.
-  What a line DevHub ran says back (`LineAnswer`) shows where the line was
-  opened: refused, or a command with nothing to act on now, the line opens
-  again with what was typed and why under it; a command's usage
-  (`--help`) is the output buffer `:{name} --help` in the Editor, as the
-  Editor's own commands' is (`docs/editor.md` "Command output"), and under
-  the line in the sheet, which has no buffers.
+  never silently dropped. A `/` `?` line is a pattern, always the
+  Editor's. What a line DevHub ran says back (`LineAnswer`): refused, or a
+  command with nothing to act on now, the line opens again with what was
+  typed and why under it; a command's usage (`--help`) is the output
+  buffer `:{name} --help` in an Editor, as the Editor's own commands' is
+  (`docs/editor.md` "Command output"), and under the line where there is
+  no Editor, which has no buffers.
 - **Its own keys** are few, as a list's Return is a widget's: `<CR>` runs
   the cursor's line as it reads, whatever the menu shows, `<C-c>` and
   `<Esc>` in normal mode close it, and `<Tab>` / `<S-Tab>` complete in

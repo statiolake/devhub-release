@@ -66,6 +66,7 @@ function acted(verb: string, names: readonly string[]): string {
 
 export const lsp = defineEx({
   name: "lsp",
+  title: "言語サーバーの状態、再起動、停止、トレース、整形",
   bar: true,
   args: "raw",
   complete: "extension",

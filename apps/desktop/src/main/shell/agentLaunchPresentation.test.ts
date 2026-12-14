@@ -30,7 +30,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installSecretStore } from "../secrets/secretLaunch.js";
 import type { OrchestratorLaunchSkill } from "../orchestrator/orchestratorSkill.js";
-import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { FakePtyServer } from "../pty/fakePtyServer.js";
+import type { PtySpec } from "../pty/ptyServer.js";
 import { agents } from "./adapters.js";
 import {
 	memoryRecords,
@@ -74,18 +75,25 @@ function wired(
 			displayPath("/srv/api"),
 		),
 	);
-	const launchAgent = vi.fn(() => Promise.resolve());
-	const respawnAgent = vi.fn(() => Promise.resolve());
-	const agentPanePid = vi.fn(() => Promise.resolve(4242));
+	const spawn = vi.fn((_spec: PtySpec, _cancel?: unknown) => Promise.resolve());
+	const respawn = vi.fn((_spec: PtySpec, _cancel?: unknown) =>
+		Promise.resolve(),
+	);
+	// The machine's PTY server: the Agent a restart finds runs as pid 4242.
+	const server = new FakePtyServer(4242);
+	void server.spawn({
+		id: AGENT,
+		owner: { kind: "agent", agentId: AGENT },
+		workspaceId: WORKSPACE,
+		root: "/srv/api",
+		keepAfterExit: false,
+	});
+	server.spawn = spawn;
+	server.respawn = respawn;
 	const makeDirectory = vi.fn(() => Promise.resolve());
 	const askedForShell = vi.fn(claudeShell);
 	const wiring = wireAgents({
-		runtimeFor: () =>
-			Promise.resolve({
-				launchAgent,
-				respawnAgent,
-				agentPanePid,
-			} as unknown as TmuxTerminalRuntime),
+		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineOf: () => "local",
 		machineRuntime: () =>
@@ -127,8 +135,8 @@ function wired(
 		adapter,
 		wiring,
 		model,
-		launchAgent,
-		respawnAgent,
+		spawn,
+		respawn,
 		makeDirectory,
 		askedForShell,
 	};
@@ -148,7 +156,7 @@ function profile(kind: AgentProfileKind): AgentProfile {
 
 describe("launching a GUI Claude Agent", () => {
 	it("runs claude in structured mode under the host, in a directory made for it first", async () => {
-		const { adapter, launchAgent, makeDirectory } = wired();
+		const { adapter, spawn, makeDirectory } = wired();
 
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -162,28 +170,28 @@ describe("launching a GUI Claude Agent", () => {
 		expect(result).toEqual({ kind: "started" });
 		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
 		expect(makeDirectory).toHaveBeenCalledWith(directory);
-		expect(launchAgent).toHaveBeenCalledWith(
+		expect(spawn).toHaveBeenCalledWith(
 			expect.objectContaining({
-				agentId: AGENT,
+				id: AGENT,
 				workspaceId: WORKSPACE,
 				root: "/srv/api",
+				command: {
+					file: "/bin/sh",
+					args: [
+						"-c",
+						HOST_SCRIPT,
+						HOST_NAME,
+						directory,
+						"claude",
+						"--model",
+						"opus",
+						...CLAUDE_STRUCTURED_FLAGS,
+						"--append-system-prompt",
+						GUI_AGENT_INSTRUCTIONS,
+					],
+					env: { EXAMPLE: "1" },
+				},
 			}),
-			{
-				file: "/bin/sh",
-				args: [
-					"-c",
-					HOST_SCRIPT,
-					HOST_NAME,
-					directory,
-					"claude",
-					"--model",
-					"opus",
-					...CLAUDE_STRUCTURED_FLAGS,
-					"--append-system-prompt",
-					GUI_AGENT_INSTRUCTIONS,
-				],
-				env: { EXAMPLE: "1" },
-			},
 			expect.anything(),
 		);
 	});
@@ -195,7 +203,7 @@ describe("launching a bare GUI Claude Agent", () => {
 		const check = vi.fn(() =>
 			Promise.reject(new Error("a bare session asks no trust")),
 		);
-		const { adapter, launchAgent } = wired(undefined, {
+		const { adapter, spawn } = wired(undefined, {
 			check,
 			orchestratorSkill: {
 				root: charters,
@@ -226,29 +234,30 @@ describe("launching a bare GUI Claude Agent", () => {
 		expect(result).toEqual({ kind: "started" });
 		expect(check).not.toHaveBeenCalled();
 		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
-		expect(launchAgent).toHaveBeenCalledWith(
-			expect.anything(),
-			{
-				file: "/bin/sh",
-				args: [
-					"-c",
-					HOST_SCRIPT,
-					HOST_NAME,
-					directory,
-					"claude",
-					"--model",
-					"haiku",
-					...CLAUDE_BARE_FLAGS,
-					...CLAUDE_STRUCTURED_FLAGS,
-				],
-				env: {},
-			},
+		expect(spawn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				command: {
+					file: "/bin/sh",
+					args: [
+						"-c",
+						HOST_SCRIPT,
+						HOST_NAME,
+						directory,
+						"claude",
+						"--model",
+						"haiku",
+						...CLAUDE_BARE_FLAGS,
+						...CLAUDE_STRUCTURED_FLAGS,
+					],
+					env: {},
+				},
+			}),
 			expect.anything(),
 		);
 	});
 
 	it("is refused as a terminal Agent", async () => {
-		const { adapter, launchAgent } = wired();
+		const { adapter, spawn } = wired();
 		const bare = AgentProfile.create(
 			agentProfileId("quick"),
 			"Quick",
@@ -271,7 +280,7 @@ describe("launching a bare GUI Claude Agent", () => {
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain("bare profile");
-		expect(launchAgent).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
 	});
 });
 
@@ -304,7 +313,7 @@ describe("an Agent whose profile names secrets", () => {
 	});
 
 	it("starts a codex tui Agent with where each is, never a value", async () => {
-		const { adapter, launchAgent } = wired();
+		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
 			AGENT,
@@ -314,7 +323,7 @@ describe("an Agent whose profile names secrets", () => {
 			"Keyed 1",
 		);
 		expect(result).toEqual({ kind: "started" });
-		const command = (launchAgent.mock.calls[0] as unknown as unknown[])[1];
+		const command = (spawn.mock.calls[0] as unknown as [PtySpec])[0].command;
 		expect(command).toMatchObject({
 			secrets: {
 				OPENAI_API_KEY: { kind: "file", path: join(store, "openai-key") },
@@ -324,7 +333,7 @@ describe("an Agent whose profile names secrets", () => {
 	});
 
 	it("starts a claude gui Agent whose host reads each where it is, before each start of its CLI", async () => {
-		const { adapter, launchAgent } = wired();
+		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
 			AGENT,
@@ -334,7 +343,8 @@ describe("an Agent whose profile names secrets", () => {
 			"Keyed 1",
 		);
 		expect(result).toEqual({ kind: "started" });
-		const command = (launchAgent.mock.calls[0] as unknown as unknown[])[1] as {
+		const command = (spawn.mock.calls[0] as unknown as [PtySpec])[0]
+			.command as {
 			readonly env: Readonly<Record<string, string>>;
 		};
 		expect(command.env.DEVHUB_SECRET_READER).toContain(
@@ -350,7 +360,7 @@ describe("an Agent whose profile names secrets", () => {
 			locate: (name) => ({ kind: "file", path: join(store, `absent-${name}`) }),
 			get: () => Promise.resolve(undefined),
 		});
-		const { adapter, launchAgent } = wired();
+		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
 			AGENT,
@@ -363,12 +373,12 @@ describe("an Agent whose profile names secrets", () => {
 		expect(JSON.stringify(result)).toContain(
 			"OPENAI_API_KEY could not be read",
 		);
-		expect(launchAgent).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
 	});
 
 	it("is not started without them where there is no store", async () => {
 		installSecretStore(undefined);
-		const { adapter, launchAgent } = wired();
+		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
 			AGENT,
@@ -379,11 +389,11 @@ describe("an Agent whose profile names secrets", () => {
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain("no secret store");
-		expect(launchAgent).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
 	});
 
 	it("is not started with a key given as plain text in its env", async () => {
-		const { adapter, launchAgent } = wired();
+		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
 			AGENT,
@@ -404,7 +414,7 @@ describe("an Agent whose profile names secrets", () => {
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain("OPENAI_API_KEY");
-		expect(launchAgent).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
 	});
 });
 
@@ -428,7 +438,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 	});
 
 	it("starts nothing when the person did not trust the folder", async () => {
-		const { adapter, launchAgent } = wired(undefined, {
+		const { adapter, spawn } = wired(undefined, {
 			check: () =>
 				Promise.reject(
 					new FolderTrustRefused(
@@ -446,7 +456,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain("is not trusted");
-		expect(launchAgent).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
 	});
 
 	it("starts Claude without the servers left out, and says which", async () => {
@@ -460,7 +470,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 				args: ["-y", "@acme/docs"],
 			},
 		};
-		const { adapter, launchAgent } = wired(undefined, {
+		const { adapter, spawn } = wired(undefined, {
 			check: () =>
 				Promise.resolve({
 					servers: [docs],
@@ -478,8 +488,8 @@ describe("trust before a GUI Agent's CLI runs", () => {
 			"Claude 1",
 		);
 		const args = (
-			launchAgent.mock.calls[0] as unknown as [unknown, { args: string[] }]
-		)[1].args;
+			spawn.mock.calls[0] as unknown as [{ command: { args: string[] } }]
+		)[0].command.args;
 		expect(args).toContain('{"disabledMcpjsonServers":["docs"]}');
 		expect(reported).toEqual([
 			expect.stringMatching(
@@ -491,7 +501,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 
 describe("launching a GUI Codex Agent", () => {
 	it("runs codex's app-server under the host, after the profile's own arguments", async () => {
-		const { adapter, launchAgent, makeDirectory } = wired();
+		const { adapter, spawn, makeDirectory } = wired();
 
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -505,25 +515,26 @@ describe("launching a GUI Codex Agent", () => {
 		expect(result).toEqual({ kind: "started" });
 		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
 		expect(makeDirectory).toHaveBeenCalledWith(directory);
-		expect(launchAgent).toHaveBeenCalledWith(
-			expect.anything(),
-			{
-				file: "/bin/sh",
-				args: [
-					"-c",
-					HOST_SCRIPT,
-					HOST_NAME,
-					directory,
-					"codex",
-					"--model",
-					"opus",
-					// Trusted before the CLI runs: the session starts it.
-					"-c",
-					'projects={"/srv/api"={trust_level="trusted"}}',
-					"app-server",
-				],
-				env: { EXAMPLE: "1" },
-			},
+		expect(spawn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				command: {
+					file: "/bin/sh",
+					args: [
+						"-c",
+						HOST_SCRIPT,
+						HOST_NAME,
+						directory,
+						"codex",
+						"--model",
+						"opus",
+						// Trusted before the CLI runs: the session starts it.
+						"-c",
+						'projects={"/srv/api"={trust_level="trusted"}}',
+						"app-server",
+					],
+					env: { EXAMPLE: "1" },
+				},
+			}),
 			expect.anything(),
 		);
 	});
@@ -536,7 +547,7 @@ describe("launching a terminal Agent", () => {
 	it.each(["claude", "codex"] as const)(
 		"runs a terminal %s's own command as it is, with no directory",
 		async (kind) => {
-			const { adapter, launchAgent, makeDirectory } = wired();
+			const { adapter, spawn, makeDirectory } = wired();
 
 			const result = await adapter.launch(
 				WORKSPACE,
@@ -548,9 +559,14 @@ describe("launching a terminal Agent", () => {
 			);
 
 			expect(result).toEqual({ kind: "started" });
-			expect(launchAgent).toHaveBeenCalledWith(
-				expect.anything(),
-				{ file: kind, args: ["--model", "opus"], env: { EXAMPLE: "1" } },
+			expect(spawn).toHaveBeenCalledWith(
+				expect.objectContaining({
+					command: {
+						file: kind,
+						args: ["--model", "opus"],
+						env: { EXAMPLE: "1" },
+					},
+				}),
 				expect.anything(),
 			);
 			expect(makeDirectory).not.toHaveBeenCalled();
@@ -598,7 +614,7 @@ describe("restarting a terminal Agent", () => {
 		"starts a terminal %s again in its own pane, resuming its session",
 		async (kind, args, session, expected) => {
 			vi.mocked(terminalSession).mockResolvedValueOnce(session);
-			const { wiring, respawnAgent, launchAgent } = terminalAgent(kind, args);
+			const { wiring, respawn, spawn } = terminalAgent(kind, args);
 
 			await wiring.restartTerminal(AGENT);
 
@@ -609,17 +625,20 @@ describe("restarting a terminal Agent", () => {
 				"auto",
 				expect.any(String),
 			);
-			expect(respawnAgent).toHaveBeenCalledWith(
-				{
-					machine: "local",
-					agentId: AGENT,
+			expect(respawn).toHaveBeenCalledWith(
+				expect.objectContaining({
+					id: AGENT,
 					workspaceId: WORKSPACE,
 					root: "/srv/api",
-				},
-				{ file: `/opt/bin/${kind}`, args: expected, env: { EXAMPLE: "1" } },
+					command: {
+						file: `/opt/bin/${kind}`,
+						args: expected,
+						env: { EXAMPLE: "1" },
+					},
+				}),
 				expect.anything(),
 			);
-			expect(launchAgent).not.toHaveBeenCalled();
+			expect(spawn).not.toHaveBeenCalled();
 		},
 	);
 
@@ -652,26 +671,26 @@ describe("restarting a terminal Agent", () => {
 		expect(JSON.stringify(launched)).toContain(
 			`--append-system-prompt-file ${absent} could not be read`,
 		);
-		expect(setup.launchAgent).not.toHaveBeenCalled();
+		expect(setup.spawn).not.toHaveBeenCalled();
 
 		setup.model.addAgent(WORKSPACE, AGENT, profile, "tui");
 		vi.mocked(terminalSession).mockResolvedValueOnce("S-now");
 		await expect(setup.wiring.restartTerminal(AGENT)).rejects.toThrow(
 			`--append-system-prompt-file ${absent} could not be read`,
 		);
-		expect(setup.respawnAgent).not.toHaveBeenCalled();
+		expect(setup.respawn).not.toHaveBeenCalled();
 	});
 
 	it("is refused, and nothing is killed, when the session cannot be told", async () => {
 		vi.mocked(terminalSession).mockRejectedValueOnce(
 			new SessionNotResumable("no record of it"),
 		);
-		const { wiring, respawnAgent } = terminalAgent("codex", []);
+		const { wiring, respawn } = terminalAgent("codex", []);
 
 		await expect(wiring.restartTerminal(AGENT)).rejects.toBeInstanceOf(
 			SessionNotResumable,
 		);
-		expect(respawnAgent).not.toHaveBeenCalled();
+		expect(respawn).not.toHaveBeenCalled();
 	});
 });
 
@@ -682,9 +701,7 @@ describe("restarting a terminal Agent", () => {
  */
 describe("a Claude Agent runs on DevHub's bash", () => {
 	it("runs a terminal claude on DevHub's bash, for its own process", async () => {
-		const { adapter, launchAgent } = wired(() =>
-			Promise.resolve(ON_DELIVERED_BASH),
-		);
+		const { adapter, spawn } = wired(() => Promise.resolve(ON_DELIVERED_BASH));
 
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -696,13 +713,14 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 		);
 
 		expect(result).toEqual({ kind: "started" });
-		expect(launchAgent).toHaveBeenCalledWith(
-			expect.anything(),
-			{
-				file: "claude",
-				args: ["--model", "opus"],
-				env: { ...ON_DELIVERED_BASH, EXAMPLE: "1" },
-			},
+		expect(spawn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				command: {
+					file: "claude",
+					args: ["--model", "opus"],
+					env: { ...ON_DELIVERED_BASH, EXAMPLE: "1" },
+				},
+			}),
 			expect.anything(),
 		);
 	});
@@ -710,9 +728,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 	// The host's environment is the session's, and survives the CLI being
 	// started again (`RESTART_SCRIPT`), so this is the one place it is set.
 	it("runs a GUI claude's host on DevHub's bash", async () => {
-		const { adapter, launchAgent } = wired(() =>
-			Promise.resolve(ON_DELIVERED_BASH),
-		);
+		const { adapter, spawn } = wired(() => Promise.resolve(ON_DELIVERED_BASH));
 
 		await adapter.launch(
 			WORKSPACE,
@@ -723,11 +739,12 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 			"Claude 1",
 		);
 
-		expect(launchAgent).toHaveBeenCalledWith(
-			expect.anything(),
+		expect(spawn).toHaveBeenCalledWith(
 			expect.objectContaining({
-				file: "/bin/sh",
-				env: { ...ON_DELIVERED_BASH, EXAMPLE: "1" },
+				command: expect.objectContaining({
+					file: "/bin/sh",
+					env: { ...ON_DELIVERED_BASH, EXAMPLE: "1" },
+				}),
 			}),
 			expect.anything(),
 		);
@@ -735,9 +752,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 
 	// A profile that names its own shell has said which it wants.
 	it("leaves a shell the profile states itself alone", async () => {
-		const { adapter, launchAgent } = wired(() =>
-			Promise.resolve(ON_DELIVERED_BASH),
-		);
+		const { adapter, spawn } = wired(() => Promise.resolve(ON_DELIVERED_BASH));
 		const own = AgentProfile.create(
 			agentProfileId("claude"),
 			"Claude",
@@ -750,10 +765,11 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 
 		await adapter.launch(WORKSPACE, AGENT, own, "tui", "/srv/api", "Claude 1");
 
-		expect(launchAgent).toHaveBeenCalledWith(
-			expect.anything(),
+		expect(spawn).toHaveBeenCalledWith(
 			expect.objectContaining({
-				env: { CLAUDE_CODE_SHELL: "/opt/bin/bash" },
+				command: expect.objectContaining({
+					env: { CLAUDE_CODE_SHELL: "/opt/bin/bash" },
+				}),
 			}),
 			expect.anything(),
 		);
@@ -764,9 +780,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 	it("does not start, and says why in DevHub's words, when there is no shell to be had", async () => {
 		const refusal =
 			"Claude Code needs bash or zsh on nas, and nas has neither (busybox sh is not enough).";
-		const { adapter, launchAgent } = wired(() =>
-			Promise.reject(new Error(refusal)),
-		);
+		const { adapter, spawn } = wired(() => Promise.reject(new Error(refusal)));
 
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -779,7 +793,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(result.kind === "failed" ? result.detail : "").toContain(refusal);
-		expect(launchAgent).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
 	});
 
 	// Only Claude Code asks for a particular shell.
@@ -820,9 +834,10 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 
 		await setup.wiring.restartTerminal(AGENT);
 
-		expect(setup.respawnAgent).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.objectContaining({ env: ON_DELIVERED_BASH }),
+		expect(setup.respawn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				command: expect.objectContaining({ env: ON_DELIVERED_BASH }),
+			}),
 			expect.anything(),
 		);
 	});

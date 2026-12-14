@@ -53,7 +53,16 @@ export function lineFeatures(
             sortText: String(i).padStart(4, "0"),
             range,
             source: undefined,
-            ...(item.detail === undefined ? {} : { detail: item.detail }),
+            ...(item.kind === undefined ? {} : { kind: item.kind }),
+            // The short detail is the row's right column alone; the
+            // signature heads the details panel, as an LSP item's detail.
+            labelDescription: item.detail ?? "",
+            ...(item.signature === undefined ? {} : { detail: item.signature }),
+            // The long text is the details panel's, as an LSP item's
+            // documentation is: one rule for every source.
+            ...(item.description === undefined
+              ? {}
+              : { documentation: item.description }),
           }));
           return { items, incomplete: true };
         },

@@ -67,6 +67,7 @@ import type {
 	HostPlaceWire,
 	MainServiceParams,
 	PartInit,
+	RegisteredCommandWire,
 } from "../../ipc/extensionBroker.js";
 import type { TaskCommandContextWire } from "../../ipc/extensionManifest.js";
 import { failureText } from "../../model/wire.js";
@@ -826,21 +827,21 @@ export class ExtensionHosts {
 		);
 	}
 
-	/** The ids `extension`'s part registers for `workspace` (`command/list`). */
+	/** The commands `extension`'s part registers for `workspace`, with their titles (`command/list`). */
 	async listCommands(
 		workspace: string,
 		extension: string,
-	): Promise<readonly string[]> {
+	): Promise<readonly RegisteredCommandWire[]> {
 		const control = this.#ui?.control;
 		if (control === undefined) {
 			throw new Error("the UI host is not running");
 		}
-		const { candidates } = await control.request(
+		const { commands } = await control.request(
 			"command/list",
 			{ workspace, extension },
 			60_000,
 		);
-		return candidates;
+		return commands;
 	}
 
 	/**

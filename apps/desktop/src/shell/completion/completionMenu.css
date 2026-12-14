@@ -9,11 +9,9 @@
  * the mark and the word. The words are in the terminal's face, so a
  * candidate looks as it will once typed.
  *
- * The caller places it and may colour it: `--completion-cell` and
- * `--completion-row` (a cell's width and a row's height), `--completion-label-size`,
- * and the colours `--completion-sel-bg`, `--completion-sel-fg`,
- * `--completion-kind`, `--completion-extra`, `--completion-kind-sel`,
- * `--completion-extra-sel`, `--completion-muted`.
+ * The caller places it and sizes it: `--completion-cell` and
+ * `--completion-row` (a cell's width and a row's height) and
+ * `--completion-label-size`; its colours are the tokens'.
  */
 .completion-menu {
   /* A list over other things stops at its ends: the rest of a wheel
@@ -57,8 +55,7 @@
 }
 
 .completion-menu-selected {
-  background: var(--completion-sel-bg, var(--selection));
-  color: var(--completion-sel-fg, inherit);
+  background: var(--selection);
 }
 
 /* The kind's mark: a cap-height square on the baseline, centred on its
@@ -94,19 +91,16 @@
   font-size: var(--completion-label-size);
 }
 
-.completion-menu-kind {
-  color: var(--completion-kind, var(--completion-muted, var(--tertiary)));
+/* Dim beside the word, the selected row's ink on the selected row. */
+.completion-menu-kind,
+.completion-menu-extra {
+  color: var(--tertiary);
 }
 
 .completion-menu-extra {
   margin-left: var(--completion-cell);
-  color: var(--completion-extra, var(--completion-muted, var(--tertiary)));
 }
 
-.completion-menu-selected .completion-menu-kind {
-  color: var(--completion-kind-sel, var(--completion-kind, inherit));
-}
-
-.completion-menu-selected .completion-menu-extra {
-  color: var(--completion-extra-sel, var(--completion-extra, inherit));
+.completion-menu-selected :is(.completion-menu-kind, .completion-menu-extra) {
+  color: inherit;
 }

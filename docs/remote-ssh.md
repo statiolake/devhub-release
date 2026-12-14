@@ -57,7 +57,7 @@ every pinned asset for both Linux architectures, checks it against the sha256
 
 ```
 out/host-tools/manifest.json                 per tool: version, binary path; per platform (node: per build): file, sha256, directory
-out/host-tools/linux-x64/tmux-3.7c.tar.gz    DevHub's tools release (tools-<toolsVersion>)
+out/host-tools/linux-x64/tmux-3.7c+devhub.1.tar.gz   DevHub's tools release (tools-<toolsVersion>)
 out/host-tools/linux-x64/bash-5.3.20.tar.gz  DevHub's tools release
 out/host-tools/linux-x64/rg-15.2.0.tar.gz    ripgrep's own static musl release
 out/host-tools/linux-x64/node-24.22.3-glibc-217.tar.gz  unofficial-builds' (every x64 glibc host, 2.17+)
@@ -122,7 +122,10 @@ devhub-tmux-linux-x64/
 
 The three pins, their checksums and the reasons behind them are at the top of
 the script; the versions as of writing are tmux 3.7c, libevent 2.1.13-stable
-and ncurses 6.6. The tarball is a couple of megabytes.
+and ncurses 6.6. tmux carries the fixes from tmux's own master that no release
+has yet (`scripts/tmux-patches/`, each named by its upstream commit), and says
+so in its version: `3.7c+devhub.1` is 3.7c with one, a version of its own, so
+a host that has the release's build is given this one. The tarball is a couple of megabytes.
 
 It is published on DevHub's **tools release**, beside bash. tmux and bash
 have no good upstream distribution, so DevHub builds them itself. Each
@@ -217,11 +220,11 @@ for; `product.json`'s `tmuxVersion` and the pin at the top of
 
 ```sh
 # on the host
-version=3.7c
+version=3.7c+devhub.1
 mkdir -p ~/.devhub-server/tmux/$version
 tar -xzf devhub-tmux-linux-x64-$version.tar.gz \
     --strip-components 1 -C ~/.devhub-server/tmux/$version
-~/.devhub-server/tmux/$version/bin/tmux -V     # should print: tmux 3.7c
+~/.devhub-server/tmux/$version/bin/tmux -V     # should print: tmux 3.7c+devhub.1
 ```
 
 Nothing else about the flow changes: DevHub finds the binary where it would
@@ -482,7 +485,7 @@ the shim says that the local launcher does not have to:
 ### Agents and terminals on the host
 
 There is one `TmuxTerminalRuntime` per `Runtime`, built on first use and cached
-beside `runtimeFor` (`main/shell/terminalRuntimes.ts`). Everything a tmux
+beside `runtimeFor` (`main/terminal/terminalRuntimes.ts`). Everything a tmux
 adapter does — the socket, the marker protocol, the bootstrap probe, the
 inventory, the captures — goes through that machine's `Runtime.exec`, and the
 attaching client's PTY through its `spawnPty`. A terminal target carries its

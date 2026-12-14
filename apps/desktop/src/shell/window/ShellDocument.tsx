@@ -33,11 +33,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import type { AppAppearance } from "../../ipc/appShell";
-import type { LayoutChild, LayoutRect } from "../../model/windowLayout";
+import type { LayoutChild } from "../../model/windowLayout";
 import { sidebarTrailingEdge } from "../../model/windowLayout";
 import { workspaceTerminalPageId } from "../../ipc/terminal";
 import { AppShell } from "../AppShell";
@@ -57,13 +56,17 @@ import { useWindowLayout } from "./arrangement";
 import { shellBridge } from "./bridge";
 import {
   mayTakeFocus,
-  regionShown,
+  placedRegion,
   regionKey,
   registerRegion,
   setBrowserPages,
 } from "./keyboard";
 import { isPopover } from "../../ipc/contract";
 import { setPersonBindings } from "../../editor/page/personKeymap";
+import { followCommandHistory } from "../../editor/page/commandHistory";
+import { openCommandLine } from "../../editor/page/lineLayer";
+import { DocumentCommandLine } from "./DocumentCommandLine";
+import { Region } from "./Region";
 import "./document.css";
 
 /** The Agent panes' zoom, from the appearance (`terminalZoom`). */
@@ -81,76 +84,6 @@ function usePaneZoom(): number {
     return off;
   }, []);
   return zoom;
-}
-
-function placed(rect: LayoutRect): CSSProperties {
-  return {
-    left: `${String(rect.x)}px`,
-    top: `${String(rect.y)}px`,
-    width: `${String(rect.width)}px`,
-    height: `${String(rect.height)}px`,
-  };
-}
-
-/**
- * One positioned region: laid at its rectangle, registered for the keyboard.
- * Exported for its test (`region.test.tsx`).
- */
-export function Region({
-  child,
-  zoom,
-  lifted = false,
-  children,
-}: {
-  readonly child: LayoutChild;
-  readonly zoom?: number;
-  /** The floating Sidebar, over the content (`--z-sidebar`). */
-  readonly lifted?: boolean;
-  readonly children: ReactNode;
-}) {
-  const element = useRef<HTMLDivElement>(null);
-  const key = regionKey(child.identity);
-  const identity = useRef(child.identity);
-  useLayoutEffect(() => {
-    const own = element.current;
-    if (own === null) throw new Error(`the ${key} region has no element`);
-    return registerRegion(identity.current, own);
-  }, [key]);
-  const visible = child.visible;
-  useLayoutEffect(() => {
-    const own = element.current;
-    if (visible && own !== null) regionShown(own);
-  }, [visible]);
-  const rect = child.rect;
-  return (
-    <div
-      ref={element}
-      className="region"
-      data-region={child.identity.kind}
-      data-hidden={child.visible ? undefined : ""}
-      // A region kept but not shown is not there for the person: content
-      // hidden still hit-tests its own box, and one later in the document
-      // took the clicks meant for what is shown under it.
-      inert={!child.visible}
-      data-lifted={lifted ? "" : undefined}
-      style={placed(rect)}
-    >
-      {zoom === undefined ? (
-        <PageBoundary>{children}</PageBoundary>
-      ) : (
-        // The zoom inside the region, not on it: CSS `zoom` scales the
-        // element's own lengths too, its rectangle among them, which is the
-        // layout's and must not move. There at 100 % too, so a zoom changing
-        // is a style changing, never what is in the region made again.
-        <div
-          className="region-zoomed"
-          style={{ "--pane-zoom": String(zoom) } as CSSProperties}
-        >
-          <PageBoundary>{children}</PageBoundary>
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** The shell region: in the flow, the whole window, its ground under the pages. */
@@ -247,12 +180,38 @@ export function ShellDocument() {
   // view of this document (`editor/page/personKeymap.ts`).
   useEffect(() => shellBridge().onEditorKeybindings(setPersonBindings), []);
   // The Editor's theme and font, worn by the document: every Monaco it
-  // draws (a right area's code views, the command line's sheet) is drawn
+  // draws (the Editors, a right area's code views, the command line) is drawn
   // as the Editor is (`editor/monaco/theme.ts`).
   useEffect(
     () =>
       shellBridge().onEditorTheme((wire) => {
-        wearEditorTheme(wire, document);
+        const wear = () => {
+          wearEditorTheme(wire, document);
+        };
+        // A test holds the look back (`window.devhubHoldTheme`, set before
+        // the document runs: `test/app/command-line.mjs`), to type before it.
+        const hold = (
+          window as { devhubHoldTheme?: (wear: () => void) => void }
+        ).devhubHoldTheme;
+        if (hold === undefined) wear();
+        else hold(wear);
+      }),
+    [],
+  );
+
+  // The command line: main's history of it, and `<D-q>:` opening it in
+  // what has the keys — the focused element, else the region the keyboard
+  // is placed on (`editor/page/lineLayer.ts`).
+  useEffect(() => followCommandHistory(shellBridge()), []);
+  useEffect(
+    () =>
+      shellBridge().onOpenCommandLine(() => {
+        const active = document.activeElement;
+        openCommandLine(
+          active !== null && active !== document.body
+            ? active
+            : (placedRegion() ?? null),
+        );
       }),
     [],
   );
@@ -371,6 +330,9 @@ export function ShellDocument() {
     <>
       {regions.map(region)}
       <ModalLayer />
+      <PageBoundary>
+        <DocumentCommandLine />
+      </PageBoundary>
       {/* Each its own boundary: what tells of a failure is not taken down
           by one elsewhere, nor takes the rest down with it. */}
       <PageBoundary>

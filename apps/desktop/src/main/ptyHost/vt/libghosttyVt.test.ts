@@ -124,6 +124,24 @@ describe("libghostty-vt binding", () => {
 	});
 });
 
+describe("libghostty-vt binding: its own scrollback", () => {
+	it("shows the history when scrolled up, and output where it stands", () => {
+		const p = pane(20, 3);
+		p.write(
+			enc(
+				Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join("\r\n"),
+			),
+		);
+		expect(rowText(p.read(true), 2)).toBe("line 9");
+		p.scroll(-4);
+		const up = p.read(true);
+		expect(rowText(up, 0)).toBe("line 3");
+		expect(rowText(up, 2)).toBe("line 5");
+		p.scroll("bottom");
+		expect(rowText(p.read(true), 2)).toBe("line 9");
+	});
+});
+
 describe("the committed module", () => {
 	it("is the build BUILD.json records", async () => {
 		const { createHash } = await import("node:crypto");

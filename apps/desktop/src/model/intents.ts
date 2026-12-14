@@ -11,6 +11,7 @@
  *   against the exact operation generation that asked for it.
  */
 
+import type { WorkspaceLayout } from "./layoutTree.js";
 import type {
   AgentId,
   AgentProfile,
@@ -656,6 +657,15 @@ export type UserIntent =
       readonly workspaceId?: WorkspaceId;
       readonly tab?: SideTab;
       readonly focus: boolean;
+    }
+  /**
+   * A Workspace's terminal layout changed (`layoutTree.ts`): raised by
+   * main's pane layer (`main/pane/treeLayout.ts`) and by nothing else.
+   */
+  | {
+      readonly type: "terminal_layout_set";
+      readonly workspaceId: WorkspaceId;
+      readonly layout: WorkspaceLayout | undefined;
     }
   /** The divider between a full Agent and the right area, dragged to `share`. */
   | { readonly type: "resize_side_area"; readonly share: number }

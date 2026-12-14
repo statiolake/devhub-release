@@ -873,6 +873,7 @@ function substitute(
 
 export const substituteCommand = defineEx({
   name: "substitute",
+  title: "パターンに一致する部分を置き換える",
   abbrev: "s",
   range: true,
   bar: true,
@@ -885,6 +886,7 @@ export const substituteCommand = defineEx({
 /** `:&`: the last `:s` again, its pattern and replacement, the flags typed. */
 export const substituteAgain = defineEx({
   name: "&",
+  title: "直前の置換をもう一度（フラグは入力したもの）",
   range: true,
   bar: true,
   args: "raw",
@@ -896,6 +898,7 @@ export const substituteAgain = defineEx({
 /** `:&&`: as `:&`, with the same flags. */
 export const substituteAgainKeep = defineEx({
   name: "&&",
+  title: "直前の置換を同じフラグでもう一度",
   range: true,
   bar: true,
   args: "raw",
@@ -907,6 +910,7 @@ export const substituteAgainKeep = defineEx({
 /** `:~`: as `:&r`, with the last search pattern. */
 export const substituteSearch = defineEx({
   name: "~",
+  title: "直前の置換を直前の検索パターンでもう一度",
   range: true,
   bar: true,
   args: "raw",

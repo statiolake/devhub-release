@@ -28,6 +28,9 @@ import {
 } from "./window/arrangement";
 import { ShellDocument } from "./window/ShellDocument";
 import { ignoreMonacoCancellations } from "../editor/monaco/load";
+// The codicons every surface of the document draws its icons from
+// (`docs/design-language.md`, "Icons"): a notice's severity, the Editor's.
+import "monaco-editor/features/codicon/register";
 import "./styles/tokens.css";
 import "./styles/windowBackground.css";
 import "./styles/shell.css";

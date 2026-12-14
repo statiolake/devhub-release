@@ -11,6 +11,14 @@ import { existsSync, mkdirSync, openSync } from "node:fs";
 import net from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  groupToken,
+  identify,
+  isRunning,
+  ownGroup,
+  processToken,
+  signalGroup,
+} from "../../src/main/ownedProcess.testKit.ts";
 import { appDir, PROFILE } from "./profile.mjs";
 
 const electron = () =>
@@ -18,10 +26,15 @@ const electron = () =>
     .toString()
     .trim();
 const tmux = join(appDir, "out", "tmux", "bin", "tmux");
-// Kills a process group if the process that started it ends first.
-const watchGroup = join(
+// Kills a process group if the process that started it ends first
+// (`ownedProcess.testKit.ts watch`).
+const ownedKit = join(
   dirname(fileURLToPath(import.meta.url)),
-  "watch-group.sh",
+  "..",
+  "..",
+  "src",
+  "main",
+  "ownedProcess.testKit.ts",
 );
 export const cliBinary = () => {
   const arch = process.arch === "arm64" ? "arm64" : "x64";
@@ -150,13 +163,11 @@ export async function startApp(
     stdio: ["ignore", log, log],
     detached: true,
   });
+  const group = ownGroup(child);
+  const main = identify(child.pid);
   const socket = join(userData, "devhub", "control.sock");
   const stop = () => {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-    }
+    signalGroup(group, "SIGKILL");
     // DevHub leaves its tmux server running when it quits (its sessions
     // outlive it), so the run ends the server itself, and is not over until
     // the server and every pane's process are gone: a pane's bash writes
@@ -176,22 +187,18 @@ export async function startApp(
         return []; // no server
       }
     };
-    const owned = new Set([
-      ...ask("list-sessions", "-F", "#{pid}"),
-      ...ask("list-panes", "-a", "-F", "#{pane_pid}"),
-    ]);
+    // Named as they are now, running: by the time they are looked for
+    // again, their pids may be another process's.
+    const owned = [
+      ...new Set([
+        ...ask("list-sessions", "-F", "#{pid}"),
+        ...ask("list-panes", "-a", "-F", "#{pane_pid}"),
+      ]),
+    ].map(identify);
     ask("kill-server");
-    const alive = (pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        return error.code === "EPERM";
-      }
-    };
     const deadline = Date.now() + 10_000;
     for (;;) {
-      const left = [...owned].filter(alive);
+      const left = owned.filter(isRunning).map((one) => one.pid);
       if (left.length === 0) break;
       if (Date.now() > deadline)
         throw new Error(
@@ -208,9 +215,20 @@ export async function startApp(
     `devhub-${PROFILE}`,
   );
   spawn(
-    "/bin/sh",
-    [watchGroup, String(process.pid), String(child.pid), tmux, tmuxSocket],
-    { stdio: "ignore", detached: true },
+    process.execPath,
+    [
+      ownedKit,
+      "watch",
+      processToken(identify(process.pid), process.pid),
+      groupToken(group),
+      tmux,
+      tmuxSocket,
+    ],
+    {
+      stdio: "ignore",
+      detached: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    },
   ).unref();
   // An app that never came up is ended here: the caller has no handle to.
   try {
@@ -239,6 +257,10 @@ export async function startApp(
   }
   return {
     child,
+    /** The app's process group, named so that a pid given out since is not it. */
+    group,
+    /** The app's main process, named the same way (`ownedProcess.testKit.ts`). */
+    main,
     env,
     socket,
     /** The app's user-data directory: its logs are in `logs/`. */

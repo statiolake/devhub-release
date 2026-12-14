@@ -439,7 +439,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "A line's worst severity (`E` `W` `I` `H`) in a column at the window's left (Neovim's `vim.diagnostic.config` `signs`).",
+      "A line's worst severity as its icon in a column at the window's left, beside the line numbers (Neovim's `vim.diagnostic.config` `signs`).",
   },
   {
     key: "editor.diagnostics.virtual_text",

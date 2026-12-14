@@ -207,6 +207,11 @@ export type ControlRequest =
 			 * origin says so: an Agent's own shell, a script on the host.
 			 */
 			readonly machine?: string;
+			/**
+			 * The pane the asking `devhub` runs in, by the terminal's own name
+			 * for it: what `pane …` / `term …` read `self` as.
+			 */
+			readonly pane?: string;
 	  }
 	| {
 			/**
@@ -390,6 +395,9 @@ export function parseControlRequest(line: string): ControlRequest {
 				...(record["machine"] === undefined
 					? {}
 					: { machine: requireString(record["machine"], "machine") }),
+				...(record["pane"] === undefined
+					? {}
+					: { pane: requireString(record["pane"], "pane") }),
 			};
 		case "clipboard":
 			return clipboardRequest(record);

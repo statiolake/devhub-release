@@ -154,6 +154,9 @@ function world({
 			spawn: () => {
 				throw new Error("no popup is opened in these cases");
 			},
+			openStream: () => {
+				throw new Error("no PTY is viewed in these cases");
+			},
 			spawnPipes: (childLaunch) => {
 				if (childLaunch.file === "/missing") throw new Error("no such file");
 				const child = new FakeChild(childLaunch);

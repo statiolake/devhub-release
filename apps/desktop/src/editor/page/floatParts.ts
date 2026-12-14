@@ -55,6 +55,49 @@ export function floatParts(markdown: string): readonly FloatPart[] {
   return parts;
 }
 
+/** A thematic break on a line of its own (`---`, `***`, `___`). */
+const BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
+
+/**
+ * The float's sections, each drawn apart from the next by a hairline (VS
+ * Code's hover): a thematic break in the prose separates (it is where a
+ * server, or two servers' answers, say "another part"), and so does the end
+ * of a signature, a code part the float opens with.
+ */
+export function sections(
+  parts: readonly FloatPart[],
+): readonly (readonly FloatPart[])[] {
+  const out: FloatPart[][] = [[]];
+  const push = (part: FloatPart) => {
+    out[out.length - 1].push(part);
+  };
+  const cut = () => {
+    if (out[out.length - 1].length > 0) out.push([]);
+  };
+  parts.forEach((part, i) => {
+    if (part.kind === "code") {
+      push(part);
+      if (i === 0) cut();
+      return;
+    }
+    let prose: string[] = [];
+    const flush = () => {
+      const text = prose.join("\n");
+      if (text.trim() !== "") push({ kind: "markdown", text });
+      prose = [];
+    };
+    for (const line of part.text.split("\n")) {
+      if (BREAK.test(line)) {
+        flush();
+        cut();
+      } else prose.push(line);
+    }
+    flush();
+  });
+  if (out.length > 1 && out[out.length - 1].length === 0) out.pop();
+  return out;
+}
+
 /** What `y` copies: the Markdown as it was given, its code parts fenced again. */
 export function floatText(parts: readonly FloatPart[]): string {
   return parts

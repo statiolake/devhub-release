@@ -45,7 +45,7 @@
   box-sizing: border-box;
   background: var(--chrome);
   color: var(--primary);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -85,7 +85,7 @@
      its own on that side), so the seam is where it looks. */
   background: var(--line);
   content: "";
-  transition: background-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .orchestrator-board-divider:hover::after,
@@ -131,7 +131,7 @@
 
 .orchestrator-board-title h1 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
@@ -160,14 +160,14 @@
   display: inline-flex;
   height: 18px;
   align-items: center;
-  gap: 5px;
-  padding: 0 8px;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: calc(var(--radius-control) - 2px);
   background: transparent;
   color: var(--secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -184,7 +184,7 @@
 
 .orchestrator-mode-option:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 .orchestrator-mode-dot {
@@ -205,7 +205,7 @@
 /* Saving entered by the usage readout: said, quietly; the card says why. */
 .orchestrator-mode-auto {
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -236,14 +236,14 @@
   display: inline-flex;
   height: 18px;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--wash);
   color: var(--secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -293,13 +293,14 @@
   box-sizing: border-box;
   width: max-content;
   max-width: 320px;
-  padding: 4px 7px;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  margin-top: 4px;
-  background: var(--chrome-raised, var(--chrome));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  margin-top: var(--space-1);
+  background: var(--material-float);
+  box-shadow: var(--float-shadow);
   color: var(--primary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -316,12 +317,12 @@
 .orchestrator-github-line {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .orchestrator-github-boards {
   padding: 0;
-  margin: 3px 0 0;
+  margin: var(--space-1) 0 0;
   list-style: none;
 }
 
@@ -340,9 +341,9 @@
 
 .orchestrator-github-facts {
   display: grid;
-  margin: 3px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--secondary);
-  gap: 0 8px;
+  gap: 0 var(--space-2);
   grid-template-columns: auto auto;
 }
 
@@ -357,7 +358,7 @@
 
 /* GitHub's own sentence, which can be long: wrapped, in the error ink. */
 .orchestrator-github-problem {
-  color: var(--danger);
+  color: var(--severity-error);
   overflow-wrap: anywhere;
 }
 
@@ -414,7 +415,7 @@
 .orchestrator-stage[data-nav] > [data-layer="over"] {
   box-shadow:
     -1px 0 0 var(--line-soft),
-    -10px 0 24px var(--shadow-soft);
+    calc(-1 * var(--space-2)) 0 var(--space-6) var(--shadow-soft);
 }
 
 /*
@@ -450,7 +451,7 @@
 .orchestrator-stage[data-arrived="forward"][data-nav] > [data-layer="over"] {
   box-shadow:
     1px 0 0 var(--line-soft),
-    10px 0 24px var(--shadow-soft);
+    var(--space-2) 0 var(--space-6) var(--shadow-soft);
 }
 
 @keyframes orchestrator-board-out-back {
@@ -584,13 +585,13 @@
   display: inline-flex;
   height: 22px;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--secondary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-small);
   font-weight: 500;
 }
 
@@ -607,7 +608,7 @@
 
 .orchestrator-tab:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 /* ---------------------------------------------------------- terminal */
@@ -632,29 +633,29 @@
 
 .orchestrator-lane-empty {
   margin: 0;
-  padding: 2px var(--space-2) 4px 22px;
+  padding: 2px var(--space-2) var(--space-1) var(--space-5);
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .orchestrator-card-id {
   flex: none;
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .orchestrator-chip {
   display: inline-flex;
   height: 17px;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--wash);
   color: var(--secondary);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -675,7 +676,7 @@
    in is its mark alone, and what a chip leads to is its glyph. */
 .orchestrator-chip.is-link {
   height: 20px;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-soft);
 }
@@ -719,15 +720,15 @@
   display: inline-flex;
   height: 20px;
   align-items: center;
-  gap: 4px;
-  margin: 0 0 4px -6px;
-  padding: 0 6px;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1) calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .orchestrator-back:hover {
@@ -738,25 +739,25 @@
 .orchestrator-reading-title {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .orchestrator-reading-title h2 {
   min-width: 0;
   flex: 1 1 auto;
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-title);
   font-weight: 600;
   line-height: 1.35;
 }
 
 .orchestrator-state {
   flex: none;
-  padding: 1px 7px;
+  padding: 1px var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--wash);
   color: var(--secondary);
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -781,8 +782,8 @@
 .orchestrator-reading-refs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
 }
 
 /* The thread: the conversation's renderer, at the board's measure. */
@@ -795,7 +796,7 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.6;
 }
 
@@ -838,10 +839,10 @@
 .orchestrator-entry-byline {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  margin-bottom: 4px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -868,7 +869,7 @@
 .orchestrator-closed-note {
   margin-top: var(--space-3);
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   text-align: center;
 }
 
@@ -879,7 +880,7 @@
   border-top: 1px solid var(--line-soft);
   margin: 0;
   background: var(--surface);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 /* The field fills the box, Send at its foot on the right: no toolbar row
@@ -906,7 +907,7 @@
 .orchestrator-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
   min-height: 24px;
   margin-bottom: var(--space-2);
 }
@@ -928,14 +929,14 @@
 
 .orchestrator-option {
   min-height: 24px;
-  padding: 2px 10px;
+  padding: 2px var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--line);
   color: var(--primary);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .orchestrator-option:hover:not(:disabled) {
@@ -951,16 +952,16 @@
 
 /* 「推奨」 on the recommended choice: one button does what is recommended. */
 .orchestrator-option-tag {
-  margin-inline: 0 6px;
-  padding: 0 5px;
-  border-radius: 4px;
+  margin-inline: 0 var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-tag);
   background: var(--accent);
   color: var(--accent-ink);
   font-size: 0.85em;
 }
 
 .orchestrator-option-tag:not(:first-child) {
-  margin-inline: 6px 0;
+  margin-inline: var(--space-2) 0;
 }
 
 /* ------------------------------------------------------------- no orchestrator */
@@ -982,7 +983,7 @@
   margin: auto;
   overflow-wrap: anywhere;
   color: var(--secondary);
-  font-size: 12.5px;
+  font-size: var(--text-small);
   line-height: 1.55;
 }
 
@@ -990,7 +991,7 @@
   margin: 0 0 var(--space-2);
   overflow-wrap: normal;
   color: var(--primary);
-  font-size: 15px;
+  font-size: var(--text-title);
   font-weight: 600;
 }
 
@@ -1012,14 +1013,14 @@
 }
 
 .orchestrator-start-problem {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* A send that did not go: said where it was written, the draft kept. */
 .orchestrator-composer-error {
   margin: 0 0 var(--space-2);
-  color: var(--danger);
-  font-size: 11.5px;
+  color: var(--severity-error);
+  font-size: var(--text-small);
 }
 
 /* May be stale (`staleness.ts`): quiet, the reasons beside it. */
@@ -1031,11 +1032,11 @@
 .orchestrator-reading-stale {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
   align-items: baseline;
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .orchestrator-reading-stale-note {
@@ -1093,7 +1094,7 @@
 
 .orchestrator-request-button:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 /* The composer: the conversation's box on the GitHub card's raised ground,
@@ -1108,13 +1109,13 @@
   width: 380px;
   max-width: calc(100vw - 32px);
   padding: var(--space-2);
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  margin-top: 4px;
-  background: var(--chrome-raised, var(--chrome));
-  box-shadow: var(--shadow-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  margin-top: var(--space-1);
+  background: var(--material-float);
+  box-shadow: var(--float-shadow);
   color: var(--primary);
-  font-size: 12px;
+  font-size: var(--text-small);
   animation: orchestrator-fade-in var(--motion-fast) var(--ease-standard) both;
 }
 
@@ -1127,11 +1128,11 @@
 .orchestrator-request-hint {
   margin: 0 0 var(--space-2);
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .orchestrator-request-box {
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   cursor: text;
 }
 
@@ -1139,7 +1140,7 @@
   width: 100%;
   min-height: 4.65em;
   max-height: 200px;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .orchestrator-request-actions {
@@ -1152,17 +1153,17 @@
 .orchestrator-request-keys {
   flex: 1;
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .orchestrator-request-cancel,
 .orchestrator-request-send {
   height: 22px;
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .orchestrator-request-cancel {
@@ -1189,7 +1190,7 @@
 .orchestrator-request-cancel:focus-visible,
 .orchestrator-request-send:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 /* ------------------------------------------------------------- tasks */
@@ -1198,7 +1199,7 @@
 .orchestrator-needs-mark {
   flex: none;
   color: var(--status-waiting);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -1213,19 +1214,19 @@
 
 /* The task view: its wait, then the questions. */
 .orchestrator-task-label {
-  margin-right: 6px;
+  margin-right: var(--space-2);
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
 .orchestrator-task-wait {
   margin: 0 0 var(--space-3);
-  padding: 6px var(--space-2);
-  border-radius: 6px;
+  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius-control);
   background: var(--wash);
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 
@@ -1261,7 +1262,7 @@
 }
 
 .orchestrator-forks .conversation-background-line {
-  padding-block: 3px;
+  padding-block: var(--space-1);
 }
 
 /* The fork's label is what tells one from another: it keeps its room, and
@@ -1308,7 +1309,7 @@
 
 .orchestrator-fork-back:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 /* Its own border is the edge: in the accent, no second ring. */
@@ -1403,8 +1404,8 @@
   stroke: var(--line-strong);
   stroke-width: 1.25;
   transition:
-    stroke var(--motion-base, 120ms),
-    opacity var(--motion-base, 120ms);
+    stroke var(--motion-base, var(--motion-fast)),
+    opacity var(--motion-base, var(--motion-fast));
 }
 
 .orchestrator-graph-edges marker path {
@@ -1451,7 +1452,7 @@
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-2);
   border: 0;
   border-radius: var(--radius-panel);
   background: var(--raised);
@@ -1474,7 +1475,7 @@
 
 @media (pointer: coarse) {
   .orchestrator-node[data-priority-drag] .orchestrator-node-meta {
-    padding-inline-end: 22px;
+    padding-inline-end: var(--space-5);
   }
 
   .orchestrator-priority-grip {
@@ -1535,7 +1536,7 @@
    DevHub bug (`taskStateOf`). No state at all likewise. */
 .orchestrator-node[data-state="neglected"],
 .orchestrator-node[data-state="none"] {
-  --node-ink: var(--danger);
+  --node-ink: var(--severity-error);
 }
 
 .orchestrator-node[data-state="waiting"] {
@@ -1552,15 +1553,15 @@
 .orchestrator-node[data-state="gate"] {
   --node-ink: var(--status-waiting);
   --node-edge: var(--status-waiting);
-  border-radius: 30px;
-  padding-left: 16px;
+  border-radius: var(--radius-pill);
+  padding-left: var(--space-4);
   background: var(--surface);
 }
 
 .orchestrator-node[data-stalled],
 .orchestrator-node[data-risk="late"],
 .orchestrator-node[data-risk="overdue"] {
-  --node-edge: var(--danger);
+  --node-edge: var(--severity-error);
   --node-edge-width: 1.5px;
 }
 
@@ -1581,7 +1582,7 @@
   box-shadow:
     inset 0 0 0 var(--node-edge-width) var(--node-edge),
     var(--node-glow),
-    0 1px 6px color-mix(in srgb, var(--node-edge) 18%, transparent);
+    0 1px var(--space-2) color-mix(in srgb, var(--node-edge) 18%, transparent);
 }
 
 .orchestrator-board .orchestrator-node[data-pinned]:hover,
@@ -1601,7 +1602,7 @@
 
 /* The head gives the pin its corner: no flag runs under it. */
 .orchestrator-node-slot .orchestrator-node-head {
-  margin-right: 12px;
+  margin-right: var(--space-3);
 }
 
 .orchestrator-node-pin {
@@ -1654,8 +1655,9 @@
    about it, so the node glows red, under any of the edges — the danger's
    colour, never the accent's answer. */
 .orchestrator-node[data-bug] {
-  --node-glow: 0 0 14px color-mix(in srgb, var(--danger) 55%, transparent);
-  --node-edge: var(--danger);
+  --node-glow: 0 0 14px
+    color-mix(in srgb, var(--severity-error) 55%, transparent);
+  --node-edge: var(--severity-error);
   --node-edge-width: 1.5px;
 }
 
@@ -1665,9 +1667,9 @@
    its special actions are its composer's quick replies, as an
    escalation's options are. */
 .orchestrator-report-kind {
-  margin-right: 6px;
-  color: var(--danger);
-  font-size: 11px;
+  margin-right: var(--space-2);
+  color: var(--severity-error);
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -1687,7 +1689,7 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 0 0 1.5px var(--node-call);
+  box-shadow: 0 0 0 2px var(--node-call);
   content: "";
   opacity: 0;
   pointer-events: none;
@@ -1753,7 +1755,7 @@
   50% {
     box-shadow:
       inset 0 0 0 2px var(--node-call),
-      0 0 24px color-mix(in srgb, var(--node-call) 55%, transparent);
+      0 0 var(--space-6) color-mix(in srgb, var(--node-call) 55%, transparent);
   }
 
   100% {
@@ -1776,8 +1778,8 @@
      the flags give way to the width with an ellipsis, the rest stays. */
   overflow: hidden;
   align-items: center;
-  gap: 6px;
-  font-size: 11px;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -1803,11 +1805,11 @@
 }
 
 .orchestrator-node-flag {
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-  font-size: 10px;
+  background: color-mix(in srgb, var(--severity-error) 14%, transparent);
+  color: var(--severity-error);
+  font-size: var(--text-caption);
   line-height: 15px;
 }
 
@@ -1820,7 +1822,7 @@
 /* The Queued mark (`QueuedMark`): an hourglass before its word, the same
    chip wherever it is drawn, out of its accessible name. */
 .orchestrator-node-flag[data-tone="queue"]::before {
-  margin-right: 3px;
+  margin-right: var(--space-1);
   content: "⧗" / "";
 }
 
@@ -1836,13 +1838,13 @@
   box-sizing: border-box;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 16px;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
-  padding: 8px 16px;
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line);
   background: var(--chrome);
   color: var(--secondary);
-  font-size: 11.5px;
+  font-size: var(--text-small);
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
@@ -1867,7 +1869,7 @@
 /* The one that asks something of you stays a button to look at, while it
    asks: with nothing, no pill and so no blank around it. */
 .orchestrator-summary-count[data-tone="call"] {
-  padding: 0 7px;
+  padding: 0 var(--space-2);
 }
 
 .orchestrator-summary-count:not([data-zero]):hover {
@@ -1925,7 +1927,7 @@
 
 .orchestrator-summary-count[data-tone="warning"],
 .orchestrator-summary-count[data-tone="warning"] .orchestrator-summary-number {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .orchestrator-node-flag[data-tone="pinned"] {
@@ -1940,7 +1942,7 @@
 
 .orchestrator-node-title {
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1952,9 +1954,9 @@
   min-height: 0;
   box-sizing: border-box;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px;
-  font-size: 10.5px;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  font-size: var(--text-caption);
   line-height: 14px;
 }
 
@@ -1967,7 +1969,7 @@
   overflow: hidden;
   min-height: 14px;
   color: var(--secondary);
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1980,7 +1982,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 6px 0 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -1997,16 +1999,16 @@
   box-sizing: border-box;
   grid-template-columns: auto auto minmax(0, 1fr);
   align-items: baseline;
-  column-gap: 6px;
+  column-gap: var(--space-2);
   row-gap: 1px;
-  padding: 3px 8px;
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-soft);
   color: var(--secondary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-small);
   overflow-wrap: normal;
   text-align: left;
 }
@@ -2039,7 +2041,7 @@
 }
 
 .orchestrator-pull[data-tone="pullRequestClosed"] .orchestrator-pull-icon {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .orchestrator-pull:is(
@@ -2069,7 +2071,7 @@
   min-width: 0;
   flex-wrap: wrap;
   grid-column: 2 / -1;
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2107,7 +2109,7 @@
 }
 
 .orchestrator-pull-checks[data-checks="failing"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .orchestrator-pull-checks[data-checks="pending"] {
@@ -2124,7 +2126,7 @@
 }
 
 .orchestrator-pull-size [data-sign="-"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* A node's details over the diagram (a gate's, a task's, or the question
@@ -2141,14 +2143,14 @@
   flex-direction: column;
   /* Its width and height are the pane's to give (`GraphPopover`). */
   overflow: auto;
-  padding: 10px 12px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-panel);
   background: var(--raised);
   box-shadow:
     inset 0 0 0 1px var(--line),
-    0 10px 28px color-mix(in srgb, #000 20%, transparent);
+    0 var(--space-2) var(--space-6) var(--shadow-deep);
   color: var(--primary);
-  font-size: 12.5px;
+  font-size: var(--text-small);
   animation: conversation-popover-in var(--motion-base) var(--ease-enter);
 }
 
@@ -2178,7 +2180,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* A task popover's head (`PopoverHead`): its title, where it stands, its
@@ -2186,14 +2188,14 @@
 .orchestrator-popover-head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .orchestrator-popover-workspace {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: var(--space-1) var(--space-2);
   margin: 0;
 }
 
@@ -2202,15 +2204,15 @@
 .orchestrator-popover-escalation {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--line-soft);
 }
 
 .orchestrator-popover-ask {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .orchestrator-popover-step {
@@ -2222,9 +2224,9 @@
 .orchestrator-popover-text {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 0 -6px;
-  padding: 4px 6px;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-control);
 }
 
@@ -2234,7 +2236,7 @@
 
 .orchestrator-popover-text:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 /* The popover's one composer — a question's answer (its options, words
@@ -2250,9 +2252,9 @@
   bottom: -10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-bottom: -10px;
-  padding: 8px 0 10px;
+  gap: var(--space-2);
+  margin-bottom: calc(-1 * var(--space-2));
+  padding: var(--space-2) 0 var(--space-2);
   border-top: 1px solid var(--line-soft);
   background: var(--raised);
 }
@@ -2261,10 +2263,10 @@
 .orchestrator-popover-context {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--line-soft);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .orchestrator-popover-title {
@@ -2272,9 +2274,9 @@
   min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 6px;
+  gap: var(--space-1) var(--space-2);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
@@ -2294,15 +2296,15 @@
 .orchestrator-cause {
   margin: 0;
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 
 .orchestrator-answered-for-you {
-  margin: 0 0 6px;
+  margin: 0 0 var(--space-2);
   padding: 0;
   list-style: none;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--secondary);
   overflow-wrap: anywhere;
 }
@@ -2317,7 +2319,7 @@
 .orchestrator-popover-flags {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
 }
 
@@ -2331,7 +2333,7 @@
 }
 
 .orchestrator-popover-node {
-  padding: 1px 6px;
+  padding: 1px var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -2352,7 +2354,7 @@
   align-items: baseline;
   /* minmax(0, …): an unbroken word wraps rather than widening the grid. */
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 10px;
+  gap: var(--space-1) var(--space-2);
   margin: 0;
 }
 
@@ -2373,7 +2375,7 @@
 
 .orchestrator-popover-sub {
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .orchestrator-popover-decision,
@@ -2384,18 +2386,18 @@
 }
 
 .orchestrator-popover-nav {
-  padding: 0 0 6px;
+  padding: 0 0 var(--space-2);
 }
 
 .orchestrator-popover-back {
-  padding: 1px 8px;
+  padding: 1px var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-soft);
   color: var(--secondary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-small);
 }
 
 .orchestrator-popover-back:hover {
@@ -2408,18 +2410,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .orchestrator-popover-entry {
-  padding: 2px 8px;
+  padding: 2px var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-soft);
   color: var(--secondary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-small);
 }
 
 .orchestrator-popover-entry:hover {
@@ -2428,7 +2430,7 @@
 }
 
 .orchestrator-popover-key {
-  margin-left: 6px;
+  margin-left: var(--space-2);
   color: var(--tertiary);
   font: inherit;
 }
@@ -2498,7 +2500,7 @@
 
 .orchestrator-popover-status[data-state="neglected"],
 .orchestrator-popover-status[data-state="none"] {
-  --node-ink: var(--danger);
+  --node-ink: var(--severity-error);
 }
 
 .orchestrator-popover-status[data-state="waiting"],
@@ -2520,13 +2522,13 @@
 .orchestrator-offscreen {
   position: absolute;
   z-index: var(--z-sticky);
-  padding: 3px 10px;
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--accent-ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-small);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2563,7 +2565,7 @@
    file, so a control's own resting edge (a chip's line) does not cover it. */
 .orchestrator-board :focus-visible:not(textarea, input) {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 .orchestrator-node-agent {
@@ -2584,12 +2586,12 @@
 .orchestrator-instruction-sent {
   margin: 0 0 var(--space-2);
   color: var(--secondary);
-  font-size: 11.5px;
+  font-size: var(--text-small);
 }
 
 /* A task in a workflow that matches no step: an anomaly, said outright. */
 .orchestrator-step-anomaly {
-  color: var(--danger);
+  color: var(--severity-error);
   font-weight: 600;
 }
 

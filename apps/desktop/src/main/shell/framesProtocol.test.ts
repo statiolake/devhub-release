@@ -17,6 +17,10 @@ describe("a web frame's answers (XT14)", () => {
 				ink: "#eeeeee",
 				accent: "#3399ff",
 				accentInk: "#ffffff",
+				error: "#ff6666",
+				warning: "#ddaa33",
+				info: "#66aaff",
+				hint: "#999999",
 			},
 		);
 		expect(
@@ -25,6 +29,8 @@ describe("a web frame's answers (XT14)", () => {
 			),
 		).toBe(true);
 		expect(html).toContain("--devhub-accent:#3399ff;");
+		// The severities too, so a frame's own error reads as DevHub's.
+		expect(html).toContain("--devhub-severity-error:#ff6666;");
 		expect(html.indexOf(FRAME_SCRIPT)).toBeLessThan(html.indexOf("<html>"));
 		expect(withFrameScript("<p>bare</p>", undefined)).toBe(
 			`<script>${FRAME_SCRIPT}</script><p>bare</p>`,

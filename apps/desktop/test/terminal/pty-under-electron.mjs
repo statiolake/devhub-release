@@ -262,6 +262,7 @@ test(
 
     await withSocketGuard(socket, async () => {
       const runtime = new TmuxTerminalRuntime({
+        owner: "0123456789abcdef0123456789abcdef",
         context: { home, environment: { ...process.env } },
         tmux: { kind: "resolved", value: { path: TMUX, basename: "tmux" } },
         shell: { path: "/bin/sh", basename: "sh" },

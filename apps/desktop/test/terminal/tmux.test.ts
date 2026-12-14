@@ -54,7 +54,9 @@ import {
   isRootMetadata,
   isWorkspaceSessionName,
   parseNumericPrefix,
+  serverDiedDetail,
   serverVersionMismatch,
+  tmuxRelease,
   sessionMatches,
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
@@ -85,9 +87,11 @@ function runtime(overrides: {
   environment?: Record<string, string | undefined>;
   timeoutMs?: number;
   serverVersion?: string;
+  reportAnomaly?: (failure: unknown, what: string) => void;
 }) {
   const root = overrides.home ?? SCRATCH_ROOT;
   return new TmuxTerminalRuntime({
+    owner: "0123456789abcdef0123456789abcdef",
     context: {
       home: root,
       environment: overrides.environment ?? { PATH: "/usr/bin:/bin" },
@@ -107,6 +111,9 @@ function runtime(overrides: {
     ...(overrides.serverVersion === undefined
       ? {}
       : { serverVersion: overrides.serverVersion }),
+    ...(overrides.reportAnomaly === undefined
+      ? {}
+      : { reportAnomaly: overrides.reportAnomaly }),
   });
 }
 
@@ -665,13 +672,20 @@ describe("what a failed tmux client says about its server", () => {
     for (const stderr of [
       "no server running on /tmp/tmux-501/devhub",
       "error connecting to /tmp/tmux-501/devhub (No such file or directory)",
-      // Killing the last session ends the server; a command that overlaps
-      // that exit connects and is then told the server went away. tmux
-      // prints exactly this, and it means the same thing as the two above.
-      "server exited unexpectedly",
     ]) {
       expect(reach(`${stderr}\n`)).toEqual({ kind: "no_server" });
     }
+  });
+
+  /**
+   * The client connected and the server went away under it: no server now,
+   * but one was there — the end DevHub gave it, or a death, which the
+   * runtime tells apart and reports.
+   */
+  it("reads a server that went away under the client as lost, not absent", () => {
+    expect(reach("server exited unexpectedly\n")).toEqual({
+      kind: "server_lost",
+    });
   });
 
   /**
@@ -864,7 +878,7 @@ describe("what a tmux command says when it goes wrong", () => {
    * The report this was written for: a socket path too long for a socket
    * address reached the person as a conflict with "another DevHub", because
    * the marker probe read every failure that was not "no server" as a
-   * foreign server. The round now says what tmux said.
+   * foreign server. The listing now says what tmux said.
    */
   it("reports a socket it could not connect through as that, not as a conflict", async () => {
     const path = `/private/tmp/${"a".repeat(90)}/tmux-501/devhub`;
@@ -884,7 +898,7 @@ describe("what a tmux command says when it goes wrong", () => {
           `case " $* " in *" -V "*) echo "tmux 3.4"; exit 0 ;; esac\necho ${JSON.stringify(said)} >&2\nexit 1`,
         ),
       });
-      await expect(runner.agentRound([])).rejects.toMatchObject({ code });
+      await expect(runner.ptyList([])).rejects.toMatchObject({ code });
       await expect(
         runner.preflight(socketName("devhub")),
       ).rejects.toMatchObject({ code });
@@ -898,7 +912,9 @@ describe("what a tmux command says when it goes wrong", () => {
         'case " $* " in *" -V "*) echo "tmux 3.4"; exit 0 ;; esac\necho "unknown command: display-message" >&2\nexit 1',
       ),
     });
-    expect((await runner.agentRound([])).marker).toBe("wrong");
+    await expect(runner.ptyList([])).rejects.toMatchObject({
+      code: "conflict",
+    });
     expect((await runner.preflight(socketName("devhub"))).state).toBe(
       "wrong_marker",
     );
@@ -925,7 +941,7 @@ describe("what a tmux command says when it goes wrong", () => {
         'The tmux server on socket "devhub" is tmux 3.4, not DevHub\'s own 3.7c',
       ),
     });
-    await expect(runner.agentRound([])).rejects.toMatchObject({
+    await expect(runner.ptyList([])).rejects.toMatchObject({
       code: "incompatible",
     });
     const asked = readFileSync(log, "utf8");
@@ -964,6 +980,107 @@ describe("what a tmux command says when it goes wrong", () => {
         .split("\n")
         .filter((line) => line.includes("#{version}")),
     ).toHaveLength(1);
+  });
+
+  /**
+   * DevHub's build is the release plus the fixes it carries; a server an
+   * earlier DevHub started from the release itself behaves as the release
+   * does, so it is driven, not refused. Another release still is.
+   */
+  it("drives a server of its release built without DevHub's fixes", async () => {
+    const answering = (version: string) =>
+      runtime({
+        timeoutMs: 5_000,
+        serverVersion: "3.7c+devhub.1",
+        tmux: fakeTmux(
+          `case " $* " in *" #{version} "*) echo "${version}"; exit 0 ;; esac\necho "unknown command: display-message" >&2\nexit 1`,
+        ),
+      });
+    expect(
+      (await answering("3.7c").preflight(socketName("devhub"))).state,
+    ).toBe("wrong_marker");
+    await expect(
+      answering("3.4").preflight(socketName("devhub")),
+    ).rejects.toMatchObject({
+      code: "incompatible",
+      detail: expect.stringContaining(
+        "is tmux 3.4, not DevHub's own 3.7c+devhub.1",
+      ),
+    });
+    expect(tmuxRelease("3.7c+devhub.1")).toBe("3.7c");
+    expect(tmuxRelease("3.7c")).toBe("3.7c");
+  });
+
+  /**
+   * A server that dies takes every terminal and Agent on it, and the next
+   * thing opened starts a new, empty one: without a word, the loss would
+   * look like nothing at all. Not every server going away is a death,
+   * though: no server yet is not, nor the end DevHub itself gave it.
+   */
+  it("says so when the server it was using dies, and only then", async () => {
+    const reported: { failure: unknown; what: string }[] = [];
+    const answering = (said: string) =>
+      runtime({
+        timeoutMs: 5_000,
+        tmux: fakeTmux(`echo ${JSON.stringify(said)} >&2\nexit 1`),
+        reportAnomaly: (failure, what) => reported.push({ failure, what }),
+      });
+    const run = (said: string, ...args: string[]) =>
+      answering(said).runTmux(
+        socketName("devhub"),
+        args,
+        SCRATCH_ROOT,
+        new CancellationToken(),
+        OperationDeadline.in(5_000),
+      );
+
+    const lost = await run("server exited unexpectedly", "list-sessions");
+    expect(lost).toMatchObject({ noServer: true, serverLost: true });
+    expect(reported).toHaveLength(1);
+    expect(reported[0]?.what).toBe(
+      'Keeping the terminal server on socket "devhub" running',
+    );
+    expect(String(reported[0]?.failure)).toContain(
+      'The tmux server on socket "devhub" ended unexpectedly while DevHub was using it',
+    );
+
+    reported.length = 0;
+    expect(
+      await run("no server running on /tmp/tmux-501/devhub", "list-sessions"),
+    ).toMatchObject({ noServer: true, serverLost: false });
+    await run("server exited unexpectedly", "kill-session", "-t", "x");
+    expect(reported).toHaveLength(0);
+
+    // Ending the last session ends the server, a moment after the kill
+    // answers: the command after it may see the server go. Until a command
+    // there succeeds again, that is DevHub's own end, not a death.
+    const shared = runtime({
+      timeoutMs: 5_000,
+      tmux: fakeTmux(
+        `case "$*" in *kill-session*) exit 0 ;; *has-session*) exit 0 ;; esac\necho "server exited unexpectedly" >&2\nexit 1`,
+      ),
+      reportAnomaly: (failure, what) => reported.push({ failure, what }),
+    });
+    const on = (...args: string[]) =>
+      shared.runTmux(
+        socketName("devhub"),
+        args,
+        SCRATCH_ROOT,
+        new CancellationToken(),
+        OperationDeadline.in(5_000),
+      );
+    await on("kill-session", "-t", "x");
+    await on("list-sessions");
+    expect(reported).toHaveLength(0);
+    await on("has-session", "-t", "y");
+    await on("list-sessions");
+    expect(reported).toHaveLength(1);
+
+    expect(
+      serverDiedDetail("devhub", ["devhub-pty", "scratch"], "list-sessions"),
+    ).toBe(
+      'The tmux server on socket "devhub" ended unexpectedly while DevHub was using it ("server exited unexpectedly", under `list-sessions`); the 2 session(s) it held when DevHub last listed them ended with it: devhub-pty, scratch. Every terminal and Agent that ran there has ended. DevHub starts a new server for what is opened next.',
+    );
   });
 
   it("says which command fell silent, and how long DevHub waited", async () => {

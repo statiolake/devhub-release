@@ -39,7 +39,7 @@ const ARGUMENT_KINDS: Readonly<Record<string, readonly ArgumentKind[]>> = {
   "storage.set": ["name", "size"],
   "secrets.get": ["name"],
   "secrets.set": ["name", "size"],
-  "commands.register": ["name"],
+  "commands.register": ["name", "shown"],
   "frames.serve": ["name"],
   "agents.beside": ["name"],
   "agents.send": ["name", "size"],

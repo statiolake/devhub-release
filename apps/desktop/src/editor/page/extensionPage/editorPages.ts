@@ -22,6 +22,7 @@
 
 import { DEADLINE_MS, type Pending } from "../../core/pending";
 import { defineEx, type ExEntry } from "../../core/registry";
+import { extensionCommandTitle } from "../../../model/commandLineEntries";
 import type { BufferNumber, Session } from "../../session/model";
 import { openPage } from "../../session/open";
 import type { ExContext } from "../../core/context";
@@ -155,6 +156,7 @@ export function extensionCommandEntries(
   return commands.map((one) =>
     defineEx({
       name: one.ex,
+      title: extensionCommandTitle(one.name),
       args: "raw",
       complete: "extension",
       run(ctx, command) {

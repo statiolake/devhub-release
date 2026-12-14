@@ -101,7 +101,9 @@ with the workers in place, the conversations move into such a frame.
 
 ### The latency guard
 
-`apps/desktop/test/latency` repeats the spike in the pty stage. It uses the
+`apps/desktop/test/latency` repeats the spike, the last of `test:pty` (locally
+the `latency` stage, after the suites and on its own: beside them its pace
+fell with their load, below). It uses the
 real `ConversationSurface`, the real fold, the real render workers, Monaco,
 and a terminal stand-in whose key goes through a worker. Keys are typed
 through X while the three conversations are still, and again while they
@@ -116,6 +118,22 @@ The guard fails when streaming adds more than 35 ms to either surface's
 median, when the three conversations fall below 70 events/s or 60 drawn
 frames/s, or when **the document's thread is held over 250 ms at once**
 while they stream (the longest task, from Chromium's long-task timing).
+
+**Its bounds are a quiet machine's.** The stream is fed by timers on the
+document's thread, so its pace is that thread's share of the CPUs, and a
+busy machine lowers it as surely as a slow pipeline does. In the local
+suite the guard ran beside vitest (one process per CPU), the other
+Electron suites and the app stage; in 31 of those runs, kept from several
+worktrees, its pace fell as the load stretched its run: 117–131 events/s
+and 1–4 long tasks in the runs of 66–83 s (the guard nearly alone),
+105–119 in those of 105–127 s, and 60–98 with 9–66 long tasks in those of
+131–194 s, where every failure was (the pace under 70, and twice a
+terminal key +55 and +60 ms while streaming, its still keys measured
+earlier under another load). Nothing of DevHub's differed between
+them. So locally it runs after the suites, on its own (the `latency`
+stage), as CI runs `test:pty` after vitest, one suite at a time; and its
+report says how busy the CPUs were in each phase (`# machine:`), so a
+failure on a busy machine says so.
 
 `LATENCY_PIPELINE=off` takes the pipeline away: the drawing in place on the
 document's thread. Measured on this machine's 4 CPUs (12 keys a surface; ms).

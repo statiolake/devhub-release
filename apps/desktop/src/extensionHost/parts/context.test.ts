@@ -50,6 +50,24 @@ describe("a part's commands", () => {
     ]);
   });
 
+  it("registers a command's title with its id, and answers its completion", async () => {
+    const { context, calls } = uiPart();
+    context.ctx.commands.register("wave", () => undefined, {
+      title: "手を振る",
+      complete: (args) => [`${String(args.length)} so far`],
+    });
+    await Promise.resolve();
+    expect(calls[0]?.slice(0, 2)).toEqual([
+      "commands.register",
+      ["wave", "手を振る"],
+    ]);
+    const subscription = calls[0]?.[2];
+    if (subscription === undefined) throw new Error("not subscribed");
+    expect(
+      await context.event("commands.complete", subscription, [["a"]]),
+    ).toEqual(["1 so far"]);
+  });
+
   it("asks DevHub to show its page in a Workspace (pages.show)", async () => {
     const { context, calls } = uiPart();
     await context.ctx.pages.show("w1");

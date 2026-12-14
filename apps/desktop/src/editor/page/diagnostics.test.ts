@@ -53,7 +53,7 @@ describe("ExtensionDiagnostics", () => {
 });
 
 describe("statusCounts", () => {
-  it("counts errors and warnings, the error role when there is an error", () => {
+  it("counts errors and warnings, every severity in its tooltip", () => {
     expect(
       statusCounts([
         diag(1, "error"),
@@ -63,9 +63,9 @@ describe("statusCounts", () => {
       ]),
     ).toEqual({
       diagnostics: {
-        label: "2 errors, 1 warning",
+        errors: 2,
+        warnings: 1,
         detail: "2 errors, 1 warning, 1 hint",
-        errors: true,
       },
     });
   });

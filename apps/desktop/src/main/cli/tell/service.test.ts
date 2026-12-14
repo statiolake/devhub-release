@@ -44,8 +44,8 @@ import {
 	answeredBy,
 	callerKey,
 	escalationRequest,
-	paneWhere,
 	callerFromOrigin,
+	paneCaller,
 	tellCaller,
 	questionAnswer,
 	tellReview,
@@ -60,16 +60,15 @@ import {
 	type TellConversation,
 	type TellGroupPorts,
 	type TellPorts,
-	type TellTerminal,
-	type TellEditorPane,
 	type TellPastSession,
 	type TellIssueAction,
 	type TellProfile,
 	type TellStopped,
-	type TellTerminalPane,
 	type TellWorkspace,
 	type WorkspaceOpener,
 } from "./service.js";
+import type { PaneCaller } from "../../pane/paneService.js";
+import { isReadOnly } from "../../orchestrator/sessionContext.js";
 import { TaskStore } from "../../orchestrator/taskStore.js";
 import { taskStandings } from "../../../model/standing.js";
 import type { StartModel } from "../../../model/agentModel.js";
@@ -839,54 +838,18 @@ class FakePorts implements TellPorts {
 		this.tokenQueries.push(query);
 		return Promise.resolve(this.tokenReport);
 	}
-	/** Each Agent's terminal session, by Agent id, with its tmux panes. */
-	terminals = new Map<string, TellTerminalPane[]>();
-	agentTerminal(agentId: string): Promise<TellTerminal> {
-		const panes = this.terminals.get(agentId);
-		return Promise.resolve({
-			agentId,
-			workspaceId: "w1",
-			session:
-				panes === undefined
-					? undefined
-					: {
-							id: agentId,
-							name: `tm-${agentId}`,
-							open: true,
-							visible: true,
-							focused: false,
-							tmux: {
-								tmux: "/opt/homebrew/bin/tmux",
-								socket: "/private/tmp/tmux-501/devhub",
-								panes,
-							},
-						},
-		});
-	}
-	openAgentTerminal(
-		agentId: string,
-		request: Parameters<TellPorts["openAgentTerminal"]>[1],
-	) {
-		this.calls.push(`open-terminal ${agentId} ${JSON.stringify(request)}`);
-		if (!this.terminals.has(agentId))
-			this.terminals.set(agentId, [pane("%7", 0, 0, 160, 48)]);
-		this.shown = true;
-		return Promise.resolve();
-	}
-	/** The right area is shown. */
-	shown = false;
-	closeAgentTerminal(agentId: string) {
-		this.calls.push(`close-terminal ${agentId}`);
-		const was = this.shown;
-		this.shown = false;
-		return Promise.resolve(was);
-	}
-	/** The editor's terminal panes, by Workspace: only ever ws- sessions. */
-	editor: TellEditorPane[] = [];
-	editorPanes(agentId: string) {
-		this.calls.push(`editor-panes ${agentId}`);
-		return Promise.resolve(this.editor);
-	}
+	/** The `pane` / `term` lines forwarded, with who asked them. */
+	paneRuns: {
+		name: string;
+		words: readonly string[];
+		caller: PaneCaller;
+	}[] = [];
+	readonly panes = {
+		run: (name: string, words: readonly string[], caller: PaneCaller) => {
+			this.paneRuns.push({ name, words, caller });
+			return Promise.resolve({ message: `${name} ran`, data: { name } });
+		},
+	};
 	/** What Stop answers, or the refusal it throws (the window's own words). */
 	stopped: TellStopped | Error = { busy: false, retried: false };
 	stopAgent(agentId: string) {
@@ -1020,46 +983,6 @@ class FakePorts implements TellPorts {
 		this.sessionMeta.set(session, meta);
 		return Promise.resolve(meta);
 	}
-}
-
-function pane(
-	id: string,
-	left: number,
-	top: number,
-	width: number,
-	height: number,
-	active = true,
-): TellTerminalPane {
-	return {
-		window: "@1",
-		windowIndex: 0,
-		windowName: "zsh",
-		windowActive: true,
-		pane: id,
-		paneIndex: Number(id.slice(1)),
-		active,
-		left,
-		top,
-		width,
-		height,
-		cwd: "/src/app",
-		command: "zsh",
-		title: "host",
-		dead: false,
-	};
-}
-
-function editorPane(
-	id: string,
-	window: string,
-	argv: string | undefined,
-): TellEditorPane {
-	return {
-		...pane(id, 0, 0, 80, 24),
-		window,
-		session: "ws-0123456789abcdef0123",
-		argv,
-	};
 }
 
 const coordinator = callerFromOrigin("local\tscratch\tbbbb2222-0000");
@@ -2000,151 +1923,68 @@ describe("an answer from option numbers", () => {
 	});
 });
 
-describe("the asking agent's workspace's terminal", () => {
-	/** The w1 Agent, asking from its own pane. */
+describe("pane and term", () => {
 	const fromAgent = callerFromOrigin("local\tw1\taaaa1111-0000");
-	const AGENT = "aaaa1111-0000";
+	const fromTerminal = callerFromOrigin("local\tw1\tnone");
 
-	it("shows it beside the agent, and hands back the same tmux handle every time", async () => {
+	it("forward the words to the pane service, as the caller asked them", async () => {
 		const { ports, service } = setup();
-		const first = await service.run(
-			{ verb: "terminal-open", focus: false },
+		const answer = await service.run(
+			{ verb: "pane", words: ["split", "right"], self: "%4" },
 			fromAgent,
 		);
-		const again = await service.run(
-			{ verb: "terminal-open", focus: true },
-			fromAgent,
+		expect(answer).toEqual({ message: "pane ran", data: { name: "pane" } });
+		await service.run(
+			{ verb: "term-read", words: ["capture", "self"], self: "%4" },
+			fromTerminal,
 		);
-		expect(ports.calls).toEqual([
-			`open-terminal ${AGENT} ${JSON.stringify({ focus: false })}`,
-			`open-terminal ${AGENT} ${JSON.stringify({ focus: true })}`,
-		]);
-		const handle = {
-			exists: true,
-			id: AGENT,
-			session: `tm-${AGENT}`,
-			tmux: {
-				tmux: "/opt/homebrew/bin/tmux",
-				socket: "/private/tmp/tmux-501/devhub",
-				session: `tm-${AGENT}`,
-				target: "%7",
-				fullTarget: `tm-${AGENT}:0.7`,
-				prefix: [
-					"/opt/homebrew/bin/tmux",
-					"-S",
-					"/private/tmp/tmux-501/devhub",
-				],
+		expect(ports.paneRuns).toEqual([
+			{
+				name: "pane",
+				words: ["split", "right"],
+				caller: {
+					actor: { kind: "agent", agentId: "aaaa1111-0000" },
+					machine: "local",
+					workspaceId: "w1",
+					selfPane: "%4",
+				},
 			},
-		};
-		expect(first.data).toMatchObject({ terminal: handle });
-		expect(again.data).toMatchObject({ terminal: handle });
-		expect(first.message).toMatch(
-			/^Showing your workspace's terminal beside you/,
+			{
+				name: "term",
+				words: ["capture", "self"],
+				caller: {
+					actor: { kind: "person" },
+					machine: "local",
+					workspaceId: "w1",
+					selfPane: "%4",
+				},
+			},
+		]);
+	});
+
+	it("tell a program DevHub did not start by its label, and give it no pane of DevHub's", () => {
+		expect(
+			paneCaller(tellCaller(undefined, undefined, "claude-desktop"), {
+				self: "%9",
+				stdin: "text",
+			}),
+		).toEqual({
+			actor: { kind: "external", label: "claude-desktop" },
+			machine: "local",
+			stdin: "text",
+		});
+		// DevHub's own window acting: the person.
+		expect(paneCaller(undefined, {})).toEqual({ actor: { kind: "person" } });
+	});
+
+	it("are read, not refused, while DevHub quits: the lines that only read", () => {
+		expect(isReadOnly({ verb: "pane-read", words: ["list"] })).toBe(true);
+		expect(isReadOnly({ verb: "term-read", words: ["capture", "self"] })).toBe(
+			true,
 		);
-		expect(first.message).toContain("send-keys");
-		expect(first.message).toContain("capture-pane -p");
-	});
-
-	it("reports its status, with every tmux pane and where it is", async () => {
-		const { ports, service } = setup();
-		const none = await service.run({ verb: "terminal-status" }, fromAgent);
-		expect(none.data).toMatchObject({ terminal: { exists: false, panes: [] } });
-		expect(none.message).toMatch(/has no session yet/);
-		// The person split it: left half, and the right half in two.
-		ports.terminals.set(AGENT, [
-			pane("%1", 0, 0, 80, 48, false),
-			pane("%2", 81, 0, 79, 24, false),
-			pane("%3", 81, 25, 79, 23, true),
-		]);
-		const split = await service.run({ verb: "terminal-status" }, fromAgent);
-		const data = split.data as {
-			terminal: {
-				tmux: { target: string };
-				panes: { target: string; where: string }[];
-			};
-		};
-		expect(data.terminal.tmux.target).toBe("%3");
-		expect(data.terminal.panes.map((one) => [one.target, one.where])).toEqual([
-			["%1", "left"],
-			["%2", "top-right"],
-			["%3", "bottom-right"],
-		]);
-		expect(split.message).toContain("bottom-right");
-		expect(split.message).toContain("list-panes -s -t");
-	});
-
-	it("hides the right area, never closing the terminal, and says so when it was hidden", async () => {
-		const { ports, service } = setup();
-		ports.shown = true;
-		const hidden = await service.run({ verb: "terminal-close" }, fromAgent);
-		expect(hidden.data).toEqual({ hidden: true });
-		expect(hidden.message).toMatch(/runs on/);
-		const again = await service.run({ verb: "terminal-close" }, fromAgent);
-		expect(again.data).toEqual({ hidden: false });
-		expect(ports.calls).toEqual([
-			`close-terminal ${AGENT}`,
-			`close-terminal ${AGENT}`,
-		]);
-	});
-
-	it("is only ever the asker's own, and an agent's", async () => {
-		const { ports, service } = setup();
-		await expect(
-			service.run({ verb: "terminal-status" }, undefined),
-		).rejects.toThrow(/only from inside/);
-		// From a terminal's own shell: there is no agent asking.
-		await expect(
-			service.run(
-				{ verb: "terminal-open", focus: false },
-				callerFromOrigin("local\tw1\tnone"),
-			),
-		).rejects.toThrow(/an agent's/);
-		// The Scratch agent's terminal is its own, not w1's agent's.
-		await service.run({ verb: "terminal-close" }, coordinator);
-		expect(ports.calls).toEqual(["close-terminal bbbb2222-0000"]);
-	});
-});
-
-describe("the panes of the agent's workspace's terminal", () => {
-	const fromAgent = callerFromOrigin("local\tw1\taaaa1111-0000");
-	const AGENT = "aaaa1111-0000";
-
-	it("lists the panes with what runs in front", async () => {
-		const { ports, service } = setup();
-		const none = await service.run({ verb: "terminal-panes" }, fromAgent);
-		expect(none.message).toMatch(/no DevHub terminal open/);
-		ports.editor = [
-			editorPane("%2", "@1", "ssh prod"),
-			editorPane("%3", "@1", undefined),
-		];
-		const listed = await service.run({ verb: "terminal-panes" }, fromAgent);
-		expect(listed.message).toContain("%2  ws-0123456789abcdef0123:0.2");
-		expect(listed.message).toContain("running ssh prod");
-		expect(listed.message).toContain("running zsh");
-		expect(listed.data).toEqual({ panes: ports.editor });
-		expect(ports.calls).toEqual([
-			`editor-panes ${AGENT}`,
-			`editor-panes ${AGENT}`,
-		]);
-	});
-});
-
-describe("where a tmux pane is in its window", () => {
-	it("names corners, sides, the middle and the whole", () => {
-		const whole = pane("%1", 0, 0, 100, 40);
-		expect(paneWhere(whole, [whole])).toBe("whole");
-		const grid = [
-			pane("%1", 0, 0, 33, 20),
-			pane("%2", 34, 0, 33, 20),
-			pane("%3", 68, 0, 32, 20),
-			pane("%4", 0, 21, 100, 19),
-		];
-		expect(grid.map((one) => paneWhere(one, grid))).toEqual([
-			"top-left",
-			"top-middle",
-			"top-right",
-			"bottom",
-		]);
+		expect(isReadOnly({ verb: "term", words: ["keys", "self", "<CR>"] })).toBe(
+			false,
+		);
 	});
 });
 
@@ -5201,18 +5041,12 @@ describe("callers DevHub did not start", () => {
 		expect(agents).toContain("aaaa1111-0000");
 	});
 
-	it("are refused the terminal commands, which are an agent's own", async () => {
-		const { service } = setup();
-		for (const line of [
-			["terminal", "open"],
-			["terminal", "status"],
-			["terminal", "close"],
-			["terminal", "panes"],
-		]) {
-			await expect(viaSocket(service, line, desktop)).rejects.toThrow(
-				"terminal commands work only from inside a DevHub agent",
-			);
-		}
+	it("ask pane and term as themselves, guarded like an Agent", async () => {
+		const { ports, service } = setup();
+		await viaSocket(service, ["pane", "list", "--workspace", "w1"], desktop);
+		expect(ports.paneRuns.map((run) => run.caller.actor)).toEqual([
+			{ kind: "external", label: "claude-desktop" },
+		]);
 	});
 
 	it("still cannot answer a permission prompt, and answer a question as their label", async () => {

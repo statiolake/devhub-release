@@ -60,7 +60,6 @@ import os
 import platform
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -69,6 +68,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from owned_process import Session  # noqa: E402
 from product_metadata import bundled_tools_release, bundles_openssh  # noqa: E402
 
 
@@ -105,11 +105,11 @@ def probe(socket_path: Path, deadline: float) -> dict:
 	raise TimeoutError(last_error)
 
 
-def outlives(process: subprocess.Popen, settle: float) -> str | None:
+def outlives(app: Session, settle: float) -> str | None:
 	"""None once the app has kept running `settle` seconds; otherwise why not."""
 	until = time.monotonic() + settle
 	while time.monotonic() < until:
-		code = process.poll()
+		code = app.exit_status(0)
 		if code is not None:
 			return f"the app exited after opening the file (exit status {code}; a negative status is the signal that ended it)"
 		time.sleep(0.25)
@@ -479,14 +479,28 @@ def server_executable(pid: int) -> Path | None:
 	return Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
 
 
-def check_tmux_server(tmux: Path, environment: dict[str, str]) -> str | None:
+def check_tmux_server(tmux: Path, environment: dict[str, str], deadline: float) -> str | None:
 	"""The app's tmux server is the bundled tmux, and its panes' `tmux` is too.
 
 	Asked of the server on the smoke profile's socket: its version, the
 	program its process runs, and the `tmux` first on the PATH it gives a
 	pane — DevHub's pane shim, which runs the bundled tmux by its path.
+
+	The server starts when the Workspace's terminal attaches, which the
+	window does after `devhub smoke` has answered: so it is asked once its
+	socket is there (by `deadline`, the smoke test's own). The profile's
+	socket directory is new and tmux never removes a socket, so a socket
+	not there is a server that has not started, and one there that does
+	not answer is a server that ended.
 	"""
 	socket_name = f"devhub-{SMOKE_PROFILE}"
+	socket_file = Path(environment["TMUX_TMPDIR"]) / f"tmux-{os.getuid()}" / socket_name
+	opened = time.monotonic()
+	while not socket_file.exists():
+		if time.monotonic() > deadline:
+			return f"the app's tmux server never came up: no socket at {socket_file} {time.monotonic() - opened:.1f}s after the Workspace opened"
+		time.sleep(0.1)
+	waited = time.monotonic() - opened
 	asked = subprocess.run(
 		[str(tmux), "-L", socket_name, "display-message", "-p", "#{version} #{pid}"],
 		env=environment,
@@ -514,7 +528,7 @@ def check_tmux_server(tmux: Path, environment: dict[str, str]) -> str | None:
 		return f"a pane's PATH starts {path.removeprefix('PATH=').split(':')[0]}, with no DevHub tmux in it ({error})"
 	if str(tmux) not in shim:
 		return f"the tmux first on a pane's PATH ({first}) is not the bundled one:\n{shim}"
-	print(f"    the app's tmux server is the bundled tmux {version}, and a pane's `tmux` ({first}) runs it")
+	print(f"    the app's tmux server ({waited:.1f}s after the Workspace opened) is the bundled tmux {version}, and a pane's `tmux` ({first}) runs it")
 	return None
 
 
@@ -737,6 +751,7 @@ def run_and_probe(
 		start_new_session=True,
 	)
 	log.close()
+	app = Session(process)
 	try:
 		started = time.monotonic()
 		try:
@@ -786,12 +801,12 @@ def run_and_probe(
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
 		print(f"    devhub smoke/smoke.txt opened it: {edited.stdout.strip()}")
-		problem = check_tmux_server(tmux, environment)
+		problem = check_tmux_server(tmux, environment, started + timeout)
 		if problem is not None:
 			print(f"    {problem}", file=sys.stderr)
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
-		problem = outlives(process, settle)
+		problem = outlives(app, settle)
 		if problem is not None:
 			print(f"    {problem}", file=sys.stderr)
 			print(log_tail(log_path), file=sys.stderr)
@@ -802,11 +817,7 @@ def run_and_probe(
 		# A stalled app cannot run its own SIGTERM handler — that needs the very
 		# event loop that is gone — so there is nothing gentler than SIGKILL to
 		# end it with, and the whole session goes so no child outlives the test.
-		try:
-			os.killpg(process.pid, signal.SIGKILL)
-		except ProcessLookupError:
-			pass
-		process.wait(timeout=30)
+		app.end(timeout=30)
 		# tmux daemonizes out of the session, so a server the app started is
 		# ended by name, with the app's own tmux, on the socket directory the
 		# run was given.

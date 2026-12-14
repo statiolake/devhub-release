@@ -13,7 +13,11 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	hangUpHostGroup,
+	reapHostGroups,
+	spawnHostGroup,
+} from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -128,7 +132,7 @@ async function stop(
 	host: ChildProcess,
 ): Promise<void> {
 	const gone = new Promise((resolve) => host.once("exit", resolve));
-	process.kill(-(host.pid as number), "SIGHUP");
+	hangUpHostGroup(host);
 	await gone;
 	await conversation.stop();
 }

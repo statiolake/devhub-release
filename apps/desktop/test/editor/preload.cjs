@@ -20,15 +20,6 @@ const editor = {
   saveEditorSession: (session) => {
     ipcRenderer.send(channels.saveEditorSession, session);
   },
-  onEditorTheme: (listener) => {
-    const handler = (_event, theme) => listener(theme);
-    ipcRenderer.on(channels.editorThemeChanged, handler);
-    void ipcRenderer.invoke(channels.getEditorTheme).then((theme) => {
-      if (theme !== null) listener(theme);
-    });
-    return () =>
-      ipcRenderer.removeListener(channels.editorThemeChanged, handler);
-  },
   // The Editor settings' layers, as main publishes them; a run's or a
   // file's value is set globally or for a language.
   onEditorSettings: (listener) => {
@@ -43,7 +34,7 @@ const editor = {
   },
   persistEditorSetting: (key, value, language) =>
     ipcRenderer.invoke(channels.persistEditorSetting, key, value, language),
-  commandLineEntries: () => ipcRenderer.invoke(channels.commandLineEntries),
+  commandLineNow: () => ipcRenderer.invoke(channels.commandLineNow),
   runCommandLine: (line) => ipcRenderer.invoke(channels.runCommandLine, line),
   // A dropped file's path, as the real bridge reads it.
   pathForFile: (file) => webUtils.getPathForFile(file),
@@ -193,7 +184,24 @@ contextBridge.exposeInMainWorld("devhub", {
   raiseFailure: (error) => {
     ipcRenderer.send("editor-test:failure", error);
   },
-  onTheme: () => () => undefined,
+  // The window's palette, as `src/preload/shell.ts` hands it on: the test
+  // sends it with each theme it wears (`wear`), so the page's tokens are the
+  // theme's, the whole page dark in a dark theme.
+  onTheme: (listener) => {
+    const handler = (_event, palette) => listener(palette);
+    ipcRenderer.on("editor-test:palette", handler);
+    return () => ipcRenderer.removeListener("editor-test:palette", handler);
+  },
+  // The Editor's theme, worn by the document (`ShellDocument`, here the page).
+  onEditorTheme: (listener) => {
+    const handler = (_event, theme) => listener(theme);
+    ipcRenderer.on(channels.editorThemeChanged, handler);
+    void ipcRenderer.invoke(channels.getEditorTheme).then((theme) => {
+      if (theme !== null) listener(theme);
+    });
+    return () =>
+      ipcRenderer.removeListener(channels.editorThemeChanged, handler);
+  },
   // The page mounts one Editor, instance 1.
   editor: () => editor,
 });

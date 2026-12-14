@@ -167,7 +167,7 @@ describe("a view's keys", () => {
     const line = keys.lineContext("/", () => {
       focused += 1;
     });
-    line.target?.lineOpened();
+    line.target?.lineOpened({ take: () => undefined, text: "" });
     line.target?.previewSearch("/", "b");
     expect(keys.lineNote).toEqual({ text: "1/1", error: false });
     line.target?.handleLine("b");

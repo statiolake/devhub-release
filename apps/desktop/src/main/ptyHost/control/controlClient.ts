@@ -32,6 +32,7 @@
  */
 
 import { traceKeyName } from "../../../model/keyTrace.js";
+import { PANE_STATE_FIELDS, restoreSequence } from "../../pty/tmux/restore.js";
 import { hostKeyTrace, traceWords } from "../keyTrace.js";
 import {
 	CHOOSER_HEAD_ROWS,
@@ -2721,20 +2722,7 @@ export class ControlClient {
 			"-p",
 			"-t",
 			target,
-			[
-				"#{cursor_x}",
-				"#{cursor_y}",
-				"#{cursor_flag}",
-				"#{alternate_on}",
-				"#{mouse_standard_flag}",
-				"#{mouse_button_flag}",
-				"#{mouse_any_flag}",
-				"#{mouse_sgr_flag}",
-				"#{scroll_region_upper}",
-				"#{scroll_region_lower}",
-				"#{pane_width}",
-				"#{pane_height}",
-			].join(FIELD),
+			PANE_STATE_FIELDS.join(FIELD),
 		]);
 		const fields = (state.lines[0] ?? "").split(FIELD);
 		const alternate = fields[3] === "1";
@@ -3444,52 +3432,6 @@ function modesOf(vt: VtPane): PaneModes {
 		focusEvents: vt.mode(1004),
 		alternateScreen: vt.alternateScreen,
 	};
-}
-
-/**
- * The bytes that put an engine where tmux's pane is: the captured lines (the
- * history, then the screen), the screen's modes and the cursor. Each line
- * ends with its attributes reset, so a line's colour does not run into the
- * next one's blank cells.
- */
-export function restoreSequence(
-	lines: readonly string[],
-	fields: readonly string[],
-): string {
-	const [
-		cursorX,
-		cursorY,
-		cursorFlag,
-		alternate,
-		standard,
-		button,
-		any,
-		sgr,
-		upper,
-		lower,
-		,
-		heightText,
-	] = fields;
-	const height = Number(heightText) || lines.length;
-	let out = alternate === "1" ? "\x1b[?1049h\x1b[H" : "";
-	out += lines.map((line) => `${line}\x1b[0m`).join("\r\n");
-	// The captured screen is the last `height` lines: the cursor is placed in it.
-	const regionTop = Number(upper);
-	const regionBottom = Number(lower);
-	if (
-		Number.isInteger(regionTop) &&
-		Number.isInteger(regionBottom) &&
-		(regionTop > 0 || regionBottom < height - 1)
-	) {
-		out += `\x1b[${String(regionTop + 1)};${String(regionBottom + 1)}r`;
-	}
-	if (any === "1") out += "\x1b[?1003h";
-	else if (button === "1") out += "\x1b[?1002h";
-	else if (standard === "1") out += "\x1b[?1000h";
-	if (sgr === "1") out += "\x1b[?1006h";
-	if (cursorFlag === "0") out += "\x1b[?25l";
-	out += `\x1b[${String(Number(cursorY) + 1)};${String(Number(cursorX) + 1)}H`;
-	return out;
 }
 
 /** `list-windows -a`'s lines, as the prompt's sessions and their windows. */

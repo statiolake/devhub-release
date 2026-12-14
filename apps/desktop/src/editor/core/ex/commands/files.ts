@@ -227,6 +227,7 @@ function write(ctx: ExContext, command: ExCommand): void {
 /** `:w[!] [file]`, `:w >> [file]`, `:[range]w[!] [file]`. */
 export const writeCommand = defineEx({
   name: "write",
+  title: "ファイルに書き込む",
   abbrev: "w",
   range: true,
   bang: true,
@@ -242,6 +243,7 @@ export const writeCommand = defineEx({
 /** `:up[date][!] [file]`: write when the buffer is modified. */
 export const update = defineEx({
   name: "update",
+  title: "変更があればファイルに書き込む",
   abbrev: "up",
   range: true,
   bang: true,
@@ -258,6 +260,7 @@ export const update = defineEx({
 /** `:wa[ll][!]`: write every modified buffer; an untitled one is E141. */
 export const writeAll = defineEx({
   name: "wall",
+  title: "変更のあるバッファをすべて書き込む",
   abbrev: "wa",
   bang: true,
   bar: true,
@@ -288,6 +291,7 @@ export const writeAll = defineEx({
 /** `:sav[eas][!] {file}`: write the buffer to {file}, which it becomes. */
 export const saveAs = defineEx({
   name: "saveas",
+  title: "別のファイルに書き込み、以後そのファイルを編集する",
   abbrev: "sav",
   bang: true,
   bar: true,
@@ -322,6 +326,7 @@ export const saveAs = defineEx({
 /** `:[line]r[ead] [file]`: the file's lines below the line (`:0r`: above the first). */
 export const read = defineEx({
   name: "read",
+  title: "ファイルの内容を行の下に読み込む",
   abbrev: "r",
   range: true,
   zero: true,
@@ -393,6 +398,7 @@ function reedit(ctx: ExContext, command: ExCommand, state: Session): void {
  */
 export const edit = defineEx({
   name: "edit",
+  title: "ファイルを開く（名前がなければ読み直す）",
   abbrev: "e",
   bang: true,
   bar: true,
@@ -421,6 +427,7 @@ export const edit = defineEx({
 /** `:ene[w][!]`: edit a new empty buffer (the current one, when it is that already). */
 export const enew = defineEx({
   name: "enew",
+  title: "新しい空のバッファを開く",
   abbrev: "ene",
   bang: true,
   bar: true,

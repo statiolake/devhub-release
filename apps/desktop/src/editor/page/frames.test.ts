@@ -11,10 +11,10 @@ import {
   tabLineShown,
   STATUS_BAR_HEIGHT,
   statusLine,
-  TAB_STRIP_HEIGHT,
   tabLineItems,
   WINDOW_TITLE_HEIGHT,
 } from "./frames";
+import { TAB_STRIP_HEIGHT } from "../../shell/components/tabStrip/metrics";
 
 const PAGE = { x: 0, y: 0, width: 800, height: 600 };
 const start = (): Session => emptySession("/work").session;

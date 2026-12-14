@@ -263,6 +263,8 @@ export function ControlTerminalSurface({
   hideTitle = false,
   hidden = false,
   reattachOnExit = false,
+  takesFocus = true,
+  onTitle,
 }: TerminalSurfaceProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const boundClient = useMemo(() => client ?? createTerminalClient(), [client]);
@@ -294,18 +296,23 @@ export function ControlTerminalSurface({
     completePrompt(index: number): void;
     windowMenu(id: number, x: number): void;
     focus(): void;
+    takeFocus(): void;
   } | null>(null);
   const live = useRef({
     hidden,
     reattachOnExit,
     appearance,
     colors,
+    takesFocus,
+    onTitle,
   });
   live.current = {
     hidden,
     reattachOnExit,
     appearance,
     colors,
+    takesFocus,
+    onTitle,
   };
 
   useEffect(() => {
@@ -1390,7 +1397,7 @@ export function ControlTerminalSurface({
     // A terminal coming on screen takes the keys only where the window's
     // rules let it: never from another region (`mayTakeFocus`).
     const focusIfUnclaimed = () => {
-      if (live.current.hidden) return;
+      if (live.current.hidden || !live.current.takesFocus) return;
       if (mayTakeFocus(input)) input.focus();
     };
 
@@ -1483,6 +1490,8 @@ export function ControlTerminalSurface({
       if (message.kind === "layout") {
         setTabs(message.windows);
         setStatus(message.status);
+        const title = message.windows.find((one) => one.active)?.name;
+        if (title !== undefined) live.current.onTitle?.(title);
       }
       schedule(applyControl(view, message));
       marksAfterHook(message);
@@ -2651,6 +2660,9 @@ export function ControlTerminalSurface({
       focus() {
         input.focus();
       },
+      takeFocus() {
+        if (mayTakeFocus(input)) input.focus();
+      },
     };
 
     void attach();
@@ -2700,6 +2712,11 @@ export function ControlTerminalSurface({
   useEffect(() => {
     controllerRef.current?.visible(!hidden);
   }, [hidden]);
+
+  // Given the keyboard (a pane of a layout chosen): taken, as its region's.
+  useEffect(() => {
+    if (takesFocus && !hidden) controllerRef.current?.takeFocus();
+  }, [takesFocus, hidden]);
 
   useEffect(() => {
     controllerRef.current?.colors(colors);

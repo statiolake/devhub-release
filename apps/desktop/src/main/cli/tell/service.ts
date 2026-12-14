@@ -188,6 +188,9 @@ import {
 	type AnswerPart,
 	type TellCommand,
 } from "./command.js";
+import type { PaneCommandName } from "../../../model/paneCommands.js";
+import { findWorkspace } from "../../../model/workspaceNames.js";
+import type { PaneActor, PaneCaller } from "../../pane/paneService.js";
 import { isQuitting } from "../../shell/lifecycle.js";
 
 export interface TellAgent {
@@ -510,80 +513,6 @@ export interface IssueAssignRequest {
 	readonly appendix?: string;
 }
 
-/**
- * One tmux pane inside an Agent's terminal, read live. The session starts
- * with one; the person may have split it, or opened windows, with tmux's own
- * keys. Everything is on the Workspace's machine — the machine the asking
- * Agent runs on — so the paths are paths there.
- */
-export interface TellTerminalPane {
-	/** tmux's window id (`@3`), index and name. */
-	readonly window: string;
-	readonly windowIndex: number;
-	readonly windowName: string;
-	/** The window is the one the session shows. */
-	readonly windowActive: boolean;
-	/** tmux's pane id (`%7`): unique on the server, the target to use. */
-	readonly pane: string;
-	readonly paneIndex: number;
-	/** Its window's active pane, in the session's active window. */
-	readonly active: boolean;
-	/** Where it is in its window, in cells from the top left. */
-	readonly left: number;
-	readonly top: number;
-	readonly width: number;
-	readonly height: number;
-	readonly cwd: string;
-	/** The foreground process, as tmux names it: the shell at a prompt. */
-	readonly command: string;
-	readonly title: string;
-	readonly dead: boolean;
-}
-
-/**
- * One pane of the asking Agent's Workspace's editor terminals: the tmux
- * session the editor's DevHub terminal tabs attach to, on the same server.
- */
-export interface TellEditorPane extends TellTerminalPane {
-	readonly session: string;
-	/** What its terminal runs in front, as a command line (`ssh prod`), when known. */
-	readonly argv: string | undefined;
-}
-
-/** The asking Agent's own terminal, as the app knows it now. */
-export interface TellTerminal {
-	readonly agentId: string;
-	readonly workspaceId: string;
-	/** Its session is up. Absent: it has none yet, or it was closed. */
-	readonly session:
-		| {
-				readonly id: string;
-				/** `tm-<id>`. */
-				readonly name: string;
-				/** Its pane is shown when its Agent is the view's. */
-				readonly open: boolean;
-				/**
-				 * It is on screen now: open, and its Agent is on screen with it —
-				 * full (the terminal right of it) or beside its workbench (under
-				 * it). Never with the workbench alone.
-				 */
-				readonly visible: boolean;
-				/** It has the person's keyboard. */
-				readonly focused: boolean;
-				/** The live half, from tmux; absent when tmux could not be asked. */
-				readonly tmux:
-					| {
-							/** The tmux DevHub runs there, which may not be the one on PATH. */
-							readonly tmux: string;
-							/** The server's socket, absolute: what `tmux -S` takes. */
-							readonly socket: string;
-							readonly panes: readonly TellTerminalPane[];
-					  }
-					| undefined;
-		  }
-		| undefined;
-}
-
 /** One earlier session, as the agent picker lists it. */
 export type TellPastSession = PastSession;
 
@@ -822,17 +751,17 @@ export interface TellPorts {
 	 * transcripts — SSH hosts' included, read now.
 	 */
 	tokens?(query: TokenQueryWire): Promise<TokenReportWire>;
-	/** The asking Agent's Workspace's terminal (the right area's ターミナル), read live. */
-	agentTerminal(agentId: string): Promise<TellTerminal>;
-	/** Show the right area beside the Agent on its ターミナル tab; the keys go there on `focus`. */
-	openAgentTerminal(
-		agentId: string,
-		request: { readonly focus: boolean },
-	): Promise<void>;
-	/** Hide the right area; whether it was shown. The terminal is not closed. */
-	closeAgentTerminal(agentId: string): Promise<boolean>;
-	/** The panes of an Agent's Workspace's terminal, read live. */
-	editorPanes(agentId: string): Promise<readonly TellEditorPane[]>;
+	/**
+	 * `pane` and `term` (`main/pane/paneService.ts`): a line's words, run for
+	 * the caller as the `:` line and key bindings run them.
+	 */
+	readonly panes?: {
+		run(
+			name: PaneCommandName,
+			words: readonly string[],
+			caller: PaneCaller,
+		): Promise<TellAnswer>;
+	};
 	/** The Workspaces' browsers (`main/browser/`); absent where none runs. */
 	readonly browser?: {
 		run(
@@ -2268,14 +2197,11 @@ export class TellService {
 				return { message: "Shown in DevHub.", data: { ok: true } };
 			case "browser":
 				return this.browser(command);
-			case "terminal-open":
-				return this.openTerminal(command);
-			case "terminal-status":
-				return this.terminalStatus();
-			case "terminal-close":
-				return this.closeTerminal();
-			case "terminal-panes":
-				return this.editorPanes();
+			case "pane":
+			case "pane-read":
+			case "term":
+			case "term-read":
+				return this.pane(command, caller);
 			case "usage": {
 				const now = this.clock.now();
 				const report = this.ports.usage();
@@ -3850,72 +3776,21 @@ export class TellService {
 		});
 	}
 
-	private async openTerminal(
-		command: Extract<TellCommand, { verb: "terminal-open" }>,
+	/** `pane …` / `term …`, for whoever asks: guarded for any caller but the person. */
+	private async pane(
+		command: Extract<
+			TellCommand,
+			{ verb: "pane" | "pane-read" | "term" | "term-read" }
+		>,
+		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
-		const agent = this.callerAgent();
-		await this.ports.openAgentTerminal(agent.id, { focus: command.focus });
-		const terminal = await this.ports.agentTerminal(agent.id);
-		const described = describeTerminal(terminal);
-		if (terminal.session === undefined)
-			return {
-				message:
-					"Showing your workspace's terminal beside you; its session is starting ('devhub --tell terminal status' in a moment gives its panes).",
-				data: { terminal: described },
-			};
-		return {
-			message: [
-				`Showing your workspace's terminal beside you: ${terminalLine(described)}.`,
-				...driveHints(described),
-			].join("\n"),
-			data: { terminal: described },
-		};
-	}
-
-	private async terminalStatus(): Promise<TellAnswer> {
-		const agent = this.callerAgent();
-		const terminal = await this.ports.agentTerminal(agent.id);
-		const described = describeTerminal(terminal);
-		if (terminal.session === undefined)
-			return {
-				message:
-					"Your workspace's terminal has no session yet: 'devhub --tell terminal open' shows it beside you, and starts it.",
-				data: { terminal: described },
-			};
-		return {
-			message: [
-				terminalLine(described),
-				...paneLines(described),
-				...driveHints(described),
-			].join("\n"),
-			data: { terminal: described },
-		};
-	}
-
-	private async closeTerminal(): Promise<TellAnswer> {
-		const agent = this.callerAgent();
-		const hidden = await this.ports.closeAgentTerminal(agent.id);
-		return {
-			message: hidden
-				? "Hid the right area beside you. Your workspace's terminal runs on (it is the editor's, and the person's): it is not closed."
-				: "The right area beside you was already hidden.",
-			data: { hidden },
-		};
-	}
-
-	private async editorPanes(): Promise<TellAnswer> {
-		const agent = this.callerAgent();
-		const panes = await this.ports.editorPanes(agent.id);
-		return {
-			message:
-				panes.length === 0
-					? "Your workspace's editor has no DevHub terminal open."
-					: [
-							"Your workspace's terminal (beside you in the right area, and the editor's):",
-							...panes.map(editorPaneLine),
-						].join("\n"),
-			data: { panes },
-		};
+		const panes = this.ports.panes;
+		if (panes === undefined)
+			throw new Error("this DevHub has no terminals to act on yet.");
+		const name: PaneCommandName = command.verb.startsWith("pane")
+			? "pane"
+			: "term";
+		return panes.run(name, command.words, paneCaller(caller, command));
 	}
 
 	// --- names -------------------------------------------------------------
@@ -3960,39 +3835,7 @@ export class TellService {
 	}
 
 	private workspace(name: string): TellWorkspace {
-		const all = this.ports.workspaces();
-		if (name === "scratch") {
-			const scratch = all.find((workspace) => workspace.scratch);
-			if (scratch) return scratch;
-		}
-		if (name === "orchestrator") {
-			const own = all.find((workspace) => workspace.orchestrator === true);
-			if (own) return own;
-		}
-		const trimmed = name.length > 1 ? name.replace(/\/+$/, "") : name;
-		// A folder is a folder on the machine the asking `devhub` runs on:
-		// `/srv/app` typed on a host is not this Mac's `/srv/app`. A caller
-		// that cannot say which machine it is on matches any.
-		const machine = this.caller?.machine;
-		const exact = all.filter(
-			(workspace) =>
-				workspace.id === name ||
-				(workspace.root === trimmed &&
-					(machine === undefined || workspace.machine === machine)) ||
-				workspace.name === name,
-		);
-		if (exact.length === 1) return exact[0]!;
-		if (exact.length > 1)
-			throw new Error(
-				`${JSON.stringify(name)} names ${String(exact.length)} workspaces; use an id: ${exact.map((workspace) => workspace.id).join(", ")}.`,
-			);
-		const prefixed = all.filter(
-			(workspace) => name.length >= 4 && workspace.id.startsWith(name),
-		);
-		if (prefixed.length === 1) return prefixed[0]!;
-		throw new Error(
-			`no open workspace is called ${JSON.stringify(name)}. Run 'devhub --tell workspaces' to see them.`,
-		);
+		return findWorkspace(this.ports.workspaces(), name, this.caller?.machine);
 	}
 
 	/**
@@ -7681,7 +7524,7 @@ const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 	send_agent_action: "Use 'agent send <a> <text>'.",
 	rename_agent: "Use 'agent rename <a> <name>'.",
 	close_selection:
-		"Use 'agent stop <a>' for an agent, or 'terminal close' for your terminal.",
+		"Use 'agent stop <a>' for an agent, or 'pane close <pane>' for a pane of your terminal.",
 	close_workspace: "Close a workspace in DevHub.",
 	restart_agent: "Use 'agent restart <a>'.",
 	open_recently_closed: "Use 'run reopen_closed' for the newest one.",
@@ -7776,222 +7619,6 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 		...(state.task === null
 			? []
 			: [`task      %${String(state.task.id)}「${state.task.title}」`]),
-	];
-}
-
-/**
- * One tmux pane of the terminal as `--json` writes it, with what a person
- * calls it: `where` is its place in its window — `top-left`, `bottom-right`,
- * `right`, `whole` — so "the bottom-right pane" is a lookup, not a sum.
- */
-export interface DescribedTerminalPane extends TellTerminalPane {
-	readonly where: string;
-	/** `-t` this. */
-	readonly target: string;
-	/** The same pane as `session:window.pane`. */
-	readonly fullTarget: string;
-}
-
-/** The asking Agent's terminal as `--json` writes it: the handle to drive it by. */
-export interface DescribedTerminal {
-	readonly agentId: string;
-	readonly workspaceId: string;
-	/** It has a session. The rest is absent when it does not. */
-	readonly exists: boolean;
-	readonly id: string | undefined;
-	readonly session: string | undefined;
-	readonly open: boolean;
-	readonly visible: boolean;
-	readonly focused: boolean;
-	/**
-	 * The tmux handle, with the active pane as its target. Absent when there
-	 * is no session or tmux could not be asked.
-	 */
-	readonly tmux:
-		| {
-				readonly tmux: string;
-				readonly socket: string;
-				readonly session: string;
-				/** The active pane of the active window: the one the person sees typed into. */
-				readonly window: string;
-				readonly windowIndex: number;
-				readonly pane: string;
-				readonly paneIndex: number;
-				/** `-t` this: the pane id, which nothing else on the server has. */
-				readonly target: string;
-				/** The same pane as `session:window.pane`. */
-				readonly fullTarget: string;
-				/** Every command starts with these: `tmux -S <socket>`. */
-				readonly prefix: readonly string[];
-				readonly cwd: string;
-				readonly command: string;
-				readonly title: string;
-		  }
-		| undefined;
-	/** Every tmux pane in the session, every window's, in tmux's order. */
-	readonly panes: readonly DescribedTerminalPane[];
-}
-
-/** `top-left`, `bottom`, `right`, `whole`: where a pane is in its window. */
-export function paneWhere(
-	pane: TellTerminalPane,
-	window: readonly TellTerminalPane[],
-): string {
-	const right = Math.max(...window.map((one) => one.left + one.width));
-	const bottom = Math.max(...window.map((one) => one.top + one.height));
-	const minLeft = Math.min(...window.map((one) => one.left));
-	const minTop = Math.min(...window.map((one) => one.top));
-	const across = (start: number, size: number, min: number, end: number) => {
-		const first = start <= min;
-		const last = start + size >= end;
-		if (first && last) return undefined;
-		return first ? "first" : last ? "last" : "middle";
-	};
-	const column = across(pane.left, pane.width, minLeft, right);
-	const row = across(pane.top, pane.height, minTop, bottom);
-	const vertical =
-		row === undefined
-			? undefined
-			: row === "first"
-				? "top"
-				: row === "last"
-					? "bottom"
-					: "middle";
-	const horizontal =
-		column === undefined
-			? undefined
-			: column === "first"
-				? "left"
-				: column === "last"
-					? "right"
-					: "middle";
-	const words = [vertical, horizontal].filter(
-		(word): word is string => word !== undefined,
-	);
-	if (words.length === 0) return "whole";
-	if (words.length === 2 && words[0] === "middle" && words[1] === "middle")
-		return "middle";
-	return words.join("-");
-}
-
-export function describeTerminal(terminal: TellTerminal): DescribedTerminal {
-	const session = terminal.session;
-	const live = session?.tmux;
-	const panes: DescribedTerminalPane[] =
-		live === undefined || session === undefined
-			? []
-			: live.panes.map((pane) => ({
-					...pane,
-					where: paneWhere(
-						pane,
-						live.panes.filter((one) => one.window === pane.window),
-					),
-					target: pane.pane,
-					fullTarget: `${session.name}:${String(pane.windowIndex)}.${String(pane.paneIndex)}`,
-				}));
-	const front =
-		panes.find((pane) => pane.active) ??
-		panes.find((pane) => pane.windowActive) ??
-		panes[0];
-	return {
-		agentId: terminal.agentId,
-		workspaceId: terminal.workspaceId,
-		exists: session !== undefined,
-		id: session?.id,
-		session: session?.name,
-		open: session?.open ?? false,
-		visible: session?.visible ?? false,
-		focused: session?.focused ?? false,
-		tmux:
-			live === undefined || session === undefined || front === undefined
-				? undefined
-				: {
-						tmux: live.tmux,
-						socket: live.socket,
-						session: session.name,
-						window: front.window,
-						windowIndex: front.windowIndex,
-						pane: front.pane,
-						paneIndex: front.paneIndex,
-						target: front.target,
-						fullTarget: front.fullTarget,
-						prefix: [live.tmux, "-S", live.socket],
-						cwd: front.cwd,
-						command: front.command,
-						title: front.title,
-					},
-		panes,
-	};
-}
-
-/** A word for the shell, quoted only when it has to be. */
-export function shellWord(word: string): string {
-	return /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word)
-		? word
-		: `'${word.replaceAll("'", `'\\''`)}'`;
-}
-
-function terminalLine(terminal: DescribedTerminal): string {
-	const tmux = terminal.tmux;
-	return [
-		terminal.session ?? "no session",
-		terminal.visible
-			? "on screen, with your pane (right of it, or under it beside the editor)"
-			: terminal.open
-				? "open, not on screen (your pane is not: another Agent or the editor alone is in front)"
-				: "hidden (Cmd+Q V shows it)",
-		tmux === undefined
-			? "tmux could not be asked about it"
-			: `${shellWord(tmux.tmux)} -S ${shellWord(tmux.socket)} … -t ${tmux.target}`,
-		tmux === undefined ? undefined : `cwd ${tmux.cwd}`,
-		tmux === undefined ? undefined : `running ${tmux.command}`,
-		terminal.panes.length > 1
-			? `${String(terminal.panes.length)} tmux panes`
-			: undefined,
-		terminal.focused ? "has the keyboard" : undefined,
-	]
-		.filter((part) => part !== undefined)
-		.join("  ");
-}
-
-/** One line per tmux pane, when the person has split it. */
-function paneLines(terminal: DescribedTerminal): readonly string[] {
-	if (terminal.panes.length < 2) return [];
-	return [
-		"panes:",
-		...terminal.panes.map(
-			(pane) =>
-				`  ${pane.target}  window ${String(pane.windowIndex)} (${pane.windowName})  ${pane.where}  ${String(pane.width)}x${String(pane.height)} at ${String(pane.left)},${String(pane.top)}  running ${pane.command}${pane.active ? "  active" : ""}`,
-		),
-	];
-}
-
-/** One editor-terminal pane, as `terminal panes` lists it. */
-function editorPaneLine(pane: TellEditorPane): string {
-	return [
-		`  ${pane.pane}`,
-		`${pane.session}:${String(pane.windowIndex)}.${String(pane.paneIndex)}`,
-		`window ${String(pane.windowIndex)} (${pane.windowName})`,
-		`running ${pane.argv ?? pane.command}`,
-		`cwd ${pane.cwd}`,
-		pane.title.length > 0 ? `title ${JSON.stringify(pane.title)}` : undefined,
-		pane.active ? "active" : undefined,
-		pane.dead ? "dead" : undefined,
-	]
-		.filter((part) => part !== undefined)
-		.join("  ");
-}
-
-/** How to type into it and read it back, with this terminal's own handle. */
-function driveHints(terminal: DescribedTerminal): readonly string[] {
-	const tmux = terminal.tmux;
-	if (tmux === undefined) return [];
-	const base = `${shellWord(tmux.tmux)} -S ${shellWord(tmux.socket)}`;
-	return [
-		`send:  ${base} send-keys -t ${tmux.target} -l -- 'make test' && ${base} send-keys -t ${tmux.target} Enter`,
-		`read:  ${base} capture-pane -p -J -t ${tmux.target} -S -200`,
-		`panes: ${base} list-panes -s -t ${shellWord(tmux.session)} -F '#{pane_id} #{window_index} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} #{pane_current_command}'`,
-		"close: devhub --tell terminal close",
 	];
 }
 
@@ -9281,4 +8908,40 @@ function draftWords(id: number, screened: boolean): string {
 function joined(...parts: readonly (string | undefined)[]): string | undefined {
 	const given = parts.filter((part): part is string => part !== undefined);
 	return given.length === 0 ? undefined : given.join("\n\n");
+}
+
+/**
+ * Who asks a `pane` / `term` line, as the pane service tells callers apart:
+ * an Agent, a program DevHub did not start (by its `--as` label), or else
+ * the person — their own terminal in DevHub. No caller at all is DevHub's
+ * own window acting for the person.
+ */
+export function paneCaller(
+	caller: TellCaller | undefined,
+	command: {
+		readonly self?: string;
+		readonly stdin?: string;
+		readonly cwd?: string;
+	},
+): PaneCaller {
+	const actor: PaneActor =
+		caller?.agentId !== undefined
+			? { kind: "agent", agentId: caller.agentId }
+			: caller?.paneless === true
+				? { kind: "external", label: caller.label ?? OUTSIDE_LABEL }
+				: { kind: "person" };
+	return {
+		actor,
+		...(caller?.machine === undefined ? {} : { machine: caller.machine }),
+		...(caller?.workspaceId === undefined
+			? {}
+			: { workspaceId: caller.workspaceId }),
+		// A pane DevHub did not start is not one of its terminal's panes.
+		...(command.self === undefined || caller?.paneless === true
+			? {}
+			: { selfPane: command.self }),
+		...(command.stdin === undefined ? {} : { stdin: command.stdin }),
+		...(command.cwd === undefined ? {} : { cwd: command.cwd }),
+		...(caller?.gone === undefined ? {} : { gone: caller.gone }),
+	};
 }

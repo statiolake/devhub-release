@@ -3,7 +3,8 @@
 	"nameLong": "DevHub",
 	"applicationName": "devhub",
 	"serverDataFolderName": ".devhub-server",
-	"toolsVersion": "4",
+	"toolsVersion": "5",
+	"toolsDownloadVersion": "4",
 	"toolsDownloadUrls": {
 		"darwin-arm64": "https://github.com/statiolake/devhub/releases/download/tools-4/devhub-tools-4-darwin-arm64.tar.gz",
 		"linux-arm64": "https://github.com/statiolake/devhub/releases/download/tools-4/devhub-tools-4-linux-arm64.tar.gz",
@@ -14,7 +15,7 @@
 		"linux-arm64": "92010d77b02dffaefef97255b40beaaf67cacc1c29c9669bf6213f277b15aa1b",
 		"linux-x64": "be93e1d34a68aed6e2607f9311f6487665442ced54009568636fc20c894bbd75"
 	},
-	"tmuxVersion": "3.7c",
+	"tmuxVersion": "3.7c+devhub.1",
 	"bashVersion": "5.3.20",
 	"opensshVersion": "10.6p2",
 	"rgVersion": "15.2.0",

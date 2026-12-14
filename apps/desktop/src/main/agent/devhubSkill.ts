@@ -234,8 +234,9 @@ works the same, with three differences. Name yourself with \`--as NAME\` right
 after \`--tell\` (\`devhub --tell --as claude-desktop agents\`): it is who
 answered a question, and what you have read for \`agent wait --any\`; without
 it every outside caller is one reader, "external". You have no workspace of
-your own, so pass \`--workspace\` wherever it is taken. And you have no
-terminal (/devhub-terminal is an agent's own).
+your own, so pass \`--workspace\` wherever it is taken, \`pane\` and \`term\`
+(/devhub-terminal) included; in the master's panes they ask the master as
+they ask an agent.
 
 **When asked via /devhub, delegate - do not do the work yourself.** "/devhub
 handle this Issue" means: start another agent on it and report back. Do not
@@ -686,21 +687,22 @@ branches by Issue. Your terminal is /devhub-terminal; the browser is
 export function terminalSkillText(cli: string): string {
 	return `---
 name: devhub-terminal
-description: Your workspace's terminal in DevHub (the tmux session on the right of your pane) - open it, read it, and drive it with tmux, also when the master split it into panes. Use when asked to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル", "隣の"), or to run a server, tests or a REPL there.
+description: Your workspace's terminal in DevHub (the ターミナル on the right of your pane, with its tabs and panes) - run a command there and get its output and exit status, start a server and wait for it, show the terminal, split it, read a pane, type and press keys, signal what runs - all through devhub --tell pane and devhub --tell term. Use when asked to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル", "隣の"), or to run a server, tests or a REPL there.
 ---
 
 # /devhub-terminal - your terminal
 
 The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
 
-Your workspace has one terminal: the tmux session its editor runs in, on your
-workspace's machine, in its folder. DevHub draws it in the right area beside
-your pane, on that area's ターミナル tab, when the master shows the area (the
-title bar's button, Cmd+Q V; Cmd+Q Cmd+J goes into it and back). It is the
-same terminal for every agent of the workspace, and the master's too — a file
-you open with \`devhub <file>\` opens in its editor, beside you.
+Your workspace has one terminal, on your workspace's machine, in its folder:
+tabs, each split into panes. DevHub draws it in the right area beside your
+pane, on that area's ターミナル tab, when the master shows the area (the title
+bar's button, Cmd+Q V; Cmd+Q Cmd+J goes into it and back). It is the same
+terminal for every agent of the workspace, and the master's too — a file you
+open with \`devhub <file>\` opens in its editor, beside you.
 **"The terminal on the right", "右のターミナル", "the terminal", "your
-terminal", "隣の" all mean this one.**
+terminal", "隣の" all mean this one.** You reach it only through \`pane\` (its
+tabs and panes) and \`term\` (what runs in a pane), never by other means.
 
 **Builds, tests and tools: \`toolchain\`.** You and your files are on the
 workspace's machine. Its compilers and test runners may be in a container
@@ -720,61 +722,79 @@ it. Use it for the project's build, test and lint commands whenever the
 project says they run in the container; it is refused outside a workspace, or
 in a directory the container does not see. Interrupting it stops the command.
 
-When the master asks you to "prepare a terminal" / "open a terminal" (to run a
-server, tests, a REPL...), use it rather than running a long-lived process in
-your own shell:
+## Running something the master should see
 
-    devhub --tell --json terminal open [--focus]   # show it beside you
-    devhub --tell --json terminal status           # the same answer, without showing it
+When the master asks you to "prepare a terminal" / "open a terminal" (to run
+a server, tests, a REPL...), run it there rather than as a long-lived process
+in your own shell. A command that ends:
 
-It does not take the master's keyboard unless you pass \`--focus\`. The answer
-(\`terminal\` in JSON) says whether it \`exists\`, is \`open\` / \`visible\` /
-\`focused\`, and gives the handle:
+    devhub --tell term run -- npm test
+    devhub --tell --json term run --timeout 600 -- make check
 
-    "tmux": { "tmux": "/path/to/tmux", "socket": "/private/tmp/tmux-501/devhub",
-              "session": "ws-<id>", "target": "%7", "fullTarget": "ws-<id>:0.0",
-              "prefix": ["/path/to/tmux", "-S", "/private/tmp/tmux-501/devhub"] },
-    "panes": [ { "target": "%7", "where": "whole", "left": 0, "top": 0,
-                 "width": 160, "height": 48, "command": "zsh", "active": true, ... } ]
+\`term run\` opens a tab of your own, runs the command in your current folder
+(\`--cwd DIR\` for another), waits for it (60 s unless \`--timeout\`), and
+prints its output, ending with \`[exit N]\` (JSON: \`output\`, \`exitStatus\`,
+\`exitSignal\`); the tab closes then unless \`--keep\`. The words after \`--\` are
+the command and its arguments; one word is a shell line (\`-- 'make lint && make
+test'\`). A server, which does not end:
 
-\`target\` is the active pane (the one the master sees typed into). It is
-shared: run a long job in a window of your own (\`new-window\`) rather than in
-a pane the master is using.
+    devhub --tell term run --detach -- npm run dev
+    devhub --tell term wait r1a2b3c4d --text 'ready on' --timeout 120
+    devhub --tell term capture r1a2b3c4d --lines 50
+    devhub --tell pane close r1a2b3c4d
 
-Drive it with plain tmux, always through the handle's own \`prefix\` (that
-tmux and \`-S\` socket — not your default tmux) and \`-t <target>\`:
+\`--detach\` answers at once with the pane's id (\`r\` and eight letters or
+digits). \`term wait\` waits for one of \`--text REGEX\` (on the screen),
+\`--exit\` (the program ended; with its status) or \`--idle SECONDS\` (nothing
+changed that long), and fails after \`--timeout\` — never poll with sleep.
+To put it on screen beside you: \`devhub --tell pane show terminal\`
+(\`--focus\` also gives it the master's keyboard, which you normally leave
+alone); \`devhub --tell pane hide\` hides the right area, and the terminal runs on.
 
-    T="/path/to/tmux"; S="/private/tmp/tmux-501/devhub"; P="%7"
-    "$T" -S "$S" send-keys -t "$P" -l -- 'npm test'   # the text, literally
-    "$T" -S "$S" send-keys -t "$P" Enter              # then Return, separately
-    "$T" -S "$S" capture-pane -p -J -t "$P" -S -200   # read the last ~200 lines
+## Panes
 
-- Always \`send-keys -l\` for text (without \`-l\`, words like \`Enter\` or \`C-c\`
-  are keys), and send \`Enter\` as its own call. \`C-c\` without \`-l\` interrupts.
-- Then wait and read: poll \`capture-pane\` every few seconds (\`sleep 2\`
-  between reads), stop when the prompt is back or the output you need is
-  there, and give up after a sensible timeout. Do not spam keys or poll in a
-  tight loop; never type into a pane that is waiting for a password.
-- Do not kill the session or send \`exit\`: it is the workspace's.
-  \`devhub --tell terminal close\` hides the right area; the terminal runs on.
+    devhub --tell pane list
 
-**When the master split it.** The master may have split it (or opened windows)
-with tmux's own keys, and then say "the bottom-right pane", "右下のペーン", "the
-left one", "上の". Do not guess and do not type into the active pane by
-default: list the panes and pick by position. \`terminal status\` lists them
-in \`panes\`, each with \`where\` (\`top-left\`, \`top-right\`,
-\`bottom-right\`, \`left\`, \`bottom\`, \`middle\`, \`whole\`...), its cells
-(\`left\`, \`top\`, \`width\`, \`height\`), \`windowIndex\`, \`active\` and
-\`command\`; \`terminal panes\` gives what runs in front of each (\`argv\`, e.g.
-\`ssh prod\`). The same straight from tmux:
+lists every pane of every tab: its id, \`where\` it is in its tab
+(\`whole\`, \`left\`, \`right\`, \`top\`, \`bottom\`, \`top-left\`,
+\`bottom-right\`, \`middle\`...), what runs in it, its folder, whose it is
+(\`yours\`, the person's, another agent's) and whether the tab is on screen.
+Every \`pane\` and \`term\` line names a pane by its id, by \`focused\` (the one
+with the keyboard), or by where it is in the tab on screen (\`bottom-right\`;
+\`t2/right\` for tab 2). Panes of your own:
 
-    "$T" -S "$S" list-panes -s -t ws-<id> -F '#{pane_id} #{window_index} #{window_active} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} #{pane_active} #{pane_current_command}'
+    devhub --tell pane split right --size 40% -- npm run watch
+    devhub --tell pane tab new
+    devhub --tell term type r1a2b3c4d echo hello
+    devhub --tell term keys r1a2b3c4d '<CR>'
+    devhub --tell term capture r1a2b3c4d --screen
+    devhub --tell term signal r1a2b3c4d INT
 
-Pick by \`#{pane_left}\`,\`#{pane_top}\` within the window on screen
-(\`window_active\` 1): "right" is the largest \`pane_left\`, "bottom" the
-largest \`pane_top\`, "右下" both. Then use that pane's id (\`%N\`) as \`-t\`.
-When two panes fit what the master said, ask which one instead of picking.
+\`term type\` types its words as text, literally, without Return; \`term keys\`
+presses keys in Vim's notation (\`<CR>\` Return, \`<C-c>\`, \`<Esc>\`, \`<Tab>\`,
+\`<Up>\`, \`x\`); \`term paste <pane> -\` pastes what you pipe in; \`term signal\`
+sends INT, TERM, HUP or KILL to what runs in front. \`pane move\`, \`pane resize\`,
+\`pane zoom\` and \`pane close\` rearrange; \`devhub --tell pane --help\` has every form.
 
+**The master's panes.** The terminal is the master's too. In a pane that is
+not yours you may look (\`pane list\`, \`term capture\`, \`term wait\`), type text
+and press keys that only edit or move (characters, arrows, Backspace, Tab,
+Esc). Anything that would run or stop something there — Return or another
+control key, a signal, closing, moving or sizing the pane — asks the master
+first, in DevHub's window; your command waits for the answer (up to 90 s), and
+no answer is no: it fails saying the master did not allow it. Then do not try
+again in a loop: use a pane of your own (\`term run\`, \`pane split\`), or ask the
+master. The master may let you have a pane (\`pane share\`); \`pane list\` then
+says it is shared with you.
+
+**When the master split it.** The master may have split it into panes or
+opened tabs, and then say "the bottom-right pane", "右下のペーン", "the left
+one", "上の". Do not guess and do not type into the focused pane by default:
+\`pane list\` and pick by \`where\` in the tab on screen, or name the place itself
+(\`devhub --tell term capture bottom-right\`). When two panes fit what the master
+said, ask which one instead of picking.
+
+Never type into a pane that is waiting for a password.
 `;
 }
 

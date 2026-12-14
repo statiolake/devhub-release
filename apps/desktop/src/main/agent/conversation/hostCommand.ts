@@ -18,7 +18,12 @@ import {
 	type SecretLocations,
 } from "../../secrets/secretLaunch.js";
 import { claudeStructuredCommand } from "./claude/argv.js";
-import { HOST_NAME, HOST_SCRIPT, SECRET_READER } from "./hostScript.js";
+import {
+	HOST_NAME,
+	HOST_SCRIPT,
+	PROCESS_START,
+	SECRET_READER,
+} from "./hostScript.js";
 import {
 	codexStructuredArgs,
 	OPENCODE_FORK_ARG,
@@ -272,6 +277,7 @@ function opencodeAcpCommand(cli: AgentSessionCommand): AgentSessionCommand {
  */
 export const OPENCODE_FORK_SCRIPT = `oc=$1 session=$2 at=$3
 shift 3
+${PROCESS_START}
 reason= server= log= pw=
 command -v curl >/dev/null 2>&1 || reason="there is no curl on this machine to ask OpenCode's server with"
 if [ -z "$reason" ]; then
@@ -281,11 +287,12 @@ fi
 if [ -z "$reason" ]; then
 	OPENCODE_SERVER_PASSWORD=$pw "$oc" serve --port 0 --hostname 127.0.0.1 >"$log" 2>&1 </dev/null &
 	server=$!
+	ss=$(started "$server")
 	url= i=0
 	while [ "$i" -lt 300 ]; do
 		url=$(sed -n 's/.*listening on \\(http:[^ ]*\\).*/\\1/p' "$log" | head -n 1)
 		[ -n "$url" ] && break
-		kill -0 "$server" 2>/dev/null || break
+		same "$server" "$ss" || break
 		sleep 0.1
 		i=$((i + 1))
 	done
@@ -306,7 +313,7 @@ if [ -z "$reason" ]; then
 	[ -n "$forked" ] || reason="OpenCode did not fork the session"
 fi
 if [ -n "$server" ]; then
-	kill "$server" 2>/dev/null
+	same "$server" "$ss" && kill "$server" 2>/dev/null
 	wait "$server" 2>/dev/null
 fi
 [ -n "$log" ] && rm -f "$log"

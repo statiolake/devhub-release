@@ -61,6 +61,24 @@ export function wrappingFor(
 /** The scrollbars' breadth, as DevHub's own (`tokens.css`: a 10px bar, its thumb inset). */
 export const SCROLLBAR_SIZE = 10;
 
+/** A completion row's height in the font's size: Atom's autocomplete rows
+ *  (2em), a little closer, so the menu reads as a list of roomy rows rather
+ *  than lines of the buffer (`docs/design-language.md`). */
+const COMPLETION_ROW_EM = 1.8;
+
+/** The Editor's font on a Monaco editor, wherever it is (a window, the
+ *  command line, a float): one fact, from the theme. */
+export function fontOptions(font: {
+  readonly fontFamily: string;
+  readonly fontSize: number;
+}): monaco.editor.IEditorOptions {
+  return {
+    fontFamily: font.fontFamily,
+    fontSize: font.fontSize,
+    suggestLineHeight: Math.round(font.fontSize * COMPLETION_ROW_EM),
+  };
+}
+
 /** A window's options, on `model` (its size decides the wrapping, `wrappingFor`). */
 export function editorOptions(
   model: monaco.editor.ITextModel | null,

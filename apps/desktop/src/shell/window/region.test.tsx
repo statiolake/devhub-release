@@ -17,7 +17,7 @@ import { cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LayoutChild } from "../../model/windowLayout";
-import { Region } from "./ShellDocument";
+import { Region } from "./Region";
 
 window.devhub = { raiseFailure: () => undefined } as never;
 

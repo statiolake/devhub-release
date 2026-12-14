@@ -354,10 +354,22 @@ export interface Commands {
       args: readonly string[],
       context?: CommandContext,
     ) => void | Promise<void>,
-    complete?: (
-      args: readonly string[],
-    ) => readonly string[] | Promise<readonly string[]>,
+    options?: CommandOptions,
   ): Disposable;
+}
+
+/** What a registered command says of itself, and how it completes. */
+export interface CommandOptions {
+  /**
+   * What it does, one line: the command line's completion and `--help` say
+   * it (`commands.ts`'s `user:` commands; a palette entry's title is its
+   * manifest's).
+   */
+  readonly title?: string;
+  /** The words that may come next, given those typed after the id so far. */
+  complete?(
+    args: readonly string[],
+  ): readonly string[] | Promise<readonly string[]>;
 }
 
 /** What a `command.task` entry's command runs with: the task it was chosen on. */
@@ -592,8 +604,10 @@ export interface Languages {
     hooks: LanguageMiddleware,
   ): Disposable;
   /**
-   * What the server's item in the Editor's status bar says beside its name
-   * (`copilot: Not signed in`), until it is set again or the part ends;
+   * What the server's item in the Editor's status bar says of it: its tone
+   * as the item's icon, `text` and `detail` in its tooltip (`Not signed
+   * in`); pressed, the item runs the server's `statusCommand`, or `:lsp
+   * info`. Until it is set again or the part ends;
    * `undefined` clears it. `serving: false` withholds the server while the
    * status holds: DevHub asks it for no feature, as if it provided none
    * (a sign-in it lacks), rather than have each key fail. It is the

@@ -77,6 +77,12 @@ Shipped application components
   `apps/desktop/src/shell/components/sidebar/icons.tsx`. The package itself is
   not a dependency and nothing else of it is redistributed.
 
+* Codicons (Microsoft, github.com/microsoft/vscode-codicons) — the icons
+  CC BY 4.0, the code MIT; see `licenses/Codicons-CC-BY-4.0.txt`. The icon
+  font and its stylesheet as monaco-editor 0.58.0 ships them, unmodified:
+  the design language's icons (severities, the status bar, the completion
+  menu's kinds; `docs/design-language.md`).
+
 * Symbols Nerd Font Mono (`SymbolsNerdFontMono-Regular.ttf`, from Nerd Fonts
   3.5.1's `NerdFontsSymbolsOnly.zip`, unmodified) — the font MIT; its glyphs
   from Codicons and Font Awesome (CC BY 4.0), Material Design Icons

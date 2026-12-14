@@ -22,7 +22,6 @@
  */
 
 import type {
-	CommandLineEntryWire,
 	EditorFileWriteWire,
 	EditorNoticeWire,
 	FileRef,
@@ -44,7 +43,6 @@ import type {
 } from "../../ipc/contract.js";
 import type { EditorCommandWire } from "../../ipc/extensionBroker.js";
 import { CHANNELS } from "../../ipc/contract.js";
-import type { LineAnswer } from "../../model/commandLine.js";
 import {
 	isBrowserOpener,
 	type BrowserOpener,
@@ -128,10 +126,6 @@ export interface EditorHostPorts {
 		command: string,
 		args: readonly string[],
 	): Promise<void>;
-	/** DevHub's commands that would do something now, for an Editor's `:` line (`commandLineEntries`). */
-	commandLineEntries(): Promise<readonly CommandLineEntryWire[]>;
-	/** A command line naming DevHub's command, typed in an Editor: why it was refused, or `null` when it ran. */
-	runCommandLine(line: string): Promise<LineAnswer | null>;
 	/** The settings' layers main keeps: the extensions' declarations, the files' values and the run-time ones. */
 	settings(): EditorSettingsWire;
 	/** `:setglobal`, `:setlanguage` in a page: a run-time value (`null`: dropped), global or that language's, for every page. */
@@ -321,12 +315,6 @@ export class EditorHost {
 				);
 			},
 		);
-		handle(CHANNELS.commandLineEntries, () => this.ports.commandLineEntries());
-		handle(CHANNELS.runCommandLine, (_event, line: unknown) => {
-			if (typeof line !== "string")
-				throw new Error("the Editor's command line is malformed");
-			return this.ports.runCommandLine(line);
-		});
 		handleAny(CHANNELS.readClipboard, () => this.ports.readClipboard());
 		handle(CHANNELS.getEditorStart, async (event): Promise<EditorStartWire> => {
 			const workspace = this.workspaceOf(event.sender);

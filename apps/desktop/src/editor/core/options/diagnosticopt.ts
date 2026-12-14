@@ -5,13 +5,13 @@
  *
  * - `editor.diagnostics.underline`: the range is underlined in its
  *   severity's role (Monaco's markers' squiggle);
- * - `editor.diagnostics.signs`: the severity's letter (`E` `W` `I` `H`,
- *   Neovim's default sign text) in a column at the window's left, shown
+ * - `editor.diagnostics.signs`: the severity's icon (`.mac-severity`,
+ *   `docs/design-language.md`) in a column at the window's left, shown
  *   while the buffer has any (Neovim's `'signcolumn'` `auto`);
  * - `editor.diagnostics.virtual_text`: at the end of each line with
  *   diagnostics (`all`), or of the cursor's line alone (`current_line`,
- *   Neovim's `virtual_text = { current_line = true }`), one `■` per
- *   diagnostic and the worst one's message, in its role; `off`: none.
+ *   Neovim's `virtual_text = { current_line = true }`), the worst one's
+ *   icon and message in its severity and `+N` for the others; `off`: none.
  *
  * The defaults are Neovim's: underline and signs, no virtual text. The
  * status bar's count and `CTRL-W d` are always there. The page reads them

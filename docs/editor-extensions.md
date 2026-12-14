@@ -1465,9 +1465,14 @@ server is named … here`. New rows: `host/configuration`, `lsp/info`,
   settings file refused (the servers are those DevHub runs on instead),
   an extension's server whose name is taken. The page adds the hosts not
   connected (starting, disconnected, down) and a host that has not said
-  its servers yet. The status item lists every server configured for the
-  buffer's language, in the warning's colour while one is not serving it
-  (`failed`, `none`, `installing`) or something keeps servers away.
+  its servers yet. The status bar has an item for every server configured
+  for the buffer's language (one `言語サーバー N` item for more than two):
+  its name and its state's icon — serving, at work (starting, installing,
+  `$/progress`), off, a warning (`none`, a part's warning), an error
+  (`failed`, a part's error); the language item warns while something
+  keeps servers away. The words are the tooltip's and `:lsp info`'s, which
+  a press on the item opens (`docs/design-language.md`, "Status bar and the message line").
+
 - **Settings reach every host at once.** A change of
   `[editor.language_servers]` (or of the extensions) is sent to every
   running host (`ExtensionHosts.reconfigure`, `host/servers`): a server
@@ -1681,14 +1686,20 @@ Diagnostics:
     `underline` it sets none. The roles are `editorError`,
     `editorWarning`, `editorInfo.foreground` (blue) and
     `editorHint.foreground` (the comment colour) in
-    `editorRoles`/`monacoTheme`.
-  - _Signs_: a line's worst severity as Neovim's default sign text (`E`,
-    `W`, `I`, `H`) in its role, in Monaco's glyph margin. The margin is
-    there only while the window has a sign (Neovim's `signcolumn=auto`).
-  - _Virtual text_: after the line's end, one `■` per diagnostic on the
-    line and the first line of the worst one's message, in its role
-    (Neovim writes the last one's; the worst is the one to read). With
-    `current_line`, only on the primary cursor's line.
+    `editorRoles`/`monacoTheme`: wavy for an error and a warning, Monaco's
+    three dots under the start for a hint, as VS Code draws them. A
+    diagnostic tagged `Unnecessary` fades its range and one tagged
+    `Deprecated` strikes it through (LSP `tagSupport`, Monaco's marker
+    tags).
+  - _Signs_: a line's worst severity as its icon (`.mac-severity`, a
+    codicon in the severity's colour, `docs/design-language.md`), in
+    Monaco's glyph margin. The margin is there only while the window has
+    a sign (Neovim's `signcolumn=auto`).
+  - _Virtual text_: after the line's end, well clear of the code, the
+    worst severity's icon and the first line of the worst one's message
+    in its colour on a faint ground of it, then `+N` for the others on
+    the line (Neovim writes the last one's; the worst is the one to
+    read). With `current_line`, only on the primary cursor's line.
   - Signs and virtual text are per window (`WindowDiagnostics`, one
     decorations collection per Monaco editor), drawn after each
     command. They follow the text in insert mode too (Neovim waits for
@@ -1703,9 +1714,10 @@ Diagnostics:
   or command, only the right-click menu's "Show All Diagnostics"): no key
   here either. The right-click menu has "診断を表示" (`CTRL-W d`) and
   "すべての診断を表示" (`:diagnostics`), as Neovim's PopUp menu has both.
-- **Status bar.** `2 errors, 1 warning` (nothing without an error or a
-  warning), after the name, in the warning role, the error's with an error;
-  its tooltip adds information and hints.
+- **Status bar.** The error icon and the count of errors, the warning icon
+  and the count of warnings (nothing without an error or a warning), after
+  the name; its tooltip adds information and hints, and a press runs
+  `:diagnostics`.
 - **`]d [d`** (count, wrapping) and **`]D [D`** (first and last, count
   ignored) are exclusive jump motions per cursor over the distinct start
   positions; no server is `E: no language server for rust provides
@@ -1844,7 +1856,7 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
   With several servers each line names its own (`[gopls]`). What the
   server says in words (`window/logMessage`, `showMessage`,
   `showMessageRequest`, an error's message) and a system line follow
-  whole, as the host kept them (cut past 4,096 characters), on `    | `
+  whole, as the host kept them (cut past 4,096 characters), on `   |`
   lines when the line's one-line summary does not hold them.
 
 ### Features, keys and how each is drawn
@@ -3773,7 +3785,9 @@ commands are palette entries (below).
   Named only with a Workspace in view (the Agent on screen, as `show_page`
   finds it); `appController` holds every enabled extension
   (`enabledExtensionsValue`). The person's `user:` commands are named from
-  what their part registers (`command/list`, `ExtensionHosts.listCommands`).
+  what their part registers (`command/list`, `ExtensionHosts.listCommands`):
+  each id with the `title` its `register` gave (`CommandOptions`), which
+  the line's completion and `--help` say as a built-in command's title.
 - **Running.** `run` goes to the UI host's control port: `command/run
 { workspace, extension, id }` (`ExtensionHosts.runCommand`), which is the
   broker's `runCommand` as `ext/run` is (the part started if need be; a
@@ -4835,7 +4849,9 @@ Web frames, as "Web frames" above says, with these facts settled:
 - **The frame script** (`FRAME_SCRIPT`, after the HTML's doctype, so the
   document keeps its mode, with the palette as `--devhub-canvas`,
   `--devhub-chrome`, `--devhub-surface`, `--devhub-primary`,
-  `--devhub-accent`, `--devhub-accent-ink` and `color-scheme`): `devhub`
+  `--devhub-accent`, `--devhub-accent-ink`, the four severities
+  `--devhub-severity-error`, `-warning`, `-info`, `-hint`
+  (`docs/design-language.md`) and `color-scheme`): `devhub`
   is `{ post, onMessage }` alone; WebRTC's constructors are deleted (its
   traffic is outside CSP); the keys below. `frame.post`s before the
   document's `load` wait for it. Its `error` and `unhandledrejection`
@@ -5658,18 +5674,18 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   `languages`; `EXTENSION_HOST_PROTOCOL` 4). The broker keeps it for the
   part (`broker/languages.ts`) and drops it when the part ends; the host's
   client (`LspPartHooks.status`) puts it in `LspServerInfo.status`, so the
-  Editor's language item says `copilot: Not signed in` (its tone the
-  item's colour, `data-tone`; the detail in its tooltip, never in the
-  bar).
+  server's status item shows its tone as its icon (`data-state`,
+  `data-tone`) and its text and detail in its tooltip, never in the bar
+  (`docs/design-language.md`, "Status bar and the message line").
 - **A click on a server's word**: a part's server may name one of its
   extension's `command.palette` ids as `statusCommand` (Copilot's
   `"statusCommand": "dashboard"`); main gives it to the host as a binding
   names it (`ext:<owner/repo>:<id>`, `LspServerConfigWire.statusCommand`),
-  the host to the page (`LspServerInfo.statusCommand`), and the language
-  item draws that server's word as a button that runs it as a key bound
-  to it would (`runBoundCommand`), its failure said. It is a
-  declaration, so the word is a button whether or not the part has said
-  a status. One that names no palette id is refused at install.
+  the host to the page (`LspServerInfo.statusCommand`), and that
+  server's status item runs it when pressed, as a key bound to it would
+  (`runBoundCommand`), its failure said; such a server is always an item
+  of its own, never folded into `言語サーバー N`. It is a declaration, so
+  the item runs it whether or not the part has said a status. One that names no palette id is refused at install.
   `serving: false` withholds the server's features from the page
   (`lsp/provides` with none) while it is running: signed out, the page
   asks no ghost text rather than say `E: copilot: Not authenticated` at

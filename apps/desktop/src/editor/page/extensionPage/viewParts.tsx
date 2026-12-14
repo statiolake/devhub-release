@@ -136,14 +136,14 @@ export function viewOptions(
 const markClasses = new Map<string, string>();
 
 const TONE_COLOR: Readonly<Record<Role, string>> = {
-  error: "var(--devhub-editor-error)",
-  removed: "var(--devhub-editor-error)",
-  warning: "var(--devhub-editor-warn)",
-  changed: "var(--devhub-editor-warn)",
-  info: "var(--devhub-editor-accent)",
-  accent: "var(--devhub-editor-accent)",
-  added: "var(--devhub-editor-accent)",
-  hint: "var(--devhub-editor-foreground)",
+  error: "var(--severity-error)",
+  removed: "var(--severity-error)",
+  warning: "var(--severity-warning)",
+  changed: "var(--severity-warning)",
+  info: "var(--accent)",
+  accent: "var(--accent)",
+  added: "var(--accent)",
+  hint: "var(--primary)",
 };
 
 /** A CSS string of any text: each character by its code point. */
@@ -168,9 +168,7 @@ export function markClass(doc: Document, mark: ViewMark): string {
   markClasses.set(key, name);
   style.append(
     `.${name}::before { content: ${cssString(mark.glyph)}; color: ${
-      mark.tone === undefined
-        ? "var(--devhub-editor-foreground)"
-        : TONE_COLOR[mark.tone]
+      mark.tone === undefined ? "var(--primary)" : TONE_COLOR[mark.tone]
     }; }\n`,
   );
   return name;
@@ -602,8 +600,8 @@ function useViewKeys(keys: ViewKeys | undefined): number {
 }
 
 /**
- * The line `/` or `?` waits for, under the view: the one command line
- * (`CommandLine.tsx`), drawn in the flow under the view, run in its engine
+ * The line `/` or `?` waits for: the one command line (`CommandLine.tsx`),
+ * drawn where every line is (`lineLayer.ts`), run in this view's engine
  * (`ViewKeys.lineContext`). It is the Editor's `/` `?`: the same field and
  * keys, history, and what it finds shown as it is typed. Done or cancelled,
  * the page has the keys again. Otherwise the engine's last word is said
@@ -613,7 +611,6 @@ function useViewKeys(keys: ViewKeys | undefined): number {
  */
 export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   useViewKeys(keys);
-  const holder = useRef<HTMLDivElement | null>(null);
   const kind = keys?.line;
   // One context per line opened: the line keeps the one it was made with.
   // What had the keys when `/` was typed (the side area's page, the
@@ -622,10 +619,6 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
     if (keys === undefined || (kind !== "/" && kind !== "?")) return undefined;
     const had = document.activeElement;
     return keys.lineContext(kind, () => {
-      const element = holder.current;
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && element?.contains(active))
-        active.blur();
       if (had instanceof HTMLElement && had.isConnected) had.focus();
     });
   }, [keys, kind]);
@@ -646,14 +639,7 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
     );
   }
   return (
-    <div ref={holder} className="devhub-view-line">
-      <CommandLine
-        kind={kind}
-        start=""
-        note={keys.lineNote}
-        context={context}
-      />
-    </div>
+    <CommandLine kind={kind} start="" note={keys.lineNote} context={context} />
   );
 }
 

@@ -54,6 +54,10 @@ func TestRequestFixture(t *testing.T) {
 	add(resume)
 	ask, _ := RequestFor(Command{Kind: KindTell, Args: []string{"group", "ask", "codex-b", "claude-a"}}, "/srv/app", "/home/u", "", caller)
 	add(ask)
+	inPane := caller
+	inPane.Pane = "%7"
+	capture, _ := RequestFor(Command{Kind: KindTell, Args: []string{"term", "capture", "self"}}, "/srv/app", "/home/u", "", inPane)
+	add(capture)
 	add(Request{Kind: "wait-ended", WaitMarkerPath: "/tmp/devhub-wait-0a/marker"})
 	add(Request{Kind: "ping"})
 	copied := "yanked\n"

@@ -64,3 +64,5 @@
   or an extension. Never invent an expression syntax, a flag string or a
   small language inside a setting for it.
 - No compatibility shims or aliases; a big-bang change is fine.
+- Every surface is drawn in one design language: its tokens and primitives
+  only, never a colour, size or spacing of its own (`docs/design-language.md`).

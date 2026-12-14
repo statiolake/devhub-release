@@ -2647,13 +2647,43 @@ export interface TerminalSurfaceBridge {
  * The region is a terminal surface on that session and nothing else: no header,
  * no buttons. It reads the projection for its name and the appearance
  * for its font, like the Agents page, and asks nothing of its own; closing is
- * main's (`Cmd+Q X`, the shell exiting, `--tell terminal close`).
+ * main's (`Cmd+Q X`, the shell exiting, `--tell pane close`).
  */
 export interface PaneBridge
 	extends PageBridge,
 		ProjectionBridge,
 		AppearanceBridge,
-		TerminalSurfaceBridge {}
+		TerminalSurfaceBridge {
+	/**
+	 * The Workspace's terminal page is on screen, its area this many cells
+	 * (`main/pane/treeLayout.ts`, `shown`): its terminal starts if it has
+	 * none. A failure rejects, and the page hands it to main.
+	 */
+	paneShown(workspaceId: string, area: PaneAreaWire): Promise<void>;
+	/**
+	 * The person's pointer on the Workspace's layout — a tab chosen, moved
+	 * or made, a pane clicked: `pane` words (`model/paneCommands.ts`), run
+	 * as the person's, as a binding's or the `:` line's are. A failure
+	 * rejects.
+	 */
+	paneAct(workspaceId: string, words: readonly string[]): Promise<void>;
+	/**
+	 * A border dragged: the split at `path` of tab `tab` (0-based) shared out
+	 * as `weights` (`model/layoutTree.ts`, `divide`). A failure rejects.
+	 */
+	paneDivide(
+		workspaceId: string,
+		tab: number,
+		path: readonly number[],
+		weights: readonly number[],
+	): Promise<void>;
+}
+
+/** A Workspace's terminal area, in cells of its font. */
+export interface PaneAreaWire {
+	readonly cols: number;
+	readonly rows: number;
+}
 
 /** `general.notice_seconds`: how long a toast stays up; `0` is for ever. */
 export const DEFAULT_NOTICE_SECONDS = 8;
@@ -2849,7 +2879,8 @@ export interface ShellBridge
 		SidebarBridge,
 		AgentsBridge,
 		PaneBridge,
-		PickerBridge {
+		PickerBridge,
+		CommandLineBridge {
 	/** The notices (`NoticesBridge`). */
 	readonly notices: NoticesBridge;
 	/** One right area's requests and pushes, bound to its instance. */
@@ -2867,7 +2898,7 @@ export interface ShellBridge
 
 	/**
 	 * A DevHub command a binding of an engine the document itself owns names
-	 * (the command line's sheet, a right area's code views): run for the
+	 * (the command line with no Editor, a right area's code views): run for the
 	 * Workspace in view, as an Editor's `runBoundCommand` is for its own. A
 	 * failure rejects, and the engine says it.
 	 */
@@ -2876,7 +2907,7 @@ export interface ShellBridge
 	/**
 	 * The Editor's theme and font, as main publishes it, then each change:
 	 * the document wears it (`wearEditorTheme`), so every Monaco it draws,
-	 * the command line's sheet included, is drawn as the Editor is.
+	 * the Editors and the command line included, is drawn as the Editor is.
 	 */
 	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
 	/**
@@ -3765,19 +3796,8 @@ export interface EditorBridge {
 	 * run, rejects in its own words when it could not.
 	 */
 	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
-	/**
-	 * DevHub's commands that would do something now, by the names a binding
-	 * gives them (`model/commandLineEntries.ts`): what the Editor's `:` line
-	 * names besides the Editor's own.
-	 */
-	commandLineEntries(): Promise<readonly CommandLineEntryWire[]>;
-	/**
-	 * A command line naming one of DevHub's commands, typed in the Editor's
-	 * `:`: main reads and runs it as it runs `Cmd+Q :`'s. Settles with what
-	 * it says back (refused and why, or the command's `--help`), or `null`
-	 * when it ran.
-	 */
-	runCommandLine(line: string): Promise<LineAnswer | null>;
+	commandLineNow: CommandLineBridge["commandLineNow"];
+	runCommandLine: CommandLineBridge["runCommandLine"];
 	/**
 	 * `:setglobal`, `:setlanguage`: a run-time value of a setting (`null`:
 	 * dropped), global or (`language`) for that language, for every page.
@@ -3800,11 +3820,6 @@ export interface EditorBridge {
 	): Promise<void>;
 	/** Keep the session (debounced and written by main). */
 	saveEditorSession(session: string): void;
-	/**
-	 * The theme as it stands, then every change. Nothing is heard until main
-	 * has a theme to tell, so the page creates no editor before it has one.
-	 */
-	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
 	/**
 	 * The Editor's settings' global layers (`model/editorSettings.ts`): the
 	 * file's and the run-time ones, as they stand, then every change.
@@ -4144,9 +4159,16 @@ export const CHANNELS = {
 	persistEditorSetting: "devhub:editor:persist-setting",
 	editorKeybindingsChanged: "devhub:editor:keybindings-changed",
 	runDocumentBoundCommand: "devhub:shell:run-bound-command",
+	paneShown: "devhub:pane:shown",
+	paneAct: "devhub:pane:act",
+	paneDivide: "devhub:pane:divide",
 	runBoundCommand: "devhub:editor:run-bound-command",
-	commandLineEntries: "devhub:editor:command-line-entries",
-	runCommandLine: "devhub:editor:run-command-line",
+	commandLineNow: "devhub:command-line:now",
+	runCommandLine: "devhub:command-line:run",
+	getCommandLineHistory: "devhub:command-line:get-history",
+	commandLineHistoryChanged: "devhub:command-line:history-changed",
+	commandLineTyped: "devhub:command-line:typed",
+	openCommandLine: "devhub:command-line:open",
 	editorThemeChanged: "devhub:editor:theme-changed",
 	readEditorFile: "devhub:editor:read-file",
 	getEditorContainer: "devhub:editor:get-container",
@@ -4242,12 +4264,49 @@ export interface ChordHelpRowWire {
 	readonly needs?: string;
 }
 
-/** One command `<D-q>:`'s command line names (`model/commandLineEntries.ts`). */
+/**
+ * The command line's ports (`docs/keybindings.md` "The command line"): one
+ * for every line of the document, whatever it runs in and whichever key
+ * opened it.
+ */
+export interface CommandLineBridge {
+	/**
+	 * What the line names now besides an Editor's own: DevHub's commands
+	 * that would do something (`model/commandLineEntries.ts`), and the
+	 * enabled extensions' Editor commands (named where there is no Editor).
+	 */
+	commandLineNow(): Promise<CommandLineNowWire>;
+	/**
+	 * A line naming one of DevHub's commands: main reads and runs it through
+	 * the path its key takes. Settles with what it says back (refused and
+	 * why, or the command's `--help`), or `null` when it ran.
+	 */
+	runCommandLine(line: string): Promise<LineAnswer | null>;
+	/** The lines typed (main keeps them for the window): as they are, then each change. */
+	onCommandLineHistory(
+		listener: (lines: readonly string[]) => void,
+	): () => void;
+	/** A `:` line typed and run: main puts it last in the history. */
+	commandLineTyped(line: string): void;
+	/** `<D-q>:`: open the command line in what has the keys. */
+	onOpenCommandLine(listener: () => void): () => void;
+}
+
+/** What the command line names now (`CommandLineBridge.commandLineNow`). */
+export interface CommandLineNowWire {
+	readonly entries: readonly CommandLineEntryWire[];
+	/** The enabled extensions' Editor commands (`:review`), with the extension each is of. */
+	readonly extensionEditorCommands: readonly EditorCommandWire[];
+}
+
+/** One of DevHub's commands the command line names (`model/commandLineEntries.ts`). */
 export interface CommandLineEntryWire {
 	/** As a binding names it: `new_workspace`, `ext:<owner/repo>:<id>`, `user:<id>`. */
 	readonly name: string;
-	/** `Category: Label`. */
-	readonly title: string;
+	/** What it does: `ワークスペースを追加…`; none for a command that declares none (the person's own). */
+	readonly title?: string;
+	/** Where it belongs: `ワークスペース`, `ページ`, an extension's title. */
+	readonly category: string;
 	/** Every key sequence that reaches it, written out: `⌘Q N`. */
 	readonly keys: readonly string[];
 	/** It takes the words after its name (an extension's or the person's command). */
@@ -4384,21 +4443,6 @@ export type ModalRequest =
 			readonly dirty?: boolean;
 	  }
 	| { readonly kind: "chord-help"; readonly rows: readonly ChordHelpRowWire[] }
-	/**
-	 * The command line, `Cmd+Q :` (`docs/keybindings.md` "The command
-	 * line"): the lines run before, what it starts with, and why the line
-	 * before it failed. Closes with the line to run as its response; `<C-c>`
-	 * or `<Esc>` in normal mode answers -1.
-	 */
-	| {
-			readonly kind: "command-line";
-			readonly entries: readonly CommandLineEntryWire[];
-			/** The enabled extensions' Editor commands (`:review`): named, refused here for want of an Editor. */
-			readonly extensionEditorCommands: readonly string[];
-			readonly history: readonly string[];
-			readonly start: string;
-			readonly note?: string;
-	  }
 	/**
 	 * A page's question in the quick pick (`QuickPickRequestWire`). Closes
 	 * with the row's index (rows) or the text (an input) as its response;

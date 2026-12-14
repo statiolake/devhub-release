@@ -36,9 +36,8 @@
 #   vitest      @devhub/desktop vitest                             test-desktop
 #   pty         @devhub/desktop test:pty (node-pty under Electron) test-desktop
 #               plus DevHub's browser under Electron (test/browser), and the
-#               Editor page under Electron (test/editor), and the latency
-#               guard (test/latency: a key's way to the screen in a terminal
-#               and in Monaco while three conversations stream).
+#               Editor page under Electron (test/editor), and the rest of
+#               test:pty but the latency guard (its own stage, below).
 #               The first two run their real-tmux tests on the bundled tmux
 #               (out/tmux, `build:binaries`), never the machine's own.
 #   scripts     pnpm run test:scripts                              checks
@@ -52,6 +51,14 @@
 #               after `devhub FILE` from a focused terminal, typed as X input
 #               (Linux only: xdotool), and the window's document crashed with
 #               nothing lost (test/app/).
+#   latency     the last of test:pty, the latency guard (test/latency: a  test-desktop
+#               key's way to the screen in a terminal and in Monaco while
+#               three conversations stream), after the suites and on its
+#               own, as CI runs it (test:pty after vitest, one suite at a
+#               time): its bounds are a quiet machine's 4 CPUs, and its pace
+#               fell with the load of the suites beside it (115-131 events/s
+#               alone, 60-98 beside vitest, pty and app, where every failure
+#               was; docs/decisions/window.md, "The latency guard").
 #   quit        quitting the source build while it is busy: five seeds of
 #               test/app/quit-fuzz.mjs (every scenario once, every way of
 #               quitting once), one app at a time on an Xvfb display. Not in
@@ -104,7 +111,7 @@ done
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 OS="$(uname -s)"
-ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app quit)
+ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app latency quit)
 DEFAULT_STAGES=("${ALL_STAGES[@]}")
 
 STOP=0
@@ -173,6 +180,12 @@ fi
 
 LOG_DIR="$REPO_ROOT/.spike/test-local"
 mkdir -p "$LOG_DIR"
+# Every signal the test harnesses send, or withhold from a pid that is
+# another process's by then (`ownedProcess.testKit.ts`), with when and who:
+# what a test reads when something it started ended and it did not.
+export DEVHUB_KILL_LOG="$LOG_DIR/kills.log"
+: >"$DEVHUB_KILL_LOG"
+chmod 666 "$DEVHUB_KILL_LOG"
 export CI="${CI:-true}"
 
 # --- who runs the tests -----------------------------------------------------
@@ -263,14 +276,24 @@ fi
 # second) is a leak: named, killed, and the command's run failed. A test
 # that starts a process ends it, pass, fail or cut short; an Agent's host or
 # a tmux server a run leaves behind gathers by the hundred otherwise.
+#
+# What it kills it names first by pid and start time, and kills only while
+# that is still the process (`ownedProcess.testKit.ts`, its first argument):
+# a pid it listed may be another process's by then. Its own child it signals
+# only until it has reaped it: until then the pid is held for it.
 REAPER='
-import ctypes, os, signal, sys, time
+import ctypes, os, signal, subprocess, sys, time
 ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+kit, command = sys.argv[1], sys.argv[2:]
 child = os.fork()
 if child == 0:
-    os.execvp(sys.argv[1], sys.argv[1:])
+    os.execvp(command[0], command)
+waited = False
+def forward(n, _frame):
+    if not waited:
+        os.kill(child, n)
 for sig in (signal.SIGINT, signal.SIGTERM):
-    signal.signal(sig, lambda n, _f: os.kill(child, n))
+    signal.signal(sig, forward)
 status = 1
 while True:
     try:
@@ -278,6 +301,7 @@ while True:
     except ChildProcessError:
         break
     if pid == child:
+        waited = True
         status = os.waitstatus_to_exitcode(raw)
         status = 128 - status if status < 0 else status
         break
@@ -323,14 +347,11 @@ if left:
         except OSError:
             return f"{pid} (gone)"
         return f"{pid} (uid {user}) {line[:200]}"
-    print(f"test-local: {sys.argv[1:]!r} ended and left {len(left)} process(es) running; killed:", file=sys.stderr)
+    named = subprocess.run(["node", kit, "identify", *map(str, left)], capture_output=True, text=True).stdout.split()
+    print(f"test-local: {command!r} ended and left {len(left)} process(es) running; killed:", file=sys.stderr)
     for pid in left:
         print(f"  {describe(pid)}", file=sys.stderr)
-    for pid in left:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    subprocess.run(["node", kit, "signal", "KILL", *named])
     while below():
         reap()
         time.sleep(0.05)
@@ -339,7 +360,7 @@ sys.exit(status)
 '
 reaped() {
 	if [ "$OS" = Linux ]; then
-		python3 -c "$REAPER" "$@"
+		python3 -c "$REAPER" "$REPO_ROOT/apps/desktop/src/main/ownedProcess.testKit.ts" "$@"
 	else
 		"$@"
 	fi
@@ -736,7 +757,7 @@ stage_vitest() {
 # test which window has the focus, which another suite's windows would take).
 # Xvfb picks the free display itself (scripts/with-xvfb.sh), so they do not
 # race for one.
-PTY_RUNS=(terminal browser editor settings titleBar shellFocus extensionHost latency)
+PTY_RUNS=(terminal browser editor settings titleBar shellFocus extensionHost)
 
 pty_runs() {
 	local log_dir="$1" pids=() run started=$SECONDS status failed=0 i=0
@@ -779,6 +800,13 @@ stage_pty() {
 	prepare_test_user || return 1
 	prepare_binaries || return 1
 	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" "${PTY_RUNS[@]}")
+}
+
+# The latency guard, on its own after the suites (the `latency` stage above).
+stage_latency() {
+	prepare_test_user || return 1
+	prepare_binaries || return 1
+	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" latency)
 }
 
 # fmt and lint: what the package's `fmt:check` and `lint` check, prettier
@@ -923,9 +951,11 @@ stage_app() {
 		# reaching the browser's page, what it draws and keeps doing while
 		# minimized, a launch that restores an Agent with a notice to say
 		# before its runtimes are up, the command line, the one picker
-		# (Go to and the Editor's files, one component), and the smoke test
-		# of the packaged app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" started=$SECONDS
+		# (Go to and the Editor's files, one component), the terminal's panes
+		# through `devhub --tell pane|term` (and a question to the person
+		# answered from the CLI), and the smoke test of the packaged app's
+		# own tree, run by npm's Electron.
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" paned="$LOG_DIR/app-pane-cli.log" started=$SECONDS
 		(
 			cd apps/desktop || exit 1
 			reaped ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
@@ -946,9 +976,11 @@ stage_app() {
 			restarted=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/command-line.mjs >"$line" 2>&1
 			lined=$?
+			reaped ../../scripts/with-xvfb.sh node test/app/pane-cli.mjs >"$paned" 2>&1
+			paned_=$?
 			../../scripts/with-xvfb.sh node test/app/pickers.mjs >"$picked" 2>&1
 			picked_=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ] && [ "$picked_" = 0 ]
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ] && [ "$paned_" = 0 ] && [ "$picked_" = 0 ]
 		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
@@ -962,8 +994,8 @@ stage_app() {
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line" "$picked"
-		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, the command line, and the one picker: exit $scrolled)"
+		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line" "$paned" "$picked"
+		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, the command line, the terminal's panes from the CLI, and the one picker: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
@@ -1074,7 +1106,7 @@ else
 	while read -r stage; do [ -n "$stage" ] && suites+=("$stage"); done < <(in_stages vitest pty app)
 	[ -n "$(in_stages provision)" ] && run_stage provision provision
 	# The test user's home is made once, not by each stage beside the others.
-	if [ -n "$(in_stages scripts cli vitest pty)" ]; then prepare_test_user >"$LOG_DIR/prepare-user.log" 2>&1 || cat "$LOG_DIR/prepare-user.log"; fi
+	if [ -n "$(in_stages scripts cli vitest pty latency)" ]; then prepare_test_user >"$LOG_DIR/prepare-user.log" 2>&1 || cat "$LOG_DIR/prepare-user.log"; fi
 	[ ${#checks[@]} -gt 0 ] && run_together "${checks[@]}"
 	if [ ${#suites[@]} -gt 1 ]; then
 		printf '\n\033[1m==> before the suites\033[0m  (log: %s)\n' "${LOG_DIR#"$REPO_ROOT"/}/prepare.log"
@@ -1094,6 +1126,8 @@ else
 	elif [ ${#suites[@]} -eq 1 ]; then
 		run_stage "${suites[0]}" "$(stage_function "${suites[0]}")"
 	fi
+	# On their own, after the suites: what each times is the machine's.
+	[ -n "$(in_stages latency)" ] && run_stage latency stage_latency
 	[ -n "$(in_stages quit)" ] && run_stage quit stage_quit
 fi
 summarize

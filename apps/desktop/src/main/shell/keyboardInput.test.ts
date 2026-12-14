@@ -16,8 +16,12 @@ vi.mock("../electron.js", () => ({
 	},
 }));
 
-const { handleInput, isPointerInteraction, resetChordRouterForTests } =
-	await import("./keyboard.js");
+const {
+	handleInput,
+	isPointerInteraction,
+	resetChordRouterForTests,
+	runBinding,
+} = await import("./keyboard.js");
 const { SHELL_ORIGIN } = await import("./shellPageProtocol.js");
 type KeySurface = import("./keySurface.js").KeySurface;
 type DocumentRegion = import("./keySurface.js").DocumentRegion;
@@ -138,6 +142,7 @@ function host(zoomActs = true) {
 		manageWorkspace: record("manageWorkspace"),
 		manageAgent: record("manageAgent"),
 		cyclePaneFocus: record("cyclePaneFocus"),
+		runPaneCommand: record("runPaneCommand"),
 		toggleTerminal: record("toggleTerminal"),
 		switchSideTab: record("switchSideTab"),
 		showSideTab: record("showSideTab"),
@@ -641,5 +646,20 @@ describe("a pointer input as somebody doing something", () => {
 		expect(isPointerInteraction({ type: "mouseDown", button: "back" })).toBe(
 			false,
 		);
+	});
+});
+
+describe("a binding to pane or term", () => {
+	it("hands its args to the pane service as the command's words", () => {
+		const { calls, chordHost } = host();
+		expect(
+			runBinding(chordHost, {
+				keys: ["<D-q>", "|"],
+				place: "anywhere",
+				command: "pane",
+				args: ["split", "right", "--focus"],
+			} as unknown as Parameters<typeof runBinding>[1]),
+		).toBe("done");
+		expect(calls).toEqual(["runPaneCommand pane split,right,--focus"]);
 	});
 });

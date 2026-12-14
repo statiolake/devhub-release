@@ -14,6 +14,14 @@
  * host does (`ptyHost/entry.ts`), on pipes, and never reads its stdout, so
  * the server has output queued for it — the case tmux gets wrong — before
  * the owner is SIGKILLed: nothing of the owner's runs at its end.
+ *
+ * A tmux call that fails (the server gone: "no server running") says what
+ * it can of why: the server's pid and whether that process is still
+ * running, the end of the server's own log (`tmux -v`, kept with the
+ * scratch directory when the test fails), and what the run's harness
+ * signalled meanwhile (`DEVHUB_KILL_LOG`). The server is a daemon, no child
+ * of this process, so its exit status is not this test's to know; its log
+ * says how it ended.
  */
 
 import {
@@ -22,12 +30,32 @@ import {
   spawnSync,
   type ChildProcess,
 } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFailed,
+} from "vitest";
 import { TMUX, killTmuxServer } from "../tmuxSockets";
+import {
+  identify,
+  isRunning,
+  signalProcess,
+  type OwnedProcess,
+} from "../../src/main/ownedProcess.testKit";
 import {
   ownedSpawnArgs,
   setExecCleanHelper,
@@ -62,12 +90,31 @@ process.stdin.on("data", (chunk) => {
 setInterval(() => undefined, 60_000);
 `;
 
-function alive(pid: number): boolean {
-  const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-    encoding: "utf8",
-  }).stdout.trim();
-  // A zombie has ended; only its parent's reaping is left.
-  return state !== "" && !state.startsWith("Z");
+/**
+ * The last `count` lines of a tmux log, but for its record of the busy
+ * pane's output (`input_*`, `screen_write_*`, `grid_*`), which would bury
+ * how the server ended.
+ */
+function tail(file: string, count: number): string {
+  if (!existsSync(file)) return `(no ${file})`;
+  const lines = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => !/^\S+ (?:input_|screen_write_|grid_)/u.test(line));
+  return lines.slice(-count - 1).join("\n");
+}
+
+/** What the run's harness signalled since `since` (an ISO time), from its kill log. */
+function signalledSince(since: string): string {
+  const file = process.env.DEVHUB_KILL_LOG;
+  if (file === undefined || file === "")
+    return "(no kill log: DEVHUB_KILL_LOG is not set)";
+  if (!existsSync(file)) return `(nothing signalled: no ${file})`;
+  const lines = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line !== "" && line.slice(0, since.length) >= since);
+  return lines.length === 0
+    ? `(nothing signalled since ${since}, by ${file})`
+    : lines.join("\n");
 }
 
 async function until(
@@ -88,13 +135,57 @@ describe.skipIf(TMUX === undefined || !compiler)(
     let directory: string;
     const socket = `owner-${String(process.pid)}`;
     const owners: ChildProcess[] = [];
-    const clients: number[] = [];
+    const clients: OwnedProcess[] = [];
+    /** The server this test started, and when: what a failed call explains. */
+    let server:
+      | { pid: number; owned: OwnedProcess | undefined; since: string }
+      | undefined;
+    let keep = false;
 
-    const tmux = (...args: string[]): string =>
-      execFileSync(TMUX as string, ["-L", socket, "-f", "/dev/null", ...args], {
-        encoding: "utf8",
-        env: { ...process.env, LANG: "C.UTF-8" },
-      });
+    function explained(error: unknown): Error {
+      const said = error instanceof Error ? error.message : String(error);
+      if (server === undefined) return new Error(said, { cause: error });
+      const now = identify(server.pid);
+      const state = isRunning(server.owned)
+        ? "still running"
+        : now === undefined
+          ? "gone"
+          : now.start === server.owned?.start
+            ? "ended, not yet reaped"
+            : "gone (another process has that pid now)";
+      const logs = readdirSync(directory)
+        .filter((name) => name.startsWith(`tmux-server-${String(server?.pid)}`))
+        .map((name) => join(directory, name));
+      return new Error(
+        [
+          said,
+          `the tmux server (pid ${String(server.pid)}, started ${server.since}) is ${state}; its exit status is not this test's to know (a daemon, not its child)`,
+          ...logs.map(
+            (log) =>
+              `--- the end of the server's log (${log}, kept):\n${tail(log, 60)}`,
+          ),
+          `--- what the harness signalled since the server started:\n${signalledSince(server.since)}`,
+        ].join("\n"),
+        { cause: error },
+      );
+    }
+
+    const tmux = (...args: string[]): string => {
+      try {
+        return execFileSync(
+          TMUX as string,
+          ["-L", socket, "-f", "/dev/null", ...args],
+          {
+            encoding: "utf8",
+            env: { ...process.env, LANG: "C.UTF-8" },
+            // Where `-v` writes the server's log.
+            cwd: directory,
+          },
+        );
+      } catch (error) {
+        throw explained(error);
+      }
+    };
 
     beforeAll(() => {
       directory = mkdtempSync(join(tmpdir(), "devhub-owner-"));
@@ -114,25 +205,22 @@ describe.skipIf(TMUX === undefined || !compiler)(
 
     afterEach(() => {
       for (const owner of owners.splice(0)) owner.kill("SIGKILL");
-      for (const pid of clients.splice(0)) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Gone, as it should be.
-        }
-      }
+      // Gone, as they should be; one still running is that client.
+      for (const client of clients.splice(0)) signalProcess(client, "SIGKILL");
       killTmuxServer(socket);
+      server = undefined;
     });
 
     afterAll(() => {
       setExecCleanHelper(undefined);
-      rmSync(directory, { recursive: true, force: true });
+      if (keep) console.error(`controlClientOwner: kept ${directory}`);
+      else rmSync(directory, { recursive: true, force: true });
     });
 
     /** An owner with one attached control client; the client's pid. */
     async function ownerWithClient(): Promise<{
       owner: ChildProcess;
-      client: number;
+      client: OwnedProcess | undefined;
     }> {
       const owner = spawn(process.execPath, ["-e", OWNER], {
         stdio: ["pipe", "pipe", "inherit"],
@@ -155,13 +243,14 @@ describe.skipIf(TMUX === undefined || !compiler)(
         });
       });
       owner.stdin?.write(`${JSON.stringify(owned)}\n`);
-      const client = await said;
-      clients.push(client);
+      const pid = await said;
+      const client = identify(pid);
+      if (client !== undefined) clients.push(client);
       await until(
         () =>
           tmux("list-clients", "-F", "#{client_pid}")
             .split("\n")
-            .includes(String(client)),
+            .includes(String(pid)),
         5_000,
         "the client attached",
       );
@@ -169,9 +258,14 @@ describe.skipIf(TMUX === undefined || !compiler)(
     }
 
     it("ends within the bound when its owner is SIGKILLed with output queued for it", async () => {
+      onTestFailed(() => {
+        keep = true;
+      });
       // A pane that never stops writing: the server always has output for
       // a client that has stopped reading.
+      const since = new Date().toISOString();
       tmux(
+        "-v",
         "new-session",
         "-d",
         "-s",
@@ -182,6 +276,8 @@ describe.skipIf(TMUX === undefined || !compiler)(
         "40",
         "while :; do seq 1 300; sleep 0.005; done",
       );
+      const pid = Number(tmux("display-message", "-p", "#{pid}").trim());
+      server = { pid, owned: identify(pid), since };
       const started = await Promise.all(
         [0, 1, 2, 3].map(() => ownerWithClient()),
       );
@@ -189,11 +285,11 @@ describe.skipIf(TMUX === undefined || !compiler)(
       await new Promise((resolve) => setTimeout(resolve, 500));
       for (const { owner } of started) owner.kill("SIGKILL");
       await until(
-        () => started.every(({ client }) => !alive(client)),
+        () => started.every(({ client }) => !isRunning(client)),
         BOUND_MS,
         `a control client outlived its owner by ${String(BOUND_MS)} ms: ${started
-          .filter(({ client }) => alive(client))
-          .map(({ client }) => String(client))
+          .filter(({ client }) => isRunning(client))
+          .map(({ client }) => String(client?.pid))
           .join(", ")}`,
       );
       expect(tmux("list-clients", "-F", "#{client_pid}").trim()).toBe("");

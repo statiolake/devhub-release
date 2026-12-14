@@ -36,7 +36,6 @@ import {
 import type { PtyHostClient } from "../ptyHost/client.js";
 import type { TerminalTarget } from "./ports.js";
 import { TerminalSurfaces, terminalFailureFromPort } from "./surfaces.js";
-import { KeptClients } from "./keptClients.js";
 import type { TmuxTerminalRuntime } from "./tmux.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
@@ -80,11 +79,6 @@ export interface TerminalService {
 	restart(): void;
 	readonly attachmentCount: number;
 	readonly surfaces: TerminalSurfaces;
-	/**
-	 * These surfaces, and no others, keep a client attached whatever is on
-	 * screen (`keptClients.ts`): every open Workspace's terminal.
-	 */
-	keep(surfaceKeys: readonly string[]): void;
 }
 
 function ok<T>(value: T): TerminalResult<T> {
@@ -135,13 +129,6 @@ export function registerTerminalService(
 		runtimeFor: options.runtimeFor,
 		attachments,
 	});
-	const kept = new KeptClients({
-		resolve: (surfaceKey) => options.resolveSurface(surfaceKey),
-		warm: (target, surfaceKey, size) => surfaces.warm(target, surfaceKey, size),
-		cool: (pool) => surfaces.cool(pool),
-		log: (line) => console.warn(line),
-	});
-	const stopHearingPool = ptyHost.onPoolEnded((pool) => kept.ended(pool));
 	const watched = new Set<WebContents>();
 
 	/**
@@ -295,7 +282,6 @@ export function registerTerminalService(
 	return {
 		surfaces,
 		restart,
-		keep: (surfaceKeys) => kept.keep(surfaceKeys),
 		get attachmentCount() {
 			return surfaces.attachmentCount;
 		},
@@ -303,8 +289,6 @@ export function registerTerminalService(
 			stopHearingConnections();
 			stopHearingSignIns();
 			failed.clear();
-			kept.dispose();
-			stopHearingPool();
 			surfaces.detachAll();
 			stopHearing();
 			for (const name of [

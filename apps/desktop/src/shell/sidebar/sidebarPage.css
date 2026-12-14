@@ -162,7 +162,7 @@
 }
 
 .row-marks.orchestrator-marks {
-  gap: 6px;
+  gap: var(--space-2);
   padding-right: var(--space-1);
 }
 
@@ -186,11 +186,11 @@
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1;
   background: var(--accent);
   color: var(--accent-ink);
@@ -206,17 +206,17 @@
   right: 0;
   min-width: 14px;
   height: 13px;
-  padding: 0 3px;
-  font-size: 9px;
+  padding: 0 2px;
+  font-size: var(--text-micro);
   pointer-events: none;
 }
 
 .orchestrator-row .row-label {
-  font-weight: 510;
+  font-weight: var(--weight-medium);
 }
 
 .orchestrator-row.is-selected .row-label {
-  font-weight: 590;
+  font-weight: var(--weight-semibold);
 }
 
 /*

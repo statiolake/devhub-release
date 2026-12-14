@@ -132,6 +132,17 @@ failed mid-request: the app may have acted on what it read.
 reading it whenever a `-` appears means the command never blocks on a pipe
 nobody writes to when `-` was a value and not the text.
 
+**`pane` and `term`** (`docs/decisions/layout.md`) are not parsed by the
+command line's own reader either: their words are the `:` line's command's,
+read against its declarations (`model/paneCommands.ts`), and the request
+carries `pane`, the pane the command runs in (from `TMUX_PANE` today), which
+the words' `self` names:
+
+    {"kind":"tell","argv":["term","capture","self"],"cwd":"/w","home":"/h",
+     "origin":"…","pane":"%7"}
+
+`term type <pane> -` and `term paste <pane> -` read the text from stdin.
+
 Which `-` is text is the app's to say, in one table: `STDIN_TEXT_FIELDS` in
 `tell/request.ts`, a record over every verb naming the fields where a `-`
 stands for what is piped in (`readsStdin` and `withStdinText` both read it,

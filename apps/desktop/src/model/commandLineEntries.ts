@@ -1,5 +1,5 @@
 /**
- * What `<D-q>:`'s command line names (`docs/keybindings.md` "The command
+ * What the command line names (`docs/keybindings.md` "The command
  * line"): every command DevHub could run now, by the name a binding gives
  * it, as declarations the line's interpreter reads (`model/commandLine.ts`).
  *
@@ -14,6 +14,7 @@
  * Pure, so what is offered and how it reads are tested without a window.
  */
 
+import { PANE_DECLARATIONS } from "./paneCommands.js";
 import type { CommandLineEntryWire } from "../ipc/contract.js";
 import type { CommandDeclaration, CommandTable } from "./commandLine.js";
 import {
@@ -76,8 +77,11 @@ export function commandLineEntries(input: {
       readonly title: string;
     }[];
   }[];
-  /** The ids the person's `commands.ts` registers: each a `user:` entry. */
-  readonly user?: readonly string[];
+  /**
+   * The commands the person's `commands.ts` registers: each a `user:`
+   * entry, titled when its `register` gave one (`CommandOptions.title`).
+   */
+  readonly user?: readonly { readonly id: string; readonly title?: string }[];
   /** The task entries offered on the task in view (`taskCommandOffers`). */
   readonly task?: {
     readonly id: number;
@@ -88,10 +92,16 @@ export function commandLineEntries(input: {
   };
 }): readonly CommandLineEntryWire[] {
   const entries: CommandLineEntryWire[] = [];
-  const add = (name: string, title: string, words = false) => {
+  const add = (
+    name: string,
+    category: string,
+    title: string | undefined,
+    words = false,
+  ) => {
     entries.push({
       name,
-      title,
+      ...(title === undefined ? {} : { title }),
+      category,
       keys: keysForCommand(input.bindings, name),
       words,
     });
@@ -99,43 +109,50 @@ export function commandLineEntries(input: {
   for (const command of COMMANDS) {
     if (NOT_ON_THE_LINE.has(command.id) || !input.available(command.id))
       continue;
-    add(command.id, `${CATEGORY_LABELS[command.category]}: ${command.label}`);
+    add(command.id, CATEGORY_LABELS[command.category], command.label);
   }
   for (const page of input.pages ?? []) {
-    add(pageCommandId(page.repository), `ページ: ${page.title}`);
+    add(pageCommandId(page.repository), "ページ", page.title);
     if (page.closable === true)
       add(
         pageCommandId(page.repository, "close"),
-        `ページ: ${page.title} を閉じる`,
+        "ページ",
+        `${page.title} を閉じる`,
       );
   }
   for (const offer of input.task?.offers ?? []) {
     add(
       extensionRowId(offer.repository, { kind: "task", id: offer.entry.id }),
-      `${offer.entry.title} (#${String(input.task?.id)})`,
+      `タスク #${String(input.task?.id)}`,
+      offer.entry.title,
     );
   }
   for (const extension of input.extensions ?? []) {
     for (const entry of extension.palette) {
       add(
         extensionCommandId(extension.repository, entry.id),
+        extension.title,
         entry.title,
         true,
       );
     }
     add(
       extensionRowId(extension.repository, { kind: "info" }),
-      `拡張機能: ${extension.title} の情報を表示`,
+      "拡張機能",
+      `${extension.title} の情報を表示`,
     );
     add(
       extensionRowId(extension.repository, { kind: "log" }),
-      `拡張機能: ${extension.title} のログを表示`,
+      "拡張機能",
+      `${extension.title} のログを表示`,
     );
   }
-  for (const id of input.user ?? []) {
+  for (const command of input.user ?? []) {
     add(
-      extensionCommandId(USER_COMMANDS_REPOSITORY, id),
-      `commands.ts: ${id}`,
+      extensionCommandId(USER_COMMANDS_REPOSITORY, command.id),
+      "commands.ts",
+      // What it does, when its `register` says (none: its usage alone).
+      command.title,
       true,
     );
   }
@@ -145,8 +162,10 @@ export function commandLineEntries(input: {
 /**
  * The entries as the interpreter's table. A command of an extension or of
  * the person's takes the words after its name as they are typed (its own
- * line, as a binding's `args`); every other takes nothing. The keys in
- * effect follow the title, so completion and `--help` say them.
+ * line, as a binding's `args`); every other takes nothing. Its title, where
+ * it belongs and the keys in effect are the declaration's, so completion and
+ * `--help` say them; the Editor's ex commands' titles are their
+ * `defineEx`'s.
  */
 export function commandLineTable(
   entries: readonly CommandLineEntryWire[],
@@ -158,13 +177,15 @@ export function commandLineTable(
   } = { commands: [], here: false },
 ): CommandTable {
   const declarations = [
+    // `pane` and `term` (`paneCommands.ts`): declared once, read the same
+    // here, from a binding's args and from `devhub --tell`.
+    ...PANE_DECLARATIONS,
     ...entries.map(
       (entry): CommandDeclaration => ({
         name: entry.name,
-        title:
-          entry.keys.length === 0
-            ? entry.title
-            : `${entry.title} (${entry.keys.join(", ")})`,
+        ...(entry.title === undefined ? {} : { title: entry.title }),
+        category: entry.category,
+        keys: entry.keys,
         needs: "nothing",
         ...(entry.words ? { ownLine: true } : {}),
       }),
@@ -172,9 +193,11 @@ export function commandLineTable(
     ...editor.commands.map(
       (command): CommandDeclaration => ({
         name: command.name,
+        category: "エディタ",
+        // Where there is no Editor, it is said before what it would do.
         title: editor.here
-          ? "エディタ"
-          : "エディタ (ここにエディタはありません)",
+          ? command.title
+          : `${command.title}（ここにエディタはありません）`,
         needs: "editor",
         ownLine: true,
         ...(command.abbreviation === undefined
@@ -187,12 +210,19 @@ export function commandLineTable(
   return { all: () => declarations };
 }
 
+/** An extension's Editor command's title (`:review`), wherever it is named. */
+export function extensionCommandTitle(extension: string): string {
+  return `拡張機能 ${extension} のサブコマンドを実行する（引数なしでそのページを開く）`;
+}
+
 /**
  * One of the Editor's commands as the line names it: an ex command of its
  * registry (`:substitute`, `:s`), or an extension's.
  */
 export interface EditorCommandName {
   readonly name: string;
+  /** What it does (its `defineEx`'s title). */
+  readonly title: string;
   /** The shortest prefix that names it (`s`), when shorter than its name. */
   readonly abbreviation?: string;
   /** It may be preceded by a range of lines. */

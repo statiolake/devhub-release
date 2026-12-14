@@ -19,6 +19,7 @@
 // a message's image blocks are listed in inbox.log under its text.
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
+import { ownGroup, signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -194,12 +195,11 @@ const pending = new Map();
 let interrupted = false;
 /** The foreground command running now, killed by an interrupt. */
 let foreground;
+/** A command's process group, named when it starts (`ownedProcess.testKit.ts`). */
+const groups = new WeakMap();
 function killGroup(proc) {
-  try {
-    process.kill(-proc.pid, "SIGKILL");
-  } catch {
-    // gone already
-  }
+  const group = groups.get(proc);
+  if (group !== undefined) signalGroup(group, "SIGKILL");
 }
 const background = new Map(); // task_id -> {proc, description}
 function reportBackground() {
@@ -245,6 +245,7 @@ async function bash(
       stdio: "ignore",
       detached: true,
     });
+    groups.set(proc, ownGroup(proc));
     const taskId = `bg${n}`;
     background.set(taskId, {
       proc,
@@ -286,6 +287,7 @@ async function bash(
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
       });
+      groups.set(proc, ownGroup(proc));
       foreground = proc;
       let output = "";
       proc.stdout.on("data", (d) => (output += d));
@@ -479,11 +481,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const b = background.get(value.request.task_id);
       plog(`stop_task ${value.request.task_id} ${b ? "killing" : "unknown"}`);
       if (b) {
-        try {
-          process.kill(-b.proc.pid, "SIGKILL");
-        } catch {
-          // best effort
-        }
+        killGroup(b.proc);
         background.delete(value.request.task_id);
         reportBackground();
       }
@@ -552,11 +550,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
 });
 process.on("SIGTERM", () => {
-  for (const b of background.values())
-    try {
-      process.kill(-b.proc.pid, "SIGKILL");
-    } catch {
-      // best effort
-    }
+  for (const b of background.values()) killGroup(b.proc);
   process.exit(0);
 });

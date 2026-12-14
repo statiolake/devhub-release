@@ -13,7 +13,6 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { execFileSync } from "node:child_process";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -32,6 +31,13 @@ import { CACHE_KEEP_OFF, type CacheKeepSettings } from "./cacheKeeper.js";
 import { CodexAdapter } from "./codex/adapter.js";
 import { AgentConversation, SLEEP_MARK, hostOn } from "./conversation.js";
 import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	identifyFromFile,
+	identifyStartedBy,
+	isRunning,
+	signalProcess,
+	type OwnedProcess,
+} from "../../ownedProcess.testKit.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -61,35 +67,18 @@ const IDLE: CacheKeepSettings = {
 
 const scratch: string[] = [];
 const conversations: AgentConversation[] = [];
-const started: number[] = [];
+const started: OwnedProcess[] = [];
 
 afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
-	for (const pid of started.splice(0)) {
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// Gone, as it should be.
-		}
-	}
+	for (const owned of started.splice(0)) signalProcess(owned, "SIGKILL");
 	for (const directory of scratch.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
 });
 
 /** Whether `pid` is running: not gone, and not a zombie. */
-function running(pid: number): boolean {
-	try {
-		const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-			encoding: "utf8",
-		}).trim();
-		return stat.length > 0 && !stat.startsWith("Z");
-	} catch {
-		return false;
-	}
-}
-
 async function until(what: string, done: () => boolean): Promise<void> {
 	for (let tries = 0; tries < 400; tries += 1) {
 		if (done()) return;
@@ -186,13 +175,17 @@ function follow(
 	return conversation;
 }
 
-function childrenOf(at: ReturnType<typeof host>): number[] {
-	const pids = readFileSync(at.children, "utf8")
+/** The children the CLI set going, each written down by its own parent once started. */
+function childrenOf(at: ReturnType<typeof host>): (OwnedProcess | undefined)[] {
+	const by = statSync(at.children).mtimeMs;
+	const children = readFileSync(at.children, "utf8")
 		.split("\n")
 		.filter((line) => line.length > 0)
-		.map(Number);
-	started.push(...pids.filter((pid) => !started.includes(pid)));
-	return pids;
+		.map((line) => identifyStartedBy(Number(line), by));
+	for (const child of children)
+		if (child !== undefined && !started.some((one) => one.pid === child.pid))
+			started.push(child);
+	return children;
 }
 
 /**
@@ -222,10 +215,10 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		await until("the handshake is done", () =>
 			settled(conversation.reading().transcript),
 		);
-		const cli = Number(readFileSync(join(at.directory, "cli"), "utf8"));
+		const cli = identifyFromFile(join(at.directory, "cli"));
 		const [child] = childrenOf(at);
-		expect(running(cli)).toBe(true);
-		expect(running(child!)).toBe(true);
+		expect(isRunning(cli)).toBe(true);
+		expect(isRunning(child)).toBe(true);
 
 		clock.advance(HOUR - 1000);
 		await new Promise((resolve) => setTimeout(resolve, 100));
@@ -236,7 +229,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 			journal(at).includes(SLEEP_MARK),
 		);
 		await until("the CLI and its child are gone", () =>
-			[cli, child!].every((pid) => !running(pid)),
+			[cli, child].every((owned) => !isRunning(owned)),
 		);
 		expect(conversation.reading().releaseFailure).toBeUndefined();
 
@@ -247,13 +240,13 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 			settled(conversation.reading().transcript),
 		);
 		const [, second] = childrenOf(at);
-		expect(running(second!)).toBe(true);
+		expect(isRunning(second)).toBe(true);
 		clock.advance(HOUR);
 		await until(
 			"asleep again",
 			() => journal(at).filter((line) => line === SLEEP_MARK).length === 2,
 		);
-		await until("the second child is gone", () => !running(second!));
+		await until("the second child is gone", () => !isRunning(second));
 	}, 30_000);
 
 	it("is put to sleep at once by a DevHub that attaches again after it sat for two hours", async () => {
@@ -283,7 +276,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		await until("the sleep mark is in the journal", () =>
 			journal(at).includes(SLEEP_MARK),
 		);
-		await until("its child is gone", () => !running(child!));
+		await until("its child is gone", () => !isRunning(child));
 	}, 30_000);
 
 	it("leaves the rest of the hour to a DevHub that attaches again sooner, though the journal changed since", async () => {

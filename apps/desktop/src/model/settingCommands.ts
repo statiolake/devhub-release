@@ -27,6 +27,7 @@
  */
 
 import type { CommandDeclaration, Signature } from "./commandLine.js";
+import { describeSchema, shown, type Schema } from "./schema.js";
 import { SETTINGS_FILE_NAME } from "../ipc/settings.js";
 import {
   FILE_SCOPES,
@@ -46,12 +47,13 @@ export const SETTING_COMMANDS = {
 
 export type SettingCommand = keyof typeof SETTING_COMMANDS;
 
-const TITLES: Record<SettingCommand, string> = {
-  set: "Set a setting at the narrowest scope here, or say its value",
-  setglobal: "Set a setting for every buffer and window",
-  setlanguage: "Set a setting for every buffer of this buffer's language",
-  setwindow: "Set a setting for this window",
-  setbuffer: "Set a setting for this buffer",
+/** What each does: its declaration's title, the Editor's `:set` as DevHub's. */
+export const SETTING_TITLES: Record<SettingCommand, string> = {
+  set: "設定をここで最も狭い範囲で変える、または値を表示する",
+  setglobal: "設定をすべてのバッファとウィンドウで変える",
+  setlanguage: "設定をこのバッファの言語のバッファすべてで変える",
+  setwindow: "設定をこのウィンドウで変える",
+  setbuffer: "設定をこのバッファで変える",
 };
 
 /** What a line of one of the four asks, once read. */
@@ -108,7 +110,7 @@ export function settingCommands(
     }
     return {
       name,
-      title: TITLES[name],
+      title: SETTING_TITLES[name],
       // The language scope is the current buffer's language.
       needs:
         scope === "window" || scope === "buffer" || scope === "language"
@@ -188,4 +190,45 @@ export function sourceWords(
     case "default":
       return "the default";
   }
+}
+
+/** A setting's value in effect and where it comes from (`OptionStore.resolve`). */
+export interface SettingInEffect {
+  readonly value: unknown;
+  readonly source: SettingSource;
+  readonly language?: string;
+}
+
+/** What `:set key` says: `editor.tab_width = 2 (this buffer)`. */
+export function settingSaid(key: string, now: SettingInEffect): string {
+  return `${key} = ${shown(now.value)} (${sourceWords(now.source, key, now.language)})`;
+}
+
+/**
+ * A setting in completion's details (Markdown), under its key: its
+ * description, then, as code, its type and default (its declaration's),
+ * and the value in effect and where it comes from (what `:set key` says).
+ */
+export function settingMarkdown(
+  setting: {
+    readonly key: string;
+    readonly schema: Schema;
+    readonly default: unknown;
+    readonly description: string;
+  },
+  now: SettingInEffect | undefined,
+): string {
+  const fence = "```";
+  return [
+    `${setting.description}\n`,
+    `${fence}text`,
+    `type: ${describeSchema(setting.schema)}`,
+    `default: ${shown(setting.default)}`,
+    ...(now === undefined
+      ? []
+      : [
+          `value: ${shown(now.value)} (${sourceWords(now.source, setting.key, now.language)})`,
+        ]),
+    fence,
+  ].join("\n");
 }

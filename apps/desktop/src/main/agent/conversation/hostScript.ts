@@ -38,10 +38,15 @@
  *            wrote it: `<offset> <line>`. A replay puts every written line
  *            back where it was written, which the lines alone cannot say.
  * - `pid`    the host's own pid, written (atomically) once `in` is open: the
- *            host is ready when this exists.
+ *            host is ready when this exists. Beside it, written first,
+ *            `pid.start`: when that process started (`PROCESS_START`), so
+ *            that a pid the system has since given another process is not
+ *            taken for the host.
  * - `cli`    the running CLI's pid, written (atomically) each time the host
  *            starts it, before the CLI's mark or output is in `out`. What
- *            DevHub stops to have the CLI started again.
+ *            DevHub stops to have the CLI started again — only while the
+ *            process at that pid started when `cli.start`, written first by
+ *            the CLI's own process, says.
  * - `version` written before `pid`: `3`, a host whose `again` is the CLI's
  *            whole argv in words of any number of lines (`ARGV_WORDS`). A
  *            `2` (an earlier DevHub's) reads `again` one word per line, so it
@@ -128,6 +133,43 @@ const CLI_UMASK = "DEVHUB_CLI_UMASK";
 export const SECRET_READER = "DEVHUB_SECRET_READER";
 
 /**
+ * `started PID`: when the process at that pid started, as a word to compare,
+ * or nothing when there is none. A pid alone is not a process: once the one
+ * DevHub recorded has ended, the system gives the number to the next process
+ * that starts, anyone's. So every pid the scripts here read from a file, and
+ * every one they hold that a shell may already have reaped, is acted on only
+ * while `started` says the same as when it was recorded.
+ *
+ * Linux (busybox included) has `/proc/PID/stat`, whose 22nd field is the
+ * start in clock ticks since boot; the command name before it may hold
+ * spaces and parentheses, so the fields are counted after its last `) `.
+ * macOS has no `/proc`, and its `ps` says the start to the second; its pids
+ * are handed out in order, so one recycled within the second is not a case.
+ *
+ * `alive FILE`: the process whose pid `FILE` holds is running, and is the one
+ * that started when `FILE.start` says. A host an earlier DevHub started wrote
+ * no `.start`; its pid is taken as it was then, by `kill -0` alone.
+ *
+ * `same PID WORD`: the process at PID is still the one that started at WORD.
+ *
+ * No single quote in it: the host defines it again inside the single-quoted
+ * script its CLI is started through.
+ */
+export const PROCESS_START = `started() {
+  if [ -r "/proc/$1/stat" ]; then
+    _st=$(cat "/proc/$1/stat" 2>/dev/null) && _st=\${_st##*") "} &&
+      set -- $_st && shift 19 && printf "%s\\n" "$1"
+  else
+    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null
+  fi
+}
+same() { [ -n "$2" ] && [ "$(started "$1")" = "$2" ]; }
+alive() {
+  _pid=$(cat "$1" 2>/dev/null) && [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null || return 1
+  [ ! -f "$1.start" ] || same "$_pid" "$(cat "$1.start" 2>/dev/null)"
+}`;
+
+/**
  * The host itself. `$1` is the state directory; the rest is the CLI's argv.
  *
  * `command exec` and not `exec` for the redirections that may fail: a failed
@@ -154,6 +196,7 @@ export const SECRET_READER = "DEVHUB_SECRET_READER";
  * is whole, and the one the host was started with is only the first's.
  */
 export const HOST_SCRIPT = `set -u
+${PROCESS_START}
 ${CLI_UMASK}=$(umask)
 export ${CLI_UMASK}
 umask 077
@@ -171,12 +214,17 @@ chmod 600 "$D/err" "$D/out" &&
 mkfifo "$D/in" || refuse "cannot make the input pipe $D/in"
 command exec 3<>"$D/in" || refuse "cannot open the input pipe $D/in"
 printf '3\\n' >"$D/version" || refuse "cannot record the host's version in $D/version"
-{ printf '%s\\n' "$$" >"$D/pid.new" && mv -f "$D/pid.new" "$D/pid"; } ||
-  refuse "cannot record the host's pid in $D/pid"
+{ started "$$" >"$D/pid.start.new" && [ -s "$D/pid.start.new" ] &&
+  mv -f "$D/pid.start.new" "$D/pid.start" &&
+  printf '%s\\n' "$$" >"$D/pid.new" && mv -f "$D/pid.new" "$D/pid"; } ||
+  refuse "cannot record the host's pid and its start in $D/pid"
 run() {
-  /bin/sh -c 't=
+  /bin/sh -c '${PROCESS_START}
+t=
 trap "t=1" TERM
-{ printf "%s\\n" "$$" >"$1/cli.new" && mv -f "$1/cli.new" "$1/cli"; } || exit 70
+{ started "$$" >"$1/cli.start.new" && [ -s "$1/cli.start.new" ] &&
+  mv -f "$1/cli.start.new" "$1/cli.start" &&
+  printf "%s\\n" "$$" >"$1/cli.new" && mv -f "$1/cli.new" "$1/cli"; } || exit 70
 [ ! -f "$1/again.now" ] || { cat "$1/again.now" && rm -f "$1/again.now"; } || exit 70
 trap - TERM
 [ -z "$t" ] || exit 143
@@ -283,6 +331,7 @@ export const STREAM_POLL_TENTHS = 10;
  * `tail` at all, so a journal read to its end is not taken for one followed.
  */
 export const STREAM_SCRIPT = `set -u
+${PROCESS_START}
 D=$1
 N=$2
 T=\${3:-${STREAM_POLL_TENTHS}}
@@ -307,22 +356,25 @@ s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; exit ${STREAM
 last=$((s))
 [ "$last" -ge "$N" ] ||
   { say "the journal $D/out has $last bytes, fewer than the $N already read: it was truncated or replaced"; exit ${STREAM_EXIT.truncated}; }
-if [ -f "$D/exit" ] || ! kill -0 "$pid" 2>/dev/null; then exit ${STREAM_EXIT.hostOver}; fi
+if [ -f "$D/exit" ] || ! alive "$D/pid"; then exit ${STREAM_EXIT.hostOver}; fi
 if [ "$N" -gt 0 ]; then F=$N; else F=1; fi
 exec 4<&0
 tail -c +$F -f "$D/out" &
 t=$!
-( cat <&4 >/dev/null 2>&1; kill "$t" "$$" 2>/dev/null ) >/dev/null 2>&1 &
+tt=$(started "$t")
+me=$(started "$$")
+( cat <&4 >/dev/null 2>&1; same "$t" "$tt" && kill "$t"; same "$$" "$me" && kill "$$" ) >/dev/null 2>&1 &
 w=$!
-stop() { kill "$w" "$t" 2>/dev/null; exit "$1"; }
+ww=$(started "$w")
+stop() { same "$w" "$ww" && kill "$w" 2>/dev/null; same "$t" "$tt" && kill "$t" 2>/dev/null; exit "$1"; }
 while :; do
-  if [ -f "$D/exit" ] || ! kill -0 "$pid" 2>/dev/null; then stop ${STREAM_EXIT.hostOver}; fi
+  if [ -f "$D/exit" ] || ! alive "$D/pid"; then stop ${STREAM_EXIT.hostOver}; fi
   s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; stop ${STREAM_EXIT.stateMissing}; }
   s=$((s))
   [ "$s" -ge "$last" ] ||
     { say "the journal $D/out went from $last to $s bytes: it was truncated or replaced"; stop ${STREAM_EXIT.truncated}; }
   last=$s
-  kill -0 "$t" 2>/dev/null || { say "tail stopped following $D/out"; stop ${STREAM_EXIT.tailStopped}; }
+  same "$t" "$tt" || { say "tail stopped following $D/out"; stop ${STREAM_EXIT.tailStopped}; }
   nap
 done
 `;
@@ -351,6 +403,7 @@ export const WRITE_EXIT = { stateMissing: 3, hostGone: 4 } as const;
  */
 export const WRITE_SCRIPT = `set -u
 umask 077
+${PROCESS_START}
 D=$1
 while [ ! -f "$D/pid" ]; do
   [ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
@@ -358,7 +411,7 @@ while [ ! -f "$D/pid" ]; do
   sleep 0.1 2>/dev/null || sleep 1
 done
 [ -p "$D/in" ] || { echo "there is no input pipe at $D/in" >&2; exit ${WRITE_EXIT.stateMissing}; }
-if [ -f "$D/exit" ] || ! kill -0 "$(cat "$D/pid")" 2>/dev/null; then
+if [ -f "$D/exit" ] || ! alive "$D/pid"; then
   echo "the host in $D has ended, so nothing is reading its input" >&2; exit ${WRITE_EXIT.hostGone}
 fi
 IFS= read -r x || { echo "the write to $D carried no line" >&2; exit 2; }
@@ -398,13 +451,16 @@ printf '%s\\n' "\${x#* }" >"$D/in"
 export const RESTART_SCRIPT = `set -u
 umask 077
 D=$1
+${PROCESS_START}
 ${TREE_FUNCTION}
 ${REAP_FUNCTION}
-if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! kill -0 "$(cat "$D/pid")" 2>/dev/null; then
+if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! alive "$D/pid"; then
   echo "the host in $D has ended or never started, so there is no CLI to start again" >&2; exit ${WRITE_EXIT.hostGone}
 fi
 [ -f "$D/cli" ] ||
   { echo "the host in $D cannot start its CLI again: it was started by a DevHub from before restarts" >&2; exit 1; }
+[ -f "$D/cli.start" ] ||
+  { echo "the host in $D cannot start its CLI again: it was started by a DevHub from before the CLI's start was recorded with its pid, so DevHub cannot tell its CLI from another process that has the pid since. Stop the Agent and start it again" >&2; exit 1; }
 v=$(cat "$D/version" 2>/dev/null)
 [ "$v" = 3 ] || [ "$v" = 2 ] ||
   { echo "the host in $D cannot start its CLI again: it was started by a DevHub from before a restart gave the CLI's whole argv. Stop the Agent and start it again" >&2; exit 1; }
@@ -434,20 +490,26 @@ done
 cat >"$D/again.mark" || exit 1
 [ -s "$D/again.mark" ] || { echo "the restart of $D carried no mark" >&2; exit 2; }
 c=$(cat "$D/cli")
-started=$(tree "$c")
-case " $(echo $started) " in
+cs=$(cat "$D/cli.start")
+same "$c" "$cs" ||
+  { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
+family=$(tree "$c")
+# Each with its start, so that what is stopped after the grace is what was
+# read here, and not a process given one of these pids since.
+known=$(for p in $family; do printf '%s %s\\n' "$p" "$(started "$p")"; done)
+case " $(echo $family) " in
   *" $c "*) ;;
-  *) kill -0 "$c" 2>/dev/null || { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
+  *) same "$c" "$cs" || { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
      echo "cannot read which processes the CLI in $D started: ps lists no process $c" >&2; exit 1 ;;
 esac
 mv -f "$D/again.new" "$D/again" || exit 1
-kill "$c" ||
+{ same "$c" "$cs" && kill "$c"; } ||
   { rm -f "$D/again" "$D/again.mark"; echo "the CLI in $D could not be stopped to start it again" >&2; exit 1; }
 # The CLI first, alone: stopped while it writes the mark, it finishes that
 # (a cat of its own) before it ends, which a SIGTERM to the cat would cut.
 waited=0
 while [ -n "$(living "$c")" ] && [ "$waited" -lt ${REAP_GRACE_TENTHS} ]; do tick; done
-reap $started || { echo "the CLI in $D was stopped, but not everything it started" >&2; exit ${REAP_EXIT.leftRunning}; }
+reap $(printf '%s\\n' "$known" | while read -r p w; do same "$p" "$w" && printf '%s ' "$p"; done) || { echo "the CLI in $D was stopped, but not everything it started" >&2; exit ${REAP_EXIT.leftRunning}; }
 `;
 
 /** Everything DevHub has written to the host. `$1` is the state directory. */
@@ -471,9 +533,10 @@ export const STDERR_TAIL_BYTES = 4096;
  * vanished.
  */
 export const ENDING_SCRIPT = `D=$1
+${PROCESS_START}
 [ -d "$D" ] || { echo missing; exit 0; }
 if [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
-elif [ -f "$D/pid" ] && kill -0 "$(cat "$D/pid")" 2>/dev/null; then echo running
+elif [ -f "$D/pid" ] && alive "$D/pid"; then echo running
 elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 else echo vanished
 fi

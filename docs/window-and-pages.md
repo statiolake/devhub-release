@@ -120,7 +120,7 @@ runs elsewhere ([process-model.md](process-model.md)):
 Measured with the spike (three conversations streaming, a terminal and
 Monaco typed into): the terminal's key→paint was p50/p90/max 117/149/168 ms
 with the parse on the thread and 46/58/100 ms with it in workers; Monaco
-30/43/49 ms (`docs/decisions/window.md`). The pty stage's latency guard
+30/43/49 ms (`docs/decisions/window.md`). The latency guard (`test/latency`)
 holds that bound.
 
 ## When the document's renderer goes
@@ -787,18 +787,23 @@ drawn. The model keeps whether the area has the keyboard
 content. `Cmd+Q O` walks the content and the area. `Cmd+Q X` with the area
 in front hides it.
 
-**For an Agent** (`devhub --tell terminal …`): always the asker's
-Workspace's terminal, named by its pane's `DEVHUB_ORIGIN`. `terminal open
-[--focus]` shows the right area on ターミナル and prints the handle — the
-tmux executable, the server's socket, the session and the active pane
-(`%N`) — so the Agent drives it with plain `tmux -S <socket> send-keys -t
-%N -l …` and reads it with `capture-pane -p`. `terminal status` (or `show`)
-says whether it is open, visible and focused and lists every pane with where
-it is in its window (`top-left`, `bottom-right`, … ), so "the bottom-right
-pane" is a lookup; `terminal panes` adds what runs in front of each.
-`terminal close` hides the area: the terminal is the Workspace's, and is
-never closed for an Agent. The browser's verbs are in
-[browser.md](browser.md). The bundled `/devhub` skill says when and how.
+**For an Agent** (`devhub --tell pane …`, `devhub --tell term …`): the
+asker's Workspace's terminal (another with `--workspace`), through the same
+`pane` and `term` commands the `:` line and key bindings run
+(`model/paneCommands.ts`; the decisions in
+[decisions/layout.md](decisions/layout.md)). `pane show terminal
+[--focus]` shows the right area on ターミナル and `pane hide` hides it (the
+terminal is the Workspace's and runs on). `pane list` gives every pane of
+every tab with its id (`r…`), where it is in its tab (`top-left`,
+`bottom-right`, … — so "the bottom-right pane" is a lookup, and a selector
+itself), what runs in it and whose it is. `term run -- CMD` runs a command
+in a tab of the Agent's own and answers its output and exit status; `term
+type|keys|paste|capture|wait|signal` act on one pane. Nothing in an answer
+names the backend: no socket, session or backend pane id. In a pane the
+person opened, what would run or stop something asks the person first, in
+a question the CLI also answers (`pane asks`, `pane answer`). The browser's
+verbs are in [browser.md](browser.md). The bundled `/devhub-terminal` skill
+says when and how.
 
 ## Every command, by name: `Cmd+Q :`
 
@@ -821,18 +826,22 @@ chords they already belong to the Agent cycle.
 The stroke is the character `:`, not a physical key, so it is Shift+; on a US
 layout and the unshifted key beside L on a JIS one (`model/vimKeys.ts`).
 
-Main builds the entries (`model/commandLineEntries.ts`) when it opens the
-sheet: `forward_prefix` and the line itself are left out, and a command is
+Main builds the entries (`model/commandLineEntries.ts`) whenever a line
+opens: `forward_prefix` and the line itself are left out, and a command is
 named only if `resolveChord` would give it something to do against the
 current snapshot — an Agent's commands are not offered with a workspace
-selected, Back is not offered with nowhere to go back to. The lines run are
-kept in memory (fifty) and are the lines above the one typed.
+selected, Back is not offered with nowhere to go back to. Main keeps the
+lines typed (`editor/page/commandHistory.ts`), and they are the lines above
+the one typed.
 
-The sheet is on the modal layer, so it draws over the window as every other
-sheet does, and closes with the line as its response; main reads it with
-the interpreter (`readLine`) and runs the command through `runCommand` in
-`keyboard.ts` — the same path a completed chord takes — so the line and the
-keys cannot disagree about what a command does.
+`<D-q>:` is not a sheet: main tells the document to open the one command
+line in what has the keys (`editor/page/lineLayer.ts`; in an Editor as its
+`:` opens it), drawn where every line is (`docs/keybindings.md` "Where it
+is typed"). A line naming DevHub's command comes to main
+(`CommandLineBridge.runCommandLine`), which reads it with the interpreter
+(`readLine`) and runs the command through `runCommand` in `keyboard.ts` —
+the same path a completed chord takes — so the line and the keys cannot
+disagree about what a command does.
 
 ## The terminal zoom keys
 
@@ -1100,7 +1109,21 @@ region in either, which also retires the opt-out list every new control had
 to remember and the "a scrollbar inside a drag rectangle moves the window"
 gotcha. Nothing else in the document declares one: a control inside a drag
 rectangle is a control nobody can press, because the region takes the mouse
-first. Whether a browser page's `<webview>` under the band keeps the band a
+first.
+
+Where a region is shown over the strip, the region opts out (`no-drag`) —
+by an empty element of its own at `inset: 0` (`.region-no-drag`,
+`window/Region.tsx`), never on the region itself. `-webkit-app-region` is
+inherited, and since Electron 44 a descendant's unclipped box counts where
+an `overflow` clips it ([electron/electron#55476](https://github.com/electron/electron/issues/55476)):
+a region that said `no-drag` had every row of its scrolled lists say it over
+the title bar above it, and the window could not be moved by the bar (the
+owner saw it after moving the window to another display, which lays the page
+out again). `test/titleBar/drag-band-under-electron.mjs` reads Electron's own
+hit-test region (`ELECTRON_DEBUG_DRAGGABLE_REGIONS`) with every region
+scrolled. To see the regions on a Mac, run DevHub from source with that
+variable set: Electron paints them over the window (red) and logs every
+change; a packaged app ignores it. Whether a browser page's `<webview>` under the band keeps the band a
 handle on macOS is on the must-check list (`docs/decisions/window.md`): the
 synthetic input the tests have is injected after the hit test the question
 is about.

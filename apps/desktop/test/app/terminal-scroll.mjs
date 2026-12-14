@@ -250,6 +250,19 @@ try {
   const base = await page.evaluate("window.__sampleNow()");
   assert.ok(base, "no frame sampled");
   const offset = position(base) - tmuxTop();
+  /**
+   * The frames a check counted, for its failure: each frame's time from the
+   * first, its place (P, from tmux's line 1) and the ghost's offset from the
+   * canvas (`-` when none is shown).
+   */
+  const told = (frames) =>
+    `${String(frames.length)} frames: ` +
+    frames
+      .map(
+        (s) =>
+          `${String(Math.round(s.t - frames[0].t))}ms P${String(Math.round(position(s) - offset))} g${s.ghost === null ? "-" : String(Math.round(s.ghost))}`,
+      )
+      .join(", ");
   const motion = (frames, dir) => {
     const ps = frames.map(position);
     const back = ps.findIndex((p, i) => i > 0 && dir * (p - ps[i - 1]) < -0.01);
@@ -337,7 +350,11 @@ try {
     const frames = await samples();
     const name = `notch ${String(i + 1)} (${delta < 0 ? "up" : "down"})`;
     await check(`${name}: one glide, one way, onto tmux's view`, async () => {
-      assert.equal(motion(frames, Math.sign(delta)), 1, "shifts");
+      assert.equal(
+        motion(frames, Math.sign(delta)),
+        1,
+        `shifts; tmux at P${String(tmuxTop())}; ${told(frames)}`,
+      );
       seamless(frames);
       await rests(name);
     });
@@ -394,7 +411,7 @@ try {
   await check(
     "leaving copy mode after output: one glide down, onto the live screen",
     async () => {
-      assert.equal(motion(exit, 1), 1, "shifts");
+      assert.equal(motion(exit, 1), 1, `shifts; ${told(exit)}`);
       seamless(exit);
       await rests("leaving copy mode");
     },

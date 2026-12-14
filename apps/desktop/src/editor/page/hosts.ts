@@ -263,28 +263,42 @@ interface Tracked {
   subscription: Disposable;
 }
 
-/** One server's word in the language item, and what a click on it runs. */
-export interface StatusPart {
-  readonly text: string;
-  /** As a binding names it (`ext:<owner/repo>:<id>`). */
+/**
+ * How one server stands for the buffer, as its status item shows it: an
+ * icon, never words (`docs/design-language.md`, "Status bar and the message line").
+ *
+ * - `serving`: it serves the buffer;
+ * - `busy`: starting, stopping, being installed, or at work (`$/progress`);
+ * - `off`: set off for the buffer, or stopped;
+ * - `warning`: configured but not serving it (not started), or its part
+ *   warns;
+ * - `error`: it failed, or its part says an error.
+ */
+export type ServerItemState = "serving" | "busy" | "off" | "warning" | "error";
+
+/** One server's status item: its name and state; the rest is its tooltip and what it opens. */
+export interface ServerItem {
+  readonly name: string;
+  readonly state: ServerItemState;
+  /** Its standing in words, its reason, its part's word: the tooltip. */
+  readonly detail: string;
+  /**
+   * The command a press runs, as a binding names it
+   * (`ext:<owner/repo>:<id>`): its part's (`LspServerInfo.statusCommand`).
+   * Without one, a press runs `:lsp info`.
+   */
   readonly command?: string;
 }
 
 /** The status bar's items of the hosts (`StatusBar.servers`, `.hosts`). */
 export interface HostsStatus {
   readonly servers?: {
-    /**
-     * Each server's word (`rust-analyzer`, `copilot: Not signed in`), in
-     * order, or `言語サーバーなし`; with the command a click on it runs,
-     * when its part declares one (`LspServerInfo.statusCommand`).
-     */
-    readonly parts: readonly StatusPart[];
+    /** The servers that take the buffer's language, in their order. */
+    readonly items: readonly ServerItem[];
+    /** Every server's standing and what keeps servers away: the language item's tooltip. */
     readonly detail: string;
-    /**
-     * Drawn in the warning role when a server failed or its part warns,
-     * in the error role when its part says an error.
-     */
-    readonly tone?: "warning" | "error";
+    /** Something keeps servers away (a setting refused): the language item warns. */
+    readonly problems: boolean;
   };
   readonly hosts?: { readonly label: string; readonly detail: string };
 }
@@ -861,36 +875,42 @@ export class PageHosts {
       (one) => one.state === "disconnected" || one.state === "down",
     );
     const statuses = new Map<string, LspServerStatus>();
+    const working = new Set<string>();
     const commands = new Map<string, string>();
-    for (const connection of this.#connections.values())
+    for (const connection of this.#connections.values()) {
       for (const one of connection.servers ?? []) {
         if (one.status !== undefined) statuses.set(one.name, one.status);
         if (one.statusCommand !== undefined)
           commands.set(one.name, one.statusCommand);
       }
+      for (const [name, work] of connection.progress)
+        if (work.size > 0) working.add(name);
+    }
+    // A part's detail is the tooltip's, under its server's line.
+    const said = (one: LspServerRow) => {
+      const more = statuses.get(one.name)?.detail;
+      return `${one.name}（${SERVER_STATE_WORDS[one.state]}、${one.host}）${one.reason === undefined ? "" : `: ${one.reason}`}${more === undefined ? "" : `\n${more}`}`;
+    };
     return {
       ...(servers.length === 0 && view.problems.length === 0
         ? {}
         : {
             servers: {
-              parts:
-                servers.length === 0
-                  ? [{ text: "言語サーバーなし" }]
-                  : servers.map((one) => {
-                      const command = commands.get(one.name);
-                      return {
-                        text: serverLabel(one, statuses.get(one.name)),
-                        ...(command === undefined ? {} : { command }),
-                      };
-                    }),
-              detail: [
-                ...servers.map((one) => {
-                  const more = statuses.get(one.name)?.detail;
-                  return `${one.name}（${SERVER_STATE_WORDS[one.state]}、${one.host}）${one.reason === undefined ? "" : `: ${one.reason}`}${more === undefined ? "" : `\n${more}`}`;
-                }),
-                ...view.problems,
-              ].join("\n"),
-              ...serversTone(servers, view.problems, statuses),
+              items: servers.map((one) => {
+                const command = commands.get(one.name);
+                return {
+                  name: one.name,
+                  state: serverState(
+                    one,
+                    statuses.get(one.name),
+                    working.has(one.name),
+                  ),
+                  detail: said(one),
+                  ...(command === undefined ? {} : { command }),
+                };
+              }),
+              detail: [...servers.map(said), ...view.problems].join("\n"),
+              problems: view.problems.length > 0,
             },
           }),
       ...(lost.length === 0
@@ -898,8 +918,8 @@ export class PageHosts {
         : {
             hosts: {
               label: lost.some((one) => one.state === "down")
-                ? "拡張機能ホストが停止"
-                : "拡張機能ホストが切断",
+                ? "ホスト停止"
+                : "ホスト切断",
               detail: lost
                 .map(
                   (one) =>
@@ -1206,48 +1226,23 @@ function withheldFrom(connection: Connection, doc: HostDocument): string[] {
     .map((server) => server.name);
 }
 
-/**
- * One server in the language item: its name while it serves the buffer
- * (with its work or its extension's word, when it has one), its
- * extension's word when that withholds it (`Not signed in`), else its
- * state too.
- */
-function serverLabel(
+/** How a server stands for the buffer, as its status item's icon says it (`ServerItemState`). */
+function serverState(
   one: LspServerRow,
   status: LspServerStatus | undefined,
-): string {
-  if (one.state === "off" && status !== undefined && !status.serving)
-    return `${one.name}: ${status.text}`;
-  if (one.state !== "running")
-    return `${one.name}: ${SERVER_STATE_WORDS[one.state]}`;
-  return one.reason === undefined ? one.name : `${one.name}: ${one.reason}`;
-}
-
-/**
- * The language item's colour: the error's for an extension's error; the
- * warning's for a server configured for the buffer but not serving it
- * (failed, not started, being installed) or an extension's warning, and
- * for anything keeping servers away.
- */
-function serversTone(
-  servers: readonly LspServerRow[],
-  problems: readonly string[],
-  statuses: ReadonlyMap<string, LspServerStatus>,
-): { readonly tone?: "warning" | "error" } {
-  if (servers.some((one) => statuses.get(one.name)?.tone === "error"))
-    return { tone: "error" };
+  working: boolean,
+): ServerItemState {
+  if (status?.tone === "error" || one.state === "failed") return "error";
   if (
-    problems.length > 0 ||
-    servers.some(
-      (one) =>
-        one.state === "failed" ||
-        one.state === "none" ||
-        one.state === "installing" ||
-        statuses.get(one.name)?.tone === "warning",
-    )
+    one.state === "starting" ||
+    one.state === "stopping" ||
+    one.state === "installing" ||
+    (one.state === "running" && working)
   )
-    return { tone: "warning" };
-  return {};
+    return "busy";
+  if (status?.tone === "warning" || one.state === "none") return "warning";
+  if (one.state === "off" || one.state === "stopped") return "off";
+  return "serving";
 }
 
 /** `$/progress` as the status item says it: `Indexing: 12/40 40%`. */

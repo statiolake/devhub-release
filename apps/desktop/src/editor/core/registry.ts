@@ -220,6 +220,11 @@ export interface AliasSpec extends Keyed {
 export interface ExSpec {
   /** The full name (`"substitute"`); `""` is the command of a line that is only a range (`:5`). */
   readonly name: string;
+  /**
+   * What it does, one line, as DevHub's commands' titles say it
+   * (`行を並べ替える`): its help and the completion menu's details.
+   */
+  readonly title: string;
   /** The shortest abbreviation (`"s"`); default: the full name. */
   readonly abbrev?: string;
   /**

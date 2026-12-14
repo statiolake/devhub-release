@@ -34,11 +34,15 @@ import {
   SCRATCH_TARGET,
   socketName,
   workspaceTarget,
+  type AgentSessionCommand,
   type SocketName,
 } from "../../src/main/terminal/ports";
 import {
   EXEC_ARGUMENT_LIMIT,
   SCRATCH_SESSION,
+  ptyWindowTarget,
+  type PtyWindow,
+  type PtyWindowSpec,
   TMUX_COMMAND_LIMIT,
   TmuxTerminalRuntime,
   agentSessionName,
@@ -47,6 +51,8 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { AgentSessions } from "../../src/main/agent/sessions";
+import { PTY_SESSION } from "../../src/main/pty/tmux/names";
+import { tmuxPtyServers } from "../../src/main/pty/tmux/tmuxPtyServer";
 import { CLIPBOARD_TOOLS } from "../../src/main/terminal/clipboardShims";
 import {
   agentStateDirectory,
@@ -58,7 +64,7 @@ import {
 } from "../../src/main/agent/conversation/hostLink";
 import type { ConversationFacts } from "../../src/main/agent/conversation/conversation";
 import { localRuntime } from "../../src/main/runtime/registry";
-import { canonicalHome } from "../../src/main/shell/terminalRuntimes";
+import { canonicalHome } from "../../src/main/terminal/terminalRuntimes";
 import { AppModel } from "../../src/model/appModel";
 import {
   AgentProfile,
@@ -92,7 +98,71 @@ import {
   tmuxSocketFiles,
 } from "../tmuxSockets";
 
+/**
+ * An Agent's PTY on the runtime, as `AgentSessions` starts one
+ * (`agent/sessions.ts`): a window of the PTY session, its id the Agent's.
+ */
+function agentWindow(
+  target: {
+    readonly agentId: string;
+    readonly workspaceId: string;
+    readonly root: string;
+    readonly machine?: string;
+  },
+  command: AgentSessionCommand,
+): PtyWindowSpec {
+  return {
+    id: target.agentId,
+    kind: "agent",
+    workspaceId: target.workspaceId,
+    root: target.root,
+    command,
+    keepAfterExit: false,
+  };
+}
+
+function launchAgent(
+  runtime: TmuxTerminalRuntime,
+  target: Parameters<typeof agentWindow>[0],
+  command: AgentSessionCommand,
+  cancel?: CancellationToken,
+): Promise<void> {
+  return runtime.ptySpawn(agentWindow(target, command), cancel);
+}
+
+function respawnAgent(
+  runtime: TmuxTerminalRuntime,
+  target: Parameters<typeof agentWindow>[0],
+  command: AgentSessionCommand,
+  cancel?: CancellationToken,
+): Promise<void> {
+  return runtime.ptyRespawn(agentWindow(target, command), cancel);
+}
+
+async function agentPid(
+  runtime: TmuxTerminalRuntime,
+  agent: { readonly agentId: string; readonly [field: string]: unknown },
+): Promise<number> {
+  return (await runtime.ptyWindow(agent.agentId)).pid;
+}
+
+function closeAgent(
+  runtime: TmuxTerminalRuntime,
+  agent: { readonly agentId: string; readonly [field: string]: unknown },
+): Promise<void> {
+  return runtime.ptyKill(agent.agentId);
+}
+
+async function listAgents(
+  runtime: TmuxTerminalRuntime,
+): Promise<readonly PtyWindow[]> {
+  return (await runtime.ptyList([])).windows;
+}
+
 let sequence = 0;
+/** The owner id a test's DevHub writes, and a second Mac's on the same host. */
+const OWNER = "0123456789abcdef0123456789abcdef";
+const OTHER_OWNER = "fedcba9876543210fedcba9876543210";
 
 interface Fixture {
   readonly home: string;
@@ -175,6 +245,8 @@ function fixture(
     readonly home?: (canonical: string) => string;
     /** Another fixture's socket: a second DevHub on the same server. */
     readonly socket?: SocketName;
+    /** The owner id this DevHub writes (`OWNER_OPTION`); one fixed id else. */
+    readonly owner?: string;
     /** A tmux of the test's own, written in the fixture's home. */
     readonly tmux?: (home: string) => string;
     readonly timeoutMs?: number;
@@ -195,6 +267,7 @@ function fixture(
         argvs: () => [],
       };
   const runtime = new TmuxTerminalRuntime({
+    owner: options?.owner ?? OWNER,
     context: {
       home,
       environment: { ...process.env, ...environment },
@@ -909,7 +982,9 @@ describe.skipIf(TMUX === undefined)(
       const otherRoot = realpathSync(join(test.home, "other"));
       const otherId = "00000000-0000-4000-8000-000000000045";
 
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       await test.runtime.ensure(SCRATCH_TARGET);
       await test.runtime.ensure(workspaceTarget("local", workspaceId, root));
       await test.runtime.ensure(workspaceTarget("local", otherId, otherRoot));
@@ -919,6 +994,7 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         root,
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        runs: "cli",
       });
 
       const before = await test.runtime.listSessions(
@@ -972,7 +1048,9 @@ describe.skipIf(TMUX === undefined)(
       const workspaceId = "00000000-0000-4000-8000-000000000046";
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab0";
 
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       await test.runtime.ensure(SCRATCH_TARGET);
       await test.runtime.ensure(workspaceTarget("local", workspaceId, root));
       await sessions.launch({
@@ -981,6 +1059,7 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         root,
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        runs: "cli",
       });
 
       // A fresh runtime on the same socket is what the next launch is: it
@@ -988,6 +1067,7 @@ describe.skipIf(TMUX === undefined)(
       // quitting left it there.
       const relaunched = fixture("quitkeeps2");
       const adopted = new TmuxTerminalRuntime({
+        owner: OWNER,
         context: { home: test.home, environment: { ...process.env } },
         tmux: {
           kind: "resolved",
@@ -1008,17 +1088,92 @@ describe.skipIf(TMUX === undefined)(
       expect(after.map((entry) => entry.name).sort()).toEqual(
         [
           SCRATCH_SESSION,
-          agentSessionName(agentId),
+          PTY_SESSION,
           `ws-${workspaceDigest(root).slice(0, 20)}`,
         ].sort(),
       );
       expect(
-        await new AgentSessions(localAdapter(adopted)).list("local"),
+        await new AgentSessions(tmuxPtyServers(localAdapter(adopted))).list(
+          "local",
+        ),
       ).toEqual([
         // The activity marker is tmux's clock, so it is asserted by shape:
         // what matters here is that the listing carries one at all.
         { agentId, workspaceId, activity: expect.stringMatching(/^\d+$/) },
       ]);
+    });
+
+    it("closes for a sweep only what it made: another DevHub's session on the same server stays", async () => {
+      const test = fixture("owners");
+      mkdirSync(join(test.home, "workspace"), { recursive: true });
+      const root = realpathSync(join(test.home, "workspace"));
+      const workspaceId = "00000000-0000-4000-8000-000000000071";
+      await test.runtime.ensure(workspaceTarget("local", workspaceId, root));
+      // A second Mac's DevHub on the same host: the same socket and home,
+      // another owner id.
+      const other = new TmuxTerminalRuntime({
+        owner: OTHER_OWNER,
+        context: { home: test.home, environment: { ...process.env } },
+        tmux: {
+          kind: "resolved",
+          value: { path: TMUX as string, basename: "tmux" },
+        },
+        shell: { path: "/bin/zsh", basename: "zsh" },
+        tmuxArgs: [],
+        effectiveSocketName: test.socket,
+        timeoutMs: 10_000,
+        scratchDirectory: fixture("owners2").home,
+      });
+      const listed = await other.markedSessions();
+      const workspace = listed.find((one) => one.record.kind === "workspace");
+      // Whose it is, said: the first DevHub's.
+      expect(workspace?.owner).toBe(OWNER);
+      await expect(
+        other.closeMarkedSession(workspace!.record),
+      ).rejects.toMatchObject({ code: "conflict" });
+      expect(
+        (await test.runtime.markedSessions()).map((one) => one.record.kind),
+      ).toContain("workspace");
+      // Its own DevHub closes it.
+      await test.runtime.closeMarkedSession(workspace!.record);
+      expect(
+        (await test.runtime.markedSessions()).map((one) => one.record.kind),
+      ).not.toContain("workspace");
+    });
+
+    it("adopts a session from before owners, and only then may close it", async () => {
+      const test = fixture("adopt-owner");
+      mkdirSync(join(test.home, "workspace"), { recursive: true });
+      const root = realpathSync(join(test.home, "workspace"));
+      const workspaceId = "00000000-0000-4000-8000-000000000072";
+      await test.runtime.ensure(workspaceTarget("local", workspaceId, root));
+      const name = `ws-${workspaceDigest(root).slice(0, 20)}`;
+      // As an older DevHub left it: every marker but the owner.
+      await test.runtime.runTmux(
+        test.socket,
+        ["set-option", "-u", "-t", name, "@devhub-owner"],
+        test.home,
+        test.cancel,
+        deadline(test.runtime),
+      );
+      const before = (await test.runtime.markedSessions()).find(
+        (one) => one.record.sessionName === name,
+      )!;
+      expect(before.owner).toBeUndefined();
+      await expect(
+        test.runtime.closeMarkedSession(before.record),
+      ).rejects.toMatchObject({ code: "conflict" });
+      await test.runtime.adoptMarkedSession(before.record);
+      const after = (await test.runtime.markedSessions()).find(
+        (one) => one.record.sessionName === name,
+      )!;
+      expect(after.owner).toBe(OWNER);
+      await test.runtime.closeMarkedSession(after.record);
+      expect(
+        (await test.runtime.markedSessions()).map(
+          (one) => one.record.sessionName,
+        ),
+      ).not.toContain(name);
     });
 
     it("reports what a workspace terminal would destroy", async () => {
@@ -1080,13 +1235,15 @@ describe.skipIf(TMUX === undefined)(
       // And a reconcile round is one client: the whole of what an idle DevHub
       // spends on tmux once no Agent's screen needs reading. It was two.
       const listStart = test.tmuxRuns();
-      await test.runtime.listAgents();
+      await listAgents(test.runtime);
       expect(test.tmuxRuns() - listStart).toBe(1);
     });
 
     it("reads three Agents and one of their screens in one process", async () => {
       const test = fixture("roundcost", undefined, { counting: true });
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentIds = [
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa61",
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa62",
@@ -1101,6 +1258,7 @@ describe.skipIf(TMUX === undefined)(
           workspaceId,
           root: test.home,
           command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+          runs: "cli",
         });
       }
 
@@ -1121,9 +1279,11 @@ describe.skipIf(TMUX === undefined)(
       expect(test.tmuxRuns() - idleStart).toBe(1);
     });
 
-    it("reads the Agents behind one whose session was killed from outside", async () => {
+    it("reads the Agents behind one whose PTY was killed from outside", async () => {
       const test = fixture("deadsession", undefined, { counting: true });
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentIds = [
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa71",
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa72",
@@ -1138,6 +1298,7 @@ describe.skipIf(TMUX === undefined)(
           workspaceId,
           root: test.home,
           command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+          runs: "cli",
         });
       }
       // The failure the owner reported: an Agent DevHub still knows about
@@ -1146,9 +1307,9 @@ describe.skipIf(TMUX === undefined)(
       // in the middle of the batch, so everything queued behind it is what
       // used to be lost.
       tmuxOutside(test.socket, [
-        "kill-session",
+        "kill-window",
         "-t",
-        agentSessionName(agentIds[1] as string),
+        ptyWindowTarget(agentIds[1] as string),
       ]);
 
       const roundStart = test.tmuxRuns();
@@ -1229,24 +1390,25 @@ describe.skipIf(TMUX === undefined)(
      * from it land *beside* the Agent. So the origin says both: the window in
      * the second field, the Agent in the third.
      */
-    it("gives an Agent's session its Workspace's window and its own id", async () => {
+    it("gives an Agent's PTY its Workspace's window and its own id", async () => {
       const test = fixture("origin-agent");
       const workspaceId = "00000000-0000-4000-8000-0000000000a2";
       const agentId = "00000000-0000-4000-8000-0000000000b2";
+      const origin = join(test.home, "origin");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
+      // A window of the PTY session has no session environment of its own:
+      // its program is given the origin, and says what it was given.
+      await launchAgent(
+        test.runtime,
+        { agentId, workspaceId, root: realpathSync(test.home) },
         {
-          machine: "local",
-          agentId,
-          workspaceId,
-          root: realpathSync(test.home),
+          file: "/bin/sh",
+          args: ["-c", `${published('"$DEVHUB_ORIGIN"', origin)}; exec sleep 30`],
+          env: {},
         },
-        { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
       );
 
-      expect(sessionOrigin(test.socket, agentSessionName(agentId))).toBe(
-        `local\t${workspaceId}\t${agentId}`,
-      );
+      expect(await paneWrote(origin)).toBe(`local\t${workspaceId}\t${agentId}`);
     });
 
     /**
@@ -1260,8 +1422,7 @@ describe.skipIf(TMUX === undefined)(
       const agentId = "00000000-0000-4000-8000-0000000000b4";
       const pidFile = join(test.home, "pid");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
-        {
+      await launchAgent(test.runtime, {
           machine: "local",
           agentId,
           workspaceId,
@@ -1279,12 +1440,12 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         sessionName: agentSessionName(agentId),
       };
-      const pid = await test.runtime.agentPanePid(record);
+      const pid = await agentPid(test.runtime, record);
       await expect
         .poll(() => readFileSync(pidFile, "utf8").trim())
         .toBe(String(pid));
       await expect(
-        test.runtime.agentPanePid({
+        agentPid(test.runtime, {
           ...record,
           agentId: "00000000-0000-4000-8000-0000000000b5",
         }),
@@ -1304,8 +1465,7 @@ describe.skipIf(TMUX === undefined)(
       const agentId = "00000000-0000-4000-8000-0000000000b6";
       const pidFile = join(test.home, "child");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
-        {
+      await launchAgent(test.runtime, {
           machine: "local",
           agentId,
           workspaceId,
@@ -1324,7 +1484,7 @@ describe.skipIf(TMUX === undefined)(
       const child = Number(readFileSync(pidFile, "utf8").trim());
       expect(living(child)).toBe(true);
 
-      await test.runtime.closeAgent({
+      await closeAgent(test.runtime, {
         kind: "agent",
         agentId,
         workspaceId,
@@ -1336,10 +1496,10 @@ describe.skipIf(TMUX === undefined)(
 
     /**
      * Restart Session for a terminal Agent: the pane's process is replaced by
-     * the command given, in the same session and pane, with the profile's
-     * variables — and only for the session that is this Agent's.
+     * the command given, in the same window and pane, with the profile's
+     * variables — and only for the PTY that is this Agent's Workspace's.
      */
-    it("respawns an Agent's command in its own pane, keeping the session", async () => {
+    it("respawns an Agent's command in its own pane, keeping the window", async () => {
       const test = fixture("agent-respawn");
       const workspaceId = "00000000-0000-4000-8000-0000000000a6";
       const agentId = "00000000-0000-4000-8000-0000000000b6";
@@ -1347,7 +1507,7 @@ describe.skipIf(TMUX === undefined)(
       const root = realpathSync(test.home);
       const target = { machine: "local" as const, agentId, workspaceId, root };
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(target, {
+      await launchAgent(test.runtime, target, {
         file: "/bin/sh",
         args: ["-c", "exec sleep 30"],
         env: {},
@@ -1358,10 +1518,10 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         sessionName: agentSessionName(agentId),
       };
-      const before = await test.runtime.agentPanePid(record);
-      const paneBefore = paneId(test.socket, record.sessionName);
+      const before = await agentPid(test.runtime, record);
+      const paneBefore = paneId(test.socket, ptyWindowTarget(agentId));
 
-      await test.runtime.respawnAgent(target, {
+      await respawnAgent(test.runtime, target, {
         file: "/bin/sh",
         args: [
           "-c",
@@ -1370,25 +1530,21 @@ describe.skipIf(TMUX === undefined)(
         env: { AGENT_OWN_VARIABLE: "again" },
       });
 
-      const after = await test.runtime.agentPanePid(record);
+      const after = await agentPid(test.runtime, record);
       expect(after).not.toBe(before);
       await expect
         .poll(() => readFileSync(pidFile, "utf8").trim())
         .toBe(`${String(after)} again`);
-      expect(paneId(test.socket, record.sessionName)).toBe(paneBefore);
+      expect(paneId(test.socket, ptyWindowTarget(agentId))).toBe(paneBefore);
       expect(
-        (await test.runtime.listAgents()).filter(
-          (one) =>
-            one.record.kind === "agent" && one.record.agentId === agentId,
-        ),
+        (await listAgents(test.runtime)).filter((one) => one.id === agentId),
       ).toHaveLength(1);
       await expect(
-        test.runtime.respawnAgent(
-          { ...target, workspaceId: "00000000-0000-4000-8000-0000000000a7" },
+        respawnAgent(test.runtime, { ...target, workspaceId: "00000000-0000-4000-8000-0000000000a7" },
           { file: "/bin/sh", args: ["-c", "exec sleep 30"], env: {} },
         ),
       ).rejects.toMatchObject({ code: "conflict" });
-      expect(await test.runtime.agentPanePid(record)).toBe(after);
+      expect(await agentPid(test.runtime, record)).toBe(after);
     });
 
     /**
@@ -1443,10 +1599,10 @@ describe.skipIf(TMUX === undefined)(
 
       await test.runtime.ensure(SCRATCH_TARGET);
       const first = leader("first");
-      await test.runtime.launchAgent(target, command(first));
+      await launchAgent(test.runtime, target, command(first));
       await expect.poll(() => existsSync(out)).toBe(true);
       expect(received().args).toEqual(first);
-      expect(received().pid).toBe(await test.runtime.agentPanePid(record));
+      expect(received().pid).toBe(await agentPid(test.runtime, record));
       const created = sent("new-session");
       expect(created).toHaveLength(1);
       expect(tmuxCommandBytes(created[0]!)).toBeLessThan(TMUX_COMMAND_LIMIT);
@@ -1454,10 +1610,10 @@ describe.skipIf(TMUX === undefined)(
 
       rmSync(out);
       const second = leader("second");
-      await test.runtime.respawnAgent(target, command(second));
+      await respawnAgent(test.runtime, target, command(second));
       await expect.poll(() => existsSync(out)).toBe(true);
       expect(received().args).toEqual(second);
-      expect(received().pid).toBe(await test.runtime.agentPanePid(record));
+      expect(received().pid).toBe(await agentPid(test.runtime, record));
       const respawned = sent("respawn-pane");
       expect(respawned).toHaveLength(1);
       expect(tmuxCommandBytes(respawned[0]!)).toBeLessThan(TMUX_COMMAND_LIMIT);
@@ -1497,8 +1653,7 @@ describe.skipIf(TMUX === undefined)(
       );
       const line = "$HOME/bin/tool --flag 'two words'";
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
-        {
+      await launchAgent(test.runtime, {
           machine: "local",
           agentId: "00000000-0000-4000-8000-0000000000bc",
           workspaceId: "00000000-0000-4000-8000-0000000000ac",
@@ -1514,7 +1669,7 @@ describe.skipIf(TMUX === undefined)(
       expect(launchFiles(test.home)).toEqual([]);
     });
 
-    it("says what tmux refused when a session cannot be created", async () => {
+    it("says what tmux refused when the PTY session cannot be created", async () => {
       // tmux as it was for the leader: `new-session` refused for its size.
       const test = fixture("agent-refused", undefined, {
         tmux: (home) => {
@@ -1540,7 +1695,7 @@ describe.skipIf(TMUX === undefined)(
       };
       await test.runtime.ensure(SCRATCH_TARGET);
       await expect(
-        test.runtime.launchAgent(target, command),
+        launchAgent(test.runtime, target, command),
       ).rejects.toMatchObject({
         code: "failed",
         detail: "tmux `new-session` failed: command too long",
@@ -1548,7 +1703,12 @@ describe.skipIf(TMUX === undefined)(
       expect(launchFiles(test.home)).toEqual([]);
     });
 
-    it("calls a session name already taken a conflict, in tmux's words", async () => {
+    /**
+     * A second start under an id that is running is refused before anything
+     * is made for it — no window, no script: DevHub never takes a PTY over
+     * by its id, and the one running is left as it is.
+     */
+    it("calls an Agent id already running a conflict, before anything is made", async () => {
       const test = fixture("agent-taken");
       const target = {
         machine: "local" as const,
@@ -1562,17 +1722,17 @@ describe.skipIf(TMUX === undefined)(
         env: {},
       };
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(target, command);
+      await launchAgent(test.runtime, target, command);
+      const pid = await agentPid(test.runtime, target);
       await expect(
-        test.runtime.launchAgent(target, command),
+        launchAgent(test.runtime, target, command),
       ).rejects.toMatchObject({
         code: "conflict",
-        detail: expect.stringContaining("duplicate session"),
+        detail: expect.stringContaining("already there"),
       });
-      // A session of that name is there, so DevHub cannot tell whether a
-      // pane of its own has the script: it is left for that pane or for the
-      // next start's sweep, never taken from under a command starting.
-      expect(launchFiles(test.home)).toHaveLength(1);
+      expect(launchFiles(test.home)).toEqual([]);
+      expect(await agentPid(test.runtime, target)).toBe(pid);
+      expect(await listAgents(test.runtime)).toHaveLength(1);
     });
 
     /**
@@ -1584,8 +1744,7 @@ describe.skipIf(TMUX === undefined)(
       const test = fixture("agent-arg-long", undefined, { counting: true });
       await test.runtime.ensure(SCRATCH_TARGET);
       await expect(
-        test.runtime.launchAgent(
-          {
+        launchAgent(test.runtime, {
             machine: "local",
             agentId: "00000000-0000-4000-8000-0000000000bd",
             workspaceId: "00000000-0000-4000-8000-0000000000ad",
@@ -1654,7 +1813,7 @@ describe.skipIf(TMUX === undefined)(
       const out = join(test.home, "ran");
       await test.runtime.ensure(SCRATCH_TARGET);
       await expect(
-        test.runtime.launchAgent(agentTarget(test.home, "c1"), {
+        launchAgent(test.runtime, agentTarget(test.home, "c1"), {
           file: "/bin/sh",
           args: ["-c", `: > '${out}'; exec sleep 30`],
           env: {},
@@ -1674,13 +1833,13 @@ describe.skipIf(TMUX === undefined)(
         tmux: scriptedTmux(
           [
             `case " $* " in *" new-session "*) : > "$H/refused"; echo "command too long" >&2; exit 1 ;; esac`,
-            `case " $* " in *" list-sessions "*) if [ -e "$H/refused" ]; then echo "server exploded" >&2; exit 1; fi ;; esac`,
+            `case " $* " in *" list-panes "*) if [ -e "$H/refused" ]; then echo "server exploded" >&2; exit 1; fi ;; esac`,
           ].join("\n"),
         ),
       });
       await test.runtime.ensure(SCRATCH_TARGET);
       await expect(
-        test.runtime.launchAgent(agentTarget(test.home, "c2"), sleeper),
+        launchAgent(test.runtime, agentTarget(test.home, "c2"), sleeper),
       ).rejects.toMatchObject({
         code: "failed",
         detail: "tmux `new-session` failed: command too long",
@@ -1697,9 +1856,9 @@ describe.skipIf(TMUX === undefined)(
       });
       const target = agentTarget(test.home, "c3");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(target, sleeper);
+      await launchAgent(test.runtime, target, sleeper);
       await expect(
-        test.runtime.respawnAgent(target, sleeper),
+        respawnAgent(test.runtime, target, sleeper),
       ).rejects.toMatchObject({
         code: "failed",
         detail: "tmux `respawn-pane` failed: no thanks",
@@ -1725,7 +1884,7 @@ describe.skipIf(TMUX === undefined)(
       utimesSync(stale, old, old);
       utimesSync(other, old, old);
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(agentTarget(test.home, "c4"), sleeper);
+      await launchAgent(test.runtime, agentTarget(test.home, "c4"), sleeper);
       expect(existsSync(stale)).toBe(false);
       expect(existsSync(fresh)).toBe(true);
       expect(existsSync(other)).toBe(true);
@@ -1758,7 +1917,7 @@ describe.skipIf(TMUX === undefined)(
         }) as Runtime,
       });
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(agentTarget(test.home, "c5"), sleeper);
+      await launchAgent(test.runtime, agentTarget(test.home, "c5"), sleeper);
       expect(reported).toEqual([
         `Removing the launch scripts a crash left in ${test.home}: Error: find: denied`,
       ]);
@@ -1779,7 +1938,7 @@ describe.skipIf(TMUX === undefined)(
       };
       await test.runtime.ensure(SCRATCH_TARGET);
       await expect(
-        test.runtime.launchAgent(target, {
+        launchAgent(test.runtime, target, {
           file: "/bin/sh",
           args: ["-c", "exec sleep 30"],
           env: { LONG: "x".repeat(TMUX_COMMAND_LIMIT) },
@@ -1804,28 +1963,24 @@ describe.skipIf(TMUX === undefined)(
       const test = fixture("origin-agent-env");
       const workspaceId = "00000000-0000-4000-8000-0000000000a3";
       const agentId = "00000000-0000-4000-8000-0000000000b3";
+      const written = join(test.home, "environment");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
-        {
-          machine: "local",
-          agentId,
-          workspaceId,
-          root: realpathSync(test.home),
-        },
+      await launchAgent(
+        test.runtime,
+        { agentId, workspaceId, root: realpathSync(test.home) },
         {
           file: "/bin/sh",
-          args: ["-c", "sleep 30"],
+          args: [
+            "-c",
+            `${published('"$DEVHUB_ORIGIN|$AGENT_OWN_VARIABLE"', written)}; sleep 30`,
+          ],
           env: { AGENT_OWN_VARIABLE: "yes" },
         },
       );
 
-      const session = agentSessionName(agentId);
-      expect(sessionOrigin(test.socket, session)).toBe(
-        `local\t${workspaceId}\t${agentId}`,
+      expect(await paneWrote(written)).toBe(
+        `local\t${workspaceId}\t${agentId}|yes`,
       );
-      expect(
-        sessionEnvironment(test.socket, session, "AGENT_OWN_VARIABLE"),
-      ).toBe("yes");
     });
 
     /**
@@ -1862,8 +2017,7 @@ describe.skipIf(TMUX === undefined)(
       });
       const written = join(test.home, "pane-path");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
-        {
+      await launchAgent(test.runtime, {
           machine: "ssh:build.example.com",
           agentId: "00000000-0000-4000-8000-0000000000c1",
           workspaceId: "00000000-0000-4000-8000-0000000000a4",
@@ -1894,8 +2048,7 @@ describe.skipIf(TMUX === undefined)(
       const test = fixture("pane-path-local");
       const written = join(test.home, "pane-path");
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.launchAgent(
-        {
+      await launchAgent(test.runtime, {
           machine: "local",
           agentId: "00000000-0000-4000-8000-0000000000c2",
           workspaceId: "00000000-0000-4000-8000-0000000000a5",
@@ -1992,7 +2145,7 @@ describe.skipIf(TMUX === undefined)(
           code: "socket_path_too_long",
           detail: `${socketPath} is ${String(Buffer.byteLength(socketPath))} bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.`,
         }) as unknown as Error;
-        await expect(test.runtime.agentRound([])).rejects.toThrowError(tooLong);
+        await expect(test.runtime.ptyList([])).rejects.toThrowError(tooLong);
         await expect(test.runtime.preflight(test.socket)).rejects.toThrowError(
           tooLong,
         );
@@ -2019,7 +2172,7 @@ describe.skipIf(TMUX === undefined)(
             `tmux-${process.getuid?.() ?? 0}`,
           )} (Permission denied)`,
         }) as unknown as Error;
-        await expect(test.runtime.agentRound([])).rejects.toThrowError(
+        await expect(test.runtime.ptyList([])).rejects.toThrowError(
           unusable,
         );
         await expect(test.runtime.ensure(SCRATCH_TARGET)).rejects.toThrowError(
@@ -2135,7 +2288,9 @@ describe.skipIf(TMUX === undefined)(
      */
     it("ends an Agent session when the Agent's own command exits", async () => {
       const test = fixture("agentexit");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
       await test.runtime.ensure(SCRATCH_TARGET);
@@ -2148,36 +2303,34 @@ describe.skipIf(TMUX === undefined)(
         // `sleep` stands in for an agent CLI: a real command, run directly
         // as the session command, that ends on its own.
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        runs: "cli",
       });
 
       expect(await sessions.list("local")).toEqual([
         { agentId, workspaceId, activity: expect.stringMatching(/^\d+$/) },
       ]);
-      const listed = await test.runtime.listSessions(
-        test.socket,
-        test.cancel,
-        deadline(test.runtime),
+      const window = (await listAgents(test.runtime)).find(
+        (candidate) => candidate.id === agentId,
       );
-      const session = listed.find(
-        (candidate) => candidate.name === agentSessionName(agentId),
-      );
-      expect(session).toBeDefined();
-      expect(isMarked(session as never, test.home)).toBe(true);
-      expect(session?.agentId).toBe(agentId);
+      expect(window).toMatchObject({
+        owner: OWNER,
+        workspaceId,
+        kind: "agent",
+      });
 
-      // Kill the Agent's process, not its session. tmux takes the session
+      // Kill the Agent's process, not its window. tmux takes the window
       // with it, and the next list is the only signal the row needs. C-c
       // is a signal only once the command has the pane's terminal as its
       // own (tmux names it then): typed before, on a loaded machine, it was
       // input nobody read, and the command ran on.
-      await untilRunning(test.socket, agentSessionName(agentId), [
+      await untilRunning(test.socket, ptyWindowTarget(agentId), [
         "sh",
         "sleep",
       ]);
       tmuxOutside(test.socket, [
         "send-keys",
         "-t",
-        agentSessionName(agentId),
+        ptyWindowTarget(agentId),
         "C-c",
       ]);
       await untilGone(sessions, agentId);
@@ -2186,7 +2339,9 @@ describe.skipIf(TMUX === undefined)(
 
     it("carries the profile's environment into the Agent's pane", async () => {
       const test = fixture("agentenv");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
       const marker = join(test.home, "agent-env.txt");
@@ -2205,6 +2360,7 @@ describe.skipIf(TMUX === undefined)(
           ],
           env: { DEVHUB_TEST_VALUE: "carried" },
         },
+        runs: "cli",
       });
       expect(await paneWrote(marker)).toBe("carried");
 
@@ -2229,8 +2385,7 @@ describe.skipIf(TMUX === undefined)(
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab3";
       await test.runtime.ensure(SCRATCH_TARGET);
 
-      await test.runtime.launchAgent(
-        {
+      await launchAgent(test.runtime, {
           machine: "local",
           agentId,
           workspaceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
@@ -2247,18 +2402,16 @@ describe.skipIf(TMUX === undefined)(
       for (const argv of test.tmuxArgvs())
         expect(argv.join("\0")).not.toContain(value);
       expect(
-        sessionEnvironment(
-          test.socket,
-          agentSessionName(agentId),
-          "CURSOR_API_KEY",
-        ),
+        sessionEnvironment(test.socket, PTY_SESSION, "CURSOR_API_KEY"),
       ).toBeUndefined();
       expect(launchFiles(test.home)).toEqual([]);
     });
 
     it("reads an Agent's own screen and title, and only that Agent's", async () => {
       const test = fixture("agentcap");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4";
       const other = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
@@ -2278,6 +2431,7 @@ describe.skipIf(TMUX === undefined)(
           ],
           env: {},
         },
+        runs: "cli",
       });
       await untilTitle(sessions, agentId);
       const screen = (await sessions.round("local", [agentId])).screens.get(
@@ -2397,15 +2551,12 @@ describe.skipIf(TMUX === undefined)(
       await test.runtime.ensure(
         workspaceTarget("local", workspaceId, test.home),
       );
-      await test.runtime.launchAgent(
-        { machine: "local", agentId, workspaceId, root: test.home },
+      await launchAgent(test.runtime, { machine: "local", agentId, workspaceId, root: test.home },
         { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
       );
 
-      const live = await test.runtime.listAgents(test.cancel);
-      expect(live.map((one) => one.record.sessionName)).toContain(
-        agentSessionName(agentId),
-      );
+      const live = await listAgents(test.runtime);
+      expect(live.map((one) => one.id)).toContain(agentId);
 
       // The pre-existing sessions are still the ones that were there: adopting
       // them must not have replaced or renamed anything.
@@ -2435,7 +2586,9 @@ describe.skipIf(TMUX === undefined)(
      */
     it("types queued text into an Agent once its prompt has settled", async () => {
       const test = fixture("inject");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const detector = new AgentStatusDetector();
       const queue = new AgentInjectionQueue();
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5";
@@ -2491,6 +2644,7 @@ describe.skipIf(TMUX === undefined)(
           args: [script, screenFile, landed],
           env: {},
         },
+        runs: "cli",
       });
 
       const text =
@@ -2516,7 +2670,7 @@ describe.skipIf(TMUX === undefined)(
           }
           const due = queue.due(agentId, status);
           if (due !== undefined) {
-            await sessions.inject("local", agentId, workspaceId, due.text);
+            await sessions.inject("local", agentId, due.text);
             queue.sent(agentId, { kind: "terminal" });
             sends += 1;
             sentAt = Date.now();
@@ -2630,7 +2784,9 @@ describe.skipIf(TMUX === undefined)(
      */
     it("gives an Agent a blank pane title, and leaves a workspace's alone", async () => {
       const test = fixture("panetitle");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
       await test.runtime.ensure(SCRATCH_TARGET);
@@ -2644,9 +2800,10 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         root: test.home,
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        runs: "cli",
       });
 
-      expect(paneTitle(test.socket, agentSessionName(agentId))).toBe("");
+      expect(paneTitle(test.socket, ptyWindowTarget(agentId))).toBe("");
       // tmux's own default, untouched: the host name it gives every new pane.
       expect(
         paneTitle(test.socket, `ws-${workspaceDigest(test.home).slice(0, 20)}`),
@@ -2654,13 +2811,15 @@ describe.skipIf(TMUX === undefined)(
     });
 
     /**
-     * An Agent session is not a tmux the user drives, so it carries no status
+     * The PTY session is not a tmux the user drives, so it carries no status
      * bar; the sessions the user *does* drive are left as their own config
      * made them.
      */
     it("turns the status bar off for an Agent, and leaves it alone elsewhere", async () => {
       const test = fixture("agentstatus");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb7";
       await test.runtime.ensure(SCRATCH_TARGET);
@@ -2674,9 +2833,10 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         root: test.home,
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        runs: "cli",
       });
 
-      expect(sessionStatus(test.socket, agentSessionName(agentId))).toBe("off");
+      expect(sessionStatus(test.socket, PTY_SESSION)).toBe("off");
       // Scratch and the workspace terminal are the user's own tmux. DevHub
       // sets nothing on them — an unset session option reads as empty — so
       // whatever the user's own config asked for is what they get, which with
@@ -2689,47 +2849,6 @@ describe.skipIf(TMUX === undefined)(
         ),
       ).toBe("");
       expect(effectiveStatus(test.socket, SCRATCH_SESSION)).toBe("on");
-    });
-
-    /**
-     * The rule is stated wherever ownership is proven, not only at creation,
-     * so an Agent session left over from a build that did not know about it is
-     * corrected the next time DevHub opens it.
-     */
-    it("takes the status bar off an Agent session an older build created", async () => {
-      const test = fixture("agentmigrate");
-      const sessions = new AgentSessions(localAdapter(test.runtime));
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8";
-      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb8";
-      await test.runtime.ensure(SCRATCH_TARGET);
-      await sessions.launch({
-        machine: "local",
-        agentId,
-        workspaceId,
-        root: test.home,
-        command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
-      });
-
-      // Put the session back into the state an older build would have left it.
-      tmuxOutside(test.socket, [
-        "set-option",
-        "-t",
-        agentSessionName(agentId),
-        "status",
-        "on",
-      ]);
-      expect(sessionStatus(test.socket, agentSessionName(agentId))).toBe("on");
-
-      // The path every open takes.
-      await test.runtime.ensure({
-        kind: "agent",
-        machine: "local",
-        agentId,
-        workspaceId,
-        root: test.home,
-      });
-
-      expect(sessionStatus(test.socket, agentSessionName(agentId))).toBe("off");
     });
   },
 );
@@ -2917,21 +3036,22 @@ describe.skipIf(TMUX === undefined)(
       expect(sessionNames(test.socket)).toEqual([SCRATCH_SESSION]);
     });
 
-    // The launch creates the session and the attach finds it. When the launch
-    // did not happen, the attach is what reported the trouble —
-    // `ensureSyncOnSocket` refuses to create an Agent's session, because a
-    // missing one means the Agent ended — so a create that never ran arrived
-    // as a conflict on a host where nothing was in conflict.
-    it("creates an Agent's session there, and then attaches to it", async () => {
+    // The launch creates the PTY and the view finds it. When the launch did
+    // not happen, the view is what reported the trouble — a missing PTY
+    // means the Agent ended — so a create that never ran arrived as a
+    // conflict on a host where nothing was in conflict.
+    it("creates an Agent's PTY there, and then finds it to show", async () => {
       const test = remoteFixture("remote-agent");
       mkdirSync(join(test.home, "api"), { recursive: true });
       const root = realpathSync(join(test.home, "api"));
       const workspaceId = "00000000-0000-4000-8000-0000000000c2";
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac2";
-      const sessions = new AgentSessions((machine) => {
-        expect(machine).toBe(REMOTE);
-        return Promise.resolve(test.runtime);
-      });
+      const sessions = new AgentSessions(
+        tmuxPtyServers((machine) => {
+          expect(machine).toBe(REMOTE);
+          return Promise.resolve(test.runtime);
+        }),
+      );
 
       await sessions.launch({
         machine: REMOTE,
@@ -2939,22 +3059,24 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
         root,
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        runs: "cli",
       });
 
-      expect(sessionNames(test.socket)).toEqual([agentSessionName(agentId)]);
+      // The server is brought up with its anchor, as every server is.
+      expect([...sessionNames(test.socket)].sort()).toEqual(
+        [PTY_SESSION, SCRATCH_SESSION].sort(),
+      );
       expect((await sessions.list(REMOTE)).map((one) => one.agentId)).toEqual([
         agentId,
       ]);
-      // The attach, which is what failed live: it must find the session the
-      // launch made rather than refuse the target.
-      await test.runtime.ensure({
-        kind: "agent",
-        machine: REMOTE,
-        agentId,
-        workspaceId,
-        root,
-      });
-      expect(sessionNames(test.socket)).toEqual([agentSessionName(agentId)]);
+      // The look a view takes before it shows the Agent, which is what
+      // failed live: it must find the PTY the launch made.
+      expect(
+        (await test.runtime.ptyList([])).windows.map((one) => one.id),
+      ).toEqual([agentId]);
+      expect([...sessionNames(test.socket)].sort()).toEqual(
+        [PTY_SESSION, SCRATCH_SESSION].sort(),
+      );
     });
   },
 );
@@ -2982,7 +3104,9 @@ describe.skipIf(TMUX === undefined)(
       const root = realpathSync(test.home);
       const directory = agentStateDirectory(root, "0123456789ab", agentId);
       mkdirSync(directory, { recursive: true });
-      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const sessions = new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      );
       await test.runtime.ensure(SCRATCH_TARGET);
       await sessions.launch({
         machine: "local",
@@ -2994,6 +3118,7 @@ describe.skipIf(TMUX === undefined)(
           args: [FAKE_AGENT],
           env: {},
         }),
+        runs: "host",
       });
       return {
         test,
@@ -3027,7 +3152,7 @@ describe.skipIf(TMUX === undefined)(
       const rest: JournalLine[] = [];
       for await (const line of lines) rest.push(line);
       expect(rest).toEqual([]);
-      expect(await test.runtime.listAgents()).toEqual([]);
+      expect(await listAgents(test.runtime)).toEqual([]);
       expect(await link.ending()).toMatchObject({ kind: "vanished" });
       expect(existsSync(join(directory, "exit"))).toBe(false);
     });
@@ -3042,7 +3167,9 @@ describe.skipIf(TMUX === undefined)(
       const stored = join(root, "openai-key");
       writeFileSync(stored, value, { mode: 0o600 });
       await test.runtime.ensure(SCRATCH_TARGET);
-      await new AgentSessions(localAdapter(test.runtime)).launch({
+      await new AgentSessions(
+        tmuxPtyServers(localAdapter(test.runtime)),
+      ).launch({
         machine: "local",
         agentId,
         workspaceId: "00000000-0000-4000-8000-0000000000f0",
@@ -3059,6 +3186,7 @@ describe.skipIf(TMUX === undefined)(
           },
           { K: { kind: "file", path: stored } },
         ),
+        runs: "host",
       });
       const lines = new HostLink(localRuntime(), directory).lines(
         0,
@@ -3082,10 +3210,10 @@ describe.skipIf(TMUX === undefined)(
       // The session goes when its command does, which is the host writing
       // its ending and returning: the reconcile round's one signal.
       for (let attempt = 0; attempt < 100; attempt += 1) {
-        if ((await test.runtime.listAgents()).length === 0) break;
+        if ((await listAgents(test.runtime)).length === 0) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      expect(await test.runtime.listAgents()).toEqual([]);
+      expect(await listAgents(test.runtime)).toEqual([]);
       const ending = await link.ending();
       expect(ending).toMatchObject({ kind: "exited", code: 3 });
       expect(ending.stderrTail).toContain("fake-agent: exiting with 3");
@@ -3142,7 +3270,7 @@ describe.skipIf(TMUX === undefined)(
     ) {
       const reports: string[] = [];
       const wiring = wireAgents({
-        runtimeFor: localAdapter(tmux),
+        ptys: tmuxPtyServers(localAdapter(tmux)),
         model: () => model,
         machineOf: () => "local",
         machineRuntime: () => machine,

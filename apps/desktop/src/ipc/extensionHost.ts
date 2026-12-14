@@ -963,6 +963,7 @@ export interface LspDiagnostic {
 	readonly message: string;
 	readonly source?: string;
 	readonly code?: string;
+	readonly tags?: readonly ("unnecessary" | "deprecated")[];
 }
 
 /**

@@ -26,86 +26,12 @@ import { WorktreeCloseSheet } from "./WorktreeCloseSheet";
 import { TabPickerSheet } from "./TabPickerSheet";
 import { AgentActionsSheet } from "./AgentActionsSheet";
 import { ChordHelpSheet } from "./ChordHelpSheet";
-import { builtinRegistry } from "../../editor/core/builtins";
-import { CommandLine } from "../../editor/page/CommandLine";
-import { editorCommandNames } from "../../editor/page/lineCompletion";
-import { documentCommands } from "../window/documentCommands";
-import { documentLineServices } from "../window/documentLine";
-import { FALLBACK_ERROR } from "../failure";
 import { QuickPickSheet } from "./QuickPickSheet";
 import { RecentlyClosedSheet } from "./RecentlyClosedSheet";
 import { NotificationHistorySheet } from "./NotificationHistorySheet";
 import { ThemePreviewSheet } from "./ThemePreviewSheet";
 import { VoiceConsentPicker } from "../voice/VoiceConsent";
 import { TrustReviewSheet } from "./TrustReviewSheet";
-
-/**
- * `<D-q>:`'s command line (`editor/page/CommandLine.tsx`), mounted on the
- * modal layer as a sheet: no Editor is its context, so the Editor's
- * commands are named and refused with why. Its line goes back to main as
- * the modal's answer; main runs it, and a refusal opens it again.
- */
-function CommandLineModal({
-  id,
-  request,
-}: {
-  readonly id: string;
-  readonly request: Extract<OpenModal["request"], { kind: "command-line" }>;
-}) {
-  const dismiss = (line?: string) => {
-    close(id, line);
-  };
-  return (
-    <div
-      className="mac-scrim mac"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) dismiss();
-      }}
-    >
-      <section
-        className="mac-sheet command-line-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label="コマンドライン"
-      >
-        <CommandLine
-          kind=":"
-          start={request.start}
-          note={
-            request.note === undefined
-              ? undefined
-              : { text: request.note, error: true }
-          }
-          context={{
-            target: undefined,
-            entries: () => Promise.resolve(request.entries),
-            editorCommands: [
-              ...editorCommandNames(builtinRegistry()),
-              ...request.extensionEditorCommands.map((name) => ({
-                name,
-                range: false,
-              })),
-            ],
-            history: request.history,
-            runDevHub: dismiss,
-            cancel: dismiss,
-            commands: documentCommands,
-            shared: documentLineServices((refused) => {
-              shellBridge().raiseFailure({
-                ...FALLBACK_ERROR,
-                module: "editor",
-                summary: refused,
-                timestampMs: Date.now(),
-                actions: [],
-              });
-            }),
-          }}
-        />
-      </section>
-    </div>
-  );
-}
 
 /** Take one modal off screen, with the answer if it asked for one. */
 function close(id: string, response?: number | string): void {
@@ -200,8 +126,6 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
           }}
         />
       );
-    case "command-line":
-      return <CommandLineModal id={id} request={request} />;
     case "quick-pick":
       return (
         <QuickPickSheet

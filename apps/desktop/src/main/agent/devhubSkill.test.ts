@@ -15,6 +15,7 @@ import {
 	writeDevhubSkill,
 	terminalSkillText,
 	browserSkillText,
+	memberSkillText,
 } from "./devhubSkill.js";
 import { configSkillText } from "./configSkill.js";
 
@@ -81,36 +82,50 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("**A subagent is not a DevHub agent.**");
 	});
 
-	it("says how to show and drive the workspace's terminal, and find a pane the person split", () => {
+	it("says how to run in, show and drive the workspace's terminal through pane and term, and find a pane the person split", () => {
 		// Its own on-demand skill, not /devhub's.
-		expect(devhubSkillText(skill.cli)).not.toContain("capture-pane");
+		expect(devhubSkillText(skill.cli)).not.toContain("term capture");
 		const text = terminalSkillText(skill.cli);
 		expect(text).toContain("name: devhub-terminal");
-		expect(text).toContain("terminal open [--focus]");
-		expect(text).not.toContain("terminal bring");
-		expect(text).toContain("terminal status");
-		expect(text).toContain("terminal close");
+		expect(text).toContain("devhub --tell term run -- npm test");
+		expect(text).toContain("term run --detach");
+		expect(text).toContain("term wait r1a2b3c4d --text");
+		expect(text).toContain("pane show terminal");
+		expect(text).toContain("pane hide");
+		expect(text).toContain("devhub --tell pane list");
+		expect(text).toContain("term keys r1a2b3c4d '<CR>'");
 		// Where an agent is told to build and test: the toolchain, by the CLI.
 		expect(text).toContain(`"${skill.cli}" toolchain -- cargo test`);
-		expect(text).toContain('send-keys -t "$P" -l --');
-		expect(text).toContain("capture-pane -p");
 		// "The terminal on the right" is the workspace's, in the right area.
 		expect(text).toContain("右のターミナル");
 		expect(text).toContain("Cmd+Q V");
 		// A pane the person split inside it is found by position.
-		expect(text).toContain("list-panes -s -t");
-		expect(text).toContain("#{pane_left}");
 		expect(text).toContain("右下のペーン");
 		expect(text).toContain("bottom-right");
 		expect(text).toContain("ask which one");
-		// Nothing of the pane tree is left.
-		expect(text).not.toContain("terminal resolve");
-		expect(text).not.toContain("terminal list");
-		expect(text).not.toContain("--split");
+		// The master's panes: what asks first, and that no answer is no.
+		expect(text).toContain("asks the master");
+		expect(text).toContain("no answer is no");
+		// The old verbs and the handle are gone.
+		expect(text).not.toContain("terminal open");
+		expect(text).not.toContain("terminal status");
+		expect(text).not.toContain("send-keys");
+		expect(text).not.toContain("capture-pane");
 		expect(text).not.toContain("Cmd+Q S");
 		// The template literal kept its own quoting: no stray backslash.
 		expect(text).not.toContain("\\`");
 		expect(codexDevhubInstructions(skill)).toContain("devhub-terminal");
+	});
+
+	it("never names the backend: no skill text says tmux", () => {
+		for (const text of [
+			devhubSkillText(skill.cli),
+			terminalSkillText(skill.cli),
+			browserSkillText(skill.cli),
+			memberSkillText(skill.cli),
+			codexDevhubInstructions(skill),
+		])
+			expect(text).not.toMatch(/tmux/iu);
 	});
 
 	it("says how to use the browser: Playwright MCP's verbs, no waiting of its own, off until switched on", () => {

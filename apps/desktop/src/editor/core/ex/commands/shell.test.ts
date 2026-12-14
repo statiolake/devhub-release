@@ -55,6 +55,7 @@ class FakeShell implements ShellHost {
 // `:r` and `:w` are E3's: stand-ins that route to this file's helpers.
 const read = defineEx({
   name: "read",
+  title: "read",
   abbrev: "r",
   range: true,
   zero: true,
@@ -69,6 +70,7 @@ const read = defineEx({
 });
 const write = defineEx({
   name: "write",
+  title: "write",
   abbrev: "w",
   range: true,
   bang: true,

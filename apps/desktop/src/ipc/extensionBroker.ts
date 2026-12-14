@@ -220,6 +220,12 @@ export interface ExtensionCommandWire {
 	readonly task: readonly TaskEntryManifest[];
 }
 
+/** A command a part registers (`commands.register`): its id, and what it says it does. */
+export interface RegisteredCommandWire {
+	readonly id: string;
+	readonly title?: string;
+}
+
 /** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`). */
 export interface EditorCommandWire {
 	readonly repository: string;
@@ -598,16 +604,17 @@ export interface BrokerMethods {
 		readonly result: null;
 	};
 	/**
-	 * Main asks the ids an extension's part registers (`commands.register`)
-	 * for `workspace`, starting it as a command would: the command line's
-	 * `user:` entries (`model/commandLineEntries.ts`).
+	 * Main asks the commands an extension's part registers
+	 * (`commands.register`: the id, and the title it gives) for `workspace`,
+	 * starting it as a command would: the command line's `user:` entries
+	 * (`model/commandLineEntries.ts`).
 	 */
 	"command/list": {
 		readonly params: {
 			readonly workspace: string;
 			readonly extension: string;
 		};
-		readonly result: { readonly candidates: readonly string[] };
+		readonly result: { readonly commands: readonly RegisteredCommandWire[] };
 	};
 	/**
 	 * The broker asks main to name files in another place: a

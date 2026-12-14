@@ -168,15 +168,75 @@ function behindText(roles: EditorRoles, color: string, start: number): string {
   return mix(bg, color, 0.1);
 }
 
+const SEVERITIES: ReadonlySet<string> = new Set([
+  "error",
+  "warning",
+  "info",
+  "hint",
+]);
+
+/** A completion's kind in the colour the buffer gives what it names (Atom's
+ *  autocomplete: a function's icon is the functions' colour), from the
+ *  token rules: Monaco's `symbolIcon.<kind>Foreground`, as many kinds as
+ *  it has, each from the scope that names it. */
+const KIND_SCOPES: readonly (readonly [kind: string, scope: string])[] = [
+  ["function", "entity.name.function"],
+  ["method", "entity.name.function"],
+  ["constructor", "entity.name.function"],
+  ["event", "entity.name.function"],
+  ["class", "entity.name.type"],
+  ["interface", "entity.name.type"],
+  ["struct", "entity.name.type"],
+  ["typeParameter", "entity.name.type"],
+  ["enumerator", "entity.name.type"],
+  ["module", "entity.name.namespace"],
+  ["namespace", "entity.name.namespace"],
+  ["package", "entity.name.namespace"],
+  ["field", "variable.other.property"],
+  ["property", "variable.other.property"],
+  ["key", "variable.other.property"],
+  ["variable", "variable"],
+  ["reference", "variable"],
+  ["constant", "constant"],
+  ["enumeratorMember", "constant"],
+  ["number", "constant.numeric"],
+  ["boolean", "constant.language"],
+  ["null", "constant.language"],
+  ["value", "constant"],
+  ["keyword", "keyword"],
+  ["operator", "keyword"],
+  ["snippet", "keyword"],
+  ["string", "string"],
+  ["text", "comment"],
+  ["file", "comment"],
+  ["folder", "comment"],
+  ["unit", "constant"],
+  ["color", "constant"],
+  ["array", "variable"],
+  ["object", "variable"],
+];
+
+function kindColors(roles: EditorRoles): Record<string, string> {
+  const fg = roles.colors["editor.foreground"];
+  const colorOf = (scope: string): string =>
+    roles.tokenColors.find((rule) => rule.scope.includes(scope))?.foreground ??
+    fg;
+  return Object.fromEntries(
+    KIND_SCOPES.map(([kind, scope]) => [
+      `symbolIcon.${kind}Foreground`,
+      colorOf(scope),
+    ]),
+  );
+}
+
 export function editorTheme(theme: Theme): EditorTheme {
   const roles = editorRoles(theme);
   const c = roles.colors;
   const bg = c["editor.background"];
   const fg = c["editor.foreground"];
   const clear = "#00000000";
-  // Monaco's widgets (the suggest widget) in the look of the
-  // command line's completion menu: one surface and one selected row, given
-  // to `editor.css` as `--devhub-editor-widget` and `-widget-selected`.
+  // Monaco's widgets' colours as Monaco's theme wants them; `editor.css`
+  // draws them in the design language's tokens over these.
   const widget = mix(bg, fg, 0.06);
   const accent = c.focusBorder;
   const selected = mix(widget, accent, 0.28);
@@ -235,6 +295,7 @@ export function editorTheme(theme: Theme): EditorTheme {
       "editorSuggestWidget.highlightForeground": accent,
       "editorSuggestWidget.focusHighlightForeground": accent,
       "list.hoverBackground": mix(widget, fg, 0.06),
+      ...kindColors(roles),
       // A diff: the side-by-side diff editor's grounds; the inline
       // view draws the same roles as decorations (the properties below).
       "diffEditor.insertedLineBackground":
@@ -252,8 +313,6 @@ export function editorTheme(theme: Theme): EditorTheme {
   return {
     monaco,
     properties: {
-      "--devhub-editor-background": bg,
-      "--devhub-editor-foreground": fg,
       // DevHub's block carets are drawn behind the text: the cursor colour,
       // as far toward the ground as keeps the character readable on it.
       "--devhub-editor-caret": behindText(
@@ -275,25 +334,15 @@ export function editorTheme(theme: Theme): EditorTheme {
         c["editor.rangeHighlightBackground"],
         0.35,
       ),
-      // The status lines and the tab line.
-      "--devhub-editor-status": c["statusBar.background"],
-      "--devhub-editor-status-inactive": c["tab.inactiveBackground"],
-      "--devhub-editor-status-ink": c["statusBar.foreground"],
-      "--devhub-editor-status-ink-inactive": c["tab.inactiveForeground"],
-      "--devhub-editor-border": c["editorGroup.border"],
-      "--devhub-editor-accent": c.focusBorder,
-      "--devhub-editor-widget": widget,
-      "--devhub-editor-widget-selected": selected,
-      "--devhub-editor-error": c["editorError.foreground"],
-      "--devhub-editor-warn": c["editorWarning.foreground"],
       "--devhub-editor-diff-inserted": c["diffEditor.insertedLineBackground"],
       "--devhub-editor-diff-removed": c["diffEditor.removedLineBackground"],
-      // An extension's decorations (`editor.decorations`): `ui.theme()`'s roles.
+      // An extension's decorations (`editor.decorations`): `ui.theme()`'s
+      // roles that are not a severity (a severity is the design language's
+      // `--severity-*`, `tokens.css`).
       ...Object.fromEntries(
-        Object.entries(extensionRoles(theme)).map(([role, color]) => [
-          `--devhub-editor-role-${role}`,
-          color,
-        ]),
+        Object.entries(extensionRoles(theme))
+          .filter(([role]) => !SEVERITIES.has(role))
+          .map(([role, color]) => [`--devhub-editor-role-${role}`, color]),
       ),
     },
   };

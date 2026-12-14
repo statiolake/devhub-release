@@ -47,13 +47,18 @@ import {
   suggestInternals,
   type SuggestInternals,
 } from "../monaco/load";
-import { editorOptions } from "../monaco/options";
-import { THEME_NAME, wornEditorTheme } from "../monaco/theme";
+import { editorOptions, fontOptions } from "../monaco/options";
+import {
+  subscribeEditorTheme,
+  THEME_NAME,
+  wornEditorTheme,
+} from "../monaco/theme";
 import { MonacoBuffer } from "../monaco/buffer";
 import { MonacoView } from "../monaco/view";
 import { registerAsLine } from "../core/cmdline";
 import { registerCompletion, windowMenu } from "./completion";
 import { lineFeatures, type LineCompleter } from "./lineFeatures";
+import { lineDrawn } from "./lineLayer";
 import { personKeymap } from "./personKeymap";
 import { ServerFailures } from "./serverFailures";
 
@@ -121,18 +126,17 @@ export class LineEditor {
       monaco.languages.register({ id: LINE_LANGUAGE });
       registered = true;
     }
+    // The line is made at once, whatever has come yet: keys typed straight
+    // after the key that opened it are its own. The Editor's look comes
+    // with its theme, worn now or when it is (`wearTheme`).
     const theme = wornEditorTheme();
-    if (theme === undefined)
-      throw new Error(
-        "the command line was made before the Editor's theme was worn",
-      );
     const value = [...options.history, options.start].join("\n");
     this.#model = monaco.editor.createModel(value, LINE_LANGUAGE);
     this.#text = options.start;
     this.#editor = monaco.editor.create(options.root, {
       ...editorOptions(this.#model),
       model: this.#model,
-      theme: THEME_NAME,
+      ...(theme === undefined ? {} : { theme: THEME_NAME }),
       lineNumbers: "off",
       glyphMargin: false,
       folding: false,
@@ -145,12 +149,9 @@ export class LineEditor {
       automaticLayout: true,
       fixedOverflowWidgets: true,
       // The Editor's font, wherever the line is: one fact (`wearEditorTheme`).
-      fontFamily: theme.fontFamily,
-      fontSize: theme.fontSize,
+      ...(theme === undefined ? {} : fontOptions(theme)),
     });
-    // One line shows, whole: the root is one line of the editor high, so
-    // the lines run before (above it, as history) never show a sliver.
-    options.root.style.height = `${String(this.#editor.getOption(monaco.editor.EditorOption.lineHeight))}px`;
+    this.#fitHeight();
     lines -= 1;
     const buffer = new MonacoBuffer(lines, this.#model);
     const view = new MonacoView(this.#editor);
@@ -230,9 +231,29 @@ export class LineEditor {
         clipboardText: () => "",
       }),
     );
+    // The theme worn later (it came after the line opened, or changed):
+    // the Editor's font, and the line as high as one of its lines.
+    const unsubscribe = subscribeEditorTheme(() => {
+      const worn = wornEditorTheme();
+      if (worn === undefined) return;
+      this.#editor.updateOptions(fontOptions(worn));
+      this.#fitHeight();
+    });
+    this.#disposables.push({
+      dispose: () => {
+        unsubscribe();
+      },
+    });
     options.root.classList.add(LINE_EDITOR);
     made.set(options.root, this);
-    this.#editor.focus();
+  }
+
+  /**
+   * One line shows, whole: the root is one line of the editor high, so the
+   * lines run before (above it, as history) never show a sliver.
+   */
+  #fitHeight(): void {
+    this.options.root.style.height = `${String(this.#editor.getOption(monaco.editor.EditorOption.lineHeight))}px`;
   }
 
   /** The cursor's line, as it would be run. */
@@ -422,5 +443,50 @@ export class LineEditor {
 
   #close(): void {
     this.#closed = true;
+  }
+}
+
+/**
+ * Make one line out of sight, without the keys, type a key in it and drop
+ * it: the first Monaco editor of a document and the line's own first run
+ * (its engine, its listeners, a key typed) cost some 120 ms once, which
+ * every later line does not pay. Done as the document can first open a
+ * line (`DocumentCommandLine`, before it says how), and before any Editor
+ * is drawn: every line opened, the first `:` or `<D-q>:` too, comes after
+ * it, whenever the person types, so it is drawn as soon as every later
+ * one. Monaco's first editor is then made before an Editor's, a code
+ * view's or a picker's preview too. Never beside a real line: one drawn
+ * first skips it.
+ */
+export function prepareLine(doc: Document): void {
+  // A line opened first was made already: none beside it, which could
+  // take its keys or its focus.
+  if (lineDrawn(doc)) return;
+  const root = doc.createElement("div");
+  root.style.cssText =
+    "position: fixed; top: 0; left: -10000px; width: 400px; visibility: hidden";
+  doc.body.append(root);
+  try {
+    const line = new LineEditor({
+      root,
+      history: [],
+      start: "",
+      complete: (_text, caret) => ({ from: caret, to: caret, items: [] }),
+      submit: () => undefined,
+      cancel: () => undefined,
+      say: () => undefined,
+      commands: {
+        run: () => {
+          throw new Error("a line made ahead runs nothing");
+        },
+      },
+      optionIsMeta: () => false,
+    });
+    // A key through it, as the first typed after `:` goes: its engine's
+    // and Monaco's paths for an edit run once here.
+    line.key("x");
+    line.dispose();
+  } finally {
+    root.remove();
   }
 }

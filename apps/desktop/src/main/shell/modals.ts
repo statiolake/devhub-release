@@ -133,30 +133,28 @@ export class Modals {
 	}
 
 	/**
-	 * Put up the command line and wait for the line to run: its text, or
-	 * `undefined` when it was closed without running (`<C-c>`, replaced).
-	 */
-	async line(
-		request: Extract<ModalRequest, { kind: "command-line" }>,
-	): Promise<string | undefined> {
-		const id = this.openModal(request);
-		return new Promise<string | undefined>((resolve) => {
-			this.pending.set(id, (response) => {
-				resolve(typeof response === "string" ? response : undefined);
-			});
-		});
-	}
-
-	/**
 	 * Put a page's question up in the quick pick and wait for the answer:
 	 * the row's index for a select, the text for an input, -1 when the
 	 * person cancelled (Escape, or the sheet replaced by another).
 	 */
 	async ask(request: QuickPickRequestWire): Promise<number | string> {
+		return this.askOpen(request).answer;
+	}
+
+	/**
+	 * `ask`, with the sheet's id: what takes it down unanswered
+	 * (`closeModal`) when the question is answered somewhere else — from
+	 * the `devhub` CLI (`pane answer`).
+	 */
+	askOpen(request: QuickPickRequestWire): {
+		readonly id: string;
+		readonly answer: Promise<number | string>;
+	} {
 		const id = this.openModal({ kind: "quick-pick", ...request });
-		return new Promise<number | string>((resolve) => {
+		const answer = new Promise<number | string>((resolve) => {
 			this.pending.set(id, resolve);
 		});
+		return { id, answer };
 	}
 
 	/**

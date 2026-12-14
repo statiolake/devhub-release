@@ -14,6 +14,8 @@
  * request names.
  */
 
+import { readArgs } from "../../../model/commandLine.js";
+import { TERM_DECLARATION } from "../../../model/paneCommands.js";
 import { browserReadsStdin } from "../../browser/cliCommand.js";
 import { posix } from "node:path";
 import { expandPath } from "../resolve.js";
@@ -56,6 +58,8 @@ export function tellFromWords(
 	home: string,
 	stdin: string | undefined,
 	files?: Readonly<Record<string, string>>,
+	/** The backend's name for the pane the asking `devhub` runs in. */
+	pane?: string,
 ): TellWords {
 	const parsed = parseTellArguments(argv);
 	if (parsed.kind === "invalid") return parsed;
@@ -71,6 +75,17 @@ export function tellFromWords(
 		command = withStdinText(command, stdin);
 	}
 	command = expandTellPaths(command, cwd, home);
+	if (
+		command.verb === "pane" ||
+		command.verb === "pane-read" ||
+		command.verb === "term" ||
+		command.verb === "term-read"
+	)
+		command = {
+			...command,
+			cwd,
+			...(pane === undefined ? {} : { self: pane }),
+		};
 	if (command.verb === "browser") command = { ...command, cwd };
 	const wanted = attachedPaths(command);
 	if (wanted.length > 0) {
@@ -317,11 +332,11 @@ export const STDIN_TEXT_FIELDS: {
 	sessions: [],
 	"session-meta": [],
 	"agent-resume": ["prompt"],
-	"terminal-open": [],
-	"terminal-status": [],
+	pane: "own",
+	"pane-read": "own",
+	term: "own",
+	"term-read": "own",
 	browser: "own",
-	"terminal-close": [],
-	"terminal-panes": [],
 	commands: [],
 	usage: [],
 	"secrets-set": "own",
@@ -438,6 +453,12 @@ export function withStdinText(
 		case "browser":
 			// Exactly as piped: the text an Agent types, or the function it runs.
 			return browserReadsStdin(command.words) ? { ...command, stdin } : command;
+		case "pane":
+		case "pane-read":
+		case "term":
+		case "term-read":
+			// As piped: `paste` keeps its last newline, `type` drops the pipe's.
+			return paneReadsStdin(command.words) ? { ...command, stdin } : command;
 		case "secrets-set":
 			// A key has no whitespace of its own: a pasted line's ends are not it.
 			return { ...command, value: stdin.trim() };
@@ -458,7 +479,20 @@ function readsStdin(command: TellCommand): boolean {
 			return browserReadsStdin(command.words);
 		case "secrets-set":
 			return true;
+		case "pane":
+		case "pane-read":
+		case "term":
+		case "term-read":
+			return paneReadsStdin(command.words);
 		default:
 			return stdinFieldsOf(command).length > 0;
 	}
+}
+
+/** `term type <pane> -` and `term paste <pane> -`: the text is what is piped in. */
+function paneReadsStdin(words: readonly string[]): boolean {
+	if (words[0] !== "type" && words[0] !== "paste") return false;
+	const read = readArgs(TERM_DECLARATION, words);
+	const text = read.kind === "run" ? read.invocation.arguments.text : undefined;
+	return Array.isArray(text) && text.length === 1 && text[0] === "-";
 }

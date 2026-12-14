@@ -20,6 +20,12 @@
 #   status.
 # Xvfb picks a free display itself (`-displayfd`, under its own lock files),
 # so runs side by side do not race for one.
+#
+# Bash reaps what it starts as soon as it ends, and a pid it held may be
+# another process's by the time a signal is due. So Xvfb and the command
+# each write their own pid before they begin, and are signalled only while
+# that is still the process (`ownedProcess.testKit.ts`); whether one is still
+# running is bash's own record of its jobs, not a probe of the pid.
 set -uo pipefail
 
 screen="1280x1024x24"
@@ -40,19 +46,41 @@ for fd in /dev/fd/*; do
 	eval "exec $fd>&-" 2>/dev/null
 done
 
+kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/apps/desktop/src/main/ownedProcess.testKit.ts"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/with-xvfb-XXXXXX")"
 xvfb=""
 child=""
+
+# Whether the job of pid $1 is still running, by bash's record of it.
+running() {
+	jobs -rp | grep -qx "$1"
+}
+
+# Signal $1 to the job of pid $2, which wrote its pid to $3 as it began: once
+# it has, and while it is still that process; whether it was sent. One not
+# sent is said, and never waited for.
+signal() {
+	while [ ! -s "$3" ] && running "$2"; do sleep 0.01; done
+	[ -s "$3" ] || return 1
+	node "$kit" signal "$1" "$(node "$kit" identify-from "$3")" && return 0
+	running "$2" &&
+		echo "with-xvfb.sh: SIG$1 not passed on to pid $2: it is not the process that wrote $3" >&2
+	return 1
+}
+
 finish() {
 	if [ -n "$xvfb" ]; then
-		kill -TERM "$xvfb" 2>/dev/null
-		wait "$xvfb" 2>/dev/null
+		# Waited for once told to end; else its PR_SET_PDEATHSIG ends it as
+		# this script exits.
+		signal TERM "$xvfb" "$scratch/xvfb.pid" && wait "$xvfb" 2>/dev/null
 	fi
 	rm -rf "$scratch"
 }
 trap finish EXIT
 
-setpriv --pdeathsig KILL -- Xvfb -displayfd 3 -screen 0 "$screen" -nolisten tcp \
+# shellcheck disable=SC2016 # expanded by that sh
+sh -c 'echo "$$" >"$0"; exec "$@"' "$scratch/xvfb.pid" \
+	setpriv --pdeathsig KILL -- Xvfb -displayfd 3 -screen 0 "$screen" -nolisten tcp \
 	3>"$scratch/display" </dev/null >"$scratch/xvfb.log" 2>&1 &
 xvfb=$!
 
@@ -61,7 +89,7 @@ display=""
 for _ in $(seq 1 600); do
 	read -r display <"$scratch/display" 2>/dev/null
 	[ -n "$display" ] && break
-	kill -0 "$xvfb" 2>/dev/null || break
+	running "$xvfb" || break
 	sleep 0.05
 done
 if [ -z "$display" ]; then
@@ -70,20 +98,24 @@ if [ -z "$display" ]; then
 	exit 1
 fi
 
-DISPLAY=":$display" "$@" &
+# shellcheck disable=SC2016 # expanded by that sh
+DISPLAY=":$display" sh -c 'echo "$$" >"$0"; exec "$@"' "$scratch/child.pid" "$@" &
 child=$!
+forwarded=""
 forward() {
 	trap - TERM INT HUP
-	kill "-$1" "$child" 2>/dev/null
+	forwarded=yes
+	signal "$1" "$child" "$scratch/child.pid"
 }
 trap 'forward TERM' TERM
 trap 'forward INT' INT
 trap 'forward HUP' HUP
 # `wait` returns early when a trapped signal arrives; wait again for the
-# command itself.
+# command itself (bash keeps its status once it has ended).
 while :; do
+	forwarded=""
 	wait "$child"
 	status=$?
-	kill -0 "$child" 2>/dev/null || break
+	[ -n "$forwarded" ] || break
 done
 exit "$status"

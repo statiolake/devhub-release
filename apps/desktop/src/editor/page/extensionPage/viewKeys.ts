@@ -329,11 +329,16 @@ export class ViewKeys implements PageView {
         one.engine.cancelLine();
         this.#lineChanged(one.engine.awaitedLine);
       },
+      lineOpen: () => one.engine.awaitedLine !== undefined,
+      // A view gives no line its keys back: the keys going anywhere close it.
+      keepsLineAt: () => false,
+      // A view's keys go to the view: none comes to it while its line is open.
       lineOpened: () => {
         this.#lineScroll = {
           top: one.view.geometry.targetScrollTop(),
           left: one.side.editor.getScrollLeft(),
         };
+        return () => undefined;
       },
       lineEdited: () => undefined,
       previewSearch: (kind, text) => {
@@ -359,9 +364,6 @@ export class ViewKeys implements PageView {
       entries: () => Promise.resolve([]),
       editorCommands: [],
       history: cmdlineEnv(one.services, one.buffer).history(kind),
-      runDevHub: (line) => {
-        throw new Error(`a view's ${kind} line ran DevHub's ${line}`);
-      },
       cancel: () => undefined,
       commands: this.options.page.commands,
       shared: {

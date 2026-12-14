@@ -39,7 +39,8 @@ import type {
 	HostedPtys,
 	HostedWarm,
 } from "../terminal/attachments.js";
-import type { FromPtyHost, ToPtyHost } from "./protocol.js";
+import type { PtyLaunch } from "../terminal/pty.js";
+import type { FromPtyHost, MachinePtyEvent, ToPtyHost } from "./protocol.js";
 
 export const MAX_RESTARTS = 3;
 const RESTART_WINDOW_MS = 60_000;
@@ -130,6 +131,12 @@ export class PtyHostClient implements HostedPtys {
 	readonly #poolEnded = new Set<
 		(pool: string, surfaceKey: string, reason: ExitReason) => void
 	>();
+	/** The machines watched in the host of this generation (`watchMachine`). */
+	readonly #watching = new Set<string>();
+	readonly #ptyEvents = new Set<
+		(stream: string, event: MachinePtyEvent) => void
+	>();
+	readonly #machineEnded = new Set<(stream: string, reason: string) => void>();
 	#nextRequest = 1;
 	#nextPage = 1;
 
@@ -153,6 +160,37 @@ export class PtyHostClient implements HostedPtys {
 
 	get generation(): number {
 		return this.#generation;
+	}
+
+	/**
+	 * Hear a machine's PTYs' endings, titles and bells (`onPtyEvent`) while
+	 * its stream is open; `onMachineEnded` says when it is not any more
+	 * (it ended, or the host did), and then it is watched again by asking
+	 * again. Asking for one watched is nothing.
+	 */
+	watchMachine(stream: string, launch: PtyLaunch): void {
+		if (!this.available || this.#watching.has(stream)) return;
+		this.#watching.add(stream);
+		this.#hostNow().postMessage({ type: "watch-machine", stream, launch });
+	}
+
+	onPtyEvent(
+		listener: (stream: string, event: MachinePtyEvent) => void,
+	): () => void {
+		this.#ptyEvents.add(listener);
+		return () => this.#ptyEvents.delete(listener);
+	}
+
+	onMachineEnded(
+		listener: (stream: string, reason: string) => void,
+	): () => void {
+		this.#machineEnded.add(listener);
+		return () => this.#machineEnded.delete(listener);
+	}
+
+	#unwatched(stream: string, reason: string): void {
+		if (!this.#watching.delete(stream)) return;
+		for (const listener of this.#machineEnded) listener(stream, reason);
 	}
 
 	/** A client the host held has ended, as the host said or because it did. */
@@ -234,6 +272,13 @@ export class PtyHostClient implements HostedPtys {
 				);
 				return;
 			}
+			case "pty-event":
+				for (const listener of this.#ptyEvents)
+					listener(message.stream, message.event);
+				return;
+			case "machine-ended":
+				this.#unwatched(message.stream, message.reason);
+				return;
 			case "pool-ended":
 				for (const listener of this.#poolEnded)
 					listener(message.pool, message.surfaceKey, message.reason);
@@ -254,6 +299,8 @@ export class PtyHostClient implements HostedPtys {
 	#lost(code: number | "restart", counted = true): void {
 		const generation = this.#generation;
 		this.#host = undefined;
+		for (const stream of [...this.#watching])
+			this.#unwatched(stream, "the pty host ended");
 		const pending = [...this.#pending.values()];
 		this.#pending.clear();
 		for (const request of pending) {
@@ -350,6 +397,7 @@ export class PtyHostClient implements HostedPtys {
 					...(spec.popupLaunch === undefined
 						? {}
 						: { popupLaunch: spec.popupLaunch }),
+					...(spec.pty === undefined ? {} : { pty: spec.pty }),
 					...(spec.pool === undefined ? {} : { pool: spec.pool }),
 				},
 			});

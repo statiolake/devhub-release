@@ -1,0 +1,104 @@
+/**
+ * One positioned region of the window's document (`ShellDocument.tsx`): laid
+ * at the layout's rectangle, registered for the keyboard, and — while shown —
+ * never the window's drag band.
+ *
+ * # A region opts out of the drag band at its own box, once
+ *
+ * The band (`.window-drag-strip` and `.title-bar`, `shell.css`) is a drag
+ * region, and Electron applies a drag region whatever is drawn over it, unless
+ * what is over it says `no-drag` (`docs/window-and-pages.md`, "Drag regions
+ * are the document's"). So a region shown says `no-drag` — but on an element
+ * of its own with nothing in it (`.region-no-drag`), never on the region:
+ * `-webkit-app-region` is inherited, so a region that said it would have every
+ * element it holds say it too, each at its own unclipped box. Since Electron
+ * 44 (electron/electron#55476) such a box counts even where the region's
+ * `overflow: hidden` clips it away: the rows of a scrolled list, a scrolled
+ * transcript, lay `no-drag` over the title bar above the region, and the
+ * window could not be moved by its bar. A childless element at `inset: 0`
+ * has no box but the region's own.
+ */
+
+import {
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import type { LayoutChild, LayoutRect } from "../../model/windowLayout";
+import { PageBoundary } from "../PageBoundary";
+import { regionKey, regionShown, registerRegion } from "./keyboard";
+
+function placed(rect: LayoutRect): CSSProperties {
+  return {
+    left: `${String(rect.x)}px`,
+    top: `${String(rect.y)}px`,
+    width: `${String(rect.width)}px`,
+    height: `${String(rect.height)}px`,
+  };
+}
+
+/**
+ * One positioned region: laid at its rectangle, registered for the keyboard.
+ * Its tests: `region.test.tsx`, and in Electron
+ * `test/titleBar/drag-band-under-electron.mjs`.
+ */
+export function Region({
+  child,
+  zoom,
+  lifted = false,
+  children,
+}: {
+  readonly child: LayoutChild;
+  readonly zoom?: number;
+  /** The floating Sidebar, over the content (`--z-sidebar`). */
+  readonly lifted?: boolean;
+  readonly children: ReactNode;
+}) {
+  const element = useRef<HTMLDivElement>(null);
+  const key = regionKey(child.identity);
+  const identity = useRef(child.identity);
+  useLayoutEffect(() => {
+    const own = element.current;
+    if (own === null) throw new Error(`the ${key} region has no element`);
+    return registerRegion(identity.current, own);
+  }, [key]);
+  const visible = child.visible;
+  useLayoutEffect(() => {
+    const own = element.current;
+    if (visible && own !== null) regionShown(own);
+  }, [visible]);
+  const rect = child.rect;
+  return (
+    <div
+      ref={element}
+      className="region"
+      data-region={child.identity.kind}
+      data-hidden={child.visible ? undefined : ""}
+      // A region kept but not shown is not there for the person: content
+      // hidden still hit-tests its own box, and one later in the document
+      // took the clicks meant for what is shown under it.
+      inert={!child.visible}
+      data-lifted={lifted ? "" : undefined}
+      style={placed(rect)}
+    >
+      {zoom === undefined ? (
+        <PageBoundary>{children}</PageBoundary>
+      ) : (
+        // The zoom inside the region, not on it: CSS `zoom` scales the
+        // element's own lengths too, its rectangle among them, which is the
+        // layout's and must not move. There at 100 % too, so a zoom changing
+        // is a style changing, never what is in the region made again.
+        <div
+          className="region-zoomed"
+          style={{ "--pane-zoom": String(zoom) } as CSSProperties}
+        >
+          <PageBoundary>{children}</PageBoundary>
+        </div>
+      )}
+      {/* The region's opt-out of the drag band, at the region's own box
+          and nothing else's (above). Empty, and takes no pointer. */}
+      <div className="region-no-drag" aria-hidden="true" />
+    </div>
+  );
+}

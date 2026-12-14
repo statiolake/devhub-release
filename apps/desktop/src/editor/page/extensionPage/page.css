@@ -1,10 +1,13 @@
 /*
- * An extension's page (`Page.tsx`, XT6), in VS Code's look and DevHub's UI
- * font: a list as Explorer's tree view (22 px rows, a chevron twisty, the
- * description dimmed, a badge pill), the focused row a fill (the accent's
- * while the page has the keys), never a side bar or a ring outside it.
- * The surface sets the five colours: the Editor's from its theme, the
- * right area's from the tokens.
+ * An extension's page (`Page.tsx`, XT6), in VS Code's structure and the
+ * design language's look (`docs/design-language.md`): a list as
+ * Explorer's tree view (22 px rows, a chevron twisty, the description
+ * dimmed, a badge pill), its rows the one list row every picker draws —
+ * the hover a wash, the selection the neutral fill, and while the page
+ * has the keys the accent's wash (`--select-wash`), never a side bar or a
+ * ring. Drawn on the tokens alone: the Editor's window and the right
+ * area both resolve them (the Editor's from its theme), so the page needs
+ * no colours of its own.
  */
 
 .devhub-extension-page {
@@ -14,19 +17,19 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--devhub-page-bg);
-  color: var(--devhub-page-fg);
-  font-family: var(--font-ui, system-ui, sans-serif);
-  font-size: 13px;
+  background: var(--surface);
+  color: var(--primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
 }
 
 .devhub-extension-page-status {
-  padding: 12px 16px;
-  color: var(--devhub-page-dim);
+  padding: var(--space-3) var(--space-4);
+  color: var(--secondary);
 }
 
 .devhub-extension-page-status[data-kind="failed"] {
-  color: var(--devhub-page-danger);
+  color: var(--severity-error);
   white-space: pre-wrap;
 }
 
@@ -34,11 +37,11 @@
 .devhub-extension-page-thrown {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   max-height: 40%;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-small);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 }
@@ -84,52 +87,49 @@
   min-height: 0;
   width: 100%;
   border: 0;
-  background: var(--devhub-page-bg);
+  background: var(--surface);
   /* Focused by a key to it (`Frame.tsx`): not Chromium's own ring either. */
   outline: none;
 }
 
 .devhub-extension-page-pane .devhub-extension-page-frame iframe {
-  border: 1px solid transparent;
+  border: var(--hairline) solid transparent;
 }
 
 .devhub-extension-page-pane
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-frame
   iframe {
-  border-color: var(--devhub-page-accent);
+  border-color: var(--focus-ring);
 }
 
 .devhub-extension-page-later {
-  padding: 6px 16px;
-  color: var(--devhub-page-dim);
+  padding: var(--space-2) var(--space-4);
+  color: var(--secondary);
   font-style: italic;
 }
 
-/* A code view's `/` `?` line: the one command line (`CommandLine.tsx`),
-   in the flow under the view. */
-.devhub-view-line {
-  padding: 4px 8px;
-}
-
 .devhub-extension-page-filter {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
 }
 
+/* A field: the design language's (`--control-height`, a hairline, the
+   control's radius), its edge in the accent while it has the keyboard. */
 .devhub-extension-page-filter input {
   box-sizing: border-box;
   width: 100%;
-  padding: 2px 6px;
-  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 20%, transparent);
-  border-radius: 2px;
-  background: var(--devhub-page-bg);
+  min-height: var(--control-height);
+  padding: 2px var(--space-2);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
   font: inherit;
   outline: none;
 }
 
 .devhub-extension-page-filter input:focus {
-  border-color: var(--devhub-page-accent);
+  border-color: var(--focus-ring);
 }
 
 .devhub-extension-page-rows {
@@ -141,26 +141,25 @@
 .devhub-extension-page-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   height: 22px;
-  padding-right: 8px;
+  padding-right: var(--space-2);
   white-space: nowrap;
   user-select: none;
 }
 
 .devhub-extension-page-row:hover {
-  background: color-mix(in srgb, var(--devhub-page-fg) 6%, transparent);
+  background: var(--wash);
 }
 
 .devhub-extension-page-row[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-page-fg) 10%, transparent);
+  background: var(--selection-inactive);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-row[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+  background: var(--select-wash);
 }
 
 .devhub-extension-page-twistie {
@@ -175,81 +174,73 @@
   text-overflow: ellipsis;
 }
 
-.devhub-extension-page-row[data-tone="error"] .devhub-extension-page-label {
-  color: var(--devhub-page-danger);
-}
-
+.devhub-extension-page-row[data-tone="error"] .devhub-extension-page-label,
 .devhub-extension-page-row[data-tone="removed"] .devhub-extension-page-label {
-  color: var(--devhub-page-danger);
+  color: var(--severity-error);
 }
 
 .devhub-extension-page-row[data-tone="warning"] .devhub-extension-page-label,
 .devhub-extension-page-row[data-tone="changed"] .devhub-extension-page-label {
-  color: var(--devhub-page-warning);
+  color: var(--severity-warning);
 }
 
 .devhub-extension-page-row[data-tone="added"] .devhub-extension-page-label,
 .devhub-extension-page-row[data-tone="accent"] .devhub-extension-page-label {
-  color: var(--devhub-page-accent);
+  color: var(--accent);
 }
 
 .devhub-extension-page-description {
   overflow: hidden;
-  color: var(--devhub-page-dim);
+  color: var(--secondary);
   text-overflow: ellipsis;
 }
 
 .devhub-extension-page-badge {
   min-width: 18px;
   margin-left: auto;
-  padding: 0 6px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--devhub-page-fg) 16%, transparent);
-  font-size: 11px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  font-size: var(--text-caption);
   line-height: 18px;
   text-align: center;
 }
 
 .devhub-extension-page-detail {
-  padding: 4px 16px;
-  color: var(--devhub-page-dim);
+  padding: var(--space-1) var(--space-4);
+  color: var(--secondary);
 }
 
-/* A section's heading: sticky over its rows, VS Code's view header. */
+/* A section's heading: sticky over its rows, VS Code's view header. It
+   stands over the rows scrolling under it, so its states are the list's
+   washes laid on the page's ground rather than seen through. */
 .devhub-extension-page-row[data-heading] {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  background: var(--devhub-page-bg);
-  font-size: 11px;
-  font-weight: 700;
+  background: var(--surface);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   text-transform: uppercase;
 }
 
 .devhub-extension-page-row[data-heading]:hover {
-  background: color-mix(
-    in srgb,
-    var(--devhub-page-fg) 6%,
-    var(--devhub-page-bg)
-  );
+  background: linear-gradient(var(--wash), var(--wash)) var(--surface);
 }
 
 .devhub-extension-page-row[data-heading][aria-selected="true"] {
-  background: color-mix(
-    in srgb,
-    var(--devhub-page-fg) 10%,
-    var(--devhub-page-bg)
-  );
+  background: linear-gradient(
+      var(--selection-inactive),
+      var(--selection-inactive)
+    )
+    var(--surface);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-row[data-heading][aria-selected="true"] {
-  background: color-mix(
-    in srgb,
-    var(--devhub-page-accent) 24%,
-    var(--devhub-page-bg)
-  );
+  background: linear-gradient(var(--select-wash), var(--select-wash))
+    var(--surface);
 }
 
 /* A toolbar and an `empty`'s buttons: a view's title actions. */
@@ -262,74 +253,82 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
 }
 
 .devhub-extension-page-text {
-  padding: 0 4px;
-  color: var(--devhub-page-dim);
+  padding: 0 var(--space-1);
+  color: var(--secondary);
 }
 
 .devhub-extension-page-text[data-tone="error"] {
-  color: var(--devhub-page-danger);
+  color: var(--severity-error);
 }
 
 .devhub-extension-page-text[data-tone="warning"],
 .devhub-extension-page-text[data-tone="changed"] {
-  color: var(--devhub-page-warning);
+  color: var(--severity-warning);
 }
 
+/* A title action: the design language's borderless button — a wash under
+   the pointer, a stronger one pressed, the keyboard's focus the focus
+   edge drawn inside it. */
 .devhub-extension-page-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 8px;
+  gap: var(--space-1);
+  height: var(--control-height);
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
 }
 
 .devhub-extension-page-button:hover {
-  background: color-mix(in srgb, var(--devhub-page-fg) 10%, transparent);
+  background: var(--wash);
+}
+
+.devhub-extension-page-button:active {
+  background: var(--wash-strong);
 }
 
 .devhub-extension-page-button[aria-disabled] {
-  color: var(--devhub-page-dim);
-  opacity: 0.6;
+  background: transparent;
+  color: var(--disabled-ink);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-button[data-focused] {
-  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+  background: var(--select-wash);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .devhub-extension-page-dim {
-  color: var(--devhub-page-dim);
+  color: var(--secondary);
 }
 
 .devhub-extension-page-kbd {
-  padding: 0 4px;
-  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 25%, transparent);
-  border-radius: 3px;
-  color: var(--devhub-page-dim);
+  padding: 0 var(--space-1);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-tag);
+  color: var(--secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 16px;
 }
 
 .devhub-extension-page-empty {
-  padding: 12px 16px;
-  color: var(--devhub-page-dim);
+  padding: var(--space-3) var(--space-4);
+  color: var(--secondary);
 }
 
 .devhub-extension-page-empty p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 .devhub-extension-page-empty .devhub-extension-page-toolbar {
@@ -347,7 +346,7 @@
 }
 
 .devhub-extension-page-markdown {
-  padding: 4px 16px;
+  padding: var(--space-1) var(--space-4);
   line-height: 1.5;
   user-select: text;
 }
@@ -363,91 +362,92 @@
 .devhub-extension-page-markdown code,
 .devhub-extension-page-markdown pre {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
+/* A code block is in the flow: set apart by a recess, not a frame. */
 .devhub-extension-page-markdown pre {
   overflow: auto;
-  padding: 8px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--devhub-page-fg) 8%, transparent);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
 }
 
 .devhub-extension-page-markdown th,
 .devhub-extension-page-markdown td {
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 20%, transparent);
+  padding: 2px var(--space-2);
+  border: var(--hairline) solid var(--line);
 }
 
 .devhub-extension-page-link {
-  color: var(--devhub-page-accent);
+  color: var(--accent);
   text-decoration: underline;
 }
 
 .devhub-extension-page-paragraph {
   margin: 0;
-  padding: 4px 16px;
+  padding: var(--space-1) var(--space-4);
 }
 
 .devhub-extension-page-paragraph[data-tone="error"] {
-  color: var(--devhub-page-danger);
+  color: var(--severity-error);
 }
 
 .devhub-extension-page-paragraph[data-tone="warning"],
 .devhub-extension-page-paragraph[data-tone="changed"] {
-  color: var(--devhub-page-warning);
+  color: var(--severity-warning);
 }
 
 .devhub-extension-page-paragraph[data-tone="added"],
 .devhub-extension-page-paragraph[data-tone="accent"] {
-  color: var(--devhub-page-accent);
+  color: var(--accent);
 }
 
 .devhub-extension-page-flow {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px 16px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-4);
 }
 
 .devhub-extension-page-pill {
-  padding: 0 8px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--devhub-page-fg) 16%, transparent);
-  font-size: 11px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  font-size: var(--text-caption);
   line-height: 18px;
 }
 
 .devhub-extension-page-pill[data-tone="error"],
 .devhub-extension-page-pill[data-tone="removed"] {
-  color: var(--devhub-page-danger);
+  color: var(--severity-error);
 }
 
 .devhub-extension-page-pill[data-tone="warning"],
 .devhub-extension-page-pill[data-tone="changed"] {
-  color: var(--devhub-page-warning);
+  color: var(--severity-warning);
 }
 
 .devhub-extension-page-pill[data-tone="added"],
 .devhub-extension-page-pill[data-tone="accent"] {
-  color: var(--devhub-page-accent);
+  color: var(--accent);
 }
 
 .devhub-extension-page-progress {
-  padding: 4px 16px;
+  padding: var(--space-1) var(--space-4);
 }
 
 .devhub-extension-page-track {
   overflow: hidden;
-  height: 4px;
-  margin-top: 4px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--devhub-page-fg) 16%, transparent);
+  height: var(--space-1);
+  margin-top: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
 }
 
 .devhub-extension-page-bar {
   height: 100%;
-  background: var(--devhub-page-accent);
+  background: var(--accent);
 }
 
 .devhub-extension-page-bar[data-indeterminate] {
@@ -499,28 +499,30 @@
 
 /* A form. */
 .devhub-extension-page-form {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
 }
 
+/* A field's row: the list's row, its label on the left — the page's
+   keys on it are the list's selection (`--select-wash`). */
 .devhub-extension-page-field {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 28px;
-  padding: 2px 8px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-row);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-field[data-focused] {
-  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+  background: var(--select-wash);
 }
 
 .devhub-extension-page-field-label {
   flex: 0 0 140px;
-  padding-top: 4px;
-  color: var(--devhub-page-dim);
+  padding-top: var(--space-1);
+  color: var(--secondary);
 }
 
 .devhub-extension-page-field-control {
@@ -536,11 +538,11 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  min-height: 24px;
-  padding: 2px 6px;
-  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 20%, transparent);
-  border-radius: 2px;
-  background: var(--devhub-page-bg);
+  min-height: var(--control-height);
+  padding: 2px var(--space-2);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
   font: inherit;
   outline: none;
@@ -554,7 +556,7 @@
 
 .devhub-extension-page-field-control input:focus,
 .devhub-extension-page-textarea:focus {
-  border-color: var(--devhub-page-accent);
+  border-color: var(--focus-ring);
 }
 
 .devhub-extension-page-textarea {
@@ -565,19 +567,19 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-top: 4px;
-  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 40%, transparent);
-  border-radius: 3px;
-  font-size: 12px;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  margin-top: var(--space-1);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-tag);
+  font-size: var(--text-small);
   line-height: 1;
 }
 
 .devhub-extension-page-error {
   margin-top: 2px;
-  color: var(--devhub-page-danger);
-  font-size: 12px;
+  color: var(--severity-error);
+  font-size: var(--text-small);
 }
 
 /* A table. */
@@ -603,32 +605,32 @@
   top: 0;
   z-index: var(--z-sticky);
   height: 22px;
-  padding: 0 8px;
-  background: var(--devhub-page-bg);
-  color: var(--devhub-page-dim);
-  font-weight: 600;
+  padding: 0 var(--space-2);
+  background: var(--surface);
+  color: var(--secondary);
+  font-weight: var(--weight-semibold);
   text-align: start;
   white-space: nowrap;
   user-select: none;
 }
 
 .devhub-extension-page-table th[data-cursor] {
-  color: var(--devhub-page-accent);
+  color: var(--accent);
 }
 
 .devhub-extension-page-table th[data-sortable]:hover {
-  color: var(--devhub-page-fg);
+  color: var(--primary);
 }
 
 .devhub-extension-page-sort {
   display: inline-flex;
-  margin-left: 4px;
+  margin-left: var(--space-1);
   vertical-align: middle;
 }
 
 .devhub-extension-page-table td {
   height: 22px;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -638,33 +640,32 @@
 }
 
 .devhub-extension-page-table tbody tr:hover {
-  background: color-mix(in srgb, var(--devhub-page-fg) 6%, transparent);
+  background: var(--wash);
 }
 
 .devhub-extension-page-table tbody tr[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-page-fg) 10%, transparent);
+  background: var(--selection-inactive);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   tr[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+  background: var(--select-wash);
 }
 
 .devhub-extension-page-table tr[data-tone="error"],
 .devhub-extension-page-table tr[data-tone="removed"] {
-  color: var(--devhub-page-danger);
+  color: var(--severity-error);
 }
 
 .devhub-extension-page-table tr[data-tone="warning"],
 .devhub-extension-page-table tr[data-tone="changed"] {
-  color: var(--devhub-page-warning);
+  color: var(--severity-warning);
 }
 
 .devhub-extension-page-table tr[data-tone="added"],
 .devhub-extension-page-table tr[data-tone="accent"] {
-  color: var(--devhub-page-accent);
+  color: var(--accent);
 }
 
 /*
@@ -707,45 +708,43 @@
 }
 
 .devhub-view-zone {
-  font-family: var(--font-ui, system-ui, sans-serif);
-  font-size: 13px;
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
   line-height: 1.45;
-  color: var(--devhub-editor-foreground);
+  color: var(--primary);
 }
 
 .devhub-view-zone-content {
   box-sizing: border-box;
   max-width: 720px;
-  padding: 6px 12px 8px;
+  padding: var(--space-2) var(--space-3);
 }
 
+/* A thread under its line is a card resting in the code: a wash of the
+   ink, the panel's radius. */
 .devhub-view-thread,
 .devhub-view-composer {
-  padding: 6px 10px;
-  border-radius: 4px;
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 6%,
-    var(--devhub-editor-background)
-  );
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-panel);
+  background: var(--wash);
 }
 
 .devhub-view-comment + .devhub-view-comment {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .devhub-view-comment-head {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: baseline;
 }
 
 .devhub-view-author {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .devhub-view-time {
-  opacity: 0.7;
+  color: var(--secondary);
 }
 
 .devhub-view-comment .devhub-extension-page-markdown {
@@ -754,38 +753,43 @@
 
 .devhub-view-actions {
   display: flex;
-  gap: 6px;
-  margin-top: 6px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
+/* The design language's bordered button (`.mac-button`'s anatomy). */
 .devhub-view-button {
   display: inline-flex;
-  gap: 6px;
+  gap: var(--space-1);
   align-items: center;
-  padding: 2px 8px;
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 2px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
 }
 
-.devhub-view-button:focus-visible {
-  outline: 1px solid var(--devhub-editor-accent);
-  outline-offset: 0;
+.devhub-view-button:hover {
+  background: var(--wash);
+}
+
+.devhub-view-button:active {
+  background: var(--wash-strong);
 }
 
 .devhub-view-key {
-  opacity: 0.7;
+  color: var(--secondary);
 }
 
 .devhub-view-composer-input {
   box-sizing: border-box;
   width: 100%;
-  padding: 4px 6px;
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 2px;
-  background: var(--devhub-editor-background);
+  padding: var(--space-1) var(--space-2);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
   font: inherit;
   resize: vertical;
@@ -793,18 +797,18 @@
 }
 
 .devhub-view-composer-input:focus {
-  border-color: var(--devhub-editor-accent);
+  border-color: var(--focus-ring);
 }
 
 /* A view's last word (XV1): under it, in the UI font, an error in the
    theme's error colour. */
 .devhub-view-message {
   flex: none;
-  padding: 2px 8px;
-  font-size: 12px;
-  color: var(--devhub-editor-foreground);
+  padding: 2px var(--space-2);
+  font-size: var(--text-small);
+  color: var(--primary);
 }
 
 .devhub-view-message[data-error] {
-  color: var(--devhub-editor-error);
+  color: var(--severity-error);
 }

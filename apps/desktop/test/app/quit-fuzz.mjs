@@ -49,6 +49,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import minimist from "minimist";
+import { signalProcess } from "../../src/main/ownedProcess.testKit.ts";
 import { startApp } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
@@ -352,7 +353,12 @@ function busyAtQuit(scenario, app, requests) {
     // no tmux server: nothing runs there
   }
   if (["agents", "orchestrator", "github"].includes(scenario)) {
-    const agent = sessions.find((name) => name.startsWith("ag-"));
+    // An Agent is a window of the PTY session, named by its id.
+    if (!sessions.includes("devhub-pty")) return undefined;
+    const agent = app
+      .tmux("list-windows", "-t", "=devhub-pty", "-F", "#{window_name}")
+      .split("\n")
+      .find((name) => name !== "");
     return agent === undefined ? undefined : `an Agent running (${agent})`;
   }
   if (scenario === "terminal") {
@@ -368,26 +374,29 @@ function busyAtQuit(scenario, app, requests) {
 
 /** Ask the app to quit the way `how` names. */
 async function quit(how, app, paths) {
-  const pid = app.child.pid;
+  const send = (signal) => {
+    if (!signalProcess(app.main, signal))
+      throw new Error(`the app was gone before its ${signal}`);
+  };
   switch (how) {
     case "term":
-      process.kill(pid, "SIGTERM");
+      send("SIGTERM");
       return;
     case "int":
-      process.kill(pid, "SIGINT");
+      send("SIGINT");
       return;
     case "twice":
       // A second request while the first shutdown runs: Quit pressed again,
       // or a signal on top of the menu's quit. Back to back, so the second
       // is answered while the first's shutdown awaits its first write; that
       // it joined is checked on the log (`joinedAgain`).
-      process.kill(pid, "SIGTERM");
-      process.kill(pid, "SIGINT");
+      send("SIGTERM");
+      send("SIGINT");
       return;
     case "hidden": {
       // The window's close as a person closes it (it hides), then the quit.
       await closeWindow(app);
-      process.kill(pid, "SIGTERM");
+      send("SIGTERM");
       return;
     }
     case "cli":
@@ -398,7 +407,7 @@ async function quit(how, app, paths) {
         ["--tell", "orchestrator", "status"],
         paths.workspaceA,
       );
-      process.kill(pid, "SIGTERM");
+      send("SIGTERM");
       return;
     default:
       throw new Error(`no quit ${how}`);

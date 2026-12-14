@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-	SessionSweeper,
-	sweepAccounting,
-	unaccountedSessions,
-} from "./sessionSweep.js";
+import { SessionSweeper, sweepAccounting, sweepPlan } from "./sessionSweep.js";
 import { freshState, heldAgentIds } from "../../model/persistence.js";
 import { portFailure } from "../terminal/ports.js";
 import type {
@@ -12,13 +8,28 @@ import type {
 	SweepAccounting,
 	SweepAdapter,
 } from "./sessionSweep.js";
-import type { OwnedSessionRecord } from "../terminal/ports.js";
+import type { MarkedSession, OwnedSessionRecord } from "../terminal/ports.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 
 const WORKSPACE_ONE = "11111111-1111-4111-8111-111111111111";
 const WORKSPACE_TWO = "22222222-2222-4222-8222-222222222222";
 const AGENT_ONE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const AGENT_TWO = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+/** This DevHub's owner id, and another's (a second Mac on the same host). */
+const ME = "0123456789abcdef0123456789abcdef";
+const OTHER_MAC = "fedcba9876543210fedcba9876543210";
+
+/** The sessions of `records` this DevHub would close, all made by it. */
+function unaccountedSessions(
+	records: readonly OwnedSessionRecord[],
+	accounted: SweepAccounting,
+): readonly OwnedSessionRecord[] {
+	return sweepPlan(
+		records.map((record) => ({ record, owner: ME })),
+		accounted,
+		ME,
+	).close;
+}
 
 function workspaceSession(workspaceId: string): OwnedSessionRecord {
 	return {
@@ -67,19 +78,48 @@ class FakeMachine implements SweepAdapter {
 	adapterAvailable = true;
 	unreachable: string | undefined;
 	readonly killed: string[] = [];
+	readonly adopted: string[] = [];
 	listings = 0;
+	owner = ME;
+	marked: MarkedSession[];
 
-	constructor(public sessions: OwnedSessionRecord[]) {}
+	/** `records` are this DevHub's own; `marked` says otherwise. */
+	constructor(records: OwnedSessionRecord[]) {
+		this.marked = records.map((record) => ({ record, owner: ME }));
+	}
 
-	async markedSessions(): Promise<readonly OwnedSessionRecord[]> {
+	get sessions(): OwnedSessionRecord[] {
+		return this.marked.map((one) => one.record);
+	}
+
+	set sessions(records: OwnedSessionRecord[]) {
+		this.marked = records.map((record) => ({ record, owner: ME }));
+	}
+
+	async markedSessions(): Promise<readonly MarkedSession[]> {
 		this.listings += 1;
-		return [...this.sessions];
+		return [...this.marked];
 	}
 
 	async closeMarkedSession(record: OwnedSessionRecord): Promise<void> {
+		const found = this.marked.find(
+			(one) => one.record.sessionName === record.sessionName,
+		);
+		// As the runtime's: only while it carries this DevHub's id.
+		if (found !== undefined && found.owner !== this.owner)
+			throw new Error(`${record.sessionName} is not this DevHub's`);
 		this.killed.push(record.sessionName);
-		this.sessions = this.sessions.filter(
-			(session) => session.sessionName !== record.sessionName,
+		this.marked = this.marked.filter(
+			(one) => one.record.sessionName !== record.sessionName,
+		);
+	}
+
+	async adoptMarkedSession(record: OwnedSessionRecord): Promise<void> {
+		this.adopted.push(record.sessionName);
+		this.marked = this.marked.map((one) =>
+			one.record.sessionName === record.sessionName && one.owner === undefined
+				? { ...one, owner: this.owner }
+				: one,
 		);
 	}
 }
@@ -157,6 +197,14 @@ class FakeWorld implements SessionSweepWorld {
 
 	postponed(machine: RuntimeId, reason: string | undefined): void {
 		this.postponements.push([machine, reason]);
+	}
+
+	readonly strayReports: [RuntimeId, string[]][] = [];
+	strays(machine: RuntimeId, sessions: readonly MarkedSession[]): void {
+		this.strayReports.push([
+			machine,
+			sessions.map((one) => one.record.sessionName),
+		]);
 	}
 }
 
@@ -287,6 +335,110 @@ describe("which owned sessions nothing accounts for", () => {
 		expect(stray.map((session) => session.sessionName)).toEqual([
 			`tm-${AGENT_TWO}`,
 		]);
+	});
+});
+
+describe("whose sessions a sweep may close", () => {
+	const mine = (record: OwnedSessionRecord): MarkedSession => ({
+		record,
+		owner: ME,
+	});
+	const theirs = (record: OwnedSessionRecord): MarkedSession => ({
+		record,
+		owner: OTHER_MAC,
+	});
+	const before = (record: OwnedSessionRecord): MarkedSession => ({
+		record,
+		owner: undefined,
+	});
+
+	it("closes only its own that its model no longer names", () => {
+		const plan = sweepPlan(
+			[
+				mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
+				mine(agentSession(AGENT_TWO, WORKSPACE_ONE)),
+			],
+			accounting([WORKSPACE_ONE], [AGENT_ONE]),
+			ME,
+		);
+		expect(plan.close.map((one) => one.sessionName)).toEqual([
+			`ag-${AGENT_TWO}`,
+		]);
+		expect(plan.strays).toEqual([]);
+	});
+
+	it("never closes another DevHub's on a host two Macs reach, and says it is there", () => {
+		const plan = sweepPlan(
+			[
+				theirs(SCRATCH),
+				theirs(workspaceSession(WORKSPACE_TWO)),
+				theirs(agentSession(AGENT_TWO, WORKSPACE_TWO)),
+				mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
+			],
+			// This Mac's model names none of the other Mac's.
+			accounting([WORKSPACE_ONE], [AGENT_ONE]),
+			ME,
+		);
+		expect(plan.close).toEqual([]);
+		expect(plan.adopt).toEqual([]);
+		expect(plan.strays.map((one) => one.record.sessionName)).toEqual([
+			"devhub-scratch",
+			`ws-${WORKSPACE_TWO.slice(0, 20)}`,
+			`ag-${AGENT_TWO}`,
+		]);
+	});
+
+	it("adopts one from before owners that its model names, and leaves one it does not", () => {
+		const plan = sweepPlan(
+			[
+				before(agentSession(AGENT_ONE, WORKSPACE_ONE)),
+				before(agentSession(AGENT_TWO, WORKSPACE_ONE)),
+			],
+			accounting([WORKSPACE_ONE], [AGENT_ONE]),
+			ME,
+		);
+		expect(plan.adopt.map((one) => one.sessionName)).toEqual([
+			`ag-${AGENT_ONE}`,
+		]);
+		expect(plan.close).toEqual([]);
+		expect(plan.strays.map((one) => one.record.sessionName)).toEqual([
+			`ag-${AGENT_TWO}`,
+		]);
+	});
+
+	it("two profiles of one Mac on one host keep apart: each closes only its own", async () => {
+		const world = new FakeWorld();
+		const host = new FakeMachine([]);
+		host.marked = [
+			mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
+			theirs(agentSession(AGENT_TWO, WORKSPACE_TWO)),
+		];
+		world.adapters.set("ssh:example", host);
+		world.workspaceMachines_ = ["local", "ssh:example"];
+		// Neither Agent is in this profile's model any more.
+		world.accounted_ = accounting([], []);
+		await new SessionSweeper(world).sweep("ssh:example");
+		expect(host.killed).toEqual([`ag-${AGENT_ONE}`]);
+		expect(host.sessions.map((one) => one.sessionName)).toEqual([
+			`ag-${AGENT_TWO}`,
+		]);
+		expect(world.strayReports).toEqual([["ssh:example", [`ag-${AGENT_TWO}`]]]);
+	});
+
+	it("adopts before it closes, so an Agent from before owners runs on", async () => {
+		const world = new FakeWorld();
+		const local = new FakeMachine([]);
+		local.marked = [before(agentSession(AGENT_ONE, WORKSPACE_ONE))];
+		world.adapters.set("local", local);
+		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
+		const sweeper = new SessionSweeper(world);
+		await sweeper.sweep("local");
+		expect(local.adopted).toEqual([`ag-${AGENT_ONE}`]);
+		expect(local.killed).toEqual([]);
+		// Adopted, it is this DevHub's: once the Agent is gone, it is closed.
+		world.accounted_ = accounting([WORKSPACE_ONE], []);
+		await sweeper.sweep("local");
+		expect(local.killed).toEqual([`ag-${AGENT_ONE}`]);
 	});
 });
 

@@ -115,9 +115,8 @@
  * one control, as this was, is a name under the next control the bar grows.
  * `min-width: 0` is what lets the item be narrower than its text.
  *
- * Inert to the pointer, so the band under it stays a drag handle — until the
- * text is cut (`data-cut`, set by `TitleBar`): then the full text is its
- * `title`, which needs the pointer, so that one band gives up dragging.
+ * Inert to the pointer, so the band under it stays a drag handle, cut or
+ * not: the whole name is the window's own title, never a tooltip here.
  *
  * 13px/590 is the system's own title weight. `--primary` because it is the
  * most specific true thing the window says about itself, and the one piece of
@@ -129,8 +128,8 @@
   padding: 0 var(--space-3);
   overflow: hidden;
   color: var(--primary);
-  font-size: 13px;
-  font-weight: 590;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
   pointer-events: none;
   text-align: center;
   text-overflow: ellipsis;
@@ -171,13 +170,10 @@
   flex: 0 1 auto;
 }
 
-.title-bar-name[data-cut] {
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-}
-
-/* A chrome control: the Sidebar's ink, a step below the name, and the wash
-   every other small control in this window uses to answer the pointer. */
+/* A chrome control: the icon button (`.mac-icon-button`) at the bar's size —
+   its glyph at `--icon-size` in `--secondary`, a step below the name, no
+   edge, the control's radius; a wash under the pointer and a stronger one
+   pressed, as every small control in the window answers. */
 .title-bar-button {
   display: flex;
   width: var(--titlebar-control-size);
@@ -186,20 +182,24 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--secondary);
   -webkit-app-region: no-drag;
 }
 
 .title-bar-button svg {
-  width: 16px;
-  height: 16px;
+  width: var(--icon-size);
+  height: var(--icon-size);
 }
 
 .title-bar-button:hover:not(:disabled) {
-  background: var(--wash-strong);
+  background: var(--wash);
   color: var(--primary);
+}
+
+.title-bar-button:active:not(:disabled) {
+  background: var(--wash-strong);
 }
 
 /* Back or Forward with nowhere to go: still there, so the bar does not
@@ -219,13 +219,13 @@
    not only by a shade of ink. */
 .title-bar-keep-awake {
   width: auto;
-  gap: 5px;
-  padding: 0 7px;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
 }
 
 .title-bar-keep-awake-label {
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
   line-height: 1;
   white-space: nowrap;
   /* Both wordings share one cell: the label is as wide as the longer of
@@ -247,9 +247,12 @@
   visibility: hidden;
 }
 
-.title-bar-keep-awake[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent, currentcolor) 22%, transparent);
-  color: var(--accent, var(--primary));
+/* Lit: the selection's accent wash (`--select-wash`), the one way the
+   window says "on" behind a control. */
+.title-bar-keep-awake[aria-pressed="true"],
+.title-bar-keep-awake[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--select-wash);
+  color: var(--accent);
 }
 
 .title-bar-keep-awake[aria-pressed="true"] svg path:first-child {
@@ -259,17 +262,18 @@
 
 /* The bell, lit as Keep awake is when on while some notification is
    unseen, with how many beside it. */
-.title-bar-notifications[data-unread] {
+.title-bar-notifications[data-unread],
+.title-bar-notifications[data-unread]:hover:not(:disabled) {
   width: auto;
-  gap: 4px;
-  padding: 0 7px;
-  background: color-mix(in srgb, var(--accent, currentcolor) 22%, transparent);
-  color: var(--accent, var(--primary));
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  background: var(--select-wash);
+  color: var(--accent);
 }
 
 .title-bar-notifications-count {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -479,7 +483,7 @@
 .sidebar-row.is-selected:hover {
   background: var(--selection);
   color: var(--primary);
-  font-weight: 590;
+  font-weight: var(--weight-semibold);
 }
 
 /* Keyed to whether the *window* is key, which is what AppKit dims a selection
@@ -694,7 +698,7 @@
      text out instead, whatever is behind it. */
   mask-image: linear-gradient(
     to right,
-    #000 calc(100% - 20px),
+    black calc(100% - 20px),
     transparent 100%
   );
 }
@@ -709,9 +713,9 @@
    like the branch; the tooltip says which agent and how. */
 .row-resumable {
   flex: none;
-  margin-right: 4px;
+  margin-right: var(--space-1);
   color: var(--tertiary);
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   position: relative;
   pointer-events: none;
 }
@@ -721,8 +725,8 @@
 .row-tidy {
   flex: none;
   color: var(--status-working);
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
 }
 
 .row-branch,
@@ -730,8 +734,8 @@
 .row-note {
   flex: none;
   color: var(--tertiary);
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
 }
 
 /* But a fade needs words to fade. Context that would show two or three
@@ -762,12 +766,12 @@
    when it differs from the profile's, so most rows have none. */
 .row-model {
   flex: none;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
   box-shadow: inset 0 0 0 1px var(--line-soft);
   color: var(--tertiary);
-  font-size: 10px;
-  font-weight: 400;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
   line-height: 14px;
 }
 
@@ -776,16 +780,16 @@
 .billing-tag {
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .conversation-billing {
   display: flex;
-  gap: 6px;
+  gap: var(--space-2);
   align-items: center;
-  padding: 4px 12px;
+  padding: var(--space-1) var(--space-3);
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 /* A band as tall as its words, the conversation having the rest of the pane.
@@ -805,9 +809,9 @@
 
 .conversation-billing .billing-tag {
   flex: none;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: var(--text-caption);
   line-height: 14px;
 }
 
@@ -831,7 +835,7 @@
    under the pointer; this one is a failure, and a failure that has to be
    hovered to be seen is a failure nobody sees. */
 .row-mark-unavailable {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* The row's name. It does not shrink and it does not ellipsise: it is the one
@@ -871,11 +875,11 @@
 }
 
 .workspace-row .row-label {
-  font-weight: 510;
+  font-weight: var(--weight-medium);
 }
 
 .sidebar-row.is-selected .row-label {
-  font-weight: 590;
+  font-weight: var(--weight-semibold);
 }
 
 /* The spinner that stands in for an Issue mark while the Issue is being read.
@@ -885,7 +889,7 @@
   width: 14px;
   height: 14px;
   flex: none;
-  margin-inline: 3px;
+  margin-inline: var(--space-1);
   border-width: 1.5px;
 }
 
@@ -902,7 +906,7 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: transparent;
   /* The state is carried as `color` on the button rather than as a fill on the
      paths, so one rule per state colours a mark whatever shape it turned out to
@@ -954,7 +958,7 @@
 }
 
 .row-link-button.is-pr-closed {
-  --state-ink: var(--danger);
+  --state-ink: var(--severity-error);
 }
 
 /* The only thing that ever puts a state colour on. One rule, so a state added
@@ -1044,12 +1048,12 @@
     radial-gradient(
       circle at 14px 0,
       transparent var(--badge-cut-top),
-      #000 calc(var(--badge-cut-top) + 0.5px)
+      black calc(var(--badge-cut-top) + 0.5px)
     ),
     radial-gradient(
       circle at 15.5px 14.5px,
       transparent var(--badge-cut-bottom),
-      #000 calc(var(--badge-cut-bottom) + 0.5px)
+      black calc(var(--badge-cut-bottom) + 0.5px)
     );
   mask-composite: intersect;
 }
@@ -1246,7 +1250,7 @@
  * and nothing else does.
  */
 .workspace-row[data-state="closing-failed"] .row-label {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* ------------------------------------------------------- closing a row */
@@ -1341,30 +1345,14 @@
   opacity: 0.55;
 }
 
-/* Trailing actions stay out of the way until the row is hovered, focused, or
-   selected. They are always in the accessibility tree. */
+/* A row's trailing actions are the icon button (`.mac-icon-button`: a size
+   below the row's leading mark — what the row can do, not what it is). They
+   stay out of the way until the row is hovered or focused, and are always in
+   the accessibility tree. */
 .row-action-button {
-  display: flex;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
+  flex: none;
   margin-right: 2px;
-  background: transparent;
-  color: var(--secondary);
   opacity: 0;
-}
-
-/* A row's own controls sit a size below its leading mark — they are what the
-   row can do, not what it is — but they are drawn at the same weight, because
-   a lighter line here is just a fainter line. */
-.row-action-button svg {
-  width: 14px;
-  height: 14px;
 }
 
 /* Hover and the keyboard, and not selection. A selected row is where you are,
@@ -1376,26 +1364,18 @@
   opacity: 1;
 }
 
-/* Every icon button in the Sidebar says the same thing under the pointer: a
-   soft fill and full-strength ink, which is what a flat button on a Mac does
-   instead of a border. The link buttons had none, so a control that is always
-   visible looked like a mark that merely happened to be shaped like one. One
-   rule for both, because they are the same control in two places. */
-.row-action-button:hover:not(:disabled),
+/* A link button answers the pointer as the icon button does (a wash, a
+   stronger one pressed), so a control that is always visible does not read
+   as a mark that merely happens to be shaped like one. Its ink stays: a link
+   button's colour is what it is *saying* — green for open, purple for
+   closed — so brightening it on hover would have the pointer change the
+   state the mark reports. */
 .row-link-button:hover:not(:disabled) {
-  background: var(--wash-strong);
+  background: var(--wash);
 }
 
-/* Only the neutral controls take the ink as well. A link button's colour is
-   what it is *saying* — green for open, purple for closed — so brightening it
-   on hover would have the pointer change the state the mark reports. */
-.row-action-button:hover:not(:disabled) {
-  color: var(--primary);
-}
-
-.row-action-button:active:not(:disabled),
 .row-link-button:active:not(:disabled) {
-  background: var(--selection);
+  background: var(--wash-strong);
 }
 
 .row-action-button:disabled {
@@ -1406,35 +1386,17 @@
   opacity: 0.35;
 }
 
-/* Sized and inset like a trailing row action so the two share a right edge. */
-.section-action-button {
-  display: flex;
-  width: 20px;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  /* Stated rather than inherited: the heading around it is `--tertiary`, and a
-     control is a step stronger than the label it sits beside. */
-  color: var(--secondary);
-}
-
-.section-action-button svg {
-  width: 14px;
-  height: 14px;
-}
-
-.section-action-button:hover {
-  background: var(--wash-strong);
-}
-
+/* Nothing open: one quiet sentence on the rows' label column (the empty
+   state's type, `--tertiary` at `--text-small`), broken where its words
+   break rather than leaving one character on a line of its own. */
 .sidebar-empty {
-  padding: var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2)
+    var(--sidebar-text-inset);
   color: var(--tertiary);
-  font-size: 12px;
+  font-size: var(--text-small);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 /* The drag target straddles the Sidebar's trailing edge and is wider than the
@@ -1457,8 +1419,8 @@
   height: 100%;
   background: transparent;
   content: "";
-  margin-inline: 4px;
-  transition: background-color 120ms ease;
+  margin-inline: var(--space-1);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .sidebar-resize-handle:hover::after,
@@ -1676,7 +1638,7 @@ body.is-resizing-sidebar {
   height: 100%;
   background: var(--line-strong);
   content: "";
-  transition: background-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .split-divider:hover::after,
@@ -1756,8 +1718,8 @@ body.is-resizing-sidebar {
 }
 
 .agent-failure-note strong {
-  color: var(--danger);
-  font-weight: 600;
+  color: var(--severity-error);
+  font-weight: var(--weight-semibold);
 }
 
 /*
@@ -1782,7 +1744,7 @@ body.is-resizing-sidebar {
   max-width: calc(100% - var(--space-6));
   flex-direction: column;
   align-items: end;
-  padding: 3px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   background: var(--chrome);
   gap: 2px;
 }
@@ -1790,7 +1752,7 @@ body.is-resizing-sidebar {
 .agent-injection-note {
   max-width: 100%;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--secondary);
   text-align: right;
 }
@@ -1855,7 +1817,7 @@ body.is-resizing-rows {
   margin: 0;
   padding: var(--space-6);
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-body);
   text-align: center;
 }
 
@@ -1865,7 +1827,7 @@ body.is-resizing-rows {
 
 .surface-discarded-title {
   color: var(--primary);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .surface-discarded-hint {
@@ -1925,9 +1887,9 @@ body.is-resizing-rows {
   display: flex;
   align-items: baseline;
   margin: 0 0 var(--space-2);
-  color: var(--danger);
-  font-size: 15px;
-  font-weight: 600;
+  color: var(--severity-error);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
   gap: var(--space-2);
   letter-spacing: -0.01em;
   text-wrap: balance;
@@ -1957,7 +1919,7 @@ body.is-resizing-rows {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 /* One Editor, in a document of its own. The frame is what keeps VS Code's
@@ -2009,7 +1971,7 @@ body.is-resizing-rows {
   align-items: center;
   justify-content: center;
   padding: var(--space-6);
-  background: light-dark(rgba(20, 24, 27, 0.24), rgba(0, 0, 0, 0.5));
+  background: var(--scrim);
   inset: 0;
 }
 
@@ -2088,7 +2050,7 @@ body.is-resizing-rows {
 
 .agent-row.is-unread .row-label,
 .workspace-row.is-unread .row-label {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 /* A Workspace's terminal activity: the Agents' status mark, never the part of
@@ -2306,10 +2268,10 @@ body.is-resizing-rows {
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   color: var(--tertiary);
   column-gap: var(--space-2);
-  font-size: 10.5px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   grid-template-columns: 3.6em minmax(16px, 1fr) 2.6em;
-  row-gap: 3px;
+  row-gap: var(--space-1);
 }
 
 .sidebar-usage-cli {
@@ -2359,7 +2321,7 @@ body.is-resizing-rows {
 /* Under the bar, from its left edge to the row's end. */
 .sidebar-usage-caption {
   overflow: hidden;
-  font-size: 9.5px;
+  font-size: var(--text-caption);
   grid-column: 2 / -1;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2370,7 +2332,7 @@ body.is-resizing-rows {
 }
 
 .sidebar-usage-cli[data-level="at"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .sidebar-usage-cli:not([data-level="calm"]) .sidebar-usage-fill {
@@ -2391,7 +2353,7 @@ body.is-resizing-rows {
   justify-content: center;
   padding: var(--space-2) 0;
   grid-template-columns: 20px;
-  row-gap: 4px;
+  row-gap: var(--space-1);
 }
 
 .sidebar[data-collapsed="true"] .sidebar-usage-track {
@@ -2456,10 +2418,10 @@ body.is-resizing-rows {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--badge-ink, currentColor);
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   color: var(--badge-ink, currentColor);
-  font-size: 9px;
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   line-height: 1;
   opacity: 0.85;
 }
@@ -2507,8 +2469,8 @@ body.is-resizing-rows {
   height: var(--sidebar-glyph-ink);
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--accent, currentColor);
@@ -2522,12 +2484,12 @@ body.is-resizing-rows {
   display: flex;
   flex: none;
   white-space: nowrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   justify-content: flex-end;
-  padding: 4px 12px;
+  padding: var(--space-1) var(--space-3);
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   border-bottom: 1px solid var(--wash);
 }
 
@@ -2540,8 +2502,8 @@ body.is-resizing-rows {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 2px 6px;
+  gap: var(--space-2);
+  padding: 2px var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -2556,16 +2518,16 @@ body.is-resizing-rows {
 
 .direct-switch:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 .direct-switch-track {
   position: relative;
   width: 26px;
   height: 15px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--primary) 22%, transparent);
-  transition: background var(--motion-fast, 120ms) var(--ease-standard, ease);
+  transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .direct-switch-thumb {
@@ -2575,9 +2537,9 @@ body.is-resizing-rows {
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
-  transition: transform var(--motion-fast, 120ms) var(--ease-standard, ease);
+  background: var(--thumb);
+  box-shadow: 0 1px 2px var(--float-shadow-near);
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .direct-switch[aria-checked="true"] .direct-switch-track {

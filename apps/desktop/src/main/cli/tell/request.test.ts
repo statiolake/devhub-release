@@ -83,9 +83,10 @@ describe("devhub --tell's words, as the app reads them", () => {
 		expect(
 			command(["agent", "new", "--workspace", "."], "/srv/app").command,
 		).toEqual({ verb: "agent-new", workspace: "/srv/app" });
-		expect(command(["terminal", "open", "--focus"]).command).toMatchObject({
-			verb: "terminal-open",
-			focus: true,
+		expect(command(["pane", "split", "down", "--cwd", "."]).command).toEqual({
+			verb: "pane",
+			words: ["split", "down", "--cwd", "."],
+			cwd: "/work",
 		});
 	});
 

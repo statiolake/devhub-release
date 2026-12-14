@@ -971,24 +971,38 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   are `{N}gt`, `gt` / `gT`, `:tabclose {N}` (the button's label says so),
   `:tabmove` and `:tabnew`.
 - **The status bar** (`StatusBar`): one for the page, along the bottom,
-  about the current window, in the theme's `statusBar.*` colours. On the
-  left the mode (`ノーマル`, `挿入`, `ビジュアル 行` …), `記録中 @q`
-  while a macro is recorded, the buffer name with `変更あり`,
-  `読み取り専用` and `競合` (in the warning role), and the last one-line
-  message; on the right the number of cursors when there is more than one
-  (`カーソル 3 個`), `4 行、2 列`, the indent (`スペース: 2` / `タブ幅: 4`),
-  `UTF-8` (decision 5), `LF` / `CRLF` and the language.
+  about the current window, on the chrome's ground, its items the design
+  language's status item (`docs/design-language.md`, "Status bar and the message line"): an
+  icon and a word or a count, a state shown by its icon and tone, never a
+  sentence. On the left the mode (`ノーマル`, `挿入`, `ビジュアル 行` …),
+  `記録中 @q` while a macro is recorded, the buffer name with `変更あり`,
+  `読み取り専用` and `競合` (in the warning role), the diagnostics (each
+  severity's icon and count); on the right
+  the number of cursors when there is more than one (`カーソル 3 個`),
+  `4 行、2 列`, the indent (`スペース: 2` / `タブ幅: 4`), `UTF-8`
+  (decision 5), `LF` / `CRLF`, the language, and its language servers:
+  one item a server (its name and its state's icon: serving, at work,
+  off, warning, error), or one item `言語サーバー N` with the worst
+  state's icon when there are more than two. Their reasons, capabilities
+  and a part's word are the tooltip's and `:lsp info`'s, never the
+  bar's.
+- **The message line** (`MessageLine`): a command's one-line result or
+  message, as Vim's last line, drawn just above the status bar's left end
+  as a float that fades after a while (`--message-linger`); the next
+  message replaces it, a line that runs clears it. An error is DevHub's
+  notice instead (`docs/design-language.md`, "Status bar and the message
+  line").
 - **A window's title**: only when the tab page has two or more windows,
   a slim row above each window with its file as a breadcrumb and a dot when
   modified. The current window's is in the text's ink, the others' dimmed;
   a press on it makes that window current.
 - **The command line** (`CommandLine.tsx`): there only while `:`, `/` or
-  `?` is being typed, floating as VS Code's Quick Input centred at the top
-  of the windows for `:`, as its find widget at the top right of the
-  current window for `/` `?`. It is the one command line
-  (`docs/keybindings.md` "The command line": one component, one table, one
-  completion menu, the same as `<D-q>:`'s): one line of the Editor's own
-  component in insert mode, the lines of its kind run before above it.
+  `?` is being typed, at the top of the window where every command line
+  is (`lineLayer.ts`). It is the one command line (`docs/keybindings.md`
+  "Where it is typed": one component, one place, one table, one completion
+  menu, one history; `<D-q>:` in the Editor is `:`): one line of the
+  Editor's own component in insert mode, the lines of its kind typed
+  before above it.
   `:` in visual mode starts with `'<,'>`, `{count}:` with
   `.,.+{count-1}`; `d/foo<CR>` keeps the operator. 'inccommand' and
   'incsearch' previews are view decorations, and a search line says what
@@ -1327,8 +1341,12 @@ track pages (`scrollByPage`). A horizontal one appears only with
 changes): DevHub draws no coloured bars at the side, and the overview
 ruler stays off.
 
-**The status bar** has nothing to press: none of its items is drawn as a
-button, and each one's detail is its tooltip.
+**The status bar**'s items that have more to say are pressable (washed
+under the pointer, as VS Code's): each one's detail is its tooltip, and a
+press runs the command line that shows it — the diagnostics `:diagnostics`,
+the language and a server `:lsp info` (or the palette command its part
+declares, `statusCommand`) — so the same is reached by name from the keys and
+the `devhub` CLI. A press never takes the focus from the editor.
 
 ## IME and Japanese input
 

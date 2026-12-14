@@ -29,6 +29,7 @@ export function editorCommandNames(
     seen.add(entry.name);
     names.push({
       name: entry.name,
+      title: entry.title,
       ...(entry.abbrev !== undefined && entry.abbrev !== entry.name
         ? { abbreviation: entry.abbrev }
         : {}),

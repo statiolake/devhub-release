@@ -7,7 +7,7 @@
  * (`model/themes/theme.ts#shellPaletteOfTheme`) — never by reading CSS out of
  * a view.
  *
- * Only six colours cross the wire. Everything else DevHub draws is derived
+ * Only ten colours cross the wire (the anchors and the four severities). Everything else DevHub draws is derived
  * from them in `tokens.css`, and they are mapped to it here, in one place, so that main (which writes the palette into the
  * page's HTML before the first paint) and the page (which updates it when the
  * theme changes) can never disagree about what a palette means.
@@ -33,6 +33,16 @@ export interface ShellPalette {
 	readonly accent: string;
 	/** What is drawn on the accent: the button's ink, or the surface. */
 	readonly accentInk: string;
+	/**
+	 * The four severities (`docs/design-language.md`, "Severity"): the
+	 * theme's red, yellow, blue and its comment colour, each read at 5:1 on
+	 * the surface (4.5:1 on its own wash). The Editor's diagnostics, a notice, a failed tool and a
+	 * destructive button are drawn in these, so one error is one red.
+	 */
+	readonly error: string;
+	readonly warning: string;
+	readonly info: string;
+	readonly hint: string;
 }
 
 /**
@@ -52,7 +62,7 @@ export function isPaletteColor(value: string): boolean {
 /**
  * The custom properties one palette sets, as CSS declarations.
  *
- * Seven, and no more. `tokens.css` already derives every hairline, wash and
+ * Eleven, and no more: the anchors and the four severities. `tokens.css` already derives every hairline, wash and
  * secondary ink from `--primary`, `--raised`/`--sunken` from `--surface`, and
  * `--focus-ring` and every accent tint from `--accent`, because those
  * relationships are the same on any material — so a theme only has to say
@@ -76,6 +86,10 @@ export function paletteVariables(
 		["--primary", palette.ink],
 		["--accent", palette.accent],
 		["--accent-ink", palette.accentInk],
+		["--severity-error", palette.error],
+		["--severity-warning", palette.warning],
+		["--severity-info", palette.info],
+		["--severity-hint", palette.hint],
 	];
 }
 

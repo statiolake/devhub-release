@@ -30,6 +30,7 @@ import {
 /** `:{n}`: a line that is only a range goes to its last line, keeping the column ('nostartofline'). */
 export const gotoLine = defineEx({
   name: "",
+  title: "その行に移動する",
   range: true,
   run(ctx, command) {
     const spans = command.spans ?? [];
@@ -127,6 +128,7 @@ function report(ctx: ExContext, count: number, text: string): void {
 
 export const del = defineEx({
   name: "delete",
+  title: "行を削除する",
   abbrev: "d",
   range: true,
   bar: true,
@@ -171,6 +173,7 @@ export const del = defineEx({
 
 export const yank = defineEx({
   name: "yank",
+  title: "行をレジスタにコピーする",
   abbrev: "y",
   range: true,
   bar: true,
@@ -316,6 +319,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
 
 const moveEntry: ExEntry = defineEx({
   name: "move",
+  title: "行を指定した行の下に移動する",
   abbrev: "m",
   range: true,
   zero: true,
@@ -326,6 +330,7 @@ const moveEntry: ExEntry = defineEx({
 
 const copyEntry: ExEntry = defineEx({
   name: "copy",
+  title: "行を指定した行の下に複製する",
   abbrev: "co",
   range: true,
   zero: true,
@@ -340,6 +345,7 @@ export const copy = copyEntry;
 /** `:t` is `:copy` under its other name. */
 export const copyT = defineEx({
   name: "t",
+  title: "行を指定した行の下に複製する（:copy と同じ）",
   range: true,
   zero: true,
   bar: true,
@@ -351,6 +357,7 @@ export const copyT = defineEx({
 
 export const join = defineEx({
   name: "join",
+  title: "行を連結する",
   abbrev: "j",
   range: true,
   bar: true,
@@ -494,6 +501,7 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
 
 export const shiftRight = defineEx({
   name: ">",
+  title: "行のインデントを増やす",
   range: true,
   bar: true,
   args: "raw",
@@ -503,6 +511,7 @@ export const shiftRight = defineEx({
 
 export const shiftLeft = defineEx({
   name: "<",
+  title: "行のインデントを減らす",
   range: true,
   bar: true,
   args: "raw",
@@ -514,6 +523,7 @@ export const shiftLeft = defineEx({
 
 export const put = defineEx({
   name: "put",
+  title: "レジスタの中身を行の下に貼り付ける",
   abbrev: "pu",
   range: true,
   zero: true,
@@ -601,6 +611,7 @@ function keysOfArgs(text: string): Key[] {
 
 export const normal = defineEx({
   name: "normal",
+  title: "各行でノーマルモードのキーを実行する",
   abbrev: "norm",
   range: true,
   bang: true,
@@ -710,6 +721,7 @@ interface SortLine {
 
 export const sort = defineEx({
   name: "sort",
+  title: "行を並べ替える",
   abbrev: "sor",
   range: true,
   bang: true,
@@ -849,6 +861,7 @@ export const sort = defineEx({
 
 export const retab = defineEx({
   name: "retab",
+  title: "タブとスペースの並びを今のタブ設定で直す",
   abbrev: "ret",
   range: true,
   bang: true,
@@ -977,6 +990,7 @@ function align(
 
 export const left = defineEx({
   name: "left",
+  title: "行を左寄せにする",
   abbrev: "le",
   range: true,
   bar: true,
@@ -986,6 +1000,7 @@ export const left = defineEx({
 
 export const right = defineEx({
   name: "right",
+  title: "行を右寄せにする",
   abbrev: "ri",
   range: true,
   bar: true,
@@ -995,6 +1010,7 @@ export const right = defineEx({
 
 export const center = defineEx({
   name: "center",
+  title: "行を中央寄せにする",
   abbrev: "ce",
   range: true,
   bar: true,

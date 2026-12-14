@@ -525,27 +525,27 @@ export const VERB_CARDS = {
     for: ["member", "anyone"],
     class: "act",
   },
-  "terminal-open": {
-    spelled: "terminal open",
-    help: "terminal open",
+  pane: {
+    spelled: "pane",
+    help: "pane split",
     for: ["anyone"],
     class: "act",
   },
-  "terminal-status": {
-    spelled: "terminal status",
-    help: "terminal status",
+  "pane-read": {
+    spelled: "pane list",
+    help: "pane list",
     for: ["anyone"],
     class: "read",
   },
-  "terminal-close": {
-    spelled: "terminal close",
-    help: "terminal close",
+  term: {
+    spelled: "term",
+    help: "term type",
     for: ["anyone"],
     class: "act",
   },
-  "terminal-panes": {
-    spelled: "terminal panes",
-    help: "terminal panes",
+  "term-read": {
+    spelled: "term capture",
+    help: "term capture",
     for: ["anyone"],
     class: "read",
   },

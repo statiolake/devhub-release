@@ -119,6 +119,11 @@ interface Picking {
 	readonly stop: () => void;
 	/** Picking for an extension's one element, not for the drawer's comments. */
 	readonly forExtension?: ExtensionPick;
+	/**
+	 * Chromium's picker is on: only then does the drawer say it is picking,
+	 * since a press before then is the page's own.
+	 */
+	armed: boolean;
 }
 
 export class BrowserComments {
@@ -159,7 +164,8 @@ export class BrowserComments {
 	wire(workspaceId: string): BrowserCommentsWire | undefined {
 		const list = this.list(workspaceId);
 		const note = this.notes.get(workspaceId);
-		const picking = this.picking.has(workspaceId);
+		const armed = this.picking.get(workspaceId);
+		const picking = armed?.armed === true;
 		if (list.length === 0 && !picking && note === undefined) return undefined;
 		const front = this.ports.existing(workspaceId)?.activeTab();
 		const url =
@@ -168,7 +174,7 @@ export class BrowserComments {
 				: front.contents.getURL();
 		const detached = this.detached.get(workspaceId);
 		const target = this.ports.target(workspaceId);
-		const forExtension = this.picking.get(workspaceId)?.forExtension;
+		const forExtension = picking ? armed?.forExtension : undefined;
 		return {
 			picking,
 			...(forExtension === undefined ? {} : { for: forExtension.title }),
@@ -259,14 +265,16 @@ export class BrowserComments {
 				this.stopPicking(workspaceId);
 			}
 		});
-		this.picking.set(workspaceId, {
+		const picking: Picking = {
 			tab,
 			stop: () => {
 				stopListening();
 				void disarm(tab);
 			},
 			...(forExtension === undefined ? {} : { forExtension }),
-		});
+			armed: false,
+		};
+		this.picking.set(workspaceId, picking);
 		try {
 			await tab.mux.devhub("DOM.enable");
 			await tab.mux.devhub("Overlay.enable");
@@ -278,6 +286,9 @@ export class BrowserComments {
 				`Could not start picking an element on this page: ${message(error)}`,
 			);
 		}
+		// Stopped, or picking again, while it was armed: that one says.
+		if (this.picking.get(workspaceId) !== picking) return;
+		picking.armed = true;
 		this.ports.showChrome(workspaceId);
 		this.published(workspaceId);
 	}

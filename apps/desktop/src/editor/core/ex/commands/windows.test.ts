@@ -42,6 +42,7 @@ function writer(fail = false) {
   const entries = ["write", "wall"].map((name) =>
     defineEx({
       name,
+      title: name,
       abbrev: name === "write" ? "w" : "wa",
       bang: true,
       bar: true,

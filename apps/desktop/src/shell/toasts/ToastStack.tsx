@@ -112,53 +112,64 @@ function Toast({
         }
       }}
     >
-      <span className="toast-mark" aria-hidden="true">
-        {toast.level === "error" ? "!" : "i"}
-      </span>
+      <span
+        className={`toast-mark mac-severity mac-severity-${toast.level}`}
+        aria-hidden="true"
+      />
       <p className="toast-summary">{toast.summary}</p>
-      <div className="toast-actions">
-        {toast.actions.map((label, index) => (
-          <button
-            // The labels are the toast's own, in its order.
-            key={`${String(index)}:${label}`}
-            type="button"
-            className="toast-action"
-            onClick={() => {
-              onAct(index);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-        {toast.level === "error" ? (
-          <button
-            type="button"
-            className="toast-action"
-            aria-label="エラーメッセージをコピー"
-            onClick={() => {
-              void onCopy(noticeText(toast)).then(() => {
-                setCopied(true);
-              });
-            }}
-          >
-            {copied ? "コピーしました" : "コピー"}
-          </button>
-        ) : null}
-      </div>
-      {/* The summary says what to do; the detail says what happened. It sits
-          under the actions as well as the summary, so the buttons cost the
-          sentence no width. */}
-      {toast.detail ? <p className="toast-detail">{toast.detail}</p> : null}
       <button
         type="button"
-        className="toast-close"
+        className="mac-icon-button toast-close"
         aria-label="閉じる"
         onClick={onDismiss}
       >
-        <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-          <path d="M3 3l6 6M9 3l-6 6" />
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+          focusable="false"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        >
+          <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
         </svg>
       </button>
+      {/* The summary says what to do; the detail says what happened. */}
+      {toast.detail ? <p className="toast-detail">{toast.detail}</p> : null}
+      {/* The answers, at the foot: the first is the notice's own (the
+          default button); copying a failure's words is a plain one after. */}
+      {toast.actions.length === 0 && toast.level !== "error" ? null : (
+        <div className="toast-actions">
+          {toast.actions.map((label, index) => (
+            <button
+              // The labels are the toast's own, in its order.
+              key={`${String(index)}:${label}`}
+              type="button"
+              className={`mac-button toast-action${index === 0 ? " default" : ""}`}
+              onClick={() => {
+                onAct(index);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          {toast.level === "error" ? (
+            <button
+              type="button"
+              className="mac-button toast-action"
+              aria-label="エラーメッセージをコピー"
+              onClick={() => {
+                void onCopy(noticeText(toast)).then(() => {
+                  setCopied(true);
+                });
+              }}
+            >
+              {copied ? "コピーしました" : "コピー"}
+            </button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

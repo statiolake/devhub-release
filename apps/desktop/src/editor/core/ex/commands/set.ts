@@ -27,14 +27,14 @@ import {
 } from "../../../../model/commandLine";
 import {
   SETTING_COMMANDS,
+  SETTING_TITLES,
   settingCommands,
   settingFile,
   settingRequest,
-  sourceWords,
+  settingSaid,
   type SettingCommand,
 } from "../../../../model/settingCommands";
 import type { SettingScope } from "../../../../model/settingLayers";
-import { shown } from "../../../../model/schema";
 import type { ExContext, OptionInfo, OptionValue } from "../../context";
 import { DEADLINE_MS } from "../../pending";
 import { defineEx, type ExEntry } from "../../registry";
@@ -53,8 +53,7 @@ function declarations(ctx: ExContext): readonly CommandDeclaration[] {
 }
 
 function said(info: OptionInfo, ctx: ExContext): string {
-  const { value, source, language } = ctx.options.resolve(info.name);
-  return `${info.name} = ${shown(value)} (${sourceWords(source, info.name, language)})`;
+  return settingSaid(info.name, ctx.options.resolve(info.name));
 }
 
 function run(name: SettingCommand, ctx: ExContext, args: string): void {
@@ -122,6 +121,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
 const define = (name: SettingCommand, abbrev: string): ExEntry =>
   defineEx({
     name,
+    title: SETTING_TITLES[name],
     abbrev,
     args: "raw",
     bar: true,

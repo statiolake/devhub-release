@@ -1,0 +1,137 @@
+/* The tab strip (`TabStrip.tsx`, docs/design-language.md "The tab strip"):
+   the Editor's tab pages and a Workspace's terminal layout. The current tab
+   is the ground of what it shows and opens into it; the others are the
+   theme's inactive tab (VS Code's `tab.inactiveBackground` /
+   `tab.inactiveForeground`).
+   A modified tab shows a dot where its close button is, the button on
+   hover and on the current tab. */
+.devhub-tabs {
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-size: var(--text-body);
+  background: var(--chrome);
+  box-shadow: inset 0 -1px 0 var(--line);
+  user-select: none;
+}
+
+.devhub-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 220px;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  white-space: nowrap;
+  color: var(--secondary);
+  border-right: 1px solid var(--line);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+.devhub-tab:hover {
+  background: color-mix(in srgb, var(--primary) 4%, var(--chrome));
+}
+
+.devhub-tab[aria-selected="true"] {
+  color: var(--primary);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+/* A tab being dragged along the strip (`TabStrip.tsx`): faded, and
+   a 2px line in the accent where it would go. */
+.devhub-tab[data-dragged] {
+  opacity: 0.6;
+}
+
+.devhub-tab[data-drop="before"] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.devhub-tab[data-drop="after"] {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+.devhub-tab-icon {
+  flex: none;
+  display: flex;
+  color: color-mix(in srgb, currentColor 80%, transparent);
+}
+
+/* A mark drawn without a size of its own (a Sidebar glyph) takes the icon's. */
+.devhub-tab-icon > svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.devhub-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-autospace: no-autospace;
+}
+
+.devhub-tab-detail {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--secondary);
+  opacity: 0.85;
+}
+
+.devhub-tab-close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: inherit;
+  background: transparent;
+  visibility: hidden;
+}
+
+.devhub-tab[aria-selected="true"] .devhub-tab-close,
+.devhub-tab:hover .devhub-tab-close,
+.devhub-tab[data-modified] .devhub-tab-close {
+  visibility: visible;
+}
+
+.devhub-tab-close:hover {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.devhub-tab-dot {
+  display: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.devhub-tab[data-modified] .devhub-tab-close:not(:hover) svg {
+  display: none;
+}
+
+.devhub-tab[data-modified] .devhub-tab-close:not(:hover) .devhub-tab-dot {
+  display: block;
+}
+
+/* A tab that cannot be closed (the Editor's last tab page, E784): its
+   button is only the dot. */
+.devhub-tab-close:disabled {
+  pointer-events: none;
+}
+
+.devhub-tab-close:disabled svg {
+  display: none;
+}
+
+.devhub-tab[data-modified] .devhub-tab-close:disabled .devhub-tab-dot {
+  display: block;
+}

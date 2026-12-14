@@ -19,18 +19,10 @@
  */
 
 import { isPlainChar } from "./keys";
-import { defineState } from "./registry";
 import { graphemes } from "./text";
 import type { Key } from "./types";
 
 export type CmdlineKind = ":" | "/" | "?";
-
-/** The `:` lines typed, oldest first, as `searchHistory` keeps `/` and `?`'s. */
-export const exHistory = defineState<readonly string[]>({
-  id: "cmdline.exHistory",
-  scope: "engine",
-  init: () => [],
-});
 
 interface Walk {
   /** What the entries must start with (`<Up>`), or `undefined` for all (`CTRL-P`). */

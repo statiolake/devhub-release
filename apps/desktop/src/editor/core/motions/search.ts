@@ -30,11 +30,11 @@ import {
   type Match,
   parseOffset,
   searchMatchCase,
-  pushHistory,
   regexError,
   searchHistory,
   splitSearchOffset,
 } from "../search";
+import { pushHistory } from "../../../model/lineHistory";
 import { comparePos } from "../types";
 import type { Cursor, Pos } from "../types";
 

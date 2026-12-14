@@ -1,15 +1,12 @@
 /**
- * Terminal surfaces: one view, one tmux client, one exact marked session.
+ * Terminal surfaces: one view of one PTY (`ptyHost/ptyView.ts`), drawn in a
+ * page: an Agent's terminal, or a pane of a Workspace's layout (a terminal
+ * resident). Attaching checks the PTY is there and is the target's, then
+ * starts the view in the pty host on the machine's one stream.
  *
- * Ported from the `attach_surface` / `terminal_*` half of the Rust
- * `terminal/mod.rs`. The runtime owns tmux sessions; this owns the short-lived
- * clients that show them. Attaching resolves and verifies the exact marked
- * session first, then starts a tmux control client on it in the pty host — so
- * a client is only ever pointed at a session DevHub has just proven it owns.
- *
- * Detaching kills the client and nothing else. The session, its shell, its
- * scrollback and whatever is running in it stay on the server, which is what
- * makes the terminal survive a window close, a workspace switch, and a restart.
+ * Detaching ends the view and nothing else. The PTY, its program and its
+ * history stay on the machine's PTY server, which is what makes a terminal
+ * survive a window close, a Workspace switch, and a restart.
  */
 
 import { describeFailure } from "../../model/describeFailure.js";
@@ -19,7 +16,6 @@ import {
 	type TerminalAttachReceipt,
 	type TerminalSize,
 } from "../../ipc/terminal.js";
-import { OperationDeadline } from "./command.js";
 import {
 	AttachmentManager,
 	type HostedRoute,
@@ -28,12 +24,12 @@ import {
 import {
 	CancellationToken,
 	PortFailure,
-	type PaneTerminalTarget,
 	type TerminalTarget,
-	type WorkspaceTerminalTarget,
 } from "./ports.js";
-import { sessionMatches, type TmuxTerminalRuntime } from "./tmux.js";
-import type { PtyPlan } from "./pty.js";
+import type { TmuxTerminalRuntime } from "./tmux.js";
+import { PTY_SESSION } from "../pty/tmux/names.js";
+import { machineStreamKey } from "./machineWatch.js";
+import type { PtyViewSpec } from "../ptyHost/protocol.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 
 /**
@@ -126,13 +122,7 @@ export class TerminalSurfaces {
 		return this.attachments.count;
 	}
 
-	/**
-	 * Attach one control client to an already verified marked session.
-	 *
-	 * The operation permit excludes a socket transition for the whole of it, so
-	 * the session resolved at the start is still on the socket the client is
-	 * pointed at.
-	 */
+	/** Attach one view to the target's PTY, checked to be the target's. */
 	async attach(
 		request: AttachSurfaceRequest,
 		cancel = new CancellationToken(),
@@ -147,44 +137,24 @@ export class TerminalSurfaces {
 		try {
 			const operation = permit.cancel;
 			const runtime = await this.runtimeFor(request.target.machine);
-			const release = await runtime.acquireOperation(operation);
-			try {
-				// The list `ensure` read back after its last change to the server.
-				const sessions = await runtime.ensureUnlocked(
-					request.target,
-					operation,
-				);
-				startupTrace(`terminal:sessions-listed ${request.surfaceKey}`);
-				const identity = runtime.targetIdentity(request.target, sessions);
-				const exact = sessions.find(
-					(session) =>
-						session.name === identity.sessionName &&
-						sessionMatches(session, identity),
-				);
-				// The client is never pointed at a name; it is pointed at a
-				// session whose full marker triple was just read back.
-				if (!exact) throw new TerminalFailure("session_unavailable");
-				operation.check();
-				const receipt = await this.attachments.attach(permit, {
-					surfaceKey: request.surfaceKey,
-					viewLabel: request.viewLabel,
-					target: request.target,
-					plan: (launch) => runtime.ptyPlan(launch),
-					route: request.route,
-					file: runtime.tmuxPath(),
-					args: runtime.attachArgv(exact.name),
-					// The client runs from the launch home: a workspace folder
-					// that has been deleted must not make the client unusable.
-					cwd: runtime.contextHome,
-					environment: runtime.tmuxEnv(),
-					size: request.size,
-					pool: poolKey(request.target, exact.name),
-				});
-				startupTrace(`terminal:client-started ${request.surfaceKey}`);
-				return receipt;
-			} finally {
-				release();
-			}
+			const view = await ptyViewOf(runtime, request.target, operation);
+			operation.check();
+			const receipt = await this.attachments.attach(permit, {
+				surfaceKey: request.surfaceKey,
+				viewLabel: request.viewLabel,
+				target: request.target,
+				plan: (launch) => runtime.ptyPlan(launch),
+				route: request.route,
+				file: runtime.tmuxPath(),
+				args: runtime.attachArgv(`=${PTY_SESSION}`),
+				cwd: runtime.contextHome,
+				environment: runtime.tmuxEnv(),
+				size: request.size,
+				pool: view.pool,
+				pty: view.pty,
+			});
+			startupTrace(`terminal:client-started ${request.surfaceKey}`);
+			return receipt;
 		} catch (failure: unknown) {
 			const refused = terminalFailureFromPort(failure);
 			startupTrace(`terminal:refused ${request.surfaceKey} ${refused.code}`);
@@ -195,84 +165,23 @@ export class TerminalSurfaces {
 	}
 
 	/**
-	 * Start `target`'s pooled client with no page, if there is none: the
-	 * session resolved (and made, if need be) as `attach` does, so whichever
-	 * page shows it later is handed a client that has been reading it all
-	 * along. Resolves with the plan whose `ended` is the caller's to call when
-	 * the client ends, and its pool key.
-	 */
-	async warm(
-		target: TerminalTarget,
-		surfaceKey: string,
-		size: TerminalSize,
-		cancel = new CancellationToken(),
-	): Promise<{ readonly pool: string; readonly plan: PtyPlan }> {
-		try {
-			const runtime = await this.runtimeFor(target.machine);
-			const release = await runtime.acquireOperation(cancel);
-			try {
-				const sessions = await runtime.ensureUnlocked(target, cancel);
-				const identity = runtime.targetIdentity(target, sessions);
-				const exact = sessions.find(
-					(session) =>
-						session.name === identity.sessionName &&
-						sessionMatches(session, identity),
-				);
-				if (!exact) throw new TerminalFailure("session_unavailable");
-				cancel.check();
-				const pool = poolKey(target, exact.name);
-				const plan = await this.attachments.warm({
-					surfaceKey,
-					target,
-					plan: (launch) => runtime.ptyPlan(launch),
-					file: runtime.tmuxPath(),
-					args: runtime.attachArgv(exact.name),
-					cwd: runtime.contextHome,
-					environment: runtime.tmuxEnv(),
-					size,
-					pool,
-				});
-				return { pool, plan };
-			} finally {
-				release();
-			}
-		} catch (failure: unknown) {
-			throw terminalFailureFromPort(failure);
-		}
-	}
-
-	/** End a pooled client (`warm`). */
-	cool(pool: string): void {
-		this.attachments.cool(pool);
-	}
-
-	/**
-	 * Whether `target`'s session is there now, without making it: the
-	 * session of that exact marker triple, on the effective socket. A client
-	 * that ended on its own (`onEndedByItself`) asks this to tell a session
-	 * that ended from a person detaching from one that is still running.
+	 * Whether `target`'s PTY is running now. A view that ended on its own
+	 * (`onEndedByItself`) asks this to tell a program that ended from a
+	 * page that let go.
 	 */
 	async sessionExists(
 		target: TerminalTarget,
 		cancel = new CancellationToken(),
 	): Promise<boolean> {
 		const runtime = await this.runtimeFor(target.machine);
-		const release = await runtime.acquireOperation(cancel);
+		const id = ptyIdOf(target);
 		try {
-			const sessions = await runtime.listSessionsUnlocked(
-				cancel,
-				OperationDeadline.in(runtime.timeoutMs),
-			);
-			const identity = runtime.targetIdentity(target, sessions);
-			return sessions.some(
-				(session) =>
-					session.name === identity.sessionName &&
-					sessionMatches(session, identity),
+			const listing = await runtime.ptyList([], cancel);
+			return listing.windows.some(
+				(window) => window.id === id && window.exited === undefined,
 			);
 		} catch (failure: unknown) {
 			throw terminalFailureFromPort(failure);
-		} finally {
-			release();
 		}
 	}
 
@@ -287,35 +196,46 @@ export class TerminalSurfaces {
 	detachAll(): void {
 		this.attachments.detachAll();
 	}
+}
 
-	/**
-	 * Close one workspace's terminal for good: its clients first, then the
-	 * session itself. A session is only ever killed once nothing is attached.
-	 */
-	async closeWorkspace(
-		target: WorkspaceTerminalTarget,
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		this.attachments.detachTarget({ kind: "workspace", ...target });
-		const runtime = await this.runtimeFor(target.machine);
-		await runtime.closeWorkspace(target, cancel);
-	}
-
-	/** Close one pane terminal for good: its clients, then its session. */
-	async closePaneTerminal(
-		target: PaneTerminalTarget,
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		this.attachments.detachTarget({ kind: "terminal", ...target });
-		const runtime = await this.runtimeFor(target.machine);
-		await runtime.closeTerminal(target, cancel);
-	}
+/** The PTY a view target names: an Agent's, or a pane's. */
+function ptyIdOf(target: TerminalTarget): string {
+	if (target.kind === "agent") return target.agentId;
+	if (target.kind === "resident") return target.residentId;
+	throw new TerminalFailure("invalid_surface");
 }
 
 /**
- * One session's place in the pty host's pool: the machine, and the exact
- * session `attach` resolved, so a session made again is a new place.
+ * A view of the target's PTY, read from the machine's server (which moves an
+ * Agent's session from before the PTY session in first), shown from the
+ * machine's one stream. Refused when the PTY is not running, or is not the
+ * target's Workspace's.
  */
-export function poolKey(target: TerminalTarget, sessionName: string): string {
-	return `${target.machine}\u0000${sessionName}`;
+async function ptyViewOf(
+	runtime: TmuxTerminalRuntime,
+	target: TerminalTarget,
+	cancel: CancellationToken,
+): Promise<{ readonly pool: string; readonly pty: PtyViewSpec }> {
+	const id = ptyIdOf(target);
+	const listing = await runtime.ptyList([], cancel);
+	const window = listing.windows.find((one) => one.id === id);
+	if (
+		window === undefined ||
+		(window.exited !== undefined && target.kind === "agent") ||
+		!("workspaceId" in target) ||
+		window.workspaceId !== target.workspaceId
+	)
+		throw new TerminalFailure("session_unavailable");
+	return {
+		pool: poolKey(target, `${PTY_SESSION}:${id}`),
+		pty: { id, stream: machineStreamKey(target.machine) },
+	};
+}
+
+/**
+ * One view's place in the pty host's pool: the machine and the PTY, so a
+ * PTY made again under the same id is the same place.
+ */
+export function poolKey(target: TerminalTarget, name: string): string {
+	return `${target.machine}\u0000${name}`;
 }

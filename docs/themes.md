@@ -6,6 +6,10 @@ text under it, the selection — and everything DevHub paints is derived from
 the one the settings select: the window and every page, the terminals, and
 the Editor.
 
+How the shell and the Editor's UI use these colours — the tokens a theme's
+anchors become, the severities, type, spacing and the shared primitives — is
+`docs/design-language.md`.
+
 ## Choosing one
 
 ```toml

@@ -264,6 +264,7 @@ describe("ZZ and ZQ", () => {
   const entries = [
     defineEx({
       name: "xit",
+      title: "xit",
       abbrev: "x",
       bang: true,
       run: (ctx, command) => {
@@ -273,6 +274,7 @@ describe("ZZ and ZQ", () => {
     }),
     defineEx({
       name: "quit",
+      title: "quit",
       abbrev: "q",
       bang: true,
       run: (_ctx, command) => {

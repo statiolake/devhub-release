@@ -22,6 +22,9 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from owned_process import Session  # noqa: E402
+
 SCRIPTS = Path(__file__).resolve().parent
 HELPER = SCRIPTS / "with-xvfb.sh"
 
@@ -69,7 +72,7 @@ class WithXvfb(unittest.TestCase):
 		self.dir = Path(tempfile.mkdtemp(prefix="with-xvfb-test-"))
 		self.addCleanup(shutil.rmtree, self.dir, True)
 
-	def start(self, script: str, **kwargs) -> subprocess.Popen:
+	def start(self, script: str, **kwargs) -> Session:
 		"""The helper around `sh -c script`, in a session of its own (so
 		whatever it leaves can be cleaned up), once its command has begun:
 		the command writes its parent's pid (the helper's) to `parent`."""
@@ -80,64 +83,80 @@ class WithXvfb(unittest.TestCase):
 			stderr=subprocess.STDOUT,
 			**kwargs,
 		)
-		self.addCleanup(self.kill_session, process)
-		return process
+		session = Session(process)
+		self.addCleanup(self.end, session)
+		return session
 
-	def kill_session(self, process: subprocess.Popen) -> None:
-		try:
-			os.killpg(process.pid, signal.SIGKILL)
-		except ProcessLookupError:
-			pass
-		process.wait()
-		if process.stdout is not None:
-			process.stdout.close()
+	def end(self, session: Session) -> None:
+		session.end()
+		if session.process.stdout is not None:
+			session.process.stdout.close()
 
-	def xvfb_of(self, process: subprocess.Popen) -> int:
+	def xvfb_of(self, session: Session) -> int:
 		deadline = time.monotonic() + 30
 		while time.monotonic() < deadline:
 			parent = self.dir / "parent"
 			if parent.exists() and parent.read_text().strip():
-				found = children(process.pid, "Xvfb")
+				found = children(session.process.pid, "Xvfb")
 				self.assertEqual(len(found), 1, found)
 				return found[0]
-			self.assertIsNone(process.poll(), "the helper ended before its command began")
+			self.assertIsNone(session.exit_status(0), "the helper ended before its command began")
 			time.sleep(0.05)
 		self.fail("the command did not begin")
 
 	def test_the_command_runs_on_the_display_and_its_status_is_the_helpers(self) -> None:
-		process = self.start(f'echo "$DISPLAY" >"{self.dir}/display"; until [ -f "{self.dir}/go" ]; do sleep 0.05; done; exit 3')
-		xvfb = self.xvfb_of(process)
+		session = self.start(f'echo "$DISPLAY" >"{self.dir}/display"; until [ -f "{self.dir}/go" ]; do sleep 0.05; done; exit 3')
+		xvfb = self.xvfb_of(session)
 		display = (self.dir / "display").read_text().strip()
 		self.assertRegex(display, r"^:\d+$")
 		self.assertTrue(Path(f"/tmp/.X11-unix/X{display[1:]}").exists())
 		(self.dir / "go").touch()
-		self.assertEqual(process.wait(30), 3)
+		self.assertEqual(session.exit_status(30), 3)
 		self.assertTrue(gone_within(xvfb, 5), "Xvfb outlived a command that failed")
 
+	def test_a_display_it_cannot_tell_to_end_does_not_hold_it(self) -> None:
+		"""The command's exit ends the helper, with its status, even when Xvfb
+		cannot be told to end: a pid file the kit will not take as Xvfb's (here
+		dated before Xvfb began, as a pid given to another process would be).
+		Waiting for an Xvfb nobody signalled held a run, and the lock it held,
+		for good; its parent-death signal takes it down instead."""
+		scratch = self.dir / "tmp"
+		scratch.mkdir()
+		session = self.start(
+			f'until [ -f "{self.dir}/go" ]; do sleep 0.05; done; exit 3',
+			env={**os.environ, "TMPDIR": str(scratch)},
+		)
+		xvfb = self.xvfb_of(session)
+		[pid_file] = scratch.glob("with-xvfb-*/xvfb.pid")
+		os.utime(pid_file, (time.time() - 60, time.time() - 60))
+		(self.dir / "go").touch()
+		self.assertEqual(session.exit_status(30), 3, "the helper did not end with its command")
+		self.assertTrue(gone_within(xvfb, 5), "Xvfb outlived the helper")
+
 	def test_sigterm_reaches_the_command_and_takes_the_display_down(self) -> None:
-		process = self.start(f'trap \'echo told >"{self.dir}/told"; exit 0\' TERM; while :; do sleep 0.05; done')
-		xvfb = self.xvfb_of(process)
-		process.send_signal(signal.SIGTERM)
-		process.wait(30)
+		session = self.start(f'trap \'echo told >"{self.dir}/told"; exit 0\' TERM; while :; do sleep 0.05; done')
+		xvfb = self.xvfb_of(session)
+		session.process.send_signal(signal.SIGTERM)
+		self.assertIsNotNone(session.exit_status(30))
 		self.assertTrue((self.dir / "told").exists(), "the command was not told")
 		self.assertTrue(gone_within(xvfb, 5), "Xvfb outlived a SIGTERM to the helper")
 
 	def test_killing_the_helper_outright_takes_the_display_down(self) -> None:
-		process = self.start("exec sleep 60")
-		xvfb = self.xvfb_of(process)
-		process.kill()
-		process.wait(30)
+		session = self.start("exec sleep 60")
+		xvfb = self.xvfb_of(session)
+		session.process.kill()
+		self.assertIsNotNone(session.exit_status(30))
 		self.assertTrue(gone_within(xvfb, 5), "Xvfb outlived a SIGKILL to the helper")
 
 	def test_no_descriptor_of_the_callers_reaches_the_display_or_the_command(self) -> None:
 		lock = open(self.dir / "lock", "w")
 		self.addCleanup(lock.close)
 		fd = lock.fileno()
-		process = self.start(
+		session = self.start(
 			f'if [ -e /proc/self/fd/{fd} ] || [ -e /proc/$$/fd/{fd} ]; then echo held >"{self.dir}/held"; fi; exec sleep 60',
 			pass_fds=(fd,),
 		)
-		xvfb = self.xvfb_of(process)
+		xvfb = self.xvfb_of(session)
 		held = [
 			link
 			for link in Path(f"/proc/{xvfb}/fd").iterdir()

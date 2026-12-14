@@ -5,8 +5,8 @@
  * board on its Editor tab).
  *
  * It asks main where it starts (the Workspace's folder and its kept
- * session) and waits for the theme, which it defines before any editor
- * exists, so no frame is drawn in Monaco's default theme. Then the
+ * session) and waits for the theme the document wears, defined before any
+ * editor exists, so no frame is drawn in Monaco's default theme. Then the
  * controller (`controller.ts`) makes the windows, the region's listeners
  * (`monaco/input.ts`) give every key to the current window's engine, and
  * React draws the chrome (`Chrome.tsx`).
@@ -22,10 +22,9 @@ import type { EditorBridge, EditorThemeWire } from "../../ipc/contract";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
 import { Chrome } from "./Chrome";
-import { LINE_EDITOR } from "./lineEditor";
 import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
-import { wearEditorTheme } from "../monaco/theme";
+import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
 import { followOpens } from "./opens";
 import { openPage } from "../session/open";
 import { windowsOf } from "../session/layout";
@@ -52,11 +51,14 @@ import { FileTree } from "./fileTree/tree";
 import { PickerLayer } from "./picker/Picker";
 import { Pickers, type PickerPorts } from "./picker/pickers";
 import { installProbe } from "./probe";
+import { registerLineOpener } from "./lineLayer";
 import { channelOfMessagePort } from "./hosts";
 import {
   EXTENSION_HOST_PORT_MESSAGE,
   type ExtensionHostEndWire,
 } from "../../ipc/extensionHost";
+// The codicon font the severity and status icons draw with (`macos.css`).
+import "monaco-editor/features/codicon/register";
 import "./editor.css";
 
 /** What the document's CSP refused, as it was refused. */
@@ -121,23 +123,27 @@ export async function mountEditor(
   let theme: EditorThemeWire | undefined;
   /** The controller, once made: a theme after the first is worn by it. */
   const started: { controller?: EditorController } = {};
-  const wear = (next: EditorThemeWire): void => {
-    theme = next;
-    wearEditorTheme(next, document);
-  };
-
+  // The theme is the document's, worn once for every Monaco it draws (the
+  // window's document: `ShellDocument`); the Editor follows it.
   const firstTheme = new Promise<EditorThemeWire>((resolve) => {
     let first = true;
-    bridge.onEditorTheme((next) => {
-      wear(next);
+    const heard = (): void => {
+      const next = wornEditorTheme();
+      if (next === undefined || next === theme) return;
+      theme = next;
       if (first) {
         first = false;
         resolve(next);
       } else {
         started.controller?.setTheme(next);
       }
-    });
+    };
+    subscribeEditorTheme(heard);
+    heard();
   });
+
+  /** While set, files are read once it settles (the probe's `holdReads`: a window whose file is still being read). */
+  let readsHeld: Promise<void> | undefined;
 
   const [where, worn] = await Promise.all([
     bridge.getEditorStart(),
@@ -163,7 +169,8 @@ export async function mountEditor(
     openContainerTerminal: () => bridge.openContainerTerminal(),
     openLink: (url) => bridge.openEditorLink(url),
     runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
-    commandLineEntries: () => bridge.commandLineEntries(),
+    commandLineEntries: () =>
+      bridge.commandLineNow().then((now) => now.entries),
     runCommandLine: (line) => bridge.runCommandLine(line),
     setRunSetting: (key, value, language) => {
       bridge.setEditorSetting(key, value, language);
@@ -171,7 +178,10 @@ export async function mountEditor(
     persistSetting: (key, value, language) =>
       bridge.persistEditorSetting(key, value, language),
     listDirectory: (path) => bridge.listEditorDirectory(path),
-    readFile: (file, large) => bridge.readEditorFile(file, large),
+    readFile: (file, large) =>
+      readsHeld === undefined
+        ? bridge.readEditorFile(file, large)
+        : readsHeld.then(() => bridge.readEditorFile(file, large)),
     containerName: () => bridge.getEditorContainer(),
     ask: (request) => bridge.askEditor(request),
     writeFile: (request) => bridge.writeEditorFile(request),
@@ -459,12 +469,11 @@ export async function mountEditor(
       // `[terminal] mac_option_is_meta` is the terminal's; the Editor's
       // Option types its character (an option of its own is later's).
       optionIsMeta: () => false,
-      // The command line's and a picker's fields take their own keys,
-      // pastes and drops.
+      // A picker's and a float's fields take their own keys, pastes and
+      // drops. (The command line is not in the page: `lineLayer.ts`.)
       passThrough: (event) =>
         event.target instanceof HTMLElement &&
         (event.target.closest(".picker") !== null ||
-          event.target.closest(`.${LINE_EDITOR}`) !== null ||
           event.target.classList.contains(FLOAT_INPUT) ||
           event.target.classList.contains(TREE_FILTER_INPUT) ||
           event.target.classList.contains(PAGE_INPUT)),
@@ -546,6 +555,10 @@ export async function mountEditor(
     controller.focus();
   });
   if (options.mayFocus(page)) controller.focus();
+  // `<D-q>:` with the keys in this Editor opens the line here, as `:` does.
+  registerLineOpener(page, () => {
+    controller.openCommandLine();
+  });
 
   installProbe({
     controller,
@@ -559,6 +572,17 @@ export async function mountEditor(
     listen: (on) => {
       input.dispose();
       input = on ? listen() : { dispose: () => undefined };
+    },
+    holdReads: () => {
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      readsHeld = held;
+      return () => {
+        if (readsHeld === held) readsHeld = undefined;
+        release();
+      };
     },
   });
 }

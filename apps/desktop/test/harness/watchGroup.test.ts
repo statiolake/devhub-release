@@ -1,38 +1,64 @@
 // What a test started ends when the process that started it ends without
-// its teardown (`watch-group.sh`): the process group, and the tmux server of
-// its scratch root. Run by `/bin/sh`, which is dash on Linux.
+// its teardown (`ownedProcess.testKit.ts watch`): the process group, and the
+// tmux server of its scratch root. That a group whose id has gone to another
+// process is left alone is `scripts/owned_process_test.py`'s.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  groupToken,
+  identify,
+  identifyStartedBy,
+  isRunning,
+  ownGroup,
+  processToken,
+  signalGroup,
+  signalProcess,
+  type OwnedGroup,
+  type OwnedProcess,
+} from "../../src/main/ownedProcess.testKit";
 import { TMUX } from "../tmuxSockets";
 
-const WATCH_GROUP = fileURLToPath(new URL("./watch-group.sh", import.meta.url));
+const KIT = fileURLToPath(
+  new URL("../../src/main/ownedProcess.testKit.ts", import.meta.url),
+);
 
-/** Whether `pid` is running: there, and not a zombie waiting to be reaped. */
-function running(pid: number): boolean {
-  try {
-    const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-      encoding: "utf8",
-    }).trim();
-    return stat.length > 0 && !stat.startsWith("Z");
-  } catch {
-    return false;
-  }
+/** The watcher of `group`, which `owner` started. */
+function watch(
+  owner: ChildProcess,
+  group: OwnedGroup,
+  ...tmux: string[]
+): void {
+  const pid = owner.pid as number;
+  spawn(
+    process.execPath,
+    [
+      KIT,
+      "watch",
+      processToken(identify(pid), pid),
+      groupToken(group),
+      ...tmux,
+    ],
+    { stdio: "ignore", detached: true },
+  ).unref();
 }
 
-async function stopsRunning(pid: number, withinMs: number): Promise<boolean> {
+async function stopsRunning(
+  owned: OwnedProcess | undefined,
+  withinMs: number,
+): Promise<boolean> {
   const until = Date.now() + withinMs;
-  while (running(pid)) {
+  while (isRunning(owned)) {
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return true;
 }
 
-const started: ChildProcess[] = [];
+const started: OwnedGroup[] = [];
 const scratch: string[] = [];
 const servers: string[] = [];
 afterEach(() => {
@@ -45,25 +71,20 @@ afterEach(() => {
       // No server on it: what the test wanted.
     }
   }
-  for (const one of started.splice(0)) {
-    try {
-      process.kill(-(one.pid as number), "SIGKILL");
-    } catch {
-      // Gone already: what the test wanted.
-    }
-  }
+  for (const group of started.splice(0)) signalGroup(group, "SIGKILL");
   for (const directory of scratch.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
 
 /** `sh -c script` as a process group of its own, as a test's host or app is. */
-function group(script: string): ChildProcess {
+function group(script: string): { child: ChildProcess; group: OwnedGroup } {
   const child = spawn("/bin/sh", ["-c", script], {
     stdio: ["ignore", "pipe", "ignore"],
     detached: true,
   });
-  started.push(child);
-  return child;
+  const owned = ownGroup(child);
+  started.push(owned);
+  return { child, group: owned };
 }
 
 /** The first line `child` prints. */
@@ -82,16 +103,17 @@ describe("the watcher of what a test started", () => {
   it("ends the whole group once its owner is gone, the owner's teardown never run", async () => {
     const owner = group("exec sleep 300");
     const host = group("sleep 300 & echo $!; wait");
-    const below = Number(await firstLine(host));
-    spawn("/bin/sh", [WATCH_GROUP, String(owner.pid), String(host.pid)], {
-      stdio: "ignore",
-      detached: true,
-    }).unref();
+    const said = Number(await firstLine(host.child));
+    const below = identifyStartedBy(said, Date.now());
+    const leader = identify(host.child.pid as number);
+    watch(owner.child, host.group);
     // Watching: the group lives while its owner does.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    expect(running(host.pid as number)).toBe(true);
-    process.kill(owner.pid as number, "SIGKILL");
-    expect(await stopsRunning(host.pid as number, 5_000)).toBe(true);
+    expect(isRunning(leader)).toBe(true);
+    expect(signalProcess(identify(owner.child.pid as number), "SIGKILL")).toBe(
+      true,
+    );
+    expect(await stopsRunning(leader, 5_000)).toBe(true);
     expect(await stopsRunning(below, 5_000)).toBe(true);
   }, 15_000);
 
@@ -110,25 +132,26 @@ describe("the watcher of what a test started", () => {
           stdio: "ignore",
         },
       );
-      const pane = Number(
-        execFileSync(
-          tmux,
-          ["-S", socket, "list-panes", "-a", "-F", "#{pane_pid}"],
-          {
-            encoding: "utf8",
-          },
-        ).trim(),
+      const pane = identify(
+        Number(
+          execFileSync(
+            tmux,
+            ["-S", socket, "list-panes", "-a", "-F", "#{pane_pid}"],
+            {
+              encoding: "utf8",
+            },
+          ).trim(),
+        ),
       );
-      expect(running(pane)).toBe(true);
+      expect(isRunning(pane)).toBe(true);
       const owner = group("exec sleep 300");
       const app = group("exec sleep 300");
-      spawn(
-        "/bin/sh",
-        [WATCH_GROUP, String(owner.pid), String(app.pid), tmux, socket],
-        { stdio: "ignore", detached: true },
-      ).unref();
-      process.kill(owner.pid as number, "SIGKILL");
-      expect(await stopsRunning(app.pid as number, 5_000)).toBe(true);
+      const appLeader = identify(app.child.pid as number);
+      watch(owner.child, app.group, tmux, socket);
+      expect(
+        signalProcess(identify(owner.child.pid as number), "SIGKILL"),
+      ).toBe(true);
+      expect(await stopsRunning(appLeader, 5_000)).toBe(true);
       expect(await stopsRunning(pane, 5_000)).toBe(true);
     },
     15_000,

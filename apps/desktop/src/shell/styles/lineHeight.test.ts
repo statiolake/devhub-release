@@ -46,23 +46,27 @@ describe("the stylesheets", () => {
     text: readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, ""),
   }));
 
-  it("define the UI's line height once on the root, and the two windows without tokens.css carry the same", () => {
+  it("define the UI's line height once, on the root every window loads", () => {
     const token = tokenIn(join(SRC, "shell/styles/tokens.css"));
     expect(token).toBe("calc(15.5 / 13)");
-    expect(tokenIn(join(SRC, "settings/settings.css"))).toBe(token);
-    expect(tokenIn(join(SRC, "taskManager/taskManager.css"))).toBe(token);
-    for (const file of [
-      "shell/styles/tokens.css",
-      "settings/settings.css",
-      "taskManager/taskManager.css",
-    ]) {
-      const text = readFileSync(join(SRC, file), "utf8");
-      expect(text, file).toContain("line-height: var(--line-height-ui);");
-      // A form control's own stylesheet sets `normal`; it inherits instead.
-      expect(text, file).toMatch(
-        /:where\(button, input, select, textarea, optgroup\) \{\s*line-height: inherit;/u,
+    const text = readFileSync(join(SRC, "shell/styles/tokens.css"), "utf8");
+    expect(text).toContain("line-height: var(--line-height-ui);");
+    // A form control's own stylesheet sets `normal`; it inherits instead.
+    expect(text).toMatch(
+      /:where\(button, input, select, textarea, optgroup\) \{\s*line-height: inherit;/u,
+    );
+    // The windows of their own load it, and none says it a second time.
+    for (const entry of [
+      "settings/SettingsApp.tsx",
+      "taskManager/TaskManagerApp.tsx",
+      "tokenManager/TokenManagerApp.tsx",
+    ])
+      expect(readFileSync(join(SRC, entry), "utf8"), entry).toContain(
+        'import "../shell/styles/tokens.css";',
       );
-    }
+    for (const { file, text: sheet } of sheets)
+      if (file !== join("shell", "styles", "tokens.css"))
+        expect(sheet, file).not.toContain("--line-height-ui:");
   });
 
   it("never put `normal` back", () => {

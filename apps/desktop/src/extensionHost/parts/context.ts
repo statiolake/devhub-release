@@ -484,8 +484,18 @@ export class PartContext {
         },
       },
       commands: {
-        register: (id, run, complete) =>
-          this.#subscribe("commands.register", [id], [run, complete]),
+        // The title goes with the id: the command line lists both.
+        register: (id, run, options) =>
+          this.#subscribe(
+            "commands.register",
+            options?.title === undefined ? [id] : [id, options.title],
+            [
+              run,
+              options?.complete === undefined
+                ? undefined
+                : (args: readonly string[]) => options.complete?.(args),
+            ],
+          ),
       },
       pages: {
         onOpen: (fn) => this.#subscribe("pages.onOpen", [], fn),

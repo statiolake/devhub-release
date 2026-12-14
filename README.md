@@ -275,18 +275,20 @@ devhub --tell usage --by agent|task|workspace|role|model [--since window|today|w
 devhub --tell orchestrator events [--last N] [--json]  # the orchestrator's recent events, one line each: delivered, filtered, dropped (why), dropped-stale
 devhub --tell orchestrator emit --type custom.NAME --text TEXT|-   # a script's event: at once while on; kept while off (or none runs) and said once on; a type [orchestrator] events filters out is refused (non-zero exit)
 devhub --tell orchestrator timer list                 # the person's timers (timer.elapsed); the orchestrator sets none
-devhub --tell terminal open [--command C] [--focus]  # your own terminal, beside your pane (Cmd+Q v)
-devhub --tell terminal status | show                 # open/visible/focused, tmux handle, every tmux pane and where
-devhub --tell terminal close
+devhub --tell pane list | show terminal [--focus] | hide   # the Workspace's terminal: every pane, its id and where it is; show or hide it
+devhub --tell pane split right [--size 40%] [-- CMD...]     # also tab new|next|prev|N, focus, go, move, resize, equalize, zoom, close
+devhub --tell term run [--timeout S] [--detach] -- CMD...   # run in a tab of your own: its output and exit status
+devhub --tell term type|keys|paste|capture|wait|signal P …  # a pane: P is its id, focused, self, or where it is (bottom-right)
+devhub --tell pane asks | answer Q once|pane|deny          # the questions an Agent's act in the person's pane waits on
 ```
 
 `W` is a workspace's id, folder, name or `scratch`; `A` is an agent's id, a
-unique prefix of it, or its name. The `terminal` commands are about the
-asking agent's own terminal only — one per agent, a tmux session of its own
-on the workspace's machine, drawn with its pane (right of it, or under it
-beside the editor; never with the editor alone, and `visible` says so) — and
-print the handle (`tmux` binary, `-S` socket, session, pane) an agent drives it with
-(`send-keys -l`, `capture-pane -p`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
+unique prefix of it, or its name. `pane` and `term` are the Workspace's
+terminal — its tabs and panes, and what runs in them — read by the same
+declarations as the `:` line and key bindings; no answer names the backend
+under it. An Agent may do anything in a pane of its own; in the person's,
+what would run or stop something asks the person first
+(`docs/decisions/layout.md`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
 sheet does, with every answer given: the code repository (`--repo`, a
 GitHub repository URL; left out, the task's Workspace's, else the Issue's
 own), whose clone is the one it is already open in as a Workspace (on
@@ -340,7 +342,7 @@ focused; if the closed workspace was selected, the window selects the next
 row by its own rule, as when a person closes it.
 
 **No `--tell` command takes the window.** Only `focus` (and an explicit
-`--focus`, as on `terminal open`) changes the selected Workspace or Agent,
+`--focus`, as on `pane show`) changes the selected Workspace or Agent,
 what is shown, where the keyboard is, or brings DevHub to the front: what
 `workspace open`, `agent new`, `issue assign` or `agent resume` make appears in
 the Sidebar unselected

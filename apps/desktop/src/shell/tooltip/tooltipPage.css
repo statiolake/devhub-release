@@ -6,9 +6,10 @@
  */
 
 /*
- * One box, sized by its own text, with no shadow at rest: the border is
- * `--line-strong` and the background the raised chrome, which is what lifts
- * it, as nothing else in DevHub casts a shadow at rest.
+ * One box, sized by its own text: the float (`docs/design-language.md`
+ * "Float" and "Shell widgets"), its material and its hairline, at the
+ * tooltip's own type and padding. No shadow: a shadow would be painted
+ * into the four triangles the corner radius cuts away.
  *
  * `width: max-content` with a maximum is what makes the measurement mean
  * anything: an element sized by its content does not depend on where it was
@@ -41,16 +42,12 @@
      scrollbar, which in a tooltip reads as broken. Ordinary content never
      reaches the cap. */
   overflow: hidden;
-  padding: 4px 7px;
-  /* `--line-strong`, not `--separator`: the box floats over whatever the
-     window has under it — a workbench, a terminal, the Sidebar — and a
-     hairline that melts into a raised surface leaves the box with no edge
-     against any of them. */
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: var(--chrome-raised, var(--chrome));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--material-float);
   color: var(--primary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.35;
   overflow-wrap: break-word;
 }
@@ -59,7 +56,7 @@
    edge, so the cut reads as one rather than as a line that ends early. Set
    by `TooltipApp.tsx` when the content is taller than the box. */
 .tooltip-box[data-capped] {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent);
 }
 
 /*
@@ -80,7 +77,7 @@
 .tooltip-line {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 /* The mark, ahead of the fact it belongs to. */
@@ -110,7 +107,7 @@
  *
  * So the marks wear the tokens they already wear on the row when it is lit,
  * out of `tokens.css`, and no token is added for this: GitHub's green for what
- * is open, its purple for what is finished, `--danger` for what was abandoned,
+ * is open, its purple for what is finished, `--severity-error` for what was abandoned,
  * and `--accent` for the facts that are places rather than states — the
  * repository, the branch, the worktree, the machine. A draft names no colour,
  * because GitHub draws a draft grey and the fallback above is that grey.
@@ -134,7 +131,7 @@
 }
 
 .tooltip-line-mark[data-mark="pullRequestClosed"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* Unresolved review conversations: the blue the badge on the pull request mark
@@ -210,7 +207,7 @@
    under it qualifies it, which is the same relation the row draws between its
    label and everything trailing it. */
 .tooltip-line.is-name .tooltip-line-text {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
 }
 
@@ -220,7 +217,7 @@
    follows — a qualifier held on one line is one that runs out of the box. */
 .tooltip-line-qualifier {
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 400;
 }
 
@@ -290,7 +287,7 @@
    together, because the mark is the half that is seen first. */
 .tooltip-line.is-danger,
 .tooltip-line.is-danger .tooltip-line-mark {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /*
@@ -342,7 +339,7 @@
  */
 .tooltip-meter {
   width: 200px;
-  padding: 3px 0 2px;
+  padding: var(--space-1) 0 2px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -350,7 +347,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .tooltip-meter-label {
@@ -365,7 +362,7 @@
 .tooltip-meter-track {
   overflow: hidden;
   height: 4px;
-  margin: 3px 0 2px;
+  margin: var(--space-1) 0 2px;
   border-radius: 2px;
   background: var(--wash-strong);
 }
@@ -378,7 +375,7 @@
 
 .tooltip-meter-reset {
   color: var(--tertiary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .tooltip-meter[data-level="near"] .tooltip-meter-fill {
@@ -390,11 +387,11 @@
 }
 
 .tooltip-meter[data-level="at"] .tooltip-meter-fill {
-  background: var(--danger);
+  background: var(--severity-error);
 }
 
 .tooltip-meter[data-level="at"] .tooltip-meter-value {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* DevHub's own tracking is an estimate: the fill is hatched, in its level's ink. */
@@ -412,7 +409,7 @@
 }
 
 .tooltip-meter[data-estimate][data-level="at"] .tooltip-meter-fill {
-  --estimate-ink: var(--danger);
+  --estimate-ink: var(--severity-error);
 }
 
 .tooltip-meter[data-stale] {
@@ -422,7 +419,7 @@
 /* A second CLI's heading after the first CLI's bars starts a new group. */
 .tooltip-meter + .tooltip-line.is-name,
 .tooltip-line.is-note + .tooltip-line.is-name {
-  margin-top: 6px;
+  margin-top: var(--space-2);
 }
 
 .tooltip-meter-value[data-unknown] {
@@ -456,34 +453,34 @@
    command with its Copy button, in the box's own type and inks. */
 .tooltip-how {
   display: grid;
-  gap: 3px;
-  margin-top: 4px;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
   color: var(--secondary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .tooltip-how-command {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .tooltip-how-command code {
   flex: 1;
   min-width: 0;
-  padding: 2px 4px;
-  border-radius: 3px;
+  padding: 2px var(--space-1);
+  border-radius: var(--radius-tag);
   background: var(--wash-strong);
   color: var(--primary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-caption);
   overflow-wrap: break-word;
 }
 
 .tooltip-how-copy {
-  padding: 1px 6px;
+  padding: 1px var(--space-2);
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-tag);
   background: none;
   color: var(--primary);
   font: inherit;

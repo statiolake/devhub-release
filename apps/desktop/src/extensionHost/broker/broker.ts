@@ -37,6 +37,7 @@ import type {
   PartCallParams,
   PartInit,
   PartStateWire,
+  RegisteredCommandWire,
 } from "../../ipc/extensionBroker.js";
 import {
   describePeer,
@@ -585,9 +586,9 @@ export class Broker {
     rpc.handle("command/run", ({ workspace, extension, id, args, context }) =>
       this.runCommand(workspace, extension, [id, ...(args ?? [])], context),
     );
-    rpc.handle("command/list", ({ workspace, extension }) =>
-      this.completeCommand(workspace, extension, []),
-    );
+    rpc.handle("command/list", async ({ workspace, extension }) => ({
+      commands: await this.listCommands(workspace, extension),
+    }));
     rpc.handle("ext/info", ({ name }) => this.info(name));
     rpc.handle("broker/retry", ({ repository }) => {
       this.retry(repository);
@@ -1658,6 +1659,28 @@ export class Broker {
       `${name} ${id}`,
     );
     return null;
+  }
+
+  /** The commands `repository`'s part registers for `workspace`, by id, each with the title it gives. */
+  async listCommands(
+    workspace: string,
+    repository: string,
+  ): Promise<readonly RegisteredCommandWire[]> {
+    // A part with nothing approved for its role registers nothing.
+    const candidate = this.#extension(repository);
+    const part = candidate.manifest.command?.part;
+    if (part === undefined || candidate.approved[part] === undefined) return [];
+    const { role } = await this.#commandPart(workspace, repository);
+    const mine = this.#registered(repository, role, workspace);
+    return this.subscriptionsOf("commands.register", mine)
+      .map((s) => {
+        const [id, title] = s.args;
+        return {
+          id: String(id),
+          ...(typeof title === "string" ? { title } : {}),
+        };
+      })
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   /** Tab on the word after `words` of `:{Ex}`: none before it, the ids of its subcommands; else the part's `complete` for the id's arguments typed so far. */

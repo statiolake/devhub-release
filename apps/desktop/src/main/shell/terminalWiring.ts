@@ -16,8 +16,8 @@
 
 import {
 	agentTarget,
+	residentTarget,
 	socketName,
-	workspaceTarget,
 	type TerminalTarget,
 } from "../terminal/ports.js";
 import { isShellCommand } from "../terminal/paneActivity.js";
@@ -34,17 +34,22 @@ import {
 	workspaceId as parseWorkspaceId,
 	type Workspace,
 } from "../../model/domain.js";
-import { TerminalFailure } from "../../ipc/terminal.js";
+import { TerminalFailure, residentOfSurface } from "../../ipc/terminal.js";
 import {
 	localRuntime,
 	runtimeById,
 	runtimeIdFor,
 } from "../runtime/registry.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
-import { TerminalRuntimes } from "./terminalRuntimes.js";
+import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
+import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
+import { endWorkspaceTerminals } from "../pane/treeLayout.js";
+import { residents } from "../../model/layoutTree.js";
 import { registerTerminalAdapter } from "./adapters.js";
 import { failureText } from "../../model/wire.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
+import type { MachinePtyEvent } from "../ptyHost/protocol.js";
+import { MachineWatch } from "../terminal/machineWatch.js";
 
 /**
  * A Workspace that is closing answers nothing, and says so.
@@ -83,8 +88,8 @@ function machineOf(workspace: Workspace): RuntimeId {
 /**
  * The whole surface-key grammar, in one function.
  *
- * All three keys name a tmux session on the same socket, so all three are
- * answered here rather than by a second resolver for Agents. An Agent's
+ * Both keys name a PTY of the machine's PTY server: an Agent's, or a pane
+ * of a Workspace's layout. An Agent's
  * workspace is not part of its key — the model owns which workspace an Agent
  * belongs to, and asking it is what keeps the two from disagreeing.
  *
@@ -117,12 +122,11 @@ export function createSurfaceResolver(
 				workspace.root,
 			);
 		}
-		const prefix = "workspace-terminal:";
-		if (!surfaceKey.startsWith(prefix)) return undefined;
-		const raw = surfaceKey.slice(prefix.length);
+		const resident = residentOfSurface(surfaceKey);
+		if (resident === undefined) return undefined;
 		let workspace;
 		try {
-			workspace = model().workspace(parseWorkspaceId(raw));
+			workspace = model().workspace(parseWorkspaceId(resident.workspaceId));
 		} catch {
 			// A key that is not a canonical identity names no workspace, which is
 			// the same answer as one that names a workspace that is gone.
@@ -130,7 +134,12 @@ export function createSurfaceResolver(
 		}
 		if (!workspace) return undefined;
 		refuseIfClosing(workspace);
-		return workspaceTarget(machineOf(workspace), workspace.id, workspace.root);
+		return residentTarget(
+			machineOf(workspace),
+			workspace.id,
+			resident.id,
+			workspace.root,
+		);
 	};
 }
 
@@ -145,6 +154,8 @@ export interface TerminalWiringOptions {
 	readonly userTmuxConfigPath: string;
 	/** This DevHub's control socket, which tags what it owns on other machines. */
 	readonly controlSocketPath: string;
+	/** `TerminalRuntimesOptions.owner`. */
+	readonly owner: string;
 	/** `TerminalRuntimesOptions.installDevhubCommand`. */
 	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
 	/** Where an anomaly nobody is waiting for goes: the app's notices. */
@@ -158,6 +169,8 @@ export interface TerminalWiringOptions {
 	readonly onSurfaceEnded?: (surfaceKey: string) => void;
 	/** Where the surfaces' clients run (`ptyHost/`). */
 	readonly ptyHost: PtyHostClient;
+	/** A PTY's program ended, its title changed or it rang (`machineWatch.ts`). */
+	readonly onPtyEvent: (machine: RuntimeId, event: MachinePtyEvent) => void;
 }
 
 export interface TerminalWiring {
@@ -166,6 +179,8 @@ export interface TerminalWiring {
 	/** This machine's, for the flows that are about this machine. */
 	local(): Promise<TmuxTerminalRuntime>;
 	readonly service: TerminalService;
+	/** Main's ear on each machine's PTYs. */
+	readonly machines: MachineWatch;
 }
 
 /**
@@ -183,6 +198,7 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		effectiveSocketName: options.effectiveSocketName,
 		userTmuxConfigPath: options.userTmuxConfigPath,
 		controlSocketPath: options.controlSocketPath,
+		owner: options.owner,
 		installDevhubCommand: options.installDevhubCommand,
 		...(options.reportAnomaly === undefined
 			? {}
@@ -202,98 +218,65 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 	});
 
 	// What a close confirmation says about this workspace's terminals, and what
-	// closing it actually does, both come from the adapter of the machine the
-	// workspace is on.
+	// closing it actually does, both come from the machine the workspace is
+	// on: its terminal panes are PTYs of that machine's PTY server.
+	const terminalPtys = async (workspace: Workspace) => {
+		const runtime = await runtimeFromId(machineOf(workspace));
+		const server = new TmuxPtyServer(runtime);
+		return {
+			runtime,
+			server,
+			ptys: (await server.list()).ptys.filter(
+				(pty) => pty.kind === "terminal" && pty.workspaceId === workspace.id,
+			),
+		};
+	};
 	registerTerminalAdapter({
 		async closeWorkspaceTerminals(id) {
 			const workspace = options.model().workspace(id);
 			if (!workspace) return;
-			const machine = machineOf(workspace);
-			// Its Agents' terminals go with the Workspace too: they are
-			// sessions of their own, so closing the Workspace's session would
-			// leave them running with no pane left to reach them.
-			const runtime = await runtimeFromId(machine);
-			if (runtime.adapterAvailable) {
-				for (const pane of await runtime.paneTerminals()) {
-					if (pane.workspaceId !== workspace.id) continue;
-					await service.surfaces.closePaneTerminal({
-						machine,
-						terminalId: pane.terminalId,
-						workspaceId: workspace.id,
-						root: workspace.root,
-					});
-				}
-			}
-			await service.surfaces.closeWorkspace({
-				machine,
-				workspaceId: workspace.id,
-				root: workspace.root,
-			});
+			const runtime = await runtimeFromId(machineOf(workspace));
+			if (!runtime.adapterAvailable) return;
+			await endWorkspaceTerminals(new TmuxPtyServer(runtime), workspace.id);
 		},
 		async inspect(id) {
 			const workspace = options.model().workspace(id);
 			const clean = { kind: "clean" } as const;
 			if (!workspace) return { processes: clean, panes: clean, windows: clean };
 			const machine = machineOf(workspace);
-			// A machine DevHub cannot reach is the one answer this used to get
-			// wrong in both directions. An adapter that could not be built threw
-			// out of here, and an adapter with no tmux behind it reported *clean*
-			// — so a Workspace on an unreachable host said "Ready" three times
-			// and the close went ahead over terminals nobody had looked at.
-			//
-			// Both are now the same fact, said once and with the host in it:
-			// there is no answer from that machine, and that is not the same as
-			// there being nothing there. Every other unknown in this path is
-			// fail-closed already (`inspectionFailure`); this makes the machine's
-			// own absence fail-closed too, and gives the sheet a sentence to draw
-			// instead of a category repeated three times.
+			// A machine DevHub cannot reach is no answer from that machine,
+			// which is not the same as there being nothing there: said, with
+			// the host in it, and the close is not waved through.
 			const unreachable = (reason: string) => {
 				const unknown = unknownResource("runtime_unavailable", reason);
 				return { processes: unknown, panes: unknown, windows: unknown };
 			};
-			let runtime;
+			let reading;
 			try {
-				runtime = await runtimeFromId(machine);
+				reading = await terminalPtys(workspace);
 			} catch (failure: unknown) {
 				return unreachable(
 					`DevHub could not reach ${machine}: ${failureText(failure)}`,
 				);
 			}
-			const missing = runtime.unavailableReason;
+			const missing = reading.runtime.unavailableReason;
 			if (missing !== undefined) return unreachable(missing);
-			const inspection = await runtime.inspect(
-				workspaceTarget(machine, workspace.id, workspace.root),
-			);
-			// An Agent terminal running something other than its shell is work
-			// the close would end, the same as a busy pane of the Workspace's
-			// own session, and it is counted with those.
-			let paneTerminalsBusy = 0;
-			try {
-				paneTerminalsBusy = (await runtime.paneTerminals()).filter(
-					(pane) =>
-						pane.workspaceId === workspace.id &&
-						!pane.dead &&
-						!isShellCommand(pane.command, runtime.configuredShell),
-				).length;
-			} catch {
-				// Unreadable is the same unknown the session's own reading
-				// already reports, and it does not need saying twice.
-			}
-			const processes =
-				paneTerminalsBusy === 0 || inspection.process.kind === "unknown"
-					? inspection.process
-					: {
-							kind: "busy" as const,
-							count:
-								paneTerminalsBusy +
-								(inspection.process.kind === "busy"
-									? inspection.process.count
-									: 0),
-						};
+			// A pane running something other than its shell is work the close
+			// would end; the panes and tabs beyond the first are said too.
+			const busy = reading.ptys.filter(
+				(pty) =>
+					pty.exited === undefined &&
+					!isShellCommand(pty.command, reading.runtime.configuredShell),
+			).length;
+			const layout = options.model().terminalLayout(workspace.id);
+			const panes = layout === undefined ? 0 : residents(layout).length;
+			const tabs = layout === undefined ? 0 : layout.tabs.length;
+			const count = (n: number) =>
+				n > 0 ? { kind: "busy" as const, count: n } : clean;
 			return {
-				processes,
-				panes: inspection.extraPanes,
-				windows: inspection.extraWindows,
+				processes: count(busy),
+				panes: count(Math.max(0, panes - tabs)),
+				windows: count(Math.max(0, tabs - 1)),
 			};
 		},
 	});
@@ -302,6 +285,11 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		runtimes,
 		local: () => runtimes.for(localRuntime()),
 		service,
+		machines: new MachineWatch({
+			ptyHost: options.ptyHost,
+			runtimeFor: runtimeFromId,
+			onEvent: options.onPtyEvent,
+		}),
 	};
 }
 

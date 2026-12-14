@@ -186,6 +186,26 @@ NCURSES = Source(
 
 SOURCES = (NCURSES, LIBEVENT, TMUX)
 
+# Fixes DevHub applies to the tmux release, in order, from `scripts/tmux-patches/`
+# with `patch -p1` from the tree's root. Each is a commit from tmux's own
+# master that no release has yet, named by its hash; each file says what it
+# fixes. Drop one when TMUX moves to a release that has it (and the version
+# below then loses its suffix with the last one).
+#
+#   608f3078: a control client that exits with output queued for it can make
+#   the server exit with "fatal: not enough data", ending every session on it
+#   — every terminal and every Agent DevHub runs on that machine.
+TMUX_PATCHES = ("608f3078-discard-blocks-of-an-ignored-pane.patch",)
+TMUX_PATCH_DIR = REPO_ROOT / "scripts" / "tmux-patches"
+
+# What DevHub publishes and installs, and what the binary says it is: the
+# release plus how many fixes are applied to it. A patched build is a different
+# binary, so it is a different version — a new `~/.devhub-server/tmux/<version>/`
+# on a host, so a host that has the release's build is given this one — while
+# the release before the `+` is what decides whether a running server speaks
+# DevHub's tmux (`terminal/tmux.ts`, `ensureVersion`).
+VERSION = f"{TMUX.version}+devhub.{len(TMUX_PATCHES)}" if TMUX_PATCHES else TMUX.version
+
 # The terminfo entries the tarball carries. Two questions are being answered:
 # what `TERM` DevHub sets on the client it attaches with, and what `TERM` tmux
 # sets inside its own panes (`screen*` and `tmux*`, by tmux's `default-terminal`).
@@ -476,6 +496,26 @@ def build_libevent(tree: Path, prefix: Path, env: dict[str, str]) -> None:
 	run(["make", "install"], tree, env)
 
 
+def patch_tmux(tree: Path, env: dict[str, str]) -> None:
+	"""Apply `TMUX_PATCHES` to a fresh tree and make it say it is `VERSION`.
+
+	The version tmux prints (`-V`, `#{version}`) is configure's `VERSION`,
+	compiled in as `TMUX_VERSION`; it is set there, once, so the binary states
+	the fact the rest of DevHub checks rather than the release it started from.
+	"""
+	for name in TMUX_PATCHES:
+		run(["patch", "-p1", "--forward", "--batch", "-i", str(TMUX_PATCH_DIR / name)], tree, env)
+	configure = tree / "configure"
+	text = configure.read_text()
+	line = f"\n VERSION='{TMUX.version}'\n"
+	if text.count(line) != 1:
+		raise SystemExit(
+			f"tmux {TMUX.version}'s configure does not set VERSION once as {line.strip()!r}; "
+			"the version this build reports would not be the one it publishes"
+		)
+	configure.write_text(text.replace(line, f"\n VERSION='{VERSION}'\n"))
+
+
 def build_tmux(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> Path:
 	"""Build tmux itself and return the binary, unstripped of nothing but symbols.
 
@@ -738,13 +778,17 @@ def build(target: str, out_dir: Path, work: Path) -> Path:
 	unpacked = {}
 	for source in SOURCES:
 		archive = fetch(source, work / "downloads")
+		# A fresh tree every time: a patch applied twice does not apply, and a
+		# tree a failed run left half-patched is not the release.
+		shutil.rmtree(trees / source.unpacked, ignore_errors=True)
 		unpacked[source.name] = unpack(archive, trees)
 
 	print(f"ncurses {NCURSES.version}")
 	build_ncurses(unpacked["ncurses"], prefix, env)
 	print(f"libevent {LIBEVENT.version}")
 	build_libevent(unpacked["libevent"], prefix, env)
-	print(f"tmux {TMUX.version}")
+	print(f"tmux {VERSION}")
+	patch_tmux(unpacked["tmux"], env)
 	binary = build_tmux(unpacked["tmux"], prefix, env, static=os_name == "linux")
 
 	compile_terminfo(prefix, work / "terminfo", env)
@@ -754,9 +798,9 @@ def build(target: str, out_dir: Path, work: Path) -> Path:
 		{source.name: unpacked[source.name] / source.license_file for source in SOURCES},
 		staged,
 	)
-	verify(staged, os_name, TMUX.version)
+	verify(staged, os_name, VERSION)
 
-	tarball = out_dir / tarball_name(os_name, arch, TMUX.version)
+	tarball = out_dir / tarball_name(os_name, arch, VERSION)
 	pack(staged, tarball, top_level_dir(os_name, arch))
 	check_layout(tarball)
 	print(f"{tarball.name}: {tarball.stat().st_size / 1e6:.1f} MB")
@@ -782,12 +826,12 @@ def main() -> int:
 	args = parser.parse_args()
 
 	if args.print_version:
-		print(TMUX.version)
+		print(VERSION)
 		return 0
 	if not args.targets:
 		parser.error("name at least one target, or pass --print-version")
 
-	print(f"tmux {TMUX.version}")
+	print(f"tmux {VERSION}")
 	for target in args.targets:
 		build(target, args.out_dir, args.work_dir / target)
 	return 0

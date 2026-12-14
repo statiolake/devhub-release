@@ -25,6 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { startApp } from "../harness/app.mjs";
+import { isRunning } from "../../src/main/ownedProcess.testKit.ts";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -292,7 +293,6 @@ try {
       )?.includes(ANSWER_END),
     60_000,
   );
-  const mainPid = app.child?.pid;
   const before = await documentProcess();
 
   // The document's renderer goes.
@@ -338,7 +338,10 @@ try {
         before.renderers.some((id) => !after.renderers.includes(id)),
         `the crashed renderer is gone (before ${String(before.renderers)}, after ${String(after.renderers)})`,
       );
-      if (mainPid !== undefined) process.kill(mainPid, 0);
+      assert.ok(
+        isRunning(app.main),
+        "main still running, its document crashed",
+      );
     },
   );
   await check("the Agent's conversation is as it was: its answer drawn", () =>

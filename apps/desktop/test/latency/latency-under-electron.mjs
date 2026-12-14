@@ -18,7 +18,9 @@
 
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { cpus } from "node:os";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow, protocol } = require("electron");
@@ -104,6 +106,31 @@ function quantiles(values) {
   };
 }
 
+/**
+ * The machine as a phase found it, for the report: the whole machine's CPU
+ * time (Linux's /proc/stat) and run queue. The guard measures DevHub's
+ * pipeline; a phase that shared the CPUs with other work says so here, so a
+ * failure tells a slow pipeline from a busy machine.
+ */
+function machine() {
+  if (process.platform !== "linux") return undefined;
+  const [, ...ticks] = readFileSync("/proc/stat", "utf8")
+    .split("\n")[0]
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  const idle = ticks[3] + ticks[4];
+  const total = ticks.reduce((a, b) => a + b, 0);
+  return { idle, total, load: readFileSync("/proc/loadavg", "utf8").trim() };
+}
+/** Between two `machine()` readings: how busy the CPUs were, and the load. */
+function busy(from, to) {
+  if (from === undefined || to === undefined) return "not measured";
+  const total = to.total - from.total;
+  const used = total - (to.idle - from.idle);
+  return `CPUs ${String(Math.round((100 * used) / Math.max(1, total)))}% busy, load ${to.load.split(" ").slice(0, 3).join(" ")}`;
+}
+
 async function main() {
   registerShellPageProtocol(new URL("page/", OUT).pathname, () => undefined);
   const win = new BrowserWindow({
@@ -185,12 +212,16 @@ async function main() {
     monaco: await measure("monaco", "y", 300, 600),
   });
 
+  const m0 = machine();
   const still = await both();
+  const m1 = machine();
   await page("latency.stream(true)");
   await sleep(6000);
   const pace0 = await page("({ ...latency.stats })");
   const started = Date.now();
+  const m2 = machine();
   const streaming = await both();
+  const m3 = machine();
   const pace1 = await page("({ ...latency.stats })");
   await page("latency.stream(false)");
   const seconds = (Date.now() - started) / 1000;
@@ -199,6 +230,9 @@ async function main() {
     (pace1.commits - pace0.commits) / seconds,
   );
   const drawn = await page("latency.drawn()");
+  const keys = await page(
+    "({ term: latency.stats.term.map(Math.round), monaco: latency.stats.monaco.map(Math.round) })",
+  );
   const longTasks = await page("latency.stats.longTasks.slice()");
   const failures = await page("window.failures");
 
@@ -212,12 +246,17 @@ async function main() {
     `# stream: ${String(eventsPerSecond)} events/s, ${String(commitsPerSecond)} commits/s; drawn ${JSON.stringify(drawn)}; long tasks ${String(longTasks.length)}, longest ${JSON.stringify([...longTasks].sort((a, b) => b - a).slice(0, 5))} ms, ${String(longTasks.reduce((a, b) => a + b, 0))} ms in all`,
   );
 
+  // Where the machine was while each phase ran (the spike's and the
+  // guard's bounds are a quiet machine's 4 CPUs: docs/decisions/window.md).
+  const machineSaid = `still: ${busy(m0, m1)}; streaming: ${busy(m2, m3)}; ${String(cpus().length)} CPUs`;
+  console.log(`# machine: ${machineSaid}`);
+
   let failed = 0;
   const check = (name, ok, detail) => {
     if (ok) console.log(`ok - ${name}`);
     else {
       failed += 1;
-      console.log(`not ok - ${name}\n  ${detail}`);
+      console.log(`not ok - ${name}\n  ${detail}\n  machine: ${machineSaid}`);
     }
   };
   // Not a still page measured twice: the three conversations streamed the
@@ -256,7 +295,7 @@ async function main() {
     check(
       `a key in ${name} reaches the screen within ${String(ADDED_BOUND_MS)} ms of its time with the conversations still`,
       added <= ADDED_BOUND_MS,
-      `median ${String(still[surface].p50)} ms still, ${String(streaming[surface].p50)} ms streaming (+${String(added)})`,
+      `median ${String(still[surface].p50)} ms still, ${String(streaming[surface].p50)} ms streaming (+${String(added)}); streaming, each key: ${JSON.stringify(keys[surface])} ms`,
     );
   }
   // The median of a dozen keys rarely lands on the one long task a block

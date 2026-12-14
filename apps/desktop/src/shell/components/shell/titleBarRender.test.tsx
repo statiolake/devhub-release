@@ -122,13 +122,16 @@ describe("the title bar DevHub draws", () => {
     expect(name()).toHaveTextContent("Reviewing the diff — devhub — DevHub");
   });
 
-  it("carries the whole name as its tooltip, for when it is cut to fit", async () => {
+  it("never takes the pointer for a tooltip, so a cut name is still the drag handle", async () => {
+    // The whole name is the window's own title (the window menu, Mission
+    // Control); a tooltip here would need the pointer, and the band under it
+    // would stop moving the window.
     const bar = mount(false);
     await act(async () => undefined);
-    expect(name()).toHaveAttribute("title", "index.ts — devhub — DevHub");
     bar.rename("Running: pnpm exec vitest run — devhub — DevHub");
-    expect(name()).toHaveAttribute(
-      "title",
+    expect(name()).not.toHaveAttribute("title");
+    expect(name()).not.toHaveAttribute("data-cut");
+    expect(name()).toHaveTextContent(
       "Running: pnpm exec vitest run — devhub — DevHub",
     );
   });

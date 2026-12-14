@@ -22,7 +22,8 @@ import {
 	type EditorNoticeActionWire,
 	type EditorFileReadWire,
 	type EditorFileWrittenWire,
-	type CommandLineEntryWire,
+	type CommandLineBridge,
+	type CommandLineNowWire,
 	type EditorOpenWire,
 	type EditorOpensWire,
 	type EditorPathDoneWire,
@@ -142,6 +143,30 @@ function onEditorTheme(listener: (theme: EditorThemeWire) => void) {
 	);
 }
 
+/** The command line's ports: one for every line of the document. */
+const commandLine: CommandLineBridge = {
+	commandLineNow: () =>
+		ipcRenderer.invoke(CHANNELS.commandLineNow) as Promise<CommandLineNowWire>,
+	runCommandLine: (line) =>
+		ipcRenderer.invoke(
+			CHANNELS.runCommandLine,
+			line,
+		) as Promise<LineAnswer | null>,
+	onCommandLineHistory: (listener) =>
+		onCurrent<readonly string[]>(
+			CHANNELS.getCommandLineHistory,
+			CHANNELS.commandLineHistoryChanged,
+			listener,
+		),
+	commandLineTyped: (line) => {
+		ipcRenderer.send(CHANNELS.commandLineTyped, line);
+	},
+	onOpenCommandLine: (listener) =>
+		on(CHANNELS.openCommandLine, () => {
+			listener();
+		}),
+};
+
 const showContextMenu: ShellBridge["showContextMenu"] = (request) =>
 	ipcRenderer.invoke(CHANNELS.showContextMenu, request) as Promise<
 		string | undefined
@@ -180,13 +205,8 @@ function editorBridge(instance: number): EditorBridge {
 			invokeFor<EditorStartWire>(instance, CHANNELS.getEditorStart),
 		runBoundCommand: (command, args) =>
 			invokeFor<void>(instance, CHANNELS.runBoundCommand, command, args),
-		commandLineEntries: () =>
-			invokeFor<readonly CommandLineEntryWire[]>(
-				instance,
-				CHANNELS.commandLineEntries,
-			),
-		runCommandLine: (line) =>
-			invokeFor<LineAnswer | null>(instance, CHANNELS.runCommandLine, line),
+		commandLineNow: commandLine.commandLineNow,
+		runCommandLine: commandLine.runCommandLine,
 		onEditorSettings,
 		setEditorSetting: (key, value, language) => {
 			sendFor(instance, CHANNELS.setEditorSetting, key, value, language);
@@ -202,7 +222,6 @@ function editorBridge(instance: number): EditorBridge {
 		saveEditorSession: (session) => {
 			sendFor(instance, CHANNELS.saveEditorSession, session);
 		},
-		onEditorTheme,
 		readClipboard: () =>
 			ipcRenderer.invoke(CHANNELS.readClipboard) as Promise<string>,
 		writeClipboard,
@@ -565,6 +584,8 @@ const api: ShellBridge = {
 	conversation: conversationApi,
 	voice: voiceApi,
 
+	...commandLine,
+
 	// The questions.
 	onModals: (listener) =>
 		onCurrent<readonly OpenModal[]>(
@@ -666,6 +687,18 @@ const api: ShellBridge = {
 	// The regions main keeps state for, by instance.
 	side: sideBridge,
 	editor: editorBridge,
+	paneShown: (workspaceId, area) =>
+		ipcRenderer.invoke(CHANNELS.paneShown, workspaceId, area) as Promise<void>,
+	paneAct: (workspaceId, words) =>
+		ipcRenderer.invoke(CHANNELS.paneAct, workspaceId, words) as Promise<void>,
+	paneDivide: (workspaceId, tab, path, weights) =>
+		ipcRenderer.invoke(
+			CHANNELS.paneDivide,
+			workspaceId,
+			tab,
+			path,
+			weights,
+		) as Promise<void>,
 	runBoundCommand: (command, args) =>
 		ipcRenderer.invoke(
 			CHANNELS.runDocumentBoundCommand,

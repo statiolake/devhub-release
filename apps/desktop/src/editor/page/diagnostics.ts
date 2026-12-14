@@ -73,7 +73,7 @@ export class ExtensionDiagnostics {
 const plural = (n: number, one: string): string =>
   `${String(n)} ${one}${n === 1 ? "" : "s"}`;
 
-/** The status bar's item (`2 errors, 1 warning`); none without an error or a warning. */
+/** The status bar's item (an error icon and 2, a warning icon and 1); none without an error or a warning. */
 export function statusCounts(
   list: readonly Diagnostic[],
 ): Pick<StatusBar, "diagnostics"> {
@@ -94,9 +94,9 @@ export function statusCounts(
   ];
   return {
     diagnostics: {
-      label: parts.join(", "),
+      errors,
+      warnings,
       detail: [...parts, ...rest].join(", "),
-      errors: errors > 0,
     },
   };
 }

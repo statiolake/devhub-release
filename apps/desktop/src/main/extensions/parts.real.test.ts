@@ -13,6 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+	identify,
+	isRunning,
+	type OwnedProcess,
+} from "../ownedProcess.testKit.js";
 import { Broker } from "../../extensionHost/broker/broker.js";
 import { ExtensionHost } from "../../extensionHost/host.js";
 import { PartContext } from "../../extensionHost/parts/context.js";
@@ -535,23 +540,18 @@ describe.each([
 	}, 120_000);
 });
 
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 /** The parts' processes have ended; if not, what is still there, and what the log says. */
-async function gone(pids: readonly number[], broker: Broker): Promise<void> {
+async function gone(
+	pids: readonly (OwnedProcess | undefined)[],
+	broker: Broker,
+): Promise<void> {
 	try {
 		await expect
-			.poll(() => pids.filter(alive), { timeout: STARTS_MS })
+			.poll(() => pids.filter(isRunning), { timeout: STARTS_MS })
 			.toEqual([]);
 	} catch (failure: unknown) {
-		const still = pids.filter(alive).map((pid) => {
+		const still = pids.filter(isRunning).map((owned) => {
+			const pid = owned?.pid ?? 0;
 			try {
 				return execFileSync(
 					"ps",
@@ -570,14 +570,14 @@ async function gone(pids: readonly number[], broker: Broker): Promise<void> {
 }
 
 /** The pids the parts logged at activation, in order. */
-function pids(broker: Broker): number[] {
+function pids(broker: Broker): (OwnedProcess | undefined)[] {
 	return broker
 		.logLines(REPOSITORY)
 		.flatMap(
 			(line) => /(?:machine|toolchain)@\S+ info: pid (\d+)$/u.exec(line) ?? [],
 		)
 		.filter((_, index) => index % 2 === 1)
-		.map(Number);
+		.map((pid) => identify(Number(pid)));
 }
 
 describe("a part's own server (decision 14)", () => {
@@ -633,7 +633,7 @@ describe("stopping parts", () => {
 			.poll(() => pids(broker).length, { timeout: STARTS_MS })
 			.toBe(2);
 		const first = pids(broker);
-		expect(first.every(alive)).toBe(true);
+		expect(first.every(isRunning)).toBe(true);
 
 		// Disabled: machine's deactivate runs; toolchain's never ends, and it
 		// is killed 5 s after it was asked.
@@ -651,7 +651,7 @@ describe("stopping parts", () => {
 			.poll(() => pids(broker).length, { timeout: STARTS_MS })
 			.toBe(4);
 		const second = pids(broker).slice(2);
-		expect(second.every(alive)).toBe(true);
+		expect(second.every(isRunning)).toBe(true);
 		hosts.sync([], new Set());
 		await gone(second, broker);
 		expect(broker.logLines(REPOSITORY).join("\n")).toContain(

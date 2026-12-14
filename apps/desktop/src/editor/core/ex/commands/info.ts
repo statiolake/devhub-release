@@ -60,6 +60,7 @@ function listRegisters(ctx: ExContext, command: ExCommand): void {
 
 export const registers = defineEx({
   name: "registers",
+  title: "レジスタの一覧",
   abbrev: "reg",
   bar: true,
   args: "raw",
@@ -68,6 +69,7 @@ export const registers = defineEx({
 
 export const display = defineEx({
   name: "display",
+  title: "レジスタの一覧（:registers と同じ）",
   abbrev: "di",
   bar: true,
   args: "raw",
@@ -90,6 +92,7 @@ const MARK_ORDER = [
 
 export const marksList = defineEx({
   name: "marks",
+  title: "マークの一覧",
   bar: true,
   args: "raw",
   run(ctx, command) {
@@ -139,6 +142,7 @@ export const marksList = defineEx({
 
 export const lineNumber = defineEx({
   name: "=",
+  title: "行番号を表示する（範囲がなければ最終行の番号）",
   range: true,
   bar: true,
   args: "none",
@@ -177,6 +181,7 @@ function setMarkAt(ctx: ExContext, command: ExCommand): void {
 
 export const mark = defineEx({
   name: "mark",
+  title: "行にマークを付ける",
   abbrev: "ma",
   range: true,
   bar: true,
@@ -186,6 +191,7 @@ export const mark = defineEx({
 
 export const k = defineEx({
   name: "k",
+  title: "行にマークを付ける（:mark と同じ）",
   range: true,
   bar: true,
   args: "required",
@@ -196,6 +202,7 @@ export const k = defineEx({
 
 export const undo = defineEx({
   name: "undo",
+  title: "元に戻す",
   abbrev: "u",
   bar: true,
   args: "none",
@@ -209,6 +216,7 @@ export const undo = defineEx({
 
 export const redo = defineEx({
   name: "redo",
+  title: "やり直す",
   abbrev: "red",
   bar: true,
   args: "none",
@@ -224,6 +232,7 @@ export const redo = defineEx({
 
 export const execute = defineEx({
   name: "@",
+  title: "レジスタの中身をコマンドラインとして実行する",
   range: true,
   bar: true,
   args: "none",

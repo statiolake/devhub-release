@@ -315,6 +315,7 @@ interface SuggestControllerInternals {
       readonly onDidFocus: monaco.IEvent<unknown>;
       getFocusedItem(): FocusedSuggestion | undefined;
       _setDetailsVisible(visible: boolean): void;
+      readonly _details: DetailsOverlayInternals;
       showSuggestions(
         completionModel: unknown,
         selectionIndex: number,
@@ -386,6 +387,120 @@ export interface SuggestInternals {
   onFocus(listener: () => void): monaco.IDisposable;
 }
 
+/** A width and height, as Monaco's `Dimension` is read. */
+interface DetailsSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** The suggest details overlay (`suggestWidgetDetails.js`), as `fitDetails` reads it. */
+interface DetailsOverlayInternals {
+  readonly widget: {
+    readonly domNode: HTMLElement;
+    readonly _type: HTMLElement;
+    readonly _docs: HTMLElement;
+    readonly isEmpty: boolean;
+    layout(width: number, height: number): void;
+  };
+  readonly _resizable: { readonly size: DetailsSize };
+  _userSize: DetailsSize | undefined;
+  _placeAtAnchor(
+    anchorBox: DOMRect,
+    size: DetailsSize,
+    preferAlignAtTop: boolean,
+  ): void;
+}
+
+/** The details panel's width bounds (`docs/design-language.md` "Completion menu"). */
+const DETAILS_WIDTH = { min: 240, max: 440 } as const;
+
+/** The room Monaco keeps between the panel and the page's edge (`getLayoutInfo`'s horizontal padding and border). */
+const DETAILS_MARGIN = 16;
+
+/** The overlays `fitDetails` has fitted. */
+const fittedDetails = new WeakSet<object>();
+
+/**
+ * The details panel sized to what it says (`docs/design-language.md`
+ * "Completion menu"): Monaco keeps it 330 wide whatever it holds and
+ * measures its height before its Markdown is laid out. Here its width is
+ * its widest line, laid out at the bound first (a paragraph that wraps
+ * there takes the bound), and its height is its text's at that width,
+ * never less than the menu beside it, up to the room there is (then it
+ * scrolls; Monaco's bounds). A size the person dragged stays theirs.
+ */
+function fitDetails(overlay: DetailsOverlayInternals): void {
+  if (fittedDetails.has(overlay)) return;
+  fittedDetails.add(overlay);
+  const place = overlay._placeAtAnchor.bind(overlay);
+  const { widget } = overlay;
+  // Its text's height plus its frame (the edge round the scrolled body),
+  // from the fractional boxes: whole pixels short of either cut the last
+  // line.
+  const contentHeight = () => {
+    const box = (element: Element | null) =>
+      element?.getBoundingClientRect().height ?? 0;
+    const frame =
+      box(widget.domNode) - box(widget.domNode.querySelector(".body"));
+    return Math.ceil(box(widget._type) + box(widget._docs) + frame);
+  };
+  overlay._placeAtAnchor = (anchorBox, size, preferAlignAtTop) => {
+    if (overlay._userSize !== undefined || widget.isEmpty) {
+      place(anchorBox, size, preferAlignAtTop);
+      return;
+    }
+    widget.layout(DETAILS_WIDTH.max, size.height);
+    // The lines' ink, text node by text node: a range over the whole part
+    // also reports each block's own box (a paragraph is as wide as the
+    // bound it was laid out at), which made every panel the bound.
+    let widest = 0;
+    for (const part of [widget._type, widget._docs]) {
+      const document = part.ownerDocument;
+      const left = part.getBoundingClientRect().left;
+      const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects())
+          widest = Math.max(widest, rect.right - left);
+      }
+    }
+    const pad = (part: HTMLElement) => {
+      const style = getComputedStyle(part);
+      return parseFloat(style.paddingRight);
+    };
+    // No wider than the room beside the menu on its roomier side (Monaco's
+    // own margins), so it stays beside the menu rather than going under it.
+    const page = widget.domNode.ownerDocument.body.clientWidth;
+    const beside = Math.max(
+      page - anchorBox.right - DETAILS_MARGIN,
+      anchorBox.left - DETAILS_MARGIN,
+    );
+    const width = Math.min(
+      DETAILS_WIDTH.max,
+      Math.max(DETAILS_WIDTH.min, beside),
+      Math.max(
+        DETAILS_WIDTH.min,
+        Math.ceil(widest + Math.max(pad(widget._type), pad(widget._docs))),
+      ),
+    );
+    // Its text at the width it gets (the room beside the menu may be
+    // narrower than asked), then once more at its text's height there.
+    place(
+      anchorBox,
+      { width, height: Math.max(anchorBox.height, size.height) },
+      preferAlignAtTop,
+    );
+    const height = Math.max(anchorBox.height, contentHeight());
+    if (height !== overlay._resizable.size.height)
+      place(
+        anchorBox,
+        { width: overlay._resizable.size.width, height },
+        preferAlignAtTop,
+      );
+  };
+}
+
 /** Each editor's `SuggestInternals.preselect`, read by its widget's `showSuggestions`. */
 const preselecting = new WeakMap<object, { on: boolean }>();
 
@@ -423,6 +538,7 @@ export function suggestInternals(
       return late ? "late" : "whole";
     },
     details: (visible) => {
+      fitDetails(widget.value._details);
       widget.value._setDetailsVisible(visible);
     },
     cancel: () => {

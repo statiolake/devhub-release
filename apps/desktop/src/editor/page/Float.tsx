@@ -44,7 +44,7 @@ import { monaco } from "../monaco/load";
 import { readKey } from "../monaco/keys";
 import { resolveLanguage } from "../monaco/languageConfig";
 import type { Rect } from "../session/layout";
-import { box } from "./CommandLine";
+import { box } from "./frames";
 import {
   FLOAT_KEYS_START,
   FLOAT_MAX_HEIGHT,
@@ -52,6 +52,7 @@ import {
   floatKey,
   floatText,
   placeFloat,
+  sections,
   scrolled,
   type FloatKeyState,
   type FloatPart,
@@ -142,13 +143,13 @@ function Code({
   }, [language, text, reportFailure]);
   // Until it is coloured the text is there, plain.
   return html === undefined ? (
-    <pre className="devhub-editor-float-code" data-plain="">
+    <pre className="mac-float-code devhub-editor-float-code" data-plain="">
       {text}
     </pre>
   ) : (
     // Monaco's own output: the text escaped, and spans of its token classes.
     <pre
-      className="devhub-editor-float-code"
+      className="mac-float-code devhub-editor-float-code"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -211,18 +212,26 @@ export function Float({
       // too little, so it wraps narrower, so the next measure makes the box
       // narrower again, and so on a few pixels a frame until the text breaks
       // at every character and the box scrolls through thousands of pixels.
+      //
+      // The content's size is its layout size, fractional, rounded up: not
+      // `scrollWidth`, which is rounded to the nearest pixel, so a content
+      // 81.02px wide got a box of 81 and `var i int` wrapped to `var i in`
+      // and `t`.
       const box = el.current;
       const bar =
         box === null
           ? 0
           : Math.max(0, box.offsetWidth - box.clientWidth - FLOAT_BORDER);
+      const drawn = inner.getBoundingClientRect();
       const width = Math.min(
         FLOAT_MAX_WIDTH,
-        Math.ceil(inner.scrollWidth) + FLOAT_BORDER + bar,
+        Math.ceil(Math.max(drawn.width, inner.scrollWidth)) +
+          FLOAT_BORDER +
+          bar,
       );
       const height = Math.min(
         FLOAT_MAX_HEIGHT,
-        Math.ceil(inner.scrollHeight) + FLOAT_BORDER,
+        Math.ceil(Math.max(drawn.height, inner.scrollHeight)) + FLOAT_BORDER,
       );
       setSize((was) =>
         was?.width === width && was.height === height ? was : { width, height },
@@ -269,7 +278,7 @@ export function Float({
   return (
     <div
       ref={el}
-      className={`devhub-editor-float ${FLOAT_INPUT}`}
+      className={`mac-float devhub-editor-float ${FLOAT_INPUT}`}
       role="tooltip"
       aria-label="ホバー"
       tabIndex={-1}
@@ -287,18 +296,22 @@ export function Float({
       <div ref={content} className="devhub-editor-float-content">
         <ConversationActionsProvider value={actions}>
           <PathLinksProvider value={links}>
-            {parts.map((part, i) =>
-              part.kind === "markdown" ? (
-                <Markdown key={i} source={part.text} streaming={false} />
-              ) : (
-                <Code
-                  key={i}
-                  language={part.language}
-                  text={part.text}
-                  ports={ports}
-                />
-              ),
-            )}
+            {sections(parts).map((section, i) => (
+              <div key={i} className="mac-float-section">
+                {section.map((part, j) =>
+                  part.kind === "markdown" ? (
+                    <Markdown key={j} source={part.text} streaming={false} />
+                  ) : (
+                    <Code
+                      key={j}
+                      language={part.language}
+                      text={part.text}
+                      ports={ports}
+                    />
+                  ),
+                )}
+              </div>
+            ))}
           </PathLinksProvider>
         </ConversationActionsProvider>
       </div>

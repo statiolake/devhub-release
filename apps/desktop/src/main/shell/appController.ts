@@ -24,8 +24,10 @@ import {
 } from "../../model/settingLayers.js";
 import type {
 	CommandLineEntryWire,
+	CommandLineNowWire,
 	EditorSettingsWire,
 } from "../../ipc/contract.js";
+import { pushHistory } from "../../model/lineHistory.js";
 import { GroupService } from "../group/groupService.js";
 import { groupsOnDisk } from "../group/groupStore.js";
 import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
@@ -361,7 +363,17 @@ import { routePage } from "./pageRoute.js";
 import { setLinkOpener } from "./externalLinks.js";
 import { followForExtension } from "./openFromUrl.js";
 import { askRequest, EditorHost } from "../editorHost/editorHost.js";
-import { agentSessionName, type MarkedPane } from "../terminal/tmux.js";
+import { isPaneCommandName } from "../../model/paneCommands.js";
+import {
+	decodeOwnersFile,
+	NO_OWNERS,
+	PaneOwners,
+	type OwnersFile,
+} from "../pane/owners.js";
+import { PaneService, type PaneCaller } from "../pane/paneService.js";
+import { TreeLayout } from "../pane/treeLayout.js";
+import { TmuxPtyServer, tmuxPtyServers } from "../pty/tmux/tmuxPtyServer.js";
+import { agentSessionName } from "../terminal/tmux.js";
 import { WindowAttention, platformDock } from "./windowAttention.js";
 import { KeepAwake, platformPowerBlocker } from "./keepAwake.js";
 import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
@@ -440,6 +452,7 @@ import { shellTitleFor } from "./shellTitle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
 import { wireTerminals, type TerminalWiring } from "./terminalWiring.js";
+import { devhubOwner, OWNER_FILE } from "../terminal/owner.js";
 import { REPOSITORY_LOOKUP_DEADLINE_MS } from "../runtime/cadence.js";
 import {
 	CancellationToken,
@@ -515,6 +528,9 @@ import {
 	type SecretStore,
 } from "../secrets/secretStore.js";
 import { installSecretStore } from "../secrets/secretLaunch.js";
+
+/** The person, at their own keyboard: the `:` line and their key bindings. */
+const PERSON: PaneCaller = { actor: { kind: "person" } };
 
 /**
  * A small JSON value kept in a file of its own (`storage/jsonFile.ts`):
@@ -960,7 +976,6 @@ import {
 } from "./historyKeys.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import { chordInputSourcePort } from "./inputSourceHelper.js";
-import { workspaceTerminalSurfaceKey } from "../../ipc/terminal.js";
 import {
 	COMMANDS,
 	isBoundCommandId,
@@ -1101,9 +1116,6 @@ const NEEDS_PHRASE: Readonly<Record<Exclude<CommandNeeds, "nothing">, string>> =
 /** More rounds than any real chain needs, and fewer than a cycle survives. */
 const MAX_DRAIN_ROUNDS = 512;
 
-/** How many lines the command line keeps run (Vim's `history` default). */
-const COMMAND_LINE_HISTORY = 50;
-
 /** What the command line names now, and what its lines act on (`commandLineNow`). */
 interface CommandLineNow {
 	readonly entries: readonly CommandLineEntryWire[];
@@ -1206,6 +1218,8 @@ export class AppController {
 	/** Page requests still waiting on a deferred chain, by operation identity. */
 	private readonly pendingRequests = new Map<OperationId, PendingRequest>();
 	private terminalsWiring: TerminalWiring | undefined;
+	private paneServiceValue: PaneService | undefined;
+	private terminalLayoutValue: TreeLayout | undefined;
 	/**
 	 * The Workspaces whose terminal page is on screen: each keeps its page,
 	 * hidden, while another is on screen.
@@ -1746,9 +1760,6 @@ export class AppController {
 			},
 			runBoundCommand: (workspaceId, command, args) =>
 				this.runCommandFromEditor(workspaceId, command, args),
-			commandLineEntries: async () =>
-				(await this.commandLineNow())?.entries ?? [],
-			runCommandLine: (line) => this.runCommandLineFromEditor(line),
 			theme: () => themePublicationIfInstalled()?.current(),
 			font: () => this.editorFont(),
 			readClipboard: () => electron.clipboard.readText(),
@@ -2452,10 +2463,30 @@ export class AppController {
 			// every *other* machine, so that two profiles reaching one host stay
 			// apart. See `remoteCliBinDirectory`.
 			controlSocketPath: controlSocketPath(userDataPath),
+			owner: devhubOwner(join(userDataPath, OWNER_FILE), (sentence) => {
+				console.error(`[devhub] ${sentence}`);
+				this.report({ key: "devhub-owner", summary: sentence });
+			}),
 			installDevhubCommand: (host) => this.installDevhubCommand(host),
 			reportAnomaly: (failure, what) =>
 				this.report(this.noticeOf(errorWire(failure, what))),
 			model: () => this.coordinator.model,
+			onPtyEvent: (machine, event) => {
+				if (event.kind !== "exited") return;
+				// A pane's program ended: the layout that holds it takes it
+				// out at once (one kept after its program stays, ended).
+				this.terminalLayout().exited(
+					this.coordinator.model.workspaces
+						.filter((workspace) => runtimeIdFor(workspace.location) === machine)
+						.map((workspace) => workspace.id),
+					event.id,
+					(failure) => {
+						this.report(
+							this.noticeOf(errorWire(failure, "ターミナルのペイン")),
+						);
+					},
+				);
+			},
 		});
 		const terminalsWiring = this.terminalsWiring;
 		const terminalRuntimes = terminalsWiring.runtimes;
@@ -2754,7 +2785,9 @@ export class AppController {
 				);
 			},
 			sessionContext: (agentId) => this.sessionContextOf(agentId),
-			runtimeFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
+			ptys: tmuxPtyServers((machine) =>
+				terminalRuntimes.for(runtimeById(machine)),
+			),
 			model: () => this.coordinator.model,
 			machineOf: (workspaceId) => this.machineOf(workspaceId),
 			machineRuntime: (machine) => runtimeById(machine),
@@ -2958,6 +2991,23 @@ export class AppController {
 			},
 			// One standing notice per machine, gone once a sweep of it
 			// finishes: a host that stays away is said once, not per try.
+			// Another DevHub's sessions (a second Mac on the host, another
+			// profile) are its own business: said on the log. One from before
+			// owners that this model does not name is a leftover nobody will
+			// close: said to the person, with how to end it.
+			strays: (machine, sessions) => {
+				if (sessions.length > 0)
+					console.info(
+						`[devhub] sweep: ${machine}: left running ${String(sessions.length)} session(s) this DevHub did not make and does not name: ${sessions.map((one) => `${one.record.sessionName} (${one.owner === undefined ? "from before owners" : `owner ${one.owner}`})`).join(", ")}`,
+					);
+				const leftovers = sessions.filter((one) => one.owner === undefined);
+				if (leftovers.length === 0) this.resolve(`strays:${machine}`);
+				else
+					this.report({
+						key: `strays:${machine}`,
+						summary: `${machine} に、どの DevHub のものとも分からないセッションが ${String(leftovers.length)} 個残っています（${leftovers.map((one) => one.record.sessionName).join(", ")}）。別の DevHub が使っているかもしれないので、DevHub は閉じません。`,
+					});
+			},
 			postponed: (machine, reason) => {
 				if (reason === undefined) this.resolve(`sweep:${machine}`);
 				else
@@ -3373,6 +3423,9 @@ export class AppController {
 			cyclePaneFocus: () => {
 				this.arrive({ type: "cycle_pane_focus", direction: 1 });
 			},
+			runPaneCommand: (name, args) => {
+				this.runPaneLine(this.panes().runWords(name, args, PERSON));
+			},
 			toggleTerminal: () => {
 				this.toggleSideArea({ focus: true });
 			},
@@ -3654,7 +3707,7 @@ export class AppController {
 				this.copyDevhubLink(link, markdown).catch(report);
 			},
 			openCommandLine: () => {
-				void this.openCommandLine(chordHost);
+				this.openCommandLine();
 			},
 		};
 		this.chordHost = chordHost;
@@ -4220,7 +4273,145 @@ export class AppController {
 
 	//#region the right area: the Workspace's terminal and browser
 
-	/** The Workspace an Agent is in, or a refusal that says the Agent is gone. */
+	/**
+	 * `pane` and `term` (`main/pane/paneService.ts`): one service for the
+	 * `:` line, key bindings and `devhub --tell`: the layout DevHub's tree
+	 * (`pane/treeLayout.ts`), the programs through the machine's PTY server;
+	 * who opened which pane kept beside the state.
+	 */
+	/**
+	 * Every Workspace's terminal layout (`pane/treeLayout.ts`): the tree in
+	 * the app model, its panes the PTYs of the Workspace's machine.
+	 */
+	private terminalLayout(): TreeLayout {
+		if (this.terminalLayoutValue !== undefined) return this.terminalLayoutValue;
+		const workspaceOf = (workspaceId: string) => {
+			const workspace = this.coordinator.model.workspace(
+				parseWorkspaceId(workspaceId),
+			);
+			if (!workspace)
+				throw new Error(`the workspace ${workspaceId} is no longer open`);
+			return workspace;
+		};
+		this.terminalLayoutValue = new TreeLayout({
+			layout: (workspaceId) =>
+				this.coordinator.model.terminalLayout(parseWorkspaceId(workspaceId)),
+			setLayout: (workspaceId, layout) => {
+				this.dispatchOwn({
+					type: "terminal_layout_set",
+					workspaceId: parseWorkspaceId(workspaceId),
+					layout,
+				});
+			},
+			root: (workspaceId) => workspaceOf(workspaceId).root,
+			watch: (workspaceId) => {
+				const machine = runtimeIdFor(workspaceOf(workspaceId).location);
+				this.terminalsWiring?.machines
+					.watch(machine)
+					.catch((failure: unknown) => {
+						this.report(
+							this.noticeOf(errorWire(failure, "ターミナルの見張り")),
+						);
+					});
+			},
+			ptys: async (workspaceId) => {
+				const wiring = this.terminalsWiring;
+				if (!wiring) throw new Error("DevHub's terminals are not running yet.");
+				return new TmuxPtyServer(
+					await wiring.runtimes.for(
+						runtimeById(runtimeIdFor(workspaceOf(workspaceId).location)),
+					),
+				);
+			},
+		});
+		return this.terminalLayoutValue;
+	}
+
+	private panes(): PaneService {
+		if (this.paneServiceValue !== undefined) return this.paneServiceValue;
+		const runtimeOf = async (workspaceId: string) => {
+			const workspace = this.coordinator.model.workspace(
+				parseWorkspaceId(workspaceId),
+			);
+			if (!workspace)
+				throw new Error(`the workspace ${workspaceId} is no longer open`);
+			const wiring = this.terminalsWiring;
+			if (!wiring) throw new Error("DevHub's terminals are not running yet.");
+			return wiring.runtimes.for(runtimeById(runtimeIdFor(workspace.location)));
+		};
+		const store = jsonFile<OwnersFile>(
+			join(dirname(this.stateStore.path), "pane-owners.json"),
+			NO_OWNERS,
+			decodeOwnersFile,
+			"every pane counts as the person's",
+			(sentence) => {
+				this.report(
+					this.noticeOf(
+						withDetail(errorWireAt("persistence_degraded"), sentence),
+					),
+				);
+			},
+		);
+		const service = new PaneService({
+			layout: this.terminalLayout(),
+			ptys: async (workspaceId) =>
+				new TmuxPtyServer(await runtimeOf(workspaceId)),
+			owners: new PaneOwners({ read: store.load, write: store.save }),
+			workspaces: () => this.tellWorkspaces(),
+			viewedWorkspace: () => this.coordinator.model.selectedWorkspaceId(),
+			agentName: (agentId) =>
+				this.coordinator.model.workspaces
+					.flatMap((workspace) => workspace.agents)
+					.find((agent) => agent.id === agentId)?.displayName,
+			anomaly: (message) => {
+				console.log(`[devhub] ${message}`);
+				this.report({ key: "pane-caller", summary: message });
+			},
+			showPage: (workspaceId, page, focus) => {
+				this.showSideArea(parseWorkspaceId(workspaceId), page, { focus });
+			},
+			hidePages: () => {
+				if (!this.coordinator.model.sideShown) return false;
+				this.toggleSideArea({ focus: false });
+				return true;
+			},
+			ask: (question) => {
+				const modals = shellWindowIfCreated()?.modals;
+				if (modals === undefined) throw new Error("no window to ask in");
+				const asked = modals.askOpen({
+					title: question.title,
+					question: question.question,
+					rows: question.rows.map((label) => ({ label })),
+				});
+				return {
+					answer: asked.answer.then((row) =>
+						typeof row === "number" ? row : -1,
+					),
+					close: () => {
+						modals.closeModal(asked.id);
+					},
+				};
+			},
+		});
+		this.paneServiceValue = service;
+		return service;
+	}
+
+	/**
+	 * A `pane` / `term` line the person ran from the `:` line or a key:
+	 * what it says back is shown (`pane list`, `term capture`), a failure
+	 * said, as any of DevHub's commands' are.
+	 */
+	private runPaneLine(answer: Promise<{ readonly message: string }>): void {
+		answer
+			.then(({ message }) => {
+				this.report({ summary: message, level: "info" });
+			})
+			.catch((failure: unknown) => {
+				this.report(this.noticeOf(errorWire(failure, "コマンドライン")));
+			});
+	}
+
 	private workspaceOfAgent(agentId: AgentId): WorkspaceId {
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (!workspace) throw new Error(`there is no Agent ${agentId}`);
@@ -4672,7 +4863,7 @@ export class AppController {
 	/**
 	 * Show the right area on `tab` for a Workspace: the strip's click, the
 	 * chords, a file opened in the editor, an Agent asking the person in the
-	 * browser, `devhub --tell terminal open`.
+	 * browser, `devhub --tell pane show`.
 	 */
 	showSideArea(
 		workspaceId: WorkspaceId,
@@ -4830,58 +5021,49 @@ export class AppController {
 	/** The keyboard's host, which `devhub --tell run` runs a command through. */
 	private chordHost: ChordHost | undefined;
 
-	/** The command line's lines run, oldest first. Memory only. */
+	/**
+	 * The command line's history: the `:` lines typed, oldest first, one for
+	 * the window whatever each ran in (`editor/page/commandHistory.ts`).
+	 * Memory only.
+	 */
 	private commandLineHistory: readonly string[] = [];
 
 	/**
 	 * `Cmd+Q :` — the command line (`docs/keybindings.md` "The command
-	 * line") where no Editor has the keys: the sheet, holding what it names
-	 * now (`commandLineNow`). The line comes back as text and runs as an
-	 * Editor's `:` line naming DevHub's command does (`runCommandLineText`):
-	 * a line refused, or a command with nothing to act on, opens the line
-	 * again with what was typed and why under it. The sheet is gone before
-	 * the command runs, so a command that opens a sheet of its own meets an
-	 * empty modal layer.
+	 * line"), opened by the document in what has the keys: in an Editor as
+	 * its `:` opens it, anywhere else with no Editor (`editor/page/lineLayer.ts`).
+	 * The key that opened it from another of DevHub's windows (Settings)
+	 * brings this one to the front, or the keys would go on to that window
+	 * (`ShellWindow.raise`).
 	 */
-	private async openCommandLine(
-		host: ChordHost,
-		start = "",
-		note?: string,
-	): Promise<void> {
-		const now = await this.commandLineNow();
-		if (now === undefined) return;
-		// The line is the person's to type in: the key that opened it from
-		// another of DevHub's windows (Settings) brings this one to the front,
-		// or the keys would go on to that window (`ShellWindow.raise`).
+	private openCommandLine(): void {
 		if (!shellWindow().window.isFocused()) shellWindow().raise();
-		const line = await shellWindow().modals.line({
-			kind: "command-line",
-			entries: now.entries,
+		shellDocument()?.send(CHANNELS.openCommandLine);
+	}
+
+	/** What the command line names now, for any line of the document (`commandLineNow`). */
+	private async commandLineWire(): Promise<CommandLineNowWire> {
+		const now = await this.commandLineNow();
+		return {
+			entries: now?.entries ?? [],
 			extensionEditorCommands: this.enabledExtensionsValue.flatMap(
 				(extension) => {
-					const ex = extensionCommandWire(extension)?.ex;
-					return ex === undefined ? [] : [ex];
+					const wire = extensionCommandWire(extension);
+					return wire?.ex === undefined
+						? []
+						: [{ repository: wire.repository, name: wire.name, ex: wire.ex }];
 				},
 			),
-			history: this.commandLineHistory,
-			start,
-			...(note === undefined ? {} : { note }),
-		});
-		if (line === undefined) return;
-		if (line.trim() !== "")
-			this.commandLineHistory = [
-				...this.commandLineHistory.filter((one) => one !== line),
-				line,
-			].slice(-COMMAND_LINE_HISTORY);
-		// The sheet has nowhere else to show what the line says back: under
-		// the line, opened again.
-		const answer = this.runCommandLineText(host, now, line);
-		if (answer !== undefined)
-			void this.openCommandLine(
-				host,
-				line,
-				answer.kind === "refused" ? answer.why : answer.text,
-			);
+		};
+	}
+
+	/** A `:` line typed, wherever it ran: last in the history, and every line opened after reads it. */
+	private commandLineTyped(line: string): void {
+		this.commandLineHistory = pushHistory(this.commandLineHistory, line);
+		shellDocument()?.send(
+			CHANNELS.commandLineHistoryChanged,
+			this.commandLineHistory,
+		);
 	}
 
 	/**
@@ -4908,7 +5090,8 @@ export class AppController {
 			besideAgent === undefined
 				? undefined
 				: this.orchestrator?.taskOfAgent(besideAgent.id)?.id;
-		let user: readonly string[] = [];
+		let user: NonNullable<Parameters<typeof commandLineEntries>[0]["user"]> =
+			[];
 		// The person's commands are asked of their commands.ts only when it
 		// runs: with none there is nothing to ask, and one that cannot run is
 		// said once by the running extensions, not on every line.
@@ -4977,8 +5160,8 @@ export class AppController {
 
 	/**
 	 * A command line naming DevHub's command, read by the interpreter
-	 * (`readLine`) and run through the path its key takes, from the sheet or
-	 * an Editor's `:` alike: what it says back (`LineAnswer`: refused and
+	 * (`readLine`) and run through the path its key takes, from any line:
+	 * what it says back (`LineAnswer`: refused and
 	 * why, or the command's `--help`), or nothing when it ran. A failure while it runs is said as a notice.
 	 */
 	private runCommandLineText(
@@ -4998,6 +5181,12 @@ export class AppController {
 				text: helpText(read.command),
 			};
 		const name = read.invocation.command.name;
+		if (isPaneCommandName(name)) {
+			// As typed: the line's own quoting is kept (a binding's args and
+			// `devhub --tell` give the same command its words).
+			this.runPaneLine(this.panes().run(read.invocation, PERSON));
+			return undefined;
+		}
 		if (isExtensionRowId(name)) {
 			const extensionRow = parseExtensionRowId(name);
 			if (extensionRow.action.kind === "task") {
@@ -5018,10 +5207,8 @@ export class AppController {
 		return undefined;
 	}
 
-	/** An Editor's `:` line naming DevHub's command (`EditorBridge.runCommandLine`). */
-	private async runCommandLineFromEditor(
-		line: string,
-	): Promise<LineAnswer | null> {
+	/** A line naming DevHub's command (`CommandLineBridge.runCommandLine`), in an Editor or not. */
+	private async runCommandLineFrom(line: string): Promise<LineAnswer | null> {
 		const host = this.chordHost;
 		if (host === undefined)
 			return { kind: "refused", why: "the keyboard's host is not ready" };
@@ -5342,7 +5529,6 @@ export class AppController {
 			{
 				current: this.state.tmux.effective_socket_name,
 				letGo: () => {
-					wiring.service.keep([]);
 					wiring.service.surfaces.detachAll();
 				},
 				machines: () => this.workspaceMachines(),
@@ -8432,15 +8618,6 @@ export class AppController {
 			layout.kind === "editor" || layout.kind === "split"
 				? this.editorKeyForSurfaceKey(layout.editorKey)
 				: undefined;
-		// Every open Workspace's terminal keeps its client attached, shown or
-		// not (`terminal/keptClients.ts`): what runs is the Workspaces that are
-		// open, never which of them were once looked at. A page is made only
-		// while its terminal is on screen, and is handed that client.
-		this.terminalsWiring?.service.keep(
-			this.coordinator.model.workspaces
-				.filter((workspace) => workspace.close.kind !== "running")
-				.map((workspace) => workspaceTerminalSurfaceKey(workspace.id)),
-		);
 		// Every open Workspace's extension hosts run; its parts and language
 		// servers follow whether it is the one on screen.
 		const selectedWorkspace = this.coordinator.model.selectedWorkspaceId();
@@ -15255,61 +15432,9 @@ export class AppController {
 					throw new Error("this Mac does not show notifications.");
 				this.showNotification({ title: "DevHub", body: text }, () => undefined);
 			},
-			agentTerminal: async (agentId) => {
-				const model = this.coordinator.model;
-				const id = parseAgentId(agentId);
-				const workspace = model.workspaceForAgent(id);
-				if (!workspace) throw new Error(`there is no agent ${agentId}`);
-				// The live half — every tmux pane of the Workspace's terminal,
-				// where each is, what it is running, and the handle — is
-				// tmux's, on the Workspace's machine.
-				const wiring = this.terminalsWiring;
-				if (!wiring) {
-					return { agentId, workspaceId: workspace.id, session: undefined };
-				}
-				const runtime = await wiring.runtimes.for(
-					runtimeById(runtimeIdFor(workspace.location)),
-				);
-				const panes = runtime.adapterAvailable
-					? (await runtime.workspacePanes()).filter(
-							(pane) => pane.workspaceId === workspace.id,
-						)
-					: [];
-				const first = panes[0];
-				if (first === undefined) {
-					return { agentId, workspaceId: workspace.id, session: undefined };
-				}
-				const side = model.visibleSide();
-				const visible =
-					side?.workspaceId === workspace.id && side.tab === "terminal";
-				return {
-					agentId,
-					workspaceId: workspace.id,
-					session: {
-						id: workspace.id,
-						name: first.sessionName,
-						open: model.sideShown && model.sideTab(workspace.id) === "terminal",
-						visible,
-						focused: visible && model.sideFocus,
-						tmux:
-							first.socketPath === undefined
-								? undefined
-								: {
-										tmux: runtime.tmuxPath(),
-										socket: first.socketPath,
-										panes: panes.map(tellTerminalPane),
-									},
-					},
-				};
-			},
-			openAgentTerminal: async (agentId, request) => {
-				const workspaceId = this.workspaceOfAgent(parseAgentId(agentId));
-				this.showSideArea(workspaceId, "terminal", { focus: request.focus });
-			},
-			closeAgentTerminal: async () => {
-				if (!this.coordinator.model.sideShown) return false;
-				this.toggleSideArea({ focus: false });
-				return true;
+			panes: {
+				run: (name, words, caller) =>
+					this.panes().runWords(name, words, caller),
 			},
 			browser: {
 				run: (agentId, command, caller) => {
@@ -15318,23 +15443,6 @@ export class AppController {
 						throw new Error("DevHub's browser is not running yet.");
 					return browsers.run(agentId, command, caller);
 				},
-			},
-			editorPanes: async (agentId) => {
-				const workspace = this.coordinator.model.workspace(
-					this.workspaceOfAgent(parseAgentId(agentId)),
-				);
-				const wiring = this.terminalsWiring;
-				if (!workspace || !wiring) return [];
-				const runtime = await wiring.runtimes.for(
-					runtimeById(runtimeIdFor(workspace.location)),
-				);
-				return (await runtime.workspacePanes())
-					.filter((pane) => pane.workspaceId === workspace.id)
-					.map((pane) => ({
-						...tellTerminalPane(pane),
-						session: pane.sessionName,
-						argv: pane.argv,
-					}));
 			},
 			// The row's Stop Agent and the menu's Restart Session, with the
 			// sheet's question taken as answered: see `tell/windowActs.ts`.
@@ -16609,7 +16717,7 @@ export class AppController {
 		handle(CHANNELS.groupAct, (_event, instance: number, action: GroupAction) =>
 			this.groupAct(sideOf(instance), action),
 		);
-		// A binding of an engine the document owns (the command line's sheet,
+		// A binding of an engine the document owns (the command line with no Editor,
 		// a right area's code views): for the Workspace in view.
 		handle(
 			CHANNELS.runDocumentBoundCommand,
@@ -16629,6 +16737,65 @@ export class AppController {
 					inView?.kind === "show-side-tab" ? inView.workspaceId : undefined,
 					command,
 					args as string[],
+				);
+			},
+		);
+		// The terminal page (`shell/pane/PaneApp.tsx`): on screen at its area,
+		// and the person's pointer on its tabs, panes and borders.
+		const paneWorkspace = (workspaceId: unknown): string => {
+			if (typeof workspaceId !== "string")
+				throw new Error("the terminal page's request names no Workspace");
+			return parseWorkspaceId(workspaceId);
+		};
+		handle(
+			CHANNELS.paneShown,
+			async (_event, workspaceId: unknown, area: unknown) => {
+				const { cols, rows } = (area ?? {}) as Record<string, unknown>;
+				if (
+					typeof cols !== "number" ||
+					typeof rows !== "number" ||
+					!Number.isInteger(cols) ||
+					!Number.isInteger(rows)
+				)
+					throw new Error("the terminal page's area is malformed");
+				await this.terminalLayout().shown(paneWorkspace(workspaceId), {
+					cols,
+					rows,
+				});
+			},
+		);
+		handle(
+			CHANNELS.paneAct,
+			async (_event, workspaceId: unknown, words: unknown) => {
+				if (
+					!Array.isArray(words) ||
+					!words.every((one) => typeof one === "string")
+				)
+					throw new Error("the terminal page's words are malformed");
+				await this.panes().runWords("pane", words as string[], {
+					...PERSON,
+					workspaceId: paneWorkspace(workspaceId),
+				});
+			},
+		);
+		handle(
+			CHANNELS.paneDivide,
+			async (
+				_event,
+				workspaceId: unknown,
+				tab: unknown,
+				path: unknown,
+				weights: unknown,
+			) => {
+				const numbers = (value: unknown): value is number[] =>
+					Array.isArray(value) && value.every((one) => typeof one === "number");
+				if (typeof tab !== "number" || !numbers(path) || !numbers(weights))
+					throw new Error("the terminal page's border is malformed");
+				await this.terminalLayout().divide(
+					paneWorkspace(workspaceId),
+					tab,
+					path,
+					weights,
 				);
 			},
 		);
@@ -17636,6 +17803,18 @@ export class AppController {
 				shellWindow().modals.closeModal(id, response);
 			},
 		);
+		// The command line: one set of ports for every line of the document.
+		handle(CHANNELS.commandLineNow, () => this.commandLineWire());
+		handle(CHANNELS.runCommandLine, (_event, line: unknown) => {
+			if (typeof line !== "string")
+				throw new Error("the command line's line is malformed");
+			return this.runCommandLineFrom(line);
+		});
+		handle(CHANNELS.getCommandLineHistory, () => this.commandLineHistory);
+		receive(CHANNELS.commandLineTyped, (event, line: unknown) => {
+			if (event.sender !== shellDocument()) return;
+			if (typeof line === "string") this.commandLineTyped(line);
+		});
 	}
 
 	//#endregion
@@ -17900,27 +18079,6 @@ export function appController(): AppController {
 
 export function appControllerIfCreated(): AppController | undefined {
 	return current;
-}
-
-/** One tmux pane of an Agent terminal, as `devhub --tell terminal` says it. */
-function tellTerminalPane(pane: MarkedPane) {
-	return {
-		window: pane.windowId,
-		windowIndex: pane.windowIndex,
-		windowName: pane.windowName,
-		windowActive: pane.windowActive,
-		pane: pane.paneId,
-		paneIndex: pane.paneIndex,
-		active: pane.active,
-		left: pane.left,
-		top: pane.top,
-		width: pane.width,
-		height: pane.height,
-		cwd: pane.cwd,
-		command: pane.command,
-		title: pane.title,
-		dead: pane.dead,
-	};
 }
 
 /** Where a Workspace is, in the shape a page names a place: its folder, on its machine. */

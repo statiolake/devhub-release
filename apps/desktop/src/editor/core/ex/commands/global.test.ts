@@ -8,6 +8,7 @@ import { parseGlobal } from "./global";
 /** Stand-in for E2's `:d`. */
 const del = defineEx({
   name: "delete",
+  title: "delete",
   abbrev: "d",
   range: true,
   args: "none",

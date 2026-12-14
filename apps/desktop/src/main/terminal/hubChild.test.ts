@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { identifyFromFile, signalProcess } from "../ownedProcess.testKit.js";
 
 import { runChildHere, type ChildRequest } from "./childRun.js";
 import {
@@ -192,8 +193,7 @@ describe.runIf(haveGo())("children through a real hub", () => {
 		});
 		const running = runChildHere(request({ ...hub, script: "sleep 30" }));
 		await new Promise((done) => setTimeout(done, 300));
-		const pid = Number(execFileSync("cat", [marker]).toString("utf8").trim());
-		process.kill(pid, "SIGKILL");
+		expect(signalProcess(identifyFromFile(marker), "SIGKILL")).toBe(true);
 		const outcome = await running.outcome;
 		expect(outcome.kind).toBe("spawn-error");
 		if (outcome.kind === "spawn-error")

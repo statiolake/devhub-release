@@ -1,0 +1,25 @@
+tmux upstream commit 608f3078e5c62083ebd3d91b51791f8d73f68cef (master,
+after 3.8a), its control.c change without the $OpenBSD$ id line:
+
+    Discard pane's blocks when ignoring a pane to avoid offsets pointing
+    outside the data. GitHub issue 5905 from Martin Trojer.
+
+In 3.7c, a control client that is exiting (its input closed: the process
+reading it was killed) while output is queued for it has its pane's read
+offset moved past all the pane's data the next time the pane writes, but
+the queued blocks stay. If the client's output becomes writable in the same
+turn of the server's loop, control_write_pending asks for data that is no
+longer there and the server exits: "fatal: not enough data: 0 < N", taking
+every session with it. Drop the patch once DevHub builds a release that has
+the commit.
+
+--- a/control.c
++++ b/control.c
+@@ -519,6 +519,7 @@ control_write_output(struct client *c, struct window_pane *wp)
+
+ ignore:
+ 	log_debug("%s: %s: ignoring pane %%%u", __func__, c->name, wp->id);
++	control_discard_pane(c, cp);
+ 	window_pane_update_used_data(wp, &cp->offset, SIZE_MAX);
+ 	window_pane_update_used_data(wp, &cp->queued, SIZE_MAX);
+ }

@@ -66,7 +66,7 @@ import {
 } from "./pending";
 import { parseExLine, resolveCommand } from "./ex/dispatch";
 import { lastSearch, searchHistory } from "./search";
-import { exHistory, type CmdlineEnv } from "./cmdline";
+import type { CmdlineEnv } from "./cmdline";
 import { OptionStore } from "./optionStore";
 import {
   noCompletionMenu,
@@ -263,6 +263,22 @@ export interface Services {
   readonly language?: LanguagePorts;
   /** The buffer is never changed (`CreateEngine.readOnly`). */
   readonly readOnly?: boolean;
+  /** The command line's history (`CreateEngine.commandHistory`); none: empty. */
+  readonly commandHistory?: () => readonly string[];
+  /** DevHub's lines (`CreateEngine.devhub`); none: every line is the Editor's. */
+  readonly devhub?: DevHubLines;
+}
+
+/**
+ * Who runs a line an Editor is given (`docs/keybindings.md` "Who runs a
+ * line"): a line whose head names DevHub's command is DevHub's, whichever
+ * way it came — typed, `@:`, fed by a mapping or `:normal`.
+ */
+export interface DevHubLines {
+  /** The line's head names DevHub's command (`whoRuns`). */
+  owns(line: string): boolean;
+  /** DevHub runs it; what it says back is the page's to show. */
+  run(line: string): void;
 }
 
 /**
@@ -598,6 +614,11 @@ class Run
         ...graphemes(line).map((g) => g.text),
         "<CR>",
       ]);
+    }
+    const devhub = this.services.devhub;
+    if (devhub?.owns(line)) {
+      devhub.run(line);
+      return true;
     }
     // What this command did so far goes first, so the ex command sees it.
     finish(this, this.core);
@@ -1655,16 +1676,22 @@ export interface CreateEngine {
    * them, `clipboard` and `fileName` make this engine's own.
    */
   readonly shared?: SharedServices;
+  /** DevHub's lines (`Services.devhub`); without them every line is the Editor's. */
+  readonly devhub?: DevHubLines;
+  /** The command line's history, the window's (`Services.commandHistory`): what `:<Up>` in fed keys reads. */
+  readonly commandHistory?: () => readonly string[];
 }
 
 /** What a command line reads: the histories and the registers of `services` (`cmdline.ts`). */
 export function cmdlineEnv(
-  services: Pick<Services, "registers" | "state">,
+  services: Pick<Services, "registers" | "state" | "commandHistory">,
   buffer: TextLines,
 ): CmdlineEnv {
   return {
     history: (kind) =>
-      services.state.get(kind === ":" ? exHistory : searchHistory, buffer.id),
+      kind === ":"
+        ? (services.commandHistory?.() ?? [])
+        : services.state.get(searchHistory, buffer.id),
     register: (name) => {
       if (!services.registers.isValid(name)) return undefined;
       const value = services.registers.get(name);
@@ -1711,6 +1738,8 @@ export function createEngine(init: CreateEngine): {
     window: init.window ?? 0,
     language: init.language,
     readOnly: init.readOnly,
+    devhub: init.devhub,
+    commandHistory: init.commandHistory,
   };
   const hear = (event: HookEvent) => {
     const core = wired.core;

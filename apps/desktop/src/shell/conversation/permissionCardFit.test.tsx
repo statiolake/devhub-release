@@ -244,7 +244,7 @@ describe("the stylesheet", () => {
   it("gives the answers' room to their padding, and keeps a gap between them", () => {
     const button = rule(".conversation-request-choice");
     expect(button).toContain(
-      "padding: calc(3px + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2)",
+      "padding: calc(var(--space-1) + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2)",
     );
     const row = rule(".conversation-request-choices");
     expect(row).toContain("gap: var(--space-1)");

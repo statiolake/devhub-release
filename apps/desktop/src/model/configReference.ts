@@ -104,7 +104,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number >= 0 (seconds)",
         default: "5",
         means:
-          "A Workspace row shows working while a command in its tmux panes prints, and unread once it exits or is quiet this long; 0: only exiting counts.",
+          "A Workspace row shows working while a command in its terminal's panes prints, and unread once it exits or is quiet this long; 0: only exiting counts.",
         example: "10",
       },
     ],

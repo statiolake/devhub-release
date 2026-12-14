@@ -483,6 +483,8 @@ function decodeUtf8(output: Buffer): string {
  * What a failed tmux client said about the server it tried to reach.
  *
  * - `no_server`: nothing is listening — an answer, not a failure.
+ * - `server_lost`: the client reached a server, and it went away under it.
+ *   Also no server now, but not the same answer: the server was there.
  * - `socket_unusable`: the client never got as far as a server, because the
  *   socket it would connect through cannot be used; `failure` says why.
  * - `reached`: anything else. The client reached *a* server and that server
@@ -491,6 +493,7 @@ function decodeUtf8(output: Buffer): string {
  */
 export type ServerReach =
 	| { readonly kind: "no_server" }
+	| { readonly kind: "server_lost" }
 	| { readonly kind: "socket_unusable"; readonly failure: PortFailure }
 	| { readonly kind: "reached" };
 
@@ -518,12 +521,16 @@ const MAX_SOCKET_LINE = 512;
  * - "no server running on <socket>" — the socket is absent, or stale after a
  *   server was killed.
  * - "error connecting to <socket> (No such file or directory)" — no socket.
- * - "server exited unexpectedly" — the client *did* connect, and the server
- *   went away mid-exchange. This is the one that arrives while DevHub's own
- *   server is shutting down: killing the last session ends the server, and a
- *   command that overlaps that exit gets this instead of a value. A server that
- *   has exited is not somebody else's tmux, and reading it as one made DevHub
- *   declare its own socket foreign for as long as the race lasted.
+ *
+ * The server was lost (`server_lost`) when tmux says "server exited
+ * unexpectedly": the client *did* connect, and the server went away
+ * mid-exchange. A server that has exited is not somebody else's tmux, and
+ * reading it as one made DevHub declare its own socket foreign for as long as
+ * the race lasted. It is its own answer because it has two causes that are
+ * not the same event: a command overlapping the end DevHub itself gave the
+ * server (killing its last session ends it), and a server that died — one
+ * that crashed takes every terminal and Agent on it, and DevHub says so
+ * (`TmuxTerminalRuntime.runTmux`).
  *
  * Calling any of them "absent" costs no safety: the caller bootstraps a server
  * and verifies the marker on it before using it.
@@ -553,12 +560,11 @@ export function serverReach(stderr: Buffer): ServerReach {
 		.at(-1);
 	if (said === undefined) return { kind: "reached" };
 	const lower = said.toLowerCase();
-	if (
-		lower.startsWith("no server running") ||
-		lower === "no server" ||
-		lower.includes("server exited unexpectedly")
-	) {
+	if (lower.startsWith("no server running") || lower === "no server") {
 		return { kind: "no_server" };
+	}
+	if (lower.includes("server exited unexpectedly")) {
+		return { kind: "server_lost" };
 	}
 	const socket = SOCKET_ERROR.exec(said);
 	if (socket !== null) {

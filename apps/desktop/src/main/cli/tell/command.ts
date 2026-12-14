@@ -65,6 +65,13 @@ import {
 } from "../../../ipc/tokenUsage.js";
 import { parseSince, parseUntil, type TokenSince } from "./tokens.js";
 import { asksForHelp, END_OF_OPTIONS, optionShaped } from "../words.js";
+import { signatureText } from "../../../model/commandLine.js";
+import {
+	PANE_DECLARATIONS,
+	paneArgsProblem,
+	wordsReadOnly,
+	type PaneCommandName,
+} from "../../../model/paneCommands.js";
 import {
 	DECISION_KINDS,
 	type DecisionKind,
@@ -425,13 +432,22 @@ export type TellCommand =
 			 */
 			readonly model?: string;
 	  }
+	/**
+	 * `pane` and `term` (`model/paneCommands.ts`, `docs/decisions/layout.md`):
+	 * the words after the noun, read by the same declarations the `:` line
+	 * and key bindings read; `-read` for the lines that only read (`pane
+	 * list`, `pane asks`, `term capture`, `term wait`).
+	 */
 	| {
-			/** The asking Agent's Workspace's terminal, shown in the right area. */
-			readonly verb: "terminal-open";
-			/** Put the person's keyboard in it. Default: leave it where it is. */
-			readonly focus: boolean;
+			readonly verb: "pane" | "pane-read" | "term" | "term-read";
+			readonly words: readonly string[];
+			/** What a `-` in the words read from stdin (`term type|paste <p> -`). */
+			readonly stdin?: string;
+			/** The backend's name for the pane the asking `devhub` runs in (`self`). */
+			readonly self?: string;
+			/** Where the asking `devhub` ran: a new terminal's folder, unless `--cwd` says. */
+			readonly cwd?: string;
 	  }
-	| { readonly verb: "terminal-status" }
 	/**
 	 * The workspace's browser (`docs/browser.md`): the words after `browser`,
 	 * parsed by `main/browser/cliCommand.ts` (checked here, so a bad one is a
@@ -446,9 +462,6 @@ export type TellCommand =
 			/** `run <file>`: the script's bytes, base64, by its path, read where the command ran. */
 			readonly files?: Readonly<Record<string, string>>;
 	  }
-	| { readonly verb: "terminal-close" }
-	/** The panes of your Workspace's terminal. */
-	| { readonly verb: "terminal-panes" }
 	| { readonly verb: "commands" }
 	/**
 	 * Each CLI's plan limits, as the Sidebar has them: never a read of its
@@ -837,6 +850,28 @@ export const DEFAULT_WAIT_SECONDS = 300;
 export const DEFAULT_SESSIONS_LIMIT = 20;
 export const MAX_SESSIONS_LIMIT = 200;
 
+/**
+ * `pane` and `term` in `--help`: from their declarations, the same the `:`
+ * line's `:pane --help` shows, without the `--workspace` every line takes.
+ */
+const PANE_USAGE = [
+	"pane / term (your Workspace's terminal: its panes and tabs, and what runs",
+	"             in them; every line takes --workspace <w>; a pane is its id",
+	"             (r…, from 'pane list'), focused, self, or where it is:",
+	"             left, bottom-right, whole, … or t2/right for tab 2)",
+	...PANE_DECLARATIONS.flatMap((declaration) =>
+		(declaration.signatures ?? []).flatMap((signature) => [
+			`  ${signatureText(declaration, {
+				...signature,
+				flags: (signature.flags ?? []).filter(
+					(flag) => flag.name !== "workspace",
+				),
+			}).replace(/^:/u, "")}`,
+			`${" ".repeat(35)}${signature.title ?? declaration.title}`,
+		]),
+	),
+].join("\n");
+
 export const TELL_USAGE = `devhub --tell — ask the running DevHub to do what its window does.
 
 usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
@@ -867,8 +902,8 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
   skill --member | --terminal | --browser
                                    the on-demand skills beside /devhub: a
                                    member's work (escalations, completion
-                                   reports), your terminal (tmux), DevHub's
-                                   browser
+                                   reports), your terminal's panes (pane,
+                                   term), DevHub's browser
   settings check [--file PATH [--as NAME] | --workspace W]
                                    read DevHub's settings.toml and the
                                    settings tree's file beside it as DevHub
@@ -1224,18 +1259,7 @@ issues
 
 ${BROWSER_USAGE}
 
-terminal (your workspace's: the editor's tmux session, shown in the right area
-          beside your pane, on its ターミナル tab; one per workspace, shared)
-  terminal open [--focus]          show it beside you (the right area, on
-                                   ターミナル); prints the tmux handle
-  terminal status                  your workspace's terminal: visible/focused,
-                                   and the tmux handle with every pane in it,
-                                   each with where it is (top-left, ...)
-  terminal close                   hide the right area (the terminal runs on:
-                                   it is the editor's and the person's)
-  terminal panes                   its panes: id, window, what runs in front
-                                   (its command line, e.g. ssh host), cwd,
-                                   title
+${PANE_USAGE}
 
 app
   usage                            each CLI's plan limits, as the Sidebar
@@ -1284,8 +1308,8 @@ app
                                    select it in DevHub ('orchestrator': the
                                    Orchestrator screen)
   debug keys                       the last keys typed and where each went
-                                   (the page, the pty host, tmux's replies,
-                                   main) - run it when keys stop reaching a
+                                   (the page, the pty host, the terminal's
+                                   replies, main) - run it when keys stop reaching a
                                    terminal; keys are named, text is not kept
   debug cpu-profile [seconds]      record main's CPU for seconds (10; 1-120)
                                    and print the .cpuprofile's path (in the
@@ -2139,8 +2163,9 @@ function parseVerb(args: readonly string[]): TellCommand {
 				...defined(optional),
 			};
 		}
-		case "terminal":
-			return parseTerminal(sub, rest);
+		case "pane":
+		case "term":
+			return parsePane(head, args.slice(1));
 		case "browser": {
 			const words = args.slice(1);
 			try {
@@ -3914,31 +3939,21 @@ function parseAgent(
 	}
 }
 
-function parseTerminal(
-	sub: string | undefined,
-	rest: readonly string[],
+/**
+ * `pane …` / `term …`: checked here against the declarations, so a line
+ * that names nothing sound is a usage error (exit 2), and carried as its
+ * words, which the app reads again where it runs them.
+ */
+function parsePane(
+	noun: PaneCommandName,
+	words: readonly string[],
 ): TellCommand {
-	switch (sub) {
-		case "open": {
-			const flags = readFlags(rest, { values: [], switches: ["--focus"] });
-			positionals(flags, []);
-			return { verb: "terminal-open", focus: flags.switches.has("--focus") };
-		}
-		case "status":
-		case "show":
-			positionals(readFlags(rest, NO_FLAGS), []);
-			return { verb: "terminal-status" };
-		case "close":
-			positionals(readFlags(rest, NO_FLAGS), []);
-			return { verb: "terminal-close" };
-		case "panes":
-			positionals(readFlags(rest, NO_FLAGS), []);
-			return { verb: "terminal-panes" };
-		default:
-			throw new Refusal(
-				"terminal takes: open, status (or show), close, panes. It is your workspace's terminal, in the right area beside your pane.",
-			);
-	}
+	const problem = paneArgsProblem(noun, words);
+	if (problem !== undefined) throw new Refusal(problem);
+	return {
+		verb: wordsReadOnly(noun, words) ? `${noun}-read` : noun,
+		words,
+	};
 }
 
 function defined<T extends Record<string, unknown>>(

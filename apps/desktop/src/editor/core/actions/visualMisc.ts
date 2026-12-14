@@ -38,7 +38,8 @@ import type {
 import { nrformats } from "../options/a4";
 import { defineAlias, defineOperator } from "../registry";
 import { escapeRegExp, searchCount } from "../motions/searchWord";
-import { lastSearch, pushHistory, searchHistory } from "../search";
+import { lastSearch, searchHistory } from "../search";
+import { pushHistory } from "../../../model/lineHistory";
 import { targetText } from "../targets";
 import { addToNumber, previousGrapheme } from "../text";
 import { joinLines, type JoinRequest } from "./join";

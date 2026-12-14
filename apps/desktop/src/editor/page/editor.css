@@ -13,8 +13,8 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--devhub-editor-background);
-  color: var(--devhub-editor-foreground);
+  background: var(--surface);
+  color: var(--primary);
 }
 
 /* One host per window, laid out by the page from `layoutRects`
@@ -52,10 +52,10 @@
   > .slider {
   box-sizing: border-box;
   border: 3px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(
       in srgb,
-      var(--devhub-editor-foreground) var(--ink-scrollbar),
+      var(--primary) var(--ink-scrollbar),
       transparent
     )
     padding-box;
@@ -69,7 +69,7 @@
   border-width: 2px;
   background-color: color-mix(
     in srgb,
-    var(--devhub-editor-foreground) var(--ink-scrollbar-hover),
+    var(--primary) var(--ink-scrollbar-hover),
     transparent
   );
 }
@@ -88,21 +88,21 @@
 
 /* ---- the chrome: VS Code's look, DevHub's UI font (decision 9) ------------ */
 
-/* Only the buffer text, quoted buffer text and terminal output are
-   monospace (`--devhub-editor-font`); everything here is the UI's type
-   (tokens.css). The surfaces are the editor's ground mixed toward its ink,
-   as the file tree's and the picker's are. No ring outside anything, no
-   coloured side bar. */
-/* The widgets' surface (`--devhub-editor-widget`) and its selected row
-   (`--devhub-editor-widget-selected`) are the theme's (`monacoTheme.ts`),
-   the numbers Monaco's suggest widget is drawn in too: one fact. */
+/* Every colour, size and shape here is the design language's
+   (`docs/design-language.md`, `tokens.css`, the primitives in `macos.css`):
+   the chrome is `--chrome` with the UI's type, as VS Code's status bar and
+   tab strip are its side bar's ground; text the person wrote or that keeps
+   its columns is the code role, which on the Editor's surfaces is the
+   Editor's own font. Only the view's own colours (the caret, a search's
+   matches, a yank's flash, a diff's grounds) are the Editor's
+   (`--devhub-editor-*`, `monacoTheme.ts`). */
 .devhub-editor-page {
-  --devhub-editor-dim: var(--devhub-editor-status-ink-inactive);
+  --font-mono: var(--devhub-editor-font);
 }
 
 .devhub-editor-separator {
   position: absolute;
-  background: var(--devhub-editor-border);
+  background: var(--line);
 }
 
 /* A border between windows, to the pointer (`Chrome.tsx` `Sash`): a strip
@@ -127,7 +127,7 @@
   content: "";
   position: absolute;
   background: transparent;
-  transition: background-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .devhub-editor-sash[data-axis="row"]::after {
@@ -140,71 +140,12 @@
 
 .devhub-editor-sash:hover::after {
   transition-delay: 300ms;
-  background: var(--devhub-editor-accent);
+  background: var(--accent);
 }
 
 .devhub-editor-sash[data-dragging]::after {
   transition-delay: 0ms;
-  background: var(--devhub-editor-accent);
-}
-
-/* The tab strip: one tab per tab page. The current tab is the editor's
-   ground and opens into it; the others are the theme's inactive tab
-   (VS Code's `tab.inactiveBackground` / `tab.inactiveForeground`).
-   A modified tab shows a dot where its close button is, the button on
-   hover and on the current tab. */
-.devhub-editor-tabs {
-  position: absolute;
-  display: flex;
-  align-items: stretch;
-  overflow: hidden;
-  box-sizing: border-box;
-  font-size: 13px;
-  background: var(--devhub-editor-status-inactive);
-  box-shadow: inset 0 -1px 0 var(--devhub-editor-border);
-  user-select: none;
-}
-
-.devhub-editor-tab {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 220px;
-  padding: 0 4px 0 10px;
-  white-space: nowrap;
-  color: var(--devhub-editor-dim);
-  border-right: 1px solid var(--devhub-editor-border);
-  box-shadow: inset 0 -1px 0 var(--devhub-editor-border);
-}
-
-.devhub-editor-tab:hover {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 4%,
-    var(--devhub-editor-status-inactive)
-  );
-}
-
-.devhub-editor-tab[aria-selected="true"] {
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-background);
-  box-shadow: none;
-}
-
-/* A tab being dragged along the strip (`Chrome.tsx` `TabStrip`): faded, and
-   a 2px line in the accent where it would go. */
-.devhub-editor-tab[data-dragged] {
-  opacity: 0.6;
-}
-
-.devhub-editor-tab[data-drop="before"] {
-  box-shadow: inset 2px 0 0 var(--devhub-editor-accent);
-}
-
-.devhub-editor-tab[data-drop="after"] {
-  box-shadow: inset -2px 0 0 var(--devhub-editor-accent);
+  background: var(--accent);
 }
 
 /* Files dragged from the OS (`drops.ts`): the window, or the tab strip,
@@ -215,95 +156,12 @@
   z-index: var(--z-chrome);
   box-sizing: border-box;
   pointer-events: none;
-  border: 1px solid var(--devhub-editor-accent);
-  background: color-mix(in srgb, var(--devhub-editor-accent) 8%, transparent);
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .devhub-editor-drop[hidden] {
   display: none;
-}
-
-.devhub-editor-tab-icon {
-  flex: none;
-  display: flex;
-  color: color-mix(in srgb, currentColor 80%, transparent);
-}
-
-.devhub-editor-tab-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-autospace: no-autospace;
-}
-
-.devhub-editor-tab-detail {
-  flex: none;
-  font-size: 12px;
-  color: var(--devhub-editor-dim);
-  opacity: 0.85;
-}
-
-.devhub-editor-tab-close {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  color: inherit;
-  background: transparent;
-  visibility: hidden;
-}
-
-.devhub-editor-tab[aria-selected="true"] .devhub-editor-tab-close,
-.devhub-editor-tab:hover .devhub-editor-tab-close,
-.devhub-editor-tab[data-modified] .devhub-editor-tab-close {
-  visibility: visible;
-}
-
-.devhub-editor-tab-close:hover {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 12%,
-    transparent
-  );
-}
-
-.devhub-editor-tab-dot {
-  display: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.devhub-editor-tab[data-modified] .devhub-editor-tab-close:not(:hover) svg {
-  display: none;
-}
-
-.devhub-editor-tab[data-modified]
-  .devhub-editor-tab-close:not(:hover)
-  .devhub-editor-tab-dot {
-  display: block;
-}
-
-/* The last tab page cannot be closed (E784): its button is only the dot. */
-.devhub-editor-tab-close:disabled {
-  pointer-events: none;
-}
-
-.devhub-editor-tab-close:disabled svg {
-  display: none;
-}
-
-.devhub-editor-tab[data-modified]
-  .devhub-editor-tab-close:disabled
-  .devhub-editor-tab-dot {
-  display: block;
 }
 
 /* A window's title, with splits: its file as VS Code's breadcrumbs. The
@@ -312,16 +170,15 @@
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   box-sizing: border-box;
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--text-small);
   white-space: nowrap;
-  color: var(--devhub-editor-dim);
-  background: var(--devhub-editor-background);
-  box-shadow: inset 0 -1px 0
-    color-mix(in srgb, var(--devhub-editor-border) 60%, transparent);
+  color: var(--secondary);
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--line) 60%, transparent);
   user-select: none;
 }
 
@@ -333,7 +190,7 @@
 
 .devhub-editor-title-folder::after {
   content: "›";
-  margin-left: 4px;
+  margin-left: var(--space-1);
   opacity: 0.8;
 }
 
@@ -345,7 +202,7 @@
 }
 
 .devhub-editor-title[data-current] .devhub-editor-title-name {
-  color: var(--devhub-editor-foreground);
+  color: var(--primary);
 }
 
 .devhub-editor-title:not([data-current]) {
@@ -356,61 +213,53 @@
   flex: none;
   width: 7px;
   height: 7px;
-  margin-left: 4px;
+  margin-left: var(--space-1);
   border-radius: 50%;
   background: currentColor;
 }
 
 .devhub-editor-title-flag {
-  margin-left: 6px;
+  margin-left: var(--space-2);
 }
 
-/* The status bar: VS Code's (`statusBar.background` / `.foreground`), along
-   the page's bottom. */
+/* The status bar (`docs/design-language.md`, "Status bar and the message line"): VS Code's, on
+   the chrome's ground along the page's bottom, its items the one status
+   item (`.mac-status-item`): an icon and a word or a count, a pressable one
+   washed under the pointer. */
 .devhub-editor-statusbar {
   position: absolute;
   display: flex;
   align-items: stretch;
   box-sizing: border-box;
-  padding: 0 6px;
+  padding: 0 var(--space-1);
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--text-small);
   white-space: nowrap;
-  color: var(--devhub-editor-status-ink);
-  background: var(--devhub-editor-status);
-  box-shadow: inset 0 1px 0 var(--devhub-editor-border);
+  color: var(--primary);
+  background: var(--chrome);
+  box-shadow: inset 0 var(--hairline) 0 var(--line);
   user-select: none;
 }
 
 .devhub-editor-statusbar-item {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px;
   font-variant-numeric: tabular-nums;
 }
 
 .devhub-editor-statusbar-mode {
-  margin: 3px 4px 3px 0;
-  padding: 0 7px;
-  border-radius: 3px;
-  font-weight: 600;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  height: auto;
+  margin: var(--space-1) var(--space-1) var(--space-1) 0;
+  border-radius: var(--radius-tag);
+  font-weight: var(--weight-semibold);
+  background: var(--wash-strong);
 }
 
 .devhub-editor-statusbar-recording {
-  color: var(--devhub-editor-warn);
+  color: var(--severity-warning);
 }
 
-/* A command waiting for a language server (X2): VS Code's spinning item. */
-.devhub-editor-statusbar-waiting::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
+/* Something at work (a command waiting for a language server, X2; a
+   server starting or indexing): its icon turns, as VS Code's sync does. */
+.devhub-editor-spin::before {
   animation: devhub-editor-spin 1s linear infinite;
 }
 
@@ -421,7 +270,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .devhub-editor-statusbar-waiting::before {
+  .devhub-editor-spin::before {
     animation: none;
   }
 }
@@ -445,72 +294,102 @@
 
 .devhub-editor-statusbar-flag {
   flex: none;
-  opacity: 0.75;
+  color: var(--secondary);
 }
 
 .devhub-editor-statusbar-flag[data-warn] {
-  color: var(--devhub-editor-warn);
+  color: var(--severity-warning);
 }
 
-/* The buffer's diagnostics (LS2): the warning's role, the error's when there is an error. */
-.devhub-editor-statusbar-diagnostics {
-  color: var(--devhub-editor-warn);
+/* The buffer's diagnostics (LS2): each severity's icon and its count, as
+   VS Code's problems item; the counts in the bar's ink. */
+.devhub-editor-statusbar-count {
+  margin-right: var(--space-1);
 }
 
-.devhub-editor-statusbar-diagnostics[data-error] {
-  color: var(--devhub-editor-error);
+.devhub-editor-statusbar-count:last-child {
+  margin-right: 0;
 }
 
-/* The language item's servers (X4), and a host that dropped; a part's word on its server in its tone (CP2). */
-.devhub-editor-statusbar-servers {
-  opacity: 0.75;
+/* A language server's item (X4): its name and its state's icon; the icon
+   alone carries the state, so the name stays in the bar's ink unless the
+   state is a warning or an error. */
+.devhub-editor-statusbar-server[data-state="serving"] .mac-icon,
+.devhub-editor-statusbar-server[data-state="off"] {
+  color: var(--secondary);
 }
 
-.devhub-editor-statusbar-servers[data-tone="warning"],
-.devhub-editor-statusbar-hosts {
-  color: var(--devhub-editor-warn);
-}
-
-.devhub-editor-statusbar-servers[data-tone="error"] {
-  color: var(--devhub-editor-error);
-}
-
-/* A server's word whose part declared a command (`statusCommand`): a click runs it. */
-.devhub-editor-statusbar-command {
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: none;
-  padding: 0;
-}
-
-.devhub-editor-statusbar-command:hover {
-  text-decoration: underline;
-}
-
-.devhub-editor-statusbar-message {
+.devhub-editor-statusbar-spacer {
   flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-/* ---- the command line: VS Code's Quick Input (`:`), its find widget (`/` `?`) */
+/* The message line (`Chrome.tsx` `MessageLine`): one quiet line over the
+   window area's bottom edge, above the status bar, on the float's
+   material; it fades after `--message-linger`. */
+.devhub-editor-messageline {
+  position: absolute;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  overflow: hidden;
+  margin: 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  transform: translateY(calc(-100% - var(--space-1)));
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--float-radius);
+  background: var(--material-float);
+  box-shadow: var(--float-shadow);
+  color: var(--primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: devhub-message-linger var(--message-linger) var(--ease-standard)
+    forwards;
+}
+
+@keyframes devhub-message-linger {
+  0%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- the command line: one place for every line (`lineLayer.ts`) ----------
+   The top of the window, where its sheets drop, over everything but a
+   notice, with nothing dimmed: what a line previews (`:s`, a search's
+   matches) stays in sight. Whatever opened it, it is here. */
+
+.devhub-command-line-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: var(--z-sheet);
+}
 
 .devhub-editor-cmdline {
-  position: absolute;
+  position: relative;
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  padding: 3px;
+  width: min(600px, calc(100vw - 2 * var(--space-4)));
+  margin-top: var(--space-2);
+  padding: var(--space-1);
   font-family: var(--font-ui);
-  font-size: 13px;
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-widget);
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 6px;
+  font-size: var(--text-body);
+  color: var(--primary);
+  background: var(--material-float);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   box-shadow: var(--shadow-dialog);
-  z-index: var(--z-popover);
+  pointer-events: auto;
 }
 
 .devhub-editor-cmdline-field {
@@ -518,13 +397,13 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   height: 100%;
   box-sizing: border-box;
-  padding: 0 8px;
-  background: var(--devhub-editor-background);
-  border: 1px solid var(--devhub-editor-accent);
-  border-radius: 3px;
+  padding: 0 var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-tag);
 }
 
 .devhub-editor-cmdline-kind {
@@ -532,7 +411,7 @@
   display: flex;
   align-items: center;
   font-weight: 600;
-  color: var(--devhub-editor-dim);
+  color: var(--secondary);
 }
 
 /* The line: one line of the Editor's own component (`lineEditor.ts`), as
@@ -540,32 +419,25 @@
 .devhub-editor-cmdline-line {
   flex: 1;
   min-width: 0;
-  margin: 3px 0;
+  margin: var(--space-1) 0;
+}
+
+/* Before the Editor's theme is worn the line takes its keys but shows
+   nothing: no frame of Monaco's own look (`CommandLine.tsx`). */
+.devhub-editor-cmdline[data-unworn] .devhub-editor-cmdline-line {
+  opacity: 0;
 }
 
 /* What a search line finds, at the field's end (`3/17`; none: `0/0`). */
 .devhub-editor-cmdline-count {
   flex: none;
-  font-size: 12px;
-  color: var(--devhub-editor-dim);
+  font-size: var(--text-small);
+  color: var(--secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .devhub-editor-cmdline-count[data-none] {
-  color: var(--devhub-editor-error);
-}
-
-/* Mounted in the flow of what holds it (`<D-q>:`'s sheet) rather than over
-   an Editor: the same box, sized by its content, its note under it. */
-.devhub-editor-cmdline[data-placed="flow"] {
-  position: relative;
-}
-
-.devhub-editor-cmdline[data-placed="flow"] .devhub-editor-cmdline-note {
-  top: auto;
-  position: relative;
-  left: auto;
-  right: auto;
+  color: var(--severity-error);
 }
 
 /* Why the line typed failed, under the field, as a quick input's validation message. */
@@ -575,16 +447,16 @@
   left: -1px;
   right: -1px;
   box-sizing: border-box;
-  padding: 4px 8px;
-  font-size: 12px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-small);
   line-height: 17px;
   overflow-wrap: anywhere;
   /* A command's help is lines (`helpText`). */
   white-space: pre-wrap;
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-widget);
-  border: 1px solid var(--devhub-editor-error);
-  border-radius: 0 0 6px 6px;
+  color: var(--primary);
+  background: var(--material-float);
+  border: 1px solid var(--severity-error);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
 }
 
 /* ---- a command's question, as a notification ------------------------------- */
@@ -594,16 +466,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 4px 8px;
+  gap: var(--space-1) var(--space-2);
   box-sizing: border-box;
-  padding: 10px 12px;
+  padding: var(--space-2) var(--space-3);
   transform: translateY(-100%);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-widget);
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 6px;
+  color: var(--primary);
+  background: var(--material-float);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   box-shadow: var(--shadow-dialog);
   z-index: var(--z-toast);
 }
@@ -612,7 +484,7 @@
   flex: none;
   display: flex;
   padding-top: 1px;
-  color: var(--devhub-editor-accent);
+  color: var(--accent);
 }
 
 .devhub-editor-notification-text {
@@ -623,11 +495,11 @@
 
 /* A command's question (`:s///c`): the quoted text is buffer text. */
 .devhub-editor-question-quoted {
-  margin-left: 6px;
-  padding: 0 4px;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
   font-family: var(--devhub-editor-font);
   white-space: pre;
-  border-radius: 3px;
+  border-radius: var(--radius-tag);
   background: var(--devhub-editor-incsearch);
 }
 
@@ -635,28 +507,28 @@
   flex: 1 0 100%;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  padding-left: 24px;
-  font-size: 12px;
+  gap: var(--space-1) var(--space-3);
+  padding-left: var(--space-6);
+  font-size: var(--text-small);
 }
 
 .devhub-editor-question-answer {
   display: flex;
   align-items: center;
-  gap: 4px;
-  color: var(--devhub-editor-dim);
+  gap: var(--space-1);
+  color: var(--secondary);
 }
 
 .devhub-editor-page kbd {
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 16px;
-  color: var(--devhub-editor-foreground);
-  border: 1px solid var(--devhub-editor-border);
+  color: var(--primary);
+  border: 1px solid var(--line);
   border-bottom-width: 2px;
-  border-radius: 3px;
-  background: var(--devhub-editor-background);
+  border-radius: var(--radius-tag);
+  background: var(--surface);
 }
 
 /* ---- the pointer ----------------------------------------------------------- */
@@ -774,53 +646,49 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font-size: 13px;
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-background) 96%,
-    var(--devhub-editor-foreground)
-  );
-  color: var(--devhub-editor-foreground);
-  border-right: 1px solid var(--devhub-editor-border);
+  font-size: var(--text-body);
+  background: color-mix(in srgb, var(--surface) 96%, var(--primary));
+  color: var(--primary);
+  border-right: 1px solid var(--line);
   box-sizing: border-box;
 }
 
 .devhub-editor-tree-header {
   flex: none;
   height: 22px;
-  padding: 0 20px;
+  padding: 0 var(--space-5);
   display: flex;
   align-items: center;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--devhub-editor-status-ink-inactive);
+  color: var(--secondary);
 }
 
 .devhub-editor-tree-filter {
   flex: none;
-  padding: 2px 8px 4px;
+  padding: 2px var(--space-2) var(--space-1);
 }
 
 .devhub-editor-tree-filter input {
   width: 100%;
   height: 22px;
   box-sizing: border-box;
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   font: inherit;
   color: inherit;
-  background: var(--devhub-editor-background);
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-tag);
   outline: none;
 }
 
 .devhub-editor-tree-filter input:focus {
-  border-color: var(--devhub-editor-accent);
+  border-color: var(--accent);
 }
 
 .devhub-editor-tree-rows {
@@ -840,31 +708,23 @@
   display: flex;
   align-items: center;
   height: 22px;
-  padding-right: 8px;
+  padding-right: var(--space-2);
   white-space: nowrap;
   user-select: none;
 }
 
 .devhub-editor-tree-row:hover {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 6%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
 .devhub-editor-tree-row[aria-selected="true"] {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 10%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
 }
 
 .devhub-editor-tree[data-focused]
   .devhub-editor-tree-row[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-editor-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--devhub-editor-accent);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .devhub-editor-tree-guide {
@@ -872,16 +732,11 @@
   top: 0;
   bottom: 0;
   width: 0;
-  border-left: 1px solid
-    color-mix(in srgb, var(--devhub-editor-foreground) 14%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
 .devhub-editor-tree-guide[data-active] {
-  border-left-color: color-mix(
-    in srgb,
-    var(--devhub-editor-foreground) 40%,
-    transparent
-  );
+  border-left-color: color-mix(in srgb, var(--primary) 40%, transparent);
 }
 
 .devhub-editor-tree-twistie,
@@ -896,12 +751,12 @@
 
 .devhub-editor-tree-twistie {
   margin-right: 2px;
-  color: var(--devhub-editor-foreground);
+  color: var(--primary);
 }
 
 .devhub-editor-tree-icon {
-  margin-right: 6px;
-  color: color-mix(in srgb, var(--devhub-editor-foreground) 72%, transparent);
+  margin-right: var(--space-2);
+  color: color-mix(in srgb, var(--primary) 72%, transparent);
 }
 
 .devhub-editor-tree-label {
@@ -913,13 +768,13 @@
 
 .devhub-editor-tree-status,
 .devhub-editor-tree-note {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--devhub-editor-status-ink-inactive);
+  margin-left: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--secondary);
 }
 
 .devhub-editor-tree-note {
-  padding: 4px 20px;
+  padding: var(--space-1) var(--space-5);
   margin: 0;
   white-space: normal;
 }
@@ -948,13 +803,13 @@
 }
 
 .devhub-picker-dirty {
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .devhub-picker-note {
   margin: 0;
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-small);
   color: var(--secondary);
 }
 
@@ -967,7 +822,7 @@
 .devhub-picker-preview {
   position: absolute;
   inset: 0;
-  background: var(--devhub-editor-background);
+  background: var(--surface);
   /* It never takes the focus or a click: the query keeps the keys. */
   pointer-events: none;
 }
@@ -1001,28 +856,99 @@
 .devhub-picker-match {
   color: inherit;
   background: var(--devhub-editor-highlight);
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
 }
 
 /* ---- the completion menu: Monaco's suggest widget, the one menu (LS10) ----- */
 
-/* Monaco's suggest widget (LS10) is drawn in the theme's colours
-   (`monacoTheme.ts`); its labels are not the buffer's text, so they are the
-   UI's type as this menu's are (decision 9). Monaco sets the editor's
-   monospace on each label inline: only `!important` overrides it, and the
-   widget, sized for monospace, has room for them. */
-.devhub-editor-page .suggest-widget .monaco-list-row > .contents > .main {
-  font-family: var(--font-ui) !important;
+/* Monaco draws its widgets from its `--vscode-*` colours; here they are the
+   design language's, so its suggest widget, its details and its signature
+   help are floats (`.mac-float`) and their rows the one list row: one fact,
+   written once. */
+.devhub-editor-page .monaco-editor {
+  --vscode-editorWidget-background: var(--material-float);
+  --vscode-editorWidget-foreground: var(--primary);
+  --vscode-editorWidget-border: var(--line);
+  --vscode-editorSuggestWidget-background: var(--material-float);
+  --vscode-editorSuggestWidget-foreground: var(--primary);
+  --vscode-editorSuggestWidget-border: var(--line);
+  --vscode-editorSuggestWidget-selectedBackground: var(--select-wash);
+  --vscode-editorSuggestWidget-selectedForeground: var(--primary);
+  --vscode-editorSuggestWidget-selectedIconForeground: var(--primary);
+  --vscode-editorSuggestWidget-highlightForeground: var(--accent);
+  --vscode-editorSuggestWidget-focusHighlightForeground: var(--accent);
+  --vscode-editorHoverWidget-background: var(--material-float);
+  --vscode-editorHoverWidget-border: var(--line);
+  --vscode-list-hoverBackground: var(--wash);
+  --vscode-focusBorder: transparent;
+  --vscode-widget-shadow: transparent;
 }
 
-/* The widget is sized for its longest label, up to Monaco's 430px default
-   and more once a detail is shown: a short list in a wide window was a
-   bar across it. Capped to what a label and its detail need, and never wider
-   than the window. */
+/* The menu, its details beside it, and signature help: the float's surface,
+   edge, corner and shadow. */
+.devhub-editor-page
+  .monaco-editor
+  :is(.suggest-widget, .suggest-details, .parameter-hints-widget) {
+  border: var(--hairline) solid var(--line) !important;
+  border-radius: var(--float-radius);
+  background: var(--material-float) !important;
+  box-shadow: var(--float-shadow);
+  overflow: hidden;
+}
+
+/* The rows are the code's type, as every editor's are: a completion is
+   text the buffer will hold (the label, in the Editor's font) and its kind
+   or type dimmed at the row's right. Monaco sizes the rows for it. */
 .devhub-editor-page .monaco-editor .suggest-widget {
   width: auto !important;
-  min-width: 200px;
-  max-width: min(360px, 100%) !important;
+  min-width: 240px;
+  max-width: min(480px, 100%) !important;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+/* Atom's autocomplete, row by row (`docs/design-language.md` "Completion
+   menu"): a roomy row (`fontOptions`), the kind as a small square tinted
+   with its own colour at the left, the label with the typed characters
+   emphasised, a dim detail at the right; the selected row a quiet wash of
+   the accent (its icon in the ink: Monaco colours a selected row's icon
+   with one colour). */
+.devhub-editor-page .monaco-editor .suggest-widget .monaco-list-row {
+  padding-inline: var(--space-1);
+  border-radius: var(--float-band-inset);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .suggest-icon {
+  flex: none;
+  justify-content: center;
+  align-self: center;
+  width: 1.5em;
+  height: 1.5em;
+  margin-right: var(--space-2);
+  border-radius: var(--radius-tag);
+  background: color-mix(in oklab, currentcolor 18%, transparent);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .suggest-icon::before {
+  font-size: var(--icon-size-small);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .monaco-highlighted-label
+  .highlight {
+  font-weight: var(--weight-semibold);
 }
 
 .devhub-editor-page
@@ -1030,51 +956,157 @@
   .suggest-widget
   .monaco-list-row
   > .contents
-  > .main {
-  gap: 12px;
+  > .main
+  > .right {
+  margin-left: var(--space-3);
 }
 
-/* The detail is its own column at the row's right, dim, cut with an ellipsis
-   before the label is. */
+/* No file-icon slot before a label that has no file icon: the kind badge
+   is the row's one mark. */
 .devhub-editor-page
   .monaco-editor
   .suggest-widget
+  .monaco-list
   .monaco-list-row
-  .details-label {
+  .monaco-icon-label:not(.file-icon)::before {
+  display: none;
+}
+
+/* The short detail (a key, a value, a type) is Atom's right label: on every
+   row, its own column at the row's right, dim, as wide as it is (up to
+   two fifths of the row, then cut): the label gives way first, since the
+   label is also in the details panel. A detail that every row would say
+   alike is not given (`model/commandLine.ts`). The long description is
+   the details panel's, beside the menu. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .right {
+  flex: none;
+  max-width: 40%;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .right
+  > .details-label {
+  display: inline;
   overflow: hidden;
   min-width: 0;
-  max-width: 50%;
   margin-left: auto;
-  color: var(--devhub-editor-status-ink-inactive);
+  color: var(--secondary);
+  font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---- floats: VS Code's hover (`page/Float.tsx`) ------------------------------ */
-
-/* The UI's type, the suggest widget's surface. Its edges are the placement's
-   (`floatParts.ts`): the size is the content's up to 500 by 250, then it scrolls. */
-.devhub-editor-float {
-  position: absolute;
-  box-sizing: border-box;
-  /* Text wraps (below), so nothing needs a horizontal scrollbar; a tall one
-     scrolls up and down. */
-  overflow-x: hidden;
-  overflow-y: auto;
-  font-size: 13px;
+/* The details panel (VS Code's suggest details), one for every source
+   (a command, a setting, a language server's item): beside the menu, on
+   its right where there is room, as wide as its widest line and as tall
+   as its text, never shorter than the menu (`monaco/load.ts`
+   `fitDetails`). Its first line is the signature, code; under it the
+   description, prose in the UI's type with code in the code role, as a
+   hover's. Its spacing is inside its two parts (Monaco measures their
+   height to size it: a margin or a padding of the body would be cut). */
+.devhub-editor-page .monaco-editor .suggest-details {
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
   line-height: 1.5;
-  outline: none;
-  color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-widget);
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px color-mix(in srgb, #000 36%, transparent);
-  z-index: var(--z-popover);
 }
 
-/* Focused: the border is the accent, flush, as the focused widgets' are. */
-.devhub-editor-float[data-focused] {
-  border-color: var(--devhub-editor-accent);
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > .header
+  > :is(.type, .type.auto-wrap) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+  opacity: 1;
+  color: var(--primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > :is(.docs, .docs.markdown-docs) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--primary);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > .docs.markdown-docs
+  > :is(div, span:not(:empty)) {
+  padding: 0;
+}
+
+.devhub-editor-page .monaco-editor .suggest-details .docs p {
+  margin: 0 0 var(--space-2);
+}
+
+.devhub-editor-page .monaco-editor .suggest-details .docs > div > :last-child,
+.devhub-editor-page .monaco-editor .suggest-details .docs p:last-child {
+  margin-bottom: 0;
+}
+
+/* A signature and the documentation are two sections, a hairline between
+   them (drawn, so it takes no room Monaco would not count), as a hover's;
+   either alone is one. No close button: the panel goes with the menu. */
+.devhub-editor-page .monaco-editor .suggest-details.detail-and-doc .docs {
+  box-shadow: inset 0 var(--hairline) var(--line-soft);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > .header
+  > .codicon-close {
+  display: none;
+}
+
+.devhub-editor-page .monaco-editor .suggest-details .docs :is(code, pre) {
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+}
+
+/* ---- floats: the hover and every float (`page/Float.tsx`, `.mac-float`) ---- */
+
+/* Placed by `floatParts.ts`: the size is the content's up to 500 by 250,
+   then it scrolls up and down; text wraps at words, so nothing scrolls
+   across. */
+.devhub-editor-float {
+  position: absolute;
+  overflow-x: hidden;
+  overflow-y: auto;
+  outline: none;
+  z-index: var(--z-popover);
 }
 
 .devhub-editor-float-content {
@@ -1083,14 +1115,16 @@
   /* Never wider than the float itself, which is narrower than 500px in a
      narrow area: the text wraps there instead of being cut off. */
   max-width: min(500px, 100%);
-  padding: 4px 8px;
+}
+
+.devhub-editor-float .mac-float-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .devhub-editor-float .conversation-markdown {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.5;
   user-select: text;
 }
@@ -1103,29 +1137,13 @@
   margin-bottom: 0;
 }
 
-/* Code: the editor's font, the model's token colours (Monaco's classes). */
+/* Code: the model's token colours (Monaco's classes). A long signature
+   wraps at a word at the float's width; only a word longer than the float
+   breaks. */
 .devhub-editor-float-code {
-  margin: 0;
-  font-family: var(--devhub-editor-font);
-  font-size: 12px;
-  line-height: 1.5;
-  /* A long signature wraps at the float's width instead of scrolling. */
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  text-autospace: no-autospace;
+  overflow-wrap: break-word;
   user-select: text;
-}
-
-/* An extension's page in a `page` window (XT6, `extensionPage/page.css`):
-   the Editor's colours, over the window's Monaco, which draws nothing of
-   its own there. */
-.devhub-editor-window .devhub-extension-page {
-  --devhub-page-bg: var(--devhub-editor-background);
-  --devhub-page-fg: var(--devhub-editor-foreground);
-  --devhub-page-dim: var(--devhub-editor-dim);
-  --devhub-page-accent: var(--devhub-editor-accent);
-  --devhub-page-danger: var(--devhub-editor-error);
-  --devhub-page-warning: var(--devhub-editor-warn);
 }
 
 /* The Markdown preview in its window (`markdownPreview/PreviewWindows.tsx`):
@@ -1137,22 +1155,22 @@
   z-index: var(--z-raised);
   box-sizing: border-box;
   overflow: auto;
-  padding: 12px 24px 24px;
-  background: var(--devhub-editor-background);
-  color: var(--devhub-editor-foreground);
+  padding: var(--space-3) var(--space-6) var(--space-6);
+  background: var(--surface);
+  color: var(--primary);
   font-family: var(--font-ui, system-ui, sans-serif);
-  font-size: 14px;
+  font-size: var(--text-body);
   line-height: 1.6;
 }
 
 .devhub-editor-preview-name {
-  margin-bottom: 8px;
-  color: var(--devhub-editor-dim);
-  font-size: 12px;
+  margin-bottom: var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 .devhub-editor-preview-empty {
-  color: var(--devhub-editor-dim);
+  color: var(--secondary);
 }
 
 .devhub-editor-preview-body {
@@ -1179,34 +1197,34 @@
 .lsp-trace {
   display: flex;
   flex-direction: column;
-  background: var(--devhub-editor-background);
-  color: var(--devhub-editor-foreground);
+  background: var(--surface);
+  color: var(--primary);
   font-family: var(--font-ui, system-ui, sans-serif);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .lsp-trace-toolbar {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--devhub-editor-border);
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--line);
 }
 
 .lsp-trace-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .lsp-trace-bar button {
   font: inherit;
-  padding: 1px 8px;
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 4px;
-  background: var(--devhub-editor-widget);
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--material-float);
   color: inherit;
 }
 
@@ -1217,17 +1235,17 @@
 .lsp-trace-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
   white-space: nowrap;
 }
 
 .lsp-trace-field,
 .lsp-trace-seconds {
   font: inherit;
-  padding: 2px 6px;
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 4px;
-  background: var(--devhub-editor-background);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
 }
 
@@ -1238,20 +1256,20 @@
 
 .lsp-trace-seconds {
   width: 3em;
-  margin: 0 4px;
+  margin: 0 var(--space-1);
 }
 
 .lsp-trace-dim {
-  color: var(--devhub-editor-dim);
+  color: var(--secondary);
 }
 
 .lsp-trace-recording {
-  color: var(--devhub-editor-dim);
+  color: var(--secondary);
   white-space: nowrap;
 }
 
 .lsp-trace-recording.lsp-trace-on {
-  color: var(--devhub-editor-error);
+  color: var(--severity-error);
 }
 
 .lsp-trace-scroller {
@@ -1267,7 +1285,7 @@
 
 .lsp-trace-row {
   display: flex;
-  padding: 3px 12px;
+  padding: var(--space-1) var(--space-3);
 }
 
 .lsp-trace-out {
@@ -1277,24 +1295,20 @@
 .lsp-trace-bubble {
   max-width: min(78%, 900px);
   min-width: 0;
-  padding: 4px 9px 5px;
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 10px;
-  background: var(--devhub-editor-widget);
+  padding: var(--space-1) var(--space-2) var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--material-float);
   user-select: text;
 }
 
 .lsp-trace-out .lsp-trace-bubble {
-  border-bottom-right-radius: 3px;
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-accent) 14%,
-    var(--devhub-editor-background)
-  );
+  border-bottom-right-radius: var(--radius-tag);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
 
 .lsp-trace-in .lsp-trace-bubble {
-  border-bottom-left-radius: 3px;
+  border-bottom-left-radius: var(--radius-tag);
 }
 
 .lsp-trace-response .lsp-trace-method,
@@ -1303,30 +1317,30 @@
 }
 
 .lsp-trace-bubble.lsp-trace-bad {
-  border-color: var(--devhub-editor-error);
+  border-color: var(--severity-error);
 }
 
 .lsp-trace-bubble.lsp-trace-lit {
-  outline: 2px solid var(--devhub-editor-accent);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 .lsp-trace-selected.lsp-trace-bubble,
 .lsp-trace-system.lsp-trace-selected {
-  box-shadow: inset 0 0 0 999px
-    color-mix(in srgb, var(--devhub-editor-accent) 18%, transparent);
+  /* A wash over whatever ground the row has. */
+  background-image: linear-gradient(var(--select-wash), var(--select-wash));
 }
 
 .lsp-trace-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: 2px var(--space-2);
 }
 
 .lsp-trace-who {
-  color: var(--devhub-editor-dim);
-  font-size: 11px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
 }
 
 .lsp-trace-method {
@@ -1337,8 +1351,8 @@
 .lsp-trace-id,
 .lsp-trace-kind,
 .lsp-trace-time {
-  color: var(--devhub-editor-dim);
-  font-size: 11px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
 }
 
 .lsp-trace-elapsed {
@@ -1346,29 +1360,29 @@
 }
 
 .lsp-trace-badge {
-  padding: 0 6px;
-  border-radius: 8px;
-  border: 1px solid var(--devhub-editor-border);
-  font-size: 11px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  font-size: var(--text-caption);
 }
 
 .lsp-trace-badge-warn {
-  border-color: var(--devhub-editor-warn);
-  color: var(--devhub-editor-warn);
+  border-color: var(--severity-warning);
+  color: var(--severity-warning);
 }
 
 .lsp-trace-badge-error {
-  border-color: var(--devhub-editor-error);
-  color: var(--devhub-editor-error);
+  border-color: var(--severity-error);
+  color: var(--severity-error);
 }
 
 .lsp-trace-expand {
   font: inherit;
   font-family: var(--devhub-editor-font);
-  font-size: 11px;
-  padding: 0 4px;
-  border: 1px solid var(--devhub-editor-border);
-  border-radius: 4px;
+  font-size: var(--text-caption);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
 }
@@ -1380,33 +1394,33 @@
 }
 
 .lsp-trace-note {
-  color: var(--devhub-editor-warn);
+  color: var(--severity-warning);
 }
 
 .lsp-trace-anomaly {
-  color: var(--devhub-editor-error);
+  color: var(--severity-error);
 }
 
 .lsp-trace-payload {
-  margin: 4px 0 0;
-  padding: 6px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
   max-height: 420px;
   overflow: auto;
-  border-radius: 6px;
-  background: var(--devhub-editor-background);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   font-family: var(--devhub-editor-font);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .lsp-trace-system {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   justify-content: center;
-  padding: 2px 40px;
-  color: var(--devhub-editor-dim);
-  font-size: 11px;
+  padding: 2px calc(var(--space-8) + var(--space-2));
+  color: var(--secondary);
+  font-size: var(--text-caption);
   user-select: text;
 }
 
@@ -1418,12 +1432,12 @@
 }
 
 .lsp-trace-system-stderr .lsp-trace-system-text {
-  color: var(--devhub-editor-foreground);
+  color: var(--primary);
 }
 
 .lsp-trace-system-anomaly .lsp-trace-system-text,
 .lsp-trace-system-anomaly .lsp-trace-source {
-  color: var(--devhub-editor-error);
+  color: var(--severity-error);
 }
 
 .lsp-trace-source {
@@ -1440,26 +1454,26 @@
   right: 18px;
   bottom: 14px;
   font: inherit;
-  padding: 3px 10px;
-  border: 1px solid var(--devhub-editor-accent);
-  border-radius: 12px;
-  background: var(--devhub-editor-widget);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-panel);
+  background: var(--material-float);
   color: inherit;
 }
 
 /* An extension's decorations (`editor.decorations`, XT15): the range's ink in
    its role, `after` text in the UI font after it. */
 .devhub-role-error {
-  --devhub-role: var(--devhub-editor-role-error);
+  --devhub-role: var(--severity-error);
 }
 .devhub-role-warning {
-  --devhub-role: var(--devhub-editor-role-warning);
+  --devhub-role: var(--severity-warning);
 }
 .devhub-role-info {
-  --devhub-role: var(--devhub-editor-role-info);
+  --devhub-role: var(--severity-info);
 }
 .devhub-role-hint {
-  --devhub-role: var(--devhub-editor-role-hint);
+  --devhub-role: var(--severity-hint);
 }
 .devhub-role-added {
   --devhub-role: var(--devhub-editor-role-added);
@@ -1480,30 +1494,324 @@
   text-underline-offset: 3px;
 }
 
-/* A diagnostic's sign (`'diagnosticopt'` `signs`, `page/markers.ts`):
-   Neovim's default sign text, in its severity's role. */
-.devhub-sign {
-  color: var(--devhub-role);
-  font-family: var(--font-ui);
-  font-weight: 600;
-  text-align: center;
-}
-.devhub-sign-error::before {
-  content: "E";
-}
-.devhub-sign-warning::before {
-  content: "W";
-}
-.devhub-sign-info::before {
-  content: "I";
-}
-.devhub-sign-hint::before {
-  content: "H";
+/* A diagnostic's sign (`editor.diagnostics.signs`, `page/markers.ts`): its
+   severity's icon (`.mac-severity`), centred in the sign column beside the
+   line numbers. */
+.devhub-editor-page .monaco-editor .devhub-sign {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
+/* The selected completion keeps its kind's colour (Atom's autocomplete):
+   Monaco paints every icon of the focused row in one colour
+   (`editorSuggestWidget.selectedIconForeground`), so its own kind rules
+   (`symbolIcons.css`) are restated for the focused row, one per kind it
+   has (`designLanguage.test.ts` holds the two lists equal). */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-array {
+  color: var(--vscode-symbolIcon-arrayForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-boolean {
+  color: var(--vscode-symbolIcon-booleanForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-class {
+  color: var(--vscode-symbolIcon-classForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-method {
+  color: var(--vscode-symbolIcon-methodForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-color {
+  color: var(--vscode-symbolIcon-colorForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-constant {
+  color: var(--vscode-symbolIcon-constantForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-constructor {
+  color: var(--vscode-symbolIcon-constructorForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-enum {
+  color: var(--vscode-symbolIcon-enumeratorForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-enum-member {
+  color: var(--vscode-symbolIcon-enumeratorMemberForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-event {
+  color: var(--vscode-symbolIcon-eventForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-field {
+  color: var(--vscode-symbolIcon-fieldForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-file {
+  color: var(--vscode-symbolIcon-fileForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-folder {
+  color: var(--vscode-symbolIcon-folderForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-function {
+  color: var(--vscode-symbolIcon-functionForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-interface {
+  color: var(--vscode-symbolIcon-interfaceForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-key {
+  color: var(--vscode-symbolIcon-keyForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-keyword {
+  color: var(--vscode-symbolIcon-keywordForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-module {
+  color: var(--vscode-symbolIcon-moduleForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-namespace {
+  color: var(--vscode-symbolIcon-namespaceForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-null {
+  color: var(--vscode-symbolIcon-nullForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-number {
+  color: var(--vscode-symbolIcon-numberForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-object {
+  color: var(--vscode-symbolIcon-objectForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-operator {
+  color: var(--vscode-symbolIcon-operatorForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-package {
+  color: var(--vscode-symbolIcon-packageForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-property {
+  color: var(--vscode-symbolIcon-propertyForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-reference {
+  color: var(--vscode-symbolIcon-referenceForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-snippet {
+  color: var(--vscode-symbolIcon-snippetForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-string {
+  color: var(--vscode-symbolIcon-stringForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-struct {
+  color: var(--vscode-symbolIcon-structForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-text {
+  color: var(--vscode-symbolIcon-textForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-type-parameter {
+  color: var(--vscode-symbolIcon-typeParameterForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-unit {
+  color: var(--vscode-symbolIcon-unitForeground);
+}
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon.codicon-symbol-variable {
+  color: var(--vscode-symbolIcon-variableForeground);
+}
+
+/* A diagnostic's inline text (`editor.diagnostics.virtual_text`): its
+   severity's icon and the message in the severity's colour, set back, on a
+   faint ground of the same colour, well clear of the code — VS Code's inline
+   diagnostics. The UI's type: it is DevHub speaking, not the buffer. One
+   row, never wrapped with the line: the chips are drawn in a layer over the
+   text's area (`markers.ts`, `InlineDiagnostics`), each cut with an ellipsis
+   at the area's right edge, so a long message never pushes the layout. */
+.devhub-editor-page .monaco-editor .devhub-diagnostic-inlines {
+  position: absolute;
+  top: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.devhub-editor-page .monaco-editor .devhub-diagnostic-inline {
+  position: absolute;
+  box-sizing: border-box;
+  margin-left: calc(var(--space-6) + var(--space-2));
+  overflow: hidden;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-radius: var(--radius-tag);
+  background: var(--severity-wash);
+  color: var(--severity);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.devhub-editor-page .monaco-editor .devhub-diagnostic-inline::before {
+  margin-right: var(--space-1);
+  vertical-align: text-bottom;
+}
+
+/* An extension's `after` text: its role's ink, the UI's type, well clear of
+   the code. */
 .devhub-role-after {
-  margin-left: 1.5em;
+  margin-left: calc(var(--space-6) + var(--space-2));
   color: var(--devhub-role);
   font-family: var(--font-ui);
-  font-size: 0.9em;
+  font-size: var(--text-small);
 }

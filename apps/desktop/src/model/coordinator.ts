@@ -908,6 +908,9 @@ export class AppCoordinator {
       case "resize_side_area":
         this.model.resizeSideArea(intent.share);
         return this.transitionOutcome(beforeRevision, id);
+      case "terminal_layout_set":
+        this.model.setTerminalLayout(intent.workspaceId, intent.layout);
+        return this.transitionOutcome(beforeRevision, id);
       case "keep_awake": {
         this.model.setKeepAwake(intent.on);
         // Not persisted (`AppModel.keepAwakeValue`): a snapshot, never a save.

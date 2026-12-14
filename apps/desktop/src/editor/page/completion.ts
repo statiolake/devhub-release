@@ -115,7 +115,10 @@ function suggestion(
   word: monaco.IRange,
 ): monaco.languages.CompletionItem {
   return {
-    label: item.label,
+    label:
+      item.labelDescription === undefined
+        ? item.label
+        : { label: item.label, description: item.labelDescription },
     kind:
       KINDS.get(item.kind ?? "text") ??
       monaco.languages.CompletionItemKind.Text,

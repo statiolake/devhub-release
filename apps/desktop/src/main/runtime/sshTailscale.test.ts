@@ -32,6 +32,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { identifyStartedBy, isRunning } from "../ownedProcess.testKit.js";
 import { makeSocketDir } from "../../model/testScratch.js";
 import { failureText } from "../../model/wire.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -183,17 +184,18 @@ async function held(): Promise<
 	{ readonly pid: number; readonly alive: boolean }[]
 > {
 	const text = await readFile(join(tailscale, "pids"), "utf8").catch(() => "");
+	// Each written by the fake ssh once it ran: one that started after the
+	// file was last written has the pid since, and is not this test's.
+	const by = await stat(join(tailscale, "pids")).then(
+		(file) => file.mtimeMs,
+		() => 0,
+	);
 	return text
 		.split("\n")
 		.filter((line) => line.length > 0)
 		.map((line) => {
 			const pid = Number(line);
-			try {
-				process.kill(pid, 0);
-				return { pid, alive: true };
-			} catch {
-				return { pid, alive: false };
-			}
+			return { pid, alive: isRunning(identifyStartedBy(pid, by)) };
 		});
 }
 

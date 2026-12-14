@@ -19,42 +19,11 @@
  * one window rather than five panels sharing a frame.
  */
 
-html,
-body,
-#root {
-  height: 100%;
-}
-
-:where(button, input, select, textarea, optgroup) {
-  line-height: inherit;
-}
-
-button,
-input,
-textarea,
-select {
-  text-autospace: inherit;
-  text-spacing-trim: inherit;
-}
-
+/* The type, the line height, the text spacing and the form controls'
+   inheritance are the root's (`tokens.css`, which this window loads); the
+   window only says what it is drawn on. */
 body {
-  margin: 0;
   background: var(--canvas);
-  color: var(--primary);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-    system-ui, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
-    "Noto Sans JP", sans-serif;
-  font-size: 13px;
-  /* The UI's line height, as `tokens.css` has it (this window does not load
-     it): the same line whatever script is on it. */
-  --line-height-ui: calc(15.5 / 13);
-  line-height: var(--line-height-ui);
-  /* Japanese set as `tokens.css` sets it: the space between CJK and Latin,
-     full-width punctuation trimmed; fields, monospace and paths opt out. */
-  text-autospace: normal;
-  text-spacing-trim: trim-start;
-  -webkit-font-smoothing: antialiased;
 }
 
 .settings-window {
@@ -93,7 +62,7 @@ body {
   flex: none;
   align-items: flex-end;
   justify-content: center;
-  padding: 30px var(--space-4) var(--space-2);
+  padding: var(--inset-lights-clearance) var(--space-4) var(--space-2);
   border-bottom: 1px solid var(--line);
   background: var(--chrome);
   -webkit-app-region: drag;
@@ -109,15 +78,18 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
   min-width: 66px;
-  padding: var(--space-1) var(--space-2) 5px;
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: none;
   color: var(--secondary);
-  font-size: 11px;
-  font-family: inherit;
+  font-size: var(--text-caption);
+}
+
+.settings-tab:active:not(.is-selected) {
+  background: var(--wash-strong);
 }
 
 .settings-tab:hover:not(.is-selected) {
@@ -163,9 +135,9 @@ body {
   margin: 0;
   padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line);
-  background: light-dark(#fff4e5, #3a2a12);
+  background: var(--severity-warning-wash);
   color: var(--primary);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 /*
@@ -176,7 +148,7 @@ body {
  * differs — a second layout would be a second thing to notice.
  */
 .settings-notice.is-note {
-  background: light-dark(#eef2f7, #23272e);
+  background: var(--severity-info-wash);
   color: var(--secondary);
 }
 
@@ -220,8 +192,8 @@ body {
 .sf-group-heading {
   margin: 0 0 var(--space-2);
   padding: 0 var(--space-2);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--secondary);
@@ -229,7 +201,7 @@ body {
 
 .sf-box {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   overflow: hidden;
 }
@@ -316,7 +288,7 @@ body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -348,7 +320,7 @@ body {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 /* A value the window states rather than asks for: the same line height as a
@@ -375,7 +347,7 @@ body {
 }
 
 .sf-note[role="alert"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .sf-checks {
@@ -387,7 +359,7 @@ body {
 .sf-check {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-2);
   color: var(--primary);
 }
 
@@ -402,17 +374,20 @@ body {
   gap: var(--space-2);
 }
 
+/* A badge: the one badge (`docs/design-language.md` "Controls"), a pill in
+   `--text-caption` semibold. */
 .sf-badge {
   flex: none;
-  padding: 1px 7px;
-  border-radius: 9px;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
   background: var(--wash-strong);
-  font-size: 11px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   color: var(--secondary);
 }
 
 .sf-badge.warning {
-  background: light-dark(#ffe6d5, #4a2a12);
+  background: var(--severity-warning-wash);
   color: var(--waiting);
 }
 
@@ -423,8 +398,8 @@ body {
  */
 .sf-resolved-missing {
   display: block;
-  padding: 3px 7px;
-  border-radius: 5px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-tag);
   line-height: 1.45;
   text-wrap: pretty;
 }
@@ -530,11 +505,11 @@ body {
 
 /* A tree's deeper rows step in by the glyph's width and its gap. */
 .sf-list-row.is-depth-1 {
-  padding-left: calc(var(--space-2) + 24px);
+  padding-left: calc(var(--space-2) + var(--space-6));
 }
 
 .sf-list-row.is-depth-2 {
-  padding-left: calc(var(--space-2) + 48px);
+  padding-left: calc(var(--space-2) + 2 * var(--space-6));
 }
 
 .sf-list-row:hover:not(.is-selected) {
@@ -596,7 +571,7 @@ body {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--secondary);
 }
 
@@ -682,8 +657,8 @@ body {
 .sf-list-group {
   padding: var(--space-2) var(--space-2) var(--space-1);
   color: var(--tertiary);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -720,7 +695,7 @@ body {
   border: 0;
   background: transparent;
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .sf-reset-link:hover {
@@ -789,8 +764,8 @@ body {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 11px;
-  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  color: var(--secondary);
 }
 
 .keyboard-problems {
@@ -845,12 +820,12 @@ body {
 .settings-theme-use {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .settings-theme-notice {
   margin: 0;
-  color: var(--danger, #d1242f);
+  color: var(--severity-error);
 }
 
 .settings-theme-done {
@@ -866,7 +841,7 @@ body {
 }
 
 .sf-voice-status[data-failed] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .sf-voice-status progress {
@@ -893,13 +868,13 @@ body {
 .sf-quiet-lanes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .sf-quiet-project {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: var(--space-1) var(--space-3);
   margin: 0;
   padding: 0;
   border: 0;
@@ -909,12 +884,12 @@ body {
   width: 100%;
   margin-bottom: 2px;
   padding: 0;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .sf-quiet-lane {
   display: inline-flex;
-  gap: 5px;
+  gap: var(--space-1);
   align-items: center;
 }
 
@@ -929,7 +904,7 @@ body {
 .sf-qr {
   width: 240px;
   height: 240px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 
 .sf-phone-sessions {
@@ -995,7 +970,7 @@ body {
 }
 
 .sf-trust-folder {
-  padding: 3px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-row);
   background: none;
@@ -1021,7 +996,7 @@ body {
   min-width: 0;
   max-width: 100%;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-small);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 }
@@ -1076,13 +1051,13 @@ body {
 }
 
 .sf-extension-title {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .sf-extension-owner,
 .sf-extension-version {
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 /* `owner/` and `repo` on one line, whole: it may wrap after the slash, never
@@ -1125,13 +1100,13 @@ body {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--managed-tint);
 }
 
 /* What a version asks for: one disclosure, its parts listed in words. */
 .sf-extension-asks {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--secondary);
 }
 
@@ -1146,7 +1121,7 @@ body {
 
 .sf-extension-role {
   margin: 0;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--primary);
 }
 
@@ -1162,7 +1137,7 @@ body {
 .sf-extension-capability {
   margin-left: var(--space-2);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-caption);
   opacity: 0.75;
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
@@ -1192,7 +1167,7 @@ body {
 }
 
 .sf-extension-sync-title {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .sf-extension-sync-list {

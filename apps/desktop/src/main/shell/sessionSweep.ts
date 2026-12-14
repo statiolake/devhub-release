@@ -20,14 +20,20 @@
  *
  * **What it may kill.** Only what `markedSessions` returns, which is only what
  * carries DevHub's whole marker tuple on DevHub's own socket under DevHub's
- * own server protocol marker — so another DevHub profile's sessions (a
- * different socket) and anybody's own tmux (no markers) are not merely spared,
- * they are never seen. Of those, `scratch` — the server's bootstrap anchor,
- * which was the folderless Scratch's terminal before Scratch was a Workspace —
- * is accounted for by nothing and reaped; a `ws-` session is accounted for by its Workspace and
- * an `ag-` session by its Agent, both read out of the model at sweep time. The
- * kill itself is the runtime's exact-record rule, which re-reads the marker
- * and the listing immediately before destroying anything.
+ * own server protocol marker — anybody's own tmux (no markers) is never seen
+ * — and of that only what carries **this** DevHub's owner id
+ * (`terminal/owner.ts`) and its model no longer names (`sweepPlan`). The
+ * markers say a session is *a* DevHub's; a host reached by two Macs, or by
+ * two profiles of one Mac, has every DevHub's sessions on one server under
+ * the same markers, and before owners the sweep of one Mac closed the other
+ * Mac's Agents as "nothing accounts for them". Now one another DevHub made is
+ * a stray: left running and said (`strays`). One from before owners is this
+ * DevHub's once its model names it (adopted, the owner written on it), and a
+ * stray otherwise. `scratch` — the server's bootstrap anchor, which was the
+ * folderless Scratch's terminal before Scratch was a Workspace — is accounted
+ * for by nothing and goes when it is this DevHub's. The kill itself is the
+ * runtime's exact-record rule, which re-reads the marker, the listing and the
+ * owner immediately before destroying anything.
  *
  * **A GUI Agent's host files** (`~/.devhub/agents-<profile>/<id>`, this profile's own) follow the same
  * rule: its stop or its ending removes them, and one whose Agent went while
@@ -56,6 +62,7 @@ import { runtimeMachine } from "../runtime/registry.js";
 import {
 	CancellationToken,
 	PortFailure,
+	type MarkedSession,
 	type OwnedSessionRecord,
 } from "../terminal/ports.js";
 import { runtimesLetGo } from "./lifecycle.js";
@@ -66,10 +73,16 @@ import { failureText } from "../../model/wire.js";
 export interface SweepAdapter {
 	/** False on a machine with no tmux: no server, so no sessions. */
 	readonly adapterAvailable: boolean;
-	markedSessions(
-		cancel?: CancellationToken,
-	): Promise<readonly OwnedSessionRecord[]>;
+	/** This DevHub's owner id: the sessions it made carry it. */
+	readonly owner: string;
+	markedSessions(cancel?: CancellationToken): Promise<readonly MarkedSession[]>;
+	/** Kills it only while it carries `owner`. */
 	closeMarkedSession(
+		record: OwnedSessionRecord,
+		cancel?: CancellationToken,
+	): Promise<void>;
+	/** Gives a session from before owners this DevHub's. */
+	adoptMarkedSession(
 		record: OwnedSessionRecord,
 		cancel?: CancellationToken,
 	): Promise<void>;
@@ -118,6 +131,13 @@ export interface SessionSweepWorld {
 	 * (`reason` undefined).
 	 */
 	postponed(machine: RuntimeId, reason: string | undefined): void;
+	/**
+	 * DevHub's sessions on one machine that this DevHub did not make and its
+	 * model does not name (another Mac's DevHub on a shared host, or one from
+	 * before owners that nothing here accounts for): left running, and said.
+	 * Empty when there are none.
+	 */
+	strays(machine: RuntimeId, sessions: readonly MarkedSession[]): void;
 }
 
 /**
@@ -150,36 +170,74 @@ export type SweepOutcome =
 	| { readonly kind: "swept"; readonly reaped: number }
 	| { readonly kind: "postponed"; readonly reason: string };
 
-/**
- * The sessions on one machine that nothing accounts for.
- *
- * A pure function, because "which of these may be killed" is the whole of the
- * decision and it must be readable without a tmux. Every kind is named: a new
- * kind of owned session is a compile error here rather than a session that is
- * silently either always kept or always killed.
- */
-export function unaccountedSessions(
-	sessions: readonly OwnedSessionRecord[],
+/** Whether the model accounts for a session: its Workspace, Agent or terminal. */
+export function isAccounted(
+	session: OwnedSessionRecord,
 	accounted: SweepAccounting,
-): readonly OwnedSessionRecord[] {
-	return sessions.filter((session) => {
-		switch (session.kind) {
-			case "scratch":
-				// Scratch is a Workspace now, and its terminal is that
-				// Workspace's session. This one is only the tmux server's
-				// bootstrap anchor (see `TerminalTarget` in `ports.ts`) — and the
-				// folderless Scratch's terminal, for a state from before that —
-				// and nothing accounts for it, so it goes like anything else
-				// nothing accounts for.
-				return true;
-			case "workspace":
-				return !accounted.workspaces.has(session.workspaceId);
-			case "agent":
-				return !accounted.agents.has(session.agentId);
-			case "terminal":
-				return !accounted.terminals.has(session.terminalId);
+): boolean {
+	switch (session.kind) {
+		case "scratch":
+			// Scratch is a Workspace now, and its terminal is that Workspace's
+			// session. This one is only the tmux server's bootstrap anchor (see
+			// `TerminalTarget` in `ports.ts`) — and the folderless Scratch's
+			// terminal, for a state from before that — and nothing accounts
+			// for it.
+			return false;
+		case "workspace":
+			return accounted.workspaces.has(session.workspaceId);
+		case "agent":
+			return accounted.agents.has(session.agentId);
+		case "terminal":
+			return accounted.terminals.has(session.terminalId);
+		// The server's, as Scratch is, and holds what is accounted for one
+		// window at a time: never a session to close.
+		case "pty-session":
+			return true;
+		case "pty":
+			return accounted.agents.has(session.ptyId);
+	}
+}
+
+/** What one sweep does with one machine's marked sessions. */
+export interface SweepPlan {
+	/** This DevHub's, and done: nothing in its model names them. */
+	readonly close: readonly OwnedSessionRecord[];
+	/** From before owners, and named by this DevHub's model: made its own. */
+	readonly adopt: readonly OwnedSessionRecord[];
+	/** Not this DevHub's to close: left running, and said. */
+	readonly strays: readonly MarkedSession[];
+}
+
+/**
+ * What may be closed, decided without a tmux: a session is closed only when
+ * it carries this DevHub's owner id (it made it) and its model no longer
+ * names it (it is done). One another DevHub made — a second Mac on the same
+ * host, another profile — is never closed whatever this model says; one from
+ * before owners is this DevHub's when its model names it (adopted), and a
+ * stray otherwise. Every kind is named in `isAccounted`: a new kind of
+ * session is a compile error there, not one silently kept or killed.
+ */
+export function sweepPlan(
+	sessions: readonly MarkedSession[],
+	accounted: SweepAccounting,
+	owner: string,
+): SweepPlan {
+	const close: OwnedSessionRecord[] = [];
+	const adopt: OwnedSessionRecord[] = [];
+	const strays: MarkedSession[] = [];
+	for (const session of sessions) {
+		const named = isAccounted(session.record, accounted);
+		if (session.owner === owner) {
+			if (!named) close.push(session.record);
+		} else if (session.owner === undefined && named) {
+			adopt.push(session.record);
+		} else if (!named) {
+			strays.push(session);
 		}
-	});
+		// Another DevHub's session that this model names is an id clash
+		// nobody can make (ids are UUIDs): it is left as it is.
+	}
+	return { close, adopt, strays };
 }
 
 export class SessionSweeper {
@@ -293,14 +351,18 @@ export class SessionSweeper {
 			// DevHub sessions: a clean answer, not an unreachable one.
 			if (adapter.adapterAvailable) {
 				const cancel = this.#cancel.child();
-				const stray = unaccountedSessions(
+				const plan = sweepPlan(
 					await adapter.markedSessions(cancel),
 					this.#world.accounted(),
+					adapter.owner,
 				);
-				for (const session of stray) {
+				for (const session of plan.adopt)
+					await adapter.adoptMarkedSession(session, cancel);
+				for (const session of plan.close) {
 					await adapter.closeMarkedSession(session, cancel);
 					reaped += 1;
 				}
+				this.#world.strays(machine, plan.strays);
 			}
 			// A GUI Agent's host files go with its Agent, by the same rule as its
 			// session: kept while the model has the Agent, and only then. Read

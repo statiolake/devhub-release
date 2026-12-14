@@ -8,38 +8,13 @@
  * rest of DevHub wears, dark or light.
  */
 
-html,
-body,
-#root {
-  height: 100%;
-}
-
+/* The type, the line height, the text spacing and the form controls'
+   inheritance are the root's (`tokens.css`, which this window loads); the
+   window says what it is drawn on and that it is dense (the details
+   panel's size, `--text-small`). */
 body {
-  margin: 0;
   background: var(--canvas);
-  color: var(--primary);
-  font-size: 12px;
-  /* The UI's line height, as `tokens.css` has it (this window does not load
-     it): the same line whatever script is on it. */
-  --line-height-ui: calc(15.5 / 13);
-  line-height: var(--line-height-ui);
-  /* Japanese set as `tokens.css` sets it: the space between CJK and Latin,
-     full-width punctuation trimmed; fields, monospace and paths opt out. */
-  text-autospace: normal;
-  text-spacing-trim: trim-start;
-  -webkit-font-smoothing: antialiased;
-}
-
-:where(button, input, select, textarea, optgroup) {
-  line-height: inherit;
-}
-
-button,
-input,
-textarea,
-select {
-  text-autospace: inherit;
-  text-spacing-trim: inherit;
+  font-size: var(--text-small);
 }
 
 .tm-window {
@@ -62,8 +37,8 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  height: 38px;
-  padding: 0 var(--space-3) 0 80px;
+  height: var(--inset-toolbar-height);
+  padding: 0 var(--space-3) 0 var(--inset-lights-span);
   border-bottom: 1px solid var(--line);
   background: var(--chrome);
   -webkit-app-region: drag;
@@ -71,8 +46,8 @@ select {
 
 .tm-title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
 }
 
 .tm-tools {
@@ -101,7 +76,7 @@ select {
 
 .tm-segmented button[aria-checked="true"] {
   background: var(--raised);
-  box-shadow: var(--elevation-1-shadow, 0 0 0 0.5px var(--line));
+  box-shadow: var(--elevation-1-shadow);
   color: var(--primary);
 }
 
@@ -117,7 +92,7 @@ select {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--line);
 }
@@ -138,16 +113,16 @@ select {
 .tm-key,
 .tm-facts dt {
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .tm-figure {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .tm-of {
   color: var(--secondary);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 
 /* The machine's memory as one bar: app, wired, compressed and cached files
@@ -203,12 +178,12 @@ select {
 .tm-devhub {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--space-1);
   white-space: nowrap;
 }
 
 .tm-devhub {
-  padding-top: 6px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--line-soft);
 }
 
@@ -230,22 +205,22 @@ select {
 .tm-facts > div {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .tm-facts dd {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   margin: 0;
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 .tm-facts dt {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .tm-dot {
@@ -268,11 +243,11 @@ select {
 }
 
 .tm-pressure[data-pressure="critical"] {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .tm-pressure[data-pressure="critical"] .tm-dot {
-  background: var(--danger);
+  background: var(--severity-error);
 }
 
 .tm-pressure[data-pressure="unknown"] .tm-dot {
@@ -318,12 +293,12 @@ select {
   border-bottom: 1px solid var(--line-soft);
   background: var(--canvas);
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 .tm-columns [aria-sort="descending"] {
   color: var(--primary);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .tm-row:not(.tm-columns):hover {
@@ -340,11 +315,11 @@ select {
 }
 
 .tm-row[data-depth="0"] .tm-label {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .tm-name {
-  gap: 4px;
+  gap: var(--space-1);
   overflow: hidden;
   white-space: nowrap;
 }
@@ -436,13 +411,13 @@ select {
 }
 
 .tm-action {
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
   background: var(--wash-strong);
   color: var(--primary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 17px;
 }
 
@@ -453,8 +428,8 @@ select {
 
 .tm-action[data-action="kill"]:hover,
 .tm-action[data-action="stop"]:hover {
-  background: var(--danger);
-  color: #fff;
+  background: var(--severity-error);
+  color: var(--ink-on-strong);
 }
 
 .tm-num {
@@ -471,7 +446,7 @@ select {
   flex: none;
   min-width: 56px;
   color: var(--primary);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 
 /* The row's share of DevHub's footprint: a short track ahead of its figure.
@@ -512,12 +487,12 @@ select {
 }
 
 .tm-row[data-heavy] .tm-memory .tm-figure {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .tm-cpu[data-busy] {
   color: var(--primary);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .tm-columns .tm-num {
@@ -535,5 +510,5 @@ select {
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--line);
   background: var(--chrome);
-  color: var(--danger);
+  color: var(--severity-error);
 }

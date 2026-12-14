@@ -64,6 +64,7 @@ import type { TextBuffer } from "../core/buffer";
 import { builtinRegistry } from "../core/builtins";
 import {
   candidatesAt,
+  type CompletionKind,
   completionSite,
   extensionKey,
   extensionNeeded,
@@ -71,11 +72,18 @@ import {
   type CompletionSource,
   type DirectoryEntry,
 } from "../core/cmdlineComplete";
-import { exHistory } from "../core/cmdline";
-import type { Completions, LineAnswer } from "../../model/commandLine";
+import {
+  whoRuns,
+  type Completions,
+  type LineAnswer,
+} from "../../model/commandLine";
+import { commandLineTable } from "../../model/commandLineEntries";
 import type { CommandLineEntryWire } from "../../ipc/contract";
 import { editorCommandNames } from "./lineCompletion";
-import type { LineContext } from "./CommandLine";
+import { commandHistory, commandTyped } from "./commandHistory";
+import type { LineContext, OpenLine } from "./CommandLine";
+import { searchHistory } from "../core/search";
+import { pushHistory } from "../../model/lineHistory";
 import type { Registry } from "../core/registry";
 import type { Keymap } from "../core/parser";
 import type { BoundCommands } from "../core/execute";
@@ -96,6 +104,7 @@ import {
   createEngine,
   EditorHub,
   StateStore,
+  type DevHubLines,
   type Services,
   type ServicesHandoff,
   type SharedServices,
@@ -109,7 +118,7 @@ import {
 import { OptionStore } from "../core/optionStore";
 import type { Clock } from "../core/pending";
 import { RegisterStore, type ClipboardPort } from "../core/registers";
-import { lastSearch, pushHistory } from "../core/search";
+import { lastSearch } from "../core/search";
 import {
   comparePos,
   type CursorPlaces,
@@ -155,7 +164,12 @@ import { monaco } from "../monaco/load";
 import { THEME_NAME } from "../monaco/theme";
 import { listenMouse } from "../monaco/mouse";
 import { editMenu } from "./editMenu";
-import { editorOptions, sizeClass, windowOptions } from "../monaco/options";
+import {
+  editorOptions,
+  fontOptions,
+  sizeClass,
+  windowOptions,
+} from "../monaco/options";
 import { MonacoView } from "../monaco/view";
 import {
   addBuffer,
@@ -267,6 +281,8 @@ import {
   restoreFile,
 } from "./hotExit";
 import { LINE_EDITOR } from "./lineEditor";
+import { inCommandLine, lineLayer } from "./lineLayer";
+import { graphemes } from "../core/text";
 import { previewLineSearch } from "./lineSearch";
 import { MessageCenter, type CommandOutput } from "./messages";
 import { outputBuffer, refreshOutput, showOutput } from "../session/output";
@@ -584,6 +600,16 @@ function writtenBuffers(
   return set;
 }
 
+/** A line's candidate's kind as LSP names it: the completion menu's icon. */
+const LINE_KINDS: Readonly<Record<CompletionKind, string>> = {
+  command: "function",
+  option: "property",
+  file: "file",
+  directory: "folder",
+  buffer: "file",
+  extension: "value",
+};
+
 export class EditorController {
   readonly store: SessionStore;
   /** Every effect waiting for the running command to end. */
@@ -663,6 +689,18 @@ export class EditorController {
   private lineNote: LineNote | undefined;
   private lineText: string | undefined;
   private lineSerial = 0;
+  /**
+   * The command line open here, from the key that opened it until it is
+   * run (`handleLine`) or cancelled (`cancelLine`): its kind and the text
+   * it opened with. It owns the keys (`keepLine`, `toLine`).
+   */
+  private typing:
+    | { readonly kind: CmdlineKind; readonly start: string }
+    | undefined;
+  /** The open line, once it is drawn (`lineOpened`): it takes a key that came to a window, and says what is typed in it. */
+  private openLine: OpenLine | undefined;
+  /** Keys for the open line that came before it was drawn: given to it when it is. */
+  private readonly lineKeys: Key[] = [];
   /** The status bar's message and the panel. */
   readonly messages = new MessageCenter();
   /** The page's ends of the extension hosts, and the documents sent to them. */
@@ -939,6 +977,7 @@ export class EditorController {
       options,
       state,
     };
+    this.refreshEntries();
     const parsed: Step = parseSession(start.session, start.root);
     // Hot exit: the kept buffers placed in the session, loaded, restored as
     // their models are made (untitled) or their files read.
@@ -1008,7 +1047,7 @@ export class EditorController {
           });
           return;
         }
-        if (this.giveBackFocus()) return;
+        if (this.toLine([key])) return;
         if (this.holding(() => this.target.handleKey(key))) return;
         const m = current();
         this.run(m, () => {
@@ -1024,7 +1063,7 @@ export class EditorController {
           return;
         }
         if (this.asking()) return;
-        if (this.giveBackFocus()) return;
+        if (this.toLine(graphemes(text).map((g) => g.text))) return;
         if (this.holding(() => this.target.handleCommit(text))) return;
         this.commits += 1;
         const m = current();
@@ -1085,6 +1124,7 @@ export class EditorController {
   readonly target: InputTarget;
 
   handleLine(line: string): void {
+    this.lineClosed();
     const m = this.current();
     const kind = m.engine.awaitedLine;
     if (kind === "/" || kind === "?") endIncsearch(this.highlightHost(m));
@@ -1115,41 +1155,63 @@ export class EditorController {
   /**
    * What a command line opened in this Editor is given (`CommandLine.tsx`):
    * this Editor, DevHub's commands now and the Editor's, the lines of its
-   * kind run before, its registers and settings.
+   * kind typed before, its registers and settings.
    */
   lineContext(kind: CmdlineKind): LineContext {
     return {
       target: this,
       entries: () =>
-        kind === ":" ? this.ports.commandLineEntries() : Promise.resolve([]),
+        kind === ":" ? this.refreshEntries() : Promise.resolve([]),
       editorCommands: editorCommandNames(this.registry),
       history: this.cmdlineEnv().history(kind),
-      runDevHub: (line) => {
-        this.runDevHubLine(line);
-      },
       cancel: () => undefined,
       commands: this.boundCommands,
       shared: this.lineServices(),
     };
   }
 
+  /** DevHub's commands as the command line last named them: who runs a line (`devhubLines`). */
+  private entries: readonly CommandLineEntryWire[] = [];
+
+  /** DevHub's commands now, asked of main and kept for the lines run after. */
+  private refreshEntries(): Promise<readonly CommandLineEntryWire[]> {
+    const asked = this.ports.commandLineEntries();
+    asked.then(
+      (entries) => {
+        this.entries = entries;
+      },
+      () => undefined,
+    );
+    return asked;
+  }
+
   /**
-   * A `:` line naming DevHub's command: it goes into the `:` history and the
-   * `":` register as any line does (`exCommandLine`), the line closes, and
-   * main runs it. A refusal opens the line again with what was typed and
-   * why, as a failed ex line does; a command's usage (`--help`) is its
-   * output buffer, as the Editor's own commands' is.
+   * Who runs a line this Editor is given, however it came (typed, `@:`, a
+   * mapping, `:normal`): a line naming DevHub's command is DevHub's
+   * (`whoRuns`, over the one table), any other the Editor's.
+   */
+  private readonly devhubLines: DevHubLines = {
+    owns: (line) =>
+      whoRuns(
+        commandLineTable(this.entries, {
+          commands: editorCommandNames(this.registry),
+          here: true,
+        }),
+        line,
+        true,
+      ).kind === "devhub",
+    run: (line) => {
+      this.runDevHubLine(line);
+    },
+  };
+
+  /**
+   * A line naming DevHub's command: main runs it through the path its key
+   * takes. A refusal opens the line again with what was typed and why, as
+   * a failed ex line does; a command's usage (`--help`) is its output
+   * buffer, as the Editor's own commands' is.
    */
   private runDevHubLine(line: string): void {
-    const m = this.current();
-    this.shared.state.set(
-      exHistory,
-      m.lines.id,
-      pushHistory(this.shared.state.get(exHistory, m.lines.id), line),
-    );
-    if (line.trim() !== "") this.shared.registers.setReadOnly(":", line);
-    this.cancelLine();
-    this.focus();
     this.ports
       .runCommandLine(line)
       .then((answer) => {
@@ -1170,6 +1232,19 @@ export class EditorController {
           summary: failure instanceof Error ? failure.message : String(failure),
         });
       });
+  }
+
+  /**
+   * `<D-q>:` with the keys in this Editor: the command line, opened as `:`
+   * opens it (a count, a visual selection's `'<,'>`), so the two keys are
+   * one here; from insert mode as `<C-o>:`, one command and back to insert.
+   * A line open already keeps the keys.
+   */
+  openCommandLine(): void {
+    if (this.giveBackFocus()) return;
+    const mode = this.current().engine.mode;
+    if (mode === "insert" || mode === "replace") this.target.handleKey("<C-o>");
+    this.target.handleKey(":");
   }
 
   /**
@@ -1204,7 +1279,12 @@ export class EditorController {
         items: candidatesAt(site, source()).map((one) => ({
           insert: one.text,
           label: one.label,
+          kind: LINE_KINDS[one.kind],
           ...(one.detail === undefined ? {} : { detail: one.detail }),
+          ...(one.signature === undefined ? {} : { signature: one.signature }),
+          ...(one.description === undefined
+            ? {}
+            : { description: one.description }),
         })),
       };
     };
@@ -1336,7 +1416,17 @@ export class EditorController {
     this.handleLine(line);
   }
 
+  /** A click in this Editor's page keeps the line: its next key gives the line the keys back (`giveBackFocus`). */
+  keepsLineAt(element: Element): boolean {
+    return this.windowsEl.parentElement?.contains(element) === true;
+  }
+
+  lineOpen(): boolean {
+    return this.current().engine.awaitedLine !== undefined;
+  }
+
   cancelLine(): void {
+    this.lineClosed();
     const m = this.current();
     const kind = m.engine.awaitedLine;
     if (kind === "/" || kind === "?") {
@@ -1362,20 +1452,130 @@ export class EditorController {
    * the focus again. False when none is.
    */
   private giveBackFocus(): boolean {
-    if (this.current().engine.awaitedLine === undefined) return false;
-    this.windowsEl.ownerDocument
-      .querySelector<HTMLElement>(`.${LINE_EDITOR} textarea`)
-      ?.focus();
+    return this.toLine([]);
+  }
+
+  /**
+   * While a command line is open the keys are its (`docs/keybindings.md`
+   * "It owns the keys"): `keys` that came to a window go into the line,
+   * which takes the focus back, or wait for it to be drawn; never to the
+   * buffer. False when no line is open.
+   */
+  private toLine(keys: readonly Key[]): boolean {
+    if (
+      this.typing === undefined &&
+      this.current().engine.awaitedLine === undefined
+    )
+      return false;
+    const line = this.openLine;
+    if (line === undefined) {
+      this.lineKeys.push(...keys);
+      return true;
+    }
+    for (const key of keys) line.take(key);
+    if (keys.length === 0)
+      lineLayer(this.windowsEl.ownerDocument)
+        .querySelector<HTMLElement>(`.${LINE_EDITOR} textarea`)
+        ?.focus();
     return true;
   }
 
-  /** A command line opened: where the window was, for `<Esc>` after an incsearch scrolled it. */
-  lineOpened(): void {
+  /**
+   * The open line's engine is the current window's, whatever happened
+   * under it: a view's cursors set (an open's position, a reload, an edit
+   * from outside), which leaves an engine's line, or another engine made
+   * current (a late open, a window shown again). Opened again there as its
+   * key opens it, its text kept (`typing.start`, and the line drawn stays,
+   * as its serial does). A line opened by a key is noted here.
+   */
+  private keepLine(): void {
+    const m = this.mounted.get(currentWindowId(this.store.state));
+    if (m === undefined) return;
+    const awaited = m.engine.awaitedLine;
+    const typing = this.typing;
+    if (typing === undefined) {
+      if (awaited !== undefined)
+        this.typing = {
+          kind: awaited,
+          start: this.lineText ?? m.engine.lineStart,
+        };
+      return;
+    }
+    if (awaited === typing.kind) return;
+    if (this.asking() === undefined && this.shellWaiting() === undefined)
+      this.run(m, () => {
+        const engine = m.engine;
+        if (engine.awaitedLine !== undefined) engine.cancelLine();
+        if (engine.mode === "insert" || engine.mode === "replace")
+          engine.handleKey("<C-o>");
+        else if (engine.pending) engine.handleKey("<Esc>");
+        engine.handleKey(typing.kind);
+      });
+    if (m.engine.awaitedLine === typing.kind) return;
+    // Nothing to type it in: closed, and said. What was typed is kept as
+    // the newest line of its kind's history, for `<Up>` in the next line;
+    // its keys went nowhere else.
+    const typed = this.typedInLine(typing.start);
+    this.lineClosed();
+    this.lineText = undefined;
+    this.lineNote = undefined;
+    this.lineSerial += 1;
+    if (typed !== "") {
+      if (typing.kind === ":") commandTyped(typed);
+      else
+        m.services.state.set(
+          searchHistory,
+          m.lines.id,
+          pushHistory(m.services.state.get(searchHistory, m.lines.id), typed),
+        );
+    }
+    const name = this.nameOf(m.buffer);
+    this.report(
+      errorNotice(
+        typed === ""
+          ? `${typing.kind} の行は ${name} で開き直せないため閉じました`
+          : `${typing.kind} の行は ${name} で開き直せないため閉じました。入力した「${typed}」は履歴に残しました（${typing.kind} のあと <Up> で戻せます）`,
+      ),
+    );
+    // The keys back to the window, as a line closed gives them.
+    this.focus();
+  }
+
+  /**
+   * What is typed in the open line: its text once it is drawn, else what
+   * it opened with and the characters held for it.
+   */
+  private typedInLine(start: string): string {
+    if (this.openLine !== undefined) return this.openLine.text;
+    const held = this.lineKeys.filter(
+      (key) => !key.startsWith("<") || key === "<",
+    );
+    return start + held.join("");
+  }
+
+  /** The line is run or left: the keys are the windows' again. */
+  private lineClosed(): void {
+    this.typing = undefined;
+    this.openLine = undefined;
+    this.lineKeys.length = 0;
+  }
+
+  /**
+   * A command line opened: where the window was, for `<Esc>` after an
+   * incsearch scrolled it; `line` takes the keys that come to a window
+   * while it is open. The keys that came before it was drawn go in now.
+   */
+  lineOpened(line: OpenLine): () => void {
     const m = this.current();
     this.lineScroll = {
       // Where a running scroll animation ends, not where it is drawn.
       top: m.view.geometry.targetScrollTop(),
       left: m.editor.getScrollLeft(),
+    };
+    this.openLine = line;
+    for (const key of this.lineKeys.splice(0)) line.take(key);
+    return () => {
+      if (this.openLine === line) this.openLine = undefined;
     };
   }
 
@@ -1394,7 +1594,7 @@ export class EditorController {
 
   /** What the command line reads: the histories and the registers (`cmdline.ts`). */
   cmdlineEnv(): CmdlineEnv {
-    return cmdlineEnv(this.shared, this.current().lines);
+    return cmdlineEnv({ ...this.shared, commandHistory }, this.current().lines);
   }
 
   /** What `:` line completion reads (`core/cmdlineComplete.ts`); `listings` are the directories listed so far. */
@@ -1413,6 +1613,10 @@ export class EditorController {
     return {
       registry: this.registry,
       settings: () => this.shared.options.list(),
+      resolve: (name) => {
+        const m = this.current();
+        return this.shared.options.resolve(name, m.lines, m.window);
+      },
       names: {
         root: state.root,
         home: this.shared.state.get(machineHome, 0),
@@ -1977,8 +2181,13 @@ export class EditorController {
   private followFocus(): void {
     // The file tree or a picker has the keys (FT1, P1): nothing takes them from it.
     if (this.keysElsewhere()) return;
+    // A command line has them, this Editor's or the document's (opened
+    // before this Editor was drawn, say): they are its (`docs/keybindings.md`
+    // "It owns the keys").
+    if (inCommandLine(this.windowsEl.ownerDocument.activeElement)) return;
     const m = this.mounted.get(currentWindowId(this.store.state));
-    if (!m || m.engine.awaitedLine !== undefined) return;
+    if (!m || this.typing !== undefined || m.engine.awaitedLine !== undefined)
+      return;
     if (!m.editor.hasTextFocus()) m.editor.focus();
   }
 
@@ -2160,8 +2369,7 @@ export class EditorController {
         : {}),
       model: loaded.model,
       theme: THEME_NAME,
-      fontFamily: this.theme.fontFamily,
-      fontSize: this.theme.fontSize,
+      ...fontOptions(this.theme),
     });
     const kept = this.kept.get(window);
     const restored = this.restoredViews.get(window);
@@ -2261,6 +2469,8 @@ export class EditorController {
           this.ports.persistSetting(name, value ?? null, language ?? null),
       },
       shared: this.shared,
+      devhub: this.devhubLines,
+      commandHistory,
       session: this.store,
       shell: this.shellHost(() => this.mounted.get(window)),
       terminal: {
@@ -3766,16 +3976,15 @@ export class EditorController {
   setTheme(theme: EditorThemeWire): void {
     this.theme = theme;
     for (const m of this.mounted.values()) {
-      m.editor.updateOptions({
-        fontFamily: theme.fontFamily,
-        fontSize: theme.fontSize,
-      });
+      m.editor.updateOptions(fontOptions(theme));
     }
   }
 
   /** Put the keys in the current window's editor. */
   focus(): void {
     if (this.openFloatState?.focused === true) return;
+    // The keys given to the Editor while its line is open are the line's.
+    if (this.toLine([])) return;
     this.current().editor.focus();
   }
 
@@ -3786,6 +3995,7 @@ export class EditorController {
   }
 
   private changed(): void {
+    this.keepLine();
     this.lspTrace.setSetting(
       this.shared.options.getGlobal("editor.lsp_trace") === true,
     );
@@ -4071,8 +4281,9 @@ export class EditorController {
       status,
       statusBar: current && here ? this.statusBar(current, here) : undefined,
       tabs: tabLineItems(s),
-      awaited: current?.engine.awaitedLine,
-      lineStart: this.lineText ?? current?.engine.lineStart ?? "",
+      awaited: this.typing?.kind ?? current?.engine.awaitedLine,
+      lineStart:
+        this.lineText ?? this.typing?.start ?? current?.engine.lineStart ?? "",
       lineNote: this.lineNote,
       lineSerial: this.lineSerial,
       message: this.messages.shown,

@@ -129,6 +129,7 @@ function alwaysDefers(server: Server) {
 function lspWait(server: Server) {
   return defineEx({
     name: "lspwait",
+    title: "lspwait",
     args: "none",
     run(ctx) {
       ctx.awaitResult(
@@ -259,6 +260,7 @@ describe("a waiting command", () => {
       entries: [
         defineEx({
           name: "choose",
+          title: "choose",
           args: "none",
           run(ctx) {
             ctx.awaitResult(
@@ -284,6 +286,7 @@ describe("a waiting command", () => {
       entries: [
         defineEx({
           name: "run",
+          title: "run",
           args: "none",
           run(ctx) {
             ctx.awaitResult(

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /*
@@ -85,9 +85,45 @@ describe("what is over a browser's page", () => {
     ).toContain("z-index: var(--z-page-kept);");
   });
 
-  it("is never the window's drag band on macOS: a shown region says no-drag", () => {
+  it("is never the window's drag band on macOS: a shown region's empty cover says no-drag", () => {
     expect(
-      rule("src/shell/window/document.css", ".region:not([data-hidden])"),
+      rule(
+        "src/shell/window/document.css",
+        ".region:not([data-hidden]) > .region-no-drag",
+      ),
     ).toContain("-webkit-app-region: no-drag;");
+    const cover = rule("src/shell/window/document.css", ".region-no-drag");
+    expect(cover).toContain("inset: 0;");
+    expect(cover).toContain("pointer-events: none;");
+  });
+
+  /*
+   * `-webkit-app-region` is inherited, and since Electron 44 a descendant's
+   * unclipped box counts where its region clips it (electron/electron#55476):
+   * a region that says it has every scrolled row it holds say it over the
+   * title bar. So the one declaration a region makes is its cover's, and
+   * the only other stylesheet that says it at all is the shell region's
+   * band (`shell.css`: the bar, its controls, the strip).
+   */
+  it("declares app-region on no region itself, only on its cover", () => {
+    const declaring = (file: string): string[] => {
+      const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
+      return [...css.matchAll(/([^{}]+)\{([^}]*)\}/gu)]
+        .filter((m) => m[2]?.includes("app-region") === true)
+        .map((m) => (m[1] ?? "").trim());
+    };
+    expect(declaring("src/shell/window/document.css")).toEqual([
+      ".region:not([data-hidden]) > .region-no-drag",
+    ]);
+    const sheets = readdirSync("src/shell", { recursive: true })
+      .map(String)
+      .filter((path) => path.endsWith(".css"))
+      .filter((path) =>
+        readFileSync(`src/shell/${path}`, "utf8").includes("app-region"),
+      )
+      .sort();
+    expect(sheets).toEqual(["styles/shell.css", "window/document.css"]);
+    for (const selector of declaring("src/shell/styles/shell.css"))
+      expect(selector).toMatch(/title-bar|window-drag-strip/u);
   });
 });

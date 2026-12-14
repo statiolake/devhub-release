@@ -542,6 +542,9 @@ export function snapshotWire(
       : { container: workspace.container }),
     ...(workspace.pinned ? { pinned: true as const } : {}),
     ...(workspace.sideTab === "terminal" ? {} : { sideTab: workspace.sideTab }),
+    ...(workspace.terminalLayout === undefined
+      ? {}
+      : { terminalLayout: workspace.terminalLayout }),
     ...(workspace.terminals.status === "idle" &&
     workspace.terminals.unread === undefined
       ? {}

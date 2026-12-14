@@ -21,8 +21,17 @@
  * it into `ssh.test.ts` would run the local instance a second time there.
  */
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import { spawn, type ChildProcess } from "node:child_process";
+import {
+	identifyFromFile,
+	isRunning,
+	type OwnedProcess,
+} from "../../ownedProcess.testKit.js";
+import {
+	hangUpHostGroup,
+	reapHostGroups,
+	spawnHostGroup,
+} from "./hostGroups.testKit.js";
 import {
 	chmodSync,
 	existsSync,
@@ -98,7 +107,7 @@ function startHost(
 
 /** What tmux does to a session's pane on `kill-session`. */
 function hangUp(host: ChildProcess): void {
-	process.kill(-(host.pid as number), "SIGHUP");
+	hangUpHostGroup(host);
 }
 
 afterEach(() => {
@@ -109,36 +118,17 @@ afterEach(() => {
 });
 
 /**
- * Whether `pid` is a process that is still running: not gone, and not a
- * zombie. The CLI is the host's child, so a hang-up that ends both leaves the
- * CLI an orphan, dead but not yet reaped until its new parent (init, or
- * whatever reaper the machine has) gets to it — and `kill(pid, 0)` answers
- * for a zombie as it does for a live process. Some inits reap only every
- * second or two.
+ * Wait for `owned` to stop running, for as long as `withinMs`; whether it
+ * did. A zombie has stopped: the CLI is the host's child, so a hang-up that
+ * ends both leaves the CLI an orphan, dead but not yet reaped until its new
+ * parent gets to it, and some inits reap only every second or two.
  */
-function running(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-	} catch {
-		return false;
-	}
-	let stat: string;
-	try {
-		stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-			encoding: "utf8",
-		}).trim();
-	} catch {
-		// `ps` exits non-zero when there is no such process: it went between
-		// the two looks.
-		return false;
-	}
-	return stat.length > 0 && !stat.startsWith("Z");
-}
-
-/** Wait for `pid` to stop running, for as long as `withinMs`; whether it did. */
-async function stopsRunning(pid: number, withinMs: number): Promise<boolean> {
+async function stopsRunning(
+	owned: OwnedProcess | undefined,
+	withinMs: number,
+): Promise<boolean> {
 	const until = Date.now() + withinMs;
-	while (running(pid)) {
+	while (isRunning(owned)) {
 		if (Date.now() >= until) return false;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
@@ -543,8 +533,8 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(
 				rest.filter((each) => each.line !== '{"type":"hello","argc":0}'),
 			).toHaveLength(1);
-			const cli = Number(readFileSync(join(directory, "cli"), "utf8"));
-			expect(running(cli)).toBe(true);
+			const cli = identifyFromFile(join(directory, "cli"));
+			expect(isRunning(cli)).toBe(true);
 		}, 20_000);
 
 		it("stops everything the CLI started along with it, even what ignores SIGTERM, before it says the restart is set going", async () => {
@@ -563,16 +553,16 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
 			await readUntil(lines, (seen) => seen.length === 1);
-			const cli = Number(readFileSync(join(directory, "cli"), "utf8"));
-			const child = Number(readFileSync(children, "utf8").trim());
-			expect(running(child)).toBe(true);
+			const cli = identifyFromFile(join(directory, "cli"));
+			const child = identifyFromFile(children);
+			expect(isRunning(child)).toBe(true);
 
 			await link.restart({ file: "/bin/sh", args: [FAKE_AGENT] }, [
 				'{"mark":"asleep"}',
 			]);
 
-			expect(running(cli)).toBe(false);
-			expect(running(child)).toBe(false);
+			expect(isRunning(cli)).toBe(false);
+			expect(isRunning(child)).toBe(false);
 			// And the host went on, with the CLI started again.
 			const after = await readUntil(lines, (seen) => seen.length === 2);
 			expect(after.map((each) => each.line)).toEqual([
@@ -765,10 +755,11 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(await link.ending()).toMatchObject({ kind: "vanished" });
 			expect(existsSync(join(directory, "exit"))).toBe(false);
 			// The CLI runs beside the host, not in its place, and the hang-up reaches it too.
-			const cli = Number(readFileSync(join(directory, "cli"), "utf8"));
-			expect(await stopsRunning(cli, 5_000), `the CLI ${String(cli)}`).toBe(
-				true,
-			);
+			const cli = identifyFromFile(join(directory, "cli"));
+			expect(
+				await stopsRunning(cli, 5_000),
+				`the CLI ${String(cli?.pid)}`,
+			).toBe(true);
 			const refused = await failureOf(link.write('{"after":"death"}', 0));
 			expect(refused.code, refused.message).toBe("host_gone");
 			expect(refused.message).toContain("nothing is reading its input");

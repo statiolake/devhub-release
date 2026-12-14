@@ -84,6 +84,9 @@ const { editorTheme } = await import(
 const { DEVHUB_THEMES } = await import(
   new URL("main-out/model/themes/devhubThemes.js", OUT).href
 );
+const { shellPaletteOfTheme } = await import(
+  new URL("main-out/model/themes/theme.js", OUT).href
+);
 
 /** How long a write takes (a slow disk or SSH): the quit after it waits. */
 let writeDelay = 0;
@@ -146,7 +149,14 @@ const MOD = process.platform === "darwin" ? "meta" : "control";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let failed = 0;
+/**
+ * The tests to run, when not all (`DEVHUB_EDITOR_TESTS`): parts of their
+ * names, separated by `|`, as the browser suite's `DEVHUB_BROWSER_TESTS`.
+ * A test left out may leave out what a later one starts from.
+ */
+const ONLY = process.env.DEVHUB_EDITOR_TESTS?.split("|").filter(Boolean);
 async function test(name, run) {
+  if (ONLY !== undefined && !ONLY.some((part) => name.includes(part))) return;
   let timer;
   const started = Date.now();
   try {
@@ -594,7 +604,10 @@ function answerTheEditorPage() {
   ipcMain.handle(CHANNELS.getEditorTheme, () => themeWire());
   // No DevHub stands behind this Editor: its command line names only the
   // Editor's commands, and a DevHub line never reaches here.
-  ipcMain.handle(CHANNELS.commandLineEntries, () => []);
+  ipcMain.handle(CHANNELS.commandLineNow, () => ({
+    entries: [],
+    extensionEditorCommands: [],
+  }));
   ipcMain.handle(CHANNELS.runCommandLine, (_event, line) => {
     throw new Error(`no DevHub in this test to run ${line}`);
   });
@@ -913,6 +926,14 @@ async function main() {
       preload: new URL("preload.cjs", import.meta.url).pathname,
     },
   });
+  // The tests read the page at the size it was opened at; a window the
+  // screen clamped (a 2x page on a screen too small for it) would fail
+  // them for a reason none of them names, so it is said here, first.
+  const [openedWidth, openedHeight] = win.getSize();
+  if (openedWidth !== 1000 || openedHeight !== 700)
+    throw new Error(
+      `the test window is ${String(openedWidth)}x${String(openedHeight)}, not 1000x700: the screen is too small for it`,
+    );
   /** Everything the page logged at warning level or above. */
   const logged = [];
   win.webContents.on("console-message", (event) => {
@@ -930,6 +951,15 @@ async function main() {
 
   const page = (js) => win.webContents.executeJavaScript(js);
   const probe = (call) => page(`window.devhubEditorProbe.${call}`);
+  /**
+   * Wear a theme as DevHub does: the Editor's theme and the window's
+   * palette, both from it, so the page's tokens are the theme's too.
+   */
+  const wear = (name) => {
+    worn = DEVHUB_THEMES.find((theme) => theme.name === name);
+    win.webContents.send(CHANNELS.editorThemeChanged, themeWire());
+    win.webContents.send("editor-test:palette", shellPaletteOfTheme(worn));
+  };
   /** Where the focus is: `where()` but the count of windows, which an output window changes. */
   const here = async () => {
     const where = await probe("where()");
@@ -1107,7 +1137,16 @@ async function main() {
       await key(k);
     }
     for (const modifier of ["meta", "control"]) {
-      for (const k of ["f", "a", "d", "h"]) await key(k, [modifier]);
+      for (const k of ["f", "a", "d", "h"]) {
+        await key(k, [modifier]);
+        if (modifier !== "meta" || k !== "f") continue;
+        // `<D-f>` is `/`: the search line, which owns the keys until it is
+        // closed (`docs/keybindings.md` "It owns the keys"); `<C-c>` closes
+        // it, and the keys after are the engine's again.
+        assert.equal((await probe("cmdline()")).awaited, "/");
+        await key("c", ["control"]);
+        assert.equal((await probe("cmdline()")).awaited, null);
+      }
     }
     await key("F1");
     await key("F3");
@@ -1808,9 +1847,7 @@ async function main() {
       ],
     );
     assert.equal(
-      await page(
-        `document.querySelectorAll(".devhub-editor-tab").length === 2`,
-      ),
+      await page(`document.querySelectorAll(".devhub-tab").length === 2`),
       true,
     );
     assert.equal(
@@ -1835,14 +1872,10 @@ async function main() {
       await mouse("mouseDown", at);
       await mouse("mouseUp", at);
     };
-    await press(
-      await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-label"),
-    );
+    await press(await centre(".devhub-tab:nth-child(2) .devhub-tab-label"));
     assert.equal((await probe("session()")).currentTab, 1);
     assert.equal(await probe("currentFocused()"), true);
-    await press(
-      await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-close"),
-    );
+    await press(await centre(".devhub-tab:nth-child(2) .devhub-tab-close"));
     assert.equal((await probe("session()")).tabs, 1);
     assert.equal(await probe("currentFocused()"), true);
     assert.equal(await probe("value()"), "one\none\ntwo\n");
@@ -1901,8 +1934,8 @@ async function main() {
     assert.equal(await probe("currentFocused()"), true);
 
     // a double-click on the strip's empty part: a new tab page at the end
-    const strip = await rectOf(".devhub-editor-tabs");
-    const last = await rectOf(".devhub-editor-tab", 1);
+    const strip = await rectOf(".devhub-tabs");
+    const last = await rectOf(".devhub-tab", 1);
     const empty = {
       x: last.x + last.width + 40,
       y: strip.y + strip.height / 2,
@@ -1995,7 +2028,7 @@ async function main() {
     await key("Escape");
     const unpasted = await probe("value()");
     const before = notices.length;
-    const third = centreOf(await rectOf(".devhub-editor-tab-label", 2));
+    const third = centreOf(await rectOf(".devhub-tab-label", 2));
     await mouse("mouseDown", third, [], 1, "middle");
     await mouse("mouseUp", third, [], 1, "middle");
     await until("the question", async () =>
@@ -2021,7 +2054,7 @@ async function main() {
     const ids = async () => (await probe("tabs()")).map((tab) => tab.id);
     const order = await ids();
     const dragTab = async (fromIndex, toX) => {
-      const at = centreOf(await rectOf(".devhub-editor-tab", fromIndex));
+      const at = centreOf(await rectOf(".devhub-tab", fromIndex));
       await mouse("mouseDown", at);
       await mouse("mouseMove", { x: at.x + (toX > at.x ? 10 : -10), y: at.y }, [
         "leftButtonDown",
@@ -2029,11 +2062,11 @@ async function main() {
       await mouse("mouseMove", { x: toX, y: at.y }, ["leftButtonDown"]);
       await mouse("mouseUp", { x: toX, y: at.y });
     };
-    const second = await rectOf(".devhub-editor-tab", 1);
+    const second = await rectOf(".devhub-tab", 1);
     await dragTab(0, second.x + second.width - 4);
     assert.deepEqual(await ids(), [order[1], order[0]]);
     assert.equal((await probe("session()")).currentTab, 1);
-    const first = await rectOf(".devhub-editor-tab", 0);
+    const first = await rectOf(".devhub-tab", 0);
     await dragTab(1, first.x + 4);
     assert.deepEqual(await ids(), order);
     assert.equal((await probe("session()")).currentTab, 0);
@@ -2305,7 +2338,7 @@ async function main() {
       )?.startsWith("api:/etc/hosts"),
     );
     const tab = await page(
-      `[...document.querySelectorAll(".devhub-editor-tab")].find((t) => t.getAttribute("aria-selected") === "true").textContent`,
+      `[...document.querySelectorAll(".devhub-tab")].find((t) => t.getAttribute("aria-selected") === "true").textContent`,
     );
     assert.match(tab, /hosts\[コンテナ\]/u);
     assert.match(
@@ -3511,16 +3544,23 @@ async function main() {
         assert.ok(twice[i].scrollTop >= twice[i - 1].scrollTop);
       caretOnText(twice);
 
-      // Held: eight, 30 ms apart, never queue: landed soon after the last.
+      // Held: eight, 30 ms apart, never queue: landed within 250 ms of the
+      // last, timed from when it came (its timer runs late on a busy
+      // machine, and the scroll can only start then).
       const held = await probe(
-        `scrollFrames(${JSON.stringify(Array(8).fill("<C-d>"))}, 30, 600)`,
+        `scrollFrames(${JSON.stringify(Array(8).fill("<C-d>"))}, 30, 800)`,
       );
       assert.equal((await probe("where()")).cursor[0], 1 + 11 * half);
       const heldEnd = 11 * end;
       const heldLanded = held.find((f) => f.scrollTop === heldEnd);
+      console.log(
+        `# held <C-d>: landed at ${String(heldLanded?.t)} ms, the last of 8 keys at ${String(held.at(-1).lastKey)} ms (sent at 210)`,
+      );
       assert.ok(
-        heldLanded && heldLanded.t < 7 * 30 + 250,
-        `held: ${JSON.stringify(held.map((f) => [f.t, f.scrollTop]))}`,
+        heldLanded &&
+          heldLanded.keys === 8 &&
+          heldLanded.t - heldLanded.lastKey < 250,
+        `held, landed ${heldLanded === undefined ? "never" : `${String(heldLanded.t - heldLanded.lastKey)} ms after the last key`}: [ms, scrollTop, keys handled] ${JSON.stringify(held.map((f) => [f.t, f.scrollTop, f.keys]))}, the last key at ${String(held.at(-1).lastKey)} ms`,
       );
       for (const f of held) assert.equal(f.on ?? f.want, f.want);
 
@@ -3842,6 +3882,60 @@ async function main() {
     assert.deepEqual(failures, []);
   });
 
+  await test("a hover as wide as its content: a short signature is one line, never broken mid-word", async () => {
+    // The person's `var i int` came out as `var i in` / `t`: the float was
+    // sized from `scrollWidth`, an integer rounded to the nearest pixel, so
+    // a content 81.02px wide got a box of 81 and its code wrapped. Several
+    // lengths, so some width's fraction falls below a half whatever the
+    // font's advance is.
+    await probe(`setValue(${JSON.stringify("one\ntwo\nthree\nfour")})`);
+    const snippets = [
+      "var i int",
+      "var n int64",
+      "func f() error",
+      "const max = 10",
+      "type T struct{}",
+      "var sum float64",
+      "func penalty(a [][]int) int64",
+      "x := 0",
+    ];
+    for (const code of snippets) {
+      await probe(`setCursors([[2, 1]])`);
+      await probe(
+        `openFloat(2, 1, ${JSON.stringify(`\`\`\`go\n${code}\n\`\`\`\n\n---\n\nThe \`${code.split(" ")[1]}\` variable.`)})`,
+      );
+      await until(
+        "the float is placed and coloured",
+        async () =>
+          (await probe("float()"))?.visible === true &&
+          ((await probe("float()")).coloured ?? 0) > 0,
+      );
+      await sleep(150);
+      const drawn = await page(`(() => {
+        const pre = document.querySelector(".devhub-editor-float-code");
+        const float = document.querySelector(".devhub-editor-float");
+        const line = parseFloat(getComputedStyle(pre).lineHeight);
+        return {
+          lines: Math.round(pre.getBoundingClientRect().height / line),
+          scrollsAcross: float.scrollWidth > float.clientWidth,
+          width: float.getBoundingClientRect().width,
+        };
+      })()`);
+      assert.equal(
+        drawn.lines,
+        1,
+        `${JSON.stringify(code)} wrapped: ${JSON.stringify(drawn)}`,
+      );
+      assert.equal(drawn.scrollsAcross, false, JSON.stringify(drawn));
+      await probe("closeFloat()");
+      await until(
+        "the float is closed",
+        async () => (await probe("float()")) === null,
+      );
+    }
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
   await test("the session is sent to main to keep, and nothing failed", async () => {
     // Debounced: the last one sent is the session as it stands.
     await until(
@@ -4087,7 +4181,7 @@ async function main() {
     await until("the server in the status bar", async () =>
       /fake-ls/u.test(
         (await page(
-          `document.querySelector(".devhub-editor-statusbar-servers")?.textContent`,
+          `document.querySelector(".devhub-editor-statusbar-server[data-name='fake-ls']")?.textContent`,
         )) ?? "",
       ),
     );
@@ -4118,12 +4212,19 @@ async function main() {
         },
       ],
     });
+    // Counted as VS Code counts them: each severity's icon and its count.
     await until("the error counted in the status bar", async () =>
-      /1 error/u.test(
+      /^1 error$/u.test(
         (await page(
-          `document.querySelector(".devhub-editor-statusbar-diagnostics")?.textContent`,
+          `document.querySelector(".devhub-editor-statusbar-diagnostics")?.getAttribute("aria-label")`,
         )) ?? "",
       ),
+    );
+    assert.equal(
+      await page(
+        `document.querySelector(".devhub-editor-statusbar-diagnostics").textContent`,
+      ),
+      "10",
     );
     await until(
       "its squiggle",
@@ -4244,23 +4345,24 @@ async function main() {
     );
     const item = () =>
       page(`(() => {
-        const servers = document.querySelector(".devhub-editor-statusbar-servers");
-        return servers && {
-          label: servers.textContent,
-          tone: servers.dataset.tone,
+        const servers = [...document.querySelectorAll(".devhub-editor-statusbar-server")];
+        return servers.length === 0 ? null : {
+          label: servers.map((one) => one.textContent).join("|"),
+          state: servers.map((one) => one.dataset.state).join("|"),
+          tone: servers.map((one) => one.dataset.tone ?? "").join("|"),
           detail: document.querySelector(".devhub-editor-statusbar-language").title,
         };
       })()`);
-    // The status item: every server configured for Go, not running ones too.
+    // The status item: every server configured for Go, not running ones
+    // too; three are one item, its icon the worst state's, its words in
+    // its tooltip and in what it opens — never in the bar.
     await until("the servers in the status item", async () =>
-      /gopls: 未起動/u.test((await item())?.label ?? ""),
+      /言語サーバー 3/u.test((await item())?.label ?? ""),
     );
     const shown = await item();
-    assert.equal(
-      shown.label,
-      "gopls: 未起動, missing-ls: 失敗, untrusted-ls: 失敗",
-    );
-    assert.equal(shown.tone, "warning");
+    assert.equal(shown.label, "言語サーバー 3");
+    assert.equal(shown.state, "error");
+    assert.equal(shown.tone, "error");
     assert.match(
       shown.detail,
       /gopls（未起動、machine\+toolchain）: root_required: none of go\.work, go\.mod/u,
@@ -4280,8 +4382,10 @@ async function main() {
       cursors: await probe("cursors()"),
       mode: await probe("mode()"),
     };
-    await type(":lsp info");
-    await key("Enter");
+    // Pressed, the item opens what `:lsp info` opens.
+    await page(
+      `document.querySelector(".devhub-editor-statusbar-server").click()`,
+    );
     const info = async () =>
       (await probe("windows()")).find((one) =>
         /^言語サーバー: (?:\S+\/)?main\.go \(go\)\n/u.test(one.value ?? ""),
@@ -4351,9 +4455,16 @@ async function main() {
     lines = (await info()).value.split("\n");
     assert.ok(!lines.includes("Problems:"));
     assert.deepEqual(await here(), before.where);
-    await until("gopls in the status item", async () =>
-      /^gopls, missing-ls: 失敗/u.test((await item())?.label ?? ""),
-    );
+    // The item: gopls serving now, still one item whose icon is the
+    // worst state's (missing-ls failed).
+    await until("gopls in the status item", async () => {
+      const now = await item();
+      return (
+        now?.label === "言語サーバー 3" &&
+        now.state === "error" &&
+        /^gopls（(?!未起動)/mu.test(now.detail)
+      );
+    });
     // Run again while it is open: one window, the focus where it was.
     const count = (await probe("windows()")).length;
     await type(":lsp info");
@@ -4408,7 +4519,7 @@ async function main() {
     const withheld = () => fakeHost.docs.get(number)?.withheld;
     const serversItem = async () =>
       (await page(
-        `document.querySelector(".devhub-editor-statusbar-servers")?.textContent`,
+        `[...document.querySelectorAll(".devhub-editor-statusbar-server")].map((one) => one.dataset.name + ": " + one.dataset.state).join(", ")`,
       )) ?? "";
     // Its word in the status bar runs the command its part declared.
     await until("its word is a button", async () =>
@@ -4446,7 +4557,7 @@ async function main() {
       () => JSON.stringify(withheld()) === JSON.stringify(["fake-ls"]),
     );
     await until("the status bar says it is off", async () =>
-      /fake-ls: オフ/u.test(await serversItem()),
+      /fake-ls: off/u.test(await serversItem()),
     );
     // This buffer's own value goes before its language's.
     await probe(`ex("setbuffer fake.enabled true")`);
@@ -5291,6 +5402,67 @@ async function main() {
     { label: "food" },
   ]);
   const suggest = () => probe("suggest()");
+  /**
+   * The details panel beside the menu as drawn (`docs/design-language.md`
+   * "Completion menu"): its box and the menu's, its signature line and
+   * text, and how far its text runs below its box.
+   */
+  const detailsFit = () =>
+    page(`(() => {
+      const panel = document.querySelector(".suggest-details-container");
+      const menu = document.querySelector(".suggest-widget.visible");
+      if (!panel || !menu || panel.offsetWidth === 0) return null;
+      const details = panel.querySelector(".suggest-details");
+      const body = details?.querySelector(".body");
+      if (!details || !body) return null;
+      const type = details.querySelector(".header > .type");
+      const docs = details.querySelector(".docs");
+      const box = panel.getBoundingClientRect();
+      const menuBox = menu.getBoundingClientRect();
+      const bottoms = [type, docs]
+        .filter((el) => el && el.offsetHeight > 0)
+        .map((el) => el.getBoundingClientRect().bottom);
+      const lines = [...details.querySelectorAll(".type, .docs p, .docs code, .docs pre")]
+        .map((el) => el.scrollWidth - el.clientWidth);
+      // Where its text's ink ends, from the panel's left edge: text node
+      // by text node, since a paragraph's own box is as wide as the panel.
+      let ink = 0;
+      const walker = document.createTreeWalker(details, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects())
+          ink = Math.max(ink, rect.right - box.left);
+      }
+      return {
+        text: details.textContent,
+        signature: type && type.offsetHeight > 0 ? type.textContent : null,
+        signatureFont: type ? getComputedStyle(type).fontFamily : "",
+        width: box.width,
+        ink,
+        height: box.height,
+        menuHeight: menuBox.height,
+        textBelow: Math.max(0, ...bottoms.map((b) => b - box.bottom)),
+        widest: Math.max(0, ...lines),
+        scrolls: body.scrollHeight > body.clientHeight + 1,
+      };
+    })()`);
+  /** Drawn whole, as wide as its text up to the bound, never shorter than the menu. */
+  const assertDetailsFit = (fit) => {
+    const said = JSON.stringify(fit);
+    assert.ok(fit.textBelow <= 1, `no line cut at its foot: ${said}`);
+    assert.ok(!fit.scrolls, `nothing to scroll to: ${said}`);
+    assert.ok(fit.widest <= 1, `no line cut at its side: ${said}`);
+    assert.ok(fit.height >= fit.menuHeight - 2, `as tall as the menu: ${said}`);
+    assert.ok(fit.width >= 240 - 1 && fit.width <= 440 + 2, said);
+    // As wide as its text: past its widest line only by its padding, edge
+    // and the scrollbar's room, under 48 (a panel at the bound for a
+    // short line was a bug: 435 for 222 of text).
+    assert.ok(
+      fit.width <= Math.max(240, fit.ink + 48),
+      `no wider than its text: ${said}`,
+    );
+  };
   /** `fo` on line 1, insert mode after it, the widget open on foo, fooBar, food. */
   async function openSuggest(text = "fo\n") {
     // Counted afresh: `:restart` has reloaded the page since `COUNT`.
@@ -5624,8 +5796,8 @@ async function main() {
       assert.deepEqual(
         drawn.map((d) => [d.kind, d.color.toLowerCase()]),
         [
-          ["squiggly-error", theme.properties["--devhub-editor-error"]],
-          ["squiggly-warning", theme.properties["--devhub-editor-warn"]],
+          ["squiggly-error", theme.monaco.colors["editorError.foreground"]],
+          ["squiggly-warning", theme.monaco.colors["editorWarning.foreground"]],
         ],
       );
       // in normal mode too, where the editor is readOnly
@@ -5756,6 +5928,106 @@ async function main() {
       );
     } finally {
       await probe(`ex("setglobal editor.completion.auto --unset")`);
+      await probe(`ex("qa!")`);
+    }
+  });
+
+  await test("the completion menu: rows in the code's font, a short detail at the right, the description in the details panel beside it", async () => {
+    await probe(`ex("qa!")`);
+    try {
+      await type(":set editor.diagnostics.sig");
+      await key("Tab");
+      await until("the setting selected", async () =>
+        /editor\.diagnostics\.signs/u.test(
+          (await probe("cmdline()")).value ?? "",
+        ),
+      );
+      const drawn = () =>
+        page(`(() => {
+          const widget = document.querySelector(".suggest-widget.visible");
+          const details = document.querySelector(".suggest-details-container .suggest-details, .suggest-details");
+          const row = widget?.querySelector(".monaco-list-row.focused");
+          if (!widget || !row) return null;
+          const w = widget.getBoundingClientRect();
+          const d = details?.getBoundingClientRect();
+          return {
+            rowFont: getComputedStyle(row.querySelector(".label-name")).fontFamily,
+            rowText: row.textContent,
+            details: details && d.width > 0 ? details.textContent : null,
+            detailsLeft: d?.left ?? null,
+            widgetRight: w.right,
+            widgetLeft: w.left,
+            detailsRight: d?.right ?? null,
+            detailsWidth: d?.width ?? null,
+            pageWidth: document.body.clientWidth,
+            detailsFont: details ? getComputedStyle(details).fontFamily : null,
+          };
+        })()`);
+      await until("the details panel shows the description", async () =>
+        /severity/iu.test((await drawn())?.details ?? ""),
+      );
+      const shown = await drawn();
+      // The rows are code: the Editor's font (this page's is monospace).
+      assert.match(shown.rowFont, /monospace/u, JSON.stringify(shown));
+      // The long description is the panel's, not the row's.
+      assert.doesNotMatch(shown.rowText, /severity/iu, JSON.stringify(shown));
+      // Beside the menu: on its right where the panel fits there (Monaco's
+      // panel is 330 wide), else on its left, and only where neither side
+      // has room, above or below it.
+      const fits = 330 + 4;
+      if (shown.pageWidth - shown.widgetRight >= fits)
+        assert.ok(
+          shown.detailsLeft >= shown.widgetRight - 2,
+          JSON.stringify(shown),
+        );
+      else if (shown.widgetLeft >= fits)
+        assert.ok(
+          shown.detailsRight <= shown.widgetLeft + 2,
+          JSON.stringify(shown),
+        );
+      assert.doesNotMatch(shown.detailsFont, /monospace/u);
+      // One details panel for every source, drawn whole: the setting's key
+      // as code, its description, its type, default and value.
+      const fit = await detailsFit();
+      assert.ok(fit !== null, "the details panel is drawn");
+      assertDetailsFit(fit);
+      assert.equal(fit.signature, "editor.diagnostics.signs", fit.text);
+      assert.match(fit.signatureFont, /monospace/u);
+      assert.match(fit.text, /type: /u);
+      assert.match(fit.text, /default: /u);
+      await key("c", ["control"]);
+      await until(
+        "the line closed",
+        async () => (await probe("cmdline()")).awaited === null,
+      );
+      // Commands by name: the right column is a key, or nothing; never
+      // where they belong, which every row of the Editor's would say
+      // alike. Beside the menu, the usage as code, then what it does.
+      await type(":tab");
+      await key("Tab");
+      await until("the tab commands listed", () =>
+        page(`[...document.querySelectorAll(".suggest-widget.visible .label-name")]
+          .some((el) => el.textContent === "tabnext")`),
+      );
+      const rights = await page(`[...document.querySelectorAll(
+        ".suggest-widget.visible .monaco-list-row .details-label")]
+        .map((el) => ({ text: el.textContent, cut: el.scrollWidth > el.clientWidth + 1 }))`);
+      assert.ok(
+        rights.every((r) => r.text !== "エディタ" && !r.cut),
+        JSON.stringify(rights),
+      );
+      await until("the command's details", async () =>
+        /タブページ/u.test((await detailsFit())?.text ?? ""),
+      );
+      const command = await detailsFit();
+      assertDetailsFit(command);
+      assert.match(command.signature, /^:tab/u, command.text);
+      await key("c", ["control"]);
+      await until(
+        "the line closed again",
+        async () => (await probe("cmdline()")).awaited === null,
+      );
+    } finally {
       await probe(`ex("qa!")`);
     }
   });
@@ -5912,6 +6184,8 @@ async function main() {
       await until("the docs of foo beside it", async () =>
         /The docs of foo\./u.test((await docs()) ?? ""),
       );
+      // The one details panel, sized as the command line's is.
+      assertDetailsFit(await detailsFit());
       assert.deepEqual(fakeHost.resolves, ["foo"]);
       // Accepted once resolved: the item and its import, in one step.
       await key("y", ["control"]);
@@ -5994,14 +6268,20 @@ async function main() {
       },
       { range: at(2, 5, 6), severity: "warning", message: "unused" },
     ];
+    // A sign is its severity's icon: a codicon, never a letter.
     const signs = () =>
       page(`[...document.querySelectorAll(".devhub-sign")].map((el) =>
-        [...el.classList].find((c) => /^devhub-sign-/u.test(c))).sort()`);
+        [...el.classList].find((c) => /^mac-severity-/u.test(c))).sort()`);
+    const signGlyphs = () =>
+      page(`[...document.querySelectorAll(".devhub-sign")].map((el) => {
+        const before = getComputedStyle(el, "::before");
+        return { font: before.fontFamily, text: el.textContent, content: before.content };
+      })`);
     // Monaco may draw injected text's spaces as no-break spaces.
     const virtualText = async () =>
       (
         await page(
-          `[...document.querySelectorAll(".devhub-role-after")].map((el) => el.textContent)`,
+          `[...document.querySelectorAll(".devhub-diagnostic-inline")].map((el) => el.textContent)`,
         )
       ).map((text) => text.replaceAll("\u00a0", " "));
     try {
@@ -6018,10 +6298,16 @@ async function main() {
       await until(
         "the signs",
         async () =>
-          (await signs()).join() === "devhub-sign-error,devhub-sign-warning",
+          (await signs()).join() === "mac-severity-error,mac-severity-warning",
       );
+      for (const glyph of await signGlyphs()) {
+        assert.match(glyph.font, /codicon/u, JSON.stringify(glyph));
+        assert.equal(glyph.text, "", "no letter in the sign column");
+        assert.notEqual(glyph.content, "none", JSON.stringify(glyph));
+      }
       assert.deepEqual(await virtualText(), []);
-      // Virtual text alone: no squiggle, no sign, a ■ and the message's first line.
+      // Virtual text alone: no squiggle, no sign, the severity's icon and the
+      // message's first line in its colour on a faint ground of it.
       await probe(`ex("set editor.diagnostics.underline false")`);
       await probe(`ex("set editor.diagnostics.signs false")`);
       await probe(`ex("set editor.diagnostics.virtual_text all")`);
@@ -6029,10 +6315,29 @@ async function main() {
         "the virtual text",
         async () => (await virtualText()).length === 2,
       );
-      assert.deepEqual((await virtualText()).sort(), [
-        "■ bad name",
-        "■ unused",
-      ]);
+      assert.deepEqual((await virtualText()).sort(), ["bad name", "unused"]);
+      const inline =
+        await page(`[...document.querySelectorAll(".devhub-diagnostic-inline")].map((el) => {
+        const style = getComputedStyle(el);
+        const before = getComputedStyle(el, "::before");
+        return {
+          severity: [...el.classList].find((c) => /^mac-severity-/u.test(c)),
+          color: style.color,
+          ground: style.backgroundColor,
+          icon: before.fontFamily,
+          font: style.fontFamily,
+        };
+      }).sort((a, b) => a.severity.localeCompare(b.severity))`);
+      assert.deepEqual(
+        inline.map((one) => one.severity),
+        ["mac-severity-error", "mac-severity-warning"],
+      );
+      for (const one of inline) {
+        assert.match(one.icon, /codicon/u, JSON.stringify(one));
+        assert.notEqual(one.ground, "rgba(0, 0, 0, 0)", JSON.stringify(one));
+        assert.doesNotMatch(one.font, /devhub-editor|monospace/iu);
+      }
+      assert.notEqual(inline[0].color, inline[1].color, "each its severity's");
       assert.equal((await probe("squiggles()")).length, 0);
       assert.deepEqual(await signs(), []);
       // On the cursor's line alone.
@@ -6043,11 +6348,11 @@ async function main() {
         "the first line's alone",
         async () => (await virtualText()).length === 1,
       );
-      assert.deepEqual(await virtualText(), ["■ bad name"]);
+      assert.deepEqual(await virtualText(), ["bad name"]);
       await probe(`key("j")`);
       await until(
         "the second line's",
-        async () => (await virtualText()).join("|") === "■ unused",
+        async () => (await virtualText()).join("|") === "unused",
       );
       await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
       await probe(`ex("set editor.diagnostics.underline --unset")`);
@@ -6092,6 +6397,82 @@ async function main() {
       await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
       await probe(`ex("set editor.diagnostics.underline --unset")`);
       await probe(`ex("set editor.diagnostics.signs --unset")`);
+      fakeHost.servers = [];
+      fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+      await until("the documents closed", () => fakeHost.docs.size === 0);
+      await probe(`ex("qa!")`);
+    }
+  });
+
+  await test("an inline diagnostic is one row over the view: in a narrow window it is cut with an ellipsis at the edge, never wrapped, and the text keeps its lines", async () => {
+    await probe(`ex("qa!")`);
+    const file = join(scratch, "narrow.rs");
+    writeFileSync(file, "let a = 1;\nlet b = 2;\nlet c = 3;\n");
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("narrow.rs", async () => /let a/u.test(await probe("value()")));
+    fakeHost.servers = [
+      { name: "fake-ls", languages: ["rust"], state: "running" },
+    ];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    await until("the document in the host", () =>
+      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
+    );
+    const [number] = [...fakeHost.docs].find(
+      ([, doc]) => doc.file.path === file,
+    );
+    try {
+      await probe(`ex("set editor.diagnostics.virtual_text all")`);
+      // Three windows side by side: the current one is narrow.
+      await probe(`split("left")`);
+      await probe(`split("left")`);
+      fakeHost.rpc.notify("lsp/diagnostics", {
+        doc: number,
+        server: "fake-ls",
+        diagnostics: [
+          {
+            range: {
+              startLineNumber: 2,
+              startColumn: 5,
+              endLineNumber: 2,
+              endColumn: 6,
+            },
+            severity: "error",
+            message:
+              "a message far longer than the narrow window can hold on the row after its line's end",
+          },
+        ],
+      });
+      const drawn = () =>
+        page(`(() => {
+          const editor = document.activeElement?.closest(".monaco-editor") ?? document.querySelector(".monaco-editor");
+          const chip = [...document.querySelectorAll(".devhub-diagnostic-inline")]
+            .find((one) => editor.contains(one));
+          if (!chip) return null;
+          const area = editor.querySelector(".devhub-diagnostic-inlines").getBoundingClientRect();
+          const box = chip.getBoundingClientRect();
+          const line = editor.querySelector(".view-line").getBoundingClientRect().height;
+          return {
+            right: box.right,
+            areaRight: area.right,
+            height: box.height,
+            line,
+            cut: chip.scrollWidth > chip.clientWidth,
+            overflow: getComputedStyle(chip).textOverflow,
+            wrap: getComputedStyle(chip).whiteSpace,
+            viewLines: editor.querySelectorAll(".view-line").length,
+          };
+        })()`);
+      await until("the chip drawn", async () => (await drawn()) !== null);
+      const shown = await drawn();
+      assert.ok(shown.right <= shown.areaRight + 0.5, JSON.stringify(shown));
+      assert.ok(shown.height <= shown.line + 0.5, JSON.stringify(shown));
+      assert.equal(shown.cut, true, JSON.stringify(shown));
+      assert.equal(shown.overflow, "ellipsis");
+      assert.equal(shown.wrap, "nowrap");
+      // The text's own lines: three and the empty last, never one more.
+      assert.ok(shown.viewLines <= 4, JSON.stringify(shown));
+    } finally {
+      await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
@@ -6298,8 +6679,7 @@ async function main() {
   await test("XM: the widget's look in each theme", async () => {
     try {
       for (const name of ["DevHub Light", "DevHub Dark"]) {
-        worn = DEVHUB_THEMES.find((theme) => theme.name === name);
-        win.webContents.send(CHANNELS.editorThemeChanged, themeWire());
+        wear(name);
         await sleep(200);
         await openSuggest();
         // The longest label a row may have to hold, with its detail.
@@ -6323,30 +6703,35 @@ async function main() {
           [],
           `${name}: labels clipped in the UI font`,
         );
-        const t = editorTheme(worn);
-        const colors = t.monaco.colors;
-        assert.equal(
-          hex(s.background),
-          colors["editorSuggestWidget.background"],
-          name,
-        );
-        assert.equal(hex(s.border), colors["editorSuggestWidget.border"], name);
-        assert.equal(
-          hex(s.selected),
-          colors["editorSuggestWidget.selectedBackground"],
-          name,
-        );
+        // The design language's float and its quiet selected row
+        // (`docs/design-language.md`, "Completion menu"): the tokens as the
+        // page resolves them, under the widget.
+        const want = await page(`(() => {
+          const host = document.querySelector(".suggest-widget.visible").parentElement;
+          const probe = document.createElement("div");
+          host.append(probe);
+          const read = (property, value) => {
+            probe.style.cssText = property + ": " + value;
+            return getComputedStyle(probe)[property === "border-color" ? "borderTopColor" : "backgroundColor"];
+          };
+          const out = {
+            background: read("background-color", "var(--material-float)"),
+            border: read("border-color", "var(--line)"),
+            selected: read("background-color", "var(--vscode-editorSuggestWidget-selectedBackground)"),
+            accent: read("background-color", "var(--accent)"),
+          };
+          probe.remove();
+          return out;
+        })()`);
+        assert.equal(s.background, want.background, name);
+        assert.equal(s.border, want.border, name);
+        assert.equal(s.selected, want.selected, name);
+        assert.notEqual(s.selected, want.accent, `${name}: a wash, not a fill`);
         assert.notEqual(s.cursor, "pointer", "no pointing hand");
         assert.equal(s.detail, "fn()", "the focused row's detail");
-        // Monaco sets the editor's monospace on each row's label inline, and
-        // sizes the widget by it. `editor.css` puts the labels in the UI's
-        // font, as the command line's menu has them, and
-        // they still fit.
-        assert.doesNotMatch(s.font, /monospace/u);
-        assert.equal(
-          s.font,
-          await page(`getComputedStyle(document.body).fontFamily`),
-        );
+        // The labels are the code's type, as every editor's are
+        // (`docs/design-language.md`), and still fit.
+        assert.match(s.font, /monospace/u);
         if (SHOTS) {
           writeFileSync(
             join(SHOTS, `xm-suggest-${name.replace(" ", "-")}.png`),
@@ -6356,8 +6741,7 @@ async function main() {
         await featuresOff();
       }
     } finally {
-      worn = DEVHUB_THEMES.find((theme) => theme.name === "DevHub Light");
-      win.webContents.send(CHANNELS.editorThemeChanged, themeWire());
+      wear("DevHub Light");
       await featuresOff();
     }
   });
@@ -6917,7 +7301,7 @@ async function main() {
     await type("/");
     await until("the view's / line", async () =>
       page(
-        `!!document.querySelector("[data-type='diffView'] .devhub-view-line .devhub-editor-cmdline[data-kind='search'] .devhub-editor-cmdline-field .devhub-line-editor")`,
+        `!!document.querySelector(".devhub-command-line-layer > .devhub-editor-cmdline[data-kind='search'] .devhub-editor-cmdline-field .devhub-line-editor")`,
       ),
     );
     await until(
@@ -6926,7 +7310,7 @@ async function main() {
     );
     assert.equal(
       await page(
-        `getComputedStyle(document.querySelector(".devhub-view-line .devhub-line-editor .view-lines")).fontFamily === getComputedStyle(document.querySelector("[data-layout='inline'] .view-lines")).fontFamily`,
+        `getComputedStyle(document.querySelector(".devhub-command-line-layer .devhub-line-editor .view-lines")).fontFamily === getComputedStyle(document.querySelector("[data-layout='inline'] .view-lines")).fontFamily`,
       ),
       true,
     );
@@ -6937,7 +7321,7 @@ async function main() {
     );
     await key("Enter");
     await until("closed", async () =>
-      page(`!document.querySelector(".devhub-view-line")`),
+      page(`!document.querySelector(".devhub-editor-cmdline")`),
     );
     // gamma is the merged model's 4th line
     assert.equal(await cursorLine(1), 4);
@@ -6955,7 +7339,7 @@ async function main() {
     await key("Escape");
     await key("Escape");
     await until("cancelled", async () =>
-      page(`!document.querySelector(".devhub-view-line")`),
+      page(`!document.querySelector(".devhub-editor-cmdline")`),
     );
     assert.equal(await cursorLine(2), 4);
     assert.deepEqual(failures.slice(failedBefore), []);
@@ -7111,7 +7495,7 @@ async function main() {
     await probe(`ex("tabnew")`);
     assert.equal((await probe("session()")).tabs, 2);
     const strip = await page(`(() => {
-      const r = document.querySelector(".devhub-editor-tabs")?.getBoundingClientRect();
+      const r = document.querySelector(".devhub-tabs")?.getBoundingClientRect();
       return r && { x: Math.round(r.right - 40), y: Math.round(r.y + r.height / 2) };
     })()`);
     assert.ok(strip, "the tab strip is drawn with two tab pages");
@@ -7168,8 +7552,7 @@ async function main() {
     };
     await probe("layout(innerWidth, innerHeight)");
     for (const name of ["DevHub Light", "DevHub Dark"]) {
-      worn = DEVHUB_THEMES.find((theme) => theme.name === name);
-      win.webContents.send(CHANNELS.editorThemeChanged, themeWire());
+      wear(name);
       await fresh();
       await probe(`setLanguage("typescript")`);
       await probe(`setValue(${JSON.stringify(TS)})`);
@@ -7188,6 +7571,67 @@ async function main() {
       await probe("setCursors([[3, 9]])");
       await probe("ex('set ts?')");
       await shot(`${base}-one-window`);
+      // The design language's Editor floats and marks
+      // (`docs/design-language.md`): a language server in the status bar,
+      // diagnostics as signs, inline text and underlines, a hover.
+      fakeHost.servers = [
+        { name: "fake-ls", languages: ["typescript"], state: "running" },
+      ];
+      fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+      await until("greet.ts in the host", () =>
+        [...fakeHost.docs.values()].some((doc) =>
+          doc.file.path.endsWith("/src/greet.ts"),
+        ),
+      );
+      const [doc] = [...fakeHost.docs].find(([, d]) =>
+        d.file.path.endsWith("/src/greet.ts"),
+      );
+      const range = (line, from, to) => ({
+        startLineNumber: line,
+        startColumn: from,
+        endLineNumber: line,
+        endColumn: to,
+      });
+      fakeHost.rpc.notify("lsp/diagnostics", {
+        doc,
+        server: "fake-ls",
+        diagnostics: [
+          {
+            range: range(3, 9, 17),
+            severity: "warning",
+            message: "'greeting' could be inlined",
+          },
+          {
+            range: range(4, 10, 18),
+            severity: "error",
+            message: "Property 'lenght' does not exist on type 'string'",
+          },
+          {
+            range: range(2, 6, 9),
+            severity: "hint",
+            message: "unused comment word",
+            tags: ["unnecessary"],
+          },
+        ],
+      });
+      await probe(`ex("set editor.diagnostics.virtual_text all")`);
+      await key("Escape");
+      await sleep(400);
+      await shot(`${base}-diagnostics`);
+      await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
+      await probe("setCursors([[1, 17]])");
+      await probe(
+        `openFloat(1, 17, ${JSON.stringify('```typescript\nfunction greet(name: string): string\n```\n\n---\n\nSay hello to `name`, once. Returns the greeting, or `""` when there is none.')})`,
+      );
+      await until(
+        "the hover is placed",
+        async () => (await probe("float()"))?.visible === true,
+      );
+      await shot(`${base}-hover`);
+      await key("Escape");
+      fakeHost.servers = [];
+      fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+      await probe("setCursors([[3, 9]])");
       await probe(`split("left")`);
       await probe("setCursors([[1, 8], [2, 6]])");
       await key("i");
@@ -7226,11 +7670,16 @@ async function main() {
       // :!ls, the shell's output, in its own buffer too
       await type(":!ls -l");
       await key("Enter");
-      await until("the output shown", async () =>
-        (await probe("windows()")).some((one) =>
-          (one.value ?? "").startsWith(":!ls -l"),
-        ),
-      );
+      let shown = [];
+      await until("the output shown", async () => {
+        shown = await probe("windows()");
+        return shown.some((one) => (one.value ?? "").startsWith(":!ls -l"));
+      }).catch((error) => {
+        // What the windows held instead, so a timeout says why.
+        throw new Error(
+          `${error.message}: ${JSON.stringify(shown.map((one) => (one.value ?? "").slice(0, 80)))}`,
+        );
+      });
       await shot(`${base}-shell-output`);
       await probe(`ex("only")`);
       await fresh();
@@ -7274,8 +7723,7 @@ async function main() {
     }
     await probe(`treeRoot(${JSON.stringify(project)})`);
     for (const name of ["DevHub Light", "DevHub Dark"]) {
-      worn = DEVHUB_THEMES.find((theme) => theme.name === name);
-      win.webContents.send(CHANNELS.editorThemeChanged, themeWire());
+      wear(name);
       await fresh();
       const base = name.endsWith("Light") ? "light" : "dark";
       if (!(await probe("tree()")).open) {

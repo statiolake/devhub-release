@@ -17,6 +17,7 @@
  */
 
 import type { ChildIdentity } from "../../model/windowLayout";
+import { inCommandLine } from "../../editor/page/lineLayer";
 import type {
   ContentFocusWire,
   FocusedRegionWire,
@@ -124,7 +125,14 @@ export function place(next: KeyboardPlacementWire): void {
 }
 
 function land(next: KeyboardPlacementWire): void {
+  const same =
+    placement !== undefined &&
+    regionKey(placement.identity) === regionKey(next.identity);
   placement = next;
+  // The command line (`editor/page/lineLayer.ts`) is typed in for what
+  // has the keys: it keeps them while the keyboard stays there. Placed
+  // elsewhere, they go, and the line closes.
+  if (same && inCommandLine(document.activeElement)) return;
   const identity = next.identity;
   if (identity.kind === "browserPage") {
     browserPage(identity.workspaceId)?.focus();

@@ -43,6 +43,7 @@
  * is said by it when it finds it.
  */
 
+import { isPaneCommandName, paneArgsProblem } from "./paneCommands.js";
 import { isBoundCommandId, COMMANDS } from "./commands.js";
 import { parseKeys, printKeys, type Key } from "./vimKeys.js";
 import { formatKeys } from "./keyNotation.js";
@@ -181,7 +182,7 @@ export function editorCommandOf(
 
 /** Whose `command` is, or `undefined` for no command DevHub knows the shape of. */
 export function commandOwner(command: string): CommandOwner | undefined {
-  if (isBoundCommandId(command)) return "devhub";
+  if (isBoundCommandId(command) || isPaneCommandName(command)) return "devhub";
   if (extensionCommandOf(command) !== undefined) return "extension";
   if (command === KEYS_COMMAND || editorCommandOf(command) !== undefined)
     return "editor";
@@ -372,6 +373,13 @@ export function readKeybindings(specs: readonly KeybindingSpec[]): {
           parseFedKeys(spec.args[0]);
         } catch (error) {
           bad("invalid_args", "args", (error as Error).message);
+          return;
+        }
+      } else if (isPaneCommandName(spec.command)) {
+        // Read as the `:` line and `devhub --tell` read the same words.
+        const problem = paneArgsProblem(spec.command, spec.args);
+        if (problem !== undefined) {
+          bad("invalid_args", "args", problem);
           return;
         }
       } else if (owner !== "extension" && spec.args.length > 0) {

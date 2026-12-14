@@ -6,7 +6,10 @@
  * starts one and `reapHostGroups` (from `afterEach`) the only way it ends one:
  * the whole group, whether or not the host itself had exited, since the CLI
  * can outlive it. A run cut short never reaches `afterEach`, so each group
- * also gets `watch-group.sh`, which kills it once this process is gone.
+ * also gets a watcher (`ownedProcess.testKit.ts watch`), which kills it once
+ * this process is gone. Both signal the group only while it is still the one
+ * started (`ownedProcess.testKit.ts`): its id may have gone to another
+ * process by then.
  */
 
 import {
@@ -15,12 +18,20 @@ import {
 	type SpawnOptions,
 } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+	groupToken,
+	identify,
+	ownGroup,
+	processToken,
+	signalGroup,
+	type OwnedGroup,
+} from "../../ownedProcess.testKit.js";
 
-const WATCH_GROUP = fileURLToPath(
-	new URL("../../../../test/harness/watch-group.sh", import.meta.url),
+const KIT = fileURLToPath(
+	new URL("../../ownedProcess.testKit.ts", import.meta.url),
 );
 
-const started: ChildProcess[] = [];
+const started = new Map<ChildProcess, OwnedGroup>();
 
 /** `file args` as its own process group. */
 export function spawnHostGroup(
@@ -36,23 +47,37 @@ export function spawnHostGroup(
 	if (host.pid === undefined) {
 		throw new Error(`${file} did not start`);
 	}
-	spawn("/bin/sh", [WATCH_GROUP, String(process.pid), String(host.pid)], {
-		stdio: "ignore",
-		detached: true,
-	}).unref();
-	started.push(host);
+	const group = ownGroup(host);
+	spawn(
+		process.execPath,
+		[
+			KIT,
+			"watch",
+			processToken(identify(process.pid), process.pid),
+			groupToken(group),
+		],
+		{
+			stdio: "ignore",
+			detached: true,
+			env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+		},
+	).unref();
+	started.set(host, group);
 	return host;
+}
+
+/** What tmux does to a session's pane on `kill-session`: a hang-up to the host's group. */
+export function hangUpHostGroup(host: ChildProcess): void {
+	const group = started.get(host);
+	if (group === undefined) throw new Error("not a host spawnHostGroup started");
+	if (!signalGroup(group, "SIGHUP"))
+		throw new Error(
+			`the host's group ${String(group.pgid)} is gone: nothing to hang up`,
+		);
 }
 
 /** Every group started so far is gone. */
 export function reapHostGroups(): void {
-	for (const host of started.splice(0)) {
-		try {
-			process.kill(-(host.pid as number), "SIGKILL");
-		} catch (error) {
-			// Not a swallow: a group that is already gone is the state this
-			// exists to reach. Anything else is a real failure.
-			if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-		}
-	}
+	for (const group of started.values()) signalGroup(group, "SIGKILL");
+	started.clear();
 }

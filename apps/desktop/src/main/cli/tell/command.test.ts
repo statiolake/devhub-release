@@ -420,51 +420,44 @@ describe("devhub --tell's arguments", () => {
 	});
 });
 
-describe("devhub --tell terminal", () => {
-	it("shows your workspace's terminal, with the keyboard if asked", () => {
-		expect(told("terminal", "open")).toEqual({
-			verb: "terminal-open",
-			focus: false,
+describe("devhub --tell pane and term", () => {
+	it("carry the words, read against the same declarations as the : line", () => {
+		expect(told("pane", "split", "right", "--", "npm", "run", "dev")).toEqual({
+			verb: "pane",
+			words: ["split", "right", "--", "npm", "run", "dev"],
 		});
-		expect(told("terminal", "open", "--focus")).toEqual({
-			verb: "terminal-open",
-			focus: true,
+		expect(told("term", "keys", "self", "<C-c>")).toEqual({
+			verb: "term",
+			words: ["keys", "self", "<C-c>"],
 		});
-		// It is the editor's terminal, running already: nothing is typed into it.
-		expect(
-			refusal("terminal", "open", "--command", "npm run dev"),
-		).toBeDefined();
 	});
 
-	it("has no positions, names or folders any more: it is always yours", () => {
-		for (const flag of ["--split", "--cwd", "--name", "--beside"]) {
-			expect(refusal("terminal", "open", flag, "x"), flag).toBeDefined();
-		}
-		expect(refusal("terminal", "open", "--below")).toBeDefined();
-		expect(refusal("terminal", "resolve", "right")).toMatch(
-			/open, status \(or show\), close, panes\. It is your workspace's terminal/,
+	it("say which lines only read", () => {
+		expect(told("pane", "list").verb).toBe("pane-read");
+		expect(told("pane", "asks").verb).toBe("pane-read");
+		expect(told("term", "capture", "focused", "--lines", "50").verb).toBe(
+			"term-read",
 		);
-		expect(refusal("terminal", "list")).toMatch(/open, status/);
-		expect(refusal("terminal", "close", "Tests")).toBeDefined();
+		expect(told("term", "wait", "self", "--exit").verb).toBe("term-read");
 	});
 
-	it("reads status (and show) and close", () => {
-		expect(told("terminal", "status")).toEqual({ verb: "terminal-status" });
-		expect(told("terminal", "show")).toEqual({ verb: "terminal-status" });
-		expect(told("terminal", "close")).toEqual({ verb: "terminal-close" });
+	it("refuse a line that names nothing sound, saying why (exit 2)", () => {
+		expect(refusal("pane", "explode")).toMatch(/^pane: /);
+		expect(refusal("term", "keys", "%3", "<CR>")).toMatch(/names no pane/);
+		expect(refusal("term", "wait", "self")).toMatch(/one of/);
+		expect(refusal("pane", "resize", "self")).toMatch(/--width or --height/);
 	});
 
-	it("lists its panes, and brings none: it is the editor's own", () => {
-		expect(told("terminal", "panes")).toEqual({ verb: "terminal-panes" });
-		expect(refusal("terminal", "bring", "%7")).toBeDefined();
+	it("are gone as terminal, with no alias", () => {
+		expect(refusal("terminal", "open")).toBeDefined();
+		expect(refusal("terminal", "status")).toBeDefined();
 	});
 
-	it("is in the help", () => {
-		expect(TELL_USAGE).toContain("terminal open [--focus]");
-		expect(TELL_USAGE).toContain("terminal status");
-		expect(TELL_USAGE).not.toContain("terminal bring");
-		expect(TELL_USAGE).not.toContain("terminal resolve");
-		expect(TELL_USAGE).not.toContain("--split");
+	it("are in the help, from their declarations", () => {
+		expect(TELL_USAGE).toContain("\n  pane split <direction:");
+		expect(TELL_USAGE).toContain("\n  term capture <pane:");
+		expect(TELL_USAGE).not.toContain("terminal open");
+		expect(TELL_USAGE).not.toMatch(/tmux/);
 	});
 });
 

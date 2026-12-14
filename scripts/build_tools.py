@@ -69,7 +69,7 @@ from product_metadata import PRODUCT  # noqa: E402
 # app build checks a release's `tools.json` against them, and
 # `build_tools_test.py` checks the two statements agree.
 TOOLS = {
-	"tmux": build_tmux.TMUX.version,
+	"tmux": build_tmux.VERSION,
 	"bash": build_bash.VERSION,
 	"openssh": build_openssh.OPENSSH.version,
 }

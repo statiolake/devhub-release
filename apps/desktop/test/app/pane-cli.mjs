@@ -1,0 +1,192 @@
+// The terminal's panes through `devhub --tell pane|term`, end to end
+// (docs/decisions/layout.md, Step 1): DevHub from this checkout on the
+// harness profile (`test/harness/app.mjs`), a Workspace with its terminal,
+// and a caller DevHub did not start (`--as`), which is guarded as an Agent
+// is. It splits a pane of its own, types into it, presses Return, waits
+// for the output and reads it back; runs a command to its exit status; and
+// pressing Return in the person's pane asks the person, who answers from
+// their own `devhub` — the question operable from the CLI, as every prompt
+// is — and a "deny" refuses the key.
+//
+//   scripts/with-xvfb.sh node test/app/pane-cli.mjs   (after the build)
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startApp } from "../harness/app.mjs";
+import { makeProfile } from "../harness/profile.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Short: the control socket's path has to fit a socket address.
+const root = mkdtempSync(join(tmpdir(), "dh-pane-"));
+const paths = makeProfile(root);
+const port = 9400 + Math.floor(Math.random() * 400);
+const app = await startApp(paths, {
+  port,
+  logPath: join(root, "app.log"),
+  size: [1200, 800],
+  seed: (userData) => {
+    const dir = join(userData, "devhub");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "folder-trust.json"),
+      JSON.stringify({
+        version: 3,
+        salt: randomBytes(32).toString("hex"),
+        units: [
+          {
+            unit: { kind: "parent", machine: "local", path: root },
+            grantedAt: new Date().toISOString(),
+          },
+        ],
+        servers: [],
+        legacyConfigs: [],
+      }),
+    );
+  },
+});
+
+/** `devhub <args>` from the Workspace's folder; never throws. */
+function devhub(args, extraEnv = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(app.cliPath, args, {
+      cwd: paths.workspaceA,
+      env: { ...app.cliEnv, ...extraEnv },
+      timeout: 120_000,
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("close", (code) => resolve({ code, out, err }));
+  });
+}
+const WS = ["--workspace", paths.workspaceA];
+/** A caller DevHub did not start, as a script or another tool is. */
+// (`--workspace` right after the subcommand: after `--` it would be the
+// command's own word.)
+const outside = (verb, sub, ...words) =>
+  devhub(["--tell", "--as", "pane-test", verb, sub, ...WS, ...words]);
+/** The person, from a terminal of DevHub's (its scratch's origin). */
+const person = (verb, ...words) =>
+  devhub(["--tell", verb, ...words], { DEVHUB_ORIGIN: "local\tscratch\tnone" });
+const ok = (result, what) => {
+  assert.equal(
+    result.code,
+    0,
+    `${what}: exit ${result.code}\n${result.out}${result.err}`,
+  );
+  return result.out;
+};
+
+let failed = false;
+try {
+  // The Workspace, and its terminal on screen.
+  ok(await devhub([paths.workspaceA]), "open the Workspace");
+  ok(await outside("pane", "show", "terminal"), "pane show terminal");
+  let listed;
+  for (let i = 0; i < 80; i++) {
+    listed = await outside("pane", "list");
+    if (listed.code === 0) break;
+    await sleep(250);
+  }
+  ok(listed, "pane list");
+  const before = JSON.parse(
+    ok(
+      await devhub([
+        "--tell",
+        "--json",
+        "--as",
+        "pane-test",
+        "pane",
+        "list",
+        ...WS,
+      ]),
+      "pane list --json",
+    ),
+  );
+  console.log("panes:", JSON.stringify(before));
+
+  // A pane of its own: split, type, Return, wait, read.
+  const split = JSON.parse(
+    ok(
+      await devhub([
+        "--tell",
+        "--json",
+        "--as",
+        "pane-test",
+        "pane",
+        "split",
+        "right",
+        ...WS,
+      ]),
+      "pane split right",
+    ),
+  );
+  const mine = split.pane;
+  assert.match(
+    mine,
+    /^r[a-z0-9]{8}$/,
+    `a resident id: ${JSON.stringify(split)}`,
+  );
+  ok(await outside("term", "type", mine, "echo pane-$((40+2))"), "term type");
+  ok(await outside("term", "keys", mine, "<CR>"), "term keys <CR>");
+  ok(
+    await outside("term", "wait", mine, "--text", "pane-42", "--timeout", "20"),
+    "term wait --text",
+  );
+  const captured = ok(await outside("term", "capture", mine), "term capture");
+  assert.match(captured, /pane-42/, `the output read back:\n${captured}`);
+
+  // A command to its end, and its exit status.
+  const ran = await outside(
+    "term",
+    "run",
+    "--",
+    "sh",
+    "-c",
+    "echo ran; exit 3",
+  );
+  assert.match(
+    ok(ran, "term run"),
+    /^ran\n\[exit 3\]\n$/,
+    `term run's output and status: ${JSON.stringify(ran.out)}`,
+  );
+
+  // Return in the person's pane asks the person; they answer from the CLI.
+  const theirs = ok(await outside("pane", "list"), "pane list").match(
+    /\b(r[a-z0-9]{8})\b/g,
+  );
+  const persons = theirs.find((id) => id !== mine);
+  assert.ok(persons !== undefined, `the person's pane among ${theirs}`);
+  const pressing = outside("term", "keys", persons, "<CR>");
+  let asked;
+  for (let i = 0; i < 40; i++) {
+    asked = ok(await person("pane", "asks"), "pane asks");
+    if (!asked.startsWith("No question")) break;
+    await sleep(250);
+  }
+  const ask = asked.match(/^(\S+)\s/)?.[1];
+  assert.ok(ask !== undefined, `a question waiting: ${asked}`);
+  // Nobody else answers it: the outside caller may not.
+  const notTheirs = await outside("pane", "answer", ask, "once");
+  assert.notEqual(notTheirs.code, 0, "only the person answers");
+  ok(await person("pane", "answer", ask, "deny"), "pane answer deny");
+  const pressed = await pressing;
+  assert.notEqual(pressed.code, 0, `denied: ${pressed.out}${pressed.err}`);
+  console.log("refused as it should be:", (pressed.out + pressed.err).trim());
+
+  // Its own pane closes without asking.
+  ok(await outside("pane", "close", mine), "pane close");
+  console.log("pane-cli: ok");
+} catch (error) {
+  failed = true;
+  console.error(error);
+  console.error(`(the app's log: ${join(root, "app.log")})`);
+} finally {
+  await app.stop();
+  if (!failed) rmSync(root, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

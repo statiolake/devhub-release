@@ -13,7 +13,8 @@ import {
 import { splitWindow } from "../session/windows";
 import { tabNew } from "../session/tabs";
 import { carryOutDrop, dropBox, dropPlaceAt, type DropTarget } from "./drops";
-import { pageFrames, TAB_STRIP_HEIGHT } from "./frames";
+import { pageFrames } from "./frames";
+import { TAB_STRIP_HEIGHT } from "../../shell/components/tabStrip/metrics";
 import type { EditorNotice } from "./notices";
 
 const PAGE = { x: 0, y: 0, width: 800, height: 600 };

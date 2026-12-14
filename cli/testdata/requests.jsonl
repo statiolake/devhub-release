@@ -11,6 +11,7 @@
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","machine":"ssh:box","origin":"ssh:box\tw1\tA1","argv":["escalation","new","--task","1","--title","t","--body","b","--attach","shot.png"],"files":{"/srv/app/shot.png":"iVBORw0KGgo="}}
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","machine":"ssh:box","origin":"ssh:box\tw1\tA1","argv":["agent","resume","%T","--profile","claude-fast"]}
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","machine":"ssh:box","origin":"ssh:box\tw1\tA1","argv":["group","ask","codex-b","claude-a"]}
+{"kind":"tell","cwd":"/srv/app","home":"/home/u","machine":"ssh:box","origin":"ssh:box\tw1\tA1","pane":"%7","argv":["term","capture","self"]}
 {"kind":"wait-ended","waitMarkerPath":"/tmp/devhub-wait-0a/marker"}
 {"kind":"ping"}
 {"kind":"clipboard","machine":"ssh:box","op":"copy","text":"yanked\n"}

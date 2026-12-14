@@ -14,10 +14,14 @@ const solarized: ShellPalette = {
 	ink: "#586e75",
 	accent: "#268bd2",
 	accentInk: "#fdf6e3",
+	error: "#dc322f",
+	warning: "#b58900",
+	info: "#268bd2",
+	hint: "#657b83",
 };
 
 describe("paletteVariables", () => {
-	it("sets the anchors and nothing else, so tokens.css keeps the derivation", () => {
+	it("sets the anchors and the severities and nothing else, so tokens.css keeps the derivation", () => {
 		const names = paletteVariables(solarized).map(([name]) => name);
 		expect(names).toEqual([
 			"color-scheme",
@@ -27,6 +31,10 @@ describe("paletteVariables", () => {
 			"--primary",
 			"--accent",
 			"--accent-ink",
+			"--severity-error",
+			"--severity-warning",
+			"--severity-info",
+			"--severity-hint",
 		]);
 	});
 

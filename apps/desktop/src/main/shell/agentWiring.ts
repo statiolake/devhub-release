@@ -122,7 +122,7 @@ import type {
 	AgentStopResult,
 } from "../../model/intents.js";
 import type { AgentSessionCommand } from "../terminal/ports.js";
-import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import type { PtyServer } from "../pty/ptyServer.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
 import {
 	canStartWithout,
@@ -150,8 +150,8 @@ import {
 } from "../orchestrator/personPictures.js";
 
 export interface AgentWiringOptions {
-	/** One tmux adapter per machine, built on first use. */
-	readonly runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
+	/** Each machine's PTY server: where an Agent's CLI runs. */
+	readonly ptys: (machine: RuntimeId) => Promise<PtyServer>;
 	/** The live model: the authority on which Agents exist and where they run. */
 	readonly model: () => AppModel;
 	/** Which machine a Workspace's Agents run on: the one its folder is on. */
@@ -405,7 +405,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const sdk = options.claudeBackend?.(agentId);
 		return sdk === undefined ? cli : sdkBackendCommand(cli, sdk);
 	};
-	const sessions = new AgentSessions(options.runtimeFor);
+	const sessions = new AgentSessions(options.ptys);
 	const registry = new ConversationRegistry();
 	/**
 	 * Names this DevHub in the ids of the control requests its adapters make,
@@ -1251,6 +1251,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			workspaceId,
 			root: workspaceRoot,
 			command: withContext(command, options.sessionContext?.(agentId)),
+			runs: presentation === "gui" ? "host" : "cli",
 		});
 	};
 
@@ -1585,7 +1586,6 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						await sessions.inject(
 							machine,
 							id,
-							about.workspaceId,
 							picturesByPath(text, pictures),
 							interrupts,
 						);
@@ -1711,7 +1711,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			return await terminalSession(
 				runtime,
 				agent.profile,
-				await sessions.panePid(machine, agentId, workspace.id),
+				await sessions.panePid(machine, agentId),
 				"auto",
 				workspace.root,
 			);
@@ -1765,6 +1765,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				underShell(terminalCommand(profile, started, skilled.args), shell),
 				options.sessionContext?.(agentId),
 			),
+			runs: "cli",
 		});
 	};
 

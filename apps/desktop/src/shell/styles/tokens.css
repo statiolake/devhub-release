@@ -74,10 +74,8 @@
    * less than a quarter of a pixel. Unitless, so each element's own size
    * scales it. Set on the root and inherited by everything, form controls
    * included (below); only what has a reason sets its own (the
-   * transcript's paragraphs, menus with a fixed row). The Settings and Task
-   * Manager windows, which do not load this file, carry the same value
-   * (`settings.css`, `taskManager.css`; `lineHeight.test.ts` holds them to
-   * it). */
+   * transcript's paragraphs, menus with a fixed row). Every window loads
+   * this file, and no other sheet says it again (`lineHeight.test.ts`). */
   --line-height-ui: calc(15.5 / 13);
   line-height: var(--line-height-ui);
   /* Japanese set the usual way, everywhere (the person: 「すべての css で…
@@ -130,7 +128,7 @@
      same ink at a different strength, so a theme with warm or cool text stays
      warm or cool all the way down to its hairlines. */
   --primary: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85));
-  --ink-secondary: 62%;
+  --ink-secondary: 66%;
   --ink-tertiary: 30%;
   --secondary: color-mix(
     in srgb,
@@ -191,9 +189,42 @@
     color-mix(in srgb, var(--accent) 7%, transparent),
     color-mix(in srgb, var(--accent) 10%, transparent)
   );
-  /* System-adjacent semantics: orange and red as macOS renders them. */
+  /* System-adjacent semantics: orange as macOS renders it. */
   --waiting: light-dark(#b25000, #ff9f0a);
-  --danger: light-dark(#c0392f, #ff6961);
+
+  /* Severity (`docs/design-language.md`, "Severity"): the four roles every
+     surface says a problem in — the Editor's squiggles, signs and inline
+     text, a notice, a failed tool, a destructive button. Anchors the theme
+     replaces (`shellPaletteOfTheme`: the theme's red, yellow, blue and its
+     comment colour, each at 5:1 on the surface, so 4.5:1 on its own wash);
+     these are the fallback.
+     A severity's wash is the faint ground of its inline text and its badge;
+     its icon is `.ui-severity` (`primitives.css`). */
+  --severity-error: light-dark(#c0392f, #ff6961);
+  --severity-warning: light-dark(#8a6100, #e5b95c);
+  --severity-info: light-dark(#1f6fb2, #6cb6ff);
+  --severity-hint: light-dark(#5f6b76, #9aa5b1);
+  --ink-severity-wash: 8%;
+  --severity-error-wash: color-mix(
+    in srgb,
+    var(--severity-error) var(--ink-severity-wash),
+    transparent
+  );
+  --severity-warning-wash: color-mix(
+    in srgb,
+    var(--severity-warning) var(--ink-severity-wash),
+    transparent
+  );
+  --severity-info-wash: color-mix(
+    in srgb,
+    var(--severity-info) var(--ink-severity-wash),
+    transparent
+  );
+  --severity-hint-wash: color-mix(
+    in srgb,
+    var(--severity-hint) var(--ink-severity-wash),
+    transparent
+  );
   /* Yellow, as macOS renders it: what the person pinned. */
   --pinned: light-dark(#9a7400, #ffd60a);
 
@@ -214,12 +245,12 @@
   );
   --status-waiting: light-dark(#0a66d0, #0a84ff); /* charts.blue */
   --status-idle: light-dark(#1d7f36, #30d158); /* testing.iconPassed */
-  --status-error: var(--danger); /* testing.iconFailed */
+  --status-error: var(--severity-error); /* testing.iconFailed */
 
   /* GitHub's own: green for what is open, purple for what is finished, red for
      what was abandoned. The green is the same one an idle Agent wears, because
      both mean "nothing is wrong here", and a second green would only invite the
-     question of why; the red is `--danger`, for the same reason.
+     question of why; the red is `--severity-error`, for the same reason.
 
      Purple is one token and not two. A closed Issue and a merged pull request
      are the same colour in GitHub's palette because they are the same fact —
@@ -316,6 +347,41 @@
   --radius-row: 6px;
   --radius-control: 6px;
   --radius-panel: 10px;
+  /* A tag, a badge, a keyboard hint, an inline diagnostic's ground: Atom's
+     component radius. A float over code takes `--float-radius` (below). */
+  --radius-tag: 3px;
+
+  /* Type: one scale, two roles (`docs/design-language.md`, "Type"). The UI
+     role is `--font-ui`; code — anything that is the person's text or must
+     keep its columns — is `--font-mono` (the Editor's font on the Editor's
+     surfaces). Sizes by what the text is, never in between. */
+  --text-micro: 9px; /* a count on an icon's corner (a Dock badge) */
+  --text-caption: 11px; /* a badge, a section header, a keyboard hint */
+  --text-small: 12px; /* secondary text, a status bar, a details panel */
+  --text-body: 13px; /* the UI's text: rows, fields, buttons, prose in a float */
+  --text-title: 15px; /* a dialog's or a page's title */
+  --text-heading: 20px; /* a page's heading (Settings) */
+  /* Touch: the phone's page (`web/web.css`) is set on the same scale, and
+     two sizes are the touch screen's own. What a finger presses in a list
+     or types into is 16px — under it a phone's browser zooms in as a field
+     is focused — and the bar's heading or a sheet's question is 17px, the
+     size a phone's own title is. A finger's target is 44px square. */
+  --text-touch: 16px;
+  --text-touch-title: 17px;
+  --touch-target: 44px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Icons: one size in rows and bars, one in dense marks (a gutter sign, an
+     inline diagnostic). Drawn in `currentcolor`; codicons where DevHub
+     draws a VS Code concept (`docs/design-language.md`, "Icons"). */
+  --icon-size: 16px;
+  --icon-size-small: 14px;
+
+  /* A hairline: the one width every edge, separator and outline is drawn
+     at (a focused edge is two). */
+  --hairline: 1px;
 
   /* The one monospace family on every page: the terminal's
      (`terminal_font_family`). This is `terminalFontStack` at the default, and
@@ -355,6 +421,15 @@
   /* A bar control: the smallest square that reads as pressable beside a 16px
      mark, and short enough to leave air above and below it in the band. */
   --titlebar-control-size: 22px;
+  /* The windows of their own (Settings, the Task Manager, the token
+     manager) are `hiddenInset`: AppKit draws their lights in its own place,
+     not where main places the workbench's. Their toolbar is AppKit's
+     unified one, `--inset-toolbar-height` tall with the lights centred in
+     it and its content past `--inset-lights-span`; Settings' tabs stand
+     under the lights instead, `--inset-lights-clearance` down. */
+  --inset-toolbar-height: 38px;
+  --inset-lights-span: 80px;
+  --inset-lights-clearance: 30px;
   --sidebar-width: 248px;
   /* How far a row's leading glyph drops to sit level with its label.
    *
@@ -430,9 +505,11 @@
   --elevation-1:
     0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-highlight),
     0 1px 2px var(--shadow-soft);
+  --elevation-2-shadow:
+    0 1px 3px var(--shadow-soft), 0 4px 12px var(--shadow-mid);
   --elevation-2:
     0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-highlight),
-    0 1px 3px var(--shadow-soft), 0 4px 12px var(--shadow-mid);
+    var(--elevation-2-shadow);
   --elevation-3:
     0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-highlight),
     0 2px 6px var(--shadow-mid), 0 10px 28px var(--shadow-deep);
@@ -484,6 +561,32 @@
    * line), `--float-band` (a title's band: `StatusLine`'s ground). A tmux
    * surface derives them from the terminal's colours (`popup.css`). */
   --float-radius: 4px;
+  /* A button's and a field's height (Atom's controls: roomier than
+     AppKit's 22). */
+  --control-height: 24px;
+  /* The selected row of every list a person picks from: a quiet wash of
+     the accent under the ink (Atom's select list and autocomplete). */
+  --select-wash: color-mix(in oklab, var(--accent) 18%, transparent);
+  /* The dim under a sheet or a modal question; stronger where
+     transparency is reduced. */
+  --scrim: light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 42%));
+  --scrim-strong: light-dark(rgb(0 0 0 / 35%), rgb(0 0 0 / 60%));
+  /* A switch's thumb, and the ink on a strong fill that is no accent (the
+     error button, the waiting colour, a pin's count). */
+  --thumb: light-dark(#ffffff, #f2f2f2);
+  --ink-on-strong: #ffffff;
+  /* What DevHub draws over a web page (the Agent's cursor, a pin): one set
+     in either appearance, since the page under it is the site's, not the
+     theme's. */
+  --over-page-agent: #1f6feb;
+  --over-page-agent-deep: #1d4ed8;
+  --over-page-pin: #d97706;
+  --over-page-label: #1f2937;
+  --over-page-ink: #ffffff;
+  --over-page-shadow: rgb(0 0 0 / 35%);
+  /* A browser page that paints no ground of its own is on white, as in
+     any browser. */
+  --browser-canvas: #ffffff;
   --float-band-inset: 2px;
   --float-pad-block: 4px;
   --float-shadow-near: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
@@ -521,11 +624,15 @@
    * ever animated, plus a disclosure's own height. Under Reduce Motion the
    * distances and scales below go to nothing, so the same animations are a
    * plain fade and nothing moves (see the end of this file). */
+  --motion-instant: 80ms; /* a response that follows a level as it moves */
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-slow: 240ms;
   --motion-slower: 320ms;
   --motion-exit: 140ms;
+  /* How long a one-line message stays before it fades (the Editor's
+     message line): read, never waited on. */
+  --message-linger: 5s;
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);

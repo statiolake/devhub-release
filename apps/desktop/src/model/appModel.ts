@@ -8,6 +8,7 @@
  * already seen.
  */
 
+import type { WorkspaceLayout } from "./layoutTree.js";
 import type { IntentFocus, NavigationReason, TogglePlace } from "./intents.js";
 import {
   Agent,
@@ -274,6 +275,8 @@ export interface WorkspaceSnapshot {
   readonly container?: ContainerAttachment;
   /** Its right area's tab (`model/sideArea.ts`). */
   readonly sideTab: SideTab;
+  /** Its terminal's layout (`layoutTree.ts`); absent while it has none. */
+  readonly terminalLayout?: WorkspaceLayout;
 }
 
 /**
@@ -627,6 +630,14 @@ export class AppModel {
   private keepAwakeValue = false;
   private sideShareValue = SIDE_DEFAULT_SHARE;
   private readonly sideTabsValue = new Map<WorkspaceId, SideTab>();
+  /**
+   * Each Workspace's terminal layout (`layoutTree.ts`): its tabs and the
+   * panes in them. Absent: it has no terminal yet, or its last pane closed.
+   */
+  private readonly terminalLayoutsValue = new Map<
+    WorkspaceId,
+    WorkspaceLayout
+  >();
   /**
    * The keyboard is in the right area on screen (the Workspace's terminal,
    * or its browser). Any selection takes it back to the selection's own
@@ -2319,10 +2330,43 @@ export class AppModel {
     }
   }
 
-  /** A Workspace went: so does its right area's tab. */
+  /** A Workspace went: so does its right area's tab, and its layout. */
   private forgetSideArea(workspaceId: WorkspaceId): void {
     if (this.sideWorkspaceId() === workspaceId) this.sideFocusValue = false;
     this.sideTabsValue.delete(workspaceId);
+    this.terminalLayoutsValue.delete(workspaceId);
+  }
+
+  /** A Workspace's terminal layout; undefined when it has no terminal. */
+  terminalLayout(workspaceId: WorkspaceId): WorkspaceLayout | undefined {
+    return this.terminalLayoutsValue.get(workspaceId);
+  }
+
+  /**
+   * Set a Workspace's terminal layout (undefined: it has none). Main's
+   * pane layer is the one writer (`main/pane/treeLayout.ts`).
+   */
+  setTerminalLayout(
+    workspaceId: WorkspaceId,
+    layout: WorkspaceLayout | undefined,
+  ): void {
+    if (!this.workspaceList.some((one) => one.id === workspaceId)) {
+      fail(DomainErrorCode.InvalidId);
+    }
+    if (this.terminalLayoutsValue.get(workspaceId) === layout) return;
+    if (layout === undefined) this.terminalLayoutsValue.delete(workspaceId);
+    else this.terminalLayoutsValue.set(workspaceId, layout);
+    this.bumpRevision();
+  }
+
+  /** Put the layouts back from the state file. */
+  restoreTerminalLayouts(
+    layouts: ReadonlyMap<WorkspaceId, WorkspaceLayout>,
+  ): void {
+    for (const [workspaceId, layout] of layouts) {
+      if (this.workspaceList.some((one) => one.id === workspaceId))
+        this.terminalLayoutsValue.set(workspaceId, layout);
+    }
   }
 
   //#endregion
@@ -2744,6 +2788,9 @@ export class AppModel {
         ? {}
         : { container: workspace.container }),
       sideTab: this.sideTab(workspace.id),
+      ...(this.terminalLayoutsValue.has(workspace.id)
+        ? { terminalLayout: this.terminalLayoutsValue.get(workspace.id)! }
+        : {}),
       agents: workspace.agents.map((agent) => ({
         id: agent.id,
         workspaceId: agent.workspaceId,

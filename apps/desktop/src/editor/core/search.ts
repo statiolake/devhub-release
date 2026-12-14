@@ -42,20 +42,6 @@ export const searchHistory = defineState<readonly string[]>({
   init: () => [],
 });
 
-const HISTORY_SIZE = 100;
-
-/** `history` with `text` last: an earlier copy goes, the oldest is dropped past 100; `""` adds nothing. */
-export function pushHistory(
-  history: readonly string[],
-  text: string,
-): readonly string[] {
-  if (text === "") return history;
-  const next = [...history.filter((h) => h !== text), text];
-  return next.length > HISTORY_SIZE
-    ? next.slice(next.length - HISTORY_SIZE)
-    : next;
-}
-
 /** Why a JavaScript regular expression does not compile, or `undefined`. */
 export function regexError(pattern: string): string | undefined {
   try {

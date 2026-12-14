@@ -3,28 +3,29 @@
  * component every line is typed in, the Editor's `:` `/` `?` and DevHub's
  * `<D-q>:` alike. One line of the Editor's own component (`lineEditor.ts`),
  * its completion the one table's (`lineCompletion.ts`) in the Editor's
- * completion menu, its look the same markup and styles wherever it is.
+ * completion menu, drawn in the one place (`lineLayer.ts`): the top of the
+ * window, whatever opened it.
  *
- * Only two things come from where it is opened (`LineContext`): where it
- * is drawn (`rect`: over an Editor; none: in the flow of what holds it, the
- * sheet `<D-q>:` opens, a code view's `/` `?` under the view), and what it
- * runs in (`LineTarget`): the Editor it is in, a code view's engine
- * (`extensionPage/viewKeys.ts`), or none.
- * What a line runs is decided by its head (`whoRuns`): DevHub's command
- * goes to main; any other line is the Editor's, and with no Editor it is
- * refused here, with why under the line. A `/` `?` line is a pattern,
- * always the Editor's: it is drawn with the matches it finds at its end
- * (`editor.incremental_search`) and offers nothing to complete.
+ * Only one thing comes from where it is opened (`LineContext`): what it
+ * runs in (`LineTarget`): the Editor that had the keys, a code view's
+ * engine (`extensionPage/viewKeys.ts`), or none. Which key opened it is
+ * not known here. A line in an Editor is the Editor's to run: it hands a
+ * line naming DevHub's command to main (`DevHubLines`, `whoRuns`). With no
+ * Editor, DevHub's command goes to main and any other is refused here, with
+ * why under the line. A `/` `?` line is a pattern, always the Editor's: it
+ * is drawn with the matches it finds at its end (`editor.incremental_search`)
+ * and offers nothing to complete. Every `:` line typed goes into the one
+ * history (`commandHistory.ts`).
  */
 
 import {
-  useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import type { CommandLineEntryWire } from "../../ipc/contract";
 import { whoRuns } from "../../model/commandLine";
 import {
@@ -32,21 +33,16 @@ import {
   type EditorCommandName,
 } from "../../model/commandLineEntries";
 import type { CmdlineKind } from "../core/cmdline";
+import type { Key } from "../core/types";
 import type { BoundCommands, SharedServices } from "../core/execute";
 import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
-import type { Rect } from "../session/layout";
 import type { LineNote } from "./controller";
 import type { LineCompleter } from "./lineFeatures";
 import { lineCompleter } from "./lineCompletion";
+import { commandTyped } from "./commandHistory";
 import { LineEditor } from "./lineEditor";
+import { lineLayer } from "./lineLayer";
 import "./editor.css";
-
-export const box = (r: Rect): CSSProperties => ({
-  left: r.x,
-  top: r.y,
-  width: r.width,
-  height: r.height,
-});
 
 /**
  * What a line typed here runs in: an Editor's current window, or a code
@@ -56,8 +52,17 @@ export const box = (r: Rect): CSSProperties => ({
 export interface LineTarget {
   handleLine(text: string): void;
   cancelLine(): void;
-  /** The line opened: where the view was, for `<Esc>` after an incsearch scrolled it. */
-  lineOpened(): void;
+  /** Whether its engine still waits for this line: one it left by itself (a click in its text) is no line to cancel. */
+  lineOpen(): boolean;
+  /** Whether the keys going to `element` leave the line open: a click in the Editor's own windows, which give the line its keys back at the next key. */
+  keepsLineAt(element: Element): boolean;
+  /**
+   * The line opened: where the view was, for `<Esc>` after an incsearch
+   * scrolled it; `line` takes a key that came to the view while it is open
+   * (the line owns the keys) and says what is typed in it. Returns its
+   * end, as the line is dropped.
+   */
+  lineOpened(line: OpenLine): () => void;
   lineEdited(): void;
   previewSearch(kind: CmdlineKind, text: string): void;
   focus(): void;
@@ -65,20 +70,28 @@ export interface LineTarget {
   lineCompletion?(): LineCompleter;
 }
 
+/** A line open, as what it runs in reaches it. */
+export interface OpenLine {
+  /** A key for the line, typed in it as its own. */
+  take(key: Key): void;
+  /** What is typed in it: the cursor's line. */
+  readonly text: string;
+}
+
 /** What the line is opened with: all that differs between where it is opened. */
 export interface LineContext {
-  /** What it runs in; none: the Editor's commands are refused, with why. */
+  /** What it runs in, decided by what had the keys; none: the Editor's commands are refused, with why. */
   readonly target: LineTarget | undefined;
   /** DevHub's commands that would do something now (main's `commandLineEntries`). */
   readonly entries: () => Promise<readonly CommandLineEntryWire[]>;
   /** The Editor's commands by name, named even where there is no Editor. */
   readonly editorCommands: readonly EditorCommandName[];
-  /** The lines of this kind run before, oldest first. */
+  /** The lines of this kind typed before, oldest first (`:`: `commandHistory`). */
   readonly history: readonly string[];
-  /** A line DevHub runs: main reads it, and a refusal opens the line again with why. */
-  readonly runDevHub: (line: string) => void;
-  /** Closed without running. */
-  readonly cancel: () => void;
+  /** With no target, a line naming DevHub's command: main reads it, and a refusal opens the line again with why. */
+  readonly runDevHub?: (line: string) => void;
+  /** Closed without running; `refocus`: the keys go back (none: they went elsewhere). */
+  readonly cancel: (refocus: boolean) => void;
   /** DevHub's commands for the line's own bindings. */
   readonly commands: BoundCommands;
   /** The registers and settings it shares: the Editor's, or the document's. */
@@ -89,18 +102,17 @@ export function CommandLine({
   kind,
   start,
   note,
-  rect,
   context,
 }: {
   readonly kind: CmdlineKind;
   readonly start: string;
   /** Why the line before failed (under it), or what a search finds (at its end). */
   readonly note: LineNote | undefined;
-  /** Where it is drawn over an Editor; none: in the flow of what holds it. */
-  readonly rect?: Rect;
   readonly context: LineContext;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  /** Close the line without running it (`leave`): when the keys go elsewhere. */
+  const leaving = useRef<((refocus: boolean) => void) | undefined>(undefined);
   const theme = useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
   /** A line refused here, opened again with it and why; a completion's failure. */
   const [again, setAgain] = useState<
@@ -115,10 +127,15 @@ export function CommandLine({
   // (a notice, another modal) hands the same one.
   const made = useRef(context);
 
-  useEffect(() => {
+  // Made as the line is committed, before the browser paints or hands out
+  // the next key: the keys typed after the one that opened it are the
+  // line's, however soon they come.
+  useLayoutEffect(() => {
     const element = root.current;
-    // The line is drawn in the Editor's font: it waits for the theme.
-    if (!element || !worn) return;
+    // Made at once, the theme worn or not: the keys typed after the one
+    // that opened it are its own (`LineEditor` wears the theme when it
+    // comes; until then the field shows nothing, `data-unworn`).
+    if (!element) return;
     const ctx = made.current;
     const editor = ctx.target;
     let entries: readonly CommandLineEntryWire[] = [];
@@ -137,6 +154,16 @@ export function CommandLine({
           setFailure(failed instanceof Error ? failed.message : String(failed));
       },
     );
+    /** Closed without running: the keys back where they were, unless they went elsewhere. */
+    const leave = (refocus: boolean) => {
+      if (!open) return;
+      open = false;
+      if (editor !== undefined) {
+        if (editor.lineOpen()) editor.cancelLine();
+        if (refocus) editor.focus();
+      }
+      ctx.cancel(refocus);
+    };
     const line = new LineEditor({
       root: element,
       history: ctx.history,
@@ -146,29 +173,31 @@ export function CommandLine({
           ? lineCompleter(table, editor?.lineCompletion?.())
           : (_text, caret) => ({ from: caret, to: caret, items: [] }),
       submit: (text) => {
-        const runner =
-          kind === ":"
-            ? whoRuns(table(), text, editor !== undefined)
-            : ({ kind: "editor" } as const);
-        if (runner.kind === "devhub") {
-          ctx.runDevHub(text);
-        } else if (runner.kind === "refused") {
+        // Run, not left: the keys going back to where it was opened are no
+        // blur that closes it (`leave`).
+        open = false;
+        if (kind === ":") commandTyped(text);
+        if (editor !== undefined) {
+          // The Editor runs it, and hands DevHub's to main (`DevHubLines`).
+          editor.handleLine(text);
+          editor.focus();
+          return;
+        }
+        if (kind !== ":")
+          throw new Error(`a ${kind} line was typed with no Editor`);
+        const runner = whoRuns(table(), text, false);
+        if (runner.kind === "refused") {
           // Refused here: the line again, with why under it.
           setAgain({ text, why: runner.message });
           bump();
-        } else {
-          if (editor === undefined)
-            throw new Error(`a ${kind} line was typed with no Editor`);
-          editor.handleLine(text);
-          editor.focus();
+          return;
         }
+        if (ctx.runDevHub === undefined)
+          throw new Error("a line with no Editor has no DevHub to run it");
+        ctx.runDevHub(text);
       },
       cancel: () => {
-        if (editor !== undefined) {
-          editor.cancelLine();
-          editor.focus();
-        }
-        ctx.cancel();
+        leave(true);
       },
       edited: (text) => {
         setAgain(undefined);
@@ -182,16 +211,26 @@ export function CommandLine({
       commands: ctx.commands,
       optionIsMeta: () => false,
     });
-    // The keyboard placed on a modal layer lands in the line (`window/keyboard.ts`).
-    element.querySelector("textarea")?.setAttribute("data-focus-home", "");
-    editor?.lineOpened();
+    line.focus();
+    leaving.current = leave;
+    const taken = editor?.lineOpened({
+      take: (key) => {
+        line.focus();
+        line.key(key);
+      },
+      get text() {
+        return line.text;
+      },
+    });
     return () => {
       open = false;
+      leaving.current = undefined;
+      taken?.();
       line.dispose();
     };
     // `again` is read when the line is made again (`serial`), not followed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, start, worn, serial]);
+  }, [kind, start, serial]);
 
   const search = kind !== ":";
   const notes = [
@@ -199,12 +238,23 @@ export function CommandLine({
     again?.why,
     failure,
   ].filter((text): text is string => text !== undefined);
-  return (
+  return createPortal(
     <div
       className="devhub-editor-page devhub-editor-cmdline"
       data-kind={search ? "search" : "command"}
-      data-placed={rect === undefined ? "flow" : "over"}
-      style={rect === undefined ? undefined : box(rect)}
+      data-unworn={worn ? undefined : ""}
+      onBlur={(event) => {
+        // The keys went elsewhere (a click outside it, another region, a
+        // sheet): closed, running nothing, as a quick input closes. A click
+        // in the Editor it runs in keeps it (`keepsLineAt`).
+        const to = event.relatedTarget;
+        if (
+          to instanceof Element &&
+          !event.currentTarget.contains(to) &&
+          made.current.target?.keepsLineAt(to) !== true
+        )
+          leaving.current?.(false);
+      }}
     >
       <div className="devhub-editor-cmdline-field">
         <span className="devhub-editor-cmdline-kind" aria-hidden="true">
@@ -232,7 +282,8 @@ export function CommandLine({
           {notes.join("\n")}
         </div>
       )}
-    </div>
+    </div>,
+    lineLayer(document),
   );
 }
 

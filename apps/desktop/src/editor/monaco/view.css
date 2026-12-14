@@ -32,49 +32,33 @@
    a space is kept; the marks are the warning colour, as faint as the kind
    allows. */
 .devhub-invisible-nbsp {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-warn, #cca700) 35%,
-    transparent
-  );
-  box-shadow: inset 0 -1px 0 var(--devhub-editor-warn, #cca700);
+  background: color-mix(in srgb, var(--severity-warning) 35%, transparent);
+  box-shadow: inset 0 -1px 0 var(--severity-warning);
 }
 
 .devhub-invisible-space {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-warn, #cca700) 22%,
-    transparent
-  );
-  box-shadow: inset 0 -1px 0 var(--devhub-editor-warn, #cca700);
+  background: color-mix(in srgb, var(--severity-warning) 22%, transparent);
+  box-shadow: inset 0 -1px 0 var(--severity-warning);
 }
 
 /* U+3000 is Japanese prose, not a mistake: a hairline box, only under 'list'. */
 .devhub-invisible-ideographic {
   box-shadow: inset 0 0 0 1px
-    color-mix(
-      in srgb,
-      var(--devhub-editor-foreground, currentColor) 18%,
-      transparent
-    );
+    color-mix(in srgb, var(--primary) 18%, transparent);
 }
 
 .devhub-invisible-zerowidth,
 .devhub-invisible-control {
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-warn, #cca700) 35%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--severity-warning) 35%, transparent);
 }
 
 .devhub-invisible-label {
   font-size: 0.7em;
   padding: 0 2px;
   margin: 0 1px;
-  border: 1px solid var(--devhub-editor-warn, #cca700);
-  border-radius: 2px;
-  color: var(--devhub-editor-warn, #cca700);
+  border: 1px solid var(--severity-warning);
+  border-radius: var(--radius-tag);
+  color: var(--severity-warning);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;

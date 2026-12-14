@@ -310,11 +310,10 @@ export function validateSchema(schemaVersion: unknown): void {
 const UUID_PATTERN =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-export const WORKSPACE_TERMINAL_SURFACE_PREFIX = "workspace-terminal:";
 /**
  * An Agent's surface.
  *
- * An Agent is a tmux session like the other two, so it is a key this channel
+ * An Agent's terminal is a PTY as a pane is, so it is a key this channel
  * answers about rather than a channel of its own. It is listed here because
  * the grammar is checked at the wire, before anything resolves it: a key this
  * function does not know is refused, so a new kind of surface has to be
@@ -323,24 +322,41 @@ export const WORKSPACE_TERMINAL_SURFACE_PREFIX = "workspace-terminal:";
 export const AGENT_SURFACE_PREFIX = "agent:";
 
 /**
- * A pane terminal's surface: a terminal opened beside a Workspace's panes
- * (`Cmd+Q V` / `S`, `devhub --tell terminal open`), by its own id.
+ * A terminal resident's surface (`model/layoutTree.ts`): a pane of a
+ * Workspace's layout, by the Workspace and the pane's id (its PTY's).
  */
-export const PANE_TERMINAL_SURFACE_PREFIX = "terminal:";
+export const RESIDENT_SURFACE_PREFIX = "resident:";
 
-/** The surface key for a pane terminal, from its id. */
-export function paneTerminalSurfaceKey(terminalId: string): string {
-	return `${PANE_TERMINAL_SURFACE_PREFIX}${terminalId}`;
+const RESIDENT_ID_PATTERN = /^r[a-z0-9]{8}$/u;
+
+/** The surface key for a Workspace's pane. */
+export function residentSurfaceKey(workspaceId: string, id: string): string {
+	return `${RESIDENT_SURFACE_PREFIX}${workspaceId}:${id}`;
 }
 
-/** The surface key for a workspace's terminal, from its workspace id. */
-export function workspaceTerminalSurfaceKey(workspaceId: string): string {
-	return `${WORKSPACE_TERMINAL_SURFACE_PREFIX}${workspaceId}`;
+/** The Workspace and pane a resident's surface key names; undefined for another key. */
+export function residentOfSurface(
+	surfaceKey: string,
+): { readonly workspaceId: string; readonly id: string } | undefined {
+	if (!surfaceKey.startsWith(RESIDENT_SURFACE_PREFIX)) return undefined;
+	const [workspaceId, id, ...rest] = surfaceKey
+		.slice(RESIDENT_SURFACE_PREFIX.length)
+		.split(":");
+	if (
+		workspaceId === undefined ||
+		id === undefined ||
+		rest.length > 0 ||
+		!UUID_PATTERN.test(workspaceId) ||
+		!RESIDENT_ID_PATTERN.test(id)
+	)
+		return undefined;
+	return { workspaceId, id };
 }
 
 /**
  * What a Workspace's terminal region (`ws:<id>`) is called where an
- * Agent's terminal is called by its id (the editor area). Its surface is `workspaceTerminalSurfaceKey`.
+ * Agent's terminal is called by its id (the editor area): the page that
+ * draws its layout (`shell/pane/PaneApp.tsx`).
  */
 export const WORKSPACE_TERMINAL_PAGE_PREFIX = "ws:";
 
@@ -349,18 +365,14 @@ export function workspaceTerminalPageId(workspaceId: string): string {
 }
 
 /**
- * The terminal region a terminal surface is drawn in, by its
- * surface key: an Agent terminal's id, or a Workspace's `ws:<id>`;
- * `undefined` for any other surface.
+ * The terminal region a terminal surface is drawn in, by its surface key:
+ * a resident's Workspace's `ws:<id>`; `undefined` for any other surface.
  */
 export function terminalIdOfSurface(surfaceKey: string): string | undefined {
-	if (surfaceKey.startsWith(PANE_TERMINAL_SURFACE_PREFIX))
-		return surfaceKey.slice(PANE_TERMINAL_SURFACE_PREFIX.length);
-	if (surfaceKey.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX))
-		return workspaceTerminalPageId(
-			surfaceKey.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length),
-		);
-	return undefined;
+	const resident = residentOfSurface(surfaceKey);
+	return resident === undefined
+		? undefined
+		: workspaceTerminalPageId(resident.workspaceId);
 }
 
 /** The Workspace a terminal page id names, or `undefined` for an Agent's terminal. */
@@ -372,19 +384,17 @@ export function workspaceOfTerminalPage(id: string): string | undefined {
 
 /**
  * Where a link clicked in a terminal came from (`LinkTarget`): an Agent's
- * terminal is the Agent's, a Workspace's terminal the Workspace's. A pane
- * terminal says nothing itself: its page does (`workspaceOfPage`).
+ * terminal is the Agent's, a Workspace's pane the Workspace's.
  */
 export function linkTargetOfSurface(
 	surfaceKey: string,
 ): { readonly workspaceId: string } | { readonly agentId: string } | undefined {
 	if (surfaceKey.startsWith(AGENT_SURFACE_PREFIX))
 		return { agentId: surfaceKey.slice(AGENT_SURFACE_PREFIX.length) };
-	if (surfaceKey.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX))
-		return {
-			workspaceId: surfaceKey.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length),
-		};
-	return undefined;
+	const resident = residentOfSurface(surfaceKey);
+	return resident === undefined
+		? undefined
+		: { workspaceId: resident.workspaceId };
 }
 
 /** The surface key for an Agent, from its Agent id. */
@@ -402,14 +412,9 @@ export function validateSurfaceKey(value: unknown): string {
 		throw new TerminalFailure("invalid_surface");
 	}
 	const valid =
-		(value.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX) &&
-			UUID_PATTERN.test(
-				value.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length),
-			)) ||
 		(value.startsWith(AGENT_SURFACE_PREFIX) &&
 			UUID_PATTERN.test(value.slice(AGENT_SURFACE_PREFIX.length))) ||
-		(value.startsWith(PANE_TERMINAL_SURFACE_PREFIX) &&
-			UUID_PATTERN.test(value.slice(PANE_TERMINAL_SURFACE_PREFIX.length)));
+		residentOfSurface(value) !== undefined;
 	if (!valid) throw new TerminalFailure("invalid_surface");
 	return value;
 }

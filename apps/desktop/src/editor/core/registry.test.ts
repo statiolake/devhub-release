@@ -153,6 +153,19 @@ describe("the built-in keymap", () => {
   });
 });
 
+describe("the built-in ex commands", () => {
+  it("each says what it does, one line: the completion menu's details have it", () => {
+    const untitled = builtinRegistry()
+      .exCommands()
+      .filter(
+        (entry) =>
+          typeof entry.title !== "string" || !/^\S[^\n]*\S$/u.test(entry.title),
+      )
+      .map((entry) => entry.name);
+    expect(untitled).toEqual([]);
+  });
+});
+
 describe("the registry checks what it is given", () => {
   const motion = (id: string, keys: string[]) =>
     defineMotion({ id, keys, type: "exclusive", run: (_ctx, c) => c.head });

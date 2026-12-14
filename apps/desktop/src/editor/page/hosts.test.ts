@@ -65,10 +65,6 @@ function pair(): [RpcChannel, RpcChannel] {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** The language item's text, as the status bar draws its parts. */
-const labelOf = (status: HostsStatus): string | undefined =>
-  status.servers?.parts.map((part) => part.text).join(", ");
-
 /** Apply a change to a text the way a server does: in order, each on the last's result. */
 function applied(text: string, eol: string, change: DocChange): string {
   let now = text;
@@ -287,6 +283,12 @@ const edit = (
     () => null,
   );
 
+/** The status items of the servers, as `name:state`. */
+const items = (status: HostsStatus): string =>
+  (status.servers?.items ?? [])
+    .map((one) => `${one.name}:${one.state}`)
+    .join(", ");
+
 describe("documents", () => {
   it("opens a buffer in the host whose servers take its language, and follows its changes in order", async () => {
     const { hosts, attach, said } = setup();
@@ -447,7 +449,7 @@ describe("documents", () => {
     hosts.state({ roles: ["machine", "toolchain"], state: "disconnected" });
     await settle();
     expect(hosts.provides(1, "hover")).toBe(false);
-    expect(hosts.status("rust", 1).hosts?.label).toBe("拡張機能ホストが切断");
+    expect(hosts.status("rust", 1).hosts?.label).toBe("ホスト切断");
     edit(model, [[1, 1, 1, 1, "z"]]);
     hosts.documents([one, doc(2, createModel("other"))]);
     hosts.documents([one, doc(2, createModel("other again"))]);
@@ -776,8 +778,9 @@ describe("features", () => {
     hosts.documents([doc(1, model)]);
     await settle();
     const status = hosts.status("rust", 1);
-    expect(labelOf(status)).toBe("rust-analyzer, clippy-ls: 失敗");
-    expect(status.servers?.tone).toBe("warning");
+    // One item a server: its name and its state's icon; the words are its tooltip's.
+    expect(items(status)).toBe("rust-analyzer:serving, clippy-ls:error");
+    expect(status.servers?.items[1]?.command).toBeUndefined();
     expect(status.servers?.detail).toContain(
       "clippy-ls（失敗、machine+toolchain）: not found",
     );
@@ -834,8 +837,7 @@ describe("features", () => {
     });
     await settle();
     const status = hosts.status("rust", 1);
-    expect(labelOf(status)).toBe("rust-analyzer, copilot: Not signed in");
-    expect(status.servers?.tone).toBe("error");
+    expect(items(status)).toBe("rust-analyzer:serving, copilot:error");
     expect(status.servers?.detail).toContain(
       "copilot（オフ、ui）: its extension withholds it: Not signed in (You are not signed into GitHub.)",
     );
@@ -843,7 +845,7 @@ describe("features", () => {
 });
 
 describe("a server's word in the status bar", () => {
-  it("is its part's text alone, the detail in the tooltip, and a button running the command its part declared (statusCommand)", async () => {
+  it("is its own item, its part's word and detail in the tooltip, a press running the command its part declared (statusCommand)", async () => {
     const { hosts, attach } = setup();
     const ui = attach("ui", [
       {
@@ -875,9 +877,19 @@ describe("a server's word in the status bar", () => {
     });
     await settle();
     const status = hosts.status("rust", 1);
-    expect(status.servers?.parts).toEqual([
-      { text: "rust-analyzer" },
-      { text: "copilot: ready", command: "ext:octo/copilot.devhub:dashboard" },
+    expect(
+      status.servers?.items.map(({ name, state, command }) => ({
+        name,
+        state,
+        command,
+      })),
+    ).toEqual([
+      { name: "rust-analyzer", state: "serving", command: undefined },
+      {
+        name: "copilot",
+        state: "serving",
+        command: "ext:octo/copilot.devhub:dashboard",
+      },
     ]);
     expect(status.servers?.detail).toContain(
       "copilot（実行中、ui）: ready\nPlan: individual\nCode completions: 12% used",
@@ -918,7 +930,7 @@ describe("a server's gate (enabledBy)", () => {
     );
     expect(new Set(asked)).toEqual(new Set(["copilot.enabled"]));
     const status = hosts.status("rust", 1);
-    expect(labelOf(status)).toBe("rust-analyzer, copilot: オフ");
+    expect(items(status)).toBe("rust-analyzer:serving, copilot:off");
     expect(status.servers?.detail).toContain(
       "copilot（オフ、ui）: copilot.enabled is false (rust, editor-settings.toml)",
     );
@@ -930,7 +942,9 @@ describe("a server's gate (enabledBy)", () => {
     off = undefined;
     hosts.documents([gated()]);
     await settle();
-    expect(labelOf(hosts.status("rust", 1))).toBe("rust-analyzer, copilot");
+    expect(items(hosts.status("rust", 1))).toBe(
+      "rust-analyzer:serving, copilot:serving",
+    );
     off = "this buffer";
     hosts.documents([gated()]);
     await settle();
@@ -1040,8 +1054,10 @@ describe("a server's messages and :lsp (LS1)", () => {
       done: false,
     });
     await settle();
-    expect(labelOf(hosts.status("rust", 1))).toBe(
-      "rust-analyzer: Indexing 40%",
+    // At work: its icon turns; the work is its tooltip's.
+    expect(items(hosts.status("rust", 1))).toBe("rust-analyzer:busy");
+    expect(hosts.status("rust", 1).servers?.items[0]?.detail).toContain(
+      "Indexing 40%",
     );
     host.rpc.notify("lsp/progress", {
       server: "rust-analyzer",
@@ -1050,7 +1066,7 @@ describe("a server's messages and :lsp (LS1)", () => {
       done: true,
     });
     await settle();
-    expect(labelOf(hosts.status("rust", 1))).toBe("rust-analyzer");
+    expect(items(hosts.status("rust", 1))).toBe("rust-analyzer:serving");
     expect(await hosts.act("lsp/stop", null)).toEqual(["rust-analyzer"]);
     hosts.knowsServer("rust-analyzer");
     expect(hosts.serverNames()).toEqual(["rust-analyzer"]);
@@ -1088,13 +1104,13 @@ describe("how the servers stand for a buffer (:lsp info, the status item)", () =
     expect(hosts.view(1, "go").problems).toEqual([
       "machine+toolchain: the host is starting: its servers are not known yet",
     ]);
-    // A buffer whose language no server takes: the status item says why
-    // there are none, in the warning's colour.
+    // A buffer whose language no server takes: the language item says why
+    // there are none (its tooltip), in the warning's colour.
     expect(hosts.status("go", 1).servers).toEqual({
-      parts: [{ text: "言語サーバーなし" }],
+      items: [],
       detail:
         "machine+toolchain: the host is starting: its servers are not known yet",
-      tone: "warning",
+      problems: true,
     });
     const host = attach(["machine", "toolchain"], []);
     hosts.state({ roles: ["machine", "toolchain"], state: "running" });
@@ -1125,8 +1141,8 @@ describe("how the servers stand for a buffer (:lsp info, the status item)", () =
       ["gopls", "settings", "none"],
     ]);
     const status = hosts.status("go", 1);
-    expect(labelOf(status)).toBe("gopls: 未起動");
-    expect(status.servers?.tone).toBe("warning");
+    expect(items(status)).toBe("gopls:warning");
+    expect(status.servers?.problems).toBe(true);
     expect(status.servers?.detail).toContain(
       "machine+toolchain: settings.toml: editor は拒否されました",
     );

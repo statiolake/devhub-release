@@ -17,6 +17,7 @@ import { defaultConfig } from "../../model/config.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSessions } from "../agent/sessions.js";
+import { tmuxPtyServers } from "../pty/tmux/tmuxPtyServer.js";
 import { AppModel } from "../../model/appModel.js";
 import {
 	AgentProfile,
@@ -35,12 +36,12 @@ import {
 } from "../agent/conversation/limitResumeTestKit.js";
 import { wireAgents } from "./agentWiring.js";
 import { LOCAL_CADENCE } from "../runtime/local.js";
-import { TerminalRuntimes } from "./terminalRuntimes.js";
+import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
 import { remoteCliBinDirectory } from "../terminal/launcher.js";
 import { TerminalSurfaces } from "../terminal/surfaces.js";
 import { portFailure, workspaceTarget } from "../terminal/ports.js";
 import type { AttachmentManager } from "../terminal/attachments.js";
-import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { FakePtyServer } from "../pty/fakePtyServer.js";
 import type { PtyLaunch, PtyPlan } from "../terminal/pty.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { NO_USER_TMUX_CONFIG } from "../runtime/runtime.js";
@@ -249,6 +250,7 @@ function machines(): {
 			effectiveSocketName: "devhub",
 			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
+			owner: "0123456789abcdef0123456789abcdef",
 			installDevhubCommand: async (host) => {
 				installs.push(host.id);
 			},
@@ -343,6 +345,7 @@ describe("one tmux adapter per machine", () => {
 			effectiveSocketName: "devhub",
 			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
+			owner: "0123456789abcdef0123456789abcdef",
 			installDevhubCommand: async (host) => {
 				installs.push(host.id);
 				await gate;
@@ -389,8 +392,8 @@ describe("one tmux adapter per machine", () => {
 describe("a round about one machine", () => {
 	it("asks that machine, and never the other", async () => {
 		const { a, b, runtimes } = machines();
-		const sessions = new AgentSessions((machine) =>
-			runtimes.for(machine === a.id ? a : b),
+		const sessions = new AgentSessions(
+			tmuxPtyServers((machine) => runtimes.for(machine === a.id ? a : b)),
 		);
 		// The answer is a refusal — this fake speaks no tmux — and that is not
 		// what is being asserted. Which machine was asked is.
@@ -402,8 +405,8 @@ describe("a round about one machine", () => {
 
 	it("launches an Agent on the machine its Workspace is on", async () => {
 		const { a, b, runtimes } = machines();
-		const sessions = new AgentSessions((machine) =>
-			runtimes.for(machine === a.id ? a : b),
+		const sessions = new AgentSessions(
+			tmuxPtyServers((machine) => runtimes.for(machine === a.id ? a : b)),
 		);
 		await expect(
 			sessions.launch({
@@ -412,6 +415,7 @@ describe("a round about one machine", () => {
 				workspaceId: "00000000-0000-4000-8000-0000000000w1",
 				root: "/srv/api",
 				command: { file: "claude", args: [], env: {} },
+				runs: "cli",
 			}),
 		).rejects.toThrow();
 		expect(b.execs.length).toBeGreaterThan(0);
@@ -420,16 +424,11 @@ describe("a round about one machine", () => {
 
 	it("sends an Agent's text to the machine that Agent is on", async () => {
 		const { a, b, runtimes } = machines();
-		const sessions = new AgentSessions((machine) =>
-			runtimes.for(machine === a.id ? a : b),
+		const sessions = new AgentSessions(
+			tmuxPtyServers((machine) => runtimes.for(machine === a.id ? a : b)),
 		);
 		await expect(
-			sessions.inject(
-				b.id,
-				"00000000-0000-4000-8000-0000000000a1",
-				"00000000-0000-4000-8000-0000000000w1",
-				"hello",
-			),
+			sessions.inject(b.id, "00000000-0000-4000-8000-0000000000a1", "hello"),
 		).rejects.toThrow();
 		expect(b.execs.length).toBeGreaterThan(0);
 		// An injection that reached the wrong machine would be typed into
@@ -468,13 +467,15 @@ describe("the Agent pane's client", () => {
 				detachTarget: vi.fn(),
 			} as unknown as AttachmentManager,
 		});
-		await expect(
-			surfaces.closeWorkspace({
+		await surfaces
+			.sessionExists({
+				kind: "resident",
 				machine: b.id,
 				workspaceId: "00000000-0000-4000-8000-0000000000w1",
+				residentId: "rabcd1234",
 				root: "/srv/api",
-			}),
-		).rejects.toThrow();
+			})
+			.catch(() => undefined);
 		expect(asked).toEqual([b.id]);
 	});
 });
@@ -512,6 +513,7 @@ describe("an adapter for a machine with no tmux", () => {
 			effectiveSocketName: "devhub",
 			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
+			owner: "0123456789abcdef0123456789abcdef",
 			installDevhubCommand: async () => {},
 		});
 		const adapter = await runtimes.for(b);
@@ -603,27 +605,18 @@ function twoMachineModel(
 }
 
 describe("a reconcile round is about one machine's Agents", () => {
-	/**
-	 * A tmux adapter that lists whatever this machine was told to have.
-	 *
-	 * Only the three methods a round reaches, because the round is what is
-	 * under test: an adapter that also answered the protocol would be a second
-	 * tmux to keep true, and the assertion here is about which Agents a round
-	 * *judges*, not about what tmux says.
-	 */
-	function adapterListing(agentIds: readonly string[]): TmuxTerminalRuntime {
-		return {
-			adapterAvailable: true,
-			agentRound: () =>
-				Promise.resolve({
-					marker: "owned",
-					agents: agentIds.map((agentId) => ({
-						record: { kind: "agent", agentId, workspaceId: "w" },
-						activity: "1",
-					})),
-					screens: new Map(),
-				}),
-		} as unknown as TmuxTerminalRuntime;
+	/** A machine's PTY server that has whatever this machine was told to have. */
+	function serverWith(agentIds: readonly string[]): FakePtyServer {
+		const server = new FakePtyServer();
+		for (const agentId of agentIds)
+			void server.spawn({
+				id: agentId,
+				owner: { kind: "agent", agentId },
+				workspaceId: "w",
+				root: "/",
+				keepAfterExit: false,
+			});
+		return server;
 	}
 
 	it("leaves the other machine's Agents exactly where they were", async () => {
@@ -631,8 +624,8 @@ describe("a reconcile round is about one machine's Agents", () => {
 		const THERE = "00000000-0000-4000-8000-00000000000b";
 		const model = twoMachineModel(HERE, THERE);
 		wireAgents({
-			runtimeFor: (machine) =>
-				Promise.resolve(adapterListing(machine === "local" ? [HERE] : [THERE])),
+			ptys: (machine) =>
+				Promise.resolve(serverWith(machine === "local" ? [HERE] : [THERE])),
 			model: () => model.model,
 			machineOf: (workspaceId) => model.machineOf(workspaceId),
 			machineRuntime: noGuiAgentHere,
@@ -682,10 +675,11 @@ describe("a launch the Agent port refuses", () => {
 			"00000000-0000-4000-8000-00000000000b",
 		);
 		wireAgents({
-			runtimeFor: () =>
-				Promise.resolve({
-					launchAgent: () => Promise.reject(portFailure("conflict")),
-				} as unknown as TmuxTerminalRuntime),
+			ptys: () => {
+				const server = new FakePtyServer();
+				server.spawn = () => Promise.reject(portFailure("conflict"));
+				return Promise.resolve(server);
+			},
 			model: () => model.model,
 			machineOf: (workspaceId) => model.machineOf(workspaceId),
 			machineRuntime: noGuiAgentHere,

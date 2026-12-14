@@ -85,7 +85,12 @@ export interface Signature {
 
 export interface CommandDeclaration {
   readonly name: string;
-  readonly title: string;
+  /** What it does. None declared: its help and its completion say its usage only. */
+  readonly title?: string;
+  /** Where it belongs (`ワークスペース`, `エディタ`): said in its help, beside the completion menu. */
+  readonly category?: string;
+  /** The keys in effect that reach it, written out (`⌘Q f`): the binding table's. */
+  readonly keys?: readonly string[];
   /** The shortest prefix of `name` that names it (Vim's `:s`). */
   readonly abbreviation?: string;
   /** What must be there to run it: an Editor, a Workspace, or nothing. */
@@ -815,14 +820,31 @@ export function readArgs(
 
 // ---- help -------------------------------------------------------------------------
 
-/** A command's usage: one line per signature, from its declaration. */
-export function helpText(command: CommandDeclaration): string {
+/** What a command is: what it does and the keys that reach it, from its declaration. */
+function aboutLines(command: CommandDeclaration): readonly string[] {
+  return [
+    ...(command.title === undefined ? [] : [command.title]),
+    ...(command.keys === undefined || command.keys.length === 0
+      ? []
+      : [`キー: ${command.keys.join(", ")}`]),
+  ];
+}
+
+/** `tabN[ext]`: the name with what may be left out in brackets, as Vim's help writes it. */
+function abbreviated(command: CommandDeclaration): string {
+  const short = command.abbreviation;
+  return short === undefined || short === command.name
+    ? command.name
+    : `${short}[${command.name.slice(short.length)}]`;
+}
+
+/** How it is typed: one line per signature, or an own line's one. */
+function usageLines(command: CommandDeclaration): readonly string[] {
   if (command.ownLine === true)
     return [
-      command.title,
-      `:${command.range === true ? "[range]" : ""}${command.name} …`,
-    ].join("\n");
-  const lines = [command.title];
+      `:${command.range === true ? "[range]" : ""}${abbreviated(command)} …`,
+    ];
+  const lines: string[] = [];
   for (const signature of signaturesOf(command)) {
     lines.push(
       `${signatureText(command, signature)}${
@@ -837,7 +859,37 @@ export function helpText(command: CommandDeclaration): string {
     for (const p of signature.positionals ?? [])
       if (p.title !== undefined) lines.push(`    ${p.name}: ${p.title}`);
   }
-  return lines.join("\n");
+  return lines;
+}
+
+/** A command's help (`--help`): what it is, then its usage, from its declaration. */
+export function helpText(command: CommandDeclaration): string {
+  return [...aboutLines(command), ...usageLines(command)].join("\n");
+}
+
+/**
+ * The same help as completion's details: its usage, the details panel's
+ * code line (as an LSP item's `detail` is its signature) ...
+ */
+export function helpUsage(command: CommandDeclaration): string {
+  return usageLines(command).join("\n");
+}
+
+/**
+ * ... and, under it, what it does, where it belongs and the keys that reach
+ * it (Markdown, as an LSP item's documentation), in the UI's type.
+ */
+export function helpMarkdown(command: CommandDeclaration): string {
+  const facts = [
+    ...(command.category === undefined ? [] : [command.category]),
+    ...(command.keys === undefined || command.keys.length === 0
+      ? []
+      : [`キー: ${command.keys.map((key) => `\`${key}\``).join(", ")}`]),
+  ];
+  return [
+    ...(command.title === undefined ? [] : [command.title]),
+    ...(facts.length === 0 ? [] : [facts.join(" · ")]),
+  ].join("\n\n");
 }
 
 // ---- completion -------------------------------------------------------------------
@@ -846,7 +898,21 @@ export interface CompletionItem {
   /** What replaces the part being typed. */
   readonly insert: string;
   readonly label: string;
+  /**
+   * What it is, as LSP names a completion's kind (`function`, `property`,
+   * `enummember`, `field`, `keyword`, `file`, `folder`, ...): the menu's
+   * icon, as an Editor completion's.
+   */
+  readonly kind?: string;
+  /**
+   * A short second column at the row's right (a key, a value): what tells
+   * the rows apart, never what every row would say alike.
+   */
   readonly detail?: string;
+  /** The details panel's first line, as code: a usage, a signature. */
+  readonly signature?: string;
+  /** What it does or means, at length (Markdown): the details panel under the signature. */
+  readonly description?: string;
 }
 
 export interface Completions {
@@ -892,7 +958,10 @@ function valueItems(
   return schemaWords(schema).map((v) => ({
     insert: v,
     label: v,
-    ...(schema.description === undefined ? {} : { detail: schema.description }),
+    kind: "enummember",
+    ...(schema.description === undefined
+      ? {}
+      : { description: schema.description }),
   }));
 }
 
@@ -915,6 +984,7 @@ function keyItems(
       .map(([key, p]) => ({
         insert: `"${key}": `,
         label: key,
+        kind: "field",
         detail: `${describeSchema(p.schema)}${p.optional === true ? " (optional)" : ""}`,
       })),
   };
@@ -937,16 +1007,33 @@ export function complete(
   const head = readHead(table, before);
   const typingName = head.command === undefined || caret <= head.nameEnd;
   if (typingName) {
-    const items = table
-      .all()
-      .map((c) => ({ insert: c.name, label: c.name, detail: c.title }));
+    // A row is the command's name and its first key at the right (where
+    // it belongs would read alike on most rows: it is the details'); its
+    // usage and help beside the menu; matched by name, what it does and
+    // where it belongs.
+    const all = table.all();
+    const words = new Map(
+      all.map((c) => [c.name, `${c.title ?? ""} ${c.category ?? ""}`]),
+    );
+    const items = all.map((c) => {
+      const detail = c.keys?.[0];
+      const description = helpMarkdown(c);
+      return {
+        insert: c.name,
+        label: c.name,
+        kind: c.needs === "editor" ? "method" : "function",
+        ...(detail === undefined ? {} : { detail }),
+        signature: helpUsage(c),
+        ...(description === "" ? {} : { description }),
+      };
+    });
     return {
       from: head.nameStart,
       to: caret,
       items: ranked(
         items,
         before.slice(head.nameStart),
-        (item) => `${item.label} ${item.detail ?? ""}`,
+        (item) => `${item.label} ${words.get(item.insert) ?? ""}`,
       ),
     };
   }
@@ -1015,7 +1102,8 @@ export function complete(
           items.push({
             insert: `--${f.name}`,
             label: `--${f.name}`,
-            ...(f.title === undefined ? {} : { detail: f.title }),
+            kind: "keyword",
+            ...(f.title === undefined ? {} : { description: f.title }),
           });
       continue;
     }

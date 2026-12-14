@@ -7,6 +7,7 @@ import {
   FLOAT_MAX_WIDTH,
   floatKey,
   floatParts,
+  sections,
   floatText,
   placeFloat,
   scrolled,
@@ -117,6 +118,29 @@ describe("floatParts and floatText", () => {
         { kind: "markdown", text: "A thing." },
       ]),
     ).toBe("```ts\nlet a\n```\n\nA thing.");
+  });
+});
+
+describe("sections", () => {
+  it("sets a leading signature apart, and cuts at each thematic break", () => {
+    const parts = floatParts(
+      "```go\nvar i int\n```\nThe count.\n\n---\n\nfrom another server",
+    );
+    expect(sections(parts)).toEqual([
+      [{ kind: "code", language: "go", text: "var i int" }],
+      [{ kind: "markdown", text: "The count.\n" }],
+      [{ kind: "markdown", text: "\nfrom another server" }],
+    ]);
+  });
+
+  it("keeps code inside the prose in its section, and drops empty ones", () => {
+    const parts = floatParts("intro\n```ts\na\n```\n***\n");
+    expect(sections(parts)).toEqual([
+      [
+        { kind: "markdown", text: "intro" },
+        { kind: "code", language: "ts", text: "a" },
+      ],
+    ]);
   });
 });
 

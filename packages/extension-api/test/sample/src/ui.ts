@@ -113,7 +113,7 @@ const part: PartModule = {
         ]);
         if (answer === "yes") ctx.log.info(`open ${args.join(" ")}`);
       },
-      () => ["now", "later"],
+      { title: "Open it", complete: () => ["now", "later"] },
     );
     const log = logger(ctx).child("ui");
     log.info((await exec(ctx, ["gh", "--version"])).stdout);

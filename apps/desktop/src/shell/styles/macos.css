@@ -1,3 +1,7 @@
+/* `.mac-severity` and `.mac-icon-*` are codicons (`docs/design-language.md`,
+   "Icons"): the copy Monaco ships, which a page that draws them loads in
+   its entry (`monaco-editor/features/codicon/register`; the Editor's page,
+   `editor/page/mount.tsx`). */
 /*
  * The AppKit shapes DevHub's own surfaces are built from.
  *
@@ -20,26 +24,26 @@
  * an alert's message.
  */
 .mac {
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--primary);
 }
 
 .mac-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
   letter-spacing: -0.01em;
 }
 
 .mac-message {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--secondary);
   line-height: 1.35;
 }
 
 .mac-caption {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--secondary);
   line-height: 1.3;
 }
@@ -48,7 +52,7 @@
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 
 /* --------------------------------------------------------------- buttons */
@@ -62,15 +66,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 22px;
-  padding: 2px 13px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   border: 1px solid var(--line-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: var(--raised);
   box-shadow: var(--shadow-raised);
   color: var(--primary);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--text-body);
+  font-weight: var(--weight-regular);
 }
 
 .mac-button:hover:not(:disabled) {
@@ -89,7 +93,7 @@
   border-color: transparent;
   background: var(--accent);
   color: var(--accent-ink);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .mac-button.default:hover:not(:disabled) {
@@ -99,14 +103,14 @@
 
 .mac-button.destructive {
   border-color: transparent;
-  background: var(--danger);
-  color: #ffffff;
-  font-weight: 500;
+  background: var(--severity-error);
+  color: var(--ink-on-strong);
+  font-weight: var(--weight-medium);
 }
 
 .mac-button.destructive:hover:not(:disabled) {
   filter: brightness(1.08);
-  background: var(--danger);
+  background: var(--severity-error);
 }
 
 .mac-button.plain {
@@ -123,15 +127,30 @@
   justify-content: center;
   width: 20px;
   height: 20px;
+  /* The browser pads a button 1px 6px: in a 20px square that leaves the
+     glyph 8px. */
+  padding: 0;
+  flex: none;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--secondary);
+}
+
+/* Its glyph at the small icon size, in the button's ink; how the glyph is
+   drawn (a codicon's fill, a line drawing's stroke) is the glyph's own. */
+.mac-icon-button svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
 }
 
 .mac-icon-button:hover:not(:disabled) {
   background: var(--wash);
   color: var(--primary);
+}
+
+.mac-icon-button:active:not(:disabled) {
+  background: var(--wash-strong);
 }
 
 .mac-icon-button:disabled {
@@ -146,20 +165,26 @@
  */
 .mac-field,
 .mac-popup {
-  min-height: 22px;
-  padding: 2px 7px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
   border: 1px solid var(--line-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: var(--surface);
-  box-shadow: inset 0 1px 1px
-    light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.3));
   color: var(--primary);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-family: inherit;
 }
 
-.mac-field:focus-visible,
-.mac-popup:focus-visible,
+/* A field that has the keyboard: its edge, and only its edge, takes the
+   accent (`--focus-edge`, the token layer's one rule for it): no second box
+   drawn round it, no glow. */
+.mac-field:focus,
+.mac-popup:focus-visible {
+  border-color: var(--focus-ring);
+  outline: none;
+  box-shadow: var(--focus-edge);
+}
+
 .mac-button:focus-visible,
 .mac-icon-button:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -174,7 +199,7 @@
  */
 .mac-popup {
   appearance: none;
-  padding-right: 24px;
+  padding-right: var(--space-6);
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2710%27%20height%3D%2716%27%20viewBox%3D%270%200%2010%2016%27%3E%3Cpath%20d%3D%27M2%206.5%205%203.5%208%206.5M2%209.5%205%2012.5%208%209.5%27%20fill%3D%27none%27%20stroke%3D%27%236b6b6b%27%20stroke-width%3D%271.5%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E");
   background-repeat: no-repeat;
   background-position: right 6px center;
@@ -209,9 +234,9 @@
   width: 38px;
   height: 22px;
   appearance: none;
-  border-radius: 11px;
+  border-radius: var(--radius-panel);
   background: var(--wash-strong);
-  transition: background 120ms ease;
+  transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .mac-switch::after {
@@ -222,9 +247,9 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-  transition: transform 120ms ease;
+  background: var(--thumb);
+  box-shadow: 0 1px 2px var(--float-shadow-near);
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .mac-switch:checked {
@@ -272,15 +297,14 @@
   background: var(--wash);
 }
 
+/* The selected row: a quiet wash of the accent under the ink, as Atom's
+   select list and the Editor's completion menu draw it
+   (`docs/design-language.md`, "Selection") — one rule for every list a
+   person picks from. */
 .mac-list-row[aria-selected="true"],
 .mac-list-row.is-selected {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.mac-list-row[aria-selected="true"] .mac-caption,
-.mac-list-row.is-selected .mac-caption {
-  color: color-mix(in srgb, var(--accent-ink) 78%, transparent);
+  background: var(--select-wash);
+  color: var(--primary);
 }
 
 .mac-list-glyph {
@@ -288,18 +312,13 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 16px;
+  width: var(--icon-size);
   color: var(--accent);
 }
 
-.mac-list-row[aria-selected="true"] .mac-list-glyph,
-.mac-list-row.is-selected .mac-list-glyph {
-  color: var(--accent-ink);
-}
-
 .mac-list-glyph svg {
-  width: 14px;
-  height: 14px;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.4;
@@ -371,7 +390,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  background: light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.42));
+  background: var(--scrim);
   z-index: var(--z-sheet);
 }
 
@@ -379,7 +398,7 @@
   width: 420px;
   margin-top: 22vh;
   padding: var(--space-5);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--raised);
   box-shadow: var(--shadow-dialog);
   animation: mac-alert-in 140ms ease-out;
@@ -431,14 +450,14 @@
   display: flex;
   justify-content: space-between;
   gap: var(--space-4);
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--secondary);
 }
 
 /* Voice input's confirmation: the promise under the facts it is about. */
 .voice-consent-local {
   margin: var(--space-2) 0 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--secondary);
 }
@@ -458,7 +477,7 @@
 .mac-sheet {
   width: min(560px, 92vw);
   margin-top: 0;
-  border-radius: 0 0 12px 12px;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
   background: var(--raised);
   box-shadow: var(--shadow-dialog);
   animation: mac-sheet-in 160ms ease-out;
@@ -507,15 +526,15 @@
 
 .mac-empty-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
   color: var(--secondary);
 }
 
 .mac-empty-message {
   margin: 0;
   max-width: 42ch;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--tertiary);
   line-height: 1.4;
 }
@@ -530,7 +549,7 @@
    the title the primary ink, and what the reader may want to quote can be
    selected. */
 .mac-empty[data-tone="failure"] .mac-empty-glyph {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .mac-empty[data-tone="failure"] .mac-empty-title {
@@ -551,7 +570,7 @@
   width: min(460px, 100%);
   margin-top: var(--space-2);
   text-align: start;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--tertiary);
 }
 
@@ -614,7 +633,7 @@
 
 @media (prefers-reduced-transparency: reduce) {
   .mac-scrim {
-    background: light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.6));
+    background: var(--scrim-strong);
   }
 }
 
@@ -771,8 +790,8 @@
   margin: 0;
   min-width: 0;
   color: var(--primary);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -841,14 +860,6 @@
   clip-path: inset(50%);
 }
 
-/* The command line's sheet (`PickerApp.tsx`): the command line
-   (`editor/page/CommandLine.tsx`) in the flow of the sheet, drawn as it is
-   over an Editor. */
-.command-line-sheet {
-  padding: var(--space-2);
-  overflow: visible;
-}
-
 .picker-search-glyph {
   flex: none;
   width: 15px;
@@ -867,7 +878,7 @@
   border: 0;
   background: none;
   color: var(--primary);
-  font-size: 17px;
+  font-size: var(--text-title);
   font-family: inherit;
 }
 
@@ -964,7 +975,7 @@
 }
 
 .picker-note-failure {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 /* A step that is doing rather than asking: the spinner and what it is doing,
@@ -1009,13 +1020,13 @@
   width: 100%;
   padding: var(--space-2);
   border: 1px solid var(--line-soft);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--primary);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.5;
   resize: none;
   white-space: pre-wrap;
@@ -1048,14 +1059,14 @@
 .chord-help-title {
   margin: 0;
   padding: var(--space-4) var(--space-4) 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
 }
 
 .chord-help-note {
   margin: 0;
   padding: 2px var(--space-4) var(--space-3);
-  color: var(--text-secondary);
+  color: var(--secondary);
 }
 
 .chord-help-rows {
@@ -1073,7 +1084,7 @@
   display: flex;
   gap: var(--space-3);
   align-items: baseline;
-  padding: 3px var(--space-4);
+  padding: var(--space-1) var(--space-4);
 }
 
 .chord-help-keys {
@@ -1081,28 +1092,19 @@
   min-width: 148px;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .chord-help-keys kbd {
   font-family: var(--font-ui);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 11px;
-  padding: 1px 5px;
+  font-size: var(--text-caption);
+  padding: 1px var(--space-1);
   border: 1px solid var(--line-soft);
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: var(--chrome);
   white-space: nowrap;
-}
-
-/* On the selected row the keycap sits on the accent, not on the sheet: its
-   ground is the row's own ink, faint, so the text stays the ink on accent. */
-.mac-list-row[aria-selected="true"] .chord-help-keys kbd,
-.mac-list-row.is-selected .chord-help-keys kbd {
-  color: var(--accent-ink);
-  border-color: color-mix(in srgb, var(--accent-ink) 45%, transparent);
-  background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
 }
 
 .chord-help-label {
@@ -1112,7 +1114,7 @@
 /* What has to be selected for the row to do anything, where there is such a
    condition — so "why did that key do nothing" has an answer on the page. */
 .chord-help-needs {
-  color: var(--text-secondary);
+  color: var(--secondary);
 }
 
 .chord-help-footer {
@@ -1157,21 +1159,15 @@
   scrollbar-gutter: stable;
   padding: var(--space-3) var(--space-4);
   border-left: 1px solid var(--line-soft);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 /* The characters the query matched, in a row's name and its description:
-   the accent's ink, bold — as VS Code's Quick Open marks them. */
+   semibold in the accent, on every row — the completion menu's marks
+   (Atom's autocomplete, VS Code's Quick Open). */
 .picker-mark {
-  font-weight: 700;
+  font-weight: var(--weight-semibold);
   color: var(--accent);
-}
-
-/* On the selected row the accent is the background: the marks keep the
-   row's ink and stay bold. */
-.mac-list-row[aria-selected="true"] .picker-mark,
-.mac-list-row.is-selected .picker-mark {
-  color: inherit;
 }
 
 /* What a row says after its name on the same line: a file's folder, a
@@ -1256,7 +1252,7 @@
 
 .session-preview-person .session-preview-text {
   color: var(--primary);
-  font-weight: 510;
+  font-weight: var(--weight-medium);
 }
 
 .session-preview-agent .session-preview-text {
@@ -1300,8 +1296,8 @@
 .mcp-detail-name,
 .mcp-sign-in-title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 590;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
 }
 
 .mcp-detail-facts {
@@ -1321,7 +1317,7 @@
 }
 
 .mcp-detail-error {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .mcp-detail-actions,
@@ -1349,7 +1345,7 @@
   margin: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-autospace: no-autospace;
@@ -1410,7 +1406,7 @@
   height: 14px;
   margin-top: 2px;
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-tag);
   background: var(--surface);
 }
 
@@ -1442,11 +1438,11 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-2);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .trust-review-kind {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 /* Checked by another row's "everything under": shown, not toggled here. */
@@ -1492,4 +1488,164 @@
 
 .trust-review .mac-button:focus-visible {
   outline-offset: 0;
+}
+
+/* ------------------------------------------- floats over code (popover) */
+
+/*
+ * A float (`docs/design-language.md`, "Float"): what stands over code for a
+ * moment — the Editor's hover, its completion menu and that menu's details,
+ * signature help, a diagnostic's float. One surface, one edge, one corner,
+ * one shadow, wherever it is mounted; the surfaces that compose it set only
+ * their size and their content.
+ */
+.mac-float {
+  box-sizing: border-box;
+  color: var(--primary);
+  background: var(--material-float);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--float-radius);
+  box-shadow: var(--float-shadow);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+/* A float with the keys: its edge is the accent, flush. */
+.mac-float[data-focused] {
+  border-color: var(--focus-ring);
+}
+
+/* Its sections (a signature, the prose, a diagnostic) are set apart by a
+   hairline across the float, as VS Code's hover sets its parts. */
+.mac-float-section + .mac-float-section {
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.mac-float-section {
+  padding: var(--space-1) var(--space-2);
+}
+
+/* Code in a float: the code role, a size under the prose. */
+.mac-float-code {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+/* ------------------------------------------------------------ severity */
+
+/*
+ * A severity's icon (`docs/design-language.md`, "Severity"): a codicon in
+ * its severity's colour — the Editor's gutter sign, an inline diagnostic,
+ * a float's diagnostic, a notice. Never a letter.
+ */
+.mac-severity::before {
+  display: inline-block;
+  width: 1em;
+  font: normal normal normal var(--icon-size-small) / 1 codicon;
+  text-align: center;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mac-severity-error {
+  --severity: var(--severity-error);
+  --severity-wash: var(--severity-error-wash);
+}
+.mac-severity-warning {
+  --severity: var(--severity-warning);
+  --severity-wash: var(--severity-warning-wash);
+}
+.mac-severity-info {
+  --severity: var(--severity-info);
+  --severity-wash: var(--severity-info-wash);
+}
+.mac-severity-hint {
+  --severity: var(--severity-hint);
+  --severity-wash: var(--severity-hint-wash);
+}
+
+.mac-severity {
+  color: var(--severity);
+}
+
+.mac-severity-error::before {
+  content: "\ea87"; /* codicon error */
+}
+.mac-severity-warning::before {
+  content: "\ea6c"; /* codicon warning */
+}
+.mac-severity-info::before {
+  content: "\ea74"; /* codicon info */
+}
+.mac-severity-hint::before {
+  content: "\ea61"; /* codicon lightbulb */
+}
+
+/* --------------------------------------------------------- status items */
+
+/*
+ * A status bar item (`docs/design-language.md`, "Status bar and the message line"): an icon and
+ * a word or a count, never a sentence. A state is its icon and its tone;
+ * the details are what the item opens (a click, or the same command by
+ * name), and its tooltip.
+ */
+.mac-status-item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+button.mac-status-item:hover {
+  background: var(--wash);
+}
+
+button.mac-status-item:active {
+  background: var(--wash-strong);
+}
+
+.mac-status-item[data-tone="error"] {
+  color: var(--severity-error);
+}
+.mac-status-item[data-tone="warning"] {
+  color: var(--severity-warning);
+}
+
+/* An item's icon: a codicon, the item's colour. */
+.mac-icon::before {
+  display: inline-block;
+  font: normal normal normal var(--icon-size-small) / 1 codicon;
+  -webkit-font-smoothing: antialiased;
+}
+.mac-icon-check::before {
+  content: "\eab2";
+}
+.mac-icon-loading::before {
+  content: "\eb19";
+}
+.mac-icon-circle-slash::before {
+  content: "\eabd";
+}
+.mac-icon-server::before {
+  content: "\eb50";
+}
+.mac-icon-record::before {
+  content: "\eba7";
+}
+.mac-icon-clock::before {
+  content: "\ea82";
+}
+.mac-icon-plug::before {
+  content: "\eb2d";
 }

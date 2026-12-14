@@ -1108,8 +1108,8 @@ processes under the app by `ps`, by type, 15 s after each step. "Before" is
   of the document's renderer (threads, not processes); a Mermaid diagram
   in a frame of another site, a renderer of its own once a conversation
   draws one.
-- The cost moved to one thread is guarded in the pty stage
-  (`test/latency`): a key in a terminal or in Monaco while three
+- The cost moved to one thread is guarded in `test:pty`
+  (`test/latency`, locally the `latency` stage): a key in a terminal or in Monaco while three
   conversations stream (`docs/decisions/window.md`, "The latency guard").
   It catches a cost at each frame on that thread; it does not show the
   workers to be needed for its stream, and a long derivation drawn again

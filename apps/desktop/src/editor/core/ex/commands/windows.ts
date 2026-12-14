@@ -60,6 +60,7 @@ function split(
 
 export const splitWindowEx = defineEx({
   name: "split",
+  title: "ウィンドウを上下に分割する",
   range: "number",
   abbrev: "sp",
   bar: true,
@@ -70,6 +71,7 @@ export const splitWindowEx = defineEx({
 
 export const vsplitWindowEx = defineEx({
   name: "vsplit",
+  title: "ウィンドウを左右に分割する",
   range: "number",
   abbrev: "vs",
   bar: true,
@@ -80,6 +82,7 @@ export const vsplitWindowEx = defineEx({
 
 export const newWindowEx = defineEx({
   name: "new",
+  title: "上下に分割し、新しい空のバッファを開く",
   range: "number",
   bar: true,
   args: "raw",
@@ -89,6 +92,7 @@ export const newWindowEx = defineEx({
 
 export const vnewWindowEx = defineEx({
   name: "vnew",
+  title: "左右に分割し、新しい空のバッファを開く",
   range: "number",
   abbrev: "vne",
   bar: true,
@@ -103,6 +107,7 @@ function close(ctx: ExContext, force: boolean): void {
 
 export const quit = defineEx({
   name: "quit",
+  title: "このウィンドウを閉じる",
   abbrev: "q",
   bang: true,
   bar: true,
@@ -112,6 +117,7 @@ export const quit = defineEx({
 
 export const closeEx = defineEx({
   name: "close",
+  title: "このウィンドウを閉じる（:quit と同じ）",
   abbrev: "clo",
   bang: true,
   bar: true,
@@ -121,6 +127,7 @@ export const closeEx = defineEx({
 
 export const only = defineEx({
   name: "only",
+  title: "ほかのウィンドウをすべて閉じる",
   abbrev: "on",
   bang: true,
   bar: true,
@@ -150,6 +157,7 @@ function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
 
 export const writeQuit = defineEx({
   name: "wq",
+  title: "書き込んでからウィンドウを閉じる",
   bang: true,
   bar: true,
   args: "raw",
@@ -159,6 +167,7 @@ export const writeQuit = defineEx({
 
 export const xit = defineEx({
   name: "xit",
+  title: "変更があれば書き込んでからウィンドウを閉じる",
   abbrev: "x",
   bang: true,
   bar: true,
@@ -169,6 +178,7 @@ export const xit = defineEx({
 
 export const exit = defineEx({
   name: "exit",
+  title: "変更があれば書き込んでからウィンドウを閉じる（:xit と同じ）",
   abbrev: "exi",
   bang: true,
   bar: true,
@@ -183,6 +193,7 @@ function quitEverything(ctx: ExContext, force: boolean): void {
 
 export const qall = defineEx({
   name: "qall",
+  title: "すべてのウィンドウを閉じる",
   abbrev: "qa",
   bang: true,
   bar: true,
@@ -192,6 +203,7 @@ export const qall = defineEx({
 
 export const quitall = defineEx({
   name: "quitall",
+  title: "すべてのウィンドウを閉じる（:qall と同じ）",
   abbrev: "quita",
   bang: true,
   bar: true,
@@ -210,6 +222,7 @@ function writeAllAndQuit(ctx: ExContext, force: boolean): void {
 
 export const wqall = defineEx({
   name: "wqall",
+  title: "変更のあるバッファをすべて書き込み、すべてのウィンドウを閉じる",
   abbrev: "wqa",
   bang: true,
   bar: true,
@@ -219,6 +232,8 @@ export const wqall = defineEx({
 
 export const xall = defineEx({
   name: "xall",
+  title:
+    "変更のあるバッファをすべて書き込み、すべてのウィンドウを閉じる（:wqall と同じ）",
   abbrev: "xa",
   bang: true,
   bar: true,
@@ -232,6 +247,7 @@ export const xall = defineEx({
  */
 export const restart = defineEx({
   name: "restart",
+  title: "エディタを読み込み直す（セッションと未保存の変更は残る）",
   bar: true,
   args: "none",
   run: (ctx) =>

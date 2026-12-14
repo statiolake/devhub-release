@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "test-local.sh"
+KIT = Path(__file__).resolve().parent.parent / "apps" / "desktop" / "src" / "main" / "ownedProcess.testKit.ts"
 
 
 def reaper() -> str:
@@ -41,7 +42,7 @@ def running(pid: int) -> bool:
 class ReaperTest(unittest.TestCase):
 	def run_reaped(self, script: str) -> subprocess.CompletedProcess[str]:
 		return subprocess.run(
-			[sys.executable, "-c", reaper(), "/bin/sh", "-c", script],
+			[sys.executable, "-c", reaper(), str(KIT), "/bin/sh", "-c", script],
 			capture_output=True,
 			text=True,
 			timeout=60,

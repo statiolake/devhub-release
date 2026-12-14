@@ -23,7 +23,8 @@
 import type { CommandContext, MotionContext, MotionResult } from "../context";
 import { ignorecase, wrapscan } from "../options/s1";
 import { defineMotion } from "../registry";
-import { findMatch, lastSearch, pushHistory, searchHistory } from "../search";
+import { findMatch, lastSearch, searchHistory } from "../search";
+import { pushHistory } from "../../../model/lineHistory";
 import {
   charClassAt,
   isBlank,

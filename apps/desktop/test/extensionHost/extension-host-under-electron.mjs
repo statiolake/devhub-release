@@ -46,6 +46,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import {
+  identify,
+  signalProcess,
+} from "../../src/main/ownedProcess.testKit.ts";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -637,6 +641,8 @@ exports.activate = (ctx) => ctx.log.info(
       );
 
       const ui = await page.peers.get("ui").rpc.request("host/ping", null);
+      // Named while it answers: by the kill below its pid may be another's.
+      const uiHost = identify(ui.pid);
       assert.deepEqual(ui.roles, ["ui"]);
       assert.equal(ui.node, `v${process.versions.node}`);
       const host = await page.peers
@@ -670,7 +676,10 @@ exports.activate = (ctx) => ctx.log.info(
       // The UI host dies: it is started again, and with it the Workspace's
       // host (a link's ports are fixed) and the page's ends.
       const before = page.peers.get("machine+toolchain").generation;
-      process.kill(ui.pid, "SIGKILL");
+      assert.ok(
+        signalProcess(uiHost, "SIGKILL"),
+        "the UI host was gone before its kill",
+      );
       await until(
         "a new UI host",
         async () =>

@@ -368,6 +368,8 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
     publishDiagnostics: {
       relatedInformation: false,
       codeDescriptionSupport: false,
+      // Unnecessary (1) is faded, Deprecated (2) struck through.
+      tagSupport: { valueSet: [1, 2] },
     },
     completion: {
       dynamicRegistration: true,
@@ -1383,6 +1385,14 @@ export function diagnosticsOf(value: Json): LspDiagnostic[] {
         ? (SEVERITIES[one["severity"] - 1] ?? "error")
         : "error";
     const code = one["code"];
+    const tags = (Array.isArray(one["tags"]) ? one["tags"] : []).flatMap(
+      (tag) =>
+        tag === 1
+          ? (["unnecessary"] as const)
+          : tag === 2
+            ? (["deprecated"] as const)
+            : [],
+    );
     return {
       range: fromLspRange(one["range"]),
       severity,
@@ -1391,6 +1401,7 @@ export function diagnosticsOf(value: Json): LspDiagnostic[] {
       ...(typeof code === "string" || typeof code === "number"
         ? { code: String(code) }
         : {}),
+      ...(tags.length === 0 ? {} : { tags }),
     };
   });
 }

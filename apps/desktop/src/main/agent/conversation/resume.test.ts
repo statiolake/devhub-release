@@ -655,10 +655,13 @@ describe("listing a Workspace's sessions", () => {
 	it("asks Codex's app-server, holding its input open until it has answered", async () => {
 		const codex = join(dir, "codex");
 		const requests = join(dir, "requests");
+		const quit = join(dir, "quit");
 		// A fake that answers the list a moment later — in JSON spaced the way
 		// another serializer spaces it — and at end of input
 		// quits without answering what is still in flight — which is what
-		// app-server does, and why the input has to stay open.
+		// app-server does, and why the input has to stay open. (What is in
+		// flight sees that it quit, rather than being killed by a pid that
+		// may be another process's by then.)
 		await writeFile(
 			codex,
 			`#!/bin/sh
@@ -667,10 +670,10 @@ while IFS= read -r line; do
 	printf '%s\\n' "$line" >>"${requests}"
 	case $line in
 	*'"initialize"'*) printf '%s\\n' '{"id":1,"result":{"userAgent":"fake"}}' ;;
-	*'"thread/list"'*) { sleep 0.3; printf '%s\\n' '{"method":"note","params":{}}' '{"id": 2, "result": {"data":[{"id":"t-new","preview":"Fix it","name":"Named","updatedAt":20,"cwd":"/work/project","gitInfo":{"sha":null,"branch":"feature/128-wip","originUrl":null}},{"id":"t-old","preview":"First\\nmessage","name":null,"updatedAt":10,"cwd":"/work/elsewhere"}],"nextCursor":null,"backwardsCursor":null}}'; } & pending=$! ;;
+	*'"thread/list"'*) { sleep 0.3; [ -e "${quit}" ] || printf '%s\\n' '{"method":"note","params":{}}' '{"id": 2, "result": {"data":[{"id":"t-new","preview":"Fix it","name":"Named","updatedAt":20,"cwd":"/work/project","gitInfo":{"sha":null,"branch":"feature/128-wip","originUrl":null}},{"id":"t-old","preview":"First\\nmessage","name":null,"updatedAt":10,"cwd":"/work/elsewhere"}],"nextCursor":null,"backwardsCursor":null}}'; } & ;;
 	esac
 done
-[ -z "$pending" ] || kill "$pending" 2>/dev/null
+: >"${quit}"
 `,
 		);
 		await chmod(codex, 0o755);

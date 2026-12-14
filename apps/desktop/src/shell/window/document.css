@@ -68,8 +68,21 @@ body,
    (`.window-drag-strip`, `shell.css`) spans the window's top under every
    region, and Electron takes its rectangle for the window whatever is drawn
    over it, unless what is over it says `no-drag`. Over a region, a press
-   is the region's. */
-.region:not([data-hidden]) {
+   is the region's.
+
+   Said by the region's empty `.region-no-drag`, never by the region:
+   `-webkit-app-region` is inherited, and since Electron 44 a descendant's
+   unclipped box counts where the region clips it (electron/electron#55476),
+   so a scrolled list's rows said `no-drag` over the title bar above the
+   region and the window could not be moved by it (`Region.tsx`). Nothing
+   else in a region may say `-webkit-app-region` either. */
+.region-no-drag {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.region:not([data-hidden]) > .region-no-drag {
   -webkit-app-region: no-drag;
 }
 
@@ -112,7 +125,7 @@ body,
   /* A browser's canvas: a page that paints no background of its own is on
      white, as in any browser, never on DevHub's ground (a guest draws
      transparent where its page draws nothing). */
-  background: #fff;
+  background: var(--browser-canvas);
 }
 
 #webviews > .browser-page[data-hidden] {

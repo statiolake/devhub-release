@@ -63,13 +63,16 @@ describe("the notice stack's placement", () => {
 describe("a notice's layout", () => {
   const toast = read("../styles/toast.css");
 
-  it("keeps the actions in the summary's row and the detail under both", () => {
+  it("gives the summary the whole width, the detail under it, and the actions a row at the foot", () => {
     const notice = rule(toast, ".toast");
     expect(notice).toContain("display: grid");
-    expect(notice).toContain('"mark summary actions close"');
-    expect(notice).toContain('". detail detail close"');
+    expect(notice).toContain('"mark summary close"');
+    expect(notice).toContain('". detail ."');
+    expect(notice).toContain('". actions actions"');
     expect(rule(toast, ".toast-detail")).toContain("grid-area: detail");
-    expect(rule(toast, ".toast-actions")).toContain("flex-wrap: wrap");
+    const actions = rule(toast, ".toast-actions");
+    expect(actions).toContain("flex-wrap: wrap");
+    expect(actions).toContain("justify-content: flex-end");
   });
 
   it("lets the words be selected and shows the I-beam over them", () => {

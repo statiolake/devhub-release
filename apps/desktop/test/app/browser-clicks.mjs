@@ -137,18 +137,14 @@ try {
       const region = e.closest("[data-region]")?.dataset.region ?? "-";
       return e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + "." + [...e.classList].join(".") + " in " + region;
     })()`);
-  /** A press and release at the window's (x, y), as the mouse gives it. */
   /**
-   * A press and release at the window's (x, y), as the mouse gives it: the
-   * pointer comes there first, and the press waits for what that move drew
-   * to be on the screen, as a person presses what they see. On the screen:
-   * a mark added after the move has been presented (Element Timing's
-   * `renderTime`), not two `requestAnimationFrame`s, which can pass before
-   * the frame is (`test/browser`, `presented`).
+   * What the document drew last is on the screen: a mark added now has been
+   * presented (Element Timing's `renderTime`), not two
+   * `requestAnimationFrame`s, which can pass before the frame is
+   * (`test/browser`, `presented`).
    */
-  const press = async (x, y) => {
-    await doc.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    await doc.evaluate(`new Promise((done) => {
+  const presented = () =>
+    doc.evaluate(`new Promise((done) => {
       const mark = document.createElement("div");
       mark.textContent = "·";
       mark.style.cssText = "position:fixed;left:0;bottom:0;font-size:8px;line-height:8px;pointer-events:none";
@@ -162,6 +158,14 @@ try {
       seen.observe({ type: "element" });
       document.body.append(mark);
     })`);
+  /**
+   * A press and release at the window's (x, y), as the mouse gives it: the
+   * pointer comes there first, and the press waits for what that move drew
+   * to be on the screen, as a person presses what they see.
+   */
+  const press = async (x, y) => {
+    await doc.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await presented();
     for (const type of ["mousePressed", "mouseReleased"])
       await doc.send("Input.dispatchMouseEvent", {
         type,
@@ -267,6 +271,7 @@ try {
   await check(
     "after a divider was dragged, and after a drag the window's blur ended",
     async () => {
+      /** The first divider drawn: where its middle is. */
       const grab = () =>
         doc.evaluate(`(() => {
         const d = [...document.querySelectorAll(".split-divider, .sidebar-resize-handle")]
@@ -278,36 +283,75 @@ try {
         doc.evaluate(
           "[...document.body.classList].filter((one) => one.startsWith('is-resizing'))",
         );
-      const at = await until("a divider", grab);
-      const mouse = (type, x, y) =>
+      // What the document heard of each drag, for a failure's message: its
+      // pointer events and focus, and the shield's class as it changed.
+      await doc.evaluate(`(() => {
+        const heard = (window.__dragHeard = []);
+        const t0 = performance.now();
+        const at = () => Math.round(performance.now() - t0);
+        const name = (e) => e instanceof Element ? e.tagName.toLowerCase() + "." + [...e.classList].join(".") : String(e?.constructor?.name);
+        for (const type of ["pointerover", "pointerdown", "pointermove", "pointerup", "pointercancel", "gotpointercapture", "lostpointercapture", "blur", "focus"])
+          window.addEventListener(type, (e) => heard.push(at() + " " + type + " " + name(e.target) + (e.clientX === undefined ? "" : " (" + e.clientX + "," + e.clientY + ")")), true);
+        new MutationObserver(() => heard.push(at() + " body " + [...document.body.classList].filter((c) => c.startsWith("is-resizing")).join(" "))).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+        return true;
+      })()`);
+      /**
+       * The mouse, as a person's: a move while the button is held carries
+       * it (`button` and `buttons`), as every motion event of a real drag
+       * does. A move sent as no button held is a hover: Chromium ends the
+       * press's pointer capture on it, and the divider lets go.
+       */
+      const mouse = (type, x, y, held) =>
         doc.send("Input.dispatchMouseEvent", {
           type,
           x,
           y,
-          button: type === "mouseMoved" ? "none" : "left",
-          buttons: type === "mouseReleased" ? 0 : 1,
+          button: type === "mouseMoved" && !held ? "none" : "left",
+          buttons: held ? 1 : 0,
           clickCount: type === "mouseMoved" ? 0 : 1,
         });
-      await mouse("mouseMoved", at.x, at.y);
-      await mouse("mousePressed", at.x, at.y);
-      await mouse("mouseMoved", at.x - 30, at.y);
-      assert.notDeepEqual(await shielded(), [], "the drag shields the pages");
-      await mouse("mouseReleased", at.x - 30, at.y);
+      /**
+       * A divider taken and moved by `dx`: the pointer on it, drawn lit
+       * under it before the press (a person presses what they see), then
+       * one move. The divider follows the pointer, and the pages are
+       * shielded from the drag; a failure says what the document heard.
+       */
+      const drag = async (dx) => {
+        const from = await until("a divider", grab);
+        const heardBefore = await doc.evaluate("window.__dragHeard.length");
+        await mouse("mouseMoved", from.x, from.y, false);
+        await presented();
+        await mouse("mousePressed", from.x, from.y, true);
+        await mouse("mouseMoved", from.x + dx, from.y, true);
+        const shield = await shielded();
+        const now = await grab();
+        if (
+          shield.length === 0 ||
+          now === undefined ||
+          Math.abs(now.x - (from.x + dx)) > 1
+        ) {
+          const heard = await doc.evaluate(
+            `JSON.stringify(window.__dragHeard.slice(${String(heardBefore)}))`,
+          );
+          assert.fail(
+            `the drag shields the pages and the divider follows: pressed at (${String(from.x)}, ${String(from.y)}) on ${await topAt(from.x, from.y)}, moved by ${String(dx)}; the shield ${JSON.stringify(shield)}, the divider at ${JSON.stringify(now)}; the document heard ${heard}`,
+          );
+        }
+        return { x: from.x + dx, y: from.y };
+      };
+      const end = await drag(-30);
+      await mouse("mouseReleased", end.x, end.y, false);
       await until("the shield gone after the release", async () =>
         (await shielded()).length === 0 ? true : undefined,
       );
       await pressReaches(`${site}/a2`, "after a divider's drag");
       // A drag the window's blur interrupts (the release never comes).
-      const again = await until("the divider", grab);
-      await mouse("mouseMoved", again.x, again.y);
-      await mouse("mousePressed", again.x, again.y);
-      await mouse("mouseMoved", again.x + 20, again.y);
-      assert.notDeepEqual(await shielded(), [], "the drag shields the pages");
+      const held = await drag(20);
       await doc.evaluate("window.dispatchEvent(new Event('blur')), true");
       await until("the shield gone after the blur", async () =>
         (await shielded()).length === 0 ? true : undefined,
       );
-      await mouse("mouseReleased", again.x + 20, again.y);
+      await mouse("mouseReleased", held.x, held.y, false);
       await pressReaches(`${site}/a2`, "after a drag the blur ended");
     },
   );
@@ -417,9 +461,17 @@ try {
     await pressOn("the pick button", "button", "要素にコメント");
     await until("picking", () => shownIn(".browser-comments-picking"));
     const box = await until("the page shown", shownBox);
+    const before = (await pressesOf(`${site}/a2`))?.length ?? 0;
     // A pick: DevHub's, not the page's.
     await press(Math.round(box.x + 40), Math.round(box.y + 20));
-    await until("a pin over the page", () => shownIn(".browser-pin-mark"));
+    await until("a pin over the page", () =>
+      shownIn(".browser-pin-mark"),
+    ).catch(async (error) => {
+      const page = ((await pressesOf(`${site}/a2`))?.length ?? 0) - before;
+      throw new Error(
+        `${error.message}; the page itself got ${String(page)} press(es) while the drawer said it was picking`,
+      );
+    });
     escape();
     await until(
       "picking stopped",

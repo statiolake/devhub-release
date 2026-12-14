@@ -20,6 +20,7 @@ import {
   requestParams,
   snippetText,
   CLIENT_CAPABILITIES,
+  diagnosticsOf,
   type SemanticLegend,
 } from "./convert.js";
 import { DocText } from "./docText.js";
@@ -665,6 +666,29 @@ describe("inline completions (CP1)", () => {
     expect(() =>
       answer("inlineCompletion", [{ insertText: { kind: "other" } }]),
     ).toThrow("neither a string nor a snippet");
+  });
+});
+
+describe("diagnostics", () => {
+  it("keeps the Unnecessary and Deprecated tags, and says it reads them", () => {
+    const range = {
+      start: { line: 0, character: 0 },
+      end: { line: 0, character: 3 },
+    };
+    expect(
+      diagnosticsOf([
+        { range, severity: 4, message: "unused", tags: [1] },
+        { range, severity: 2, message: "old", tags: [2, 7] },
+        { range, severity: 1, message: "plain" },
+      ]).map((one) => [one.message, one.severity, one.tags]),
+    ).toEqual([
+      ["unused", "hint", ["unnecessary"]],
+      ["old", "warning", ["deprecated"]],
+      ["plain", "error", undefined],
+    ]);
+    expect(
+      CLIENT_CAPABILITIES.textDocument?.publishDiagnostics?.tagSupport,
+    ).toEqual({ valueSet: [1, 2] });
   });
 });
 

@@ -150,7 +150,14 @@ export interface Diagnostic {
   /** Who said it (`rustc`, `clippy`). */
   readonly source?: string;
   readonly code?: string;
+  /**
+   * LSP's `DiagnosticTag`s: `unnecessary` code is faded, `deprecated` code
+   * struck through (VS Code's rendering), whatever the severity.
+   */
+  readonly tags?: readonly DiagnosticTag[];
 }
+
+export type DiagnosticTag = "unnecessary" | "deprecated";
 
 /** Each severity's rank, the worst first. */
 export const SEVERITY_RANK: Readonly<Record<Diagnostic["severity"], number>> = {
@@ -249,7 +256,16 @@ export interface CompletionItem {
   readonly label: string;
   /** LSP's `CompletionItemKind`, by name in lower case. */
   readonly kind?: string;
+  /**
+   * The details panel's code line (a signature); on the row's right too,
+   * unless `labelDescription` is there.
+   */
   readonly detail?: string;
+  /**
+   * The row's right column on its own (LSP's `labelDetails.description`),
+   * apart from the panel's `detail`; `""`: none.
+   */
+  readonly labelDescription?: string;
   /** Markdown. */
   readonly documentation?: string;
   /** What accepting it types: plain text (a snippet a server sent anyway is its text). */

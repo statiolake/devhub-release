@@ -464,6 +464,7 @@ async function answerTell(
 		request.home,
 		request.stdin,
 		request.files,
+		request.pane,
 	);
 	switch (words.kind) {
 		case "invalid":

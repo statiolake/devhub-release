@@ -10,10 +10,10 @@ import { describe, expect, it } from "vitest";
 import {
   lastSearch,
   patternMatchCase,
-  pushHistory,
   regexError,
   searchHistory,
 } from "../search";
+import { pushHistory } from "../../../model/lineHistory";
 import { vim } from "../testing/vim";
 
 describe("/ ? n N", () => {

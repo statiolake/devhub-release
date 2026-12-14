@@ -130,7 +130,11 @@ const LAYOUTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
 	GhosttyCodepointBuffer: { ptr: 0, cap: 4, len: 8 },
 	GhosttyPoint: { tag: 0, value: 8 },
 	GhosttyPointCoordinate: { x: 0, y: 4 },
+	GhosttyTerminalScrollViewport: { tag: 0, value: 8 },
 };
+/** `GhosttyTerminalScrollViewport`: 24 bytes, its tag first. */
+const SCROLL_SIZE = 24;
+const ScrollTag = { Bottom: 1, Delta: 2 } as const;
 const STYLE_SIZE = 16;
 /** `GhosttyStyleFlags`: bits 0–7 are the attributes, then the underline style. */
 const UNDERLINE_SHIFT = 8;
@@ -259,6 +263,7 @@ const REQUIRED_EXPORTS = [
 	"ghostty_terminal_vt_write",
 	"ghostty_terminal_resize",
 	"ghostty_terminal_reset",
+	"ghostty_terminal_scroll_viewport",
 	"ghostty_render_state_new",
 	"ghostty_render_state_free",
 	"ghostty_render_state_update",
@@ -459,6 +464,29 @@ export class VtPane {
 
 	get scrollbackRows(): number {
 		return this.#getU32(TerminalData.ScrollbackRows);
+	}
+
+	/**
+	 * Move what `read` shows: `lines` up into the history (negative) or back
+	 * down, or to the bottom, where output shows as it comes. The terminal's
+	 * own scrollback, read where it is kept: nothing goes to the program.
+	 */
+	scroll(lines: number | "bottom"): void {
+		if (this.#disposed) return;
+		const ex = this.#lib.ex;
+		const at = ex.ghostty_wasm_alloc(SCROLL_SIZE);
+		try {
+			const { dv } = this.#lib.views();
+			dv.setUint32(
+				at,
+				lines === "bottom" ? ScrollTag.Bottom : ScrollTag.Delta,
+				true,
+			);
+			dv.setInt32(at + 8, lines === "bottom" ? 0 : Math.trunc(lines), true);
+			ex.ghostty_terminal_scroll_viewport(this.#term, at);
+		} finally {
+			ex.ghostty_wasm_free(at, SCROLL_SIZE);
+		}
 	}
 
 	/** The terminal's cursor, in its active area (not the viewport). */

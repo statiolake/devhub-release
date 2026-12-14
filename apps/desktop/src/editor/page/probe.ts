@@ -34,6 +34,8 @@ export interface ProbeOptions {
   readonly background: () => string | undefined;
   /** The control for the no-leak test: Monaco with no listener in front. */
   readonly listen: (on: boolean) => void;
+  /** Files are read only once the returned release is called: a test types while a window's file is being read. */
+  readonly holdReads: () => () => void;
 }
 
 function sortedPlaces(
@@ -52,6 +54,7 @@ const plain = (p: Pos) => [p.lineNumber, p.column];
 
 export function installProbe(options: ProbeOptions): void {
   const { controller: c, page } = options;
+  let releaseReads: (() => void) | undefined;
   const m = () => c.current();
   const probe = {
     // XM: Monaco's features, fed by fakes and driven by commands.
@@ -159,6 +162,26 @@ export function installProbe(options: ProbeOptions): void {
       });
     },
     listen: options.listen,
+    /**
+     * The current window's engine runs `line` as the line it waits for,
+     * the controller not told: something under the open line takes it
+     * from it (`keepLine`'s line that no window can take again).
+     */
+    runUnderLine: (line: string) => {
+      const now = m();
+      c.run(now, () => {
+        now.engine.handleLine(line);
+      });
+    },
+    /** Hold every file read until `releaseReads()`. */
+    holdReads: () => {
+      releaseReads?.();
+      releaseReads = options.holdReads();
+    },
+    releaseReads: () => {
+      releaseReads?.();
+      releaseReads = undefined;
+    },
     /** Show the engine's cursors again (after the control let Monaco move them). */
     show: () => {
       m().view.showCursors(m().engine.cursors, m().engine.mode);
@@ -262,17 +285,27 @@ export function installProbe(options: ProbeOptions): void {
      * `keys` given one by one, `gap` ms apart (the first at once), and every
      * frame for `ms` sampled: the scroll top as drawn and where it is going,
      * and the primary's caret block as drawn: the text of the row it sits on
-     * (the `.view-line` its middle is in), with the text it should be on.
+     * (the `.view-line` its middle is in), with the text it should be on;
+     * and how many keys were handled by then, the last at `lastKey` ms (the
+     * gaps are timers, which a busy machine runs late: what a key's scroll
+     * is timed from is when it came).
      */
     scrollFrames: (keys: readonly string[], gap: number, ms: number) =>
       new Promise<unknown[]>((resolve) => {
         const frames: unknown[] = [];
         const start = performance.now();
+        let handled = 0;
+        let lastKey = 0;
+        const press = (k: string) => {
+          lastKey = Math.round(performance.now() - start);
+          c.target.handleKey(k);
+          handled += 1;
+        };
         keys.forEach((k, i) => {
-          if (i === 0) c.target.handleKey(k);
+          if (i === 0) press(k);
           else
             setTimeout(() => {
-              c.target.handleKey(k);
+              press(k);
             }, i * gap);
         });
         const text = (s: string | null) => (s ?? "").replaceAll(" ", " ");
@@ -306,6 +339,8 @@ export function installProbe(options: ProbeOptions): void {
               caret.bottom > box.top &&
               caret.top < box.bottom,
             on,
+            keys: handled,
+            lastKey,
           });
           if (performance.now() - start < ms) requestAnimationFrame(sample);
           else resolve(frames);
@@ -414,10 +449,11 @@ export function installProbe(options: ProbeOptions): void {
     tabs: () => c.chrome().tabs,
     /** The command input: the line being typed (with its caret and focus), and the message shown. */
     cmdline: () => {
-      // `:` `/` `?` are one command line (`CommandLine.tsx`, `lineEditor.ts`)
-      const lineRoot = page.querySelector(`.${LINE_EDITOR}`);
+      // `:` `/` `?` are one command line (`CommandLine.tsx`, `lineEditor.ts`),
+      // drawn where every line is (`lineLayer.ts`): the document's, not the page's
+      const lineRoot = document.querySelector(`.${LINE_EDITOR}`);
       const line = lineRoot === null ? undefined : lineEditorIn(lineRoot);
-      // the message shown: the status bar's (an error is DevHub's notice)
+      // the message shown: the message line's (an error is DevHub's notice)
       const row = page.querySelector<HTMLElement>(".devhub-editor-message");
       return {
         awaited: c.chrome().awaited ?? null,
@@ -426,17 +462,18 @@ export function installProbe(options: ProbeOptions): void {
         focused: line?.focused ?? false,
         /** The command line's Vim mode (it starts in insert). */
         mode: line?.mode ?? null,
-        row: row?.textContent ?? null,
+        /** The message line's text; none shown reads as an empty line. */
+        row: row?.textContent ?? "",
         /** Why the line failed, under the field. */
         note:
-          page.querySelector(".devhub-editor-cmdline-note")?.textContent ??
+          document.querySelector(".devhub-editor-cmdline-note")?.textContent ??
           null,
         /** What a search line finds (`3/17`), and whether it is none. */
         count:
-          page.querySelector(".devhub-editor-cmdline-count")?.textContent ??
+          document.querySelector(".devhub-editor-cmdline-count")?.textContent ??
           null,
         none:
-          page
+          document
             .querySelector(".devhub-editor-cmdline-count")
             ?.hasAttribute("data-none") ?? false,
         /** A float's text at the cursor (`sayAtCursor`), if one is open. */

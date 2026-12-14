@@ -23,6 +23,7 @@ const yank = defineOperator({
 const written: string[] = [];
 const write = defineEx({
   name: "write",
+  title: "write",
   abbrev: "w",
   bang: true,
   run(ctx) {

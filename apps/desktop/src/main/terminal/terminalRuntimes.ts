@@ -23,17 +23,17 @@
  * one adapter, not two that raced.
  */
 
-import { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { TmuxTerminalRuntime } from "./tmux.js";
 import { dirname, join, posix } from "node:path";
 import {
 	REMOTE_DEVHUB_DIRECTORY,
 	remoteCliBinDirectory,
 	remoteProfileTag,
-} from "../terminal/launcher.js";
+} from "./launcher.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
-import type { SettingsReader } from "./runningSettings.js";
-import type { SocketName } from "../terminal/ports.js";
-import { themePublicationIfInstalled } from "./themePublication.js";
+import type { SettingsReader } from "../shell/runningSettings.js";
+import type { SocketName } from "./ports.js";
+import { themePublicationIfInstalled } from "../shell/themePublication.js";
 import { devhubProduct } from "../product.js";
 
 export interface TerminalRuntimesOptions {
@@ -62,6 +62,8 @@ export interface TerminalRuntimesOptions {
 	 * put two `devhub` scripts at one name. See `remoteCliBinDirectory`.
 	 */
 	readonly controlSocketPath: string;
+	/** This DevHub's owner id (`terminal/owner.ts`), for every machine's sessions. */
+	readonly owner: string;
 	/** Where an anomaly nobody is waiting for goes (`TmuxTerminalRuntimeOptions.reportAnomaly`). */
 	readonly reportAnomaly?: (failure: unknown, what: string) => void;
 	/**
@@ -208,6 +210,7 @@ export class TerminalRuntimes {
 						},
 			tmuxArgs: config.runtimes.tmux_args,
 			effectiveSocketName: this.#socketName,
+			owner: this.#options.owner,
 			scratchDirectory: scratch,
 			// Its launch scripts, named so a sweep takes only its own: a host's
 			// scratch directory is every DevHub profile's that reaches it.

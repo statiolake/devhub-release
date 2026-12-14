@@ -2,7 +2,16 @@
  * The phone's page (`docs/web-ui.md`, "The panes"): one pane filling
  * the screen below 900 CSS pixels, the Sidebar beside the pane above it.
  * Everything inside a pane is the window's own stylesheets.
+ *
+ * Set on the design language's tokens like every page, with the touch
+ * screen's own three (`--text-touch`, `--text-touch-title`,
+ * `--touch-target`): what a finger presses or types into, and the titles.
  */
+
+:root {
+  /* The bar's height: the notices under it are placed from it. */
+  --web-bar-height: 52px;
+}
 
 html,
 body,
@@ -59,9 +68,9 @@ body {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  min-height: 52px;
-  padding: 0 8px;
+  gap: var(--space-1);
+  min-height: var(--web-bar-height);
+  padding: 0 var(--space-2);
   background: var(--chrome);
   border-bottom: 1px solid var(--line);
 }
@@ -69,13 +78,13 @@ body {
 .web-heading {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 4px;
+  padding: var(--space-1);
 }
 
 .web-heading h1 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
+  font-size: var(--text-touch-title);
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -83,7 +92,7 @@ body {
 
 .web-heading p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -94,10 +103,10 @@ body {
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--touch-target);
+  height: var(--touch-target);
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: none;
   color: var(--accent);
 }
@@ -112,9 +121,10 @@ body {
   stroke-linejoin: round;
 }
 
+/* A touch has no hover: pressed is the one wash, the desktop's pressed. */
 .web-icon:active,
 .web-button:active {
-  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  background: var(--wash-strong);
 }
 
 .web-icon:focus-visible,
@@ -127,14 +137,14 @@ body {
 
 .web-button {
   flex: none;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  min-height: calc(var(--space-8) + var(--space-1));
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-control);
   background: none;
   color: var(--accent);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 
 .web-body {
@@ -151,30 +161,34 @@ body {
 
 .web-empty,
 .web-notice {
-  margin: 32px 16px;
+  margin: var(--space-8) var(--space-4);
   color: var(--secondary);
   text-align: center;
 }
 
+/* The failures and the notices are the desktop's notice, at the phone's
+   edge: a float, a hairline (the failure's in the error's ink), the body
+   size. */
 .web-failures {
   position: fixed;
-  right: 8px;
-  bottom: calc(8px + env(safe-area-inset-bottom));
-  left: 8px;
+  right: var(--space-2);
+  bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+  left: var(--space-2);
   z-index: var(--z-toast);
   display: grid;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .web-failure {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--danger);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: 14px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid
+    color-mix(in oklab, var(--severity-error) 38%, transparent);
+  border-radius: var(--radius-panel);
+  background: var(--material-float);
+  font-size: var(--text-body);
   box-shadow: var(--float-shadow);
 }
 
@@ -197,7 +211,7 @@ body {
 .web-signin {
   max-width: 480px;
   margin: 0 auto;
-  padding: 48px 24px;
+  padding: var(--space-8) var(--space-6);
 }
 
 /*
@@ -218,8 +232,8 @@ body {
   flex-wrap: wrap;
   height: auto;
   min-height: 38px;
-  padding-block: 4px;
-  row-gap: 4px;
+  padding-block: var(--space-1);
+  row-gap: var(--space-1);
 }
 
 .web-body .orchestrator-board-tools {
@@ -231,12 +245,12 @@ body {
 .web-browser-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .web-browser-mode-tag {
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .web-browser-button[data-using] .web-browser-mode-tag {
@@ -246,40 +260,40 @@ body {
 .web-browser-panel {
   position: absolute;
   top: 100%;
-  right: 8px;
-  left: 8px;
+  right: var(--space-2);
+  left: var(--space-2);
   z-index: var(--z-popover);
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   max-width: 420px;
   margin-left: auto;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--material-float);
   box-shadow: var(--float-shadow);
 }
 
 .web-modes {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
-  padding: 8px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-control);
 }
 
 .web-modes legend {
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 .web-mode {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
 }
 
 .web-mode input:focus-visible {
@@ -291,16 +305,16 @@ body {
 .web-browser-problem {
   margin: 0;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 .web-browser-problem {
-  color: var(--danger);
+  color: var(--severity-error);
 }
 
 .web-button[data-tone="danger"] {
-  border-color: var(--danger);
-  color: var(--danger);
+  border-color: var(--severity-error);
+  color: var(--severity-error);
 }
 
 .web-button[data-tone="accent"] {
@@ -322,9 +336,12 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: color-mix(in srgb, black 30%, transparent);
+  background: var(--scrim-strong);
 }
 
+/* The sheet: the desktop's menu at the phone's bottom edge — a float with
+   rows of `--touch-target`, a row's radius inside the card's, the text a
+   finger presses at `--text-touch`. */
 .web-sheet {
   display: grid;
   gap: 2px;
@@ -332,9 +349,10 @@ body {
   max-width: 480px;
   max-height: 80dvh;
   overflow: auto;
-  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-  border-radius: 14px 14px 0 0;
-  background: var(--surface);
+  padding: var(--space-2) var(--space-2)
+    calc(var(--space-2) + env(safe-area-inset-bottom));
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--material-float);
   box-shadow: var(--float-shadow);
   box-sizing: border-box;
 }
@@ -342,20 +360,20 @@ body {
 .web-menu-item,
 .web-menu-cancel {
   width: 100%;
-  min-height: 44px;
-  padding: 0 14px;
+  min-height: var(--touch-target);
+  padding: 0 var(--space-3);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-row);
   background: none;
   color: var(--primary);
   font: inherit;
-  font-size: 16px;
+  font-size: var(--text-touch);
   text-align: left;
 }
 
 .web-menu-item:active:not(:disabled),
 .web-menu-cancel:active {
-  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  background: var(--wash-strong);
 }
 
 .web-menu-item:disabled {
@@ -363,36 +381,39 @@ body {
 }
 
 .web-menu-cancel {
-  margin-top: 6px;
+  margin-top: var(--space-2);
   color: var(--accent);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   text-align: center;
 }
 
 .web-menu-separator {
-  margin: 4px 8px;
+  margin: var(--space-1) var(--space-2);
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
 }
 
+/* A section's header: the desktop's, in the row's text column. */
 .web-menu-heading {
-  margin: 8px 14px 2px;
+  margin: var(--space-2) var(--space-3) 2px;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
 }
 
 .web-menu-sub {
-  padding-left: 12px;
+  padding-left: var(--space-3);
 }
 
 .web-confirm {
-  gap: 10px;
-  padding-inline: 16px;
+  gap: var(--space-3);
+  padding-inline: var(--space-4);
 }
 
 .web-confirm h2 {
-  margin: 8px 0 0;
-  font-size: 17px;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-touch-title);
+  font-weight: var(--weight-semibold);
 }
 
 .web-confirm-detail {
@@ -400,43 +421,43 @@ body {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 14px;
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
 }
 
 .web-confirm-note {
   margin: 0;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .web-confirm-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* What the phone asked that is shown on the desktop: under the bar, clear
    of the failures at the bottom edge and of the composer. */
 .web-notices {
   position: fixed;
-  right: 8px;
-  top: calc(60px + env(safe-area-inset-top));
-  left: 8px;
+  right: var(--space-2);
+  top: calc(var(--web-bar-height) + var(--space-2) + env(safe-area-inset-top));
+  left: var(--space-2);
   z-index: var(--z-toast);
   display: grid;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .web-desktop-notice {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: 14px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--material-float);
+  font-size: var(--text-body);
   box-shadow: var(--float-shadow);
 }
 
@@ -455,7 +476,7 @@ body {
   textarea,
   input,
   select {
-    font-size: 16px;
+    font-size: var(--text-touch);
   }
 }
 

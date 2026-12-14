@@ -32,6 +32,7 @@ import {
   withContrast,
 } from "./color.js";
 import { DEVHUB_THEMES } from "./devhubThemes.js";
+import { extensionRoles } from "./extensionRoles.js";
 
 export {
   DEFAULT_DARK_THEME,
@@ -217,6 +218,12 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
     contrast(ground, accent) >= contrast(theme.foreground, accent)
       ? ground
       : theme.foreground;
+  // The Editor's own severity roles (`extensionRoles`), read as ink on the
+  // ground: the same red in a squiggle, a notice and a failed tool. 5:1 on
+  // the ground, so it still reads at 4.5:1 on its own faint wash (an inline
+  // diagnostic's, a badge's).
+  const roles = extensionRoles(theme);
+  const severity = (color: string) => withContrast(color, ground, 5);
   return {
     base,
     surface: ground,
@@ -225,6 +232,10 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
     ink: theme.foreground,
     accent,
     accentInk,
+    error: severity(roles.error),
+    warning: severity(roles.warning),
+    info: severity(roles.info),
+    hint: severity(roles.hint),
   };
 }
 

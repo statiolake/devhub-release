@@ -280,10 +280,11 @@ try {
     for (const part of Object.keys(a.look)) {
       assert.deepEqual(a.look[part], b.look[part], `the ${part}'s look`);
     }
-    // A mark on the selected row is drawn in the row's ink, not in the
-    // accent that is its background.
-    assert.equal(a.look.selectedMark.color, a.look.selectedLabel.color);
-    assert.notEqual(a.look.selectedMark.color, a.look.selected.background);
+    // The selected row is a quiet wash of the accent under the ink
+    // (`docs/design-language.md`, "Selection"): its label keeps the ink,
+    // and its marks the accent every row's marks are in.
+    assert.equal(a.look.selectedMark.color, a.look.mark.color);
+    assert.equal(a.look.selectedLabel.color, a.look.row.color);
   });
 } catch (error) {
   failures.push(String(error));

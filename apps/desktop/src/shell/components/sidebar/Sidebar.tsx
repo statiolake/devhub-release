@@ -515,7 +515,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               one is about to stop existing. */}
           {workspace.canCreateAgent && !closing && (
             <button
-              className="row-action-button"
+              className="mac-icon-button row-action-button"
               type="button"
               // Why it is off, or that the profiles behind it need
               // attention, is in its name and nowhere on hover: the button
@@ -541,7 +541,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
             whenever there is anything in the folder to lose. */}
           {!closing && !identity.fixed && (
             <button
-              className="row-action-button"
+              className="mac-icon-button row-action-button"
               type="button"
               aria-label={
                 deletesWorktree
@@ -891,7 +891,7 @@ const AgentRowItem = memo(function AgentRowItem({
           <AgentMarks orchestration={agentStates[agent.id]} />
           {agent.controlState.kind === "stopping" ? null : (
             <button
-              className="row-action-button agent-row-action"
+              className="mac-icon-button row-action-button agent-row-action"
               type="button"
               aria-label={`「${agent.displayName}」を停止`}
               onClick={() =>
@@ -1392,7 +1392,7 @@ function OrchestratorRow({
           ) : null}
           {workspace?.canCreateAgent === true && !closing ? (
             <button
-              className="row-action-button"
+              className="mac-icon-button row-action-button"
               type="button"
               aria-label={`Orchestrator にエージェントを作成${createAgentCaveat(agentProfilesAvailability, agentProfiles.length)}`}
               disabled={
@@ -2132,7 +2132,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                   one. */}
               <span className="sidebar-section-actions">
                 <button
-                  className="section-action-button"
+                  className="mac-icon-button"
                   type="button"
                   aria-label="Issue をアサイン"
                   onClick={openIssueAssignment}
@@ -2145,7 +2145,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                 </button>
                 <button
                   ref={pickerTriggerRef}
-                  className="section-action-button"
+                  className="mac-icon-button"
                   type="button"
                   aria-label="ワークスペースピッカーを開く"
                   onClick={openPicker}

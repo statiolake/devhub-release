@@ -22,6 +22,8 @@ import {
 	type ControlRequest,
 } from "../../ipc/terminalControl.js";
 import { ControlClient, type ControlProcess } from "./control/controlClient.js";
+import { PtyView, type ViewClient } from "./ptyView.js";
+import type { PtyStream } from "../pty/ptyServer.js";
 import type { LibGhosttyVt } from "./vt/libghosttyVt.js";
 import type {
 	FromPtyHost,
@@ -55,6 +57,19 @@ export interface PtyHostOptions {
 	readonly spawnPipes: (launch: PtyLaunch) => ControlProcess;
 	/** The pane engine, loaded once, at the first control client. */
 	readonly loadVt: () => Promise<LibGhosttyVt>;
+	/**
+	 * A machine's PTY stream (`pty/tmux/machineStream.ts`), its child on
+	 * pipes: one per stream key, shared by every view of its PTYs.
+	 */
+	readonly openStream: (
+		launch: PtyLaunch,
+		ended: (reason: string) => void,
+	) => HostStream;
+}
+
+/** A machine's stream as the host keeps it. */
+export interface HostStream extends PtyStream {
+	stop(): void;
 }
 
 /** Which page a client is drawn on now, and the attachment it was given as. */
@@ -68,12 +83,14 @@ interface Binding {
 }
 
 interface Control {
-	readonly client: ControlClient;
+	readonly client: ViewClient;
 	readonly surfaceKey: string;
 	/** Its place in the pool, if it is pooled: it outlives its pages. */
 	readonly pool: string | undefined;
 	binding: Binding | undefined;
 }
+
+type ControlClientPost = ConstructorParameters<typeof ControlClient>[0]["post"];
 
 function failureOf(failure: unknown): TerminalResult<void> {
 	const wire =
@@ -90,6 +107,13 @@ export class PtyHost {
 	readonly #controls = new Map<string, Control>();
 	/** Every pooled client, bound or not, by its pool key. */
 	readonly #pool = new Map<string, Control>();
+	/** Each machine's PTY stream, and the views reading it. */
+	readonly #streams = new Map<
+		string,
+		{ readonly stream: HostStream; readonly views: Set<PtyView> }
+	>();
+	/** The machines main watches (`watch-machine`), by stream key. */
+	readonly #watched = new Map<string, { dispose(): void }>();
 	#vt: Promise<LibGhosttyVt> | undefined;
 
 	constructor(options: PtyHostOptions) {
@@ -129,6 +153,9 @@ export class PtyHost {
 				else control.client.stop();
 				return;
 			}
+			case "watch-machine":
+				this.#watchMachine(message.stream, message.launch);
+				return;
 			case "key-trace":
 				this.#options.post({
 					type: "key-trace",
@@ -143,6 +170,7 @@ export class PtyHost {
 	stopAll(): void {
 		const all = new Set([...this.#controls.values(), ...this.#pool.values()]);
 		for (const control of all) control.client.stop();
+		for (const { stream } of [...this.#streams.values()]) stream.stop();
 	}
 
 	#addPage(page: number, viewLabel: string, port: HostPort): void {
@@ -207,6 +235,7 @@ export class PtyHost {
 			...(spec.popupLaunch === undefined
 				? {}
 				: { popupLaunch: spec.popupLaunch }),
+			...(spec.pty === undefined ? {} : { pty: spec.pty }),
 			pool,
 			shown: true,
 		});
@@ -256,6 +285,7 @@ export class PtyHost {
 		readonly size: OpenSpec["size"];
 		readonly launch: OpenSpec["launch"];
 		readonly popupLaunch?: OpenSpec["popupLaunch"];
+		readonly pty?: OpenSpec["pty"];
 		readonly pool: string | undefined;
 		readonly shown: boolean;
 	}): Promise<{ readonly control: Control; readonly fresh: boolean } | string> {
@@ -273,71 +303,95 @@ export class PtyHost {
 			const already = this.#pool.get(spec.pool);
 			if (already !== undefined) return { control: already, fresh: false };
 		}
-		let child: ControlProcess;
-		try {
-			child = spawnPipes(spec.launch);
-		} catch (failure: unknown) {
-			return failure instanceof Error ? failure.message : String(failure);
-		}
-		const popupLaunch = spec.popupLaunch;
 		// Filled in once the client exists; its callbacks run after that.
 		const made: { control?: Control } = {};
-		const client = new ControlClient({
-			process: child,
-			vt,
-			...(popupLaunch === undefined
-				? {}
-				: {
-						popup: (cols: number, rows: number) =>
-							this.#options.spawn({
-								...popupLaunch,
-								cols,
-								rows,
-								pixelWidth: 0,
-								pixelHeight: 0,
-							}),
-					}),
-			cols: spec.size.cols,
-			rows: spec.size.rows,
-			post: (message) => {
-				const binding = made.control?.binding;
-				if (binding === undefined) return;
-				const page = this.#pages.get(binding.page);
-				if (page === undefined || page.closed) return;
-				page.port.postMessage({
-					type: "control",
-					channelId: binding.channelId,
-					attachmentId: binding.id,
-					last: message.kind === "ended",
-					message,
+		const post = (message: Parameters<ControlClientPost>[0]) => {
+			const binding = made.control?.binding;
+			if (binding === undefined) return;
+			const page = this.#pages.get(binding.page);
+			if (page === undefined || page.closed) return;
+			page.port.postMessage({
+				type: "control",
+				channelId: binding.channelId,
+				attachmentId: binding.id,
+				last: message.kind === "ended",
+				message,
+			});
+		};
+		const ended = (reason: string) => {
+			const control = made.control;
+			if (control === undefined) return;
+			const exit = reason === "detached" ? "detached" : "eof";
+			const binding = control.binding;
+			if (binding !== undefined) {
+				control.binding = undefined;
+				if (this.#controls.get(binding.id) === control) {
+					this.#controls.delete(binding.id);
+					this.#options.post({ type: "ended", id: binding.id, reason: exit });
+				}
+			}
+			if (
+				control.pool !== undefined &&
+				this.#pool.get(control.pool) === control
+			) {
+				this.#pool.delete(control.pool);
+				this.#options.post({
+					type: "pool-ended",
+					pool: control.pool,
+					surfaceKey: control.surfaceKey,
+					reason: exit,
 				});
-			},
-			ended: (reason) => {
-				const control = made.control;
-				if (control === undefined) return;
-				const exit = reason === "detached" ? "detached" : "eof";
-				const binding = control.binding;
-				if (binding !== undefined) {
-					control.binding = undefined;
-					if (this.#controls.get(binding.id) === control) {
-						this.#controls.delete(binding.id);
-						this.#options.post({ type: "ended", id: binding.id, reason: exit });
-					}
-				}
-				if (
-					control.pool !== undefined &&
-					this.#pool.get(control.pool) === control
-				) {
-					this.#pool.delete(control.pool);
-					this.#options.post({
-						type: "pool-ended",
-						pool: control.pool,
-						surfaceKey: control.surfaceKey,
-						reason: exit,
-					});
-				}
-			},
-		});
+			}
+		};
+		let client: ViewClient;
+		if (spec.pty !== undefined) {
+			const pty = spec.pty;
+			const place = this.#streamOf(pty.stream, spec.launch);
+			if (typeof place === "string") return place;
+			const { stream, views } = place;
+			const view: PtyView = new PtyView({
+				stream,
+				id: pty.id,
+				vt,
+				cols: spec.size.cols,
+				rows: spec.size.rows,
+				post,
+				ended: (reason) => {
+					views.delete(view);
+					ended(reason);
+				},
+			});
+			views.add(view);
+			client = view;
+		} else {
+			let child: ControlProcess;
+			try {
+				child = spawnPipes(spec.launch);
+			} catch (failure: unknown) {
+				return failure instanceof Error ? failure.message : String(failure);
+			}
+			const popupLaunch = spec.popupLaunch;
+			client = new ControlClient({
+				process: child,
+				vt,
+				...(popupLaunch === undefined
+					? {}
+					: {
+							popup: (cols: number, rows: number) =>
+								this.#options.spawn({
+									...popupLaunch,
+									cols,
+									rows,
+									pixelWidth: 0,
+									pixelHeight: 0,
+								}),
+						}),
+				cols: spec.size.cols,
+				rows: spec.size.rows,
+				post,
+				ended,
+			});
+		}
 		const control: Control = {
 			client,
 			surfaceKey: spec.surfaceKey,
@@ -348,6 +402,59 @@ export class PtyHost {
 		if (spec.pool !== undefined) this.#pool.set(spec.pool, control);
 		if (!spec.shown) client.orphan();
 		return { control, fresh: true };
+	}
+
+	/**
+	 * A machine's stream by its key, opened with `launch` if it is not open:
+	 * one per machine, shared by every view of its PTYs and by main's watch.
+	 * A string says why it could not open.
+	 */
+	#streamOf(
+		key: string,
+		launch: PtyLaunch,
+	): { readonly stream: HostStream; readonly views: Set<PtyView> } | string {
+		const open = this.#streams.get(key);
+		if (open !== undefined) return open;
+		const views = new Set<PtyView>();
+		let stream: HostStream;
+		try {
+			stream = this.#options.openStream(launch, (reason) => {
+				if (this.#streams.get(key)?.stream === stream)
+					this.#streams.delete(key);
+				for (const view of [...views]) view.streamEnded(reason);
+				const watch = this.#watched.get(key);
+				if (watch === undefined) return;
+				watch.dispose();
+				this.#watched.delete(key);
+				this.#options.post({ type: "machine-ended", stream: key, reason });
+			});
+		} catch (failure: unknown) {
+			return failure instanceof Error ? failure.message : String(failure);
+		}
+		const place = { stream, views };
+		this.#streams.set(key, place);
+		return place;
+	}
+
+	/** Main's watch of a machine: its PTYs' endings, titles and bells. */
+	#watchMachine(key: string, launch: PtyLaunch): void {
+		if (this.#watched.has(key)) return;
+		const place = this.#streamOf(key, launch);
+		if (typeof place === "string") {
+			this.#options.post({ type: "machine-ended", stream: key, reason: place });
+			return;
+		}
+		this.#watched.set(
+			key,
+			place.stream.subscribe((event) => {
+				if (
+					event.kind === "exited" ||
+					event.kind === "changed" ||
+					event.kind === "bell"
+				)
+					this.#options.post({ type: "pty-event", stream: key, event });
+			}),
+		);
 	}
 
 	/** Draw `control` on a page from now on, with the whole picture. */
@@ -394,7 +501,7 @@ export class PtyHost {
 		this.#options.post({ type: "ended", id: binding.id, reason: "detached" });
 	}
 
-	#ownedControl(page: Page, request: ControlRequest): ControlClient {
+	#ownedControl(page: Page, request: ControlRequest): ViewClient {
 		const control = this.#controls.get(request.attachmentId);
 		const binding = control?.binding;
 		if (

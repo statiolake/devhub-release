@@ -17,6 +17,7 @@ import type {
 import type { PtyLaunch } from "../terminal/pty.js";
 import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import type { ControlToPage } from "../../ipc/terminalControl.js";
+import type { PtyEvent } from "../pty/ptyServer.js";
 
 /** One client to start: its identity, its page, and what to run. */
 export interface OpenSpec {
@@ -34,11 +35,23 @@ export interface OpenSpec {
 	/** What its popups are opened as (`control/popup.ts`), in a pty. */
 	readonly popupLaunch?: PtyLaunch;
 	/**
+	 * A view of one PTY (`ptyView.ts`) rather than a tmux control client:
+	 * `launch` is then the machine's stream (`pty/tmux/machineStream.ts`),
+	 * one per `stream` key, shared by every view of that machine's PTYs.
+	 */
+	readonly pty?: PtyViewSpec;
+	/**
 	 * The client's place in the pool (`host.ts`): one client per session,
 	 * kept whatever is on screen and handed to whichever page shows it.
 	 * Absent: the page's own client, ended with it.
 	 */
 	readonly pool?: string;
+}
+
+/** Which PTY a view shows, and the machine stream it is read from. */
+export interface PtyViewSpec {
+	readonly id: string;
+	readonly stream: string;
 }
 
 /** A pooled client with no page yet: started so that it is there. */
@@ -48,6 +61,7 @@ export interface WarmSpec {
 	readonly size: TerminalSize;
 	readonly launch: PtyLaunch;
 	readonly popupLaunch?: PtyLaunch;
+	readonly pty?: PtyViewSpec;
 }
 
 export type ToPtyHost =
@@ -65,7 +79,23 @@ export type ToPtyHost =
 			readonly type: "stop";
 			readonly id: string;
 			readonly reason: ExitReason;
+	  }
+	/**
+	 * Keep a machine's PTY stream open for main and tell it what the PTYs
+	 * do (`pty-event`): main's layout takes a pane out the moment its
+	 * program ends. Answered `machine-ended` when the stream ends.
+	 */
+	| {
+			readonly type: "watch-machine";
+			readonly stream: string;
+			readonly launch: PtyLaunch;
 	  };
+
+/** What main hears of a machine's PTYs: an ending, a title, a bell. */
+export type MachinePtyEvent = Extract<
+	PtyEvent,
+	{ readonly kind: "exited" | "changed" | "bell" }
+>;
 
 export type FromPtyHost =
 	| {
@@ -83,6 +113,17 @@ export type FromPtyHost =
 			readonly type: "ended";
 			readonly id: string;
 			readonly reason: ExitReason;
+	  }
+	| {
+			readonly type: "pty-event";
+			readonly stream: string;
+			readonly event: MachinePtyEvent;
+	  }
+	/** A watched machine's stream ended: watch it again to hear more. */
+	| {
+			readonly type: "machine-ended";
+			readonly stream: string;
+			readonly reason: string;
 	  }
 	/** A pooled client ended (its session did, or it was cooled). */
 	| {

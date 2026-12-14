@@ -5,6 +5,9 @@ page follows it: the conversation, the Sidebar, the Orchestrator, the
 pickers, the notices, Settings — and the terminal surface, whose
 own design (`docs/pane-motion.md`) is these rules applied to panes.
 
+Motion is one part of the design language (`docs/design-language.md`); its
+durations and easings are its tokens.
+
 What the person asked for:
 
 > 全体としてちょっとずつガタガタ感というか不安感があるところがあると思う。たとえばメッセージを送信したあとアニメーションではいるのにその後（追加の要素が入って？）clsみたいにガタついたり。アニメーションの始点と終点がしっかり一致して停止しなきゃいけない。手になじむ道具であるためには不安にならない、例えばワープしないとか驚かないとか、そういう一貫した手触りがすごくだいじ
@@ -53,6 +56,7 @@ durations and curves:
 
 | what                                                                                      | duration                                                                            | easing                                                        | moves                                                                            |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| a response that follows a level as it moves (the dictation ring, a smart button's press)  | `--motion-instant` 80 ms                                                            | `linear`                                                      | `box-shadow`, colour                                                             |
 | hover, press, focus edge                                                                  | `--motion-fast` 120 ms                                                              | `--ease-standard`                                             | colour, `scale()` on press                                                       |
 | something arriving (an entry, a card, a notice, a line)                                   | `--motion-base` 180 ms / `--motion-slow` 240 ms                                     | `--ease-enter`                                                | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in            |
 | a popover                                                                                 | `--motion-base`                                                                     | `--ease-enter`                                                | from `--motion-scale-popover`, half a rise                                       |

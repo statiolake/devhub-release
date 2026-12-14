@@ -29,6 +29,7 @@ export function diagnosticListText(d: Diagnostic): string {
 
 export const diagnostics = defineEx({
   name: "diagnostics",
+  title: "ワークスペースの診断を結果リストで一覧する",
   bar: true,
   args: "none",
   run(ctx) {
