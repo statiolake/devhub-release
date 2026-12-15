@@ -13,6 +13,7 @@ import { paletteVariables, isPaletteColor } from "../../ipc/palette";
 import {
   contrast,
   hexOf,
+  oklchOf,
   parseHex,
   normalizeHex,
 } from "../../model/themes/color";
@@ -39,7 +40,6 @@ function over(ground: string, ink: string, amount: number): string {
 
 /** The anchors the token layer is written over: what a theme must give. */
 const ANCHORS = [
-  "--canvas",
   "--chrome",
   "--surface",
   "--primary",
@@ -93,6 +93,23 @@ describe("the token layer's anchors", () => {
   });
 });
 
+describe("the frame is a step from the surface", () => {
+  // A pane is a card on the chrome, and the step between the two grounds is
+  // all that draws it: no built-in theme may give a chrome closer to its
+  // surface than this.
+  it("by at least 0.035 in OKLCH lightness, in every built-in theme", () => {
+    for (const theme of builtinThemes()) {
+      const palette = shellPaletteOfTheme(theme);
+      expect(
+        Math.abs(oklchOf(palette.chrome).l - oklchOf(palette.surface).l),
+        theme.name,
+      ).toBeGreaterThanOrEqual(0.035);
+    }
+  });
+});
+
+// `--tertiary` is deliberately not held to AA below: it carries marks,
+// placeholders and what is unavailable, never a sentence.
 describe("WCAG AA for the text tokens", () => {
   /** Each text token as drawn on the ground it is read on. */
   const texts = (p: {
@@ -195,16 +212,15 @@ const MIGRATED = [
   "editor/page/editor.css",
   "editor/monaco/view.css",
   // B. The shell: pickers, sheets, dialogs, notices, the Sidebar, the
-  // title bar, tooltips, the right area's chrome
+  // title bar, tooltips, the page host's chrome
   "shell/styles/macos.css",
   "shell/styles/shell.css",
   "shell/styles/toast.css",
   "shell/styles/reorder.css",
-  "shell/side/side.css",
+  "shell/pageHost/pageHost.css",
   "shell/sidebar/sidebarPage.css",
   "shell/tooltip/tooltipPage.css",
   "shell/picker/picker.css",
-  "shell/completion/completionMenu.css",
   "shell/window/document.css",
   "shell/components/tabStrip/tabStrip.css",
   // C. The Agent conversation and the Orchestrator
@@ -231,6 +247,17 @@ const MIGRATED = [
 const GUARDED =
   /^(font-size|border(?:-[a-z]+)*-radius|padding(?:-[a-z]+)*|margin(?:-[a-z]+)*|gap|row-gap|column-gap|outline-offset|box-shadow|letter-spacing|transition(?:-duration)?)$/u;
 
+/**
+ * Signals that play once and are no change of state: a mark laid over a web
+ * page where the Agent acted, and the light a plan's node takes when its
+ * state turns. Each is longer than any state's change on purpose.
+ */
+const SIGNALS = [
+  "browser-agent-ripple",
+  "browser-agent-look",
+  "orchestrator-node-arrive-light",
+];
+
 function violations(css: string): string[] {
   const out: string[] = [];
   const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
@@ -241,6 +268,17 @@ function violations(css: string): string[] {
     if (property.startsWith("--")) continue;
     if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/iu.test(value))
       out.push(`${property}: ${value.trim()} (a colour)`);
+    if (/cubic-bezier\(/u.test(value))
+      out.push(`${property}: ${value.trim()} (a curve)`);
+    // An animation that plays once is a change of state and takes a token's
+    // duration; one that loops has a period, which is no state's duration.
+    if (
+      property === "animation" &&
+      /\b[0-9.]+m?s\b/u.test(value) &&
+      !/\binfinite\b/u.test(value) &&
+      !SIGNALS.some((name) => value.includes(name))
+    )
+      out.push(`${property}: ${value.trim()} (a duration)`);
     if (!GUARDED.test(property)) continue;
     for (const [, n] of value.matchAll(/(-?[0-9.]+)px\b/gu))
       if (![0, 1, 2].includes(Math.abs(Number(n))))
@@ -258,6 +296,90 @@ describe("a migrated family keeps to the tokens", () => {
     it(`${file} names no colour, size, spacing, radius or duration of its own`, () => {
       expect(violations(read(file))).toEqual([]);
     });
+
+  // A corner is one of the four (`docs/design-language.md`, "Shape"): in
+  // every sheet of the app, migrated or not, and in a style written in
+  // code. `0` squares a corner that joins another; `inherit` is a fill
+  // inside its track.
+  it("no sheet and no code writes a radius of its own", () => {
+    const wrong: string[] = [];
+    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
+    for (const file of files.filter((one) => /\.css$/u.test(one))) {
+      const css = read(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      for (const [, value] of css.matchAll(
+        /border(?:-[a-z]+)*-radius\s*:\s*([^;{}]+)/gu,
+      ))
+        for (const part of value!.trim().split(/\s+/u))
+          if (
+            !/^(?:var\(--radius-(?:small|medium|large|pill)\)|0|inherit)$/u.test(
+              part,
+            )
+          )
+            wrong.push(`${file}: border-radius: ${value!.trim()}`);
+    }
+    for (const file of files.filter(
+      (one) => /\.tsx?$/u.test(one) && !/\.test\./u.test(one),
+    ))
+      for (const [, value] of read(file).matchAll(
+        /borderRadius["']?\s*:\s*(["'`][^"'`]*["'`]|[0-9.]+)/gu,
+      ))
+        if (
+          !/^["'`]var\(--radius-(?:small|medium|large|pill)\)["'`]$/u.test(
+            value!,
+          )
+        )
+          wrong.push(`${file}: borderRadius: ${value!}`);
+    expect(wrong).toEqual([]);
+  });
+
+  // A control's face is its name; its key is in its tooltip
+  // (`docs/design-language.md`, "Where a key is told"). Read from the
+  // source: nothing between a `<button` and its `</button>` is a `kbd` or
+  // a keycap.
+  it("no button shows a key on its face", () => {
+    const wrong: string[] = [];
+    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
+    for (const file of files.filter(
+      (one) => /\.tsx$/u.test(one) && !/\.test\./u.test(one),
+    ))
+      for (const [button] of read(file).matchAll(
+        /<button\b[\s\S]*?<\/button>/gu,
+      ))
+        if (/<kbd\b|mac-keycap|<Keycap\b/u.test(button))
+          wrong.push(`${file}: ${button.slice(0, 80).replace(/\s+/gu, " ")}`);
+    expect(wrong).toEqual([]);
+  });
+
+  // One resize handle (`.mac-sash`, `macos.css`): the grip and the resize
+  // cursor are its rules' alone, in every sheet of the app. A site places
+  // it and sizes it and draws nothing; while a drag is on, the document
+  // holds the cursor (`body.is-resizing-*`).
+  it("only the one resize handle shows the resize cursor", () => {
+    const wrong: string[] = [];
+    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
+    for (const file of files.filter((one) => /\.css$/u.test(one))) {
+      const css = read(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+        if (!/cursor\s*:\s*(?:col|row|ew|ns|nesw|nwse)-resize/u.test(body!))
+          continue;
+        const owned = selector!
+          .split(",")
+          .every((one) =>
+            /^(?:\.mac-sash\[data-axis="(?:row|column)"\]|body\.is-resizing-[\w-]+)$/u.test(
+              one.trim(),
+            ),
+          );
+        if (
+          !owned ||
+          (file !== "shell/styles/macos.css" && /mac-sash/u.test(selector!))
+        )
+          wrong.push(`${file}: ${selector!.trim()}`);
+      }
+      if (file !== "shell/styles/macos.css" && /\.mac-sash\b/u.test(css))
+        wrong.push(`${file}: styles .mac-sash`);
+    }
+    expect(wrong).toEqual([]);
+  });
 
   // A token that is named but declared nowhere draws nothing: the value
   // falls back to what is inherited, silently (`--ink`, `--text-secondary`,
@@ -297,7 +419,7 @@ describe("a migrated family keeps to the tokens", () => {
   it("the guard sees what it guards", () => {
     expect(
       violations(
-        ".a { color: #fff; padding: 4px 1px; font-size: 12px; transition: opacity 120ms ease; margin: 0 2px; }",
+        ".a { color: #fff; padding: 4px 1px; font-size: 12px; transition: opacity 120ms ease; margin: 0 2px; animation: in 140ms cubic-bezier(0, 0, 1, 1); animation: spin 1s linear infinite; }",
       ),
     ).toEqual([
       "color: #fff (a colour)",
@@ -305,7 +427,296 @@ describe("a migrated family keeps to the tokens", () => {
       "font-size: 12px (12px)",
       "font-size: 12px (a type size)",
       "transition: opacity 120ms ease (a duration)",
+      "animation: in 140ms cubic-bezier(0, 0, 1, 1) (a curve)",
+      "animation: in 140ms cubic-bezier(0, 0, 1, 1) (a duration)",
     ]);
+  });
+});
+
+/** Each declaration of a sheet, its comments gone: the property and its value. */
+function declarations(css: string): (readonly [string, string])[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+  return [...text.matchAll(/(?:^|[;{])\s*([a-z-]+)\s*:\s*([^;{}]+)/gu)].map(
+    (one) => [one[1]!, one[2]!.replace(/\s+/gu, " ").trim()] as const,
+  );
+}
+
+/** The kinds of fault a sheet may still hold, counted per sheet. */
+type Fault =
+  | "lines"
+  | "heights"
+  | "states"
+  | "sizes"
+  | "weights"
+  | "caps"
+  | "tracking";
+
+/**
+ * What each sheet still holds of each fault
+ * (`designLanguage.baseline.json`): the tolerated exceptions, named by
+ * sheet and kind, and counted. A count is exact: a sheet holds neither
+ * more nor fewer than its number, so whoever takes a fault out of a sheet
+ * lowers that sheet's number in the same commit, and nobody raises one. A
+ * kind that is absent is none; a sheet whose kinds are all gone leaves the
+ * file.
+ */
+const BASELINE = JSON.parse(
+  read("shell/styles/designLanguage.baseline.json"),
+) as Readonly<Record<string, Partial<Record<Fault, number>>>>;
+
+function held(
+  kind: Fault,
+  faults: (css: string, file: string) => string[],
+  skip: readonly string[] = [],
+): void {
+  const wrong: string[] = [];
+  for (const file of MIGRATED) {
+    if (skip.includes(file)) continue;
+    const found = faults(read(file), file);
+    const allowed = BASELINE[file]?.[kind] ?? 0;
+    if (found.length > allowed)
+      wrong.push(
+        `${file} holds ${String(found.length)} ${kind}, over its ${String(allowed)}:\n  ${found.join("\n  ")}`,
+      );
+    if (found.length < allowed)
+      wrong.push(
+        `${file} holds ${String(found.length)} ${kind}, under its ${String(allowed)}: lower "${kind}" for it in designLanguage.baseline.json to ${String(found.length)}`,
+      );
+  }
+  if (wrong.length > 0) throw new Error(wrong.join("\n"));
+}
+
+/** An elevation, or a ring or line of 1–2px in one colour. */
+const RING =
+  /^(?:none|var\(--elevation-[a-z-]+\)|(?:inset )?(?:-?[012](?:px)? ){2,3}(?:[12]px )?(?:var\([^()]*\)|color-mix\((?:[^()]|\([^()]*\))*\)|transparent))$/u;
+
+function lineFaults(css: string): string[] {
+  const out: string[] = [];
+  for (const [property, value] of declarations(css)) {
+    if (property.startsWith("--")) continue;
+    if (/\bdashed\b/u.test(value)) out.push(`${property}: ${value} (dashed)`);
+    if (/--line-strong\b/u.test(value))
+      out.push(`${property}: ${value} (--line-strong)`);
+    if (/^border(?:-[a-z]+)*$/u.test(property) && !property.includes("radius"))
+      for (const [, n] of value.matchAll(/([0-9.]+)px\b/gu))
+        if (Number(n) > 2) out.push(`${property}: ${value} (${n!}px wide)`);
+    if (property === "box-shadow" && !RING.test(value))
+      out.push(`${property}: ${value} (not an elevation or a ring)`);
+  }
+  return out;
+}
+
+/**
+ * The plan's own lines, by the sheet that draws them: a dependency
+ * (`--line-strong`), the unread edge (dashed, its `--line-strong` set as
+ * the node's edge variable), and the asking ring, 3px outside the node's
+ * edge (at rest in the node's variables, and lit when a node is arrived
+ * at).
+ */
+const PLAN_LINES: Readonly<Record<string, readonly string[]>> = {
+  "shell/agents/orchestrator.css": [
+    "stroke: var(--line-strong) (--line-strong)",
+    "border-style: dashed (dashed)",
+    "box-shadow: inset 0 0 0 1px var(--node-inner), 0 0 0 calc(2px + var(--hairline)) var(--node-ring) (not an elevation or a ring)",
+    "box-shadow: inset 0 0 0 1px var(--node-call), 0 0 0 calc(2px + var(--hairline)) var(--selection-focused) (not an elevation or a ring)",
+  ],
+};
+
+function heightFaults(css: string): string[] {
+  return declarations(css)
+    .filter(([property]) =>
+      /^(?:height|min-height|line-height)$/u.test(property),
+    )
+    .filter(
+      ([, value]) =>
+        /[0-9]px\b/u.test(value.replace(/\b0px\b/gu, "")) ||
+        /^[0-9.]*[1-9][0-9.]*$/u.test(value),
+    )
+    .map(([property, value]) => `${property}: ${value}`);
+}
+
+function stateFaults(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const out: string[] = [];
+  for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    if (!/:(?:hover|active|focus-visible)\b/u.test(selector!)) continue;
+    if (/(?:^|;)\s*(?:background(?:-color)?|outline)\s*:/u.test(body!))
+      out.push(selector!.replace(/\s+/gu, " ").trim());
+  }
+  return out;
+}
+
+/** A type size that is not the scale's: `em`, `%`, `rem`, a sum. */
+function sizeFaults(css: string): string[] {
+  return declarations(css)
+    .filter(([property]) => property === "font-size")
+    .filter(
+      ([, value]) =>
+        !/^(?:var\(--(?:text|icon-size)[a-z-]*\)|inherit|0)$/u.test(value),
+    )
+    .map(([property, value]) => `${property}: ${value}`);
+}
+
+/** A weight that is not one of the three: a number, `bold`, `bolder`. */
+function weightFaults(css: string): string[] {
+  return declarations(css)
+    .filter(([property]) => property === "font-weight")
+    .filter(([, value]) => !/^(?:var\(--weight-[a-z]+\)|inherit)$/u.test(value))
+    .map(([property, value]) => `${property}: ${value}`);
+}
+
+function capsFaults(css: string): string[] {
+  return declarations(css)
+    .filter(
+      ([property, value]) =>
+        (property === "text-transform" && !/^(?:none|inherit)$/u.test(value)) ||
+        (property === "font-variant-caps" && value !== "normal"),
+    )
+    .map(([property, value]) => `${property}: ${value}`);
+}
+
+function trackingFaults(css: string): string[] {
+  return declarations(css)
+    .filter(
+      ([property, value]) =>
+        property === "letter-spacing" && !/^(?:normal|0|inherit)$/u.test(value),
+    )
+    .map(([property, value]) => `${property}: ${value}`);
+}
+
+/** How many custom properties `tokens.css` declares. */
+const TOKEN_BOUND = 158;
+
+describe("the language stays small", () => {
+  // In a sheet other than the primitives': no dashed line, no border wider
+  // than 2px, no `--line-strong` (a control's edge is the primitive's), and
+  // a `box-shadow` only as an elevation or a ring of 1-2px.
+  // The Orchestrator's plan has two lines of its own that no other sheet
+  // may draw (`docs/design-language.md`, "Every line there is"): they are
+  // named here, not counted.
+  it("lines have roles", () => {
+    held(
+      "lines",
+      (css, file) =>
+        lineFaults(css).filter(
+          (one) => !(PLAN_LINES[file] ?? []).includes(one),
+        ),
+      ["shell/styles/macos.css"],
+    );
+  });
+
+  it("a height is a token's", () => {
+    held("heights", heightFaults);
+  });
+
+  // The primitives say what hover, press and focus look like; a family's
+  // sheet that sets a ground or an outline for one says it a second time.
+  it("a migrated sheet states no state", () => {
+    held("states", stateFaults, ["shell/styles/macos.css"]);
+  });
+
+  // Type has one scale, three weights, no capitals and no tracking
+  // (`docs/design-language.md`, "Type and icons").
+  it("a type size is the scale's", () => {
+    held("sizes", sizeFaults);
+  });
+
+  it("a weight is one of the three", () => {
+    held("weights", weightFaults);
+  });
+
+  it("nothing is upper-cased", () => {
+    held("caps", capsFaults);
+  });
+
+  it("nothing is letter-spaced", () => {
+    held("tracking", trackingFaults);
+  });
+
+  it("the baseline names only guarded sheets, kinds that exist and counts above none", () => {
+    const kinds = [
+      "lines",
+      "heights",
+      "states",
+      "sizes",
+      "weights",
+      "caps",
+      "tracking",
+    ];
+    for (const [file, counts] of Object.entries(BASELINE)) {
+      expect(MIGRATED).toContain(file);
+      expect(Object.keys(counts).length, file).toBeGreaterThan(0);
+      for (const [kind, count] of Object.entries(counts)) {
+        expect(kinds, `${file} ${kind}`).toContain(kind);
+        expect(count, `${file} ${kind}`).toBeGreaterThan(0);
+      }
+    }
+    for (const kind of ["lines", "states"])
+      expect(BASELINE["shell/styles/macos.css"]).not.toHaveProperty(kind);
+  });
+
+  it("the guard sees a size, a weight, capitals and tracking", () => {
+    const css =
+      ".a { font-size: 0.9em; font-size: var(--text-small); font-weight: 600; font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: 0.04em; }";
+    expect(sizeFaults(css)).toEqual(["font-size: 0.9em"]);
+    expect(weightFaults(css)).toEqual(["font-weight: 600"]);
+    expect(capsFaults(css)).toEqual(["text-transform: uppercase"]);
+    expect(trackingFaults(css)).toEqual(["letter-spacing: 0.04em"]);
+  });
+
+  // A token is added by taking one away, or by raising this where the
+  // design language (`docs/design-language.md`) gains a fact.
+  it("tokens.css declares no more tokens than it did", () => {
+    const names = new Set(
+      [
+        ...TOKENS.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(
+          /(?:^|[;{\s])(--[a-z0-9-]+)\s*:/gu,
+        ),
+      ].map((one) => one[1]!),
+    );
+    expect(names.size).toBeLessThanOrEqual(TOKEN_BOUND);
+  });
+});
+
+// The window has one status bar (`docs/design-language.md`, "Status bar"):
+// a page registers items and draws none.
+describe("one status bar", () => {
+  const files = (pattern: RegExp) =>
+    readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter(
+      (file) => pattern.test(file) && !/\.test\./u.test(file),
+    );
+
+  it("only the shell's status bar draws a status item, and only the window mounts it", () => {
+    const outside = (needle: RegExp) =>
+      files(/\.(?:tsx?|css)$/u).filter(
+        (file) =>
+          !file.replaceAll("\\", "/").startsWith("shell/statusBar/") &&
+          needle.test(readFileSync(join(SRC, file), "utf8")),
+      );
+    expect(outside(/status-bar-item|status-bar-item/u)).toEqual([]);
+    expect(
+      outside(/<StatusBar(?=[\s/>])/u).map((file) =>
+        file.replaceAll("\\", "/"),
+      ),
+    ).toEqual(["shell/window/ShellDocument.tsx"]);
+  });
+
+  it("no sheet outside it places or sizes a status line of its own", () => {
+    const faults: string[] = [];
+    for (const file of files(/\.css$/u)) {
+      if (file.replaceAll("\\", "/").startsWith("shell/statusBar/")) continue;
+      const css = readFileSync(join(SRC, file), "utf8").replace(
+        /\/\*[\s\S]*?\*\//gu,
+        "",
+      );
+      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu))
+        if (
+          /statusbar|statusline|status-line|page-status/iu.test(selector!) &&
+          /(?:^|[;\s])(?:position|height|min-height)\s*:/u.test(body!)
+        )
+          faults.push(`${file}: ${selector!.trim()}`);
+    }
+    expect(faults).toEqual([]);
   });
 });
 
@@ -330,5 +741,63 @@ describe("the completion's kind colours", () => {
     const given = pairs(monaco, false);
     expect(given.length).toBeGreaterThan(20);
     expect(pairs(read("editor/page/editor.css"), true)).toEqual(given);
+  });
+});
+
+// A weight says what a text is, never the state it is in
+// (`docs/design-language.md`, "Type"): selected, current, under the pointer,
+// focused or unread, an item measures what it measured at rest. A heavier
+// label is wider, so the current tab used to grow when it was switched to
+// and a cut title was cut at another letter (#251).
+describe("no state changes what an item measures", () => {
+  /** A selector that says where the selection, the pointer or the keys are, or what is unread. */
+  const STATE =
+    /\[aria-(?:selected|current|checked|pressed)|\[data-(?:current|selected|active|on|unread)\b|:(?:hover|active|checked|focus(?:-visible|-within)?)\b|[.-](?:is-)?(?:selected|current|active|unread)\b/u;
+  /** What gives type its width. */
+  const TYPE =
+    /^(?:font|font-weight|font-size|font-family|font-stretch|font-style|font-variation-settings|letter-spacing|word-spacing|text-transform)$/u;
+
+  /** Each rule of a sheet that sets type under a state: its selector and the property. */
+  function measureFaults(css: string): string[] {
+    const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+    const out: string[] = [];
+    for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+      if (!STATE.test(selector!)) continue;
+      for (const [property] of declarations(`{${body!}}`))
+        if (TYPE.test(property))
+          out.push(`${selector!.replace(/\s+/gu, " ").trim()} { ${property} }`);
+    }
+    return out;
+  }
+
+  // The notices' history (`shell/styles/toast.css`): an unseen entry keeps
+  // the notice's medium summary. An entry is a block as wide as the
+  // history, not one of a set the selection moves over.
+  const KEPT = [
+    "shell/styles/toast.css: .notice-history-entry:not([data-unread]) > .toast-summary { font-weight }",
+  ];
+
+  it("no rule under a state sets a weight, a size, a face or a spacing of type", () => {
+    const faults = readdirSync(SRC, { recursive: true, encoding: "utf8" })
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => file.endsWith(".css"))
+      .sort()
+      .flatMap((file) =>
+        measureFaults(read(file)).map((fault) => `${file}: ${fault}`),
+      );
+    expect(faults).toEqual(KEPT);
+  });
+
+  it("sees a weight on the selected, the hovered and the unread, and none at rest", () => {
+    expect(
+      measureFaults(
+        '.tab[aria-selected="true"] { color: red; font-weight: var(--weight-medium); } .row:hover .title { letter-spacing: 0; } .row.is-unread .label { font: inherit; } .tab:has(.tab-unread) .label { font-weight: var(--weight-medium); } .title { font-weight: var(--weight-semibold); } .button[data-kind="primary"] { font-weight: var(--weight-medium); }',
+      ),
+    ).toEqual([
+      '.tab[aria-selected="true"] { font-weight }',
+      ".row:hover .title { letter-spacing }",
+      ".row.is-unread .label { font }",
+      ".tab:has(.tab-unread) .label { font-weight }",
+    ]);
   });
 });

@@ -9,13 +9,14 @@
  * unfolds to what it was asked and what it returned.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useSourceNow } from "./sourceClock";
 import type {
   WorkState,
   WorkflowAgent,
   WorkflowRun,
 } from "../../model/conversation";
-import { StatusMark } from "./StatusMark";
+import { StatusMark, workStatus } from "../components/StatusMark";
 
 const AGENT_MARK: Readonly<Record<WorkflowAgent["state"], WorkState>> = {
   queued: "idle",
@@ -40,7 +41,7 @@ const RUN_WORD: Readonly<Record<WorkflowRun["state"], string>> = {
 };
 
 export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
-  const now = useNow(run.state === "running");
+  const now = useSourceNow(run.state === "running");
   const counts = tally(run.agents);
   const finished = counts.done + counts.failed + counts.skipped;
   const total = run.agents.length;
@@ -52,7 +53,7 @@ export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
       aria-label={`ワークフロー ${run.name ?? ""}`.trim()}
     >
       <header className="conversation-workflow-head">
-        <StatusMark state={RUN_MARK[run.state]} />
+        <StatusMark status={workStatus(RUN_MARK[run.state])} />
         <span className="conversation-workflow-name">
           {run.name ?? "ワークフロー"}
         </span>
@@ -133,8 +134,8 @@ function PhaseFold({
       open={shown}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="conversation-workflow-phase-summary">
-        <StatusMark state={state} />
+      <summary className="mac-list-row conversation-workflow-phase-summary">
+        <StatusMark status={workStatus(state)} />
         <span className="conversation-workflow-phase-title">{group.title}</span>
         <span className="conversation-workflow-facts">
           {countWords(counts)}
@@ -167,8 +168,8 @@ function AgentRow({
   const detail = agent.error ?? agent.result;
   return (
     <details className="conversation-workflow-agent" data-state={agent.state}>
-      <summary className="conversation-workflow-agent-summary">
-        <StatusMark state={AGENT_MARK[agent.state]} />
+      <summary className="mac-list-row conversation-workflow-agent-summary">
+        <StatusMark status={workStatus(AGENT_MARK[agent.state])} />
         <span className="conversation-workflow-agent-label">{agent.label}</span>
         <span className="conversation-workflow-agent-activity">
           {agent.state === "queued"
@@ -277,16 +278,4 @@ function tokens(count: number): string {
   return count < 1000
     ? `${count} トークン`
     : `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k トークン`;
-}
-
-/** The time, ticking each second while `live`. */
-function useNow(live: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
-  return now;
 }

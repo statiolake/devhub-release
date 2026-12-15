@@ -23,7 +23,6 @@ import {
 } from "../shell/worktreeFolder.js";
 import { LOCAL_CADENCE } from "./local.js";
 import {
-	NO_USER_TMUX_CONFIG,
 	RuntimeFileError,
 	type ExecRequest,
 	type ExecResult,
@@ -34,7 +33,6 @@ import {
 	type ToolProgram,
 	type NodeProgram,
 	type TmuxProgram,
-	type UserTmuxConfig,
 	type Watcher,
 } from "./runtime.js";
 
@@ -98,9 +96,6 @@ class RecordingRuntime implements Runtime {
 	exec(request: ExecRequest): Promise<ExecResult> {
 		this.execs.push(request);
 		return Promise.resolve(this.answer);
-	}
-	userTmuxConfig(): Promise<UserTmuxConfig> {
-		return Promise.resolve(NO_USER_TMUX_CONFIG);
 	}
 
 	claudeShell(): Promise<Readonly<Record<string, string>>> {

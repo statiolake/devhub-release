@@ -63,6 +63,7 @@ const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = {
 	"editor.read": "ワークスペースのバッファを読む",
 	"editor.write": "ワークスペースのファイルを開く・編集する",
 	terminal: "ワークスペースのマシンでコマンドを実行",
+	layout: "ペーンを並べ替える・開く・閉じる",
 	languages: "宣言した言語サーバーを使う",
 	"clipboard.write": "この Mac のクリップボードに書き込む",
 	"browser.open": "この Mac のブラウザで URL を開く",

@@ -18,7 +18,6 @@ import type {
 	AgentWire,
 	AppSnapshotWire,
 	NavigationContext,
-	SurfacePresentationWire,
 	WorkspaceWire,
 } from "../../ipc/appShell.js";
 import { sidebarWorkspaces } from "../../ipc/appShell.js";
@@ -101,12 +100,10 @@ function snapshotOf({
 	workspaces = [],
 	scratch = workspace(SCRATCH_ID, [], { label: "Scratch" }),
 	context = SCRATCH,
-	presentation = "full" as SurfacePresentationWire,
 }: {
 	workspaces?: readonly WorkspaceWire[];
 	scratch?: WorkspaceWire;
 	context?: NavigationContext;
-	presentation?: SurfacePresentationWire;
 } = {}): AppSnapshotWire {
 	return {
 		editorHost: { status: "ready" },
@@ -117,10 +114,9 @@ function snapshotOf({
 		readiness: "ready",
 		revision: 1,
 		schemaVersion: 1,
-		selection: { context, presentation },
+		selection: { context },
 		scratchWorkspaceId: scratch.id,
 		sidebar: { width: 248, collapsed: false },
-		splitRatio: 0.55,
 		smartButtons: {},
 		workspaces: [scratch, ...workspaces],
 	};
@@ -428,7 +424,7 @@ describe("the tab cycle", () => {
 });
 
 describe("the two halves of a workspace", () => {
-	it("goes from a full Agent to its workspace's terminal, in the right area beside it", () => {
+	it("goes from a full Agent to its Workspace's tree, where its place is", () => {
 		expect(
 			run(
 				"toggle_workspace_agent",
@@ -437,7 +433,10 @@ describe("the two halves of a workspace", () => {
 					context: { kind: "agent", agentId: "b2" },
 				}),
 			),
-		).toEqual({ kind: "side-terminal", agentId: "b2" });
+		).toEqual({
+			kind: "select-context",
+			context: { kind: "workspace", workspaceId: "two" },
+		});
 	});
 
 	it("goes from the workspace back to the Agent it was last in", () => {
@@ -452,7 +451,6 @@ describe("the two halves of a workspace", () => {
 		).toEqual({
 			kind: "select-context",
 			context: { kind: "agent", agentId: "b2" },
-			presentation: "full",
 		});
 	});
 
@@ -468,7 +466,6 @@ describe("the two halves of a workspace", () => {
 		).toEqual({
 			kind: "select-context",
 			context: { kind: "agent", agentId: "b1" },
-			presentation: "full",
 		});
 	});
 
@@ -484,130 +481,12 @@ describe("the two halves of a workspace", () => {
 		).toBeUndefined();
 	});
 
-	it("moves the keyboard instead when both halves are already on screen", () => {
-		expect(
-			run(
-				"toggle_workspace_agent",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b1" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({ kind: "swap-split-focus" });
-	});
-
 	it("does nothing at all on Scratch", () => {
 		expect(run("toggle_workspace_agent", snapshotOf())).toBeUndefined();
 	});
 });
 
 describe("the layout toggles", () => {
-	it("puts the Agent beside the editor, and back to the Agent", () => {
-		const alone = snapshotOf({
-			workspaces: [two],
-			context: { kind: "agent", agentId: "b1" },
-		});
-		expect(run("toggle_split", alone)).toEqual({
-			kind: "select-context",
-			context: { kind: "agent", agentId: "b1" },
-			presentation: "beside",
-		});
-		expect(
-			run(
-				"toggle_split",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b1" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({
-			kind: "select-context",
-			context: { kind: "agent", agentId: "b1" },
-			presentation: "full",
-		});
-	});
-
-	it("splits from the editor to the workspace's last Agent, and back to the editor", () => {
-		const onRow = snapshotOf({
-			workspaces: [workspace("two", ["b1", "b2"], { lastAgentId: "b2" })],
-			context: { kind: "workspace", workspaceId: "two" },
-		});
-		expect(run("toggle_split", onRow)).toEqual({
-			kind: "select-context",
-			context: { kind: "workspace", workspaceId: "two" },
-			presentation: "beside",
-		});
-		// The editor is the half in front, so the single view is the editor —
-		// the Agent beside it is not what was being worked in.
-		expect(
-			run(
-				"toggle_split",
-				snapshotOf({
-					workspaces: [workspace("two", ["b1", "b2"], { lastAgentId: "b2" })],
-					context: { kind: "workspace", workspaceId: "two" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({
-			kind: "select-context",
-			context: { kind: "workspace", workspaceId: "two" },
-			presentation: "full",
-		});
-	});
-
-	it("splits from a workspace that has never had an Agent open, to its first", () => {
-		// The pair rule, the same one `toggle_workspace_agent` reads: the split
-		// is the editor with the first Agent beside it, and the editor is in
-		// front because that is where the chord was pressed.
-		expect(
-			run(
-				"toggle_split",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "workspace", workspaceId: "two" },
-				}),
-			),
-		).toEqual({
-			kind: "select-context",
-			context: { kind: "workspace", workspaceId: "two" },
-			presentation: "beside",
-		});
-	});
-
-	it("leaves the split to the half the keyboard was moved to", () => {
-		// `Cmd+J` in a split swaps the halves; the selection is the record of
-		// which one is in front, so `Z` after it lands on that one.
-		expect(
-			run(
-				"toggle_split",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b2" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({
-			kind: "select-context",
-			context: { kind: "agent", agentId: "b2" },
-			presentation: "full",
-		});
-	});
-
-	it("does nothing on a workspace with no Agents, or on Scratch", () => {
-		expect(
-			run(
-				"toggle_split",
-				snapshotOf({
-					workspaces: [empty],
-					context: { kind: "workspace", workspaceId: "empty" },
-				}),
-			),
-		).toBeUndefined();
-		expect(run("toggle_split", snapshotOf())).toBeUndefined();
-	});
-
 	it("asks the model for the jump to Scratch, from either end of it", () => {
 		// The chord layer has no memory and needs none: which selection to come
 		// back to is the model's, so both directions are the same one effect.
@@ -651,51 +530,12 @@ describe("the layout toggles", () => {
 		).toEqual(expected);
 	});
 
-	it("moves the keyboard to the other pane of a split, and nowhere else", () => {
-		expect(
-			run(
-				"swap_split_focus",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b1" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({ kind: "swap-split-focus" });
-		expect(
-			run(
-				"swap_split_focus",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b1" },
-				}),
-			),
-		).toBeUndefined();
-		expect(run("swap_split_focus", snapshotOf())).toBeUndefined();
-	});
-
-	it("swaps the Orchestrator row's conversation and board, with an orchestrator to swap with", () => {
-		expect(
-			run("swap_split_focus", {
-				...snapshotOf({ context: { kind: "orchestrator" } }),
-				orchestratorAgentId: "b1",
-			}),
-		).toEqual({ kind: "orchestrator-swap-focus" });
-		expect(
-			run(
-				"swap_split_focus",
-				snapshotOf({ context: { kind: "orchestrator" } }),
-			),
-		).toBeUndefined();
-	});
-
 	it("shows the Editor tab in front, where the Workspace's pages go, from an Agent, its Workspace or Scratch", () => {
-		// The tab, not the view: from the Workspace's view on its Terminal
-		// tab, the Editor comes to the front (where `routePage` says).
+		// The Workspace's Editor at its pane, from wherever the keys are.
 		const editorOf = (workspaceId: string) => ({
-			kind: "show-side-tab",
+			kind: "show-workspace-page",
 			workspaceId,
-			tab: "editor",
+			page: "editor",
 		});
 		expect(
 			run(
@@ -718,29 +558,20 @@ describe("the layout toggles", () => {
 		expect(run("focus_editor", snapshotOf())).toEqual(editorOf(SCRATCH_ID));
 	});
 
-	it("switches the Orchestrator screen's terminal and its other tabs with the Workspace-and-Agent switch, and nothing else changes", () => {
+	it("has no answer of its own on the Orchestrator row for the Workspace-and-Agent switch or the Editor: with no Workspace there, nothing and Scratch's", () => {
 		expect(
 			run(
 				"toggle_workspace_agent",
 				snapshotOf({ context: { kind: "orchestrator" } }),
 			),
-		).toEqual({ kind: "orchestrator-toggle-terminal" });
-		// Elsewhere it is an Agent's terminal beside it.
-		expect(
-			run(
-				"toggle_workspace_agent",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b1" },
-				}),
-			),
-		).toEqual({ kind: "side-terminal", agentId: "b1" });
-	});
-
-	it("shows the Orchestrator row's editor as its Terminal tab", () => {
+		).toBeUndefined();
 		expect(
 			run("focus_editor", snapshotOf({ context: { kind: "orchestrator" } })),
-		).toEqual({ kind: "orchestrator-terminal" });
+		).toEqual({
+			kind: "show-workspace-page",
+			workspaceId: SCRATCH_ID,
+			page: "editor",
+		});
 	});
 });
 
@@ -783,11 +614,11 @@ describe("the commands that act on what is selected", () => {
 	});
 
 	it("renames the selected Agent, and nothing on a row", () => {
-		expect(run("rename_agent", onAgent)).toEqual({
+		expect(run("rename_selection", onAgent)).toEqual({
 			kind: "rename-agent",
 			agentId: "b2",
 		});
-		expect(run("rename_agent", inTwo)).toBeUndefined();
+		expect(run("rename_selection", inTwo)).toBeUndefined();
 	});
 
 	it("marks the selected Agent unread, and nothing on a row", () => {
@@ -890,6 +721,20 @@ describe("Attach Container and Detach Container, from the command line", () => {
 		expect(
 			run("reopen_in_container", { ...onTwo, orchestratorWorkspaceId: "two" }),
 		).toBeUndefined();
+	});
+
+	it("shows or hides the file tree of the Workspace on screen, whatever its tab holds", () => {
+		expect(run("toggle_file_tree", onTwo)).toEqual({
+			kind: "toggle-file-tree",
+			workspaceId: "two",
+		});
+	});
+
+	it("puts the focused terminal of the Workspace on screen in its scrollback mode, on <D-q>[", () => {
+		expect(run("terminal_scroll_mode", onTwo)).toEqual({
+			kind: "terminal-scroll-mode",
+			workspaceId: "two",
+		});
 	});
 
 	it("opens the container's terminal only on a Workspace that has a container", () => {
@@ -1089,39 +934,82 @@ describe("the default table", () => {
 		expect(press("f", "KeyF")).toBe("add_workspace");
 	});
 
-	it("gives the three new commands the free unshifted letters", () => {
-		// `S` was `focus_sidebar`'s; it is unbound now (the Sidebar is reached
-		// from the command line), and `V` is the Agent's terminal.
-		expect(press("s", "KeyS")).toBeUndefined();
-		expect(press("v", "KeyV")).toBe("toggle_side_area");
-		expect(press("v", "KeyV", { command: true })).toBe("switch_side_tab");
+	it("gives the bare letters to what has the keyboard, and Command to the rest", () => {
+		// `s` and `v` open "the same" below and to the right, their capitals
+		// choose; the Sidebar is reached from the command line.
+		expect(press("s", "KeyS")).toBe("pane");
+		expect(press("v", "KeyV")).toBe("pane");
+		expect(press("v", "KeyV", { command: true })).toBeUndefined();
 		expect(press("t", "KeyT", { command: true })).toBe("browser_take_over");
-		expect(press("S", "KeyS", { shift: true })).toBeUndefined();
-		// The bare arrows after the prefix mean nothing; Alt+arrows move rows.
-		expect(press("ArrowLeft", "ArrowLeft")).toBeUndefined();
-		expect(press("ArrowUp", "ArrowUp")).toBeUndefined();
-		expect(press("b", "KeyB")).toBe("toggle_sidebar");
+		expect(press("S", "KeyS", { shift: true })).toBe("pane");
+		// The bare arrows resize the pane; Alt+arrows move rows.
+		expect(press("ArrowLeft", "ArrowLeft")).toBe("pane");
+		expect(press("ArrowUp", "ArrowUp")).toBe("pane");
+		expect(press("ArrowUp", "ArrowUp", { option: true })).toBe("move_entry_up");
+		expect(press("B", "KeyB", { shift: true })).toBe("toggle_sidebar");
 		expect(press("u", "KeyU")).toBe("mark_agent_unread");
-		expect(press("d", "KeyD")).toBe("dismiss_alert");
-		expect(press("m", "KeyM")).toBe("open_notification_history");
-		// One command, one key: the old second one is not bound.
-		expect(press("B", "KeyB", { shift: true })).toBeUndefined();
+		expect(press("D", "KeyD", { shift: true })).toBe("dismiss_alert");
+		expect(press("d", "KeyD")).toBe("detach_page");
+		expect(press("m", "KeyM", { command: true })).toBe(
+			"open_notification_history",
+		);
+		// One command, one key: the old ones are not bound beside the new.
+		expect(press("b", "KeyB")).toBe("toggle_file_tree");
+		expect(press("[", "BracketLeft")).toBe("terminal_scroll_mode");
+		expect(press("m", "KeyM")).toBe("pane");
 		expect(press("M", "KeyM", { shift: true })).toBe(
 			"toggle_workspace_managed",
 		);
 	});
 
-	it("keeps the case rule: lower acts inside, upper reaches further", () => {
-		expect(press("c", "KeyC")).toBe("add_agent");
-		expect(press("e", "KeyE")).toBe("focus_editor");
-		expect(press("W", "KeyW", { shift: true })).toBe("close_workspace");
-		// Unshifted `w` is not a row: closing a workspace is not a key you can
-		// hit by missing Shift.
-		expect(press("w", "KeyW")).toBeUndefined();
+	it("goes, moves, opens and arranges panes on one key each, with Vim's h j k l", () => {
+		const keymap = new MainKeymap([], "mac");
+		const bound = (...keys: string[]) => {
+			const found = keymap.lookup(["<D-q>", ...keys], "terminal");
+			return found.kind === "binding"
+				? [found.binding.command, ...found.binding.args].join(" ")
+				: found.kind;
+		};
+		expect(bound("k")).toBe("pane go up");
+		expect(bound("L")).toBe("pane move focused right");
+		expect(bound("v")).toBe("pane split right --same --focus");
+		expect(bound("s")).toBe("pane split down --same --focus");
+		expect(bound("V")).toBe("pane split right --choose --focus");
+		expect(bound("S")).toBe("pane split down --choose --focus");
+		expect(bound("c")).toBe("pane tab new --same --focus");
+		expect(bound("C")).toBe("pane tab new --choose --focus");
+		expect(bound("<Left>")).toBe("pane resize focused --width -5");
+		expect(bound("z")).toBe("pane zoom");
+		expect(bound("w")).toBe("pane focus --choose");
+		// No family is left under the prefix: every pane key is one stroke.
+		expect(
+			keymap.bindings
+				.filter((binding) => binding.command === "pane")
+				.map((binding) => binding.keys.length),
+		).toEqual(expect.arrayContaining([2]));
+		expect(
+			keymap.bindings.some(
+				(binding) => binding.command === "pane" && binding.keys.length !== 2,
+			),
+		).toBe(false);
+		// Taken keys stay theirs: x and the digits.
+		expect(bound("x")).toBe("close_selection");
+		expect(bound("r")).toBe("rename_selection");
+		expect(bound("3")).toBe("select_entry_3");
 	});
 
-	it("separates rename from settings by Shift, as the multiplexer does", () => {
-		expect(press(",", "Comma")).toBe("rename_agent");
+	it("keeps the case rule: lower acts inside, upper reaches further", () => {
+		expect(press("A", "KeyA", { shift: true })).toBe("add_agent");
+		expect(press("a", "KeyA")).toBe("send_agent_action");
+		expect(press("e", "KeyE")).toBe("focus_editor");
+		expect(press("W", "KeyW", { shift: true })).toBe("close_workspace");
+		// Unshifted `w` chooses a pane: closing a workspace is not a key you
+		// can hit by missing Shift.
+		expect(press("w", "KeyW")).toBe("pane");
+	});
+
+	it("renames on r, and keeps settings on the shifted comma", () => {
+		expect(press("r", "KeyR")).toBe("rename_selection");
 		expect(press("<", "Comma", { shift: true })).toBe("open_settings");
 	});
 
@@ -1131,9 +1019,14 @@ describe("the default table", () => {
 	});
 
 	it("gives the three cycles three different keys", () => {
-		expect(press("N", "KeyN", { shift: true })).toBe("next_workspace");
-		expect(press("]", "BracketRight")).toBe("next_agent");
+		expect(press(")", "Digit0", { shift: true })).toBe("next_workspace");
+		expect(press("(", "Digit9", { shift: true })).toBe("previous_workspace");
+		expect(press("]", "BracketRight", { command: true })).toBe("next_agent");
+		expect(press("n", "KeyN")).toBe("next_tab");
 		expect(press("n", "KeyN", { command: true })).toBe("next_tab");
+		// The shifted letters move the tab; Control with the letter is free.
+		expect(press("N", "KeyN", { shift: true })).toBe("pane");
+		expect(press("n", "KeyN", { control: true })).toBeUndefined();
 	});
 
 	it("puts the unread narrowing on Shift, over the same brackets", () => {
@@ -1145,17 +1038,18 @@ describe("the default table", () => {
 		);
 	});
 
-	it("reaches the Agent cycle with Command held as well", () => {
-		// A second key onto one command, not a second command: `Cmd+]` is its own
-		// stroke, and the bare `]` still means the same thing.
+	it("reaches the Agent cycle with Command held, and only so", () => {
 		expect(press("]", "BracketRight", { command: true })).toBe("next_agent");
 		expect(press("[", "BracketLeft", { command: true })).toBe("previous_agent");
-		expect(press("[", "BracketLeft")).toBe("previous_agent");
+		expect(press("]", "BracketRight")).toBeUndefined();
 	});
 
-	it("puts Back and Forward on Vim's H and L", () => {
-		expect(press("h", "KeyH")).toBe("navigate_back");
-		expect(press("l", "KeyL")).toBe("navigate_forward");
+	it("puts Back and Forward on the comma and the full stop", () => {
+		expect(press(",", "Comma")).toBe("navigate_back");
+		expect(press(".", "Period")).toBe("navigate_forward");
+		// Vim's h and l go to the pane that way.
+		expect(press("h", "KeyH")).toBe("pane");
+		expect(press("l", "KeyL")).toBe("pane");
 	});
 
 	it("matches the character, so a JIS keyboard reaches the same commands", () => {
@@ -1164,8 +1058,12 @@ describe("the default table", () => {
 			"previous_unread_agent",
 		);
 		expect(press("}", "Backslash", { shift: true })).toBe("next_unread_agent");
-		expect(press("[", "BracketRight")).toBe("previous_agent");
-		expect(press("]", "Backslash")).toBe("next_agent");
+		expect(press("[", "BracketRight", { command: true })).toBe(
+			"previous_agent",
+		);
+		expect(press("]", "Backslash", { command: true })).toBe("next_agent");
+		// `)` is Shift+9 there and Shift+0 on a US keyboard: one stroke.
+		expect(press(")", "Digit9", { shift: true })).toBe("next_workspace");
 		// And the key a US keyboard would have read as `{` is `@` there, which
 		// is no chord at all rather than the wrong one.
 		expect(press("@", "BracketLeft", { shift: true })).toBeUndefined();
@@ -1266,7 +1164,7 @@ describe("the order every cycle walks", () => {
 		for (let step = 0; step < rows.length; step += 1) {
 			const effect = run("next_tab", {
 				...snapshot,
-				selection: { context, presentation: "full" },
+				selection: { context },
 			});
 			expect(effect?.kind).toBe("select-context");
 			context =
@@ -1287,7 +1185,7 @@ describe("the order every cycle walks", () => {
 		for (let step = 0; step < agents.length; step += 1) {
 			const effect = run("next_agent", {
 				...snapshot,
-				selection: { context, presentation: "full" },
+				selection: { context },
 			});
 			context =
 				effect?.kind === "select-context"
@@ -1386,107 +1284,46 @@ describe("moving the row that is selected", () => {
 	});
 });
 
-describe("the right area beside an Agent", () => {
-	const withSide = (
-		focused: boolean,
-		presentation: SurfacePresentationWire = "full",
-	): AppSnapshotWire => ({
+describe("a Workspace's pages and panes", () => {
+	const inTree: AppSnapshotWire = {
 		...snapshotOf({
 			workspaces: [one],
-			context: { kind: "agent", agentId: "a1" },
-			presentation,
+			context: { kind: "workspace", workspaceId: "one" },
 		}),
-		sideShown: true,
-		visibleSide: { workspaceId: "one", tab: "terminal" },
-		...(focused ? { sideFocus: true as const } : {}),
+		keysInPanes: true,
+	};
+	const onAgent = snapshotOf({
+		workspaces: [one],
+		context: { kind: "agent", agentId: "a1" },
 	});
 
-	it("shows and hides the right area beside the selected Agent, and switches its tab", () => {
-		const snapshot = snapshotOf({
-			workspaces: [one],
-			context: { kind: "agent", agentId: "a1" },
-		});
-		expect(run("toggle_side_area", snapshot)).toEqual({
-			kind: "toggle-terminal",
-			agentId: "a1",
-		});
-		expect(run("switch_side_tab", snapshot)).toEqual({
-			kind: "switch-side-tab",
-			workspaceId: "one",
-		});
-	});
-
-	it("shows a tab of the Workspace's pages, never hides it, with or without an Agent on screen", () => {
+	it("shows a page of the Workspace at its panes, never hides it, with or without an Agent on screen", () => {
 		const contexts = [
-			[one, { kind: "agent", agentId: "a1" }, "full"],
-			[two, { kind: "workspace", workspaceId: "two" }, "full"],
-			[two, { kind: "workspace", workspaceId: "two" }, "beside"],
-			[two, { kind: "agent", agentId: "b1" }, "beside"],
-			[empty, { kind: "workspace", workspaceId: "empty" }, "full"],
+			[one, { kind: "agent", agentId: "a1" }],
+			[two, { kind: "workspace", workspaceId: "two" }],
+			[empty, { kind: "workspace", workspaceId: "empty" }],
 		] as const;
-		for (const tab of ["terminal", "browser", "editor"] as const) {
-			const command = `show_${tab}` as const;
-			expect(run(command, withSide(true))).toEqual({
-				kind: "show-side-tab",
-				workspaceId: "one",
-				tab,
-			});
-			for (const [workspace, context, presentation] of contexts) {
-				// Where it is shown is main's one rule (`routePage`): the chord
-				// names the Workspace, never an Agent.
+		for (const page of ["terminal", "browser", "editor"] as const) {
+			const command = `show_${page}` as const;
+			for (const [workspace, context] of contexts) {
+				// Where it is shown is main's one rule (the tree's place for the
+				// subject): the chord names the Workspace, never an Agent.
 				expect(
-					run(
-						command,
-						snapshotOf({ workspaces: [workspace], context, presentation }),
-					),
-				).toEqual({ kind: "show-side-tab", workspaceId: workspace.id, tab });
+					run(command, snapshotOf({ workspaces: [workspace], context })),
+				).toEqual({
+					kind: "show-workspace-page",
+					workspaceId: workspace.id,
+					page,
+				});
 			}
 		}
 	});
 
-	it("in the Workspace's view or a split, shows its pages on the tab they were left on", () => {
-		for (const presentation of ["full", "beside"] as const) {
-			expect(
-				run(
-					"toggle_side_area",
-					snapshotOf({
-						workspaces: [{ ...two, sideTab: "browser" }],
-						context: { kind: "workspace", workspaceId: "two" },
-						presentation,
-					}),
-				),
-			).toEqual({ kind: "show-side-tab", workspaceId: "two", tab: "browser" });
-		}
-		expect(
-			run(
-				"toggle_side_area",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b1" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({ kind: "show-side-tab", workspaceId: "two", tab: "terminal" });
-	});
-
 	it("shows the pages of a Workspace with no Agent, Scratch's included", () => {
-		expect(
-			run(
-				"toggle_side_area",
-				snapshotOf({
-					workspaces: [empty],
-					context: { kind: "workspace", workspaceId: "empty" },
-				}),
-			),
-		).toEqual({ kind: "show-side-tab", workspaceId: "empty", tab: "terminal" });
-		expect(run("switch_side_tab", snapshotOf())).toEqual({
-			kind: "switch-side-tab",
-			workspaceId: SCRATCH_ID,
-		});
 		expect(run("show_editor", snapshotOf())).toEqual({
-			kind: "show-side-tab",
+			kind: "show-workspace-page",
 			workspaceId: SCRATCH_ID,
-			tab: "editor",
+			page: "editor",
 		});
 		// The Editor's Markdown preview: the Workspace in view's Editor.
 		expect(run("toggle_markdown_preview", snapshotOf())).toEqual({
@@ -1506,20 +1343,37 @@ describe("the right area beside an Agent", () => {
 		});
 	});
 
-	it("cycles to the right area once it is shown", () => {
-		expect(run("swap_split_focus", withSide(false))).toEqual({
-			kind: "cycle-pane-focus",
+	it("acts on what has the keys: in the panes, X closes the pane, , renames the tab and N and P walk the tabs; else the Agent and the Sidebar", () => {
+		// The Workspace's row with the keys in the Sidebar: its rows.
+		const { keysInPanes: _, ...onRow } = inTree;
+		expect(run("next_tab", onRow)).toEqual(
+			passes({ kind: "agent", agentId: "a1" }),
+		);
+		expect(run("close_selection", inTree)).toEqual({
+			kind: "pane-words",
+			words: ["close", "focused", "--top"],
 		});
-		expect(run("swap_split_focus", snapshotOf())).toBeUndefined();
-	});
-
-	it("hides the right area with X when it has the keys, and closes the Agent otherwise", () => {
-		expect(run("close_selection", withSide(true))).toEqual({
-			kind: "toggle-terminal",
+		expect(run("detach_page", inTree)).toEqual({
+			kind: "pane-words",
+			words: ["detach", "focused"],
+		});
+		expect(run("rename_selection", inTree)).toEqual({
+			kind: "rename-tab",
+		});
+		expect(run("next_tab", inTree)).toEqual({
+			kind: "pane-words",
+			words: ["tab", "next"],
+		});
+		expect(run("previous_tab", inTree)).toEqual({
+			kind: "pane-words",
+			words: ["tab", "prev"],
+		});
+		expect(run("close_selection", onAgent)).toEqual({
+			kind: "close-agent",
 			agentId: "a1",
 		});
-		expect(run("close_selection", withSide(false))).toEqual({
-			kind: "close-agent",
+		expect(run("rename_selection", onAgent)).toEqual({
+			kind: "rename-agent",
 			agentId: "a1",
 		});
 	});
@@ -1582,11 +1436,11 @@ describe("reopening what was closed", () => {
 		});
 	});
 
-	it("is Cmd+Q Shift+T", () => {
+	it("is Cmd+Q Cmd+Shift+T", () => {
 		const stroke: KeyStroke = {
 			key: "T",
 			code: "KeyT",
-			command: false,
+			command: true,
 			control: false,
 			option: false,
 			shift: true,
@@ -1624,18 +1478,14 @@ describe("the Orchestrator row's Workspace", () => {
 	it("is the Workspace in view on the row: its board's Terminal and Editor take a Workspace's chords", () => {
 		const row = withOrchestrator({ kind: "orchestrator" });
 		expect(run("show_editor", row)).toEqual({
-			kind: "show-side-tab",
+			kind: "show-workspace-page",
 			workspaceId: "orch-ws",
-			tab: "editor",
+			page: "editor",
 		});
-		expect(run("switch_side_tab", row)).toEqual({
-			kind: "switch-side-tab",
+		expect(run("show_terminal", row)).toEqual({
+			kind: "show-workspace-page",
 			workspaceId: "orch-ws",
-		});
-		expect(run("toggle_side_area", row)).toEqual({
-			kind: "show-side-tab",
-			workspaceId: "orch-ws",
-			tab: "terminal",
+			page: "terminal",
 		});
 		expect(run("browser_take_over", row)).toEqual({
 			kind: "browser-take-over",
@@ -1647,17 +1497,19 @@ describe("the Orchestrator row's Workspace", () => {
 		});
 	});
 
-	it("keeps the row's own answers: no split, no close, its terminal for the Workspace-and-Agent switch", () => {
+	it("keeps the row's own answers (no close), and takes the Workspace's for the rest: the Agent last in, its Editor", () => {
 		const row = withOrchestrator({ kind: "orchestrator" });
-		expect(run("toggle_split", row)).toBeUndefined();
 		expect(run("close_workspace", row)).toBeUndefined();
 		expect(run("close_selection", row)).toBeUndefined();
 		expect(run("toggle_workspace_managed", row)).toBeUndefined();
 		expect(run("toggle_workspace_agent", row)).toEqual({
-			kind: "orchestrator-toggle-terminal",
+			kind: "select-context",
+			context: { kind: "agent", agentId: "orch" },
 		});
 		expect(run("focus_editor", row)).toEqual({
-			kind: "orchestrator-terminal",
+			kind: "show-workspace-page",
+			workspaceId: "orch-ws",
+			page: "editor",
 		});
 	});
 

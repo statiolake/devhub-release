@@ -297,7 +297,7 @@ export function closedAgo(ms: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return hours === 1 ? "1 時間前" : `${hours} 時間前`;
   const days = Math.floor(hours / 24);
-  return days === 1 ? "yesterday" : `${days} 日前`;
+  return days === 1 ? "昨日" : `${days} 日前`;
 }
 
 // ------------------------------------------------------------------ decoding

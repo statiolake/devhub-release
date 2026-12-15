@@ -2,19 +2,19 @@
 
 import { describe, expect, it } from "vitest";
 import { setModified } from "./buffers";
-import { windowsOf } from "./layout";
+import { oneWindow } from "../core/testing/tree";
 import {
   bufferOf,
   cursorsFor,
-  currentTabPage,
   currentWindow,
   emptySession,
   type Session,
   type Step,
 } from "./model";
 import { openPath } from "./open";
+import { goToWindow, openWindow } from "./windows";
 
-const start = (): Session => emptySession("/work").session;
+const start = (): Session => oneWindow();
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -45,31 +45,61 @@ describe("session openPath", () => {
     });
   });
 
-  it("<CR> in the current window, <C-x> a split below, <C-v> one beside, a tab page; at a line", () => {
+  it("<CR> in the current window, <C-x> a split below, <C-v> one beside, a new tab; at a line", () => {
     let s = must(openPath(start(), { path: "a" }));
-    s = must(openPath(s, { path: "b", split: "below" }));
-    expect(windowsOf(currentTabPage(s).layout)).toEqual([1, 2]);
-    expect(currentWindow(s)).toMatchObject({ id: 2, buffer: 2, alternate: 1 });
+    const below = openPath(s, { path: "b", split: "below" });
+    s = must(below);
+    expect(below.effects).toEqual([
+      { type: "loadBuffer", buffer: 2 },
+      {
+        type: "pane",
+        words: [
+          "split",
+          "down",
+          "--of",
+          "editor:1",
+          "--kind",
+          "editor",
+          "--buffer",
+          "2",
+          "--focus",
+        ],
+      },
+    ]);
+    // The window is the tree's to make; the cursor it starts at is noted.
     const at = { lineNumber: 40, column: 3 };
     s = must(openPath(s, { path: "c", split: "right", at }));
-    expect(currentWindow(s)).toMatchObject({ id: 3, buffer: 3 });
-    expect(cursorsFor(s, 3)).toEqual({
+    expect(s.windows.get(1)?.cursorsByBuffer.get(3)).toEqual({
       cursors: [{ head: at, anchor: at }],
       primary: 0,
     });
     expect(bufferOf(s, 3).lastCursor).toEqual(at);
-    s = must(openPath(s, { path: "a", tab: true }));
-    expect(s.tabPages).toHaveLength(2);
-    expect(currentWindow(s)).toMatchObject({ buffer: 1, alternate: 3 });
+    const tab = openPath(s, { path: "b", tab: true });
     // an already loaded buffer is not loaded again
-    expect(openPath(s, { path: "/work/b", split: "above" }).effects).toEqual([
-      { type: "openWindow", window: 5, from: 4 },
+    expect(tab.effects).toEqual([
+      {
+        type: "pane",
+        words: ["tab", "new", "--kind", "editor", "--buffer", "2", "--focus"],
+      },
+    ]);
+  });
+
+  it("with no window current, a new tab", () => {
+    const step = openPath(emptySession("/work").session, { path: "a" });
+    expect(step.effects).toEqual([
+      { type: "loadBuffer", buffer: 1 },
+      {
+        type: "pane",
+        words: ["tab", "new", "--kind", "editor", "--buffer", "1", "--focus"],
+      },
     ]);
   });
 
   it("in another window than the current one, the cursor goes in that window", () => {
     let s = must(openPath(start(), { path: "a" }));
-    s = must(openPath(s, { path: "b", split: "below" }));
+    const made = openWindow(s, { from: 1 });
+    s = must(goToWindow(must(made.step), made.window, { place: false }));
+    s = must(openPath(s, { path: "b" }));
     const at = { lineNumber: 2, column: 1 };
     s = must(openPath(s, { path: "c", window: 1, at }));
     expect(s.windows.get(1)).toMatchObject({ buffer: 3, alternate: 1 });
@@ -80,7 +110,7 @@ describe("session openPath", () => {
 
 describe("openPath's at", () => {
   it("is a placeCursor effect too, for the window that already shows the file", () => {
-    let s = emptySession("/work").session;
+    let s = start();
     s = openPath(s, { path: "a" }).session;
     const at = { lineNumber: 4, column: 2 };
     const step = openPath(s, { path: "a", at });

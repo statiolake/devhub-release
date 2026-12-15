@@ -76,20 +76,19 @@ describe("the registry itself", () => {
     }
   });
 
-  it("puts one command on each of the three strokes about the other thing", () => {
-    // `Z` is the multiplexer's `zoom`, so the split keeps it and gives up the
-    // second key it had. That frees the physical J for two commands rather
-    // than three: Command steps between the halves of a split, Shift steps out
-    // to Scratch and back.
-    expect(commandById("toggle_split")?.defaultKeys).toEqual(["<D-q>z"]);
-    expect(commandById("toggle_scratch")?.defaultKeys).toEqual(["<D-q>J"]);
+  it("puts one command on each of the strokes about the other thing", () => {
+    // Command steps to the Workspace's Agent; Shift with it steps out to
+    // Scratch and back. The bare `J` moves the pane down.
+    expect(commandById("toggle_scratch")?.defaultKeys).toEqual([
+      "<D-q><D-S-j>",
+    ]);
     const bindings = defaultBindingsMac();
-    expect(commandFor(bindings, "z")).toBe("toggle_split");
-    expect(commandFor(bindings, "J")).toBe("toggle_scratch");
+    expect(commandFor(bindings, "<D-S-j>")).toBe("toggle_scratch");
+    expect(commandFor(bindings, "J")).toBe("pane");
     expect(commandFor(bindings, "<D-j>")).toBe("toggle_workspace_agent");
   });
 
-  it("puts the Orchestrator on Shift+O, and leaves the bare o to the panes", () => {
+  it("puts the Orchestrator on Shift+O, and gives the bare o to the panes", () => {
     expect(commandById("toggle_orchestrator")).toMatchObject({
       label: "Orchestrator",
       category: "Navigate",
@@ -100,7 +99,9 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "O")).toBe("toggle_orchestrator");
     // The multiplexer's `Shift+o` spelling is the same key.
     expect(commandFor(bindings, "<S-o>")).toBe("toggle_orchestrator");
-    expect(commandFor(bindings, "o")).toBe("swap_split_focus");
+    // The bare `o` is the panes': the next pane of the tab, round (the
+    // Orchestrator's two panes are reached with `h` and `l`).
+    expect(commandFor(bindings, "o")).toBe("pane");
     // No other command, default or command line, reaches the same stroke.
     const owners = defaultBindingsMac().filter(
       (binding) => printKeys(binding.keys) === "<D-q>O",
@@ -110,53 +111,61 @@ describe("the registry itself", () => {
     ]);
   });
 
-  it("lets the sidebar step take the bare letter as well as the Command one", () => {
-    // `Cmd+Q Cmd+N` is the multiplexer habit; `Cmd+Q N` is the one hand that
-    // has already let go of Command. Both are the same step, and the shifted
-    // letters stay the Workspace step, so the bare ones were free to take.
+  it("steps the tabs on n and p, bare or with Command, and the Workspaces on the parentheses", () => {
+    // `Cmd+Q N` and, with Command still held, `Cmd+Q Cmd+N` are the
+    // same step. The shifted letters move the tab; the Workspace step is
+    // `)` and `(`.
     expect(commandById("next_tab")?.defaultKeys).toEqual([
-      "<D-q><D-n>",
       "<D-q>n",
+      "<D-q><D-n>",
     ]);
     expect(commandById("previous_tab")?.defaultKeys).toEqual([
-      "<D-q><D-p>",
       "<D-q>p",
+      "<D-q><D-p>",
     ]);
     const bindings = defaultBindingsMac();
     expect(commandFor(bindings, "<D-n>")).toBe("next_tab");
     expect(commandFor(bindings, "n")).toBe("next_tab");
     expect(commandFor(bindings, "<D-p>")).toBe("previous_tab");
     expect(commandFor(bindings, "p")).toBe("previous_tab");
-    expect(commandFor(bindings, "N")).toBe("next_workspace");
-    expect(commandFor(bindings, "P")).toBe("previous_workspace");
+    // Control with the letter is no key now.
+    expect(commandFor(bindings, "<C-n>")).toBeUndefined();
+    expect(commandFor(bindings, "<C-p>")).toBeUndefined();
+    expect(commandFor(bindings, "N")).toBe("pane");
+    expect(commandFor(bindings, "P")).toBe("pane");
+    expect(commandFor(bindings, ")")).toBe("next_workspace");
+    expect(commandFor(bindings, "(")).toBe("previous_workspace");
   });
 
-  it("puts the right area on V and its other tab on Cmd+V, and leaves S and the Sidebar to the command line", () => {
+  it("gives v, s and their capitals to the panes, and leaves Cmd+V and the Sidebar to the command line", () => {
     const bindings = defaultBindingsMac();
-    expect(commandFor(bindings, "v")).toBe("toggle_side_area");
-    expect(commandFor(bindings, "<D-v>")).toBe("switch_side_tab");
+    expect(commandFor(bindings, "v")).toBe("pane");
+    expect(commandFor(bindings, "<D-v>")).toBeUndefined();
     expect(commandFor(bindings, "<D-t>")).toBe("browser_take_over");
     // エディタ by Command and its letter. レビュー is the Review extension's
-    // page now: its `show_page:` is the person's to bind, so Cmd+r is free.
+    // page now: its `show_page:` is the person's to bind. `Cmd+R` refreshes,
+    // as a browser's does; the bare `r` renames.
     expect(commandFor(bindings, "<D-e>")).toBe("show_editor");
-    expect(commandFor(bindings, "<D-r>")).toBeUndefined();
+    expect(commandFor(bindings, "<D-r>")).toBe("refresh_repositories");
+    expect(commandFor(bindings, "r")).toBe("rename_selection");
     expect(isCommandId("show_review")).toBe(false);
     // The other tabs are shown by commands the person binds; none toggles.
     expect(commandById("show_terminal")?.defaultKeys).toEqual([]);
-    expect(commandById("show_browser")?.defaultKeys).toEqual([]);
+    expect(commandById("show_browser")?.defaultKeys).toEqual(["<D-q><D-b>"]);
+    expect(commandFor(bindings, "<D-b>")).toBe("show_browser");
     expect(isCommandId("show_terminal")).toBe(true);
     expect(isCommandId("toggle_terminal")).toBe(false);
     expect(isCommandId("toggle_browser")).toBe(false);
     expect(commandFor(bindings, "e")).toBe("focus_editor");
-    // `S` is unbound: the terminal split below went with the pane tree, and
-    // `focus_sidebar` stays command line only.
-    expect(commandFor(bindings, "s")).toBeUndefined();
-    expect(commandFor(bindings, "S")).toBeUndefined();
+    // `s` and `S` split below (the same; choosing); `focus_sidebar` stays
+    // command line only.
+    expect(commandFor(bindings, "s")).toBe("pane");
+    expect(commandFor(bindings, "S")).toBe("pane");
     expect(commandById("focus_sidebar")?.defaultKeys).toEqual([]);
     expect([...LINE_ONLY_COMMANDS]).toEqual([
       "focus_sidebar",
+      "focus_status_bar",
       "show_terminal",
-      "show_browser",
       "open_log",
       "open_recently_closed",
       "preview_color_theme",
@@ -164,12 +173,15 @@ describe("the registry itself", () => {
       "open_token_manager",
       "install_cli",
       "restart_terminals",
+      "toggle_broadcast",
       "orchestrator_full",
       "orchestrator_saving",
       "orchestrator_off",
+      "orchestrator_mode",
       "orchestrator_restart",
       "orchestrator_clean_restart",
       "toggle_browser_agents",
+      "toggle_browser_file_sending",
       "browser_pick_element",
       "attach_container",
       "detach_container",
@@ -182,10 +194,11 @@ describe("the registry itself", () => {
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });
 
-  it("reopens what was closed on Shift+T, as a browser does, and leaves T alone", () => {
+  it("reopens what was closed on Cmd+Shift+T, as a browser does, and leaves t alone", () => {
     const bindings = defaultBindingsMac();
-    expect(commandFor(bindings, "T")).toBe("reopen_closed");
-    expect(commandFor(bindings, "<S-t>")).toBe("reopen_closed");
+    expect(commandFor(bindings, "<D-S-t>")).toBe("reopen_closed");
+    // `T` moves the pane to a tab of its own.
+    expect(commandFor(bindings, "T")).toBe("pane");
     // `Cmd+Q T` toggled the workbench's terminal once; it stays unbound.
     expect(commandFor(bindings, "t")).toBeUndefined();
     expect(commandById("reopen_closed")?.label).toBe(
@@ -194,16 +207,120 @@ describe("the registry itself", () => {
     expect(keysForCommand(bindings, "open_recently_closed")).toEqual([]);
   });
 
-  it("moves between panes with O, and gives the bare arrows nothing", () => {
+  it("resizes the pane with the bare arrows", () => {
     const bindings = defaultBindingsMac();
-    expect(commandFor(bindings, "o")).toBe("swap_split_focus");
     for (const arrow of ["<Left>", "<Right>", "<Up>", "<Down>"]) {
-      expect(commandFor(bindings, arrow), arrow).toBeUndefined();
+      expect(commandFor(bindings, arrow), arrow).toBe("pane");
     }
     // The modified arrows stay the row moves.
     expect(commandFor(bindings, "<M-Up>")).toBe("move_entry_up");
     expect(isCommandId("split_terminal_below")).toBe(false);
     expect(isCommandId("focus_pane_left")).toBe(false);
+  });
+
+  it("ships exactly this table after the prefix (docs/keybindings.md)", () => {
+    // The whole default table: every key that acts on DevHub's UI is one
+    // stroke after the prefix, and nothing else is bound there.
+    const expected: Record<string, string> = {
+      "<D-q>": "forward_prefix",
+      h: "pane go left",
+      j: "pane go down",
+      k: "pane go up",
+      l: "pane go right",
+      H: "pane move focused left",
+      J: "pane move focused down",
+      K: "pane move focused up",
+      L: "pane move focused right",
+      v: "pane split right --same --focus",
+      s: "pane split down --same --focus",
+      V: "pane split right --choose --focus",
+      S: "pane split down --choose --focus",
+      c: "pane tab new --same --focus",
+      C: "pane tab new --choose --focus",
+      n: "next_tab",
+      "<D-n>": "next_tab",
+      p: "previous_tab",
+      "<D-p>": "previous_tab",
+      N: "pane tab move next",
+      P: "pane tab move prev",
+      x: "close_selection",
+      X: "pane close focused --scope tab",
+      z: "pane zoom",
+      T: "pane move focused new-tab",
+      o: "pane focus next",
+      w: "pane focus --choose",
+      m: "pane move focused --choose",
+      "=": "pane equalize",
+      "<Left>": "pane resize focused --width -5",
+      "<Right>": "pane resize focused --width +5",
+      "<Up>": "pane resize focused --height +5",
+      "<Down>": "pane resize focused --height -5",
+      "<D-x>": "pane swap focused",
+      "<D-o>": "pane rotate",
+      "<M-o>": "pane rotate --reverse",
+      ",": "navigate_back",
+      ".": "navigate_forward",
+      r: "rename_selection",
+      ":": "open_command_line",
+      "?": "show_chord_help",
+      ")": "next_workspace",
+      "(": "previous_workspace",
+      "<D-]>": "next_agent",
+      "<D-[>": "previous_agent",
+      "}": "next_unread_agent",
+      "{": "previous_unread_agent",
+      "<M-Up>": "move_entry_up",
+      "<M-Down>": "move_entry_down",
+      g: "open_tab_picker",
+      "<D-j>": "toggle_workspace_agent",
+      "<D-S-j>": "toggle_scratch",
+      O: "toggle_orchestrator",
+      "<D-b>": "show_browser",
+      "<D-e>": "show_editor",
+      "<D-t>": "browser_take_over",
+      e: "focus_editor",
+      B: "toggle_sidebar",
+      b: "toggle_file_tree",
+      "[": "terminal_scroll_mode",
+      f: "add_workspace",
+      A: "add_agent",
+      i: "open_issue_picker",
+      a: "send_agent_action",
+      u: "mark_agent_unread",
+      R: "restart_agent",
+      W: "close_workspace",
+      M: "toggle_workspace_managed",
+      "<D-S-t>": "reopen_closed",
+      "<D-r>": "refresh_repositories",
+      "<D-s>": "resume_picker",
+      D: "dismiss_alert",
+      d: "detach_page",
+      "<D-m>": "open_notification_history",
+      "<lt>": "open_settings",
+      "+": "orchestrator_request",
+      y: "copy_link",
+      Y: "copy_markdown_link",
+      ...Object.fromEntries(
+        Array.from({ length: 10 }, (_, n) => [
+          String(n),
+          `select_entry_${String(n)}`,
+        ]),
+      ),
+    };
+    for (const platform of ["mac", "other"] as const) {
+      const actual: Record<string, string> = {};
+      for (const binding of defaultBindings(platform)) {
+        if (binding.place !== "global") continue;
+        expect(binding.keys[0], printKeys(binding.keys)).toBe("<D-q>");
+        // One stroke after the prefix: no family of keys under a letter.
+        expect(binding.keys.length, printKeys(binding.keys)).toBe(2);
+        actual[printKeys(binding.keys.slice(1))] = [
+          binding.command,
+          ...binding.args,
+        ].join(" ");
+      }
+      expect(actual, platform).toEqual(expected);
+    }
   });
 
   it("knows its own ids and nobody else's", () => {

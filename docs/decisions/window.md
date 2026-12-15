@@ -35,7 +35,7 @@ compatibility layer. The pre-change commit is `19fd7342`.
 
 1. **One shell document per main window** draws the title bar, the Sidebar,
    the Agents page, conversations, terminals, the board and task pages, the
-   right area's strip, the Editor (Monaco), toasts, the row tooltip, the
+   Workspaces' trees and their panes, the Editor (Monaco), toasts, the row tooltip, the
    picker, popups, sheets and every divider. Layout is the document's own
    DOM and CSS. A divider is an element with a grab area that overlaps its
    neighbours and holds the pointer (`setPointerCapture`). The views,
@@ -83,7 +83,7 @@ back to within a few ms of no conversation at all.
 
 At idle, an isolated instance (`test/harness/app.mjs`, one Workspace and
 its terminal, 15 s after it was shown): 23 Electron processes with 13
-renderers (2879 MB resident) before, 11 with one renderer (1120 MB) after.
+renderers (2879 MB page) before, 11 with one renderer (1120 MB) after.
 With a GUI Agent on screen: 23 → 12, 2828 → 1215 MB. The table is in
 `docs/process-model.md`, phase 8.
 

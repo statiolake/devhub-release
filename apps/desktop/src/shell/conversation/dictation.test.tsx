@@ -498,9 +498,7 @@ describe("dictating in the composer", () => {
     expect(opening).toHaveAttribute("aria-busy", "true");
     expect(opening).toHaveAttribute("data-waiting", "microphone");
     expect(opening.getAttribute("title")).toMatch(/^マイクを起動中…/);
-    expect(
-      opening.querySelector(".conversation-dictation-spinner"),
-    ).not.toBeNull();
+    expect(opening.querySelector(".mac-spinner")).not.toBeNull();
     // The microphone is open; the recogniser is still loading: it records
     // into the buffer, draws what it hears, and still spins.
     await act(async () => opened.resolve(stream));
@@ -517,9 +515,7 @@ describe("dictating in the composer", () => {
     await act(async () => warmed.resolve({ ok: true, value: true }));
     expect(recording).not.toHaveAttribute("data-waiting");
     expect(recording).not.toHaveAttribute("aria-busy");
-    expect(recording.querySelector(".conversation-dictation-spinner")).toBe(
-      null,
-    );
+    expect(recording.querySelector(".mac-spinner")).toBe(null);
     expect(recording.getAttribute("title")).toMatch(/^音声入力を停止/);
   });
 

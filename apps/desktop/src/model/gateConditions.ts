@@ -69,7 +69,7 @@ export const GATE_KINDS = ["cmd", "time", "external", "changed"] as const;
  * Which kinds a gate takes (`Plan.gateRefusal`): what a refusal says.
  */
 export const GATE_LANE_KINDS =
-  "A gate takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards).";
+  "A gate takes cmd:, external:, time: and changed:.";
 
 /**
  * What of an item a `changed:` condition compares, as read: everything

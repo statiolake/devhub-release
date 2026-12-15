@@ -14,7 +14,8 @@
  * of these, used by both collections, so the two cannot drift apart.
  */
 
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Answers } from "../shell/components/shell/Answers";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { MinusGlyph, PlusGlyph } from "./controls";
 
 export interface CollectionEntry {
@@ -119,6 +120,9 @@ export function Collection({
   // it. Tab through the window therefore passes the list once, the way it
   // passes a popup button once, rather than once per entry.
   const focusWanted = useRef(false);
+  // The list has the keys while the focus is in it: its selected row is then
+  // the current one.
+  const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     if (!focusWanted.current) return;
@@ -163,6 +167,12 @@ export function Collection({
           aria-label={label}
           ref={list}
           onKeyDown={onKeyDown}
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onBlur={() => {
+            setFocused(false);
+          }}
         >
           {entries.map((entry, index) => (
             <Fragment key={entry.key}>
@@ -175,17 +185,22 @@ export function Collection({
               <div
                 role="option"
                 aria-selected={index === selected}
+                data-current={index === selected && focused ? "" : undefined}
                 tabIndex={index === selected ? 0 : -1}
-                className={`sf-list-row${index === selected ? " is-selected" : ""}${entry.depth ? ` is-depth-${String(Math.min(entry.depth, 2))}` : ""}`}
+                className="mac-list-row sf-list-row"
+                data-lines={entry.note ? "2" : undefined}
+                data-depth={
+                  entry.depth ? String(Math.min(entry.depth, 2)) : undefined
+                }
                 onClick={() => {
                   onSelect(index);
                 }}
               >
-                <span className="sf-list-glyph">{entry.glyph}</span>
-                <span className="sf-list-text">
-                  <span className="sf-list-title">{entry.title}</span>
+                <span className="mac-list-glyph">{entry.glyph}</span>
+                <span className="mac-list-text">
+                  <span className="mac-list-title">{entry.title}</span>
                   {entry.note ? (
-                    <span className="sf-list-note">{entry.note}</span>
+                    <span className="mac-list-subtitle">{entry.note}</span>
                   ) : null}
                 </span>
               </div>
@@ -198,7 +213,7 @@ export function Collection({
           <div className="sf-list-actions">
             <button
               type="button"
-              className="sf-list-action"
+              className="mac-icon-button"
               aria-label={addLabel}
               title={addLabel}
               onClick={onAdd}
@@ -207,7 +222,7 @@ export function Collection({
             </button>
             <button
               type="button"
-              className="sf-list-action"
+              className="mac-icon-button"
               aria-label={removeLabel}
               title={removeLabel}
               disabled={selected === undefined}
@@ -219,7 +234,7 @@ export function Collection({
               <>
                 <button
                   type="button"
-                  className="sf-list-action"
+                  className="mac-icon-button"
                   aria-label="上に移動"
                   title="上に移動"
                   disabled={selected === undefined}
@@ -231,7 +246,7 @@ export function Collection({
                 </button>
                 <button
                   type="button"
-                  className="sf-list-action"
+                  className="mac-icon-button"
                   aria-label="下に移動"
                   title="下に移動"
                   disabled={selected === undefined}
@@ -264,15 +279,21 @@ export function Collection({
             <p className="mac-empty-title">{empty.title}</p>
             <p className="mac-empty-message">{empty.message}</p>
             {onAdd ? (
-              <div className="mac-empty-actions">
-                <button
-                  type="button"
-                  className="mac-button default"
-                  onClick={onAdd}
-                >
-                  {addLabel}
-                </button>
-              </div>
+              <Answers
+                className="mac-empty-actions"
+                by={{
+                  default: (
+                    <button
+                      type="button"
+                      className="mac-button"
+                      data-kind="primary"
+                      onClick={onAdd}
+                    >
+                      {addLabel}
+                    </button>
+                  ),
+                }}
+              />
             ) : null}
           </div>
         ) : (

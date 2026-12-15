@@ -30,7 +30,7 @@ const SNAPSHOT = {
   schemaVersion: 1,
   revision: 1,
   readiness: "ready",
-  selection: { context: ON_SCRATCH, presentation: "full" },
+  selection: { context: ON_SCRATCH },
   sidebar: { width: 248, collapsed: false },
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [scratchWorkspace()],
@@ -82,8 +82,6 @@ function mount(
         sidebarCollapsed={collapsed}
         canGoBack={history.back}
         canGoForward={history.forward}
-        sideShown={false}
-        sideAvailable={true}
         keepAwake={keepAwake}
         unreadNotifications={unreadNotifications}
         onDispatch={onDispatch}
@@ -104,7 +102,7 @@ const button = () =>
   screen.getByRole("button", { name: "サイドバーの表示切替" });
 const back = () => screen.getByRole("button", { name: "戻る" });
 const forward = () => screen.getByRole("button", { name: "進む" });
-const keepAwake = () => screen.getByRole("button", { name: "Awake" });
+const keepAwake = () => screen.getByRole("button", { name: "スリープ防止" });
 const name = () => document.querySelector(".title-bar-name");
 
 describe("the title bar DevHub draws", () => {

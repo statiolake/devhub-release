@@ -18,15 +18,8 @@
  * it to click a board: it closes a moment after the pointer leaves both.
  */
 
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-} from "react";
+import { Fragment } from "react";
+import type { StatusItem } from "../statusBar/registry";
 import type { GitHubApiWire, OrchestratorBoardWire } from "../../ipc/contract";
 import {
   apiLimited,
@@ -40,9 +33,6 @@ import {
   projectUrl,
 } from "../../model/orchestratorSettings";
 import { shellBridge } from "../window/bridge";
-
-/** How long the card stays once the pointer has left the pill and it. */
-export const GITHUB_CARD_LINGER_MS = 200;
 
 /** `14:05:09`, in the person's locale. */
 export function clockTime(at: number): string {
@@ -75,72 +65,35 @@ const HEALTH_LABEL = {
   backing_off: "間隔を空けて再試行中",
 } as const;
 
-/** The header card shown now, by its close: one at a time (`useHoverCard`). */
-let openCard: (() => void) | undefined;
-
 /**
- * A header card's hover and focus: shown on enter or focus, gone a moment
- * (`GITHUB_CARD_LINGER_MS`) after the pointer or focus has left the wrap and
- * the card, at once on Escape or when another header card shows: only one
- * is shown at a time. Spread `wrap` on the element holding both.
+ * GitHub in the window's status bar: one word and its health's disc; its
+ * card, hung over the item, says the rest.
  */
-export function useHoverCard() {
-  const [shown, setShown] = useState(false);
-  const linger = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const close = useCallback(() => {
-    clearTimeout(linger.current);
-    setShown(false);
-  }, []);
-  const show = useCallback(() => {
-    clearTimeout(linger.current);
-    // One header card at a time: the one lingering beside it (the pill the
-    // pointer or focus just left, `GITHUB_CARD_LINGER_MS`) goes at once
-    // rather than lie under this one.
-    if (openCard !== close) openCard?.();
-    openCard = close;
-    setShown(true);
-  }, [close]);
-  useEffect(
-    () => () => {
-      if (openCard === close) openCard = undefined;
-    },
-    [close],
-  );
-  const hide = useCallback(() => {
-    clearTimeout(linger.current);
-    linger.current = setTimeout(() => {
-      setShown(false);
-    }, GITHUB_CARD_LINGER_MS);
-  }, []);
-  useEffect(() => () => clearTimeout(linger.current), []);
+export function githubStatus(
+  github: OrchestratorBoardWire["github"],
+  orchestratorAgentId: string | undefined,
+): StatusItem {
+  const { health } = githubHealth(github);
   return {
-    shown,
-    wrap: {
-      onMouseEnter: show,
-      onMouseLeave: hide,
-      onFocus: show,
-      onBlur: (event: FocusEvent<HTMLElement>) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-          hide();
-      },
-      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-        if (event.key === "Escape" && shown) {
-          event.stopPropagation();
-          setShown(false);
-        }
-      },
-    },
+    id: "orchestrator.github",
+    side: "right",
+    order: 0,
+    icon: <span className="orchestrator-github-dot" data-health={health} />,
+    text: "GitHub",
+    tooltip: `GitHub: ${HEALTH_LABEL[health].toLowerCase()}`,
+    card: (
+      <GitHubCard github={github} orchestratorAgentId={orchestratorAgentId} />
+    ),
   };
 }
 
-export function GitHubPill({
+function GitHubCard({
   github,
   orchestratorAgentId,
 }: {
   readonly github: OrchestratorBoardWire["github"];
   readonly orchestratorAgentId: string | undefined;
 }) {
-  const { shown, wrap } = useHoverCard();
   const { health, why } = githubHealth(github);
   const idleWhy =
     orchestratorAgentId === undefined
@@ -149,131 +102,108 @@ export function GitHubPill({
   const boards = github.boards;
   const polls = pollTimes(github);
   return (
-    <span className="orchestrator-github-wrap" {...wrap}>
-      <button
-        type="button"
-        className="orchestrator-github"
-        data-health={health}
-        aria-expanded={shown}
-        aria-controls="orchestrator-github-card"
-        aria-label={`GitHub: ${HEALTH_LABEL[health].toLowerCase()}`}
-      >
-        <span className="orchestrator-github-dot" aria-hidden="true" />
-        GitHub
-      </button>
-      {shown ? (
-        <div
-          id="orchestrator-github-card"
-          className="orchestrator-github-card"
-          role="dialog"
-          aria-label="GitHub の取得"
-        >
-          <div className="orchestrator-github-line">
-            <span className="orchestrator-github-dot" data-health={health} />
-            <strong>{HEALTH_LABEL[health]}</strong>
-            {health === "backing_off" && why !== undefined ? (
-              <span>
-                : {why === github.problem ? "「最後のエラー」を参照" : why}
-              </span>
-            ) : health === "idle" ? (
-              <span>: {idleWhy}</span>
-            ) : null}
-          </div>
-          {boards.length === 0 ? null : (
-            <ul
-              className="orchestrator-github-boards"
-              aria-label="プロジェクト"
-            >
-              {boards.map((board) => {
-                const url = projectUrl(board.ref);
-                return (
-                  <li key={board.ref}>
-                    {url === undefined ? (
-                      board.ref
-                    ) : (
-                      <a
-                        href={url}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          void shellBridge().openLink(url);
-                        }}
-                      >
-                        {board.ref}
-                      </a>
-                    )}
-                    {board.title === undefined ? null : (
-                      <span className="orchestrator-github-title">
-                        {" "}
-                        {board.title}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <dl className="orchestrator-github-facts">
-            <dt>自分にアサイン</dt>
-            <dd>{assignedWords(github)}</dd>
-            {github.reading === undefined ? null : (
-              <>
-                <dt>読み込み中</dt>
-                <dd>{github.reading}</dd>
-              </>
-            )}
-            {github.problem === undefined ? null : (
-              <>
-                <dt>最後のエラー</dt>
-                <dd className="orchestrator-github-problem">
-                  {github.problemAt === undefined
-                    ? null
-                    : `${clockTime(github.problemAt)} から: `}
-                  {github.problem}
-                </dd>
-              </>
-            )}
-            {polls.last === undefined ? null : (
-              <>
-                <dt>最後の取得（GraphQL）</dt>
-                <dd>
-                  {clockTime(polls.last.at)}
-                  {polls.last.outcome === "failed"
-                    ? ": 失敗、「最後のエラー」を参照"
-                    : `: ${polls.last.outcome === "in flight" ? "実行中" : "ok"}`}
-                </dd>
-              </>
-            )}
-            {github.restPoll === undefined ? null : (
-              <>
-                <dt>最後のポーリング（REST）</dt>
-                <dd>
-                  {clockTime(github.restPoll.at)}
-                  {github.restPoll.outcome === "failed"
-                    ? `: 失敗${github.restPoll.problem === undefined ? "" : `: ${github.restPoll.problem}`}`
-                    : `: ${github.restPoll.outcome === "in_flight" ? "実行中" : "ok"}`}
-                </dd>
-              </>
-            )}
-            {polls.next === undefined ? null : (
-              <>
-                <dt>次回の取得</dt>
-                <dd>
-                  {typeof polls.next === "number"
-                    ? clockTime(polls.next)
-                    : "この直後"}
-                </dd>
-              </>
-            )}
-            {github.apis === undefined ? null : (
-              <>
-                <ApiFacts name="REST" api={github.apis.rest} />
-                <ApiFacts name="GraphQL" api={github.apis.graphql} />
-              </>
-            )}
-          </dl>
-        </div>
-      ) : null}
-    </span>
+    <div className="orchestrator-github-card">
+      <div className="orchestrator-github-line">
+        <span className="orchestrator-github-dot" data-health={health} />
+        <strong>{HEALTH_LABEL[health]}</strong>
+        {health === "backing_off" && why !== undefined ? (
+          <span>
+            : {why === github.problem ? "「最後のエラー」を参照" : why}
+          </span>
+        ) : health === "idle" ? (
+          <span>: {idleWhy}</span>
+        ) : null}
+      </div>
+      {boards.length === 0 ? null : (
+        <ul className="orchestrator-github-boards" aria-label="プロジェクト">
+          {boards.map((board) => {
+            const url = projectUrl(board.ref);
+            return (
+              <li key={board.ref}>
+                {url === undefined ? (
+                  board.ref
+                ) : (
+                  <a
+                    href={url}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void shellBridge().openLink(url);
+                    }}
+                  >
+                    {board.ref}
+                  </a>
+                )}
+                {board.title === undefined ? null : (
+                  <span className="orchestrator-github-title">
+                    {" "}
+                    {board.title}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <dl className="orchestrator-github-facts">
+        <dt>自分にアサイン</dt>
+        <dd>{assignedWords(github)}</dd>
+        {github.reading === undefined ? null : (
+          <>
+            <dt>読み込み中</dt>
+            <dd>{github.reading}</dd>
+          </>
+        )}
+        {github.problem === undefined ? null : (
+          <>
+            <dt>最後のエラー</dt>
+            <dd className="orchestrator-github-problem">
+              {github.problemAt === undefined
+                ? null
+                : `${clockTime(github.problemAt)} から: `}
+              {github.problem}
+            </dd>
+          </>
+        )}
+        {polls.last === undefined ? null : (
+          <>
+            <dt>最後の取得（GraphQL）</dt>
+            <dd>
+              {clockTime(polls.last.at)}
+              {polls.last.outcome === "failed"
+                ? ": 失敗、「最後のエラー」を参照"
+                : `: ${polls.last.outcome === "in flight" ? "実行中" : "ok"}`}
+            </dd>
+          </>
+        )}
+        {github.restPoll === undefined ? null : (
+          <>
+            <dt>最後のポーリング（REST）</dt>
+            <dd>
+              {clockTime(github.restPoll.at)}
+              {github.restPoll.outcome === "failed"
+                ? `: 失敗${github.restPoll.problem === undefined ? "" : `: ${github.restPoll.problem}`}`
+                : `: ${github.restPoll.outcome === "in_flight" ? "実行中" : "ok"}`}
+            </dd>
+          </>
+        )}
+        {polls.next === undefined ? null : (
+          <>
+            <dt>次回の取得</dt>
+            <dd>
+              {typeof polls.next === "number"
+                ? clockTime(polls.next)
+                : "この直後"}
+            </dd>
+          </>
+        )}
+        {github.apis === undefined ? null : (
+          <>
+            <ApiFacts name="REST" api={github.apis.rest} />
+            <ApiFacts name="GraphQL" api={github.apis.graphql} />
+          </>
+        )}
+      </dl>
+    </div>
   );
 }
 

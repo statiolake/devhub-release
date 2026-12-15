@@ -36,7 +36,7 @@
  * Pure.
  */
 
-import { heldWords, type CardsState } from "./cardTree.js";
+import type { CardsState } from "./cardTree.js";
 
 /** What a task's cards hold it by, when they do. */
 export type CardsHold = Extract<
@@ -160,13 +160,16 @@ export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
 /** Why a task is 未読: a card of it not read from GitHub yet. */
 export const UNREAD_CARDS = "カード未読";
 
-/** Why a task's cards hold it, in words: `ブロック中`, `寝かせ中`, `担当が他の人`. */
+/**
+ * Why a task's cards hold it, in words: `ブロック中`, or the name of the
+ * paused workflow state that holds it (a workflow's 「担当が他の人」).
+ */
 export function cardsHoldWords(cards: CardsHold): string {
   return cards.kind === "blocked"
     ? "ブロック中"
     : cards.kind === "unknown"
       ? UNREAD_CARDS
-      : heldWords(cards.why);
+      : cards.state;
 }
 
 /**
@@ -177,7 +180,7 @@ export function leftAlone(why: WaitReason | undefined): boolean {
   return why?.kind === "off" || why?.kind === "unreadable";
 }
 
-/** Why a task is waiting, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `後片付け待ち: …`, `前が未了`, `寝かせ中`. */
+/** Why a task is waiting, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `後片付け待ち: …`, `前が未了`, a paused workflow state's name. */
 export function waitReasonWords(why: WaitReason): string {
   switch (why.kind) {
     case "unreadable":

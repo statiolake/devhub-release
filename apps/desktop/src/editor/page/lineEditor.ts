@@ -9,10 +9,11 @@
  *   (`builtinRegistry`, `personKeymap`): `<Up>` is the line before, `<Esc>`
  *   is normal mode, `k` and `/` find an earlier line, `<C-r>` puts a
  *   register. A paste is one line.
- * - **`<CR>` runs the cursor's line as it reads**, in any mode, whatever
- *   the menu shows: there is no accepting on the command line, since the
- *   selected item is already in the line (below). `:w<CR>` writes while the
- *   menu offers `wall`: nothing is selected, so nothing is in the line.
+ * - **`<CR>` runs the cursor's line as it reads**, in any mode. In a line
+ *   with a list, an item selected in the menu is taken first (it is in
+ *   the line already: the menu closes) and the next `<CR>` runs. `:w<CR>`
+ *   writes while the menu offers `wall`: nothing is selected, so nothing
+ *   is in the line.
  *   `<C-c>`, and `<Esc>` in normal mode with nothing pending, close it
  *   without running. These keys, and `<Tab>` below, are the line's own, as
  *   a list's Return is a widget's (`docs/keybindings.md` "What is not in
@@ -20,11 +21,14 @@
  * - **Completion** is the Editor's: Monaco's suggest widget (`windowMenu`)
  *   over the line's language features (`lineFeatures`), which answer from
  *   what the line's table and its sets offer at the caret (`complete`).
- *   `<C-x><C-o>` and `<C-n>` open it, and typing does when
+ *   `<C-x><C-o>` opens it (`<C-n>` too in a line with no list; with one,
+ *   it is the list's next row while no menu shows), and typing does when
  *   `editor.completion.auto` is on, with nothing selected
  *   (`editor.completion.preselect` is a buffer's). `<Tab>` opens it in insert
- *   mode with its first item selected, and goes to its next item (`<S-Tab>`
- *   the one before), as `<C-n>` `<C-p>` do.
+ *   mode with its first item selected; while it shows, `<Tab>` takes the
+ *   selected item (the first when none is selected) and closes it, as
+ *   `<Tab>` does in a buffer (`insert:acceptCompletion`). It never goes
+ *   through the items: `<C-n>` `<C-p>` and the cursor keys do.
  * - **The selected item is in the line**, as Neovim's wildmenu inserts the
  *   match `<Tab>` `<C-n>` `<C-p>` go to (`:help c_<Tab>`): each time the
  *   selection moves, the item's text takes the place of what was typed (or
@@ -100,6 +104,21 @@ export interface LineEditorOptions {
   /** The registers and settings of the Editor it is opened in; default: its own. */
   readonly shared?: SharedServices;
   readonly optionIsMeta: () => boolean;
+  /**
+   * The rows under the line (the `:` line's history, `CommandLine.tsx`):
+   * while the completion menu is closed, `<Down>` `<Up>` `<C-n>` `<C-p>`
+   * move in them, `<CR>` runs the selected row and `<Tab>` puts it in the
+   * line. With it the lines run before are these rows, not lines of the
+   * buffer above the one typed.
+   */
+  readonly list?: LineList;
+}
+
+export interface LineList {
+  move(by: 1 | -1): void;
+  /** The selected row's line; none selected: undefined. */
+  selected(): string | undefined;
+  clear(): void;
 }
 
 export class LineEditor {
@@ -130,7 +149,10 @@ export class LineEditor {
     // after the key that opened it are its own. The Editor's look comes
     // with its theme, worn now or when it is (`wearTheme`).
     const theme = wornEditorTheme();
-    const value = [...options.history, options.start].join("\n");
+    const value = [
+      ...(options.list === undefined ? options.history : []),
+      options.start,
+    ].join("\n");
     this.#model = monaco.editor.createModel(value, LINE_LANGUAGE);
     this.#text = options.start;
     this.#editor = monaco.editor.create(options.root, {
@@ -289,6 +311,43 @@ export class LineEditor {
   #key(key: Key): void {
     const engine = this.#engine;
     const idle = !engine.pending && engine.awaitedLine === undefined;
+    const list = this.options.list;
+    if (list !== undefined && idle && engine.mode === "insert") {
+      if (this.#menu.visible()) {
+        // The menu has the keys that move and choose: a chosen candidate
+        // goes into the line and nothing runs.
+        if (key === "<Down>") key = "<C-n>";
+        else if (key === "<Up>") key = "<C-p>";
+        else if (key === "<CR>" && this.#typed !== undefined) {
+          this.#typed = undefined;
+          this.#menu.cancel();
+          this.#changed();
+          return;
+        }
+      } else {
+        if (key === "<Down>" || key === "<C-n>") {
+          list.move(1);
+          return;
+        }
+        if (key === "<Up>" || key === "<C-p>") {
+          list.move(-1);
+          return;
+        }
+        const row = list.selected();
+        if (row !== undefined && key === "<CR>") {
+          this.#close();
+          this.options.submit(row);
+          return;
+        }
+        if (row !== undefined && key === "<Tab>") {
+          list.clear();
+          this.#replaceLine(row);
+          return;
+        }
+        // Any other key goes on from the line as typed.
+        if (row !== undefined) list.clear();
+      }
+    }
     if (key === "<CR>" && idle) {
       this.#close();
       this.options.submit(this.#cursorLine());
@@ -298,10 +357,7 @@ export class LineEditor {
     // A key that moves the selection in the menu keeps what was typed for
     // `<C-e>`; any other key, or one with no menu, goes on from the line
     // as it reads.
-    if (
-      !this.#menu.visible() ||
-      !["<Tab>", "<S-Tab>", "<C-n>", "<C-p>"].includes(key)
-    )
+    if (!this.#menu.visible() || !["<C-n>", "<C-p>"].includes(key))
       this.#typed = undefined;
     if (
       key === "<C-e>" &&
@@ -312,20 +368,29 @@ export class LineEditor {
       this.#putBack(typed);
     }
     // `<Tab>` completes in insert mode, as in Vim's command-line window.
-    if (engine.mode === "insert" && (key === "<Tab>" || key === "<S-Tab>")) {
+    if (engine.mode === "insert" && key === "<Tab>") {
       if (this.#menu.visible()) {
-        key = key === "<Tab>" ? "<C-n>" : "<C-p>";
-      } else if (key === "<Tab>") {
-        this.#tabOpens = true;
-        try {
-          engine.handleKey("<C-x>");
-          engine.handleKey("<C-o>");
-        } finally {
-          this.#tabOpens = false;
+        // `<Tab>` takes the selected candidate, or the first when none is
+        // selected yet, and the menu closes: it never goes through the
+        // candidates (`<C-n>` `<C-p>` and the cursor keys do).
+        if (typed === undefined) {
+          engine.handleKey("<C-n>");
+          if (this.#typed === undefined) this.#putSelected();
         }
+        this.#typed = undefined;
+        this.#menu.cancel();
         this.#changed();
         return;
       }
+      this.#tabOpens = true;
+      try {
+        engine.handleKey("<C-x>");
+        engine.handleKey("<C-o>");
+      } finally {
+        this.#tabOpens = false;
+      }
+      this.#changed();
+      return;
     }
     if (
       key === "<C-c>" ||
@@ -421,6 +486,20 @@ export class LineEditor {
       lineNumber: at.lineNumber,
       column: typed.column + typed.text.length,
     });
+  }
+
+  /** The cursor's line becomes `text`, the cursor at its end (a history row put in the line). */
+  #replaceLine(text: string): void {
+    const at = this.#head().lineNumber;
+    this.#editor.executeEdits("devhub.historyRow", [
+      {
+        range: new monaco.Range(at, 1, at, this.#model.getLineMaxColumn(at)),
+        text,
+      },
+    ]);
+    this.#editor.setPosition({ lineNumber: at, column: text.length + 1 });
+    this.#syncCursor();
+    this.#changed();
   }
 
   /** The engine's cursor where Monaco's is, after a change made by no key. */

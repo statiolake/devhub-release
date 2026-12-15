@@ -1,58 +1,95 @@
 /**
- * The Markdown preview's window (`docs/editor.md` "Markdown preview"): the
- * session has one `preview` buffer, made the first time it is asked for;
- * `togglePreview` shows it in a split right of the current window, which
- * keeps the keys, or closes the window of the current tab page that shows
- * it. What it draws is the page's: the Markdown buffer it follows is not
- * the session's to know (a buffer's language is its model's).
+ * The Markdown preview (`docs/editor.md` "Markdown preview"): a pane bound
+ * to the Editor window it was opened from (`docs/decisions/layout.md`,
+ * bound panes), right of it. Its `preview` buffer names that window
+ * (`BufferEntry.previewOf`): it draws whatever Markdown buffer the window
+ * shows, and the two close, move and swap as one by the tree's rule. It
+ * belongs to no buffer and does not end with one. What it draws is the
+ * page's.
  */
 
 import {
   addEntry,
-  andThen,
-  currentTabPage,
-  currentWindowId,
-  tabWindows,
-  windowOf,
+  bufferOf,
+  currentWindowIfAny,
+  ok,
+  pane,
+  paneOf,
+  windowsShowing,
   type BufferNumber,
   type Session,
   type Step,
   type WindowId,
 } from "./model";
-import { closeWindow, goToWindow, splitWindow } from "./windows";
+import { splitWindow } from "./windows";
 
-/** The session's `preview` buffer, if it has made one. */
-export function previewBuffer(session: Session): BufferNumber | undefined {
-  for (const entry of session.buffers.values())
-    if (entry.kind === "preview") return entry.number;
+/** The window a `preview` buffer is bound to; undefined for any other buffer. */
+export function previewOf(
+  session: Session,
+  preview: BufferNumber,
+): WindowId | undefined {
+  const entry = session.buffers.get(preview);
+  return entry?.kind === "preview" ? entry.previewOf : undefined;
+}
+
+/** The preview's window bound to `window`, if one is shown. */
+export function previewWindow(
+  session: Session,
+  window: WindowId,
+): WindowId | undefined {
+  for (const entry of session.buffers.values()) {
+    if (entry.kind !== "preview" || entry.previewOf !== window) continue;
+    const shown = windowsShowing(session, entry.number)[0];
+    if (shown !== undefined) return shown;
+  }
   return undefined;
 }
 
-/** The window of the current tab page that shows the preview, if one does. */
-export function previewWindow(session: Session): WindowId | undefined {
-  const buffer = previewBuffer(session);
-  if (buffer === undefined) return undefined;
-  return tabWindows(currentTabPage(session)).find(
-    (window) => windowOf(session, window).buffer === buffer,
-  );
-}
-
 /**
- * Close the current tab page's preview window, or open one right of the
- * current window, the keys staying where they are.
+ * The toggle, asked in the current window. In a preview's own window, or
+ * in a window whose preview is shown, the preview goes — by itself, so the
+ * window it was bound to stays, an ordinary pane again. Else a preview
+ * opens right of the current window, bound to it, the keys staying where
+ * they are.
  */
 export function togglePreview(session: Session): Step {
-  const shown = previewWindow(session);
-  if (shown !== undefined) return closeWindow(session, { window: shown });
+  const win = currentWindowIfAny(session);
+  if (win === undefined) return ok(session);
+  const shown =
+    bufferOf(session, win.buffer).kind === "preview"
+      ? win.id
+      : previewWindow(session, win.id);
+  // Off: the preview's pane closed alone, its bond with it (`pane close
+  // --alone`); the window it drew stays, an ordinary pane again.
+  if (shown !== undefined)
+    return ok(session, [pane("close", paneOf(shown), "--alone")]);
+  // A preview buffer no window shows is taken again, rather than one more made.
+  const spare = [...session.buffers.values()].find(
+    (entry) =>
+      entry.kind === "preview" &&
+      windowsShowing(session, entry.number).length === 0,
+  );
   let s = session;
-  let buffer = previewBuffer(s);
-  if (buffer === undefined) {
-    const added = addEntry(s, { kind: "preview", readOnly: true });
+  let buffer: BufferNumber;
+  if (spare === undefined) {
+    const added = addEntry(s, {
+      kind: "preview",
+      readOnly: true,
+      previewOf: win.id,
+    });
     s = added.session;
     buffer = added.buffer;
+  } else {
+    const buffers = new Map(s.buffers);
+    buffers.set(spare.number, { ...spare, previewOf: win.id });
+    s = { ...s, buffers };
+    buffer = spare.number;
   }
-  const from = currentWindowId(s);
-  return andThen(splitWindow(s, { side: "right", buffer }), (t) =>
-    goToWindow(t, from),
-  );
+  return splitWindow(s, {
+    side: "right",
+    window: win.id,
+    buffer,
+    focus: false,
+    bound: true,
+  });
 }

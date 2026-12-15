@@ -29,7 +29,7 @@ args = []                 # its arguments, if it takes any
   takes its modes' (`editor/core/registry.ts`). The first layer that binds
   a key takes it.
 - **A key no binding claims is the focused thing's own**: what a text
-  field types, the terminal's program (and its tmux), a web page, an
+  field types, the terminal's program, a web page, an
   extension's page or frame, the Mac's editing keys on DevHub's own fields
   (`main/shell/editingCommands.ts`), and a key an input method composes.
 
@@ -44,17 +44,17 @@ character (`<S-Tab>`). `D` is Command, `M` Option (or Alt), `C` Control.
 
 ### Places
 
-| `in`                                                                          | Where the keyboard is                                         |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `global`                                                                      | anywhere in DevHub's window, a browser tab's page included    |
-| `shell` `sidebar` `agents` `conversations` `terminal` `side` `editor` `modal` | that region of the window (`main/shell/keySurface.ts`)        |
-| `normal` `visual` `operator` `insert` `replace`                               | the Editor, in that mode (`operator`: after `d`, `c`, `y`, …) |
-| `completion`                                                                  | the Editor in insert mode while its completion menu shows     |
+| `in`                                                                              | Where the keyboard is                                         |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `global`                                                                          | anywhere in DevHub's window, a browser tab's page included    |
+| `shell` `sidebar` `agents` `conversations` `terminal` `pageHost` `editor` `modal` | that region of the window (`main/shell/keySurface.ts`)        |
+| `normal` `visual` `operator` `insert` `replace`                                   | the Editor, in that mode (`operator`: after `d`, `c`, `y`, …) |
+| `completion`                                                                      | the Editor in insert mode while its completion menu shows     |
 
 `completion` is looked up before `insert` while the menu shows, so a key
 bound there is the menu's and keeps its `insert` binding without the menu
-(`<Tab>` to `insert:acceptCompletion`: the menu's item while it shows, the
-ghost text or a tab otherwise). Neither may bind a prefix of the other's
+(`<Tab>` is `insert:acceptCompletion` there by default: the menu's item
+while it shows, the ghost text or a tab otherwise). Neither may bind a prefix of the other's
 keys; the same keys in both is the point. Fed keys and `.` never see the
 menu.
 
@@ -80,6 +80,193 @@ DevHub, extensions and you run commands the same way wherever the key was
 pressed: a `user:` command bound in the Editor's normal mode and one bound
 in `global` are the same call.
 
+## The prefix
+
+**Every key that acts on DevHub's own UI is typed after the prefix,
+`<D-q>`.** Moving between panes, making, closing and arranging them, tabs,
+Workspaces, the Sidebar, the pickers, the command line: each has its key
+under the prefix and nowhere else, so the key is the same whatever kind of
+pane has the keyboard (an Editor window, a terminal, an Agent, a browser
+view, an extension's page). A kind binds no key of its own for these: the
+Editor has no `<C-w>` keys, no `gt` / `gT` and no `<C-b>` by default
+(`<C-w>` in normal mode is free; its Ex commands `:sp`, `:vs`, `:tabnew`,
+`:q`, `:tabnext`… stay, the rule is about keys). A `<D-q>`
+sequence typed in a terminal is main's: no key of it reaches the program
+(`<D-q><D-q>` sends the prefix).
+
+The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
+`model/paneCommands.ts` and `defaultKeys` in `model/commands.ts`, in
+`global`), each a command the `:` line and `devhub` run too. After `<D-q>`:
+
+| Key                                | Does                                                                                                                                                                                                        | Command                                                                              |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `h` `j` `k` `l`                    | go to the pane that way                                                                                                                                                                                     | `pane go <direction>`                                                                |
+| `H` `J` `K` `L`                    | move the focused pane to that edge of its tab                                                                                                                                                               | `pane move focused <direction>`                                                      |
+| `v` / `s`                          | "the same" to the right / below                                                                                                                                                                             | `pane split right --same`, `pane split down --same`                                  |
+| `V` / `S`                          | choose what opens to the right / below (the picker)                                                                                                                                                         | `pane split right --choose`, `pane split down --choose`                              |
+| `c` / `C`                          | a new tab with "the same" / choosing                                                                                                                                                                        | `pane tab new --same` / `--choose`                                                   |
+| `n` `p`, `<D-n>` `<D-p>`           | the next / previous tab (on the Sidebar: row)                                                                                                                                                               | `next_tab`, `previous_tab`                                                           |
+| `N` / `P`                          | move the tab right / left                                                                                                                                                                                   | `pane tab move next`, `pane tab move prev`                                           |
+| `x` / `X`                          | close the pane / its tab (asking, when its kind would lose)                                                                                                                                                 | `close_selection` / `pane close --scope tab`                                         |
+| `z` / `T`                          | zoom the pane / move it to a tab of its own                                                                                                                                                                 | `pane zoom` / `pane move focused new-tab`                                            |
+| `o`                                | the next pane of the tab, round                                                                                                                                                                             | `pane focus next`                                                                    |
+| `w`                                | choose a tab or pane to go to (the picker)                                                                                                                                                                  | `pane focus --choose`                                                                |
+| `m`                                | move the pane to a tab chosen in the picker                                                                                                                                                                 | `pane move focused --choose`                                                         |
+| `<D-s>`                            | resume: the last picker closed, of any source (Go to, a list of the palette, the Editor's files and grep), with the query and the row it was closed on; a question is not resumed (closed, it was answered) | `resume_picker`                                                                      |
+| (no key)                           | move the pane to an edge of tab N; put all of tab N into the tab on screen                                                                                                                                  | `pane move focused <direction> --tab N`; `pane tab join N <direction> [--of <pane>]` |
+| `b`                                | the file tree at the left edge of the tab, or away                                                                                                                                                          | `toggle_file_tree`                                                                   |
+| `d`                                | what was opened over the pane goes to a pane of its own, right                                                                                                                                              | `detach_page`                                                                        |
+| `D`                                | put the newest alert away                                                                                                                                                                                   | `dismiss_alert`                                                                      |
+| `[`                                | read back through the focused terminal and copy from it (below)                                                                                                                                             | `terminal_scroll_mode`                                                               |
+| `=`                                | make the tab's panes equal                                                                                                                                                                                  | `pane equalize`                                                                      |
+| `<Left>` `<Right>` `<Up>` `<Down>` | narrower, wider / taller, shorter, by five cells                                                                                                                                                            | `pane resize focused --width`, `--height`                                            |
+| `<D-x>`                            | swap the pane with the next in its split                                                                                                                                                                    | `pane swap focused`                                                                  |
+| `<D-o>` / `<M-o>`                  | rotate its split on / back                                                                                                                                                                                  | `pane rotate` (`--reverse`)                                                          |
+| `,` / `.`                          | Back / Forward                                                                                                                                                                                              | `navigate_back`, `navigate_forward`                                                  |
+| `r`                                | rename what has the keyboard (a tab; an Agent on the Sidebar)                                                                                                                                               | `rename_selection`                                                                   |
+| `:` / `?`                          | the command line / this table, on screen                                                                                                                                                                    | `open_command_line`, `show_chord_help`                                               |
+| `0`–`9`                            | the Workspace of that number                                                                                                                                                                                | `select_entry_<n>`                                                                   |
+
+**Broadcast** (tmux's synchronize-panes) has no default key, on purpose:
+typing into several shells at once is asked for by name. It is
+`toggle_broadcast` on the command line ("タブの全ターミナルへの同時入力（ブロードキャスト）を切り替える",
+"Toggle Broadcast: Type into Every Terminal of the Tab"), `pane broadcast
+on|off|toggle [--tab N]` from a binding or `devhub --tell`, and a key a
+person binds themselves (`command = "toggle_broadcast"`). While a tab
+broadcasts, what the person types in one of its terminals (keys, a paste,
+an IME's text) is written to every terminal that is the top page of a pane
+of that tab; the rule is in `docs/terminal-mode.md` ("Broadcast").
+
+**Three ways to open, one mechanism** (`pane split`, `pane tab new`):
+
+- **a terminal** in the focused pane's folder and host (the CLI's default:
+  `pane split down`);
+- **choose** (`--choose`): the one picker, a row per thing that can be
+  made, each made at once when chosen (a terminal; an Agent of each
+  profile the menu shows, started with the defaults; an Editor window on
+  a new buffer or on a buffer a window shows; a browser tab), then what
+  can be gone on with (each earlier session of an Agent's CLI that ran in
+  the Workspace's folder, newest first, resumed in a new Agent; its last
+  exchanges are previewed beside the list, and a listing that cannot be
+  read is a row that says why), then the
+  Workspace's things a pane may show again. No row asks a second
+  question. The CLI answers with the row's word (`devhub pane asks`,
+  `devhub pane answer <question> new:terminal`, `new:agent:<profile>`,
+  `new:agent:resume:<profile>:<session>`,
+  `new:editor:buffer-<n>`, `browser:<id>`); `--kind agent --profile <id>`
+  is the same Agent without the picker;
+- **the same** (`--same`; `:split`, `:vsplit`, `:tabnew` anywhere): another
+  like the focused pane, as its kind defines it (one function of the kind,
+  `PageKindPort.same`): an Editor window, a new window on the same buffer
+  (`:vs file`: that file; `:tabnew`: an empty buffer); a terminal, a new
+  terminal in the same folder and host; an Agent, a new Agent of the same
+  profile; a browser view, a new one at the same address; a shared page
+  (an extension's page, the group chat, the board), the same page shown in
+  the new pane, the old one dimmed.
+
+`:split`, `:vsplit`, `:tabnew`, `:close`, `:q`, `:tabclose`,
+`:tabnext`, `:tabprevious` and `:terminal` (a new terminal
+below the focused pane, with the keys) are commands of
+every pane: typed in an Editor they are the Editor's (its counts, its
+file argument), anywhere else DevHub runs them on the focused pane. An
+Editor-only command (`:w`) typed elsewhere stays refused, with why.
+
+**Reading back in a terminal** (`<D-q>[`, `terminal_scroll_mode`): the
+keys are DevHub's until the mode is left, none reaches the program. A
+cursor moves over what the terminal shows with Vim's keys (`h` `j` `k` `l`,
+`w` `b` `e`, `0` `^` `$`, `H` `M` `L`), and the history moves when it passes
+the top or bottom, by half pages and pages (`<C-u>` `<C-d>`, `<C-b>`
+`<C-f>`), and to either end (`g`, `G`). `v` begins a selection by
+characters, `V` by lines; `y` (or `<CR>`) copies it and leaves; `<Esc>`
+puts a selection away, then leaves; `q` leaves. Leaving shows the end of
+the history again. A selection is of what the view shows: its beginning
+stays at the view's edge when its text scrolls out.
+
+**Keys act on what has the keyboard.** `x` and `r` close and rename the
+focused thing: with the keyboard in a pane, the pane and its tab; on the
+Sidebar, the selected row. `n` / `p` go to the next or previous tab, or
+row on the Sidebar.
+
+### Keys that moved
+
+No old key is kept beside its new one.
+
+| Was (after `<D-q>`)           | Now (after `<D-q>`)                                         | What                                              |
+| ----------------------------- | ----------------------------------------------------------- | ------------------------------------------------- |
+| `wh` `wj` `wk` `wl`           | `h` `j` `k` `l`                                             | go to the pane that way                           |
+| `wH` `wJ` `wK` `wL`           | `H` `J` `K` `L`                                             | move the pane to that edge                        |
+| `sh` `sj` `sk` `sl`           | none: `:pane split <direction>`, the first row of `V` / `S` | split with a terminal                             |
+| `st`                          | none: `c` in a terminal, the first row of `C`               | a new tab with a terminal                         |
+| `Sl` / `Sj`                   | `V` / `S`                                                   | choose what opens right / below                   |
+| `Sh` / `Sk`                   | none: `:pane split left --choose`                           | choose what opens left / above                    |
+| `St`                          | `C`                                                         | a new tab, choosing                               |
+| `wt`                          | `T`                                                         | the pane to a tab of its own                      |
+| `wz`                          | `z`                                                         | zoom                                              |
+| `w=`                          | `=`                                                         | equalize                                          |
+| `w<lt>` `w>` `w+` `w-`        | `<Left>` `<Right>` `<Up>` `<Down>`                          | resize                                            |
+| `wx`                          | `<D-x>`                                                     | swap                                              |
+| `wr` / `wR`                   | `<D-o>` / `<M-o>`                                           | rotate                                            |
+| `w1`–`w9`                     | none: `w`, the chooser                                      | the tab of that number                            |
+| `h` / `l`                     | `,` / `.`                                                   | Back / Forward (`<D-[>` `<D-]>` stay)             |
+| `N` / `P`                     | move the tab right / left                                   | `pane tab move next`, `pane tab move prev`        |
+| `]` / `[`                     | `<D-]>` / `<D-[>` alone                                     | next / previous Agent (they had both)             |
+| `,`                           | `r`                                                         | rename                                            |
+| `r`                           | `<D-r>`                                                     | refresh branches, pull requests and issues        |
+| `b`                           | `B`                                                         | fold the Sidebar to a rail                        |
+| `<C-b>` (Editor, normal mode) | `b`                                                         | the file tree, now from any pane                  |
+| `c`                           | `A`                                                         | a new Agent in this Workspace                     |
+| `J`                           | `<D-S-j>`                                                   | Scratch and back                                  |
+| `T`                           | `<D-S-t>`                                                   | reopen what was closed                            |
+| `m`                           | `<D-m>`                                                     | the notification history                          |
+| `o`                           | none: `h` / `l`                                             | between the Orchestrator's conversation and board |
+
+In the Editor's normal mode, gone with no key in their place (the prefix
+keys above do the same for every pane; each is still an entry a
+`[[keybindings]]` row can name, `action:splitVertically` …): every key
+that begins with `<C-w>` (Vim's window keys, `<C-w>]` and `<C-w>d`
+among them, and their control forms), `gt`, `gT`, and `<C-b>` (the file
+tree: `<D-q>b`, from any pane of any tab). The Editor's `:sp` and `:vs`
+open below and to the right, as `s` and `v` do. The diagnostics at the cursor,
+which `<C-w>d` showed, are `:diagnostic` (the Editor's menu runs it).
+
+### The Editor's own keys
+
+DevHub is its own editor, so these are its defaults and nobody's
+configuration. Where one sits on a key Vim gives another command, that
+command has no default key (it is still an entry a `[[keybindings]]` row
+can name).
+
+| Key (mode)                                    | Does                                          | Command                                              | Vim's on that key, now unbound                  |
+| --------------------------------------------- | --------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| `<D-e>` / `<D-t>` (normal)                    | the files / the buffers, in the picker        | the page's                                           |                                                 |
+| `<D-f>` (normal)                              | live grep, in the picker                      | the page's                                           | `/` (still `<D-f>` in visual, insert)           |
+| `<D-s>` (normal)                              | the last picker again, as it was closed       | the page's                                           | `:w` (still `<D-s>` in visual, insert)          |
+| `gh`, `K` (normal)                            | hover                                         | `action:hover`                                       |                                                 |
+| `go`, `<C-]>` (normal)                        | go to the definition                          | `action:definitionJump`                              |                                                 |
+| `gy` (normal)                                 | go to the type's definition                   | `action:typeDefinition`                              |                                                 |
+| `gI` (normal)                                 | go to the implementation                      | `action:implementation`                              | `action:insertColumnOne`                        |
+| `gr` (normal)                                 | the references, in a result list              | `action:references`                                  |                                                 |
+| `gR` (normal)                                 | rename                                        | `action:rename`                                      |                                                 |
+| `g.` (normal, visual)                         | code actions                                  | `action:codeAction`                                  |                                                 |
+| `gd`, `g;` (normal)                           | the diagnostics at the cursor, in a float     | `action:diagnosticFloat`                             | `motion:localDeclaration`, `motion:changeOlder` |
+| `gp` (normal)                                 | the Workspace's diagnostics, in a result list | `action:diagnosticsList` (what `:diagnostics` runs)  | `action:putCursorEnd`                           |
+| `<M-n>` `<C-n>`, `]d` / `<M-p>` `<C-p>`, `[d` | the next / previous diagnostic                | `motion:nextDiagnostic`, `motion:previousDiagnostic` | `nextLine`, `previousLine` (`j`, `k`)           |
+| `gq`, `gw` (normal, visual)                   | format, the cursor staying where it was       | `operator:formatKeep`                                | `operator:format`                               |
+| `<M-i>`, `<C-s>` (insert)                     | signature help                                | `insert:signatureHelp`                               |                                                 |
+| `<Tab>` (completion)                          | accept the selected item, or the first        | `insert:acceptCompletion`                            |                                                 |
+
+`grr` `grn` `gra` `gri` `grt` are no keys: `gr` is a command, not a
+prefix. After the prefix, `<D-b>` shows the Workspace's browser
+(`show_browser`).
+
+Unchanged: `<D-n>` / `<D-p>` (next / previous tab; `n` `p` too), `g` (go to a Workspace or Agent), `<D-j>`, `O`, `<D-e>`, `e`,
+`f`, `i`, `a`, `u`, `R`, `W`, `M`, `d`, `<lt>`, `+`, `y`, `Y`, `{`, `}`,
+`<D-t>`, `<M-Up>`, `<M-Down>`, `<D-q>`.
+
+Not defaults, because they are one person's habits and need logic: a
+helper pane toggled at 40 %, copying the last command's output,
+synchronised input. They are written as `user:` commands (below).
+
 ## Anomalies are said
 
 - **Conflicts.** In any one place, counting `global` with it, no key
@@ -93,8 +280,8 @@ in `global` are the same call.
   prefix of another) is left out and said in one notice, as is a binding
   whose first key main's layer takes first.
 - **A command that fails** — unknown to the broker, or one that throws —
-  is said as an error where it was run (the Editor's message line, or a
-  notice).
+  is said as an error where it was run (under the command line it was
+  typed in, or a notice).
 
 ## Your own commands
 
@@ -118,14 +305,56 @@ export function activate(ctx: ExtensionContext): void {
 }
 ```
 
-and a binding names one as `user:copyPathWithLine`. Its `title`
+and a binding names one as `user:copyPathWithLine`.
+
+A command lays out the panes with `ctx.layout.pane(words)`: one `pane`
+command as its words, answering what it said and its data (`pane list`'s
+`panes`). A helper terminal at the right, 40 % wide, shown and hidden by one
+key:
+
+```ts
+ctx.commands.register("toggleHelper", async () => {
+  const listed = await ctx.layout.pane(["list"]);
+  const panes = (
+    listed.data as {
+      panes: {
+        id: string;
+        onScreen: boolean;
+        focused: boolean;
+        zoomed: boolean;
+      }[];
+    }
+  ).panes.filter((one) => one.onScreen);
+  const focused = panes.find((one) => one.focused);
+  if (focused === undefined) return;
+  if (panes.length === 1) {
+    await ctx.layout.pane(["split", "right", "--size", "40%", "--focus"]);
+  } else if (focused.zoomed) {
+    // Hidden: give the tab back to both, the keys to the helper.
+    await ctx.layout.pane(["zoom", focused.id]);
+    await ctx.layout.pane(["focus", panes[panes.length - 1]!.id]);
+  } else {
+    // Shown: the first pane fills the tab again.
+    await ctx.layout.pane(["focus", panes[0]!.id]);
+    await ctx.layout.pane(["zoom", panes[0]!.id]);
+  }
+});
+```
+
+There is no `:only`, and no key or command that closes a tab's other
+panes: another pane may hold something that is waiting (the editor a
+`git commit` waits on). Zoom (`<D-q>z`) gives one pane the whole tab and
+closes nothing.
+
+A command's `title`
 (`CommandOptions`, optional) is what it does, in one line: the command
 line's completion shows it beside the menu and `--help` says it, as a
 built-in command's title; with none, they say its usage alone. It runs as an
 extension's `ui` part does: its types stripped, in the sandboxed UI runner,
 with the extension API alone and a fixed set of its capabilities (read and
 edit the Workspace's buffers, ask and tell, write the clipboard, open a
-URL, the Workspace's terminal, read settings): never this Mac's files,
+URL, the Workspace's terminal, its panes with `ctx.layout.pane([...])`, read
+settings): never this Mac's files,
 programs or network. A change to the file is taken at once; a file that
 does not load, and a command that throws, is said.
 
@@ -134,8 +363,10 @@ does not load, and a command that throws, is said.
 Every command is also run by name, with one grammar
 (`model/commandLine.ts`), the same one a binding's `args` are read by:
 
-```
+````
+
 :[range]name [flags and arguments]
+
 ```
 
 - A command has **one declaration**: its name, title, what it needs (an
@@ -203,6 +434,25 @@ key it was. The rest follows from two facts, each in one place:
   count at the field's end; why a line failed, and a command's usage
   where there is no buffer, are under the field. A command's output of
   more than one line is the Editor's output buffer, not the line's.
+- **The `:` line is the history's picker.** Under the field are the lines
+  run before, newest first, narrowed by what is typed as a picker narrows
+  (`historyRows`); beside them, once a line names a command, what it would
+  run: the command's name, title, usage and keys. The history is main's
+  (`main/shell/commandLineHistoryFile.ts`: one file in the user data, read
+  at start, written on every line run), so it outlives the app. A search
+  line has no list.
+
+  | Key                       | Completion menu open       | Menu closed                         |
+  | ------------------------- | -------------------------- | ----------------------------------- |
+  | `<Down>` / `<C-n>`        | next candidate             | next history row                    |
+  | `<Up>` / `<C-p>`          | previous candidate         | previous history row                |
+  | `<Tab>`                   | take the chosen candidate, or the first; the menu closes | put the chosen row in the field; with none chosen, open the menu |
+  | `<CR>`                    | take the chosen candidate  | run the chosen row, else what is typed |
+  | `<C-e>`                   | close the menu, typed text back | —                              |
+  | any other key             | typed                      | typed; no row is chosen any more    |
+
+  The menu comes first: while it is open the keys are its own, and a
+  candidate taken runs nothing.
 - **It is there at once**, the first time as every time: it is drawn and
   given the keys in the task of the key that opened it (`openCommandLine`
   draws it with `flushSync`, `CommandLine` makes it in a layout effect),
@@ -257,8 +507,8 @@ key it was. The rest follows from two facts, each in one place:
   Vim's command-line window, so `<Up>` and `k` reach them, `<Esc>` is
   normal mode and `<Esc>` there leaves, `<C-r>` puts a register.
 - **One table** names every command, wherever the line is: DevHub's that
-  would do something now (`new_workspace`; a page's `show_page:<owner/repo>`
-  and `close_page:…`; an extension's `ext:<owner/repo>:<id>` and its
+  would do something now (`new_workspace`; a page's `show_page:<owner/repo>`,
+  which opens it as a pane; an extension's `ext:<owner/repo>:<id>` and its
   `extension_info:` and `extension_log:`; yours, `user:<id>`; a task entry
   on the task in view, `task:<owner/repo>:<id>`; each with the keys in
   effect in its title, `model/commandLineEntries.ts`), and the Editor's (its
@@ -281,10 +531,13 @@ key it was. The rest follows from two facts, each in one place:
   (`docs/editor.md` "Command output"), and under the line where there is
   no Editor, which has no buffers.
 - **Its own keys** are few, as a list's Return is a widget's: `<CR>` runs
-  the cursor's line as it reads, whatever the menu shows, `<C-c>` and
-  `<Esc>` in normal mode close it, and `<Tab>` / `<S-Tab>` complete in
-  insert mode as Vim's wildmenu does: `<Tab>` opens the menu with its first
-  item selected, or selects the next. A paste is one line.
+  the cursor's line as it reads (with an item of the menu selected it
+  takes that item first, and the next `<CR>` runs), `<C-c>` and
+  `<Esc>` in normal mode close it, and `<Tab>` completes in insert mode:
+  it opens the menu with its first item selected, and while the menu shows
+  it takes the selected item (the first when none is selected) and closes
+  the menu, as `<Tab>` does in a buffer (`insert:acceptCompletion`). It
+  never goes through the items. A paste is one line.
 - **Completion is the Editor's**: its one completion menu (Monaco's suggest
   widget, `page/completion.ts`, drawn by the same rules as in a buffer)
   over the line's language features (`lineFeatures.ts`), which answer from
@@ -293,16 +546,17 @@ key it was. The rest follows from two facts, each in one place:
   its own line, that command's own completion answers (the Editor's:
   `cmdlineComplete.ts`, files, buffers, settings, an extension's words;
   with no Editor, nothing).
-- **Typing never selects.** `<C-n>` (`<C-x><C-o>`) opens the menu with
+- **Typing never selects.** `<C-x><C-o>` opens the menu with
   nothing selected, and typing opens it so when `editor.completion.auto` is
   on (`editor.completion.preselect` is a buffer's). Selecting an item
-  (`<Tab>`, `<S-Tab>`, `<C-n>`, `<C-p>`, a click) puts its text in the
+  (`<C-n>`, `<C-p>`, the cursor keys, a click) puts its text in the
   line in place of what was typed, as Neovim's wildmenu inserts the match
-  it goes to (`:help c_<Tab>`), and the menu keeps the items it offered for
-  what was typed, so `<Tab>` goes on through them. There is no accepting:
-  `:wal<Tab><CR>` runs `wall` with one `<CR>`, and `:w<CR>` writes while
-  the menu merely offers `wall`, since nothing selected is nothing in the
-  line. `<C-e>` puts back what was typed and closes the menu
+  it goes to, and the menu keeps the items it offered for what was typed,
+  so `<C-n>` goes on through them. `<Tab>` ends it: the selected item (the
+  first when none is) stays in the line and the menu closes.
+  `<CR>` with an item selected does the same, and the next `<CR>` runs
+  the line; `:w<CR>` writes while the menu merely offers `wall`, since
+  nothing selected is nothing in the line. `<C-e>` puts back what was typed and closes the menu
   (`:help 'wildmenu'`); any other key goes on from the line as it reads.
 
 ### Schemas
@@ -327,3 +581,5 @@ setting's own validation.
   form): they are the widget's, as a text field's typing is.
 - The keys a terminal program reads: DevHub does not bind into the
   terminal except by `Cmd` chords, which a tmux pane never receives.
+```
+````

@@ -70,6 +70,15 @@ describe("orchestrator permissions", () => {
         entry,
       ).toBe(true);
     }
+    // A noun granted verb by verb is granted whole: every verb the usage
+    // has for it (bug list and bug show came with #255).
+    for (const noun of ["bug", "escalation"])
+      expect(
+        all.filter(
+          (command) => command.startsWith(`${noun} `) && !granted(command),
+        ),
+        noun,
+      ).toEqual([]);
     // What the check catches.
     const answer = parseTellArguments(["escalation", "answer"]);
     expect(answer.kind === "invalid" && answer.message).toMatch(/is gone/u);

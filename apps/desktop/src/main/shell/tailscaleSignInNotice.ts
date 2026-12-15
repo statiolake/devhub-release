@@ -54,42 +54,48 @@ export function tailscaleSignInNotice(
 			const elsewhere =
 				signIn.url === undefined || isTailscaleHost(signIn.url)
 					? ""
-					: `サインインページは tailscale.com ではなく ${host ?? ""} にあります: ` +
+					: `サインインページは tailscale.com ではなく ${host ?? ""} にあります。` +
 						`自分のコントロールサーバーである場合だけ開いてください。`;
+			// Tailscale's own words are the program's: they are the detail only
+			// when no link could be read from them, and they are all there is
+			// to go on.
+			const said =
+				signIn.url === undefined
+					? `サインインのリンクを読み取れませんでした。Tailscale の表示は次のとおりです。\n${withoutLinks(signIn.said, { bare: false })}`
+					: undefined;
+			const within =
+				signIn.withinSeconds === undefined
+					? undefined
+					: `${String(signIn.withinSeconds)} 秒以内に承認してください。それを過ぎると接続を中止します。`;
+			const detail = [within, elsewhere, said]
+				.filter((part) => part !== undefined && part !== "")
+				.join("\n");
 			return {
 				key,
+				// Nothing failed: the machine waits on the person, and the
+				// notice with it.
+				level: "info",
+				stays: true,
 				summary:
-					(signIn.withinSeconds === undefined
-						? `Tailscale のサインイン待ち: DevHub が接続する前に、${signIn.host} が` +
-							`再サインインを求めています。`
-						: `Tailscale のサインイン待ち: ${signIn.host} が DevHub の接続を` +
-							`もう一度確認しています。${String(signIn.withinSeconds)} 秒以内に` +
-							`承認してください: それを過ぎると ssh は待ちません。`) +
-					elsewhere,
-				// Tailscale's own words, URL and all — and when no URL could be
-				// read from them, the words are all there is to go on.
-				detail:
-					signIn.url === undefined
-						? `Tailscale の出力にサインインのリンクが見つかりませんでした:\n${withoutLinks(signIn.said, { bare: false })}`
-						: signIn.said,
+					signIn.withinSeconds === undefined
+						? `${signIn.host} に接続するには、Tailscale への再サインインが必要です。`
+						: `${signIn.host} が Tailscale で DevHub の接続を確認しています。`,
+				...(detail === "" ? {} : { detail }),
+				...(signIn.url === undefined ? {} : { technical: signIn.said }),
 				actions: [
+					{ label: "キャンセル", run: buttons.cancel },
 					...(signIn.url === undefined
 						? []
 						: [{ label: `${to ?? ""} を開く`, run: buttons.open }]),
-					{ label: "キャンセル", run: buttons.cancel },
 				],
-				stays: true,
 			};
 		}
 		case "failed":
 			return {
 				key,
-				summary:
-					`${signIn.host} への接続を中止しました: Tailscale の ` +
-					`サインインが完了しませんでした。`,
-				detail: signIn.reason,
+				summary: `Tailscale のサインインが完了しなかったため、${signIn.host} への接続を中止しました。`,
+				technical: signIn.reason,
 				actions: [{ label: "再サインイン", run: buttons.retry }],
-				stays: true,
 			};
 	}
 }

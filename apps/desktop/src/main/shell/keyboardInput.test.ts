@@ -18,6 +18,7 @@ vi.mock("../electron.js", () => ({
 
 const {
 	handleInput,
+	isKeyInteraction,
 	isPointerInteraction,
 	resetChordRouterForTests,
 	runBinding,
@@ -64,11 +65,9 @@ const SNAPSHOT = {
 	// On Scratch — today's daily folder, a workspace with nothing in it.
 	selection: {
 		context: { kind: "workspace", workspaceId: "s-0" },
-		presentation: "full",
 	},
 	scratchWorkspaceId: "s-0",
 	sidebar: { width: 248 },
-	splitRatio: 0.55,
 	smartButtons: {},
 	// One workspace with one Agent, unread, so that every cycle — including the
 	// one narrowed to unread Agents — has somewhere to go and a chord that was
@@ -129,28 +128,25 @@ function host(zoomActs = true) {
 		reportKeyFailure: record("reportKeyFailure"),
 		selectContext: record("selectContext"),
 		setOrchestratorMode: record("setOrchestratorMode"),
+		focusStatusBar: vi.fn(),
+		resumePicker: vi.fn(),
+		pickOrchestratorMode: record("setOrchestratorMode"),
 		restartOrchestrator: record("restartOrchestrator"),
-		showOrchestratorTerminal: record("showOrchestratorTerminal"),
-		swapOrchestratorFocus: record("swapOrchestratorFocus"),
-		toggleOrchestratorTerminal: record("toggleOrchestratorTerminal"),
 		openOrchestratorRequest: record("openOrchestratorRequest"),
 		interacted: (surface) => {
 			interactions.push(surface);
 		},
 		surfaceOf: () => PAGE,
-		swapSplitFocus: record("swapSplitFocus"),
+		held: () => false,
 		manageWorkspace: record("manageWorkspace"),
 		manageAgent: record("manageAgent"),
-		cyclePaneFocus: record("cyclePaneFocus"),
 		runPaneCommand: record("runPaneCommand"),
-		toggleTerminal: record("toggleTerminal"),
-		switchSideTab: record("switchSideTab"),
-		showSideTab: record("showSideTab"),
+		renameTab: record("renameTab"),
+		showWorkspacePage: record("showWorkspacePage"),
 		showPage: record("showPage"),
-		closePage: record("closePage"),
-		toggleSideTerminal: record("toggleSideTerminal"),
 		browserTakeOver: record("browserTakeOver"),
 		toggleBrowserAgents: record("toggleBrowserAgents"),
+		toggleBrowserFileSending: record("toggleBrowserFileSending"),
 		browserPickElement: record("browserPickElement"),
 		toggleMarkdownPreview: record("toggleMarkdownPreview"),
 		openEditorFileInBrowser: record("openEditorFileInBrowser"),
@@ -183,6 +179,8 @@ function host(zoomActs = true) {
 		detachContainer: record("detachContainer"),
 		reopenInContainer: record("reopenInContainer"),
 		openContainerTerminal: record("openContainerTerminal"),
+		toggleFileTree: record("toggleFileTree"),
+		terminalScrollMode: record("terminalScrollMode"),
 		reorderEntries: record("reorderEntries"),
 		refreshRepositories: record("refreshRepositories"),
 		openChordHelp: record("openChordHelp"),
@@ -238,8 +236,8 @@ function named(commandId: string): string {
 		case "show_chord_help":
 			return "openChordHelp";
 		default:
-			// previous_agent, next_agent, next_workspace: all selections.
-			return "selectContext [object Object] undefined";
+			// previous_workspace, next_workspace, the unread steps: selections.
+			return "selectContext [object Object]";
 	}
 }
 
@@ -320,12 +318,12 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	/**
-	 * Where `Cmd+Q Shift+J` arrives is the model's to say — only the model
+	 * Where `Cmd+Q Cmd+Shift+J` arrives is the model's to say — only the model
 	 * remembers the way back — so what travels to the host is the place.
 	 */
 	it("hands the jump to Scratch to the host", () => {
 		const { calls, chordHost } = host();
-		type(chordHost, [PREFIX, input("KeyJ", "J", { shift: true })]);
+		type(chordHost, [PREFIX, input("KeyJ", "J", { shift: true, meta: true })]);
 		expect(calls).toEqual(["togglePlace scratch"]);
 	});
 
@@ -333,37 +331,6 @@ describe("a chord, as Electron delivers it", () => {
 		const { calls, chordHost } = host();
 		type(chordHost, [PREFIX, input("KeyO", "O", { shift: true })]);
 		expect(calls).toEqual(["togglePlace orchestrator"]);
-	});
-
-	it("hands the bare o on the Orchestrator row to its conversation/board swap", () => {
-		const { calls, chordHost } = host();
-		const onOrchestrator = (agent: string | undefined) => ({
-			...chordHost,
-			snapshot: () =>
-				({
-					...SNAPSHOT,
-					selection: {
-						context: { kind: "orchestrator" },
-						presentation: "full",
-					},
-					...(agent === undefined ? {} : { orchestratorAgentId: agent }),
-				}) as unknown as ReturnType<ChordHost["snapshot"]>,
-		});
-		const taken = type(onOrchestrator("a-1"), [PREFIX, input("KeyO", "o")]);
-		expect(taken).toEqual([true, true]);
-		expect(calls).toEqual(["swapOrchestratorFocus"]);
-		// No orchestrator assigned: the screen is the board and Start.
-		calls.length = 0;
-		type(onOrchestrator(undefined), [PREFIX, input("KeyO", "o")]);
-		expect(calls).toEqual([]);
-		// Cmd+Q Cmd+J there: the screen's terminal and back, from the
-		// terminal too (the chord is DevHub's before the terminal sees it).
-		const taken2 = type(onOrchestrator("a-1"), [
-			PREFIX,
-			input("KeyJ", "j", { meta: true }),
-		]);
-		expect(taken2).toEqual([true, true]);
-		expect(calls).toEqual(["toggleOrchestratorTerminal"]);
 	});
 
 	it("keeps the chord through the Shift that arrives before the key", () => {
@@ -376,8 +343,8 @@ describe("a chord, as Electron delivers it", () => {
 			input("KeyP", "P", { shift: true }),
 		]);
 		expect(taken).toEqual([true, false, true]);
-		// `Shift+P` from Scratch steps back to the last workspace.
-		expect(calls).toEqual(["selectContext [object Object] undefined"]);
+		// `Shift+P` moves the tab left.
+		expect(calls).toEqual(["runPaneCommand pane tab,move,prev"]);
 	});
 
 	/**
@@ -391,8 +358,8 @@ describe("a chord, as Electron delivers it", () => {
 		{
 			layout: "US",
 			rows: [
-				{ key: "[", code: "BracketLeft", reaches: "previous_agent" },
-				{ key: "]", code: "BracketRight", reaches: "next_agent" },
+				{ key: "(", code: "Digit9", reaches: "previous_workspace" },
+				{ key: ")", code: "Digit0", reaches: "next_workspace" },
 				{ key: "{", code: "BracketLeft", reaches: "previous_unread_agent" },
 				{ key: "}", code: "BracketRight", reaches: "next_unread_agent" },
 				{ key: "<", code: "Comma", reaches: "open_settings" },
@@ -403,8 +370,8 @@ describe("a chord, as Electron delivers it", () => {
 		{
 			layout: "JIS",
 			rows: [
-				{ key: "[", code: "BracketRight", reaches: "previous_agent" },
-				{ key: "]", code: "Backslash", reaches: "next_agent" },
+				{ key: "(", code: "Digit8", reaches: "previous_workspace" },
+				{ key: ")", code: "Digit9", reaches: "next_workspace" },
 				{ key: "{", code: "BracketRight", reaches: "previous_unread_agent" },
 				{ key: "}", code: "Backslash", reaches: "next_unread_agent" },
 				// The key a US keyboard reads as `{` is `@` here, and `@` is no
@@ -422,7 +389,7 @@ describe("a chord, as Electron delivers it", () => {
 			type(chordHost, [
 				PREFIX,
 				input("ShiftLeft", "Shift", { shift: true }),
-				input(code, key, { shift: !/^[a-z[\]]$/u.test(key) }),
+				input(code, key, { shift: !/^[a-z]$/u.test(key) }),
 			]);
 			expect(calls).toEqual(reaches === undefined ? [] : [named(reaches)]);
 		});
@@ -635,7 +602,15 @@ describe("a pointer input as somebody doing something", () => {
 		expect(isPointerInteraction({ type: "mouseDown", button: "middle" })).toBe(
 			true,
 		);
-		expect(isPointerInteraction({ type: "mouseWheel" })).toBe(true);
+		expect(isPointerInteraction({ type: "mouseWheel", deltaY: -4 })).toBe(true);
+		expect(isPointerInteraction({ type: "mouseWheel", deltaX: 2 })).toBe(true);
+	});
+
+	it("is not a wheel event that moves nothing (fingers resting on a trackpad)", () => {
+		expect(
+			isPointerInteraction({ type: "mouseWheel", deltaX: 0, deltaY: 0 }),
+		).toBe(false);
+		expect(isPointerInteraction({ type: "mouseWheel" })).toBe(false);
 	});
 
 	it("is not a move, a release, or a key (keys are told apart in `handleInput`)", () => {
@@ -646,6 +621,19 @@ describe("a pointer input as somebody doing something", () => {
 		expect(isPointerInteraction({ type: "mouseDown", button: "back" })).toBe(
 			false,
 		);
+	});
+});
+
+describe("a key input as somebody doing something", () => {
+	it("is a key pressed, Escape and a letter with Cmd held alike", () => {
+		for (const key of ["a", "Enter", "Escape", "ArrowDown", "Tab"])
+			expect(isKeyInteraction({ type: "keyDown", key })).toBe(true);
+	});
+
+	it("is not a modifier pressed alone, nor a release", () => {
+		for (const key of ["Meta", "Control", "Shift", "Alt", "CapsLock"])
+			expect(isKeyInteraction({ type: "keyDown", key })).toBe(false);
+		expect(isKeyInteraction({ type: "keyUp", key: "a" })).toBe(false);
 	});
 });
 

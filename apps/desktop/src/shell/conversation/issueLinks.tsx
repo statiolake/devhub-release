@@ -2,116 +2,220 @@
  * GitHub Issue and pull request references in the conversation, drawn as
  * links to them on GitHub.
  *
- * `owner/repo#12` names its repository and is a link as it stands. A bare
- * `#12` is a number in the repository the Agent's Workspace numbers its Issues
- * and pull requests in — the one DevHub already reads the Workspace's pull
- * request from (`WorkspaceRepositoryWire.issueRepository`: `upstream` in a
- * fork, else `origin`) — and is plain text when the Workspace has no GitHub
- * repository: a number with nowhere to be looked up names nothing.
+ * Which repository a reference means is the model's to say
+ * (`model/issueReferences.ts`: the grammar and the resolution, one for every
+ * surface). This side hands it what it resolves against: the Workspace's
+ * repository and the clones DevHub knows (`IssuePlace`), and what was
+ * written before the text (`IssueEvidenceProvider`: the entries before it in
+ * a conversation, `issueHistory.ts`; the document around it in Markdown,
+ * `IssueDocument`).
  *
  * The link is `https://github.com/owner/repo/issues/12`, which GitHub sends on
  * to the pull request when 12 is one, opened in the default browser through
- * the page's `openLink`. Nothing is asked of GitHub to draw it: a title
- * is shown on hover only for the numbers DevHub already knows the title of —
- * the Workspace's own Issue and pull request.
+ * the page's `openLink`. Its tooltip names what it resolved to
+ * (`owner/repo#12`), so a guess is read before it is followed. Nothing is
+ * asked of GitHub to draw it: a title is shown only for the numbers DevHub
+ * already knows the title of — the Workspace's own Issue and pull request.
  */
 
-import { createContext, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import type { WorkspaceRepositoryWire } from "../../ipc/contract";
+import {
+  sameRepositoryName,
+  type RepositoryReference,
+} from "../../model/github";
+import {
+  issueMentions,
+  issueName,
+  issueReferenceUrl,
+  knownRepositories,
+  readIssueMentions,
+  type IssueContext,
+  type IssueEvidence,
+  type IssueMention,
+} from "../../model/issueReferences";
 import { useConversationActions } from "./ConversationContext";
+import { ItemLink } from "../agents/ItemRow";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
-import type { IssueReference } from "./textLinks";
 
-/** Where a bare `#12` is numbered, and the titles already known there. */
-export interface IssueRepository {
-  readonly owner: string;
-  readonly repository: string;
-  /** By number: the Workspace's Issue and pull request, as last read. */
+/** What a reference here is resolved against, and the titles already known. */
+export interface IssuePlace extends IssueContext {
+  /** By number, in `current`: the Workspace's Issue and pull request, as last read. */
   readonly titles: ReadonlyMap<number, string>;
 }
 
-/** The Workspace's row of the repository status, as a bare `#12` reads it. */
-export function issueRepositoryOf(
+/** A place with no repository and no clone known: only `owner/repo#12` is a link. */
+export const NO_ISSUE_PLACE: IssuePlace = {
+  current: undefined,
+  known: [],
+  titles: new Map(),
+};
+
+/**
+ * The Workspace's row of the repository status as its references read it,
+ * among every Workspace's (`rows`: the clones DevHub knows).
+ */
+export function issuePlaceOf(
   row: WorkspaceRepositoryWire | undefined,
-): IssueRepository | undefined {
-  const where = row?.issueRepository;
-  if (where === undefined) return undefined;
+  rows: readonly WorkspaceRepositoryWire[],
+): IssuePlace {
   const titles = new Map<number, string>();
-  if (row?.issue) titles.set(row.issue.number, row.issue.title);
-  if (row?.pullRequest) {
-    titles.set(row.pullRequest.number, row.pullRequest.title);
+  if (row?.issueRepository !== undefined) {
+    if (row.issue) titles.set(row.issue.number, row.issue.title);
+    if (row.pullRequest)
+      titles.set(row.pullRequest.number, row.pullRequest.title);
   }
-  return { owner: where.owner, repository: where.repository, titles };
+  return {
+    current: row?.issueRepository,
+    known: knownRepositories(rows),
+    titles,
+  };
 }
 
-const IssueRepositoryContext = createContext<IssueRepository | undefined>(
-  undefined,
-);
+const IssuePlaceContext = createContext<IssuePlace>(NO_ISSUE_PLACE);
 
-export const IssueRepositoryProvider = IssueRepositoryContext.Provider;
+export const IssuePlaceProvider = IssuePlaceContext.Provider;
 
-/** Where `reference` is on GitHub, or `undefined` for a bare one with no repository. */
-export function issueUrl(
-  reference: IssueReference,
-  here: IssueRepository | undefined,
-): string | undefined {
-  const where = reference.repository ?? here;
-  if (where === undefined) return undefined;
-  return `https://github.com/${where.owner}/${where.repository}/issues/${reference.number}`;
+const IssueEvidenceContext = createContext<IssueEvidence>(undefined);
+
+/** What was written before the text drawn inside it (`IssueEvidence`). */
+export const IssueEvidenceProvider = IssueEvidenceContext.Provider;
+
+/**
+ * One document's mentions as evidence for every line of it, on top of what
+ * came before the document: a number is read by the whole of the document it
+ * is in. The evidence is the same object for as long as the document
+ * mentions the same things, so a streaming answer does not draw its links
+ * again with each word.
+ */
+export function IssueDocument({
+  source,
+  children,
+}: {
+  readonly source: string;
+  readonly children: ReactNode;
+}) {
+  const place = useContext(IssuePlaceContext);
+  const earlier = useContext(IssueEvidenceContext);
+  const mentions = useMemo(() => issueMentions(source), [source]);
+  const said = mentions
+    .map(
+      (one) =>
+        `${one.repository?.owner ?? ""}/${one.repository?.repository ?? ""}#${one.number}`,
+    )
+    .join(" ");
+  const kept = useRef<
+    | {
+        readonly said: string;
+        readonly place: IssuePlace;
+        readonly earlier: IssueEvidence;
+        readonly evidence: IssueEvidence;
+      }
+    | undefined
+  >(undefined);
+  if (
+    kept.current?.said !== said ||
+    kept.current.place !== place ||
+    kept.current.earlier !== earlier
+  )
+    kept.current = {
+      said,
+      place,
+      earlier,
+      evidence: readIssueMentions(mentions, place, earlier).evidence,
+    };
+  return (
+    <IssueEvidenceProvider value={kept.current.evidence}>
+      {children}
+    </IssueEvidenceProvider>
+  );
 }
 
-function titleOf(
-  reference: IssueReference,
-  here: IssueRepository | undefined,
-): string | undefined {
-  if (here === undefined) return undefined;
-  const named = reference.repository;
-  const same =
-    named === undefined ||
-    (named.owner.toLowerCase() === here.owner.toLowerCase() &&
-      named.repository.toLowerCase() === here.repository.toLowerCase());
-  return same ? here.titles.get(reference.number) : undefined;
+/** A reference of a text as it is drawn: what it resolved to. */
+export interface IssueTarget {
+  readonly repository: RepositoryReference;
+  readonly number: number;
 }
 
 /**
- * `children` as a link to the Issue or pull request `reference` names; as
- * themselves when it is a bare number and the Workspace has no GitHub
- * repository.
+ * The repository each reference of `text` means, by where the reference
+ * starts in it; none for a reference that names nothing. `wanted`: the text
+ * has a reference to draw.
+ */
+export function useIssueTargets(
+  text: string,
+  wanted: boolean,
+): ReadonlyMap<number, IssueTarget> {
+  const place = useContext(IssuePlaceContext);
+  const earlier = useContext(IssueEvidenceContext);
+  return useMemo(() => {
+    const targets = new Map<number, IssueTarget>();
+    if (!wanted) return targets;
+    const mentions: readonly IssueMention[] = issueMentions(text);
+    const { resolutions } = readIssueMentions(mentions, place, earlier);
+    mentions.forEach((mention, index) => {
+      const repository = resolutions[index]?.repository;
+      if (repository !== undefined && !mention.url)
+        targets.set(mention.start, { repository, number: mention.number });
+    });
+    return targets;
+  }, [text, wanted, place, earlier]);
+}
+
+/**
+ * `children` as a link to the Issue or pull request `target`; as themselves
+ * when the reference names nothing.
  */
 export function IssueLink({
-  reference,
+  target,
   children,
 }: {
-  readonly reference: IssueReference;
+  readonly target: IssueTarget | undefined;
   readonly children: ReactNode;
 }) {
-  const here = useContext(IssueRepositoryContext);
+  const place = useContext(IssuePlaceContext);
   const { openLink, reportFailure, showContextMenu, copyText } =
     useConversationActions();
-  const url = issueUrl(reference, here);
-  if (url === undefined) return <>{children}</>;
+  const url =
+    target === undefined
+      ? undefined
+      : issueReferenceUrl(target.repository, target.number);
+  if (target === undefined || url === undefined) return <>{children}</>;
   const menu = linkMenuHandlers(
     () => urlMenu(url, { openLink, copyText }),
     showContextMenu,
     reportFailure,
   );
-  const title = titleOf(reference, here);
+  const title =
+    place.current !== undefined &&
+    sameRepositoryName(place.current, target.repository)
+      ? place.titles.get(target.number)
+      : undefined;
+  // The one item link. Its state is not known here (nothing is asked of
+  // GitHub for a reference in a line), so its glyph is the quiet one.
   return (
-    <a
-      href={url}
-      className="conversation-issue-link"
-      title={title === undefined ? url : `#${reference.number} ${title}`}
-      onClick={(event) => {
+    <ItemLink
+      url={url}
+      glyph="issueOpen"
+      state={undefined}
+      number={children}
+      title={title}
+      names={issueName(target.repository, target.number)}
+      menu={{
         // The view is the Agents page, and a tool call's row stays as it
         // was: the link is followed outside DevHub and nothing else happens.
-        event.preventDefault();
-        event.stopPropagation();
-        void openLink(url).catch(reportFailure);
+        open: () => {
+          void openLink(url).catch(reportFailure);
+        },
+        onContextMenu: menu.onContextMenu,
+        onKeyDown: menu.onKeyDown,
       }}
-      onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.onKeyDown}
-    >
-      {children}
-    </a>
+    />
   );
 }

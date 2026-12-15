@@ -153,13 +153,13 @@ export function hotExitBackup(
   file: Pick<FileState, "base" | "bom"> | undefined,
   cursor: EditorHotExitBufferWire["cursor"],
 ): EditorBackupWire {
-  // A list's text is the session's own (it is never modified); a page and
-  // the preview and the LSP trace have none.
+  // A list's text is the session's own (it is never modified); the
+  // preview, the LSP trace and the file tree have none.
   if (
-    entry.kind === "page" ||
     entry.kind === "list" ||
     entry.kind === "preview" ||
-    entry.kind === "lspTrace"
+    entry.kind === "lspTrace" ||
+    entry.kind === "files"
   )
     throw new Error(
       `hot exit: buffer ${String(entry.number)} is a ${entry.kind}`,

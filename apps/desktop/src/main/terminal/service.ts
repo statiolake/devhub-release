@@ -65,6 +65,8 @@ export interface TerminalServiceOptions {
 	readonly onEndedByItself?: AttachmentManagerOptions["onEndedByItself"];
 	/** Where every client runs (`main/ptyHost/`). */
 	readonly ptyHost: PtyHostClient;
+	/** `TerminalSurfacesOptions.made`. */
+	readonly made?: (target: TerminalTarget) => Promise<boolean>;
 }
 
 export interface TerminalService {
@@ -128,6 +130,7 @@ export function registerTerminalService(
 	const surfaces = new TerminalSurfaces({
 		runtimeFor: options.runtimeFor,
 		attachments,
+		...(options.made === undefined ? {} : { made: options.made }),
 	});
 	const watched = new Set<WebContents>();
 

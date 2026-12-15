@@ -14,13 +14,14 @@ import {
   defaultConfig,
   isSafeTmuxArgument,
   isValidSocketName,
-  pagePresence,
   parseConfig,
   withoutReservedProfile,
   customThemesOf,
   themeSelectionOf,
   type ValidationCode,
   profilePresentation,
+  REFUSED_KEYS,
+  retiredKeySentences,
 } from "./config.js";
 import {
   ORCHESTRATOR_LAUNCH_ID,
@@ -152,10 +153,10 @@ kind = "codex"
     ]) {
       const text = `version = 1\n[general]\n${line}\n`;
       expect(refusalOf(text)).toEqual({
-        code: "unknown_key",
+        code: "retired_key",
         path: `general.${line.split(" ")[0] ?? ""}`,
         hint: expect.stringMatching(
-          /^removed: .*no VS Code.*; delete this key$/u,
+          /^general\.\w+ は使われなくなりました。.*VS Code はもう.*このキーは削除してください。$/u,
         ),
       });
     }
@@ -403,7 +404,7 @@ kind = "codex"
       "",
     ].join("\n");
     expect(refusalOf(source)).toMatchObject({
-      code: "unknown_key",
+      code: "retired_key",
       path: "agent_actions.issue.issue_assignment.start",
       hint: expect.stringContaining("confirm_before_send"),
     });
@@ -756,16 +757,18 @@ kind = "codex"
     expect(
       refusalOf('version = 1\n[appearance]\ncolor_scheme = "dark"\n'),
     ).toMatchObject({
-      code: "unknown_key",
+      code: "retired_key",
       path: "appearance.color_scheme",
-      hint: expect.stringMatching(/^removed: .*; delete this key$/u),
+      hint: expect.stringMatching(
+        /^appearance\.color_scheme は使われなくなりました。.+`appearance\.mode`.+このキーは削除してください。$/u,
+      ),
     });
   });
 
   it("refuses runtimes.tmux: DevHub runs its own tmux, never a configured one", () => {
     expect(
       refusalOf('version = 1\n[runtimes]\ntmux = "/opt/homebrew/bin/tmux"\n'),
-    ).toMatchObject({ code: "unknown_key", path: "runtimes.tmux" });
+    ).toMatchObject({ code: "retired_key", path: "runtimes.tmux" });
   });
 
   it("refuses a version it does not implement", () => {
@@ -850,9 +853,9 @@ kind = "codex"
       expect(
         refusalOf('version = 1\n[general]\nworkbench = "terminal"\n'),
       ).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: "general.workbench",
-        hint: expect.stringContaining("no VS Code"),
+        hint: expect.stringContaining("VS Code はもうありません"),
       });
     });
   });
@@ -863,9 +866,9 @@ kind = "codex"
         expect(
           refusalOf(`version = 1\n[terminal]\ntmux_control_mode = ${value}\n`),
         ).toMatchObject({
-          code: "unknown_key",
+          code: "retired_key",
           path: "terminal.tmux_control_mode",
-          hint: expect.stringContaining("always tmux control clients"),
+          hint: expect.stringContaining("常に tmux のコントロールクライアント"),
         });
     });
   });
@@ -1042,11 +1045,11 @@ kind = "codex"
         error = caught;
       }
       expect((error as ConfigError).diagnostic).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: "editor.language_servers.csharp_ls.init_options",
       });
       expect((error as ConfigError).message).toMatch(
-        /init_options_section = "csharp_ls"` and a `\[csharp_ls\]` table there/u,
+        /`init_options_section = "csharp_ls"` と、そちらの `\[csharp_ls\]` テーブル/u,
       );
     });
 
@@ -1106,20 +1109,25 @@ kind = "codex"
         ].join("\n"),
       );
       expect(diagnostic).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: "editor.language_servers.gopls.init_options",
       });
+      // Each kind's keys once, then its sentences once; a name with a dot
+      // is one part of its path.
       expect(diagnostic?.hint).toContain(
-        'delete each of [editor.language_servers.gopls.init_options], [editor.language_servers."ts.ls".init_options], [extensions."o/r.x".settings] (',
+        '[editor.language_servers.gopls.init_options]、[editor.language_servers."ts.ls".init_options] の内容は別の場所に移りました。サーバーの `initializationOptions` は',
       );
-      // Each kind's word once; a name with a dot is one part of its path.
+      expect(diagnostic?.hint?.split("initializationOptions")).toHaveLength(2);
       expect(diagnostic?.hint).toContain('`init_options_section = "gopls"`');
       expect(diagnostic?.hint).toContain(
-        "moved: an extension's settings are in",
+        '[extensions."o/r.x".settings] の内容は別の場所に移りました。拡張機能の設定は',
+      );
+      expect(diagnostic?.hint).toMatch(
+        /これらのキーは削除してください。.*このキーは削除してください。$/u,
       );
     });
 
-    it("refuses several keys at once under the first's own code when it has one", () => {
+    it("refuses several kinds of retired key at once, each kind said once", () => {
       const diagnostic = refusalOf(
         [
           "version = 1",
@@ -1133,11 +1141,11 @@ kind = "codex"
         ].join("\n"),
       );
       expect(diagnostic).toMatchObject({
-        code: "retired_orchestrator_profile",
+        code: "retired_key",
         path: "orchestrator.profile",
       });
-      expect(diagnostic?.hint).toContain(
-        "delete each of orchestrator.profile, [editor.language_servers.gopls.init_options] (",
+      expect(diagnostic?.hint).toMatch(
+        /^orchestrator\.profile は使われなくなりました。Orchestrator は常に Claude Code で動きます。.*このキーは削除してください。\[editor\.language_servers\.gopls\.init_options\] の内容は別の場所に移りました。.*このキーは削除してください。$/u,
       );
     });
 
@@ -1147,7 +1155,7 @@ kind = "codex"
           'version = 1\n[editor.language_servers."ts.ls"]\ncommand = ["x"]\nlanguages = ["typescript"]\ninit_options = { a = 1 }\n',
         ),
       ).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: 'editor.language_servers."ts.ls".init_options',
         hint: expect.stringContaining('`init_options_section = "ts.ls"`'),
       });
@@ -1156,9 +1164,9 @@ kind = "codex"
           'version = 1\n[extensions."o/r.x"]\nversion = "v1"\nsettings = { a = 1 }\n',
         ),
       ).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: 'extensions."o/r.x".settings',
-        hint: expect.stringContaining("moved: an extension's settings"),
+        hint: expect.stringContaining("拡張機能の設定は"),
       });
     });
 
@@ -1173,11 +1181,11 @@ kind = "codex"
       }
       expect(error).toBeInstanceOf(ConfigError);
       expect((error as ConfigError).diagnostic).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: "editor.language_servers.gopls.settings",
       });
       expect((error as ConfigError).message).toMatch(
-        /moved: a server's settings are in editor-settings\.toml beside this file/u,
+        /サーバーの設定は、このファイルの隣の `editor-settings\.toml` に/u,
       );
     });
 
@@ -1270,7 +1278,7 @@ kind = "codex"
       ).toBe("unknown_key");
       expect(
         code(`${head}command = ["x"]\nlanguages = ["a"]\nsettings = 1\n`),
-      ).toBe("unknown_key");
+      ).toBe("retired_key");
       expect(
         code(
           'version = 1\n[editor.language_servers."a b"]\ncommand = ["x"]\nlanguages = ["a"]\n',
@@ -1308,23 +1316,55 @@ kind = "codex"
       ).toBe(true);
     });
 
-    it("reads page, always unless it says on_demand, and writes it back", () => {
-      const absent = parseConfig(
-        'version = 1\n[extensions."o/r"]\nversion = "v1"\n',
-      ).extensions["o/r"]!;
-      expect(absent.page).toBeUndefined();
-      expect(pagePresence(absent)).toBe("always");
-      const config = parseConfig(
+    it("says every retired key in Japanese: its keys, why, what to do", () => {
+      // Latin words outside code spans are names, never an English phrase.
+      const names = new Set([
+        "DevHub",
+        "VS",
+        "Code",
+        "Neovim",
+        "Vim",
+        "tmux",
+        "SSH",
+        "PATH",
+        "Agent",
+        "Issue",
+        "ID",
+        "TOML",
+        "Project",
+        "GitHub",
+        "Orchestrator",
+        "Claude",
+        "Context",
+        "GUI",
+        "Workflows",
+      ]);
+      for (const pattern of Object.keys(REFUSED_KEYS)) {
+        const said = retiredKeySentences(pattern);
+        expect(said, pattern).toMatch(
+          /^`[^`]+` (は使われなくなりました|の内容は別の場所に移りました)。[^。]+。.*このキーは削除してください。$/u,
+        );
+        const words =
+          said.replace(/`[^`]*`/gu, "").match(/[A-Za-z][A-Za-z-]*/gu) ?? [];
+        expect(
+          words.filter((word) => !names.has(word)),
+          pattern,
+        ).toEqual([]);
+      }
+    });
+
+    it("refuses page: a page is a pane, opened and closed as one", () => {
+      const diagnostic = refusalOf(
         'version = 1\n[extensions."o/r"]\nversion = "v1"\npage = "on_demand"\n',
       );
-      expect(config.extensions["o/r"]?.page).toBe("on_demand");
-      expect(pagePresence(config.extensions["o/r"]!)).toBe("on_demand");
-      expect(configToToml(config)).toContain('page = "on_demand"');
-      expect(parseConfig(configToToml(config))).toEqual(config);
-      expect(code('version = "v1"\npage = "sometimes"')).toBe(
-        "invalid_extension",
+      expect(diagnostic).toMatchObject({
+        code: "retired_key",
+        path: 'extensions."o/r".page',
+      });
+      // Which key, why, what to do: a sentence each, once, in Japanese.
+      expect(diagnostic?.hint).toBe(
+        'extensions."o/r".page は使われなくなりました。拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。`show_page:<owner/repo>` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。このキーは削除してください。',
       );
-      expect(code('version = "v1"\npage = true')).toBe("invalid_type");
     });
 
     it("says each error", () => {
@@ -1336,7 +1376,7 @@ kind = "codex"
       expect(code('version = "v1"\nnope = 1')).toBe("unknown_key");
       // Moved to the settings tree, as a server's are.
       expect(code('version = "v1"\nsettings = { interval = 1 }')).toBe(
-        "unknown_key",
+        "retired_key",
       );
       expect(code('version = "v1"\nsecrets = { t = 1 }')).toBe("invalid_type");
       expect(code('version = "v1"\nsecrets = { t = "Not A Name" }')).toBe(
@@ -3248,13 +3288,12 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
     ].join("\n");
     // Both at once, so one edit clears them.
     expect(refusalOf(source)).toMatchObject({
-      code: "unknown_key",
+      code: "retired_key",
       path: 'themes."Min Dark".neovim_colorscheme',
-      hint: expect.stringContaining(
-        'delete each of themes."Min Dark".neovim_colorscheme, themes."Min Dark".neovim_plugin (',
+      hint: expect.stringMatching(
+        /^themes\."Min Dark"\.neovim_colorscheme は使われなくなりました。DevHub はもう Neovim を描かないので.*このキーは削除してください。themes\."Min Dark"\.neovim_plugin は使われなくなりました。/u,
       ),
     });
-    expect(refusalOf(source)?.hint).toContain("no Neovim");
   });
 
   it("refuses a custom theme's bad field by its path", () => {
@@ -3313,7 +3352,7 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
       'terminal_theme = "vscode"',
     ])
       expect(refusalOf(`${version}\n[appearance]\n${line}\n`)).toMatchObject({
-        code: "unknown_key",
+        code: "retired_key",
         path: `appearance.${line.split(" ")[0] ?? ""}`,
         hint: expect.stringContaining("[themes.<name>]"),
       });

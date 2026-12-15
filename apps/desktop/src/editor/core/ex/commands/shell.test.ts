@@ -56,6 +56,7 @@ class FakeShell implements ShellHost {
 const read = defineEx({
   name: "read",
   title: "read",
+  english: "test",
   abbrev: "r",
   range: true,
   zero: true,
@@ -71,6 +72,7 @@ const read = defineEx({
 const write = defineEx({
   name: "write",
   title: "write",
+  english: "test",
   abbrev: "w",
   range: true,
   bang: true,

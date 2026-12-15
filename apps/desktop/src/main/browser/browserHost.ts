@@ -2,22 +2,32 @@
  * DevHub's browser, as the app holds it: one `WorkspaceBrowser` per
  * Workspace, made the first time it is needed; the profile they share; the
  * mode for Agents' access; the audit log; each Agent's CLI driver;
- * the CDP endpoint; and the right area's page for each (`docs/browser.md`).
+ * the CDP endpoint; and the page host's page for each (`docs/browser.md`).
  *
- * **What Agents may do.** One mode per Workspace — Full Access, Secret
- * Containers Only, or OFF — off when DevHub starts (unless `[browser] mode`
+ * **What Agents may do.** One mode per Workspace — Full, Secret Only, or
+ * Off (`model/browserModes.ts`) — off when DevHub starts (unless `[browser] mode`
  * says otherwise) and kept nowhere: a mode in one Workspace gives no Agent
  * of another one anything. It is about Agents only; the person opens any
  * container whatever it says. OFF stops that Workspace's Agents at once — a
  * command in flight is refused at its next step, a held CDP command is
  * refused, every CDP connection is closed, an `ask` is answered — and
  * nothing else changes: every tab, page and session stays as it is, and the
- * person goes on using them. Secret Containers Only keeps the full-session
+ * person goes on using them. Secret Only keeps the full-session
  * container out of Agents' reach (`AgentBrowser`).
  */
 
+import { browserKeyOf } from "../../model/browserKeys.js";
 import type { BrowserMode } from "../../model/config.js";
+import {
+	AGENT_DOWNLOADS,
+	DEFAULT_FILE_SENDING,
+	fileSendingLabel,
+	type BrowserFileSending,
+} from "../../model/browserFiles.js";
+import { statSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { PersonQuestion } from "../pane/paneService.js";
 import {
 	CHANNELS,
 	type BrowserChromeWire,
@@ -26,11 +36,9 @@ import {
 	type BrowserCursorArrivedWire,
 	type BrowserPageClosedWire,
 	type BrowserOverlayWire,
-	type SideAction,
-	type SidePageWire,
-	type SideWire,
+	type PageHostAction,
+	type PageHostWire,
 } from "../../ipc/contract.js";
-import type { SideTab } from "../../model/sideArea.js";
 import { electron } from "../electron.js";
 import {
 	JsonShapeRefused,
@@ -52,8 +60,10 @@ import {
 	browserSession,
 	handlePermissions,
 	originOf,
+	saveDownloads,
+	type DownloadHooks,
 } from "./session.js";
-import type { BrowserTab } from "./types.js";
+import type { BrowserFileChooser, BrowserTab } from "./types.js";
 import { isQuitting } from "../shell/lifecycle.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
 import { guardWebviews } from "./webviews.js";
@@ -64,11 +74,13 @@ import {
 	serveFolder,
 } from "./localFiles.js";
 import { outsideLink } from "../shell/outsideLinks.js";
+import { OutsideQuestions, type OutsideAsker } from "./outsideQuestions.js";
 import { isHtmlFile } from "../../model/fileOpeners.js";
 import { pathToFileURL } from "node:url";
 import {
 	AgentBrowser,
 	FULL_SESSION,
+	type FileApproval,
 	type ZoomPlace,
 	WorkspaceBrowserImpl,
 } from "./workspaceBrowser.js";
@@ -83,23 +95,51 @@ import {
 
 export interface BrowserHostPorts {
 	readonly userData: string;
-	/** The window, to lay pages into and to tell the right area's pages. */
+	/** The window, to lay pages into and to tell the page host's pages. */
 	shell(): BrowserHostShell | undefined;
-	/** Which tab a Workspace's right area is on (the model's). */
-	sideTab(workspaceId: string): SideTab;
-	/** A Workspace's right area's extension tabs. */
-	sidePages(workspaceId: string): readonly SidePageWire[];
-	/** Show a Workspace's right area on a tab, the keys in it on `focus`. */
-	showSide(workspaceId: string, tab: SideTab, focus: boolean): void;
-	/** An `on_demand` page's tab closed; throws, saying why, when it cannot be. */
-	closePage(workspaceId: string, repository: string): void;
-	/** The keys into the browser's page (`chrome` false) or its toolbar. */
-	keysTo(workspaceId: string, part: "page" | "chrome"): void;
+	/**
+	 * Show a tab of a Workspace's browser in its layout (`TreeLayout.show`):
+	 * at the pane that shows it, else a new one; with the keys on `focus`.
+	 */
+	showTab(workspaceId: string, tab: number, focus: boolean): void;
+	/**
+	 * An Agent started using the browser at `tab`: when no browser view is
+	 * in the tab of the Agent's pane, one opens right of that pane, without
+	 * the keys. With a view there, nothing: the web tab is in its strip.
+	 */
+	showBeside(workspaceId: string, tab: number, agentId: string): void;
+	/**
+	 * A Workspace's tabs came, went or are called anew: the panes showing
+	 * them follow (`browserPages.ts`).
+	 */
+	tabsChanged(workspaceId: string): void;
 	workspaceExists(workspaceId: string): boolean;
 	agentName(agentId: string): string;
 	workspaceOfAgent(agentId: string): string | undefined;
 	/** Something the person asked for by a key failed: say it to them, with what they were doing. */
 	failed(error: unknown, doing?: string): void;
+	/**
+	 * Agent `agentId` acts on tab `tab` (`AgentBrowser.setActor`): the
+	 * tab's panes wear its colour for the rest of its turn
+	 * (`AppModel.touchPage`).
+	 */
+	touched(workspaceId: string, tab: number, agentId: string): void;
+	/** The person has the Workspace's browser: no Agent touches its tabs. */
+	handedOver(workspaceId: string): void;
+	/**
+	 * A Workspace's folder on this Mac: where its Agents' downloads are
+	 * kept, and what 「エージェントに任せる」 sends from. Undefined for one
+	 * on a host.
+	 */
+	workspaceFolder(workspaceId: string): string | undefined;
+	/**
+	 * Ask the person, in the window and through `pane asks` / `pane answer`
+	 * (`PaneService.question`): the word chosen, undefined when none was.
+	 */
+	askPerson(
+		ask: PersonQuestion,
+		gone?: AbortSignal,
+	): Promise<string | undefined>;
 	/** `[browser]` in the settings: absent, secret containers only. */
 	browserConfig?(): { readonly mode: BrowserMode };
 	/**
@@ -136,14 +176,14 @@ export interface BrowserHostShell {
 	readonly window: Electron.BrowserWindow;
 	/** The window's document: the one renderer whose webviews are tabs. */
 	readonly contents: Electron.WebContents;
-	/** A Workspace's right area in the document, while it has one. */
-	side(workspaceId: string): RegionInstance | undefined;
-	/** The right area instance `id` of the document; throws for any other. */
-	sideInstance(id: number): RegionInstance;
-	/** The Workspaces whose right area has a page, a browser of theirs or not. */
-	sideWorkspaces(): readonly string[];
-	/** Whether a Workspace's right area is on screen, on its browser. */
-	browserOnScreen(workspaceId: string): boolean;
+	/** A Workspace's page host in the document, while it has one. */
+	pageHost(workspaceId: string): RegionInstance | undefined;
+	/** The page host instance `id` of the document; throws for any other. */
+	pageHostInstance(id: number): RegionInstance;
+	/** The Workspaces whose page host has a page, a browser of theirs or not. */
+	pageHostWorkspaces(): readonly string[];
+	/** Whether a pane shows a Workspace's tab live, in a shown window. */
+	browserOnScreen(workspaceId: string, tab: number): boolean;
 }
 
 interface Prompt {
@@ -178,6 +218,11 @@ interface Stored {
  */
 export interface KeptTabs {
 	readonly urls: readonly string[];
+	/**
+	 * Each one's tab id, by `urls`' order: it is opened again with it, so a
+	 * pane that showed it shows it again (`browserPages.ts`).
+	 */
+	readonly ids: readonly number[];
 	/** The index in `urls` of the tab in front; -1 when that was a secret one. */
 	readonly front: number;
 }
@@ -185,6 +230,7 @@ export interface KeptTabs {
 /** What of a browser's tabs is kept: its full-session pages, in order. */
 export function keptTabs(
 	tabs: readonly {
+		readonly id: number;
 		readonly container: number;
 		readonly url: string;
 		readonly front: boolean;
@@ -195,19 +241,54 @@ export function keptTabs(
 	);
 	return {
 		urls: kept.map((tab) => tab.url),
+		ids: kept.map((tab) => tab.id),
 		front: kept.findIndex((tab) => tab.front),
 	};
+}
+
+/** What a pane showing a tab is called: its title, else its address. */
+function tabLabel(tab: BrowserTab): string {
+	if (tab.contents.isDestroyed()) return "";
+	const title = tab.contents.getTitle();
+	const url = tab.contents.getURL();
+	return title !== "" && title !== url
+		? title
+		: url === "" || url === "about:blank"
+			? "新しいタブ"
+			: url;
 }
 
 /** A `KeptTabs` read back from the file, or undefined for anything else. */
 function readKept(value: unknown): KeptTabs | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
-	const { urls, front } = value as { urls?: unknown; front?: unknown };
+	const { urls, ids, front } = value as {
+		urls?: unknown;
+		ids?: unknown;
+		front?: unknown;
+	};
 	if (!Array.isArray(urls) || typeof front !== "number") return undefined;
-	const pages = urls.filter(
-		(url): url is string => typeof url === "string" && opensInTheBrowser(url),
-	);
-	return { urls: pages, front: front < pages.length ? front : -1 };
+	// Each page with its id; one kept with none (or one already taken) is
+	// given the next free one.
+	const given = Array.isArray(ids) ? ids : [];
+	const taken = new Set<number>();
+	const pages: { url: string; id: number | undefined }[] = [];
+	urls.forEach((url, index) => {
+		if (typeof url !== "string" || !opensInTheBrowser(url)) return;
+		const id = given[index];
+		const usable =
+			typeof id === "number" &&
+			Number.isSafeInteger(id) &&
+			id > 0 &&
+			!taken.has(id);
+		if (usable) taken.add(id);
+		pages.push({ url, id: usable ? id : undefined });
+	});
+	let next = Math.max(0, ...taken) + 1;
+	return {
+		urls: pages.map((page) => page.url),
+		ids: pages.map((page) => page.id ?? next++),
+		front: front < pages.length ? front : -1,
+	};
 }
 
 export class BrowserHost {
@@ -220,12 +301,23 @@ export class BrowserHost {
 	private stored: Stored;
 	/** Why `browser.json` was set aside at start, for the person (`read`). */
 	readonly refused: string | undefined;
-	/** Each Workspace's browser as its Agents see it (`AgentBrowser`). */
+	/** A Workspace's browser as each of its Agents sees it (`AgentBrowser`), by Agent. */
 	private readonly agentViews = new Map<string, AgentBrowser>();
+	/** The Agents whose use of the browser was shown beside their pane once. */
+	private readonly shownFor = new Set<string>();
 	private nextPrompt = 1;
+	/** Another app's links: which are being asked, which answered (`outsideQuestions.ts`). */
+	private readonly outside = new OutsideQuestions();
 	private nextSecret = 0;
 	/** Workspaces that chose their own mode (what Agents may do), and which: this run only. */
 	private readonly modeOf = new Map<string, BrowserMode>();
+	/** Workspaces whose person left sending files to Agents: this run only (`model/browserFiles.ts`). */
+	private readonly fileSendingOf = new Map<string, BrowserFileSending>();
+	/** Whether each download began as an Agent's (`downloadHooks`), until it is followed. */
+	private readonly agentDownloads = new WeakMap<
+		Electron.DownloadItem,
+		boolean
+	>();
 	private session: Electron.Session | undefined;
 	readonly endpoint: CdpEndpoint;
 	/** The person's comments on elements of pages (`docs/browser.md`, "Comments on a page"). */
@@ -245,8 +337,7 @@ export class BrowserHost {
 				existing: (workspaceId) => this.browsers.get(workspaceId),
 				publish: (workspaceId) => this.publish(workspaceId),
 				showChrome: (workspaceId) => {
-					this.ports.showSide(workspaceId, "browser", false);
-					this.ports.keysTo(workspaceId, "chrome");
+					this.showFront(workspaceId, true);
 				},
 				target: (workspaceId) => ports.commentTarget?.(workspaceId),
 				deliver: (agentId, text, pictures, done) => {
@@ -273,7 +364,7 @@ export class BrowserHost {
 				const workspaceId = ports.workspaceOfAgent(agentId);
 				return workspaceId === undefined
 					? undefined
-					: this.agentBrowser(workspaceId);
+					: this.agentBrowser(workspaceId, agentId);
 			},
 			version: {
 				product: `Chrome/${process.versions.chrome ?? "0"}`,
@@ -299,7 +390,7 @@ export class BrowserHost {
 	 * Change what a Workspace's Agents may do. To `off`: that browser's
 	 * control switches off (in-flight commands and scripts stop at their next
 	 * step, held ones are refused, an ask is answered) and that Workspace's
-	 * Agents' CDP connections close. Down from Full Access they close too,
+	 * Agents' CDP connections close. Down from Full they close too,
 	 * since a connection made then may hold the full-session container's
 	 * tabs. Every tab, and the person's use of them, is untouched.
 	 */
@@ -319,12 +410,34 @@ export class BrowserHost {
 		this.publish(workspaceId);
 	}
 
+	/**
+	 * Whether a file an Agent names for a page of the Workspace's is the
+	 * person's to approve each time (the default, at every start), or the
+	 * Agent's to send from inside the Workspace's folder.
+	 */
+	fileSending(workspaceId: string): BrowserFileSending {
+		return this.fileSendingOf.get(workspaceId) ?? DEFAULT_FILE_SENDING;
+	}
+
+	setFileSending(workspaceId: string, sending: BrowserFileSending): void {
+		this.fileSendingOf.set(workspaceId, sending);
+		this.publish(workspaceId);
+	}
+
+	/** The command line's switch: 「毎回選ぶ」 and 「エージェントに任せる」, one to the other. */
+	toggleFileSending(workspaceId: string): void {
+		this.setFileSending(
+			workspaceId,
+			this.fileSending(workspaceId) === "ask" ? "agent" : "ask",
+		);
+	}
+
 	/** Whether a Workspace's Agents may use its browser at all: the mode is not `off`. */
 	agentsOn(workspaceId: string): boolean {
 		return this.mode(workspaceId) !== "off";
 	}
 
-	/** The command line's and the chord's switch: off, or the `[browser] mode` (Secret Containers Only if that is off too). */
+	/** The command line's and the chord's switch: off, or the `[browser] mode` (Secret Only if that is off too). */
 	setAgentsOn(workspaceId: string, on: boolean): void {
 		const configured = this.ports.browserConfig?.().mode;
 		this.setMode(
@@ -337,15 +450,16 @@ export class BrowserHost {
 		);
 	}
 
-	/** A Workspace's browser as its Agents see it. */
-	agentBrowser(workspaceId: string): AgentBrowser {
-		let view = this.agentViews.get(workspaceId);
+	/** A Workspace's browser as one of its Agents sees it. */
+	agentBrowser(workspaceId: string, agentId: string): AgentBrowser {
+		let view = this.agentViews.get(agentId);
 		if (view === undefined) {
 			view = new AgentBrowser(
 				this.browser(workspaceId),
 				() => this.mode(workspaceId) === "full",
+				{ id: agentId, label: this.ports.agentName(agentId) },
 			);
-			this.agentViews.set(workspaceId, view);
+			this.agentViews.set(agentId, view);
 		}
 		return view;
 	}
@@ -373,8 +487,9 @@ export class BrowserHost {
 	browser(workspaceId: string): WorkspaceBrowserImpl {
 		const known = this.browsers.get(workspaceId);
 		if (known !== undefined) return known;
-		const browser = new WorkspaceBrowserImpl({
+		const browser: WorkspaceBrowserImpl = new WorkspaceBrowserImpl({
 			workspaceId,
+			firstId: Math.max(0, ...(this.stored.tabs?.[workspaceId]?.ids ?? [])) + 1,
 			profile: { session: this.profile(), partition: BROWSER_PARTITION },
 			incognitoProfile: (container) => {
 				// A partition of its own every time: a number that comes back
@@ -391,11 +506,18 @@ export class BrowserHost {
 			audit: this.audit,
 			agentsOn: this.agentsOn(workspaceId),
 			changed: () => {
+				this.tabsSaid(workspaceId);
 				this.keep(workspaceId);
 				this.comments.changed(workspaceId);
 				this.publish(workspaceId);
 			},
-			onScreen: () => this.ports.shell()?.browserOnScreen(workspaceId) ?? false,
+			onScreen: (): boolean => {
+				const front = browser.activeTab();
+				return (
+					front !== undefined &&
+					(this.ports.shell()?.browserOnScreen(workspaceId, front.id) ?? false)
+				);
+			},
 			overlay: (part) => {
 				const contents = this.ports.shell()?.contents;
 				if (contents === undefined || contents.isDestroyed()) return;
@@ -405,12 +527,31 @@ export class BrowserHost {
 			popupParent: () => this.ports.shell()?.window,
 			external: (tab, url) => this.external(workspaceId, tab, url),
 			keys: (tab, event, input) => this.keys(workspaceId, tab, event, input),
-			personInput: () => {
+			history: (tab, direction) => {
+				this.walk(tab, direction);
+			},
+			touched: (tab, agentId) => {
+				this.ports.touched(workspaceId, tab.id, agentId);
+			},
+			personInput: (tab, press) => {
 				browser.control.personInput();
+				this.outside.personActed();
+				// A press in a tab's page: its pane has the keys, and it is
+				// the browser's tab in front.
+				if (press) {
+					browser.activate(tab.id);
+					this.ports.showTab(workspaceId, tab.id, true);
+				}
 			},
 			zoomFor: (where, url) => this.zoomOf(workspaceId, where, url),
 			zoomStep: (tab, step) => {
 				this.zoom(workspaceId, tab, step);
+			},
+			files: {
+				approve: (request) => this.approveFiles(workspaceId, request),
+				personChooses: (tab, chooser) => {
+					this.personChooses(workspaceId, tab, chooser);
+				},
 			},
 		});
 		this.browsers.set(workspaceId, browser);
@@ -432,16 +573,7 @@ export class BrowserHost {
 		// Not kept again while half made: each tab is kept once it is there.
 		this.restoring.add(workspaceId);
 		try {
-			const opened: BrowserTab[] = [];
-			for (const url of kept.urls)
-				opened.push(
-					await browser.openTab(url, {
-						container: FULL_SESSION,
-						activate: false,
-					}),
-				);
-			const front = opened[kept.front];
-			if (front !== undefined) browser.activate(front.id);
+			await browser.reopen(kept);
 		} finally {
 			this.restoring.delete(workspaceId);
 		}
@@ -467,6 +599,7 @@ export class BrowserHost {
 				.tabs()
 				.filter((tab) => tab.popupWindow === undefined)
 				.map((tab) => ({
+					id: tab.id,
 					container: tab.container,
 					url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
 					front: tab === active,
@@ -567,8 +700,10 @@ export class BrowserHost {
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) return;
 		this.browsers.delete(workspaceId);
-		this.agentViews.delete(workspaceId);
+		for (const [agentId, view] of this.agentViews)
+			if (view.workspaceId === workspaceId) this.agentViews.delete(agentId);
 		this.modeOf.delete(workspaceId);
+		this.fileSendingOf.delete(workspaceId);
 		browser.dispose();
 		this.publishGuests(workspaceId);
 	}
@@ -579,15 +714,180 @@ export class BrowserHost {
 				this.askPermission(contents, permission, origin),
 			rememberedPermission: (origin, permission) =>
 				this.stored.permissions?.[origin]?.[permission],
-			download: (contents, item, path) => {
-				for (const browser of this.browsers.values()) {
-					if (browser.tabs().some((tab) => tab.contents === contents)) {
-						browser.trackDownload(item, path);
-					}
-				}
-			},
+			downloads: this.downloadHooks(),
 		});
 		return this.session;
+	}
+
+	/** A page's tab, and the browser it is in. */
+	private tabOf(
+		contents: Electron.WebContents,
+	):
+		| { readonly browser: WorkspaceBrowserImpl; readonly tab: BrowserTab }
+		| undefined {
+		for (const browser of this.browsers.values()) {
+			const tab = browser.tabs().find((one) => one.contents === contents);
+			if (tab !== undefined) return { browser, tab };
+		}
+		return undefined;
+	}
+
+	/**
+	 * Where every profile's downloads go (`saveDownloads`): one of an
+	 * Agent's act (`WorkspaceBrowserImpl.agentActs`) in its Workspace's
+	 * folder, `.devhub/downloads` — where the Agent works, and never the
+	 * person's own Downloads; anything else, and one of a Workspace on a
+	 * host, in the Downloads folder.
+	 */
+	private downloadHooks(): DownloadHooks {
+		return {
+			folder: (contents, item) => {
+				const found = this.tabOf(contents);
+				const agent = found !== undefined && found.browser.agentActs(found.tab);
+				this.agentDownloads.set(item, agent);
+				const folder =
+					found === undefined
+						? undefined
+						: this.ports.workspaceFolder(found.browser.workspaceId);
+				return agent && folder !== undefined
+					? join(folder, AGENT_DOWNLOADS)
+					: electron.app.getPath("downloads");
+			},
+			started: (contents, item, path, failure) => {
+				const agent = this.agentDownloads.get(item) ?? false;
+				this.agentDownloads.delete(item);
+				this.tabOf(contents)?.browser.trackDownload(item, path, agent, failure);
+			},
+		};
+	}
+
+	/**
+	 * The files Agent `agent` may send to a page of the Workspace's
+	 * (`BrowserFilePorts.approve`). Each must be a file on this Mac. Under
+	 * 「エージェントに任せる」 they are sent as named, each inside the
+	 * Workspace's folder (by real path, so no link leads out of it); under
+	 * 「毎回選ぶ」 the person is asked, with the files named, and sends
+	 * them, chooses others, or sends none.
+	 */
+	private async approveFiles(
+		workspaceId: string,
+		request: FileApproval,
+	): Promise<readonly string[]> {
+		if (request.paths.length === 0)
+			throw new Error("name a file to send: --path F.");
+		for (const path of request.paths) {
+			let file: boolean;
+			try {
+				file = statSync(path).isFile();
+			} catch {
+				throw new Error(`${path} is not there on this Mac.`);
+			}
+			if (!file) throw new Error(`${path} is not a file: a page takes files.`);
+		}
+		if (!request.multiple && request.paths.length > 1)
+			throw new Error(
+				"the page's file chooser takes one file: give one --path.",
+			);
+		const sending = this.fileSending(workspaceId);
+		if (sending === "agent") {
+			const folder = this.ports.workspaceFolder(workspaceId);
+			if (folder === undefined)
+				throw new NotTheAgentsTurn(
+					`the person left sending files to agents (${fileSendingLabel("agent")}) for files inside the workspace's folder, and this workspace's folder is on a host, not this Mac: nothing was sent. Ask the person.`,
+				);
+			const root = await realpath(folder);
+			const inside: string[] = [];
+			for (const path of request.paths) {
+				const real = await fileInside(pathToFileURL(path).href, root);
+				if (real === undefined)
+					throw new NotTheAgentsTurn(
+						`${path} is outside the workspace's folder (${root}): the person left sending files to agents (${fileSendingLabel("agent")}) for files inside it only, so nothing was sent. Copy the file into the folder, or ask the person.`,
+					);
+				inside.push(real);
+			}
+			return inside;
+		}
+		const site = originOf(request.tab.contents.getURL());
+		const several = request.paths.length > 1;
+		const word = await this.ports.askPerson(
+			{
+				who: request.agent.label,
+				workspaceId,
+				about: "ブラウザ",
+				what: `send ${String(request.paths.length)} file(s) to ${site}`,
+				title: "ファイルの送信",
+				question: `${request.agent.label} が ${site} に次のファイルを送ろうとしています。\n${request.paths.join("\n")}`,
+				rows: [
+					{
+						word: "send",
+						label: several ? "これらのファイルを送る" : "このファイルを送る",
+						english: several ? "Send These Files" : "Send This File",
+					},
+					{
+						word: "choose",
+						label: "別のファイルを選んで送る…",
+						english: "Choose Other Files to Send…",
+					},
+					{ word: "deny", label: "送らない", english: "Don't Send" },
+				],
+			},
+			request.gone,
+		);
+		if (word === "send") return request.paths;
+		if (word === "choose") {
+			const chosen = await this.chooseFiles(workspaceId, request.multiple);
+			if (chosen.length === 0)
+				throw new NotTheAgentsTurn(
+					"the person chose no file: nothing was sent.",
+				);
+			return chosen;
+		}
+		throw new NotTheAgentsTurn(
+			word === "deny"
+				? "the person chose not to send the file(s): nothing was sent."
+				: "the person did not answer: nothing was sent. Ask them, or try again when they are there.",
+		);
+	}
+
+	/** The person's open dialog over the window, at the Workspace's folder: the files chosen, none when cancelled. */
+	private async chooseFiles(
+		workspaceId: string,
+		multiple: boolean,
+	): Promise<readonly string[]> {
+		const folder = this.ports.workspaceFolder(workspaceId);
+		const options: Electron.OpenDialogOptions = {
+			properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
+			...(folder === undefined ? {} : { defaultPath: folder }),
+		};
+		const window = this.ports.shell()?.window;
+		const result =
+			window === undefined || window.isDestroyed()
+				? await electron.dialog.showOpenDialog(options)
+				: await electron.dialog.showOpenDialog(window, options);
+		return result.canceled ? [] : result.filePaths;
+	}
+
+	/**
+	 * The person's own click opened a page's file chooser while an Agent had
+	 * the page: DevHub's open dialog, and the files chosen set in the input.
+	 */
+	private personChooses(
+		workspaceId: string,
+		tab: BrowserTab,
+		chooser: BrowserFileChooser,
+	): void {
+		void this.chooseFiles(workspaceId, chooser.multiple)
+			.then(async (files) => {
+				if (files.length === 0) return;
+				await tab.mux.devhub(
+					"DOM.setFileInputFiles",
+					{ files, backendNodeId: chooser.backendNodeId },
+					chooser.sessionId,
+				);
+			})
+			.catch((error: unknown) => {
+				this.ports.failed(error, "選んだファイルをページに渡す");
+			});
 	}
 
 	/** The local folders' profiles made, by partition: each is set up once. */
@@ -625,6 +925,7 @@ export class BrowserHost {
 	/** What an in-memory profile is: the kept one's agent and fixed answers, nothing remembered. */
 	private configureProfile(session: Electron.Session): void {
 		session.setUserAgent(this.profile().getUserAgent());
+		saveDownloads(session, this.downloadHooks());
 		// The kept profile's fixed answers; nothing remembered, since nothing
 		// of an incognito profile is kept.
 		handlePermissions(
@@ -636,15 +937,6 @@ export class BrowserHost {
 	}
 
 	// -------------------------------------------------------- the window
-
-	/**
-	 * The keys' page in a Workspace's right area: the guest of the tab whose
-	 * page is shown — none while the tab in front has a problem, so the keys
-	 * stay in the area's own page, on its reload.
-	 */
-	pageShown(workspaceId: string): Electron.WebContents | undefined {
-		return this.browsers.get(workspaceId)?.pageShown()?.contents;
-	}
 
 	/**
 	 * Whether a Workspace's browser page is on screen changed: what is drawn
@@ -669,12 +961,9 @@ export class BrowserHost {
 
 	/** A browser's webviews as the document is to hold them. */
 	guests(workspaceId: string): BrowserGuestsWire {
-		const browser = this.browsers.get(workspaceId);
-		const shown = browser?.pageShown()?.id;
 		return {
 			workspaceId,
-			guests: browser?.guests() ?? [],
-			...(shown === undefined ? {} : { shown }),
+			guests: this.browsers.get(workspaceId)?.guests() ?? [],
 		};
 	}
 
@@ -701,7 +990,7 @@ export class BrowserHost {
 		);
 	}
 
-	/** The right area's pages: what they draw, and what they do. */
+	/** The page host's pages: what they draw, and what they do. */
 	install(
 		handle: (
 			channel: string,
@@ -711,18 +1000,21 @@ export class BrowserHost {
 			) => unknown,
 		) => void,
 	): void {
-		const sideOf = (id: number): string => {
+		const workspaceOf = (id: number): string => {
 			const shell = this.ports.shell();
 			if (shell === undefined) throw new Error("DevHub has no window.");
-			return shell.sideInstance(id).workspaceId;
+			return shell.pageHostInstance(id).workspaceId;
 		};
-		handle(CHANNELS.getSide, (_event, instance: number) =>
-			this.side(sideOf(instance)),
-		);
+		handle(CHANNELS.getPageHost, (_event, instance: number) => {
+			const workspaceId = workspaceOf(instance);
+			// A pane shows one of its tabs: they are opened again now.
+			this.ensureBrowser(workspaceId);
+			return this.pageHost(workspaceId);
+		});
 		handle(
-			CHANNELS.sideAct,
-			async (_event, instance: number, action: SideAction) => {
-				await this.act(sideOf(instance), action);
+			CHANNELS.pageHostAct,
+			async (_event, instance: number, action: PageHostAction) => {
+				await this.act(workspaceOf(instance), action);
 			},
 		);
 		handle(CHANNELS.getBrowserGuests, () =>
@@ -765,14 +1057,14 @@ export class BrowserHost {
 	}
 
 	/**
-	 * Tell every right area's page what it draws: each that has a page, not
+	 * Tell every page host's page what it draws: each that has a page, not
 	 * only each whose browser has been made — a Workspace with no tab open
 	 * yet has no browser, and its switch must still say on once switched on.
 	 */
 	publishAll(): void {
 		for (const workspaceId of new Set([
 			...this.browsers.keys(),
-			...(this.ports.shell()?.sideWorkspaces() ?? []),
+			...(this.ports.shell()?.pageHostWorkspaces() ?? []),
 		]))
 			this.publish(workspaceId);
 	}
@@ -791,35 +1083,24 @@ export class BrowserHost {
 		};
 	}
 
-	/** Tell one right area's page what it draws, if it has a page. */
+	/** Tell one page host's page what it draws, if it has a page. */
 	publish(workspaceId: string): void {
+		if (this.browsers.get(workspaceId)?.control.state().holder === "person")
+			this.ports.handedOver(workspaceId);
 		if (this.listeners.size > 0) {
 			const chrome = this.chrome(workspaceId);
 			for (const listener of this.listeners) listener(workspaceId, chrome);
 		}
 		this.publishGuests(workspaceId);
-		const side = this.ports.shell()?.side(workspaceId);
-		if (side === undefined || side.isDestroyed()) return;
-		// The area shows ブラウザ for a Workspace whose browser kept tabs from
-		// the last run: it is made now, so they are there, not "no tabs".
-		if (
-			!this.browsers.has(workspaceId) &&
-			this.stored.tabs?.[workspaceId] !== undefined &&
-			this.stored.tabs[workspaceId].urls.length > 0 &&
-			this.ports.sideTab(workspaceId) === "browser"
-		) {
-			this.browser(workspaceId);
-		}
-		side.send(CHANNELS.sideChanged, this.side(workspaceId));
+		const host = this.ports.shell()?.pageHost(workspaceId);
+		if (host === undefined || host.isDestroyed()) return;
+		host.send(CHANNELS.pageHostChanged, this.pageHost(workspaceId));
 	}
 
-	/** What a right area's page draws. */
-	side(workspaceId: string): SideWire {
+	/** What a page host's page draws. */
+	pageHost(workspaceId: string): PageHostWire {
 		return {
 			workspaceId,
-			tab: this.ports.sideTab(workspaceId),
-			pages: this.ports.sidePages(workspaceId),
-			terminal: true,
 			browser: this.chrome(workspaceId),
 		};
 	}
@@ -832,6 +1113,7 @@ export class BrowserHost {
 			return {
 				...(comments === undefined ? {} : { comments }),
 				mode: this.mode(workspaceId),
+				fileSending: this.fileSending(workspaceId),
 				holder: "agent",
 				driving: false,
 				connections: 0,
@@ -851,6 +1133,7 @@ export class BrowserHost {
 		return {
 			...(comments === undefined ? {} : { comments }),
 			mode: this.mode(workspaceId),
+			fileSending: this.fileSending(workspaceId),
 			holder: state.holder,
 			driving: state.driving,
 			...(actor === undefined ? {} : { actor }),
@@ -864,9 +1147,18 @@ export class BrowserHost {
 				title: tab.contents.isDestroyed() ? "" : tab.contents.getTitle(),
 				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
 				loading: !tab.contents.isDestroyed() && tab.contents.isLoading(),
+				canGoBack:
+					!tab.contents.isDestroyed() &&
+					tab.contents.navigationHistory.canGoBack(),
+				canGoForward:
+					!tab.contents.isDestroyed() &&
+					tab.contents.navigationHistory.canGoForward(),
 				incognito: tab.incognito,
 				container: tab.container,
 				...(tab.folder === undefined ? {} : { folder: tab.folder }),
+				...(tab.owner === undefined || tab.containerName === undefined
+					? {}
+					: { owner: tab.owner, containerName: tab.containerName }),
 				...(tab.problem === undefined ? {} : { problem: tab.problem }),
 				...(tab.actor === undefined || !state.driving
 					? {}
@@ -907,24 +1199,14 @@ export class BrowserHost {
 
 	// ----------------------------------------------------------- the person
 
-	/** Something the person did in a right area's page. */
-	async act(workspaceId: string, action: SideAction): Promise<void> {
-		if (action.kind === "show-tab") {
-			this.ports.showSide(workspaceId, action.tab, true);
-			if (action.tab === "browser") this.browser(workspaceId);
-			this.publish(workspaceId);
-			return;
-		}
-		if (action.kind === "start-terminal") {
-			this.ports.showSide(workspaceId, "terminal", true);
-			return;
-		}
-		if (action.kind === "close-page") {
-			this.ports.closePage(workspaceId, action.repository);
-			return;
-		}
+	/** Something the person did in a page host's page. */
+	async act(workspaceId: string, action: PageHostAction): Promise<void> {
 		if (action.kind === "browser-mode") {
 			this.setMode(workspaceId, action.mode);
+			return;
+		}
+		if (action.kind === "browser-file-sending") {
+			this.setFileSending(workspaceId, action.sending);
 			return;
 		}
 		switch (action.kind) {
@@ -961,10 +1243,8 @@ export class BrowserHost {
 				return;
 			}
 			case "back":
-				tab?.contents.navigationHistory.goBack();
-				return;
 			case "forward":
-				tab?.contents.navigationHistory.goForward();
+				if (tab !== undefined) this.walk(tab, action.kind);
 				return;
 			case "reload":
 				tab?.contents.reload();
@@ -978,18 +1258,18 @@ export class BrowserHost {
 			case "close-tab":
 				browser.closeTab(action.id);
 				return;
-			case "new-tab":
-				await browser
-					.openTab("about:blank", {
-						incognito: action.incognito,
-						...(action.container === undefined
-							? {}
-							: { container: action.container }),
-					})
-					.catch(() => undefined);
-				this.ports.keysTo(workspaceId, "chrome");
-				this.focusAddress(workspaceId);
+			case "new-tab": {
+				// Shown with the keys: a blank page's pane puts them in its
+				// address (`BrowserPage`).
+				const made = await browser.openTab("about:blank", {
+					incognito: action.incognito,
+					...(action.container === undefined
+						? {}
+						: { container: action.container }),
+				});
+				this.ports.showTab(workspaceId, made.id, true);
 				return;
+			}
 			case "move-tab":
 				browser.move(action.id, action.index);
 				return;
@@ -1020,12 +1300,33 @@ export class BrowserHost {
 				return;
 			}
 			case "focus-page":
-				this.ports.keysTo(workspaceId, "page");
+				this.showFront(workspaceId, true);
 				return;
 			case "open-in-system-browser":
 				await this.toSystemBrowser(tab);
 				return;
 		}
+	}
+
+	/**
+	 * Back or Forward in a tab's own history: the one way a person's Back is
+	 * done in a page, whatever asked — the toolbar, the key, the mouse's side
+	 * button over the page, the trackpad's swipe (`historyKeys.ts` says which
+	 * of them are a page's). A tab with nowhere to go stays where it is, and
+	 * nothing else moves: never the window's history in its place.
+	 */
+	private walk(tab: BrowserTab, direction: "back" | "forward"): void {
+		if (tab.contents.isDestroyed()) return;
+		const history = tab.contents.navigationHistory;
+		if (direction === "back") {
+			if (history.canGoBack()) history.goBack();
+		} else if (history.canGoForward()) history.goForward();
+	}
+
+	/** Back or Forward in the tab in front of a Workspace's browser (`walk`). */
+	history(workspaceId: string, direction: "back" | "forward"): void {
+		const front = this.browsers.get(workspaceId)?.activeTab();
+		if (front !== undefined) this.walk(front, direction);
 	}
 
 	/**
@@ -1039,6 +1340,7 @@ export class BrowserHost {
 			throw new Error(`${url} is not a web page DevHub's browser can open.`);
 		await this.browser(workspaceId).openOrActivate(url, FULL_SESSION);
 		this.publish(workspaceId);
+		this.showFront(workspaceId, true);
 	}
 
 	/**
@@ -1058,6 +1360,100 @@ export class BrowserHost {
 			throw new Error(`${fileUrl} is not a local file's address.`);
 		await this.browser(workspaceId).openLocal(fileUrl, root);
 		this.publish(workspaceId);
+		this.showFront(workspaceId, true);
+	}
+
+	/**
+	 * The tab in front of a Workspace's browser shown in its layout, with the
+	 * keys on `focus`; nothing when it has none.
+	 */
+	private showFront(workspaceId: string, focus: boolean): void {
+		const front = this.browsers.get(workspaceId)?.activeTab();
+		if (front !== undefined) this.ports.showTab(workspaceId, front.id, focus);
+	}
+
+	/**
+	 * A Workspace's browser tabs as the layout's subjects (`browserPages.ts`):
+	 * each tab of its browser (a popup's window is never in a pane), each
+	 * being made again after the document started over, and before it is
+	 * made, or while it is opening them again, the tabs kept from the last
+	 * run, by the ids they had.
+	 */
+	tabPages(
+		workspaceId: string,
+	): readonly { readonly id: string; readonly label: string }[] {
+		const browser = this.browsers.get(workspaceId);
+		const open = [
+			...(browser?.tabs() ?? [])
+				.filter((tab) => tab.popupWindow === undefined)
+				.map((tab) => ({ id: String(tab.id), label: tabLabel(tab) })),
+			// Gone with the document and being made again: the same tabs.
+			...(browser?.comingBack() ?? []).map((tab) => ({
+				id: String(tab.id),
+				label: tab.url ?? "",
+			})),
+		];
+		const kept = this.stored.tabs?.[workspaceId];
+		if (
+			kept === undefined ||
+			(browser !== undefined && !this.restoring.has(workspaceId))
+		)
+			return open;
+		const have = new Set(open.map((one) => one.id));
+		return [
+			...open,
+			...kept.ids.flatMap((id, index) =>
+				have.has(String(id))
+					? []
+					: [{ id: String(id), label: kept.urls[index]! }],
+			),
+		];
+	}
+
+	/** The id of a Workspace's browser's tab in front; undefined: it has none. */
+	frontTab(workspaceId: string): number | undefined {
+		return this.browsers.get(workspaceId)?.activeTab()?.id;
+	}
+
+	/** A new tab in a Workspace's browser, for a pane, at `url` (absent: blank): its id. */
+	async newTab(workspaceId: string, url = "about:blank"): Promise<number> {
+		const tab = await this.browser(workspaceId).openTab(url);
+		return tab.id;
+	}
+
+	/** Where a tab of a Workspace's browser is now; undefined: nowhere yet. */
+	tabUrl(workspaceId: string, tab: number): string | undefined {
+		const found = this.browsers
+			.get(workspaceId)
+			?.tabs()
+			.find((one) => one.id === tab);
+		const url =
+			found === undefined || found.contents.isDestroyed()
+				? undefined
+				: found.contents.getURL();
+		return url === undefined || url === "" || url === "about:blank"
+			? undefined
+			: url;
+	}
+
+	/**
+	 * Make a Workspace's browser for a pane that shows one of its tabs: the
+	 * tabs kept from the last run are opened again (`restore`).
+	 */
+	ensureBrowser(workspaceId: string): void {
+		if (this.stored.tabs?.[workspaceId] !== undefined)
+			this.browser(workspaceId);
+	}
+
+	/** What the layout was last told of each Workspace's tabs. */
+	private readonly saidTabs = new Map<string, string>();
+
+	/** Tell the layout a Workspace's tabs, when they changed. */
+	private tabsSaid(workspaceId: string): void {
+		const said = JSON.stringify(this.tabPages(workspaceId));
+		if (this.saidTabs.get(workspaceId) === said) return;
+		this.saidTabs.set(workspaceId, said);
+		this.ports.tabsChanged(workspaceId);
 	}
 
 	/**
@@ -1098,7 +1494,10 @@ export class BrowserHost {
 	}
 
 	private focusAddress(workspaceId: string): void {
-		this.ports.shell()?.side(workspaceId)?.send(CHANNELS.sideFocusAddress);
+		this.ports
+			.shell()
+			?.pageHost(workspaceId)
+			?.send(CHANNELS.pageHostFocusAddress);
 	}
 
 	/** A site asks for a permission: the person answers, in the pane of the tab that asked. */
@@ -1144,40 +1543,67 @@ export class BrowserHost {
 	private external(workspaceId: string, _tab: BrowserTab, url: string): void {
 		const browser = this.browsers.get(workspaceId);
 		if (browser !== undefined && browser.control.state().driving) return;
-		this.askExternal(workspaceId, url);
+		this.askExternal(workspaceId, url, "page").catch((error: unknown) => {
+			// Said, not hidden: the page's link was not asked about.
+			console.error(
+				`[devhub] browser: a page's link to another app was not asked: ${String(error)}`,
+			);
+		});
 	}
 
 	/**
 	 * Ask the person, in `workspaceId`'s browser pane, whether to open `url`
-	 * in the app its scheme names: a page's link to one, or a link clicked
-	 * in DevHub (`shell/outsideLinks.ts`). One that is never opened outside
-	 * (`file:`, `data:`, DevHub's own) is refused, not asked.
+	 * in the app its scheme names: a page's link to one (`by` the page), or
+	 * a link clicked in DevHub (`shell/outsideLinks.ts`). One that is never
+	 * opened outside (`file:`, `data:`, DevHub's own) is refused, not asked.
 	 *
-	 * One question for one link (#201): asked again before the answer — a
-	 * second click when nothing seemed to happen, the page asking on its own
-	 * as well, the same link from a conversation — it is the question
-	 * already waiting, so a yes opens the app once and nothing is left
-	 * asking about what is open.
+	 * The app opens here only, from the yes. Whether this is a new question
+	 * is `OutsideQuestions`' to say (#201, #229): one already waiting is
+	 * shown where it waits, and a page asking by itself about what the
+	 * person already answered is not asked again.
 	 */
-	askExternal(workspaceId: string, url: string): void {
+	async askExternal(
+		workspaceId: string,
+		url: string,
+		by: OutsideAsker = "person",
+	): Promise<void> {
 		const link = outsideLink(url);
 		if (link.kind === "refused") throw new Error(link.why);
-		const queue = this.prompts.get(workspaceId) ?? [];
-		if (queue.some((one) => one.kind === "external" && one.url === url)) {
-			this.publish(workspaceId);
+		const verdict = this.outside.ask(url, workspaceId, by);
+		if (verdict.kind === "answered") return;
+		if (verdict.kind === "waiting") {
+			this.publish(verdict.workspaceId);
+			this.showFront(verdict.workspaceId, true);
 			return;
 		}
+		// Waiting from here on, so asking again while the pane is made is
+		// this question. Asked in the pane of the tab in front: a blank one
+		// when it has none.
+		try {
+			const browser = this.browser(workspaceId);
+			if (browser.activeTab() === undefined)
+				await browser.openTab("about:blank");
+		} catch (error) {
+			this.outside.withdraw(url);
+			throw error;
+		}
+		const queue = this.prompts.get(workspaceId) ?? [];
 		queue.push({
 			id: this.nextPrompt++,
 			kind: "external",
 			origin: originOf(url),
 			url,
 			answer: (allow) => {
-				if (allow) void electron.shell.openExternal(url);
+				this.outside.answer(url, allow);
+				if (!allow) return;
+				electron.shell.openExternal(url).catch((error: unknown) => {
+					this.ports.failed(error, "別のアプリのリンクを開く処理");
+				});
 			},
 		});
 		this.prompts.set(workspaceId, queue);
 		this.publish(workspaceId);
+		this.showFront(workspaceId, true);
 	}
 
 	/**
@@ -1194,7 +1620,6 @@ export class BrowserHost {
 		if (input.type !== "keyDown") return;
 		if ((event as { defaultPrevented?: boolean }).defaultPrevented) return;
 		const mac = process.platform === "darwin";
-		const command = mac ? input.meta : input.control;
 		const key = input.key.toLowerCase();
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) return;
@@ -1207,55 +1632,60 @@ export class BrowserHost {
 			return take(() => {
 				this.zoom(workspaceId, tab, zoom);
 			});
-		if (command && !input.shift && !input.alt && key === "l") {
-			return take(() => {
-				this.ports.keysTo(workspaceId, "chrome");
-				this.focusAddress(workspaceId);
-			});
-		}
 		if (input.key === "Escape" && this.comments.isPicking(workspaceId))
 			return take(() => this.comments.escape(workspaceId));
-		if (command && input.shift && !input.alt && key === "c")
-			return take(() => {
-				void this.togglePicking(workspaceId).catch((error: unknown) => {
-					this.ports.failed(error, "Commenting on an element");
-				});
-			});
-		if (command && !input.alt && key === "r")
-			return take(() => tab.contents.reload());
 		if (input.key === "Escape" && tab.contents.isLoading())
 			return take(() => tab.contents.stop());
-		if (command && input.shift && !input.alt && key === "o")
-			return take(() => {
-				void this.toSystemBrowser(tab).catch((error: unknown) => {
-					this.ports.failed(error);
-				});
-			});
-		if (command && !input.shift && !input.alt && key === "w")
-			return take(() => browser.closeTab(tab.id));
-		if (command && !input.shift && !input.alt && key === "t")
-			return take(
-				() => void this.act(workspaceId, { kind: "new-tab", incognito: false }),
-			);
-		if (command && input.shift && !input.alt && key === "n")
-			return take(
-				() => void this.act(workspaceId, { kind: "new-tab", incognito: true }),
-			);
 		if (input.control && input.key === "Tab") {
 			const tabs = browser.tabs();
 			const index = tabs.indexOf(tab);
 			const next =
 				tabs[(index + (input.shift ? tabs.length - 1 : 1)) % tabs.length];
-			if (next !== undefined) return take(() => browser.activate(next.id));
+			if (next !== undefined)
+				return take(() => {
+					browser.activate(next.id);
+					this.ports.showTab(workspaceId, next.id, true);
+				});
 		}
-		const back = mac
-			? input.meta && input.key === "["
-			: input.alt && input.key === "ArrowLeft";
-		const forward = mac
-			? input.meta && input.key === "]"
-			: input.alt && input.key === "ArrowRight";
-		if (back) return take(() => tab.contents.navigationHistory.goBack());
-		if (forward) return take(() => tab.contents.navigationHistory.goForward());
+		// The browser's own keys, as its toolbar names them (`browserKeys.ts`).
+		switch (browserKeyOf(input, mac ? "mac" : "other")) {
+			case "address":
+				return take(() => {
+					this.focusAddress(workspaceId);
+				});
+			case "comment":
+				return take(() => {
+					void this.togglePicking(workspaceId).catch((error: unknown) => {
+						this.ports.failed(error, "Commenting on an element");
+					});
+				});
+			case "reload":
+				return take(() => tab.contents.reload());
+			case "systemBrowser":
+				return take(() => {
+					void this.toSystemBrowser(tab).catch((error: unknown) => {
+						this.ports.failed(error);
+					});
+				});
+			case "closeTab":
+				return take(() => browser.closeTab(tab.id));
+			case "newTab":
+				return take(
+					() =>
+						void this.act(workspaceId, { kind: "new-tab", incognito: false }),
+				);
+			case "secretTab":
+				return take(
+					() =>
+						void this.act(workspaceId, { kind: "new-tab", incognito: true }),
+				);
+			case "back":
+				return take(() => this.walk(tab, "back"));
+			case "forward":
+				return take(() => this.walk(tab, "forward"));
+			case undefined:
+				break;
+		}
 		if (mac && input.meta && !input.alt && !input.control) {
 			const editing: Record<string, () => void> = {
 				c: () => tab.contents.copy(),
@@ -1310,8 +1740,8 @@ export class BrowserHost {
 		}
 		if (command.verb === "ask") {
 			if (!this.agentsOn(workspaceId)) throw new NotTheAgentsTurn(OFF_MESSAGE);
-			// The person is asked where they will see it: the right area, on ブラウザ.
-			this.ports.showSide(workspaceId, "browser", false);
+			// The person is asked where they will see it: the tab in front's pane.
+			this.showFront(workspaceId, false);
 		}
 		const passive = command.verb === "status" || command.verb === "log";
 		if (!passive && browser.control.isOff()) {
@@ -1326,19 +1756,30 @@ export class BrowserHost {
 		}
 		let driver = this.drivers.get(agentId);
 		if (driver === undefined) {
-			driver = new BrowserDriver(this.agentBrowser(workspaceId), () =>
-				browser.control.isOff() ? OFF_MESSAGE : undefined,
+			driver = new BrowserDriver(
+				this.agentBrowser(workspaceId, agentId),
+				() => (browser.control.isOff() ? OFF_MESSAGE : undefined),
+				() => this.mode(workspaceId),
+				() => this.fileSending(workspaceId),
 			);
 			this.drivers.set(agentId, driver);
 		}
 		try {
-			return await driver.run(command, {
+			const answer = await driver.run(command, {
 				agentId,
 				agentName: this.ports.agentName(agentId),
 				local: caller.local,
 				cwd: caller.cwd,
 				...(caller.gone === undefined ? {} : { gone: caller.gone }),
 			});
+			// The Agent started using the browser: the person sees it beside
+			// the Agent's pane, once; closed, it is not opened again.
+			const using = driver.currentTab();
+			if (!passive && using !== undefined && !this.shownFor.has(agentId)) {
+				this.shownFor.add(agentId);
+				this.ports.showBeside(workspaceId, using, agentId);
+			}
+			return answer;
 		} finally {
 			setTimeout(() => {
 				for (const tab of browser.tabs()) {
@@ -1414,16 +1855,27 @@ export class BrowserHost {
 				this.comments.forget(workspaceId);
 		}
 		for (const workspaceId of workspaces) this.seenOpen.add(workspaceId);
-		for (const agentId of [...this.drivers.keys()]) {
+		for (const agentId of new Set([
+			...this.drivers.keys(),
+			...this.agentViews.keys(),
+		])) {
 			if (!agents.has(agentId)) this.agentGone(agentId);
 		}
 	}
 
-	/** An Agent went: its driver and its CDP token go too. */
+	/**
+	 * An Agent went: its driver and its CDP token go too, and its containers
+	 * with every tab in them.
+	 */
 	agentGone(agentId: string): void {
 		this.drivers.get(agentId)?.dispose();
 		this.drivers.delete(agentId);
 		this.endpoint.revoke(agentId);
+		this.shownFor.delete(agentId);
+		const view = this.agentViews.get(agentId);
+		this.agentViews.delete(agentId);
+		if (view !== undefined)
+			this.browsers.get(view.workspaceId)?.closeOwned(agentId);
 	}
 
 	// ------------------------------------------------------------ the file

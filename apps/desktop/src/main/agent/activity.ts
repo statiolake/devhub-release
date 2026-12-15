@@ -11,9 +11,9 @@
  * **What "no report" looks like.** An empty title, and nothing else.
  *
  * That is only a usable rule because DevHub makes it true: a new pane's title
- * is tmux's own default — the host name — so an Agent's session is created
- * with the title blanked (see `createSession`), and from then on anything in
- * it was put there by the Agent.
+ * is tmux's own default — the host name — so an Agent's PTY is started with
+ * the title blanked (`ptySpawn`), and from then on anything in it was put
+ * there by the Agent.
  *
  * It used to be inferred instead: the title a pane carried the first time
  * DevHub read it was taken to be that pane's silence. That is a race with the

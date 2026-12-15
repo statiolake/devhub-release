@@ -130,7 +130,7 @@ describe("a narrow pane", () => {
     });
     expect(pane).toContainElement(entry("a-answer"));
     expect(drawn("a-answer")).toBe(1);
-    expect(entry("a")).toHaveTextContent("ペイン全体に表示中。");
+    expect(entry("a")).toHaveTextContent("ペーン全体に表示中。");
     expect(
       document.querySelector('[data-view="conversation"]'),
     ).not.toBeVisible();
@@ -329,9 +329,16 @@ describe("the column, laid out as VS Code lays out its views", () => {
     expect(header.firstElementChild).toBe(buttons[0]);
     for (const button of buttons) {
       expect(button.textContent).toBe("");
-      expect(button.querySelector("svg")).not.toBeNull();
       expect(button).toHaveAttribute("title");
     }
+    // The fold is the one twisty (`.mac-twisty`, turned by the button's
+    // `aria-expanded`), hidden from a reader; Maximize is a drawn glyph.
+    const [fold, maximize] = buttons;
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(fold!.children).toHaveLength(1);
+    expect(fold!.firstElementChild).toHaveClass("mac-twisty");
+    expect(fold!.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(maximize!.querySelector("svg")).not.toBeNull();
   });
 
   it("draws the line between two panes over the lower one's header, open or folded, and none over the first", () => {

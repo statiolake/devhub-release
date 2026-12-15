@@ -1,17 +1,17 @@
+import { oneWindow } from "../testing/tree";
 import { describe, expect, it } from "vitest";
 import { editBuffer } from "../../session/buffers";
 import { SessionStore } from "../../session/host";
 import {
   currentBuffer,
   currentWindow,
-  emptySession,
   withWindow,
   type Session,
   type Step,
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import { jumpList } from "../jumps";
-import { vim } from "../testing/vim";
+import { vimWithVimKeys as vim } from "../testing/vimKeys";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -203,7 +203,7 @@ describe(":jumps :changes", () => {
 
 describe("a jump into another buffer", () => {
   function store(): SessionStore {
-    let s = must(openPath(must(emptySession("/work")), { path: "a" }));
+    let s = must(openPath(oneWindow(), { path: "a" }));
     s = must(openPath(s, { path: "b" }));
     s = must(editBuffer(s, { buffer: 1 }));
     s = withWindow(s, { ...currentWindow(s), alternate: undefined });

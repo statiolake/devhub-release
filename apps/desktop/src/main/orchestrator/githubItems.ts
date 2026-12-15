@@ -230,7 +230,10 @@ export interface PullDetails {
 	/** Its diff, in lines: two scalar fields in the same query, free. */
 	readonly additions?: number;
 	readonly deletions?: number;
+	/** The branch it is to merge into. */
 	readonly base?: string;
+	/** `owner/name` of the repository its head is in: a fork's, or its own. */
+	readonly headRepo?: string;
 	readonly headBranch?: string;
 	readonly author?: string;
 	readonly commentMarkers?: readonly string[];
@@ -386,8 +389,11 @@ const ITEM_FIELDS = `__typename
 
 function pullDetails(workflow: boolean): string {
 	const comments = workflow ? "comments(first:1){ nodes{ body } }" : "";
+	// Where it goes (its base branch) and where it comes from (a fork's
+	// repository) are said wherever it is named: read for every pull request.
 	return `id state isDraft reviewDecision additions deletions
-    ${workflow ? "baseRefName headRefName author{ login }" : ""}
+    baseRefName headRepository{ nameWithOwner }
+    ${workflow ? "headRefName author{ login }" : ""}
     reviewThreads(first:100){ pageInfo{ hasNextPage } nodes{ isResolved ${comments} latest: comments(last:1){ nodes{ author{ login } } } } }
     commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }`;
 }
@@ -708,6 +714,7 @@ export function parseDetails(node: Json): PullDetails | undefined {
 			str(record(nodes(one["latest"])[0]?.["author"])?.["login"]) ?? null,
 	);
 	const base = str(node["baseRefName"]);
+	const headRepo = str(record(node["headRepository"])?.["nameWithOwner"]);
 	const headBranch = str(node["headRefName"]);
 	const author = str(record(node["author"])?.["login"]);
 	return {
@@ -728,6 +735,7 @@ export function parseDetails(node: Json): PullDetails | undefined {
 			? { deletions: node["deletions"] }
 			: {}),
 		...(base === undefined ? {} : { base }),
+		...(headRepo === undefined ? {} : { headRepo }),
 		...(headBranch === undefined ? {} : { headBranch }),
 		...(author === undefined ? {} : { author }),
 		...(base === undefined ||
@@ -1579,6 +1587,9 @@ export class GitHubItemSource {
 				? {}
 				: { deletions: details.deletions }),
 			...(details?.base === undefined ? {} : { base: details.base }),
+			...(details?.headRepo === undefined
+				? {}
+				: { headRepo: details.headRepo }),
 			...(details?.headBranch === undefined
 				? {}
 				: { headBranch: details.headBranch }),

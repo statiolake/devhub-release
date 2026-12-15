@@ -153,7 +153,7 @@ const { ShellWindow, shellWindowOptions } = await import("./shellWindow.js");
 const { WINDOW_TITLES } = await import("../../ipc/windowTitles.js");
 type ShellPalette = import("../../ipc/palette.js").ShellPalette;
 const { trafficLightPosition } = await import("../../model/windowLayout.js");
-const { CHANNELS } = await import("../../ipc/contract.js");
+const { CHANNELS, treeOf } = await import("../../ipc/contract.js");
 type KeyboardPlacementWire =
 	import("../../ipc/contract.js").KeyboardPlacementWire;
 type WindowArrangementWire =
@@ -229,7 +229,8 @@ describe("the keyboard in the window's document", () => {
 		showAgent(shell);
 		expect(lastPlacement(shell)).toEqual({
 			identity: { kind: "agents" },
-			onBoard: false,
+			// No key waits on a document that has not asked where it is.
+			sequence: 0,
 		});
 		expect(focused).toBe(fake(shell).webContents.id);
 
@@ -245,76 +246,39 @@ describe("the keyboard in the window's document", () => {
 	});
 
 	/**
-	 * A Workspace's Editor made for the file `devhub FILE` opens: until its
-	 * region is in the window, the keys are the area's own chrome's; once it
-	 * is, they are the Editor's (statiolake/project-items#184).
+	 * A Workspace's Editor window is a page of its tree like any other
+	 * page: the keys are its pane's region at once, and stay there when
+	 * the Editor's page comes (its frame takes them as it lands in the
+	 * pane's slot, `editor/page/mount.tsx`; statiolake/project-items#184).
 	 */
-	it("moves the keys to a region made on demand once the window holds it", () => {
-		shell.syncSideViews([W]);
+	it("gives the keys to an Editor window's pane, before and after its page is made", () => {
+		const editorPane = {
+			kind: "pane",
+			id: "p1",
+			of: "editor",
+			page: "1",
+		} as const;
+		shell.syncTrees([
+			{
+				editorKey: "/a",
+				workspaceId: W,
+				layout: { tabs: [{ root: editorPane, focused: "p1" }], active: 0 },
+			},
+		]);
 		shell.setLayoutState({
 			...BASE,
-			surface: { kind: "agent" },
-			keyboard: { side: W, part: "page" },
-			side: { workspaceId: W, share: 0.4, tab: "editor" },
+			surface: { kind: "editor", editorKey: "/a" },
+			keyboard: "editor",
 		});
-		expect(lastPlacement(shell)?.identity).toEqual({
-			kind: "side",
+		const pane = {
+			kind: "page",
 			workspaceId: W,
-		});
-		// The chrome taking the focus it was placed on is not the person
-		// choosing the chrome.
-		const heard: unknown[] = [];
-		shell.onContentFocused((pane) => heard.push(pane));
-		shell.regionFocused({
-			region: { kind: "side", workspaceId: W, part: "chrome" },
-			placed: true,
-		});
-		expect(heard).toEqual([]);
-
+			of: "editor",
+			page: "1",
+		};
+		expect(lastPlacement(shell)?.identity).toEqual(pane);
 		shell.syncEditorViews([W]);
-		expect(lastPlacement(shell)?.identity).toEqual({
-			kind: "editor",
-			workspaceId: W,
-		});
-	});
-
-	/**
-	 * The document tells main of the focus it placed on the chrome after
-	 * main's answer has already moved to the Editor: being main's own
-	 * placing, it moves nothing, and the keys stay the Editor's.
-	 */
-	it("is not moved back by the focus it placed, told late", () => {
-		shell.syncSideViews([W]);
-		shell.setLayoutState({
-			...BASE,
-			surface: { kind: "agent" },
-			keyboard: { side: W, part: "page" },
-			side: { workspaceId: W, share: 0.4, tab: "editor" },
-		});
-		shell.syncEditorViews([W]);
-		const heard: unknown[] = [];
-		shell.onContentFocused((pane) => heard.push(pane));
-		shell.regionFocused({
-			region: { kind: "side", workspaceId: W, part: "chrome" },
-			placed: true,
-		});
-		expect(heard).toEqual([]);
-		expect(shell.focusedRegion()).toBe("side");
-		expect(lastPlacement(shell)?.identity).toEqual({
-			kind: "editor",
-			workspaceId: W,
-		});
-	});
-
-	it("hears a click into the chrome as the person's choice", () => {
-		shell.syncSideViews([W]);
-		const heard: unknown[] = [];
-		shell.onContentFocused((pane) => heard.push(pane));
-		shell.regionFocused({
-			region: { kind: "side", workspaceId: W, part: "chrome" },
-			placed: false,
-		});
-		expect(heard).toEqual([{ kind: "side", workspaceId: W, part: "chrome" }]);
+		expect(lastPlacement(shell)?.identity).toEqual(pane);
 	});
 
 	it("tells the model which pane a region the person moved into is", () => {
@@ -322,47 +286,45 @@ describe("the keyboard in the window's document", () => {
 		const heard: unknown[] = [];
 		shell.onContentFocused((pane) => heard.push(pane));
 		shell.regionFocused({
-			region: { kind: "agents", onBoard: false, terminal: true },
+			region: { kind: "agents", terminal: true },
 			placed: false,
 		});
 		shell.regionFocused({
-			region: { kind: "workspaceTerminal" },
+			region: { kind: "page", of: "terminal", terminal: true },
 			placed: false,
 		});
 		shell.regionFocused({
 			region: { kind: "editor", workspaceId: W },
 			placed: false,
 		});
-		shell.regionFocused({
-			region: { kind: "side", workspaceId: W, part: "page" },
-			placed: false,
-		});
 		shell.regionFocused({ region: { kind: "sidebar" }, placed: false });
 		expect(heard).toEqual([
 			{ kind: "agents" },
 			{ kind: "editor" },
-			{ kind: "side", workspaceId: W, part: "page" },
-			{ kind: "side", workspaceId: W, part: "page" },
+			{ kind: "editor" },
 		]);
 	});
 
 	it("reads the keys' surface from the region that holds the focus", () => {
 		expect(shell.focusedRegion()).toBe("shell");
 		shell.regionFocused({
-			region: { kind: "agents", onBoard: false, terminal: true },
+			region: { kind: "agents", terminal: true },
 			placed: false,
 		});
 		expect(shell.focusedRegion()).toBe("terminal");
 		shell.regionFocused({
-			region: { kind: "agents", onBoard: true, terminal: false },
+			region: { kind: "agents", terminal: false },
 			placed: false,
 		});
 		expect(shell.focusedRegion()).toBe("agents");
 		shell.regionFocused({
-			region: { kind: "workspaceTerminal" },
+			region: { kind: "page", of: "terminal", terminal: true },
 			placed: false,
 		});
 		expect(shell.focusedRegion()).toBe("terminal");
+		// The tree's own UI (its strip, a placeholder) is the document's ground.
+		shell.regionFocused({ region: { kind: "tree" }, placed: false });
+		expect(shell.focusedRegion()).toBe("shell");
 		shell.regionFocused({ region: { kind: "modal" }, placed: false });
 		expect(shell.focusedRegion()).toBe("modal");
 	});
@@ -421,22 +383,49 @@ describe("the keyboard in the window's document", () => {
 		fake(shell).destroyed = true;
 		expect(() => {
 			showSidebar(shell);
-			shell.syncSideViews([W]);
+			shell.syncPageHosts([W]);
 			shell.focusSurface();
 		}).not.toThrow();
 	});
 });
 
 describe("what the document is told the window holds", () => {
+	it("says every Workspace's tree once, in the window or not, and counts each saying", () => {
+		const shell = newShell();
+		const pane = { kind: "pane", id: "p1", of: "terminal" } as const;
+		const layout = { tabs: [{ root: pane, focused: "p1" }], active: 0 };
+		shell.syncTrees(
+			[{ editorKey: "/a", workspaceId: W, layout }],
+			[{ workspaceId: "other", layout }],
+		);
+		const first = lastArrangement(shell);
+		expect(first?.trees).toEqual([{ editorKey: "/a", workspaceId: W, layout }]);
+		expect(first?.others).toEqual([{ workspaceId: "other", layout }]);
+		expect(treeOf(first, W)).toEqual(layout);
+		expect(treeOf(first, "other")).toEqual(layout);
+		expect(treeOf(first, "none")).toBeUndefined();
+		// The other Workspace's tree changed: said again, a later saying.
+		const next = {
+			tabs: [{ root: pane, focused: "p1" }, ...layout.tabs],
+			active: 1,
+		};
+		shell.syncTrees(
+			[{ editorKey: "/a", workspaceId: W, layout }],
+			[{ workspaceId: "other", layout: next }],
+		);
+		const second = lastArrangement(shell);
+		expect(treeOf(second, "other")).toEqual(next);
+		expect(second!.revision).toBeGreaterThan(first!.revision);
+		expect(shell.arrangement().revision).toBe(second!.revision);
+	});
+
 	it("is every region main keeps, with its instance, when that moves", () => {
 		const shell = newShell();
-		shell.syncEditorTerminals([{ editorKey: "/a", workspaceId: W }]);
-		shell.syncSideViews([W]);
+		shell.syncTrees([{ editorKey: "/a", workspaceId: W }]);
+		shell.syncPageHosts([W]);
 		shell.syncEditorViews([W]);
 		const arrangement = lastArrangement(shell);
-		expect(arrangement?.workspaceTerminals).toEqual([
-			{ editorKey: "/a", workspaceId: W },
-		]);
+		expect(arrangement?.trees).toEqual([{ editorKey: "/a", workspaceId: W }]);
 		expect(arrangement?.sides).toEqual([
 			{ workspaceId: W, instance: expect.any(Number) },
 		]);
@@ -445,13 +434,13 @@ describe("what the document is told the window holds", () => {
 		]);
 		// A pass that changes nothing says nothing.
 		const told = fake(shell).sent.length;
-		shell.syncSideViews([W]);
+		shell.syncPageHosts([W]);
 		expect(fake(shell).sent.length).toBe(told);
 	});
 
 	it("names a region again, with a new instance, once the document starts over", () => {
 		const shell = newShell();
-		shell.syncSideViews([W]);
+		shell.syncPageHosts([W]);
 		const before = lastArrangement(shell)?.sides[0]?.instance;
 		let restarted = 0;
 		shell.onDocumentRestarted(() => (restarted += 1));
@@ -466,23 +455,39 @@ describe("what the document is told the window holds", () => {
 		fake(shell).webContents.emit("did-navigate");
 		expect(restarted).toBe(1);
 		expect(shell.focusedRegion()).toBe("shell");
-		shell.syncSideViews([W]);
+		shell.syncPageHosts([W]);
 		fake(shell).webContents.emit("did-finish-load");
 		expect(shell.arrangement().sides[0]?.instance).not.toBe(before);
 	});
 
-	it("says a browser page is on screen only on its area's ブラウザ tab, in a shown window", () => {
+	it("says a browser tab is on screen only while a pane shows it live, in a shown window", () => {
 		const shell = newShell();
+		const leaf = (id: string, page: string) =>
+			({ kind: "pane", id, of: "browser", page }) as const;
+		shell.syncTrees([
+			{
+				editorKey: "/a",
+				workspaceId: W,
+				layout: {
+					tabs: [
+						{ root: leaf("p1", "3"), focused: "p1" },
+						{ root: leaf("p2", "4"), focused: "p2" },
+					],
+					active: 0,
+				},
+			},
+		]);
 		shell.setLayoutState({
 			...BASE,
-			surface: { kind: "agent" },
-			keyboard: "agents",
-			side: { workspaceId: W, share: 0.4, tab: "browser" },
+			surface: { kind: "editor", editorKey: "/a" },
+			keyboard: "editor",
 		});
-		expect(shell.browserOnScreen(W)).toBe(true);
-		expect(shell.browserOnScreen("other")).toBe(false);
+		expect(shell.browserOnScreen(W, 3)).toBe(true);
+		// The tab behind, and another Workspace's tab of that number.
+		expect(shell.browserOnScreen(W, 4)).toBe(false);
+		expect(shell.browserOnScreen("other", 3)).toBe(false);
 		fake(shell).visible = false;
-		expect(shell.browserOnScreen(W)).toBe(false);
+		expect(shell.browserOnScreen(W, 3)).toBe(false);
 	});
 });
 
@@ -755,8 +760,10 @@ describe("shellWindowOptions", () => {
 		expect(shellWindowOptions("preload.js", undefined).vibrancy).toBe(
 			"sidebar",
 		);
+		// Painted, the window's own ground is the palette's chrome: what shows
+		// before the page draws is the colour the page then draws.
 		const painted = shellWindowOptions("preload.js", {
-			canvas: "#101010",
+			chrome: "#101010",
 		} as ShellPalette);
 		expect(painted.vibrancy).toBeUndefined();
 		expect(painted.backgroundColor).toBe("#101010");

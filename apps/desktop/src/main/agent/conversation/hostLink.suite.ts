@@ -645,7 +645,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(recorded(seen)).toEqual(["one\ntwo"]);
 		}, 20_000);
 
-		it("refuses an earlier DevHub's host an argument of more than one line, and leaves its CLI running", async () => {
+		it("does not ask an earlier DevHub's host to start its CLI on an argument of more than one line, and leaves its CLI running", async () => {
 			const directory = stateDirectory();
 			const seen = join(directory, "argv.seen");
 			startHost(directory);
@@ -660,16 +660,18 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const failure = await failureOf(
 				link.restart(recordingCli(seen, ["one\ntwo"]), ['{"mark":"no"}']),
 			);
+			expect(failure.code).toBe("not_in_place");
 			expect(failure.message).toContain(
-				"cannot start its CLI again on an argument of more than one line",
+				"cannot start its CLI again in place on an argument of more than one line",
 			);
 			expect(existsSync(join(directory, "again"))).toBe(false);
+			expect(existsSync(join(directory, "again.new"))).toBe(false);
 			await link.write('{"still":"here"}', 0);
 			const [echo] = await readUntil(lines, (got) => got.length === 1);
 			expect(echo?.line).toBe('{"echo":{"still":"here"}}');
 		}, 20_000);
 
-		it("refuses to start again the CLI of a host that would add the argv to its own", async () => {
+		it("does not ask a host that would add the argv to its own to start its CLI again, and leaves its CLI running", async () => {
 			const directory = stateDirectory();
 			startHost(directory);
 			const link = new HostLink(make(), directory, TEST_POLL);
@@ -682,11 +684,148 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 					'{"mark":"old host"}',
 				]),
 			);
+			expect(failure.code).toBe("not_in_place");
 			expect(failure.message).toContain(
 				"it was started by a DevHub from before",
 			);
 			await link.write('{"still":"here"}', 0);
 			const [echo] = await readUntil(lines, (seen) => seen.length === 1);
+			expect(echo?.line).toBe('{"echo":{"still":"here"}}');
+		}, 20_000);
+
+		/**
+		 * A host as a DevHub from before `cli.start` left it: running, its
+		 * `cli` a pid nothing says is still its CLI's.
+		 */
+		const earlierHost = async (directory: string) => {
+			const host = startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			rmSync(join(directory, "cli.start"));
+			rmSync(join(directory, "pid.start"));
+			return { host, link, lines };
+		};
+
+		it("starts a host in the place of one whose CLI's start was never recorded: the same journal, followed without a break, the old CLI stopped first", async () => {
+			const directory = stateDirectory();
+			const seen = join(directory, "argv.seen");
+			const { host, link, lines } = await earlierHost(directory);
+			const oldCli = identifyFromFile(join(directory, "cli"));
+			const next = recordingCli(seen, ["--resume", "the-session"]);
+			const failure = await failureOf(link.restart(next, ['{"mark":"no"}']));
+			expect(failure.code).toBe("not_in_place");
+			// Nothing of the host was signalled or changed by the refusal.
+			expect(isRunning(oldCli)).toBe(true);
+			expect(existsSync(join(directory, "again"))).toBe(false);
+
+			expect(await link.beginReplacement(['{"mark":"in its place"}'])).toBe(
+				"identified",
+			);
+			// The system named the host: it and its CLI are written down.
+			const old = readFileSync(join(directory, "replacing.old"), "utf8");
+			expect(old).toContain(`${String(host.pid)} `);
+			expect(old).toContain(`${String(oldCli?.pid)} `);
+			// As tmux's respawn does: the pane's group hung up, the next host
+			// started in the same directory.
+			hangUp(host);
+			startHost(directory, [next.file, ...next.args]);
+
+			const [mark, hello] = await readUntil(lines, (got) => got.length === 2);
+			expect(mark?.line).toBe('{"mark":"in its place"}');
+			expect(hello?.line).toContain('"hello"');
+			expect(recorded(seen)).toEqual(["--resume", "the-session"]);
+			expect(await stopsRunning(oldCli, 5_000)).toBe(true);
+			// The new host's records are whole, and the stale ones are gone.
+			expect(existsSync(join(directory, "replacing"))).toBe(false);
+			expect(existsSync(join(directory, "replacing.old"))).toBe(false);
+			expect(existsSync(join(directory, "cli.start"))).toBe(true);
+			expect(existsSync(join(directory, "pid.start"))).toBe(true);
+			// It takes a write, and a restart in place from now on.
+			await link.write('{"still":"here"}', 0);
+			const [echo] = await readUntil(lines, (got) => got.length === 1);
+			expect(echo?.line).toBe('{"echo":{"still":"here"}}');
+			await link.restart({ file: "/bin/sh", args: [FAKE_AGENT] }, [
+				'{"mark":"in place"}',
+			]);
+			const [again] = await readUntil(lines, (got) => got.length === 1);
+			expect(again?.line).toBe('{"mark":"in place"}');
+		}, 30_000);
+
+		it("stops a CLI that outlived the hang-up before the host in its place starts another", async () => {
+			const directory = stateDirectory();
+			// A CLI no hang-up or SIGTERM ends: only what was read of it
+			// (pid and start) lets the next host kill it.
+			startHost(directory, [
+				"/bin/sh",
+				"-c",
+				`trap "" HUP TERM; echo '{"hello":"stubborn"}'; while :; do sleep 1; done`,
+			]);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			rmSync(join(directory, "cli.start"));
+			const oldCli = identifyFromFile(join(directory, "cli"));
+			const oldHost = identifyFromFile(join(directory, "pid"));
+			expect(await link.beginReplacement(['{"mark":"next"}'])).toBe(
+				"identified",
+			);
+			// The old host is hung up; its CLI ignores it.
+			process.kill(oldHost?.pid ?? 0, "SIGHUP");
+			startHost(directory);
+			const [mark] = await readUntil(lines, (got) => got.length === 1);
+			// By the time the mark is in the journal the old CLI is gone.
+			expect(mark?.line).toBe('{"mark":"next"}');
+			expect(isRunning(oldCli)).toBe(false);
+		}, 30_000);
+
+		it("signals nothing where the recorded pid is not this Agent's host: the stale records go and the next host starts", async () => {
+			const directory = stateDirectory();
+			const { host, link, lines } = await earlierHost(directory);
+			// The pid the system has since given a stranger: alive, and no
+			// host of this directory by its command line.
+			const stranger = spawn("sleep", ["30"], { stdio: "ignore" });
+			try {
+				// Recorded before the host goes, so the stream never finds a
+				// pid nobody has.
+				const oldHost = identifyFromFile(join(directory, "pid"));
+				writeFileSync(join(directory, "pid"), `${String(stranger.pid)}\n`);
+				writeFileSync(join(directory, "cli"), `${String(stranger.pid)}\n`);
+				hangUp(host);
+				expect(await stopsRunning(oldHost, 5_000)).toBe(true);
+				expect(await link.beginReplacement(['{"mark":"next"}'])).toBe(
+					"unidentified",
+				);
+				expect(readFileSync(join(directory, "replacing.old"), "utf8")).toBe("");
+				startHost(directory);
+				const [mark] = await readUntil(lines, (got) => got.length === 1);
+				expect(mark?.line).toBe('{"mark":"next"}');
+				// Left alone, and no longer on record.
+				expect(stranger.exitCode).toBeNull();
+				expect(stranger.signalCode).toBeNull();
+				expect(readFileSync(join(directory, "pid"), "utf8").trim()).not.toBe(
+					String(stranger.pid),
+				);
+				expect(readFileSync(join(directory, "cli"), "utf8").trim()).not.toBe(
+					String(stranger.pid),
+				);
+			} finally {
+				stranger.kill("SIGKILL");
+			}
+		}, 30_000);
+
+		it("leaves the host as it was when no host is started in its place", async () => {
+			const directory = stateDirectory();
+			const { link, lines } = await earlierHost(directory);
+			await link.beginReplacement(['{"mark":"next"}']);
+			expect(
+				(await failureOf(link.beginReplacement(["{}"]))).message,
+			).toContain("already being replaced");
+			await link.abandonReplacement();
+			expect(existsSync(join(directory, "replacing"))).toBe(false);
+			expect(existsSync(join(directory, "replacing.old"))).toBe(false);
+			await link.write('{"still":"here"}', 0);
+			const [echo] = await readUntil(lines, (got) => got.length === 1);
 			expect(echo?.line).toBe('{"echo":{"still":"here"}}');
 		}, 20_000);
 

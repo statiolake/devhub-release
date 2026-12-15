@@ -1,8 +1,8 @@
 /**
  * The Markdown preview drawn (`docs/editor.md` "Markdown preview"): each
- * window of the current tab page that shows the `preview` buffer has the
+ * window drawn (`Mounted`) that shows the `preview` buffer has the
  * Markdown it follows (`preview.ts`) over its Monaco, in the window's own
- * element (a portal), as an extension's page is (`PageWindows.tsx`).
+ * element (a portal).
  *
  * Drawn by the conversation's renderer (`MarkdownDocument`: GitHub's
  * Markdown, KaTeX, Mermaid and the other fence previews, code coloured),
@@ -44,7 +44,7 @@ import {
   PathLinksProvider,
 } from "../../../shell/conversation/pathLinks";
 import "../../../shell/conversation/conversation.css";
-import { previewBuffer } from "../../session/preview";
+import type { BufferNumber, WindowId } from "../../session/model";
 import type { EditorController } from "../controller";
 import type { MarkdownPreview, PreviewSource } from "./preview";
 
@@ -73,6 +73,8 @@ function isRelative(path: string): boolean {
 function previewActions(
   ports: PreviewPorts,
   preview: MarkdownPreview,
+  /** The preview buffer the window shows. */
+  shown: BufferNumber,
 ): ConversationActions {
   const refuse = (what: string) => () =>
     Promise.reject(new Error(`${what} is not available in the preview`));
@@ -121,6 +123,7 @@ function previewActions(
     embedSignature: ports.embedSignature,
     openFile: (path: string, range: FileRange | undefined) => {
       preview.open(
+        shown,
         path,
         range === undefined
           ? undefined
@@ -175,17 +178,22 @@ function blockAt(body: HTMLElement, line: number): HTMLElement | undefined {
 
 function PreviewView({
   preview,
+  window,
+  buffer: shown,
   source,
   ports,
 }: {
   readonly preview: MarkdownPreview;
+  /** The window it is drawn in, and the preview buffer that window shows. */
+  readonly window: WindowId;
+  readonly buffer: BufferNumber;
   readonly source: PreviewSource | undefined;
   readonly ports: PreviewPorts;
 }) {
   const text = useRestedText(source);
   const actions = useMemo(
-    () => previewActions(ports, preview),
-    [ports, preview],
+    () => previewActions(ports, preview, shown),
+    [ports, preview, shown],
   );
   const links = useMemo(
     () => new PathLinks(actions.resolvePaths, actions.reportFailure),
@@ -195,11 +203,13 @@ function PreviewView({
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scroller.current ?? undefined;
-    preview.scroller = el;
+    if (el === undefined) return undefined;
+    preview.scrollers.set(window, el);
     return () => {
-      if (preview.scroller === el) preview.scroller = undefined;
+      if (preview.scrollers.get(window) === el)
+        preview.scrollers.delete(window);
     };
-  }, [preview]);
+  }, [preview, window]);
   // Follow the cursor: when its line (or the buffer) changes, or the text
   // is drawn again (it may have moved, and a line typed is drawn after the
   // cursor got there), the block it is in comes into sight, a third of the
@@ -269,13 +279,13 @@ export function PreviewWindows({
     (listener) => controller.subscribe(listener),
     () => controller.chrome(),
   );
-  const buffer = previewBuffer(controller.session);
-  if (buffer === undefined) return null;
-  const source = preview.source();
+  const session = controller.session;
+  const isPreview = (buffer: BufferNumber) =>
+    session.buffers.get(buffer)?.kind === "preview";
   return (
     <>
       {[...controller.mountedWindows().values()].flatMap((m) =>
-        m.buffer !== buffer
+        !isPreview(m.buffer)
           ? []
           : [
               createPortal(
@@ -286,7 +296,9 @@ export function PreviewWindows({
                 >
                   <PreviewView
                     preview={preview}
-                    source={source}
+                    window={m.window}
+                    buffer={m.buffer}
+                    source={preview.source(m.buffer)}
                     ports={ports}
                   />
                 </div>,

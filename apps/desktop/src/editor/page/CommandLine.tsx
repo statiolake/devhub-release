@@ -20,6 +20,7 @@
 
 import {
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -27,7 +28,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { CommandLineEntryWire } from "../../ipc/contract";
-import { whoRuns } from "../../model/commandLine";
+import {
+  helpUsage,
+  readHead,
+  whoRuns,
+  type CommandDeclaration,
+} from "../../model/commandLine";
+import { fuzzyMatch } from "../../model/fuzzy";
 import {
   commandLineTable,
   type EditorCommandName,
@@ -88,14 +95,39 @@ export interface LineContext {
   readonly editorCommands: readonly EditorCommandName[];
   /** The lines of this kind typed before, oldest first (`:`: `commandHistory`). */
   readonly history: readonly string[];
-  /** With no target, a line naming DevHub's command: main reads it, and a refusal opens the line again with why. */
-  readonly runDevHub?: (line: string) => void;
+  /** With no target, a line DevHub runs (`line`; `typed`: as it was typed): main reads it, and a refusal opens the line again with why. */
+  readonly runDevHub?: (line: string, typed: string) => void;
   /** Closed without running; `refocus`: the keys go back (none: they went elsewhere). */
   readonly cancel: (refocus: boolean) => void;
   /** DevHub's commands for the line's own bindings. */
   readonly commands: BoundCommands;
   /** The registers and settings it shares: the Editor's, or the document's. */
   readonly shared: SharedServices;
+}
+
+/**
+ * The rows under a `:` line: the lines run before, newest first, each
+ * once, those that match what is typed (the picker's fuzzy scorer), the
+ * best match first and the newer of two alike.
+ */
+export function historyRows(
+  history: readonly string[],
+  typed: string,
+): readonly string[] {
+  const seen = new Set<string>();
+  const newest: string[] = [];
+  for (let at = history.length - 1; at >= 0; at--) {
+    const line = history[at]!;
+    if (line === "" || seen.has(line)) continue;
+    seen.add(line);
+    newest.push(line);
+  }
+  if (typed.trim() === "") return newest;
+  return newest
+    .map((line, at) => ({ line, at, match: fuzzyMatch(typed, line) }))
+    .filter((one) => one.match !== undefined)
+    .sort((a, b) => b.match!.score - a.match!.score || a.at - b.at)
+    .map((one) => one.line);
 }
 
 export function CommandLine({
@@ -123,6 +155,19 @@ export function CommandLine({
   const [edited, setEdited] = useState(false);
   const worn = theme !== undefined;
   const [serial, bump] = useReducer((n: number) => n + 1, 0);
+  // The `:` line is the picker over the lines run before: its rows, none
+  // selected as it opens, so `<CR>` runs what is typed.
+  const [typed, setTyped] = useState(start);
+  const [selected, setSelected] = useState(-1);
+  const [entries, setEntries] = useState<readonly CommandLineEntryWire[]>([]);
+  const rows = useMemo(
+    () => (kind === ":" ? historyRows(context.history, typed) : []),
+    [kind, context.history, typed],
+  );
+  const list = useRef({ rows, selected });
+  list.current = { rows, selected };
+  /** Run a row pressed with the pointer, as `<CR>` on it does. */
+  const run = useRef<((text: string) => void) | undefined>(undefined);
   // The context is fixed for the line's life: whoever draws the line again
   // (a notice, another modal) hands the same one.
   const made = useRef(context);
@@ -148,6 +193,7 @@ export function CommandLine({
     ctx.entries().then(
       (got) => {
         entries = got;
+        if (open) setEntries(got);
       },
       (failed: unknown) => {
         if (open)
@@ -164,6 +210,40 @@ export function CommandLine({
       }
       ctx.cancel(refocus);
     };
+    const choose = (to: number) => {
+      list.current = { ...list.current, selected: to };
+      setSelected(to);
+    };
+    const submit = (text: string) => {
+      // Run, not left: the keys going back to where it was opened are no
+      // blur that closes it (`leave`).
+      open = false;
+      if (kind === ":") commandTyped(text);
+      if (editor !== undefined) {
+        // The Editor runs it, and hands DevHub's to main (`DevHubLines`).
+        editor.handleLine(text);
+        editor.focus();
+        return;
+      }
+      if (kind !== ":")
+        throw new Error(`a ${kind} line was typed with no Editor`);
+      const runner = whoRuns(table(), text, false);
+      if (runner.kind === "refused") {
+        // Refused here: the line again, with why under it.
+        setAgain({ text, why: runner.message });
+        bump();
+        return;
+      }
+      if (ctx.runDevHub === undefined)
+        throw new Error("a line with no Editor has no DevHub to run it");
+      ctx.runDevHub(
+        runner.kind === "devhub" && runner.line !== undefined
+          ? runner.line
+          : text,
+        text,
+      );
+    };
+    run.current = submit;
     const line = new LineEditor({
       root: element,
       history: ctx.history,
@@ -172,30 +252,28 @@ export function CommandLine({
         kind === ":"
           ? lineCompleter(table, editor?.lineCompletion?.())
           : (_text, caret) => ({ from: caret, to: caret, items: [] }),
-      submit: (text) => {
-        // Run, not left: the keys going back to where it was opened are no
-        // blur that closes it (`leave`).
-        open = false;
-        if (kind === ":") commandTyped(text);
-        if (editor !== undefined) {
-          // The Editor runs it, and hands DevHub's to main (`DevHubLines`).
-          editor.handleLine(text);
-          editor.focus();
-          return;
-        }
-        if (kind !== ":")
-          throw new Error(`a ${kind} line was typed with no Editor`);
-        const runner = whoRuns(table(), text, false);
-        if (runner.kind === "refused") {
-          // Refused here: the line again, with why under it.
-          setAgain({ text, why: runner.message });
-          bump();
-          return;
-        }
-        if (ctx.runDevHub === undefined)
-          throw new Error("a line with no Editor has no DevHub to run it");
-        ctx.runDevHub(text);
-      },
+      submit,
+      ...(kind === ":"
+        ? {
+            list: {
+              move: (by) => {
+                const { rows, selected } = list.current;
+                if (rows.length === 0) return;
+                choose(
+                  selected < 0
+                    ? by > 0
+                      ? 0
+                      : rows.length - 1
+                    : (selected + by + rows.length) % rows.length,
+                );
+              },
+              selected: () => list.current.rows[list.current.selected],
+              clear: () => {
+                choose(-1);
+              },
+            },
+          }
+        : {}),
       cancel: () => {
         leave(true);
       },
@@ -203,6 +281,8 @@ export function CommandLine({
         setAgain(undefined);
         setFailure(undefined);
         setEdited(true);
+        setTyped(text);
+        choose(-1);
         editor?.lineEdited();
         editor?.previewSearch(kind, text);
       },
@@ -225,6 +305,7 @@ export function CommandLine({
     return () => {
       open = false;
       leaving.current = undefined;
+      run.current = undefined;
       taken?.();
       line.dispose();
     };
@@ -233,6 +314,17 @@ export function CommandLine({
   }, [kind, start, serial]);
 
   const search = kind !== ":";
+  // What the line would run: the selected row's command, else the one
+  // typed so far (a candidate selected in the menu is in the line).
+  const about = useMemo((): CommandDeclaration | undefined => {
+    if (kind !== ":") return undefined;
+    const table = commandLineTable(entries, {
+      commands: context.editorCommands,
+      here: context.target !== undefined,
+    });
+    return readHead(table, rows[selected] ?? typed).command;
+  }, [kind, entries, context, rows, selected, typed]);
+  const body = !search && (rows.length > 0 || about !== undefined);
   const notes = [
     search || edited ? undefined : note?.text,
     again?.why,
@@ -243,6 +335,7 @@ export function CommandLine({
       className="devhub-editor-page devhub-editor-cmdline"
       data-kind={search ? "search" : "command"}
       data-unworn={worn ? undefined : ""}
+      data-preview={about === undefined ? undefined : ""}
       onBlur={(event) => {
         // The keys went elsewhere (a click outside it, another region, a
         // sheet): closed, running nothing, as a quick input closes. A click
@@ -282,6 +375,65 @@ export function CommandLine({
           {notes.join("\n")}
         </div>
       )}
+      {body ? (
+        <div className="devhub-editor-cmdline-body">
+          <ul
+            className="devhub-editor-cmdline-history"
+            role="listbox"
+            aria-label="実行したコマンド"
+          >
+            {rows.map((row, at) => (
+              <li
+                key={row}
+                role="option"
+                aria-selected={at === selected}
+                data-current={at === selected ? "" : undefined}
+                className="mac-list-row devhub-editor-cmdline-row"
+                ref={
+                  at === selected
+                    ? (element) => {
+                        element?.scrollIntoView({ block: "nearest" });
+                      }
+                    : undefined
+                }
+                // A press runs the row; the keys stay in the line.
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                }}
+                onClick={() => run.current?.(row)}
+              >
+                {row}
+              </li>
+            ))}
+          </ul>
+          {about === undefined ? null : (
+            <aside
+              className="devhub-editor-cmdline-about"
+              aria-label="コマンドの説明"
+            >
+              <h3 className="devhub-editor-cmdline-about-name">{about.name}</h3>
+              {about.title === undefined ? null : (
+                <p className="devhub-editor-cmdline-about-title">
+                  {about.title}
+                </p>
+              )}
+              {about.english === undefined ? null : (
+                <p className="devhub-editor-cmdline-about-english">
+                  {about.english}
+                </p>
+              )}
+              <pre className="devhub-editor-cmdline-about-usage">
+                {helpUsage(about)}
+              </pre>
+              {about.keys === undefined || about.keys.length === 0 ? null : (
+                <p className="devhub-editor-cmdline-about-keys">
+                  {about.keys.join("、")}
+                </p>
+              )}
+            </aside>
+          )}
+        </div>
+      ) : null}
     </div>,
     lineLayer(document),
   );

@@ -24,7 +24,9 @@
 import {
 	DIRECTIONS,
 	type AskAnswer,
+	type CloseScope,
 	type Direction,
+	type NewPage,
 	type PaneCommandName,
 	type PaneRequest,
 	type PaneSelector,
@@ -36,6 +38,14 @@ import {
 } from "../../model/paneCommands.js";
 import { posix } from "node:path";
 import {
+	OWNED,
+	swapPartner,
+	type MoveTo,
+	type PageKind,
+	type WorkspaceLayout,
+	allowed,
+} from "../../model/layoutTree.js";
+import {
 	helpText,
 	readArgs,
 	type Invocation,
@@ -46,13 +56,21 @@ import {
 	type NamedWorkspace,
 } from "../../model/workspaceNames.js";
 import type { PaneOwners } from "./owners.js";
-import type {
-	KeyStroke,
-	NewTerminal,
-	PaneSize,
-	TerminalLayout,
-	TerminalPane,
+import {
+	EndRefused,
+	endLosses,
+	type KeyStroke,
+	type NewTerminal,
+	type Pane,
+	type PaneContext,
+	type PaneLayout,
+	type PaneProgram,
+	type PaneSize,
+	type PaneWhat,
+	type Variant,
+	variantWord,
 } from "./ports.js";
+import type { SessionRowWire } from "../../ipc/contract.js";
 import type { PtyServer } from "../pty/ptyServer.js";
 
 /** Who asks: the person, an Agent, or a program DevHub did not start. */
@@ -67,8 +85,11 @@ export interface PaneCaller {
 	readonly machine?: string;
 	/** The Workspace it runs in, when it runs in one. */
 	readonly workspaceId?: string;
-	/** The id of the pane the asking command runs in (`self`, its `DEVHUB_PANE`). */
-	readonly selfPane?: string;
+	/**
+	 * The asking command's controlling terminal, on `machine`: the pane
+	 * whose PTY's terminal it is, is `self`.
+	 */
+	readonly selfTty?: string;
 	/**
 	 * The folder the asking command ran in, on `machine`: a new terminal
 	 * starts there unless `--cwd` says, and a relative `--cwd` is read
@@ -79,23 +100,83 @@ export interface PaneCaller {
 	readonly stdin?: string;
 	/** The asking command went away: what it waits for is withdrawn. */
 	readonly gone?: AbortSignal;
+	/**
+	 * The person's own hand in the window (a key, a `:` line, the
+	 * Editor's window commands, a press on the tree's UI): a pane asked
+	 * for in a locked tab is refused, where one asked for on another's
+	 * behalf (an Agent, the CLI, an extension) is made in an ordinary tab;
+	 * and a close its kind refuses is the person's intent, so it becomes
+	 * the question (close anyway / cancel) where on another's behalf it is
+	 * refused unless forced (`closePanes`).
+	 */
+	readonly own?: boolean;
 }
 
 export interface PaneAnswer {
 	readonly message: string;
 	readonly data: unknown;
+	/**
+	 * Whether `message` is what was asked for (`--help`, `pane list`, `pane
+	 * asks`, `term capture`, what a `term wait` waited for, `term run`'s
+	 * output or its tab), which a person's `:` line or key shows; else it
+	 * only says that the change was made, which the person sees on screen,
+	 * so it is said to a caller that cannot see (the CLI, an Agent) and to
+	 * nobody else.
+	 */
+	readonly output: boolean;
+	/**
+	 * The person was asked and chose nothing (Escape, a click outside, the
+	 * row that keeps things as they are): nothing was done, and that is
+	 * their answer, not a failure. No caller reports it as one; one that
+	 * cannot see the window (the CLI) says `message` to whoever ran it.
+	 */
+	readonly declined?: true;
+}
+
+/**
+ * The person's own "no" to a question of the service's, on its way out of
+ * the request it was asked in: `PaneService.run` is the one place it ends,
+ * as the answer's `declined`.
+ */
+/** One question of the service's to the person (`PaneService.ask`). */
+interface AskOf {
+	readonly who: string;
+	readonly workspaceId: string;
+	readonly pane: string;
+	readonly what: string;
+	readonly title: string;
+	readonly question: string;
+	readonly rows: readonly AskRow[];
+	/** Rows that arrive while it stands, after `rows`. */
+	readonly later?: Promise<readonly AskRow[]>;
+}
+
+class Declined extends Error {
+	override readonly name = "Declined";
 }
 
 /** One question to the person, in the window. */
 export interface PaneQuestion {
 	readonly title: string;
 	readonly question: string;
-	readonly rows: readonly string[];
+	readonly rows: readonly PaneQuestionRow[];
+}
+
+/** A row of it: DevHub's words, and the same in English (`QuickPickRowWire.english`). */
+export interface PaneQuestionRow {
+	readonly label: string;
+	readonly english: string;
+	/** The second line: what else the row says. */
+	readonly detail?: string;
+	/** Why the row cannot be chosen: it is listed with the reason. */
+	readonly unavailable?: string;
+	/** The earlier session the row goes on with, previewed beside the list. */
+	readonly session?: SessionRowWire;
 }
 
 export interface PaneServicePorts {
-	/** Where the panes are, and the calls that place them. */
-	readonly layout: TerminalLayout;
+	/** Where the panes are, and the calls that pane them. */
+	readonly layout: PaneLayout;
 	/** The PTY server of the Workspace's machine: what runs in its panes. */
 	ptys(workspaceId: string): Promise<PtyServer>;
 	readonly owners: PaneOwners;
@@ -107,13 +188,20 @@ export interface PaneServicePorts {
 	agentName(agentId: string): string | undefined;
 	/** Something that should not happen, said where the person looks. */
 	anomaly(message: string): void;
-	/** The right area: show one of a Workspace's pages there, or hide it. */
+	/**
+	 * Agent `agentId` acts on a pane's page: named it, or opened it
+	 * (`AppModel.touchPage`, which the pane's look is drawn from).
+	 */
+	touched(workspaceId: string, pane: Pane, agentId: string): void;
+	/**
+	 * Show one of a Workspace's pages: its tree, its browser's tab in front
+	 * or its Editor at their panes (`AppController.showWorkspacePage`).
+	 */
 	showPage(
 		workspaceId: string,
 		page: "terminal" | "browser" | "editor",
 		focus: boolean,
-	): void;
-	hidePages(): boolean;
+	): Promise<void>;
 	/**
 	 * Put a question up in the window: the row chosen (0 first), -1 when it
 	 * was closed without one. `close` takes it down unanswered.
@@ -121,6 +209,11 @@ export interface PaneServicePorts {
 	ask(question: PaneQuestion): {
 		readonly answer: Promise<number>;
 		close(): void;
+		/**
+		 * Rows that were not at hand when it was put up, after the ones it
+		 * has (the rows shown keep their numbers).
+		 */
+		more(rows: readonly PaneQuestionRow[]): void;
 	};
 	readonly clock?: PaneClock;
 }
@@ -142,30 +235,92 @@ const REAL_CLOCK: PaneClock = {
 export const ASK_TIMEOUT_MS = 90_000;
 const POLL_MS = 250;
 
-const ASK_ROWS = [
-	"許可 (今回だけ)",
-	"許可 (このペインはこの相手に任せる)",
-	"拒否",
+/** One row of a question: the word that answers it from the CLI, and its label. */
+interface AskRow extends PaneQuestionRow {
+	readonly word: string;
+}
+
+/**
+ * What an act in a pane is, for who may do it (`mayAct`): `"run"` runs
+ * something in a terminal; `"arrange"` is anything else an Agent may do in
+ * a pane of its own.
+ */
+type PaneAct = "arrange" | "run";
+
+/** The question before an act the asker may not do on its own (`mayAct`). */
+const PERMISSION_ROWS: readonly (AskRow & { readonly word: AskAnswer })[] = [
+	{ word: "once", label: "許可 (今回だけ)", english: "Allow (This Once)" },
+	{
+		word: "pane",
+		label: "許可 (このペーンはこの相手に任せる)",
+		english: "Allow (Leave This Pane to This Asker)",
+	},
+	{ word: "deny", label: "拒否", english: "Deny" },
 ];
-const ANSWER_ROW: Readonly<Record<AskAnswer, number>> = {
-	once: 0,
-	pane: 1,
-	deny: 2,
+
+/** Each kind, as the person reads it in the window. */
+const KIND_LABELS: Readonly<Record<PageKind, string>> = {
+	terminal: "ターミナル",
+	agent: "エージェント",
+	editor: "エディタ",
+	browser: "ブラウザ",
+	page: "ページ",
+	group: "グループ",
+	board: "ボード",
 };
+
+/** The same, as a row's English name says it. */
+const KIND_ENGLISH: Readonly<Record<PageKind, string>> = {
+	terminal: "Terminal",
+	agent: "Agent",
+	editor: "Editor",
+	browser: "Browser",
+	page: "Page",
+	group: "Group",
+	board: "Board",
+};
+
+/** The question before closing what would lose something (the person's own close). */
+const CLOSE_ROWS: readonly AskRow[] = [
+	{ word: "close", label: "閉じる", english: "Close" },
+	{ word: "cancel", label: "閉じない", english: "Don't Close" },
+];
+
+/**
+ * A question another part of DevHub puts to the person through the
+ * service (`PaneService.question`): asked as the service's own are.
+ */
+export interface PersonQuestion {
+	/** Who asks, as the heading and `pane asks` say it. */
+	readonly who: string;
+	readonly workspaceId: string;
+	/** What it is about, where `pane asks` names a pane. */
+	readonly about: string;
+	/** What would be done, for `pane asks`. */
+	readonly what: string;
+	readonly title: string;
+	readonly question: string;
+	/** Its rows, each with the word that answers it from the CLI. */
+	readonly rows: readonly (PaneQuestionRow & { readonly word: string })[];
+}
 
 /** A question waiting for the person (`pane asks`). */
 export interface PendingAsk {
 	readonly id: string;
 	readonly who: string;
 	readonly workspaceId: string;
+	/** The pane it is about. */
 	readonly pane: string;
 	readonly what: string;
+	/** The words that answer it (`pane answer <id> <word>`). */
+	readonly words: readonly string[];
 	/** ms since the epoch. */
 	readonly since: number;
 }
 
 interface Waiting extends PendingAsk {
-	settle(answer: AskAnswer): void;
+	/** One of `words`; undefined: not answered (refused, gone, timed out). */
+	settle(answer: string | undefined): void;
 }
 
 /** What one actor is called in an owner record. */
@@ -184,6 +339,30 @@ export function actorKey(actor: PaneActor): string | undefined {
 function plainText(text: string): boolean {
 	// eslint-disable-next-line no-control-regex
 	return !/[\u0000-\u001f\u007f]/u.test(text);
+}
+
+/** The panes a close of `scope` takes, from `pane` (`CloseScope`). */
+function closeSet(
+	panes: readonly Pane[],
+	pane: Pane,
+	scope: CloseScope,
+): readonly Pane[] {
+	switch (scope) {
+		case "pane":
+			return [pane];
+		case "tab":
+			return panes.filter((one) => one.tab === pane.tab);
+		case "kind":
+			return panes.filter((one) => one.of === pane.of);
+	}
+}
+
+/** The pane `pane swap` takes when it is given none: the next in its split. */
+function layoutPartner(
+	layout: WorkspaceLayout | undefined,
+	pane: string,
+): string | undefined {
+	return layout === undefined ? undefined : swapPartner(layout, pane);
 }
 
 /** Keys that only edit or move, never run or stop anything. */
@@ -234,6 +413,20 @@ export function keyStrokes(words: readonly string[]): readonly KeyStroke[] {
 	);
 }
 
+/**
+ * The requests that read or write what a pane's page is — its program,
+ * its screen — and so read the pages first (`PaneService.panesOf`). Every
+ * other arranges the tree and reads the tree (`shown`); `list`, `wait` and
+ * `run` read as they go.
+ */
+const READS_PAGES: ReadonlySet<PaneRequest["kind"]> = new Set([
+	"type",
+	"keys",
+	"paste",
+	"capture",
+	"signal",
+]);
+
 export class PaneService {
 	private readonly clock: PaneClock;
 	private readonly waiting = new Map<string, Waiting>();
@@ -256,7 +449,7 @@ export class PaneService {
 		const read = readArgs(paneDeclaration(name), words);
 		if (read.kind === "help") {
 			const text = helpText(read.command);
-			return { message: text, data: { help: text } };
+			return { message: text, data: { help: text }, output: true };
 		}
 		if (read.kind !== "run") throw new Error(read.message);
 		return this.run(read.invocation, caller);
@@ -267,24 +460,25 @@ export class PaneService {
 		this.checkCaller(caller);
 		const request = paneRequest(invocation);
 		if ("error" in request) throw new Error(request.error);
-		// The questions and the right area are the window's, not a Workspace's.
+		// The questions are the window's, not a Workspace's.
 		if (request.kind === "asks") return asksAnswer(this.pendingAsks());
 		if (request.kind === "answer") return this.answer(request, caller);
-		if (request.kind === "hide") {
-			const hidden = this.ports.hidePages();
+		const workspace = this.workspaceFor(workspaceOf(invocation), caller);
+		try {
+			return await this.perform(
+				withFolder(withStdin(request, caller.stdin), caller, workspace),
+				workspace,
+				caller,
+			);
+		} catch (failure: unknown) {
+			if (!(failure instanceof Declined)) throw failure;
 			return {
-				message: hidden
-					? "The right area is hidden."
-					: "The right area was not shown.",
-				data: { hidden },
+				message: failure.message,
+				data: { declined: true },
+				output: false,
+				declined: true,
 			};
 		}
-		const workspace = this.workspaceFor(workspaceOf(invocation), caller);
-		return this.perform(
-			withFolder(withStdin(request, caller.stdin), caller, workspace),
-			workspace,
-			caller,
-		);
 	}
 
 	/** The questions waiting for the person. */
@@ -314,13 +508,11 @@ export class PaneService {
 		return findWorkspace(all, viewed, undefined);
 	}
 
-	private async panesOf(
-		workspace: NamedWorkspace,
-	): Promise<readonly TerminalPane[]> {
+	private async panesOf(workspace: NamedWorkspace): Promise<readonly Pane[]> {
 		const panes = await this.ports.layout.list(workspace.id);
 		if (panes === undefined || panes.length === 0)
 			throw new Error(
-				`${workspace.name} has no terminal yet: 'pane show terminal' starts it.`,
+				`${workspace.name} has nothing laid out: 'pane tab new' starts a terminal.`,
 			);
 		this.ports.owners.keepOnly(
 			workspace.id,
@@ -329,17 +521,57 @@ export class PaneService {
 		return panes;
 	}
 
+	/**
+	 * The Workspace's panes as the tree has them (`PaneLayout.known`): no
+	 * round trip, so what their pages are may be as old as the last
+	 * reading. Before the first reading, that reading.
+	 */
+	private async shown(workspace: NamedWorkspace): Promise<readonly Pane[]> {
+		const panes = this.ports.layout.known(workspace.id);
+		if (panes === undefined || panes.length === 0)
+			return this.panesOf(workspace);
+		this.ports.owners.keepOnly(
+			workspace.id,
+			panes.map((pane) => pane.id),
+		);
+		return panes;
+	}
+
+	/** The pane `selector` names; an Agent naming it touches its page. */
 	private find(
 		selector: PaneSelector,
-		panes: readonly TerminalPane[],
+		panes: readonly Pane[],
 		caller: PaneCaller,
-	): TerminalPane {
+		workspace: NamedWorkspace,
+	): Pane {
+		const pane = this.named(selector, panes, caller, workspace.machine);
+		this.touch(workspace, pane, caller);
+		return pane;
+	}
+
+	/** An Agent acting on a pane touches its page; anyone else, nothing. */
+	private touch(
+		workspace: NamedWorkspace,
+		pane: Pane,
+		caller: PaneCaller,
+	): void {
+		if (caller.actor.kind === "agent")
+			this.ports.touched(workspace.id, pane, caller.actor.agentId);
+	}
+
+	private named(
+		selector: PaneSelector,
+		panes: readonly Pane[],
+		caller: PaneCaller,
+		/** The Workspace's machine: a terminal named on another is not its. */
+		machine: string,
+	): Pane {
 		switch (selector.kind) {
 			case "id": {
 				const pane = panes.find((one) => one.id === selector.id);
 				if (pane === undefined)
 					throw new Error(
-						`there is no pane ${selector.id} in this Workspace's terminal ('pane list' lists them).`,
+						`there is no pane ${selector.id} in this Workspace ('pane list' lists them).`,
 					);
 				return pane;
 			}
@@ -348,16 +580,55 @@ export class PaneService {
 				if (pane === undefined) throw new Error("no pane has the keyboard.");
 				return pane;
 			}
+			case "page": {
+				const shows = panes.filter(
+					(one) => one.of === selector.of && one.page === selector.page,
+				);
+				const pane =
+					shows.find((one) => one.rendering.kind === "live") ?? shows[0];
+				if (pane === undefined)
+					throw new Error(
+						`no pane shows ${selector.of} ${selector.page} ('pane list' lists them).`,
+					);
+				return pane;
+			}
+			case "relative": {
+				const tab = panes.filter((one) => one.tabActive);
+				const at = tab.findIndex((one) => one.active);
+				if (at < 0) throw new Error("no pane has the keyboard.");
+				const count = tab.length;
+				switch (selector.which) {
+					case "next":
+						return tab[(at + 1) % count]!;
+					case "prev":
+						return tab[(at + count - 1) % count]!;
+					case "first":
+						return tab[0]!;
+					case "last":
+						return tab[count - 1]!;
+					case "back": {
+						const pane = tab.find((one) => one.previous === true);
+						if (pane === undefined)
+							throw new Error(
+								"back: no other pane of this tab has had the keyboard.",
+							);
+						return pane;
+					}
+				}
+				throw new Error(`there is no ${String(selector.which)} pane.`);
+			}
 			case "self": {
 				const pane =
-					caller.selfPane === undefined
+					caller.selfTty === undefined ||
+					caller.selfTty === "" ||
+					(caller.machine !== undefined && caller.machine !== machine)
 						? undefined
-						: panes.find((one) => one.id === caller.selfPane);
+						: panes.find((one) => one.program?.tty === caller.selfTty);
 				if (pane === undefined)
 					throw new Error(
 						caller.actor.kind === "agent"
-							? "self: an Agent's own pane is not a pane of the terminal; give a pane's id, or 'term run' / 'pane split' one of your own."
-							: "self: this devhub does not run in a pane of this Workspace's terminal.",
+							? "self: an Agent's own pane is not a pane of this Workspace; give a pane's id, or 'term run' / 'pane split' one of your own."
+							: "self: this devhub does not run in a pane of this Workspace.",
 					);
 				return pane;
 			}
@@ -371,13 +642,13 @@ export class PaneService {
 					(one) => paneWhere(one, tabPanes) === selector.where,
 				);
 				if (matches.length === 1) return matches[0]!;
-				const places = tabPanes
+				const listed = tabPanes
 					.map((one) => `${one.id} ${paneWhere(one, tabPanes)}`)
 					.join(", ");
 				throw new Error(
 					matches.length === 0
-						? `no pane is ${selector.where} there: ${places}.`
-						: `${selector.where} names ${String(matches.length)} panes; use an id: ${places}.`,
+						? `no pane is ${selector.where} there: ${listed}.`
+						: `${selector.where} names ${String(matches.length)} panes; use an id: ${listed}.`,
 				);
 			}
 		}
@@ -398,6 +669,21 @@ export class PaneService {
 	}
 
 	/**
+	 * An owner record in the window's words: the person reads Japanese
+	 * there, and the CLI's English (`ownerText`) only from the CLI.
+	 */
+	private ownerWords(owner: string | undefined): string {
+		if (owner === undefined) return "あなた";
+		const [kind, ...rest] = owner.split(":");
+		const name = rest.join(":");
+		if (kind !== "agent") return `${name} (DevHub の外)`;
+		const known = this.ports.agentName(name);
+		return known === undefined
+			? `DevHub が知らないエージェント (${name})`
+			: `エージェント ${known}`;
+	}
+
+	/**
 	 * An Agent's request names an Agent DevHub does not have (a stale or
 	 * made-up DEVHUB_ORIGIN): it stays guarded as an Agent, and is said once.
 	 */
@@ -411,58 +697,410 @@ export class PaneService {
 		);
 	}
 
-	private mayAct(caller: PaneCaller, pane: TerminalPane): boolean {
+	/**
+	 * Whether the caller may do `act` in `pane` without asking. The person
+	 * may do anything. Anyone else may arrange, stop or close what is its
+	 * own or was let to it; but running something in a terminal (`"run"`:
+	 * Return, a control key, a command) is never the caller's on its own
+	 * say, its own pane included (statiolake/project-items#272): only the
+	 * person's word lets it, this once or for the pane (`pane share`, or
+	 * "this pane" to the question).
+	 */
+	private mayAct(
+		caller: PaneCaller,
+		pane: Pane,
+		act: PaneAct = "arrange",
+	): boolean {
 		const key = actorKey(caller.actor);
 		if (key === undefined) return true;
-		return this.ports.owners.allows(pane.id, key);
+		return act === "run"
+			? this.ports.owners.granted(pane.id, key)
+			: this.ports.owners.allows(pane.id, key);
 	}
 
 	/** Go on when the caller may; else ask the person; throws on no. */
 	private async permit(
 		caller: PaneCaller,
 		workspace: NamedWorkspace,
-		pane: TerminalPane,
+		pane: Pane,
 		what: string,
+		act: PaneAct = "arrange",
 	): Promise<void> {
-		if (this.mayAct(caller, pane)) return;
+		if (this.mayAct(caller, pane, act)) return;
 		const key = actorKey(caller.actor)!;
-		const who = this.ownerText(key);
-		const answer = await this.ask(caller, {
-			who,
-			workspaceId: workspace.id,
+		const answer = await this.consent(caller, workspace, {
 			pane: pane.id,
 			what,
-			question: `${who} が ${workspace.name} のペイン ${pane.id} (${pane.command}, ${this.ownerText(this.ports.owners.owner(pane.id))}のもの) で次を行おうとしています: ${what}`,
+			// The pane by what its tab calls it, the id only on the CLI's line.
+			where: `${paneName(pane)} (${pane.program?.command ?? KIND_LABELS[pane.of]}、${this.ownerWords(this.ports.owners.owner(pane.id))}のもの)`,
 		});
 		if (answer === "pane") this.ports.owners.grant(workspace.id, pane.id, key);
-		if (answer === "deny")
-			throw new Error(
-				`the person did not allow it (${what} in their pane ${pane.id}); ask them, or use a pane of your own ('term run', 'pane split').`,
-			);
 	}
 
-	private async ask(
+	/**
+	 * A new terminal given a command runs it at once, so it is asked for
+	 * as Return is (`mayAct`'s "run"): the person's word before anything
+	 * is made, or none needed when the person asked for it themselves or
+	 * it starts only a shell. "This pane" lets the caller have the pane
+	 * once made (`grantOpened`). Throws on no.
+	 */
+	private async consentToRun(
 		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		what: PaneWhat,
+		where: string,
+	): Promise<boolean> {
+		if (!consented(caller, what) || what.kind !== "new") return false;
+		const { command, cwd } = what.terminal!;
+		const answer = await this.consent(caller, workspace, {
+			pane: "",
+			what: `コマンドを実行する: ${command.join(" ")}`,
+			where: `${where} (${cwd ?? "既定のフォルダ"})`,
+		});
+		return answer === "pane";
+	}
+
+	/** A new pane the person let the caller have (`consentToRun`'s "this pane"). */
+	private grantOpened(
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		opened: PaneAnswer,
+	): void {
+		const key = actorKey(caller.actor);
+		if (key === undefined) return;
+		const id = (opened.data as { pane: string }).pane;
+		this.ports.owners.grant(workspace.id, id, key);
+	}
+
+	/**
+	 * The one question before an act the caller may not do on its own
+	 * (`PERMISSION_ROWS`): "once" or "pane"; anything else throws.
+	 */
+	private async consent(
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
 		ask: {
-			readonly who: string;
-			readonly workspaceId: string;
 			readonly pane: string;
 			readonly what: string;
-			readonly question: string;
+			readonly where: string;
 		},
-	): Promise<AskAnswer> {
+	): Promise<"once" | "pane"> {
+		const key = actorKey(caller.actor)!;
+		const who = this.ownerWords(key);
+		const answer = await this.asked(caller, {
+			who: this.ownerText(key),
+			workspaceId: workspace.id,
+			pane: ask.pane,
+			what: ask.what,
+			title: `${who} の操作の確認`,
+			// The heading is one line, so what is asked leads; where, on the
+			// line under it.
+			question: `${who}: ${ask.what}\n${workspace.name} の${ask.where}`,
+			rows: PERMISSION_ROWS,
+		});
+		if (answer === "once" || answer === "pane") return answer;
+		throw new Error(
+			`the person did not allow it (${ask.what}${ask.pane === "" ? "" : ` in ${ask.pane}`}); do not ask again in a loop: ask them in your conversation.`,
+		);
+	}
+
+	/**
+	 * What goes in a new pane the person is asked to choose (`--choose`):
+	 * the one picker, a row for each thing that can be made (`variants`: a
+	 * terminal, an Agent of each profile, an Editor window, a browser tab),
+	 * each made at once when chosen, then the Workspace's things a pane may
+	 * show again (`showable`). A row's word answers it from the CLI
+	 * (`new:terminal`, `new:agent:<profile>`, `browser:<id>`). Throws when it
+	 * was not answered.
+	 */
+	private async choose(
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		pane: string,
+		where: string,
+	): Promise<PaneWhat> {
+		const what = `${where}に開くものを選ぶ`;
+		const made = [...this.ports.layout.variants(workspace.id)];
+		const shown = await this.ports.layout.showable(workspace.id);
+		const row = (one: Variant): AskRow => ({
+			word: variantWord(one),
+			label: one.label ?? `新しい${KIND_LABELS[one.of]}`,
+			english: one.english ?? `New ${KIND_ENGLISH[one.of]}`,
+			...(one.detail === undefined ? {} : { detail: one.detail }),
+			...(one.session === undefined ? {} : { session: one.session }),
+			...(one.unavailable === undefined
+				? {}
+				: { unavailable: one.unavailable }),
+		});
+		const rows: AskRow[] = [
+			...made.map(row),
+			...shown.map((one) => ({
+				word: `${one.of}:${one.page}`,
+				label: `${KIND_LABELS[one.of]}: ${one.label}`,
+				english: `${KIND_ENGLISH[one.of]}: ${one.label}`,
+			})),
+		];
+		// What can be gone on with (an Agent's earlier sessions) is read from
+		// the CLIs' own stores, which takes as long as they are large: the
+		// question is put up without waiting for it, and its rows arrive
+		// under the ones at hand. A listing that cannot be read is a row
+		// that says so, never a missing source.
+		const later = this.ports.layout.resumable(workspace.id).then(
+			(before): AskRow[] => {
+				made.push(...before);
+				return before.map(row);
+			},
+			(error: unknown): AskRow[] => [
+				{
+					word: "resume:unread",
+					label: "以前のセッション",
+					english: "Earlier Sessions",
+					unavailable: `読み取れませんでした: ${error instanceof Error ? error.message : String(error)}`,
+				},
+			],
+		);
+		const answer = await this.ask(caller, {
+			who: this.asker(caller),
+			workspaceId: workspace.id,
+			pane,
+			what,
+			title: `${workspace.name}: ${what}`,
+			question: `${workspace.name} の${where}に開くもの`,
+			rows,
+			later,
+		});
+		const variant = made.find(
+			(one) => one.unavailable === undefined && variantWord(one) === answer,
+		);
+		if (variant !== undefined) return variant.what;
+		const one = shown.find((each) => `${each.of}:${each.page}` === answer);
+		if (one !== undefined)
+			return { kind: "existing", of: one.of, page: one.page };
+		throw new Error(`nothing was chosen for the new pane (${where}).`);
+	}
+
+	/**
+	 * What a new pane shows (`split`, `tab new`): a terminal, by the one
+	 * rule — the shell, or the command given, in `--cwd`, else the asking
+	 * command's folder, else the folder of the pane it is made from (the
+	 * focused one's for a tab), else the Workspace's; a new one of the kind
+	 * `--kind` names; or, with `--choose`, what the person picks.
+	 */
+	private async newWhat(
+		page: NewPage,
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		from: Pane | undefined,
+		where: string,
+		tab: boolean,
+	): Promise<PaneWhat> {
+		if (page.kind === "choose")
+			return this.choose(caller, workspace, from?.id ?? "", where);
+		if (page.kind === "same") {
+			// Nothing laid out to be like: the first terminal, as `tab new`.
+			if (from === undefined)
+				return {
+					kind: "new",
+					of: "terminal",
+					terminal: { command: [], keep: false },
+				};
+			return this.ports.layout.same(workspace.id, from, tab);
+		}
+		if (page.kind !== "terminal") {
+			if (!this.ports.layout.makeable().includes(page.kind))
+				throw new Error(
+					`--kind ${page.kind}: a ${page.kind} is not made on demand; '--choose' offers the Workspace's own.`,
+				);
+			return {
+				kind: "new",
+				of: page.kind,
+				...("start" in page && page.start !== undefined
+					? { agent: page.start }
+					: {}),
+				...(page.kind === "editor"
+					? {
+							editor: {
+								...(page.buffer === undefined ? {} : { buffer: page.buffer }),
+								// Split from an Editor window: the new one takes its cursors.
+								...(from?.of === "editor" ? { from: from.page } : {}),
+							},
+						}
+					: {}),
+			};
+		}
+		// The one rule (`PaneContext`): in the context of the pane it is
+		// opened from, its folder unless `--cwd` names one.
+		return {
+			kind: "new",
+			of: "terminal",
+			terminal: this.terminalIn(
+				page,
+				from === undefined ? {} : this.ports.layout.context(workspace.id, from),
+			),
+		};
+	}
+
+	/** The terminal `page` asks for, started in `context` (`PaneContext`). */
+	private terminalIn(
+		page: Extract<NewPage, { readonly kind: "terminal" }>,
+		context: PaneContext,
+	): NewTerminal {
+		const cwd = page.cwd ?? context.cwd;
+		return {
+			command: page.command,
+			keep: page.keep,
+			...(cwd === undefined || cwd === "" ? {} : { cwd }),
+			// `--cwd` names a folder of the machine's: the machine's shell.
+			...(context.container === true && page.cwd === undefined
+				? { container: true as const }
+				: {}),
+		};
+	}
+
+	/**
+	 * `what`, said again once the panes are read (`FreshWhat`): it was
+	 * worked out from the tree as known so the pane could be laid out at
+	 * once, and where the new page starts is the folder its pane of origin
+	 * is in now. What the person chose, and a kind that is not made in a
+	 * pane's context, are what they were.
+	 */
+	private newAgain(
+		what: PaneWhat,
+		page: NewPage,
+		workspace: NamedWorkspace,
+		read: readonly Pane[],
+		from: string | undefined,
+		tab: boolean,
+	): PaneWhat {
+		const pane = read.find((one) => one.id === from);
+		if (pane === undefined || what.kind !== "new") return what;
+		if (page.kind === "same")
+			return this.ports.layout.same(workspace.id, pane, tab);
+		if (page.kind !== "terminal" || what.terminal === undefined) return what;
+		return {
+			...what,
+			terminal: this.terminalIn(
+				page,
+				this.ports.layout.context(workspace.id, pane),
+			),
+		};
+	}
+
+	/**
+	 * Close panes, all or none (`PaneLayout.close`): a kind that refuses
+	 * to end what it shows says what would be lost. Asked for on another's
+	 * behalf (the CLI, an Agent, an extension) that is the error, and
+	 * nothing closes unless forced; asked for by the person's own hand in
+	 * the window it is their intent, so it is the question (close anyway /
+	 * cancel), never a failure.
+	 */
+	private async closePanes(
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		panes: readonly Pane[],
+		force: boolean,
+		top = false,
+		alone = false,
+	): Promise<void> {
+		const ids = panes.map((pane) => pane.id);
+		try {
+			await this.ports.layout.close(workspace.id, ids, force, top, alone);
+		} catch (failure: unknown) {
+			if (!(failure instanceof EndRefused) || caller.own !== true)
+				throw failure;
+			const answer = await this.ask(caller, {
+				who: "you",
+				workspaceId: workspace.id,
+				pane: ids.join(" "),
+				what: "閉じると失われるものがあるペーンを閉じる",
+				title: `${workspace.name}: ペーンを閉じる`,
+				question: `閉じると、次のものが失われます\n${endLosses(failure.refusals)}`,
+				rows: CLOSE_ROWS,
+			});
+			// Kept, or left unanswered: the panes stay, as the person left them.
+			if (answer !== "close")
+				throw new Declined("Nothing was closed: the person kept the panes.");
+			await this.ports.layout.close(workspace.id, ids, true, top, alone);
+		}
+		for (const id of ids) this.ports.owners.forget(id);
+	}
+
+	/**
+	 * Put another part of DevHub's question to the person, as the service's
+	 * own are: in the window, and through `pane asks` / `pane answer` (the
+	 * person's only), no answer within `ASK_TIMEOUT_MS` being none. The
+	 * word of the row chosen; undefined when none was (dismissed, timed
+	 * out, `gone`).
+	 */
+	question(
+		ask: PersonQuestion,
+		gone?: AbortSignal,
+	): Promise<string | undefined> {
+		return this.asked(
+			{
+				actor: { kind: "person" },
+				...(gone === undefined ? {} : { gone }),
+			},
+			{
+				who: ask.who,
+				workspaceId: ask.workspaceId,
+				pane: ask.about,
+				what: ask.what,
+				title: ask.title,
+				question: ask.question,
+				rows: ask.rows,
+			},
+		);
+	}
+
+	/** Who asks a question, as its heading says: the person, or the Agent by name. */
+	private asker(caller: PaneCaller): string {
+		return caller.actor.kind === "person"
+			? "you"
+			: this.ownerText(actorKey(caller.actor)!);
+	}
+
+	/**
+	 * A question whose dismissal is an answer like its other rows (an
+	 * Agent's request the person did not allow): the word, or undefined.
+	 */
+	private async asked(
+		caller: PaneCaller,
+		ask: AskOf,
+	): Promise<string | undefined> {
+		try {
+			return await this.ask(caller, ask);
+		} catch (failure: unknown) {
+			if (failure instanceof Declined) return undefined;
+			throw failure;
+		}
+	}
+
+	/**
+	 * Put one question to the person and wait for one of its rows' words.
+	 * Dismissed by the person (Escape, a click outside), it throws
+	 * `Declined`; undefined is a question nobody answered (no window, the
+	 * caller gone, timed out).
+	 */
+	private async ask(
+		caller: PaneCaller,
+		ask: AskOf,
+	): Promise<string | undefined> {
 		const id = `q${String(this.nextAsk++)}`;
-		let settle!: (answer: AskAnswer) => void;
-		const settled = new Promise<AskAnswer>((resolve) => {
+		let settle!: (answer: string | undefined) => void;
+		const settled = new Promise<string | undefined>((resolve) => {
 			settle = resolve;
 		});
 		let done = false;
+		let declined = false;
+		const words = ask.rows.map((row) => row.word);
 		const waiting: Waiting = {
 			id,
 			who: ask.who,
 			workspaceId: ask.workspaceId,
 			pane: ask.pane,
 			what: ask.what,
+			words,
 			since: this.clock.now(),
 			settle: (answer) => {
 				if (done) return;
@@ -473,11 +1111,11 @@ export class PaneService {
 		};
 		this.waiting.set(id, waiting);
 		const onGone = () => {
-			waiting.settle("deny");
+			waiting.settle(undefined);
 		};
 		caller.gone?.addEventListener("abort", onGone);
 		const timer = this.clock.sleep(ASK_TIMEOUT_MS).then(() => {
-			waiting.settle("deny");
+			waiting.settle(undefined);
 		});
 		void timer;
 		// One question in the window at a time: a second would replace the first.
@@ -486,61 +1124,87 @@ export class PaneService {
 			let modal: ReturnType<PaneServicePorts["ask"]>;
 			try {
 				modal = this.ports.ask({
-					title: `${ask.who} の操作の確認 (${id})`,
-					question: `${ask.question}\nCLI からは: devhub --tell pane answer ${id} once|pane|deny`,
-					rows: ASK_ROWS,
+					// The person's screen: what is asked, and nothing for another
+					// reader. The CLI finds the question, its id and the words it
+					// takes through `pane asks`.
+					title: ask.title,
+					question: ask.question,
+					rows: ask.rows.map(({ word: _word, ...row }) => row),
 				});
 			} catch {
-				// No window to ask in: nobody can say yes.
-				waiting.settle("deny");
+				// No window to ask in: nobody can answer.
+				waiting.settle(undefined);
 				return;
 			}
 			void settled.then(() => {
 				modal.close();
 			});
+			void ask.later?.then((rows) => {
+				if (done || rows.length === 0) return;
+				words.push(...rows.map((one) => one.word));
+				modal.more(rows.map(({ word: _word, ...one }) => one));
+			});
 			const row = await Promise.race([modal.answer, settled.then(() => -1)]);
-			waiting.settle(
-				row === ANSWER_ROW.once
-					? "once"
-					: row === ANSWER_ROW.pane
-						? "pane"
-						: "deny",
-			);
+			// The sheet closed with no row, and not by this: the person's no.
+			if (!done && words[row] === undefined) declined = true;
+			waiting.settle(words[row]);
 		});
 		this.asking = shown.catch(() => undefined);
 		const answer = await settled;
 		caller.gone?.removeEventListener("abort", onGone);
+		if (declined)
+			throw new Declined(
+				`Nothing was done: the person chose nothing (${ask.what}).`,
+			);
 		return answer;
 	}
 
 	// --- doing it --------------------------------------------------------
 
 	private async perform(
-		request: Exclude<PaneRequest, { kind: "asks" | "answer" | "hide" }>,
+		request: Exclude<PaneRequest, { kind: "asks" | "answer" }>,
 		workspace: NamedWorkspace,
 		caller: PaneCaller,
 	): Promise<PaneAnswer> {
 		const port = this.ports.layout;
 		const ws = workspace.id;
-		const mine = actorKey(caller.actor);
+		// A request that arranges panes reads the tree, which is DevHub's own
+		// and at hand, so a key is answered in the next frame; one that reads
+		// or writes what a pane's page is (its program, its screen) reads the
+		// pages, a round trip to their backends (`READS_PAGES`).
+		const panesOf = READS_PAGES.has(request.kind)
+			? () => this.panesOf(workspace)
+			: () => this.shown(workspace);
 		const one = async (selector: PaneSelector) =>
-			this.find(selector, await this.panesOf(workspace), caller);
+			this.find(selector, await panesOf(), caller, workspace);
 		switch (request.kind) {
 			case "list":
 				return this.list(workspace, caller);
 			case "show":
-				this.ports.showPage(ws, request.page, request.focus);
+				await this.ports.showPage(ws, request.page, request.focus);
 				return {
 					message: `${workspace.name}'s ${request.page} is on screen.`,
 					data: { workspaceId: ws, page: request.page, focus: request.focus },
+					output: false,
 				};
 			case "split": {
-				if (request.resident.kind !== "terminal")
-					throw new Error(
-						`--${request.resident.kind}: only a terminal can be a pane yet; the Editor, the browser, an Agent and an extension's page join the layout in a later step (docs/decisions/layout.md).`,
-					);
-				const panes = await this.panesOf(workspace);
-				const of = this.find(request.of, panes, caller);
+				const panes = await panesOf();
+				const of = this.find(request.of, panes, caller, workspace);
+				// Before anything is asked: a refused press shows no picker.
+				if (caller.own === true) allowed(port.current(ws), "add", [of.id]);
+				const where = `${paneName(of)}の${directionWord(request.direction)}`;
+				const what = await this.newWhat(
+					request.page,
+					caller,
+					workspace,
+					of,
+					where,
+					false,
+				);
+				// What the person picked (`--choose`) is theirs already.
+				const asked = request.page.kind !== "choose" && consented(caller, what);
+				const grant =
+					asked && (await this.consentToRun(caller, workspace, what, where));
 				const size: PaneSize | undefined =
 					request.size === undefined
 						? undefined
@@ -550,49 +1214,216 @@ export class PaneService {
 				const id = await port.split(ws, of.id, request.direction, {
 					...(size === undefined ? {} : { size }),
 					focus: request.focus,
-					terminal: request.resident,
+					...(request.bound === true ? { bound: true } : {}),
+					what,
+					fresh: (read) =>
+						asked
+							? what
+							: this.newAgain(
+									what,
+									request.page,
+									workspace,
+									read,
+									of.id,
+									false,
+								),
 				});
-				return this.opened(workspace, id, mine, "split");
+				const opened = await this.opened(workspace, id, caller, "split");
+				if (grant) this.grantOpened(caller, workspace, opened);
+				return opened;
 			}
 			case "tab-new": {
-				await this.panesOf(workspace);
+				// With nothing laid out (nothing yet, or its panes lost) it is the first.
+				const panes =
+					this.ports.layout.known(ws) ??
+					(await this.ports.layout.list(ws)) ??
+					[];
+				const from = panes.find((one) => one.tabActive && one.active);
+				const what = await this.newWhat(
+					request.page,
+					caller,
+					workspace,
+					from,
+					"新しいタブ",
+					true,
+				);
+				// What the person picked (`--choose`) is theirs already.
+				const asked = request.page.kind !== "choose" && consented(caller, what);
+				const grant =
+					asked &&
+					(await this.consentToRun(caller, workspace, what, "新しいタブ"));
 				const id = await port.newTab(ws, {
 					focus: request.focus,
-					terminal: request.resident,
+					what,
+					fresh: (read) =>
+						asked
+							? what
+							: this.newAgain(
+									what,
+									request.page,
+									workspace,
+									read,
+									from?.id,
+									true,
+								),
 				});
-				return this.opened(workspace, id, mine, "tab");
+				const opened = await this.opened(workspace, id, caller, "tab");
+				if (grant) this.grantOpened(caller, workspace, opened);
+				return opened;
 			}
+			case "tab-rename":
+				await panesOf();
+				await port.renameTab(ws, request.name);
+				return done(
+					request.name.trim() === ""
+						? "The tab on screen is called by its pane again."
+						: `The tab on screen is ${request.name.trim()}.`,
+				);
 			case "tab-select":
-				await this.panesOf(workspace);
+				await panesOf();
 				await port.selectTab(ws, request.tab);
 				return done(`Tab ${String(request.tab)} is on screen.`);
 			case "tab-move":
-				await this.panesOf(workspace);
+				await panesOf();
 				await port.moveTab(ws, request.to);
-				return done(`The tab on screen is tab ${String(request.to)} now.`);
+				return done(
+					typeof request.to === "number"
+						? `The tab on screen is tab ${String(request.to)} now.`
+						: `The tab on screen moved one pane ${request.to === "next" ? "on" : "back"}.`,
+				);
+			case "tab-join": {
+				const panes = await this.panesOf(workspace);
+				const of = request.of === undefined ? undefined : await one(request.of);
+				// Its panes all move: each is asked for as a move is.
+				for (const pane of panes.filter((p) => p.tab === request.tab))
+					await this.permit(
+						caller,
+						workspace,
+						pane,
+						`タブ ${String(request.tab)} を別のタブへまとめる`,
+					);
+				await port.joinTab(ws, request.tab, request.side, of?.id);
+				return done(
+					of === undefined
+						? `Tab ${String(request.tab)} joined the tab on screen, at its ${request.side} edge.`
+						: `Tab ${String(request.tab)} went ${request.side} of ${of.id}.`,
+				);
+			}
+			case "focus-choose": {
+				const panes = await panesOf();
+				const what = "移動先のペーンを選ぶ";
+				const answer = await this.ask(caller, {
+					who: this.asker(caller),
+					workspaceId: ws,
+					pane: "",
+					what,
+					title: `${workspace.name}: ${what}`,
+					question: `${workspace.name} のタブとペーン`,
+					rows: panes.map((pane) => ({
+						word: pane.id,
+						label: `タブ ${String(pane.tab)}: ${paneName(pane)}`,
+						english: `Tab ${String(pane.tab)}: ${paneName(pane)}`,
+					})),
+				});
+				const pane = panes.find((each) => each.id === answer);
+				if (pane === undefined) throw new Error("no pane was chosen.");
+				await port.focus(ws, pane.id);
+				return done(`${pane.id} has the keyboard.`, pane.id);
+			}
+			case "move-choose": {
+				const pane = await one(request.pane);
+				const panes = await panesOf();
+				const tabs = [...new Set(panes.map((each) => each.tab))]
+					.filter((tab) => tab !== pane.tab)
+					.sort((a, b) => a - b);
+				const what = `${paneName(pane)}の移動先のタブを選ぶ`;
+				const answer = await this.ask(caller, {
+					who: this.asker(caller),
+					workspaceId: ws,
+					pane: pane.id,
+					what,
+					title: `${workspace.name}: ${what}`,
+					question: `${workspace.name} の${paneName(pane)}を移すタブ`,
+					rows: [
+						...tabs.map((tab) => ({
+							word: `t${String(tab)}`,
+							label: `タブ ${String(tab)}: ${panes
+								.filter((each) => each.tab === tab)
+								.map(paneName)
+								.join(" ")}`,
+							english: `Tab ${String(tab)}`,
+						})),
+						{ word: "new-tab", label: "新しいタブ", english: "New Tab" },
+					],
+				});
+				const to =
+					answer === "new-tab"
+						? ("new-tab" as const)
+						: tabs
+								.filter((tab) => `t${String(tab)}` === answer)
+								.map((tab) => ({ tab }))[0];
+				if (to === undefined) throw new Error("no tab was chosen.");
+				await this.permit(
+					caller,
+					workspace,
+					pane,
+					`ペーンを動かす (${moveText(to)})`,
+				);
+				await port.move(ws, pane.id, to);
+				return done(`${pane.id} moved ${moveText(to)}.`, pane.id);
+			}
 			case "focus": {
 				const pane = await one(request.pane);
 				await port.focus(ws, pane.id);
 				return done(`${pane.id} has the keyboard.`, pane.id);
 			}
 			case "go":
-				await this.panesOf(workspace);
+				await panesOf();
 				await port.go(ws, request.direction);
 				return done(`The keyboard went ${request.direction}.`);
 			case "move": {
 				const pane = await one(request.pane);
+				const to =
+					typeof request.to === "object" && "beside" in request.to
+						? {
+								beside: (await one(request.to.beside)).id,
+								side: request.to.side,
+							}
+						: request.to;
 				await this.permit(
 					caller,
 					workspace,
 					pane,
-					`ペインを動かす (${moveText(request.to)})`,
+					`ペーンを動かす (${moveText(to)})`,
 				);
-				await port.move(ws, pane.id, request.to);
-				return done(`${pane.id} moved ${moveText(request.to)}.`, pane.id);
+				await port.move(ws, pane.id, to);
+				return done(`${pane.id} moved ${moveText(to)}.`, pane.id);
+			}
+			case "swap": {
+				const pane = await one(request.pane);
+				const partner =
+					request.with === undefined
+						? layoutPartner(port.current(ws), pane.id)
+						: (await one(request.with)).id;
+				if (partner === undefined)
+					throw new Error(
+						`${pane.id} is alone in its tab: name the pane to swap it with (--with).`,
+					);
+				const other = await one({ kind: "id", id: partner });
+				await this.permit(caller, workspace, pane, "ペーンを入れ替える");
+				await this.permit(caller, workspace, other, "ペーンを入れ替える");
+				await port.swap(ws, pane.id, other.id);
+				return done(`${pane.id} and ${other.id} swapped panes.`, pane.id);
+			}
+			case "rotate": {
+				const pane = await one(request.pane);
+				await this.permit(caller, workspace, pane, "ペーンを回す");
+				await port.rotate(ws, pane.id, request.reverse);
+				return done(`The split holding ${pane.id} rotated.`, pane.id);
 			}
 			case "resize": {
 				const pane = await one(request.pane);
-				await this.permit(caller, workspace, pane, "ペインの大きさを変える");
+				await this.permit(caller, workspace, pane, "ペーンの大きさを変える");
 				await port.resize(ws, pane.id, {
 					...(request.width === undefined
 						? {}
@@ -604,19 +1435,63 @@ export class PaneService {
 				return done(`${pane.id} resized.`, pane.id);
 			}
 			case "equalize": {
-				const panes = await this.panesOf(workspace);
+				const panes = await panesOf();
 				for (const pane of panes.filter((p) => p.tabActive))
 					if (!this.mayAct(caller, pane)) {
 						await this.permit(
 							caller,
 							workspace,
 							pane,
-							"タブのペインを等分する",
+							"タブのペーンを等分する",
 						);
 						break;
 					}
 				await port.equalize(ws);
 				return done("The panes of the tab on screen are equal.");
+			}
+			case "broadcast": {
+				const panes = await panesOf();
+				const inTab = panes.filter((p) =>
+					request.tab === undefined ? p.tabActive : p.tab === request.tab,
+				);
+				// What the person types there would go to panes that are theirs.
+				for (const pane of inTab)
+					if (!this.mayAct(caller, pane)) {
+						await this.permit(
+							caller,
+							workspace,
+							pane,
+							"タブのターミナルへの同時入力を切り替える",
+						);
+						break;
+					}
+				const on = await port.broadcast(ws, request.tab, request.to);
+				const which =
+					request.tab === undefined
+						? "the tab on screen"
+						: `tab ${String(request.tab)}`;
+				return done(
+					on
+						? `Broadcast is on in ${which}: what the person types in one of its terminals goes to all of them.`
+						: `Broadcast is off in ${which}.`,
+				);
+			}
+			case "switch": {
+				const pane = await one(request.pane);
+				await this.permit(caller, workspace, pane, "ペーンに映すものを替える");
+				await port.retarget(ws, pane.id, request.to);
+				return done(`${pane.id} shows ${pane.of} ${request.to}.`, pane.id);
+			}
+			case "detach": {
+				const pane = await one(request.pane);
+				await this.permit(
+					caller,
+					workspace,
+					pane,
+					"ペーンに重ねたものを隣に出す",
+				);
+				await port.detach(ws, pane.id);
+				return done(`${pane.id} is a pane of its own.`, pane.id);
 			}
 			case "zoom": {
 				const pane = await one(request.pane);
@@ -624,28 +1499,44 @@ export class PaneService {
 					caller,
 					workspace,
 					pane,
-					"ペインをタブいっぱいにする / 戻す",
+					"ペーンをタブいっぱいにする / 戻す",
 				);
 				await port.zoom(ws, pane.id);
 				return done(
 					pane.zoomed
-						? `${pane.id} is back in its place.`
+						? `${pane.id} is back in its pane.`
 						: `${pane.id} fills its tab.`,
 					pane.id,
 				);
 			}
 			case "close": {
 				const pane = await one(request.pane);
-				await this.permit(
+				const all = await panesOf();
+				const closing = closeSet(all, pane, request.scope);
+				if (closing.length === 0)
+					throw new Error(
+						`${pane.id}'s tab is the only one: nothing else to close.`,
+					);
+				for (const one of closing)
+					await this.permit(
+						caller,
+						workspace,
+						one,
+						OWNED[one.of]
+							? `ペーンを閉じる (${one.program?.command ?? KIND_LABELS[one.of]} が終わる)`
+							: "ペーンを閉じる",
+					);
+				await this.closePanes(
 					caller,
 					workspace,
-					pane,
-					`ペインを閉じる (${pane.command} が終わる)`,
+					closing,
+					request.force,
+					request.top,
+					request.alone,
 				);
-				await (await this.ports.ptys(ws)).kill(pane.id);
-				await port.closed(ws, pane.id);
-				this.ports.owners.forget(pane.id);
-				return done(`${pane.id} is closed.`, pane.id);
+				return closing.length === 1
+					? done(`${closing[0]!.id} is closed.`, closing[0]!.id)
+					: done(`${closing.map((one) => one.id).join(", ")} are closed.`);
 			}
 			case "share": {
 				if (caller.actor.kind !== "person")
@@ -662,13 +1553,14 @@ export class PaneService {
 				);
 			}
 			case "type": {
-				const pane = await this.live(await one(request.pane));
+				const pane = this.live(await one(request.pane));
 				if (!plainText(request.text))
 					await this.permit(
 						caller,
 						workspace,
 						pane,
 						`制御文字を含む文字を打つ: ${visible(request.text)}`,
+						"run",
 					);
 				await (
 					await this.ports.ptys(ws)
@@ -676,7 +1568,7 @@ export class PaneService {
 				return done(`Typed into ${pane.id}.`, pane.id);
 			}
 			case "keys": {
-				const pane = await this.live(await one(request.pane));
+				const pane = this.live(await one(request.pane));
 				const keys = keyStrokes(request.keys);
 				if (keys.length === 0) throw new Error("keys takes at least one key.");
 				const risky = keys.filter((key) => !harmless(key));
@@ -686,6 +1578,7 @@ export class PaneService {
 						workspace,
 						pane,
 						`キーを押す: ${keys.map((key) => key.spelled).join(" ")}`,
+						"run",
 					);
 				await (
 					await this.ports.ptys(ws)
@@ -696,13 +1589,14 @@ export class PaneService {
 				);
 			}
 			case "paste": {
-				const pane = await this.live(await one(request.pane));
+				const pane = this.live(await one(request.pane));
 				if (!plainText(request.text.replace(/\t/gu, "")))
 					await this.permit(
 						caller,
 						workspace,
 						pane,
 						`改行や制御文字を含む文字を貼り付ける: ${visible(request.text)}`,
+						"run",
 					);
 				await (
 					await this.ports.ptys(ws)
@@ -711,25 +1605,26 @@ export class PaneService {
 			}
 			case "capture": {
 				const pane = await one(request.pane);
+				programOf(pane);
 				const text = await this.capture(
 					ws,
 					pane.id,
 					request.range,
 					request.ansi,
 				);
-				return { message: text, data: { pane: pane.id, text } };
+				return { message: text, data: { pane: pane.id, text }, output: true };
 			}
 			case "wait":
 				return this.wait(workspace, request, caller);
 			case "run":
 				return this.runCommand(workspace, request, caller);
 			case "signal": {
-				const pane = await this.live(await one(request.pane));
+				const pane = this.live(await one(request.pane));
 				await this.permit(
 					caller,
 					workspace,
 					pane,
-					`シグナル ${request.signal} を送る (${pane.command} へ)`,
+					`シグナル ${request.signal} を送る (${pane.program.command} へ)`,
 				);
 				await (await this.ports.ptys(ws)).signal(pane.id, request.signal);
 				return done(
@@ -753,10 +1648,15 @@ export class PaneService {
 			throw new Error(
 				`there is no question ${request.ask} waiting ('pane asks' lists them).`,
 			);
+		if (!waiting.words.includes(request.answer))
+			throw new Error(
+				`${request.answer} does not answer ${request.ask}: ${waiting.words.join(", ")} ${waiting.words.length === 1 ? "does" : "do"}.`,
+			);
 		waiting.settle(request.answer);
 		return {
 			message: `Answered ${request.ask}: ${request.answer}.`,
 			data: { ask: request.ask, answer: request.answer },
+			output: false,
 		};
 	}
 
@@ -783,21 +1683,24 @@ export class PaneService {
 		return kept.join("\n");
 	}
 
-	private async live(pane: TerminalPane): Promise<TerminalPane> {
-		if (pane.dead)
+	/** A pane whose program runs: what `term` types into and signals. */
+	private live(pane: Pane): Pane & { readonly program: PaneProgram } {
+		const program = programOf(pane);
+		if (program.dead)
 			throw new Error(
-				`${pane.id}'s program has ended (${endText(pane)}): nothing reads what is sent to it.`,
+				`${pane.id}'s program has ended (${endText(program)}): nothing reads what is sent to it.`,
 			);
-		return pane;
+		return { ...pane, program };
 	}
 
-	/** A pane just opened: the caller's, and said by its id. */
+	/** A pane just opened: the caller's, touched by it, and said by its id. */
 	private async opened(
 		workspace: NamedWorkspace,
 		id: string,
-		owner: string | undefined,
+		caller: PaneCaller,
 		how: "split" | "tab",
 	): Promise<PaneAnswer> {
+		const owner = actorKey(caller.actor);
 		const pane = (await this.panesOf(workspace)).find((one) => one.id === id);
 		if (pane === undefined)
 			throw new Error(
@@ -805,9 +1708,11 @@ export class PaneService {
 			);
 		if (owner !== undefined)
 			this.ports.owners.setOwner(workspace.id, pane.id, owner);
+		this.touch(workspace, pane, caller);
 		return {
-			message: `${pane.id}: a new ${how === "split" ? "pane" : "tab"} (${pane.command}).`,
+			message: `${pane.id}: a new ${how === "split" ? "pane" : "tab"} (${pane.program?.command ?? pane.of}).`,
 			data: { pane: pane.id, tab: pane.tab },
+			output: false,
 		};
 	}
 
@@ -823,22 +1728,30 @@ export class PaneService {
 		const described = panes.map((pane) => {
 			const tabPanes = panes.filter((one) => one.tab === pane.tab);
 			const owner = this.ports.owners.owner(pane.id);
+			const program = pane.program;
 			return {
 				id: pane.id,
+				kind: pane.of,
+				page: pane.page,
+				label: pane.label,
+				dimmed: pane.rendering.kind === "dimmed",
 				tab: pane.tab,
 				where: paneWhere(pane, tabPanes),
 				onScreen: pane.tabActive,
 				focused: pane.tabActive && pane.active,
 				zoomed: pane.zoomed,
+				bound: pane.bound ?? null,
+				locked: pane.locked === true,
+				broadcast: pane.broadcast === true,
 				width: pane.width,
 				height: pane.height,
-				command: pane.command,
-				argv: pane.argv ?? null,
-				title: pane.title,
-				cwd: pane.cwd,
-				dead: pane.dead,
-				exitStatus: pane.exitStatus ?? null,
-				exitSignal: pane.exitSignal ?? null,
+				command: program?.command ?? null,
+				argv: program?.argv ?? null,
+				title: program?.title ?? null,
+				cwd: program?.cwd ?? null,
+				dead: program?.dead ?? false,
+				exitStatus: program?.exitStatus ?? null,
+				exitSignal: program?.exitSignal ?? null,
 				owner: owner ?? "person",
 				yours: owner === mine || (mine === undefined && owner === undefined),
 				mayAct: this.mayAct(caller, pane),
@@ -848,16 +1761,17 @@ export class PaneService {
 		for (const tab of tabs) {
 			const inTab = described.filter((pane) => pane.tab === tab);
 			lines.push(
-				`t${String(tab)}${inTab[0]?.onScreen === true ? " (on screen)" : ""}`,
+				`t${String(tab)}${inTab[0]?.onScreen === true ? " (on screen)" : ""}${inTab.some((pane) => pane.broadcast) ? " (broadcast: typing in one terminal goes to all of its terminals)" : ""}`,
 			);
 			for (const pane of inTab)
 				lines.push(
-					`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${(pane.dead ? `(ended: ${endText(panes.find((p) => p.id === pane.id)!)})` : (pane.argv ?? pane.command)).padEnd(24)} ${pane.cwd}  ${pane.yours ? "yours" : this.ownerText(this.ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (shared with you)" : ""}`,
+					`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)} ${pane.cwd ?? ""}  ${pane.yours ? "yours" : this.ownerText(this.ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (shared with you)" : ""}`,
 				);
 		}
 		return {
 			message: lines.join("\n"),
 			data: { workspaceId: workspace.id, tabs: tabs.length, panes: described },
+			output: true,
 		};
 	}
 
@@ -871,7 +1785,9 @@ export class PaneService {
 			request.pane,
 			await this.panesOf(workspace),
 			caller,
+			workspace,
 		);
+		programOf(first);
 		const until = this.clock.now() + request.timeoutSeconds * 1000;
 		const pattern =
 			request.until.kind === "text"
@@ -886,15 +1802,17 @@ export class PaneService {
 				(one) => one.id === first.id,
 			);
 			if (request.until.kind === "exit") {
-				if (pane === undefined || pane.dead)
+				const program = pane === undefined ? undefined : programOf(pane);
+				if (program === undefined || program.dead)
 					return {
-						message: `${first.id} ended${pane === undefined ? " and closed" : ` (${endText(pane)})`}.`,
+						message: `${first.id} ended${program === undefined ? " and closed" : ` (${endText(program)})`}.`,
 						data: {
 							pane: first.id,
 							ended: true,
-							exitStatus: pane?.exitStatus ?? null,
-							exitSignal: pane?.exitSignal ?? null,
+							exitStatus: program?.exitStatus ?? null,
+							exitSignal: program?.exitSignal ?? null,
 						},
+						output: true,
 					};
 			} else {
 				if (pane === undefined)
@@ -906,6 +1824,7 @@ export class PaneService {
 						return {
 							message: `${first.id} shows ${JSON.stringify(found[0])}.`,
 							data: { pane: first.id, match: found[0] },
+							output: true,
 						};
 				} else if (request.until.kind === "idle") {
 					if (text !== last) {
@@ -918,6 +1837,7 @@ export class PaneService {
 						return {
 							message: `${first.id} has been quiet for ${String(request.until.seconds)} s.`,
 							data: { pane: first.id, idle: true },
+							output: true,
 						};
 				}
 			}
@@ -948,20 +1868,26 @@ export class PaneService {
 			// Kept until read: its last screen and exit status are the answer.
 			keep: true,
 		};
+		const what: PaneWhat = { kind: "new", of: "terminal", terminal };
+		const grant = await this.consentToRun(
+			caller,
+			workspace,
+			what,
+			"新しいタブ",
+		);
 		const opened = await this.opened(
 			workspace,
-			await port.newTab(workspace.id, {
-				focus: false,
-				terminal,
-			}),
-			actorKey(caller.actor),
+			await port.newTab(workspace.id, { focus: false, what }),
+			caller,
 			"tab",
 		);
+		if (grant) this.grantOpened(caller, workspace, opened);
 		const id = (opened.data as { pane: string }).pane;
 		if (request.detach)
 			return {
 				message: `${id}: ${request.command.join(" ")} runs in a tab of its own ('term capture ${id}', 'term wait ${id} --exit', 'pane close ${id}').`,
 				data: { pane: id, detached: true },
+				output: true,
 			};
 		const until = this.clock.now() + request.timeoutSeconds * 1000;
 		for (;;) {
@@ -972,23 +1898,25 @@ export class PaneService {
 				throw new Error(
 					`${id} closed before its command ended: its output is gone.`,
 				);
-			if (pane.dead) {
+			const program = programOf(pane);
+			if (program.dead) {
 				const output = trimEnd(
 					await this.capture(workspace.id, pane.id, "all", false),
 				);
 				if (!request.keep) {
-					await (await this.ports.ptys(workspace.id)).kill(id);
-					await port.closed(workspace.id, id);
+					// Its command ended: nothing of it is lost.
+					await port.close(workspace.id, [id], false);
 					this.ports.owners.forget(id);
 				}
 				return {
-					message: `${output}\n[${endText(pane)}${request.keep ? `; kept as ${id}` : ""}]`,
+					message: `${output}\n[${endText(program)}${request.keep ? `; kept as ${id}` : ""}]`,
 					data: {
 						pane: request.keep ? id : null,
 						output,
-						exitStatus: pane.exitStatus ?? null,
-						exitSignal: pane.exitSignal ?? null,
+						exitStatus: program.exitStatus ?? null,
+						exitSignal: program.exitSignal ?? null,
 					},
+					output: true,
 				};
 			}
 			if (caller.gone?.aborted === true || this.clock.now() >= until)
@@ -1001,6 +1929,18 @@ export class PaneService {
 }
 
 // --- small things ----------------------------------------------------------
+
+/**
+ * Whether what a new pane runs was put to the person (`consentToRun`): then
+ * it is made as they allowed it, not read again from its pane of origin.
+ */
+function consented(caller: PaneCaller, what: PaneWhat): boolean {
+	return (
+		actorKey(caller.actor) !== undefined &&
+		what.kind === "new" &&
+		(what.terminal?.command.length ?? 0) > 0
+	);
+}
 
 function withStdin<R extends PaneRequest>(
 	request: R,
@@ -1048,12 +1988,12 @@ function withFolder<R extends PaneRequest>(
 	switch (request.kind) {
 		case "split":
 		case "tab-new": {
-			if (request.resident.kind !== "terminal") return request;
-			const cwd = terminalFolder(request.resident.cwd, caller, workspace);
-			const { cwd: _given, ...rest } = request.resident;
+			if (request.page.kind !== "terminal") return request;
+			const cwd = terminalFolder(request.page.cwd, caller, workspace);
+			const { cwd: _given, ...rest } = request.page;
 			return {
 				...request,
-				resident: { ...rest, ...(cwd === undefined ? {} : { cwd }) },
+				page: { ...rest, ...(cwd === undefined ? {} : { cwd }) },
 			} as unknown as R;
 		}
 		case "run": {
@@ -1077,20 +2017,43 @@ function sized(spec: SizeSpec, now: number): PaneSize {
 	}
 }
 
-function moveText(
-	to: Direction | "new-tab" | { readonly tab: number },
-): string {
-	if (typeof to === "object") return `into tab ${String(to.tab)}`;
+function moveText(to: MoveTo): string {
+	if (typeof to === "object" && "beside" in to)
+		return `${to.side} of ${to.beside}`;
+	if (typeof to === "object")
+		return to.side === undefined
+			? `into tab ${String(to.tab)}`
+			: `to the ${to.side} edge of tab ${String(to.tab)}`;
 	if (to === "new-tab") return "to a tab of its own";
 	return (DIRECTIONS as readonly string[]).includes(to)
 		? `to the ${to} edge`
 		: to;
 }
 
-function endText(pane: TerminalPane): string {
-	if (pane.exitSignal !== undefined) return `ended by ${pane.exitSignal}`;
-	if (pane.exitStatus !== undefined) return `exit ${String(pane.exitStatus)}`;
+function endText(program: PaneProgram): string {
+	if (program.exitSignal !== undefined) return `ended by ${program.exitSignal}`;
+	if (program.exitStatus !== undefined)
+		return `exit ${String(program.exitStatus)}`;
 	return "ended";
+}
+
+/** What runs in a pane whose page is a program in a terminal; throws for another. */
+function programOf(pane: Pane): PaneProgram {
+	if (pane.program === undefined)
+		throw new Error(
+			`${pane.id} is ${KIND_LABELS[pane.of]} (${pane.of}), not a program in a terminal: 'term' acts on a terminal's pane.`,
+		);
+	return pane.program;
+}
+
+/** What `pane list` says a pane shows: its program, or its kind and label. */
+function paneLine(pane: Pane): string {
+	const program = pane.program;
+	if (program === undefined)
+		return `${pane.of}: ${pane.label}${pane.rendering.kind === "dimmed" ? ` (shown in ${pane.rendering.at})` : ""}`;
+	return program.dead
+		? `(ended: ${endText(program)})`
+		: (program.argv ?? program.command);
 }
 
 function visible(text: string): string {
@@ -1106,6 +2069,7 @@ function done(message: string, pane?: string): PaneAnswer {
 	return {
 		message,
 		data: pane === undefined ? { ok: true } : { ok: true, pane },
+		output: false,
 	};
 }
 
@@ -1117,9 +2081,32 @@ function asksAnswer(asks: readonly PendingAsk[]): PaneAnswer {
 				: asks
 						.map(
 							(ask) =>
-								`${ask.id}  ${ask.who} → ${ask.pane}: ${ask.what}  (pane answer ${ask.id} once|pane|deny)`,
+								`${ask.id}  ${ask.who} → ${ask.pane}: ${ask.what}  (pane answer ${ask.id} ${ask.words.join("|")})`,
 						)
 						.join("\n"),
 		data: { asks },
+		output: true,
 	};
+}
+
+/** Where a new pane goes, said as the picker's title says it. */
+/**
+ * A pane as the person reads it in a question: what its tab calls it
+ * (`model/pageLabel.ts`, the facts main publishes), never its id.
+ */
+function paneName(pane: Pane): string {
+	return `「${pane.label === "" ? KIND_LABELS[pane.of] : pane.label}」`;
+}
+
+function directionWord(direction: Direction): string {
+	switch (direction) {
+		case "left":
+			return "左";
+		case "right":
+			return "右";
+		case "up":
+			return "上";
+		case "down":
+			return "下";
+	}
 }

@@ -264,8 +264,11 @@ describe("an open picker", () => {
       expect(row).toHaveClass("mac-list-row");
       expect(row.firstElementChild).toHaveClass("mac-list-glyph");
     }
-    expect(rows[1]!.querySelector(".mac-list-glyph svg")).not.toBeNull();
-    expect(rows[0]!.querySelector(".mac-list-glyph svg")).toBeNull();
+    // The check is the primitive's, drawn for the row that says it is the
+    // chosen one.
+    for (const row of rows) {
+      expect(row.firstElementChild).toHaveClass("mac-menu-check");
+    }
     fireEvent.mouseMove(rows[2]!);
     expect(rows[2]).toHaveAttribute("aria-selected", "true");
     // The panel is DevHub's list type (`.mac`), as the `/` list's is.
@@ -298,16 +301,16 @@ describe("how a picker is drawn", () => {
     expect(settingPicker("モデル").tagName).toBe("BUTTON");
   });
 
-  it("centres the closed picker's words and arrow on one line, at the composer's size", () => {
+  it("centres the closed picker's words and arrow on one line, a size under the composer's", () => {
     const face = css.find(
       (rule) => rule.selector === ".conversation-setting-face",
     );
     expect(face?.body).toMatch(/display:\s*inline-flex/);
     expect(face?.body).toMatch(/align-items:\s*center/);
-    expect(face?.body).toMatch(/font:\s*inherit/);
-    // Label and value take the footer's size: no rule sizes them.
+    // A quiet button of the composer's bar: the small size, said once on
+    // the face; no rule sizes its label or value.
+    expect(face?.body).toMatch(/font-size:\s*var\(--text-small\)/);
     for (const part of [
-      ".conversation-setting-face",
       ".conversation-setting-label",
       ".conversation-setting-value",
     ]) {
@@ -334,13 +337,19 @@ describe("how a picker is drawn", () => {
         expect(rule.body, rule.selector).not.toMatch(/font-size/);
       }
     }
-    // One panel for the composer's popups, lifted as a popover.
-    const panel = css.find(
-      (rule) =>
-        rule.selector.includes(".conversation-completions") &&
-        rule.selector.includes(".conversation-setting-menu"),
+    // The composer's popups are the one float: none states a ground or a
+    // shadow of its own.
+    for (const part of [
+      ".conversation-completions",
+      ".conversation-setting-menu",
+    ])
+      for (const rule of of(part))
+        expect(rule.body, rule.selector).not.toMatch(/box-shadow|background/);
+    draw(withSession(THREE));
+    fireEvent.click(settingPicker("モデル"));
+    expect(document.querySelector(".conversation-setting-menu")).toHaveClass(
+      "mac-float",
     );
-    expect(panel?.body).toMatch(/box-shadow:\s*var\(--elevation-3\)/);
   });
 });
 

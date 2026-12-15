@@ -91,18 +91,18 @@ function FieldRow({
           className="devhub-extension-page-button"
           tabIndex={-1}
           aria-disabled={disabled === undefined ? undefined : true}
-          title={disabled}
+          title={
+            disabled ??
+            (field.key === undefined
+              ? undefined
+              : `${field.label} (${keyLabels(field.key).join(" ")})`)
+          }
           onPointerDown={(event) => {
             event.preventDefault();
           }}
           onClick={press}
         >
           <span>{field.label}</span>
-          {field.key === undefined ? null : (
-            <kbd className="devhub-extension-page-kbd">
-              {keyLabels(field.key).join(" ")}
-            </kbd>
-          )}
         </button>
       ) : (
         <>

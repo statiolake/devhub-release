@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { defineEx, defineOperator } from "../registry";
 import { targetText } from "../targets";
-import { vim as harness } from "../testing/vim";
+import { vimWithVimKeys as harness } from "../testing/vimKeys";
 
 const yank = defineOperator({
   id: "yank",
@@ -24,6 +24,7 @@ const written: string[] = [];
 const write = defineEx({
   name: "write",
   title: "write",
+  english: "test",
   abbrev: "w",
   bang: true,
   run(ctx) {

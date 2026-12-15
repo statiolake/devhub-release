@@ -10,7 +10,7 @@ import {
   FakeLanguageFeatures,
   fakeLanguages,
 } from "./testing/languageFeatures";
-import { vim } from "./testing/vim";
+import { vimWithVimKeys as vim } from "./testing/vimKeys";
 import { lsp } from "./ex/commands/lsp";
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));

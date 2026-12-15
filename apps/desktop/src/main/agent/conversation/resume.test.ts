@@ -19,6 +19,7 @@ import {
 	readdir,
 	readFile,
 	rm,
+	stat,
 	writeFile,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -46,6 +47,7 @@ import {
 	withSession,
 	carryClaudeSession,
 	claudeProjectName,
+	claudeSessionPresent,
 	codexImportedThreads,
 	importedThreadIds,
 	placeSessions,
@@ -1346,6 +1348,8 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			{ path: "/work/widget_topic", branch: "topic" },
 		],
 		siblingPrefix: "/work/widget_",
+		removed: [],
+		branches: new Set(["main", "topic", "old"]),
 	};
 
 	async function claudeSession(
@@ -1370,6 +1374,104 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		);
 		await touch(join(project, `${id}.jsonl`), seconds);
 	}
+
+	it("says of a removed worktree's session that it cannot be made again once its branch is gone, or when it recorded none", async () => {
+		await claudeSession("/work/widget_gone", "kept", "Kept", 3_000, "old");
+		await claudeSession("/work/widget_lost", "lost", "Lost", 2_000, "deleted");
+		await claudeSession("/work/widget_bare", "bare", "Bare", 1_000);
+
+		const sessions = await listPastSessions(
+			fakeRuntime(dir),
+			CLAUDE,
+			"/work/widget",
+			"here",
+			{ repository: REPOSITORY },
+		);
+
+		expect(sessions.map((one) => [one.id, one.worktree])).toEqual([
+			["kept", { root: "/work/widget_gone", branch: "old", present: false }],
+			[
+				"lost",
+				{
+					root: "/work/widget_lost",
+					branch: "deleted",
+					present: false,
+					lost: "branch_gone",
+				},
+			],
+			[
+				"bare",
+				{
+					root: "/work/widget_bare",
+					present: false,
+					lost: "branch_unrecorded",
+				},
+			],
+		]);
+	});
+
+	it("lists the session of a worktree DevHub removed under its clone whatever the folder was named, on the branch DevHub recorded", async () => {
+		// Named by its caller (not `widget_…`), and the CLI's last line says
+		// another branch than the one the worktree was on.
+		await claudeSession("/work/named", "named", "Named", 3_000, "main");
+		await claudeSession("/work/named/pkg", "inner", "Inner", 2_000, "main");
+		await claudeSession("/work/dropped", "dropped", "Dropped", 1_000, "main");
+		// Another repository's, beside it.
+		await claudeSession("/work/other", "other", "Other", 500, "main");
+
+		const sessions = await listPastSessions(
+			fakeRuntime(dir),
+			CLAUDE,
+			"/work/widget",
+			"here",
+			{
+				repository: {
+					...REPOSITORY,
+					removed: [
+						{ path: "/work/named", branch: "old" },
+						{ path: "/work/dropped", branch: "deleted" },
+					],
+				},
+			},
+		);
+
+		expect(sessions.map((one) => [one.id, one.worktree])).toEqual([
+			["named", { root: "/work/named", branch: "old", present: false }],
+			["inner", { root: "/work/named", branch: "old", present: false }],
+			[
+				"dropped",
+				{
+					root: "/work/dropped",
+					branch: "deleted",
+					present: false,
+					lost: "branch_gone",
+				},
+			],
+		]);
+	});
+
+	it("still finds Claude's session of a folder that is gone, under the path it ran in", async () => {
+		await claudeSession("/work/widget_gone", "gone", "Gone", 3_000, "old");
+		// The folder is gone (it has no real path); the session's file is not.
+		const runtime: Runtime = {
+			...fakeRuntime(dir),
+			stat: async (path) =>
+				path === "/work/widget_gone"
+					? "absent"
+					: await stat(path).then(
+							(found) => (found.isFile() ? "file" : "directory"),
+							() => "absent" as const,
+						),
+			realpath: () =>
+				Promise.reject(new Error("a gone folder has no real path")),
+		};
+		expect(
+			await claudeSessionPresent(runtime, CLAUDE, "/work/widget_gone", "gone"),
+		).toBe(true);
+		expect(
+			await claudeSessionPresent(runtime, CLAUDE, "/work/widget_gone", "x"),
+		).toBe(false);
+	});
 
 	it("lists Claude's sessions of every worktree, a removed one's included, each saying which, and named by their Agents", async () => {
 		await claudeSession("/work/widget", "here", "Here", 1_000, "main");
@@ -1485,7 +1587,15 @@ done
 			sessions.map((each) => [each.id, each.resumableHere, each.worktree]),
 		).toEqual([
 			["t-here", true, undefined],
-			["t-gone", false, { root: "/work/widget_gone", present: false }],
+			[
+				"t-gone",
+				false,
+				{
+					root: "/work/widget_gone",
+					present: false,
+					lost: "branch_unrecorded",
+				},
+			],
 			[
 				"t-topic",
 				false,

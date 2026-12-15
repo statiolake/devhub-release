@@ -120,8 +120,8 @@ describe("the background tasks line", () => {
     ]);
     for (const item of items) {
       const mark = within(item).getByRole("img");
-      expect(mark).toHaveClass("conversation-tool-mark");
-      expect(mark).toHaveAccessibleName("実行中");
+      expect(mark).toHaveClass("mac-status");
+      expect(mark).toHaveAccessibleName("処理中");
       // The glyph leads the line.
       expect(mark.parentElement!.firstElementChild).toBe(mark);
     }

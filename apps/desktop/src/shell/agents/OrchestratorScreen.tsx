@@ -1,16 +1,11 @@
 /**
- * The Orchestrator screen's left half: three tabs — 質問 (the open questions
- * to the person, and a task opened from one, a navigation stack:
- * `navStack.ts`), ターミナル (the Orchestrator row's Workspace's terminal —
- * its editor, where `devhub <file>` in its folder opens — laid over the
- * tab's body by main, `TerminalPage`) and グラフ (the plan drawn as a
- * diagram, `planGraph.ts`, a task opened from a node the same stack).
+ * The Orchestrator's board: the plan drawn as a diagram (`planGraph.ts`),
+ * and a task opened from a node pushed over it, a navigation stack
+ * (`navStack.ts`).
  *
- * The right half is the orchestrator agent's own pane — an ordinary Agent
- * pane from the pool (`AgentPane`), so its conversation is exactly the one
- * every GUI Agent has. This is drawn beside it, in the same view: the
- * Orchestrator row lays the Agents view over the whole content area, and the
- * page divides it (`AgentsApp`).
+ * It is a page in the first pane of the locked tab of the Orchestrator
+ * row's Workspace; the leader's own pane, an ordinary Agent pane, is the
+ * tab's other one (`docs/orchestrator.md`, `docs/decisions/layout.md`).
  *
  * The pages read `OrchestratorBoardWire` — the tasks and the plan — and
  * writes one thing: the person's answer to a task's open question
@@ -20,7 +15,7 @@
  * `docs/orchestrator.md`.
  */
 
-import { previewLayout } from "../window/arrangement";
+import { BusyGlyph } from "../components/BusyGlyph";
 import {
   createContext,
   memo,
@@ -33,7 +28,6 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -42,7 +36,6 @@ import type {
   GateWire,
   LinkTarget,
   OrchestratorBoardWire,
-  OrchestratorFocusHalfWire,
   RepositoryStatusWire,
   TaskAgentWire,
   TaskIssueWire,
@@ -50,12 +43,6 @@ import type {
   TaskWire,
 } from "../../ipc/contract";
 import type { AgentStatus, AppSnapshot } from "../../ipc/appShell";
-import {
-  DEFAULT_BOARD_SHARE,
-  MAX_BOARD_SHARE,
-  MIN_BOARD_SHARE,
-  clampBoardShare,
-} from "../../ipc/appShell";
 import { ItemRowsView, type ItemRowMenu } from "./ItemRow";
 import {
   RefWords,
@@ -65,7 +52,13 @@ import {
   useBoardTitles,
   type TitledItem,
 } from "./orchestratorTitles";
-import { StatusMark } from "../components/sidebar/StatusMark";
+import {
+  BUG_STOPPED_WORD,
+  bugStopped,
+  StatusMark,
+  agentStatus,
+  taskStatus,
+} from "../components/StatusMark";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
 import { focusIsOurs, useNavStack } from "./navStack";
@@ -73,50 +66,43 @@ import { linkMenuHandlers, urlMenu } from "../conversation/linkMenu";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { splitAttachments } from "../../model/escalationAttachments";
 import { whatStands } from "../../model/forMaster";
+import { screenerLine } from "../../model/ruleCards";
 import { withinLightbox } from "../conversation/Lightbox";
+import { ArrowLeftIcon, MaximizeIcon } from "../conversation/icons";
 import { historyDirectionOfButton } from "../historyButtons";
-import { ModeControl } from "./OrchestratorDelivery";
-import { RequestButton } from "./OrchestratorRequest";
-import {
-  AnswerComposer,
-  InstructComposer,
-  PopoverFoot,
-} from "./OrchestratorComposer";
-import {
-  BUG_RAISERS,
-  BugCause,
-  BugReports,
-  bugActions,
-} from "./OrchestratorBugReports";
-import { ReportCard, reportRef, span } from "./OrchestratorReport";
-import { GitHubPill } from "./OrchestratorGitHub";
+import { useModeStatus } from "./OrchestratorDelivery";
+import { useStatusItems } from "../statusBar/registry";
+import { RequestComposer } from "./OrchestratorRequest";
+import { PopoverFoot, TaskComposer } from "./OrchestratorComposer";
+import { BugCause, BugReports, bugActions } from "./OrchestratorBugReports";
+import { ReportCard, span } from "./OrchestratorReport";
+import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
+import { IssueItemLink, PullItemLink } from "./ItemRow";
+import { githubStatus } from "./OrchestratorGitHub";
 import { GraphSummary } from "./OrchestratorSummary";
 import { OffscreenAnswers } from "./OrchestratorOffscreen";
+import { LingeringList, Lingers, useLingeringOne } from "../motion";
+import { useGlide } from "../glide";
 import { barFoot } from "./revealNode";
 import { popoverView } from "../../model/orchestratorView";
+import { obstacleSaid } from "../../model/resumeObstacle";
 import {
-  CLEANUP_HELD_TITLE,
-  CLEANUP_HELD_WORDS,
   QUEUED_TITLE,
   QUEUED_WORDS,
   TASK_STATE_DISPLAY_WORDS,
   taskStateDisplayWords,
-  workflowStepWords,
 } from "../../model/taskState";
 import { findUrls } from "../../model/urlText";
 import {
-  initialTab,
   modelView,
-  paneViewOn,
-  tabOfView,
   taskView,
   useEntryState,
   useFollowModelView,
   useStackHistory,
 } from "./orchestratorHistory";
 import { DevhubLink } from "../conversation/DevhubLink";
+import { EndedConversation } from "./EndedConversation";
 import { isDevhubLink } from "../../model/devhubLink";
-import { waitVerdictWords } from "../../model/tasks";
 import {
   taskCommandContext,
   taskCommandOffers,
@@ -133,17 +119,7 @@ import {
   type PlanGraph,
 } from "./planGraph";
 import { useGraphPriorityDrag } from "./graphPriorityDrag";
-import {
-  focusAgentPane,
-  focusBoard,
-  useOrchestratorFocus,
-} from "./orchestratorFocus";
-import {
-  memory,
-  releaseOrchestratorMemory,
-  rememberTab,
-  type BoardTab,
-} from "./orchestratorMemory";
+import { memory, releaseOrchestratorMemory } from "./orchestratorMemory";
 
 export { span };
 
@@ -166,21 +142,11 @@ function useNow(): number {
 export { NAV_MS } from "./navStack";
 
 /**
- * The left pane's two tabs. The diagram is what opens by default (or the
- * tab last shown, `rememberedTab`).
+ * The board: its tools over the plan's diagram, a task's page pushed over
+ * that. A page of the Orchestrator row's Workspace, in the first pane of
+ * its locked tab (`PageApp`); before that Workspace is open, beside Start
+ * (`AgentsApp`).
  */
-export type { BoardTab } from "./orchestratorMemory";
-
-/** The tabs, in their order on screen: the plan, the terminal, the Editor. */
-const TABS: readonly { readonly tab: BoardTab; readonly label: string }[] = [
-  { tab: "graph", label: "グラフ" },
-  { tab: "terminal", label: "ターミナル" },
-  { tab: "editor", label: "エディタ" },
-];
-
-/** A tab another region is laid over (the terminal's, the Editor's). */
-const laidOver = (tab: BoardTab) => tab === "terminal" || tab === "editor";
-
 export function OrchestratorBoard({
   snapshot,
 }: {
@@ -188,7 +154,6 @@ export function OrchestratorBoard({
 }) {
   const board = useAgentsPart("board");
   const reportFailure = useAgentsPart("reportFailure");
-  const dispatch = useAgentsPart("dispatch");
   // What a finished task or a closed escalation left in the pane's memory
   // goes as the board stops showing it; main is told the unsent answers
   // that are left.
@@ -198,337 +163,63 @@ export function OrchestratorBoard({
         .setEscalationDrafts([...memory.drafts.keys()])
         .catch(reportFailure);
   }, [board, reportFailure]);
-  // The board against the conversation: the model's share, or the drag's.
-  const [dragShare, setDragShare] = useState<number | null>(null);
-  const boardShare = dragShare ?? snapshot.boardShare ?? DEFAULT_BOARD_SHARE;
-  const previewShare = useCallback((next: number) => {
-    setDragShare(next);
-    previewLayout({ boardShare: next });
-  }, []);
-  const commitShare = useCallback(
-    (next: number) => {
-      setDragShare(next);
-      void dispatch({ type: "resize_orchestrator_board", share: next }).finally(
-        () => {
-          setDragShare(null);
-          previewLayout({ boardShare: null });
-        },
-      );
-    },
-    [dispatch],
-  );
-  const [tab, setTab] = useState<BoardTab>(() => initialTab(snapshot));
   const section = useRef<HTMLElement>(null);
-  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
-  // The tab `toggle_workspace_agent` comes back to from the terminal.
-  const lastPage = useRef<BoardTab>(tab === "terminal" ? "graph" : tab);
-  const show = useCallback((next: BoardTab) => {
-    if (next !== "terminal") lastPage.current = next;
-    setTab(next);
-    rememberTab(next);
+  // A task's ended agent's conversation, over the board while it is read.
+  const [ended, setEnded] = useState<TaskAgentWire>();
+  const closeEnded = useCallback(() => {
+    setEnded(undefined);
+    section.current?.focus();
   }, []);
-  // A tab chosen is the same place, showing another page: the entry on
-  // screen is written over (`orchestratorHistory.ts`). Main reads the
-  // model's view, so the Terminal or Editor tab's view is laid over its body
-  // and the keys go into it (`LayoutState.boardTerminal`, `boardEditor`).
-  const choose = useCallback(
-    (next: BoardTab) => {
-      show(next);
-      void dispatch({
-        type: "show_orchestrator_view",
-        view: paneViewOn(next),
-        drawn: true,
-      }).catch(() => undefined);
+  // What the board says of the whole page is in the window's status bar:
+  // the run mode and GitHub on the right (the counts are the graph's), and
+  // the one command for coming back to work.
+  const mode = useModeStatus(board);
+  useStatusItems("orchestrator", [
+    mode,
+    githubStatus(board.github, board.orchestratorAgentId),
+    {
+      id: "orchestrator.recheck",
+      side: "right",
+      order: 2,
+      text: "一括再確認",
+      tooltip:
+        "作業を再開するとき: エージェントが上げたエスカレーションをすべて取り下げて上げた者に状況を確かめ直させ、計画を見直させる。まだ必要なものは上げ直される。",
+      press: () => {
+        shellBridge().recheckOrchestrator().catch(reportFailure);
+      },
     },
-    [show, dispatch],
-  );
-  // One tab stop; the arrows, Home and End move the choice and the focus,
-  // as the mode control's segments do (`OrchestratorDelivery.tsx`).
-  const onTabKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const index = TABS.findIndex((one) => one.tab === tab);
-    const to =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? TABS.length - 1
-          : event.key === "ArrowRight"
-            ? (index + 1) % TABS.length
-            : event.key === "ArrowLeft"
-              ? (index - 1 + TABS.length) % TABS.length
-              : undefined;
-    if (to === undefined) return;
-    event.preventDefault();
-    tabButtons.current[to]?.focus();
-    if (to !== index) choose(TABS[to]!.tab);
-  };
-  // `Cmd+Q O` (`orchestratorFocus.ts`): the keys onto the board, back where
-  // they were on it; or, asked for the other half, to the orchestrator's
-  // pane from the board and from the pane to the board — the Terminal tab's
-  // terminal while that is shown, chosen as its tab is, which is the keys
-  // put in it (main's `BoardTerminalKeys`).
-  const lastOnBoard = useRef<HTMLElement | null>(null);
-  const shown = useRef({ tab, choose });
-  shown.current = { tab, choose };
-  const focusHalf = useCallback((half: OrchestratorFocusHalfWire) => {
-    const board = section.current;
-    if (board === null) return;
-    // Cmd+Q Cmd+J (or what it is bound to): the terminal and back.
-    if (half === "terminal") {
-      shown.current.choose(
-        shown.current.tab === "terminal" ? lastPage.current : "terminal",
-      );
-      return;
-    }
-    const onBoard = board.contains(document.activeElement);
-    const to = half === "toggle" ? (onBoard ? "conversation" : "board") : half;
-    if (to === "conversation") {
-      focusAgentPane();
-      return;
-    }
-    if (half === "toggle" && laidOver(shown.current.tab)) {
-      shown.current.choose(shown.current.tab);
-      return;
-    }
-    focusBoard(board, lastOnBoard.current);
-  }, []);
-  useOrchestratorFocus(focusHalf);
-  // Back, Forward, a link or a file sent to the Terminal tab: that tab,
-  // which mounts on the model's view.
-  useFollowModelView(snapshot, ({ view }) => {
-    if (tabOfView(view) !== tab) show(tabOfView(view));
-  });
-  // The mouse's side buttons over the pane are the window's Back and
-  // Forward (`historyButtons.ts`), which walk the pane's views too.
+  ]);
   return (
-    <>
-      <section
-        ref={section}
-        className="orchestrator-board"
-        aria-label="Orchestrator のボード"
-        style={
-          {
-            "--board-share": String(boardShare),
-          } as CSSProperties
-        }
-        // Focusable from script only, so `Cmd+Q O` can put the keys on the
-        // board itself when nothing on it had them.
-        tabIndex={-1}
-        onFocus={(event) => {
-          lastOnBoard.current = event.target;
-        }}
-      >
-        <header className="orchestrator-board-header">
-          <div className="orchestrator-board-title scrollbar-none">
-            <div
-              className="orchestrator-tabs"
-              role="tablist"
-              aria-label="Orchestrator"
-              onKeyDown={onTabKey}
-            >
-              {TABS.map((one, index) => (
-                <button
-                  key={one.tab}
-                  ref={(element) => {
-                    tabButtons.current[index] = element;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`orchestrator-tab-${one.tab}`}
-                  className="orchestrator-tab"
-                  aria-selected={tab === one.tab}
-                  aria-controls={`orchestrator-panel-${one.tab}`}
-                  tabIndex={tab === one.tab ? 0 : -1}
-                  onClick={() => {
-                    // The Terminal or Editor tab, even when it is the one
-                    // shown: choosing it is the keys put in it, and the press
-                    // on it (in the header) has just taken them out (main's
-                    // `paneFocused`).
-                    if (tab !== one.tab || laidOver(one.tab)) choose(one.tab);
-                  }}
-                >
-                  {one.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="orchestrator-board-tools">
-            <RequestButton
-              onSend={(text) => shellBridge().sendOrchestratorRequest(text)}
-            />
-            {/* Always choosable: the mode is DevHub's, not the agent's, and
-              Start turns an off one on. */}
-            <ModeControl
-              board={board}
-              onChoose={(mode) => {
-                void shellBridge()
-                  .setOrchestratorMode(mode)
-                  .catch(reportFailure);
-              }}
-            />
-            <GitHubPill
-              github={board.github}
-              orchestratorAgentId={board.orchestratorAgentId}
-            />
-          </div>
-        </header>
-        {tab === "terminal" ? (
-          <TerminalPage snapshot={snapshot} />
-        ) : tab === "editor" ? (
-          <EditorPage snapshot={snapshot} />
-        ) : (
-          <StackPage
-            pane={section}
-            snapshot={snapshot}
-            workspaces={snapshot.workspaces}
-          />
-        )}
-      </section>
-      <BoardDivider
-        share={boardShare}
-        board={section}
-        onPreview={previewShare}
-        onCommit={commitShare}
+    <section
+      ref={section}
+      className="orchestrator-board"
+      aria-label="Orchestrator のボード"
+      // Focusable from script, so the keys can be put on the board itself
+      // when nothing on it had them.
+      tabIndex={-1}
+    >
+      <RequestComposer
+        onSend={(text) => shellBridge().sendOrchestratorRequest(text)}
+        onClose={() => section.current?.focus()}
       />
-    </>
-  );
-}
-
-/**
- * The seam between the board and the orchestrator's conversation: the
- * split's divider (`SplitDivider`'s look and keys) on the board's trailing
- * edge, its last pixel, drawn over the conversation's region and the
- * Terminal and Editor tabs' regions beside it (`--z-chrome`), its grab
- * reaching `--seam-reach` past the line either side. A sibling of the board
- * and not inside it, so the board's clip does not cut the grab. Dragged, the
- * conversation follows the pointer (`previewLayout`); let go, the model
- * keeps the share (state.json). ←/→ step it 2%; a double click goes back to
- * the default.
- */
-function BoardDivider({
-  share,
-  board,
-  onPreview,
-  onCommit,
-}: {
-  readonly share: number;
-  readonly board: RefObject<HTMLElement | null>;
-  readonly onPreview: (share: number) => void;
-  readonly onCommit: (share: number) => void;
-}) {
-  const [dragging, setDragging] = useState(false);
-  const preview = useRef(share);
-  // Against the Agents area the board and the conversation share.
-  const shareAt = (clientX: number): number | undefined => {
-    const area = board.current?.parentElement?.getBoundingClientRect();
-    if (area === undefined || area.width <= 0) return undefined;
-    return clampBoardShare((clientX - area.left) / area.width);
-  };
-  const finish = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    if (dragging) onCommit(preview.current);
-    setDragging(false);
-  };
-  return (
-    <div
-      className={`orchestrator-board-divider${dragging ? " is-dragging" : ""}`}
-      role="separator"
-      aria-label="ボードと会話の幅を調整"
-      aria-orientation="vertical"
-      aria-valuemin={Math.round(MIN_BOARD_SHARE * 100)}
-      aria-valuemax={Math.round(MAX_BOARD_SHARE * 100)}
-      aria-valuenow={Math.round(share * 100)}
-      tabIndex={0}
-      title="ドラッグで幅を調整、ダブルクリックでデフォルトに戻す"
-      onPointerDown={(event) => {
-        preview.current = share;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setDragging(true);
-      }}
-      onPointerMove={(event) => {
-        if (!dragging) return;
-        const next = shareAt(event.clientX);
-        if (next === undefined) return;
-        preview.current = next;
-        onPreview(next);
-      }}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      onDoubleClick={() => {
-        onCommit(DEFAULT_BOARD_SHARE);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-          event.preventDefault();
-          onCommit(
-            clampBoardShare(share + (event.key === "ArrowLeft" ? -0.02 : 0.02)),
-          );
-        }
-      }}
-    />
-  );
-}
-
-/**
- * The Terminal tab's body: the hole the Orchestrator row's Workspace's
- * terminal region is laid into (`boardTerminalRect` in
- * `model/windowLayout.ts`) — the same page, attached to the same `ws-`
- * tmux session, as that Workspace's editor area, so tmux control mode,
- * copy and links are all its own. What is drawn here is only seen until that region is over it.
- */
-function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
-  const id = snapshot.orchestratorWorkspaceId;
-  const workspace =
-    id === undefined
-      ? undefined
-      : snapshot.workspaces.find((one) => one.id === id);
-  return (
-    <div
-      className="orchestrator-stage orchestrator-terminal"
-      // The Workspace's terminal region is drawn over it.
-      role="tabpanel"
-      id="orchestrator-panel-terminal"
-      aria-labelledby="orchestrator-tab-terminal"
-      data-workspace-id={workspace?.id}
-    >
-      <p className="orchestrator-lane-empty">
-        {workspace === undefined
-          ? "Orchestrator のフォルダを開いています…"
-          : `${workspace.root} 接続中…`}
-      </p>
-    </div>
-  );
-}
-
-/**
- * The Editor tab's body: the hole the Orchestrator row's Workspace's
- * Editor region is laid into (`boardEditor`, the Terminal tab's rectangle
- * in `model/windowLayout.ts`) — the same page as that Workspace's
- * エディタ tab beside an Agent (`docs/editor.md`), so its buffers and windows
- * are one. A file of the orchestrator's folder opens here (`docs/orchestrator.md`).
- * What is drawn here is only seen until that region is over it.
- */
-function EditorPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
-  const id = snapshot.orchestratorWorkspaceId;
-  const workspace =
-    id === undefined
-      ? undefined
-      : snapshot.workspaces.find((one) => one.id === id);
-  return (
-    <div
-      className="orchestrator-stage orchestrator-terminal"
-      // The Workspace's Editor region is drawn over it.
-      role="tabpanel"
-      id="orchestrator-panel-editor"
-      aria-labelledby="orchestrator-tab-editor"
-      data-workspace-id={workspace?.id}
-    >
-      <p className="orchestrator-lane-empty">
-        {workspace === undefined
-          ? "Orchestrator のフォルダを開いています…"
-          : `${workspace.root} エディタを開いています…`}
-      </p>
-    </div>
+      <OpenEnded.Provider value={setEnded}>
+        <StackPage
+          pane={section}
+          snapshot={snapshot}
+          workspaces={snapshot.workspaces}
+        />
+      </OpenEnded.Provider>
+      {ended === undefined ? null : (
+        <EndedConversation
+          key={ended.agentId}
+          agent={ended}
+          onClose={closeEnded}
+          onResumed={() => {
+            setEnded(undefined);
+          }}
+        />
+      )}
+    </section>
   );
 }
 
@@ -768,19 +459,20 @@ function TaskEntries({
         <button
           key={`${offer.repository} ${offer.entry.id}`}
           type="button"
-          className="orchestrator-popover-entry"
+          className="mac-button"
+          data-size="small"
           data-task-entry={`${offer.repository}:${offer.entry.id}`}
           {...(offer.entry.key === undefined
             ? {}
-            : { "aria-keyshortcuts": offer.entry.key })}
+            : {
+                "aria-keyshortcuts": offer.entry.key,
+                title: `${offer.entry.title} (${offer.entry.key})`,
+              })}
           onClick={() => {
             runTaskOffer(task, offer, reportFailure);
           }}
         >
           {offer.entry.title}
-          {offer.entry.key === undefined ? null : (
-            <kbd className="orchestrator-popover-key">{offer.entry.key}</kbd>
-          )}
         </button>
       ))}
     </div>
@@ -1004,7 +696,11 @@ function StackPage({
   );
   const { nav, shown, restored, arrived } = stack;
   // Opened, closed and followed as places in Back and Forward.
-  const { close, drop } = useStackHistory<TaskWire>({
+  const {
+    open: openTask,
+    close,
+    drop,
+  } = useStackHistory<TaskWire>({
     stack,
     snapshot,
     dispatch,
@@ -1178,9 +874,8 @@ function StackPage({
           data-nav={nav}
           data-arrived={arrived}
           data-restored={restored ? "true" : undefined}
-          role="tabpanel"
-          id="orchestrator-panel-graph"
-          aria-labelledby="orchestrator-tab-graph"
+          role="group"
+          aria-label="グラフ"
         >
           <div
             ref={under}
@@ -1197,6 +892,7 @@ function StackPage({
                   now={now}
                   onFocusAgent={focusAgent}
                   onFocusWorkspace={focusWorkspace}
+                  onOpenTask={openTask}
                   workspaces={workspaces}
                   pop={reading ? undefined : pop}
                   onPop={openPop}
@@ -1244,14 +940,50 @@ function nodeStateWords(node: {
 }
 
 /**
+ * A task's or a gate's state, as the status primitive says it: its mark
+ * and its word. 処理中 held for a run slot (`TaskWire.queued`) is still
+ * 処理中 in words, and its mark is the held one, so what runs now is the
+ * only thing that turns.
+ */
+function NodeState({
+  state,
+  queued,
+  words,
+  task,
+}: {
+  readonly state: GraphNodeState | "done";
+  readonly queued: boolean;
+  readonly words: string;
+  /** The task it is the state of: stopped on a bug report, it says so. */
+  readonly task: TaskWire | undefined;
+}) {
+  if (state === "none") return null;
+  const stopped = bugStopped(task);
+  return (
+    <StatusMark
+      status={
+        queued && state === "processing" ? "held" : taskStatus(state, stopped)
+      }
+      word={stopped ? BUG_STOPPED_WORD : words}
+      worded
+    />
+  );
+}
+
+/**
+ * The step of its workflow a task is at, by the name the flow gives it;
+ * none when it is on no flow or matches no step of it.
+ */
+function workflowStep(task: TaskWire | undefined): string | undefined {
+  return task?.workflow?.status === "matched" ? task.workflow.name : undefined;
+}
+
+/**
  * The グラフ page: the plan as a layered diagram (`planGraph.ts`) — the
  * roots on top, what depends on each below it, lines between. A task node
  * is a button that opens its task, as a question does; a gate is not a
  * place, and says who satisfies it.
  */
-/** The flags a node has room for beside its state; the rest are a count. */
-const FLAGS_SHOWN = 2;
-
 /** One beat of a node's ripple awaiting an answer (orchestrator.css). */
 const RIPPLE_MS = 2400;
 
@@ -1278,6 +1010,7 @@ const PlanGraphView = memo(function PlanGraphView({
   now,
   onFocusAgent,
   onFocusWorkspace,
+  onOpenTask,
   workspaces,
   pop,
   onPop,
@@ -1293,6 +1026,8 @@ const PlanGraphView = memo(function PlanGraphView({
   readonly onFocusAgent: (agentId: string) => void;
   /** A task popover's Terminal: go to that Workspace's terminal. */
   readonly onFocusWorkspace: (workspaceId: string) => void;
+  /** A task shown whole: its page, pushed over the diagram. */
+  readonly onOpenTask: (task: TaskWire) => void;
   /** For a question's body: where its relative paths and pictures are. */
   readonly workspaces: AppSnapshot["workspaces"];
   /** The node whose popover is open over the diagram: one at a time. */
@@ -1378,7 +1113,30 @@ const PlanGraphView = memo(function PlanGraphView({
   );
   const popTask =
     popNode?.taskId === undefined ? undefined : tasks.get(popNode.taskId);
-  if (graph.nodes.length === 0)
+  // When the plan changes, a node that changes place glides there from
+  // where it was seen, one that appears arrives, and one that leaves fades
+  // where it was (`glide.ts`, `motion.tsx`).
+  useGlide(
+    canvas,
+    ".orchestrator-node-slot, .orchestrator-graph-canvas > .orchestrator-node",
+    (one) =>
+      one.closest("[data-leaving]") !== null
+        ? undefined
+        : (one.dataset["ref"] ??
+          one.querySelector<HTMLElement>("[data-ref]")?.dataset["ref"]),
+    graph.nodes
+      .map((one) => `${one.ref}@${String(one.x)},${String(one.y)}`)
+      .join(),
+  );
+  const linesKey = graph.edges.map((edge) => edge.path).join();
+  // A plan that empties keeps its canvas, at the size it had, while its
+  // last nodes leave; the line that says nothing is left comes after them.
+  const size = useMemo(
+    () => ({ width: graph.width, height: graph.height }),
+    [graph.width, graph.height],
+  );
+  const box = useLingeringOne(graph.nodes.length === 0 ? undefined : size);
+  if (box === undefined)
     return (
       <p className="orchestrator-lane-empty">未完了のタスクはありません</p>
     );
@@ -1386,262 +1144,267 @@ const PlanGraphView = memo(function PlanGraphView({
     <div
       ref={fitBox}
       className="orchestrator-graph-fit"
-      style={{ width: graph.width * fit, height: graph.height * fit }}
+      style={{ width: box.item.width * fit, height: box.item.height * fit }}
     >
       <div
         ref={canvas}
         className="orchestrator-graph-canvas"
         style={{
-          width: graph.width,
-          height: graph.height,
+          width: box.item.width,
+          height: box.item.height,
           ...(fit < 1
             ? { transform: `scale(${String(fit)})`, transformOrigin: "0 0" }
             : {}),
         }}
         data-lit={lit}
       >
-        <svg
-          className="orchestrator-graph-edges"
-          width={graph.width}
-          height={graph.height}
-          aria-hidden="true"
-        >
-          <defs>
-            <marker
-              id="orchestrator-graph-arrow"
-              viewBox="0 0 8 8"
-              refX="4"
-              refY="4"
-              markerWidth="7"
-              markerHeight="7"
-              orient="auto"
-            >
-              <path d="M 0 1 L 7 4 L 0 7 z" />
-            </marker>
-          </defs>
-          {graph.edges.map((edge) => (
-            <path
-              key={`${edge.from}>${edge.to}`}
-              d={edge.path}
-              markerEnd="url(#orchestrator-graph-arrow)"
-              data-lit={
-                lit === undefined
-                  ? undefined
-                  : lit === edge.from || lit === edge.to
-                    ? "true"
-                    : "false"
-              }
-            />
-          ))}
-        </svg>
-        {graph.nodes.map((node) => {
-          const flags = nodeFlags(node);
-          const nodeTask =
-            node.taskId === undefined ? undefined : tasks.get(node.taskId);
-          // The contact, as `%N` names it; else the latest bound.
-          const main =
-            nodeTask?.agents.find(
-              (one) => one.agentId === nodeTask.pickedAgentId,
-            ) ?? nodeTask?.agents.at(-1);
-          const body = (
-            <>
-              <span className="orchestrator-node-head">
-                <span className="orchestrator-node-id">{node.label}</span>
-                {/* Its agents' work states, as the sidebar draws them: seen
-                  here without opening it (the popover's pills jump). */}
-                {(nodeTask?.agents ?? [])
-                  .filter(
-                    (one) =>
-                      one !== main && one.live && one.status !== undefined,
-                  )
-                  .map((one) => (
-                    <span
-                      key={one.agentId}
-                      className="orchestrator-node-agent"
-                      title={`${one.name}: ${one.status}`}
-                    >
-                      <StatusMark
-                        status={one.status as AgentStatus}
-                        unread={undefined}
-                      />
-                    </span>
-                  ))}
-                <span className="orchestrator-node-state">
-                  {nodeStateWords(node)}
-                </span>
-                {/* Two beside the state, each cut with an ellipsis when the
-                  width runs out (never hidden whole), then the rest as a
-                  count that always shows; all said in the tooltips. */}
-                {flags.slice(0, FLAGS_SHOWN).map((one) => (
-                  <span
-                    key={one.word}
-                    className="orchestrator-node-flag"
-                    data-tone={one.tone}
-                    title={one.title ?? one.word}
+        {/* The lines are a drawing: when the plan changes, the old
+            drawing fades out as the new one fades in, on their HTML boxes
+            (a line is never transformed). */}
+        <LingeringList over="--motion-slow">
+          {[
+            <div key={linesKey} className="orchestrator-graph-lines">
+              <svg
+                className="orchestrator-graph-edges"
+                width={graph.width}
+                height={graph.height}
+                aria-hidden="true"
+              >
+                <defs>
+                  <marker
+                    id="orchestrator-graph-arrow"
+                    viewBox="0 0 8 8"
+                    refX="4"
+                    refY="4"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
                   >
-                    {one.word}
-                  </span>
+                    <path d="M 0 1 L 7 4 L 0 7 z" />
+                  </marker>
+                </defs>
+                {graph.edges.map((edge) => (
+                  <path
+                    key={`${edge.from}>${edge.to}`}
+                    d={edge.path}
+                    markerEnd="url(#orchestrator-graph-arrow)"
+                    data-lit={
+                      lit === undefined
+                        ? undefined
+                        : lit === edge.from || lit === edge.to
+                          ? "true"
+                          : "false"
+                    }
+                  />
                 ))}
-                {flags.length > FLAGS_SHOWN ? (
-                  <span
-                    className="orchestrator-node-flag"
-                    data-tone="quiet"
-                    title={flags
-                      .slice(FLAGS_SHOWN)
-                      .map((one) => one.word)
-                      .join("、")}
-                  >
-                    +{flags.length - FLAGS_SHOWN}
-                  </span>
-                ) : null}
-              </span>
-              <span className="orchestrator-node-title">{node.title}</span>
-              {node.kind === "task" ? (
-                // Its main agent, as a pill: not a button in a button (the
-                // popover's pills jump). No date: it is DevHub's own guess.
-                <span className="orchestrator-node-meta">
-                  {main === undefined ? null : (
-                    <span
-                      className="orchestrator-chip is-agent orchestrator-node-pill"
-                      title={
-                        main.status === undefined
-                          ? main.name
-                          : `${main.name}: ${main.status}`
-                      }
-                    >
-                      {main.status === undefined ? null : (
+              </svg>
+            </div>,
+          ]}
+        </LingeringList>
+        <LingeringList>
+          {graph.nodes.map((node) => {
+            const flags = nodeFlags(node);
+            const nodeTask =
+              node.taskId === undefined ? undefined : tasks.get(node.taskId);
+            // The contact, as `%N` names it; else the latest bound.
+            const main =
+              nodeTask?.agents.find(
+                (one) => one.agentId === nodeTask.pickedAgentId,
+              ) ?? nodeTask?.agents.at(-1);
+            const body = (
+              <>
+                <span className="orchestrator-node-head">
+                  <span className="orchestrator-node-id">{node.label}</span>
+                  {/* Its agents' work states, as the sidebar draws them: seen
+                  here without opening it (the popover's pills jump). */}
+                  {(nodeTask?.agents ?? [])
+                    .filter(
+                      (one) =>
+                        one !== main && one.live && one.status !== undefined,
+                    )
+                    .map((one) => (
+                      <span
+                        key={one.agentId}
+                        className="orchestrator-node-agent"
+                        title={`${one.name}: ${one.status}`}
+                      >
                         <StatusMark
-                          status={main.status as AgentStatus}
-                          unread={undefined}
+                          status={agentStatus(one.status as AgentStatus)}
                         />
-                      )}
-                      <span className="orchestrator-node-pill-name">
-                        {main.name}
                       </span>
+                    ))}
+                  <NodeState
+                    state={node.state}
+                    queued={node.queued === true}
+                    words={nodeStateWords(node)}
+                    task={nodeTask}
+                  />
+                  {/* Its workflow's step, quiet after the state: it gives
+                  way first where the line is short. */}
+                  {workflowStep(nodeTask) === undefined ? null : (
+                    <span
+                      className="orchestrator-node-step"
+                      title={`工程: ${workflowStep(nodeTask) ?? ""}`}
+                    >
+                      {workflowStep(nodeTask)}
                     </span>
                   )}
+                  {/* The one fact beside the state: held for a run slot. */}
+                  <LingeringList>
+                    {flags.map((one) => (
+                      <span
+                        key={one.word}
+                        className="mac-flag"
+                        title={one.title}
+                      >
+                        {one.word}
+                      </span>
+                    ))}
+                  </LingeringList>
                 </span>
-              ) : node.check === undefined ? (
-                <span className="orchestrator-node-meta">
-                  {node.by === undefined ? "" : `担当: ${node.by}`}
-                  {node.by !== undefined && node.due !== undefined ? " · " : ""}
-                  {node.due === undefined
-                    ? ""
-                    : `${node.kind === "gate" ? "予定 " : ""}${clockText(node.due)} · ${dueWords(node.due, now)}`}
-                </span>
-              ) : (
-                // DevHub cannot check it: when it was last checked, and the next.
-                <span className="orchestrator-node-meta" data-check="">
-                  {checkWords(node.check, now)}
-                </span>
-              )}
-            </>
-          );
-          const style = {
-            width: NODE_WIDTH,
-            // A task's node is placed by its slot (below), a gate by itself.
-            ...(node.taskId === undefined ? { left: node.x, top: node.y } : {}),
-            ...(node.state === "answer"
-              ? {
-                  "--ripple-delay": rippleDelay(ripples.current, node.ref),
-                  // The ripple ends 8px out on every side (orchestrator.css).
-                  "--ripple-x": 1 + 16 / NODE_WIDTH,
-                }
-              : {}),
-          } as CSSProperties;
-          if (node.state !== "answer") ripples.current.delete(node.ref);
-          // Pointed at or focused (the keyboard too): its lines drawn out.
-          const light = {
-            onMouseEnter: () => {
-              setLit(node.ref);
-            },
-            onMouseLeave: () => {
-              setLit((now) => (now === node.ref ? undefined : now));
-            },
-            onFocus: () => {
-              setLit(node.ref);
-            },
-            onBlur: () => {
-              setLit((now) => (now === node.ref ? undefined : now));
-            },
-          };
-          const label = `${node.label} ${node.title}: ${[nodeStateWords(node), ...flags.map((one) => one.word), ...(node.check === undefined ? [] : [checkWords(node.check, now)])].join("、")}`;
-          const task =
-            node.taskId === undefined ? undefined : tasks.get(node.taskId);
-          // Every node opens its popover: the node again closes it.
-          const toggle = () => {
-            if (pop === node.ref) onClosePop();
-            else onPop(node.ref);
-          };
-          return task === undefined ? (
-            <div
-              key={node.ref}
-              className="orchestrator-node"
-              data-state={node.state}
-              data-stalled={node.stalled || undefined}
-              data-risk={node.risk}
-              style={style}
-              // A gate is not a place to go: its details open over it.
-              role="button"
-              aria-haspopup="dialog"
-              aria-expanded={pop === node.ref}
-              aria-label={label}
-              title={gateTooltip(node, now)}
-              tabIndex={0}
-              data-ref={node.ref}
-              {...light}
-              onClick={toggle}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  toggle();
-                }
-              }}
-            >
-              {body}
-            </div>
-          ) : (
-            // A task's node and its pin, side by side in one place: a button
-            // holds no other button. The pin shows when it is on, or while
-            // the node is pointed at (as a close button does).
-            <div
-              key={node.ref}
-              className="orchestrator-node-slot"
-              data-pinned={node.pinned}
-              style={{ left: node.x, top: node.y, width: NODE_WIDTH }}
-            >
-              <button
-                type="button"
+                <span className="orchestrator-node-title">{node.title}</span>
+                {node.kind === "task" ? (
+                  // Its main agent, as a pill: not a button in a button (the
+                  // popover's pills jump). No date: it is DevHub's own guess.
+                  <span className="orchestrator-node-meta">
+                    {main === undefined ? null : (
+                      <PlaceChip
+                        kind="agent"
+                        size="small"
+                        status={main.status as AgentStatus | undefined}
+                        // Too small for more than the name: what it
+                        // runs on is said here.
+                        title={`${
+                          main.status === undefined
+                            ? main.name
+                            : `${main.name}: ${main.status}`
+                        }${runsTold(main.runs)}`}
+                      >
+                        <span className="mac-place-chip-name">{main.name}</span>
+                      </PlaceChip>
+                    )}
+                  </span>
+                ) : node.check === undefined ? (
+                  <span className="orchestrator-node-meta">
+                    {node.by === undefined ? "" : `担当: ${node.by}`}
+                  </span>
+                ) : (
+                  // DevHub cannot check it: when it was last checked, and the next.
+                  <span className="orchestrator-node-meta" data-check="">
+                    {checkWords(node.check, now)}
+                  </span>
+                )}
+              </>
+            );
+            const style = {
+              width: NODE_WIDTH,
+              height: NODE_HEIGHT,
+              // A task's node is placed by its slot (below), a gate by itself.
+              ...(node.taskId === undefined
+                ? { left: node.x, top: node.y }
+                : {}),
+              ...(node.state === "answer"
+                ? {
+                    "--ripple-delay": rippleDelay(ripples.current, node.ref),
+                    // The ripple ends 8px out on every side (orchestrator.css).
+                    "--ripple-x": 1 + 16 / NODE_WIDTH,
+                  }
+                : {}),
+            } as CSSProperties;
+            if (node.state !== "answer") ripples.current.delete(node.ref);
+            // Pointed at or focused (the keyboard too): its lines drawn out.
+            const light = {
+              onMouseEnter: () => {
+                setLit(node.ref);
+              },
+              onMouseLeave: () => {
+                setLit((now) => (now === node.ref ? undefined : now));
+              },
+              onFocus: () => {
+                setLit(node.ref);
+              },
+              onBlur: () => {
+                setLit((now) => (now === node.ref ? undefined : now));
+              },
+            };
+            const label = `${node.label} ${node.title}: ${[nodeStateWords(node), ...flags.map((one) => one.word), ...(node.check === undefined ? [] : [checkWords(node.check, now)])].join("、")}`;
+            const task =
+              node.taskId === undefined ? undefined : tasks.get(node.taskId);
+            // Every node opens its popover: the node again closes it.
+            const toggle = () => {
+              if (pop === node.ref) onClosePop();
+              else onPop(node.ref);
+            };
+            return task === undefined ? (
+              <div
+                key={node.ref}
                 className="orchestrator-node"
-                data-task-id={task.id}
                 data-state={node.state}
-                data-bug={task.bugReports === undefined ? undefined : true}
-                data-queued={node.queued}
-                data-stalled={node.stalled || undefined}
-                data-risk={node.risk}
-                data-pinned={node.pinned}
                 style={style}
-                aria-label={label}
-                data-ref={node.ref}
-                {...light}
+                // A gate is not a place to go: its details open over it.
+                role="button"
                 aria-haspopup="dialog"
                 aria-expanded={pop === node.ref}
-                {...priority.forNode(task.id, toggle)}
+                aria-label={label}
+                title={gateTooltip(node)}
+                tabIndex={0}
+                data-ref={node.ref}
+                {...light}
+                onClick={toggle}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    toggle();
+                  }
+                }}
               >
                 {body}
-                {priority.canMove(task.id) ? (
-                  <span
-                    className="orchestrator-priority-grip"
-                    aria-hidden="true"
-                  >
-                    <span />
-                  </span>
-                ) : null}
-              </button>
-              <PinToggle task={task} className="orchestrator-node-pin" />
-            </div>
-          );
-        })}
+              </div>
+            ) : (
+              // A task's node and its pin, side by side in one place: a button
+              // holds no other button. The pin shows when it is on, or while
+              // the node is pointed at (as a close button does).
+              <div
+                key={node.ref}
+                className="orchestrator-node-slot"
+                data-pinned={node.pinned}
+                style={{
+                  left: node.x,
+                  top: node.y,
+                  width: NODE_WIDTH,
+                  height: NODE_HEIGHT,
+                }}
+              >
+                <button
+                  type="button"
+                  className="orchestrator-node"
+                  data-task-id={task.id}
+                  data-state={node.state}
+                  data-queued={node.queued}
+                  data-pinned={node.pinned}
+                  style={style}
+                  aria-label={label}
+                  data-ref={node.ref}
+                  {...light}
+                  aria-haspopup="dialog"
+                  aria-expanded={pop === node.ref}
+                  {...priority.forNode(task.id, toggle)}
+                >
+                  {body}
+                  {priority.canMove(task.id) ? (
+                    <span
+                      className="orchestrator-priority-grip"
+                      aria-hidden="true"
+                    >
+                      <span />
+                    </span>
+                  ) : null}
+                </button>
+                <PinToggle task={task} className="orchestrator-node-pin" />
+              </div>
+            );
+          })}
+        </LingeringList>
         {drop === undefined ? null : (
           <div
             className="orchestrator-priority-drop"
@@ -1653,72 +1416,72 @@ const PlanGraphView = memo(function PlanGraphView({
             }}
           />
         )}
-        {popNode === undefined ? null : (
-          <GraphPopover
-            key={popNode.ref}
-            node={popNode}
-            question={
-              popNode.state === "answer" && popTask !== undefined
-                ? openQuestions(popTask)[0]
-                : undefined
-            }
-            canvasWidth={graph.width}
-            graph={graph}
-            fit={fit}
-            entry={entry}
-            back={
-              backTo === undefined
-                ? undefined
-                : {
-                    to: nodesByRef.get(backTo),
-                    go: onBackPop,
-                  }
-            }
-            onClose={(focusNode) => {
-              onClosePop();
-              if (focusNode)
-                document
-                  .querySelector<HTMLElement>(`[data-ref="${popNode.ref}"]`)
-                  ?.focus();
-            }}
-          >
-            {popNode.kind === "gate" ? (
-              <GateDetails
-                gate={board.plan.gates.find((one) => one.ref === popNode.ref)}
-                nodes={nodesByRef}
-                onMove={follow}
-                now={now}
-              />
-            ) : popTask === undefined ? null : openQuestions(popTask).length >
-                0 || popTask.bugReports !== undefined ? (
-              // An open question is answered here whatever the node says:
-              // a member's run started by an instruction leaves a question
-              // the person is typing to (the node says 処理中 meanwhile).
-              // A bug report is drawn the same way (project-items#191).
-              <QuestionDetails
-                task={popTask}
-                node={popNode}
-                now={now}
-                places={taskPlaces(
-                  popTask,
-                  workspaces,
-                  taskBase(popTask, workspaces, board.start.root),
-                )}
-                onAnswered={onClosePopAnswered}
-                onFocusAgent={onFocusAgent}
-                onFocusWorkspace={onFocusWorkspace}
-              />
-            ) : (
-              <TaskDetails
-                task={popTask}
-                node={popNode}
-                now={now}
-                onFocusAgent={onFocusAgent}
-                onFocusWorkspace={onFocusWorkspace}
-              />
-            )}
-          </GraphPopover>
-        )}
+        <Lingers>
+          {popNode === undefined ? null : (
+            <GraphPopover
+              key={popNode.ref}
+              node={popNode}
+              question={
+                popNode.state === "answer" && popTask !== undefined
+                  ? openQuestions(popTask)[0]
+                  : undefined
+              }
+              canvasWidth={graph.width}
+              graph={graph}
+              fit={fit}
+              entry={entry}
+              back={
+                backTo === undefined
+                  ? undefined
+                  : {
+                      to: nodesByRef.get(backTo),
+                      go: onBackPop,
+                    }
+              }
+              onClose={(focusNode) => {
+                onClosePop();
+                if (focusNode)
+                  document
+                    .querySelector<HTMLElement>(`[data-ref="${popNode.ref}"]`)
+                    ?.focus();
+              }}
+            >
+              {popNode.kind === "gate" ? (
+                <GateDetails
+                  gate={board.plan.gates.find((one) => one.ref === popNode.ref)}
+                  nodes={nodesByRef}
+                  onMove={follow}
+                />
+              ) : popTask === undefined ? null : openQuestions(popTask).length >
+                  0 || popTask.bugReports !== undefined ? (
+                // An open question is answered here whatever the node says:
+                // a member's run started by an instruction leaves a question
+                // the person is typing to (the node says 処理中 meanwhile).
+                // A bug report is drawn the same way (project-items#191).
+                <QuestionDetails
+                  task={popTask}
+                  now={now}
+                  places={taskPlaces(
+                    popTask,
+                    workspaces,
+                    taskBase(popTask, workspaces, board.start.root),
+                  )}
+                  onAnswered={onClosePopAnswered}
+                  onFocusAgent={onFocusAgent}
+                  onFocusWorkspace={onFocusWorkspace}
+                  onOpenTask={onOpenTask}
+                />
+              ) : (
+                <TaskDetails
+                  task={popTask}
+                  onFocusAgent={onFocusAgent}
+                  onFocusWorkspace={onFocusWorkspace}
+                  onOpenTask={onOpenTask}
+                />
+              )}
+            </GraphPopover>
+          )}
+        </Lingers>
       </div>
     </div>
   );
@@ -1728,66 +1491,30 @@ const PlanGraphView = memo(function PlanGraphView({
 const popoverScroll = new Map<string, number>();
 
 /**
- * A node's flags, as its card and its popover say them: stalled and late
- * are the danger's; behind a warning; its run-queue place.
- */
-/**
  * The mark of a 処理中 task held for a member's run slot
  * (`TaskWire.queued`), beside its state wherever a view says it: the node's
  * flag, drawn the same in a popover's lists and the task's view.
  */
 export function QueuedMark() {
   return (
-    <span
-      className="orchestrator-node-flag"
-      data-tone="queue"
-      title={QUEUED_TITLE}
-    >
+    <span className="mac-flag" title={QUEUED_TITLE}>
       {QUEUED_WORDS}
     </span>
   );
 }
 
+/**
+ * A node's flag, as its card says it: the one fact beside its state, held
+ * for a run slot (`TaskWire.queued`; its state stays 処理中). Deadlines and
+ * everything derived from them are the leader's data and drawn nowhere.
+ */
 function nodeFlags(node: GraphNode): readonly {
   readonly word: string;
-  readonly tone: string;
-  readonly title?: string;
+  readonly title: string;
 }[] {
-  return [
-    // 処理中 held for a run slot: first, so it is never folded into the
-    // count (`TaskWire.queued`). Its state stays 処理中.
-    ...(node.queued === true
-      ? [{ word: QUEUED_WORDS, tone: "queue", title: QUEUED_TITLE }]
-      : []),
-    // Closed or dropped, its cleanup held at a worktree's leftovers
-    // (`TaskWire.cleanupHold`): the leader's to settle, marked whatever
-    // its state while it does.
-    ...(node.cleanupHeld === true
-      ? [
-          {
-            word: CLEANUP_HELD_WORDS,
-            tone: "warning",
-            title: CLEANUP_HELD_TITLE,
-          },
-        ]
-      : []),
-    // A gate past its expected time (`gate_overdue`, the gate's own row).
-    ...(node.kind === "gate" && node.stalled
-      ? [{ word: "期限超過", tone: "danger" }]
-      : []),
-    ...(node.risk === undefined
-      ? []
-      : [
-          {
-            word: RISK_WORDS[node.risk],
-            tone: node.risk === "behind" ? "warning" : "danger",
-          },
-        ]),
-    // A gate on its own PR or Issue holds nothing: said, so nobody waits.
-    ...(node.voidGates === undefined
-      ? []
-      : [{ word: "自分自身を待つゲートは無効", tone: "warning" }]),
-  ];
+  return node.queued === true
+    ? [{ word: QUEUED_WORDS, title: QUEUED_TITLE }]
+    : [];
 }
 
 /**
@@ -1824,7 +1551,7 @@ function NodeLinks({
             ) : (
               <button
                 type="button"
-                className="orchestrator-popover-node"
+                className="mac-hit orchestrator-popover-node"
                 data-move={ref}
                 onClick={() => {
                   onMove(ref);
@@ -2015,7 +1742,9 @@ function GraphPopover({
   useLayoutEffect(() => {
     const element = box.current;
     const pane = element?.closest<HTMLElement>(".orchestrator-graph");
-    const canvas = element?.parentElement;
+    // The diagram's own box, by its name: what holds the popover while it
+    // leaves lays nothing out, and has no place to measure from.
+    const canvas = element?.closest<HTMLElement>(".orchestrator-graph-canvas");
     if (!element || !pane || !canvas) return undefined;
     // Only the first placement takes focus. A board update that moves the
     // node or widens the canvas places it again: that must not pull focus
@@ -2098,23 +1827,37 @@ function GraphPopover({
       );
       // On screen the diagram is `z` of its size: the popover is laid in
       // screen pixels and set back by the scale, as its own is (below).
-      setPlace({
+      const next = {
         left: left / z,
         top: top / z,
         width,
         maxHeight,
         height: undefined,
         full: false,
-      });
+      };
+      // The same place again says nothing: no drawing for it.
+      setPlace((now) =>
+        now.left === next.left &&
+        now.top === next.top &&
+        now.width === next.width &&
+        now.maxHeight === next.maxHeight &&
+        !now.full
+          ? now
+          : next,
+      );
       takeFocus(focus);
     };
     lay(true);
     // The pane gone and come back (another page, the window resized): the
     // popover is placed in what the pane shows now.
+    // So is what it holds growing after it opened (a question's text drawn,
+    // a picture loaded, the composer taking lines): placed by the height it
+    // had, it would run past the pane's foot, where nothing scrolls to it.
     const watch = new ResizeObserver(() => {
       lay(false);
     });
     watch.observe(pane);
+    watch.observe(element);
     return () => {
       watch.disconnect();
     };
@@ -2146,7 +1889,8 @@ function GraphPopover({
   return (
     <div
       ref={box}
-      className="orchestrator-graph-popover"
+      className="mac-float orchestrator-graph-popover"
+      data-shape="panel"
       role="dialog"
       aria-label={
         question === undefined
@@ -2184,7 +1928,9 @@ function GraphPopover({
         <div className="orchestrator-popover-nav">
           <button
             type="button"
-            className="orchestrator-popover-back"
+            className="mac-button"
+            data-kind="quiet"
+            data-size="small"
             onClick={back.go}
             title="戻る (Alt+Left)"
           >
@@ -2257,12 +2003,10 @@ function GateDetails({
   gate,
   nodes,
   onMove,
-  now,
 }: {
   readonly gate: GateWire | undefined;
   readonly nodes: ReadonlyMap<string, GraphNode>;
   readonly onMove: (ref: string) => void;
-  readonly now: number;
 }) {
   const menuFor = useItemMenus();
   if (gate === undefined) return null;
@@ -2281,8 +2025,9 @@ function GateDetails({
   );
   return (
     <div className="orchestrator-popover-body">
-      <h3 className="orchestrator-popover-title">
-        <span className="orchestrator-popover-heading">
+      <header className="orchestrator-task-head">
+        <span className="orchestrator-node-id">ゲート {gate.id}</span>
+        <h3 className="orchestrator-task-title">
           {/* Its URLs linked here, where the condition is said. */}
           {gate.conditions.map((one, at) => (
             <span key={one.words}>
@@ -2290,75 +2035,47 @@ function GateDetails({
               <LinkedWords text={conditionHeading(one)} />
             </span>
           ))}
-        </span>
-        <span className="orchestrator-card-id">ゲート {gate.id}</span>
-        {gate.stalled === true ? (
-          <span className="orchestrator-node-flag" data-tone="danger">
-            期限超過
-          </span>
-        ) : null}
-      </h3>
+        </h3>
+      </header>
       {gate.note === undefined ? null : (
         <p className="orchestrator-popover-note">
           <LinkedWords text={gate.note} />
         </p>
       )}
-      <dl className="orchestrator-popover-facts">
-        {detailed.length === 0 ? null : (
-          <>
-            <dt>待っているもの</dt>
-            <dd>
-              <ul>
-                {detailed.map((one) => (
-                  <li key={one.words}>
-                    <LinkedWords text={one.full} />
-                  </li>
-                ))}
-              </ul>
-            </dd>
-          </>
-        )}
-        <dt>満たす主体</dt>
-        <dd>{gate.by}</dd>
-        {gate.expectAt === undefined ? null : (
-          <>
-            <dt>予定</dt>
-            <dd>
-              {clockText(gate.expectAt)} · {dueWords(gate.expectAt, now)}
-              {gate.stalled === true ? "（経過）" : ""}
-            </dd>
-          </>
-        )}
-        {gate.check === undefined ? null : (
-          <>
-            <dt>確認</dt>
-            <dd>
-              {gate.check.lastAt === undefined
-                ? "未確認"
-                : `${clockText(gate.check.lastAt)}${gate.check.lastNote === undefined ? "" : `「${gate.check.lastNote}」`}`}
-              {gate.check.nextAt === undefined
-                ? ""
-                : ` → 次回 ${clockText(gate.check.nextAt)}`}
-            </dd>
-          </>
-        )}
-        {gate.after.length === 0 ? null : (
-          <>
-            <dt>この後</dt>
-            <dd>
-              <NodeLinks refs={gate.after} nodes={nodes} onMove={onMove} />
-            </dd>
-          </>
-        )}
-        <dt>待機対象</dt>
-        <dd>
-          {gate.before.length === 0 ? (
-            "なし"
-          ) : (
-            <NodeLinks refs={gate.before} nodes={nodes} onMove={onMove} />
-          )}
-        </dd>
-      </dl>
+      {detailed.length === 0 ? null : (
+        <ul className="orchestrator-popover-waits" aria-label="待っているもの">
+          {detailed.map((one) => (
+            <li key={one.words}>
+              <LinkedWords text={one.full} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* Who satisfies it, and for one DevHub cannot check itself, when it
+          was last checked and when it will be next: said as words. */}
+      <p className="orchestrator-popover-line">担当: {gate.by}</p>
+      {gate.check === undefined ? null : (
+        <p className="orchestrator-popover-line" data-check="">
+          {gate.check.lastAt === undefined
+            ? "未確認"
+            : `確認 ${clockText(gate.check.lastAt)}${gate.check.lastNote === undefined ? "" : `「${gate.check.lastNote}」`}`}
+          {gate.check.nextAt === undefined
+            ? ""
+            : ` → 次回 ${clockText(gate.check.nextAt)}`}
+        </p>
+      )}
+      {gate.after.length === 0 ? null : (
+        <section aria-label="この後">
+          <span className="orchestrator-popover-sub">この後</span>
+          <NodeLinks refs={gate.after} nodes={nodes} onMove={onMove} />
+        </section>
+      )}
+      {gate.before.length === 0 ? null : (
+        <section aria-label="待機対象">
+          <span className="orchestrator-popover-sub">待機対象</span>
+          <NodeLinks refs={gate.before} nodes={nodes} onMove={onMove} />
+        </section>
+      )}
       <ItemRowsView
         issues={rows.flatMap((one) =>
           one.kind === "issue" ? [one.issue] : [],
@@ -2389,12 +2106,9 @@ function conditionHeading(one: GateWire["conditions"][number]): string {
 }
 
 /**
- * A task's pin, on and off: pinned, its deliveries and its start go as in
- * full whatever the mode, past every cap, and count toward them.
- */
-/**
- * The pin of a task: on a node a mark at its corner, in a popover a button
- * with words. Both turn it on and off the same way.
+ * A task's pin, on its node's corner and in its head: pinned, its
+ * deliveries and its start go as in full whatever the mode, past every
+ * cap, and count toward them. Both turn it on and off the same way.
  */
 function PinToggle({
   task,
@@ -2405,14 +2119,15 @@ function PinToggle({
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const pinned = task.pinned === true;
-  const words = pinned ? "ピン留め中 — 解除" : "ピン留め";
+  const words = pinned ? "ピン留めを解除" : "ピン留め";
   return (
     <button
       type="button"
-      className={className}
+      className={`mac-icon-button ${className}`}
+      data-size="small"
       aria-pressed={pinned}
       aria-label={words}
-      title={`${words}: モード（Off / Saving）や同時実行数の上限にかかわらず開始する。`}
+      title={`${words}: ピン留めしたタスクは、Orchestrator が Off や Saving でも、同時実行数の上限にかかわらず開始する。`}
       onClick={() => {
         void shellBridge()
           .setOrchestratorTaskPinned(task.id, !pinned)
@@ -2436,292 +2151,154 @@ function PinMark() {
 }
 
 /**
- * A task popover's head, the same in both kinds (a task, a question it
- * asks): the task's title and number, then one line of where it stands —
- * its state, the node's flags, its estimate, its workflow Step.
+ * A task's head, the same in its details over the diagram and on its page:
+ * its number at the left, as on its node; its title; at the top right its
+ * pin and, in the details, the button that shows the task whole (its
+ * page). Nothing else: its state is on its node.
  */
-function PopoverHead({
+function TaskHead({
   task,
-  node,
-  workspaces,
-  onFocusWorkspace,
-  shortcut,
-  raised,
+  level,
+  onOpenTask,
 }: {
   readonly task: TaskWire;
-  readonly node: GraphNode;
+  /** The title's heading level: the page's, or the details'. */
+  readonly level: "h2" | "h3";
+  /** Shows the task whole; absent where it already is. */
+  readonly onOpenTask?: (task: TaskWire) => void;
+}) {
+  const Title = level;
+  return (
+    <header className="orchestrator-task-head">
+      <span className="orchestrator-node-id">%{task.id}</span>
+      <div className="orchestrator-task-heading">
+        <Title className="orchestrator-task-title conversation-selectable">
+          {task.title}
+        </Title>
+        {workflowStep(task) === undefined ? null : (
+          <p className="orchestrator-task-step">工程: {workflowStep(task)}</p>
+        )}
+      </div>
+      <span className="orchestrator-task-actions">
+        {task.done === undefined ? (
+          <PinToggle task={task} className="orchestrator-popover-pin" />
+        ) : null}
+        {onOpenTask === undefined ? null : (
+          <button
+            type="button"
+            className="mac-icon-button"
+            data-size="small"
+            data-open-task=""
+            aria-label="全体を表示"
+            title="全体を表示"
+            onClick={() => {
+              onOpenTask(task);
+            }}
+          >
+            <MaximizeIcon />
+          </button>
+        )}
+      </span>
+    </header>
+  );
+}
+
+/**
+ * Where a task is and what it is about, under its popover's head, in one
+ * wrapping line and nothing else: its Workspaces and its Agents as place
+ * chips, its Issue and its pull requests as item links. What is absent is
+ * not there; there are no labels.
+ */
+function TaskFacts({
+  task,
+  workspaces,
+  onFocusAgent,
+  onFocusWorkspace,
+  shortcut,
+  contact,
+}: {
+  readonly task: TaskWire;
   /** Where it is worked (`useTaskWorkspaces`): each selects it. */
   readonly workspaces: readonly {
     readonly id: string;
     readonly label: string;
   }[];
-  readonly onFocusWorkspace: (workspaceId: string) => void;
-  /** `t` selects the first (the popover's own key). */
-  readonly shortcut: boolean;
-  /** What the popover is about, raised on it: its number (`!N`, `bug N`) beside the task's. */
-  readonly raised?: string;
-}) {
-  // The pin is the mark at the head's right (as on the board's cards), not
-  // a flag; the state is said once — by its Step, in the state's colour,
-  // when the task has a workflow, else in words.
-  const flags = nodeFlags(node);
-  const step = workflowStepWords(task.workflow);
-  return (
-    <>
-      <h3 className="orchestrator-popover-title">
-        <span className="orchestrator-card-id">
-          %{task.id}
-          {raised === undefined ? "" : ` (${raised})`}
-        </span>
-        <span className="orchestrator-popover-heading conversation-selectable">
-          {task.title}
-        </span>
-        {task.done === undefined ? (
-          <PinToggle task={task} className="orchestrator-popover-pin" />
-        ) : null}
-      </h3>
-      <p className="orchestrator-popover-flags">
-        {step === undefined ? (
-          <span
-            className="orchestrator-popover-status"
-            data-state={node.state}
-            data-queued={node.queued}
-          >
-            {nodeStateWords(node)}
-          </span>
-        ) : null}
-        {flags.map((one) => (
-          <span
-            key={one.word}
-            className="orchestrator-node-flag"
-            data-tone={one.tone}
-            title={one.title}
-          >
-            {one.word}
-          </span>
-        ))}
-        {task.plan.estimate === undefined ? null : (
-          <span className="orchestrator-popover-sub">
-            見積もり {task.plan.estimate}
-          </span>
-        )}
-        {step === undefined ? null : (
-          <span
-            className="orchestrator-popover-step"
-            data-anomaly={step.anomaly || undefined}
-            title={nodeStateWords(node)}
-          >
-            <span className="orchestrator-popover-sub">ステップ</span>{" "}
-            <span
-              className={
-                step.anomaly
-                  ? "orchestrator-step-anomaly"
-                  : "orchestrator-popover-status"
-              }
-              data-state={node.state}
-            >
-              {step.step}
-            </span>{" "}
-            <span className="orchestrator-popover-sub">{step.project}</span>
-          </span>
-        )}
-      </p>
-      {workspaces.length === 0 ? null : (
-        <p className="orchestrator-popover-workspace">
-          <span className="orchestrator-popover-sub">ワークスペース</span>
-          {workspaces.map((workspace, index) => {
-            const key = shortcut && index === 0;
-            return (
-              <button
-                key={workspace.id}
-                type="button"
-                className="orchestrator-chip is-link is-workspace"
-                aria-label={`ワークスペース ${workspace.label}${key ? " (t)" : ""}`}
-                aria-keyshortcuts={key ? "t" : undefined}
-                title={`このワークスペースを選択（サイドバーと同じ）${key ? " (t)" : ""}`}
-                onClick={() => {
-                  onFocusWorkspace(workspace.id);
-                }}
-              >
-                <FolderGlyph />
-                {workspace.label}
-              </button>
-            );
-          })}
-        </p>
-      )}
-    </>
-  );
-}
-
-/**
- * A task's facts, under its popover's head: its controlling Issue and pull
- * requests on top, on rows of their own, each once (`taskItems`), then its
- * agents and other links, the router's passing, then the rest: pin,
- * instruction, start, deadline, what is before and after it (each a way
- * there). What the popover shows elsewhere is not said again (`shown`).
- */
-function TaskFacts({
-  task,
-  now,
-  onFocusAgent,
-  contact,
-  shown,
-  question,
-}: {
-  readonly task: TaskWire;
-  readonly now: number;
   readonly onFocusAgent: (agentId: string) => void;
+  readonly onFocusWorkspace: (workspaceId: string) => void;
+  /** `t` selects the first Workspace (the popover's own key). */
+  readonly shortcut: boolean;
   /** An open question's agent: where its links open. */
   readonly contact?: string;
-  /** What the popover shows above already: an agent pill, link chips. */
-  readonly shown?: {
-    readonly agentId?: string;
-    readonly links: readonly string[];
-  };
-  /** What the popover is about: what it is, who raised it and when, as facts. */
-  readonly question?: {
-    readonly label: "エスカレーション" | "不具合報告";
-    readonly at: number;
-    readonly raiser: string | undefined;
-    readonly contact: TaskAgentWire | undefined;
-  };
 }) {
   const links = useTaskLinks(task);
-  const due = deadlineOf(task);
-  const agents = liveFirst(
-    task.agents.filter((one) => one.agentId !== shown?.agentId),
-  );
-  // A task links nothing but its Issue and pull requests, which have rows.
-  const chips: readonly string[] = [];
+  const menuFor = useItemMenus(links(contact));
+  const { issue, pulls } = taskItems(task);
+  const agents = liveFirst(task.agents);
+  if (
+    workspaces.length === 0 &&
+    agents.length === 0 &&
+    issue === undefined &&
+    pulls.length === 0
+  )
+    return null;
   return (
     <section
-      className="orchestrator-popover-context"
+      className="orchestrator-popover-places"
       aria-label={`タスク %${String(task.id)}`}
     >
-      <ItemRows task={task} agentId={contact} />
-      {agents.length === 0 && chips.length === 0 ? null : (
-        <div className="orchestrator-reading-refs">
-          {agents.flatMap((agent) => [
-            <AgentPill
-              key={agent.agentId}
-              agent={agent}
-              onFocusAgent={onFocusAgent}
-            />,
-            agent.directTalk === undefined ? null : (
-              <EndDirectTalk key={`direct-${agent.agentId}`} agent={agent} />
-            ),
-          ])}
-          {chips.map((link) => (
-            <LinkChip
-              key={link}
-              link={link}
-              label={undefined}
-              target={links(contact)}
-            />
-          ))}
-        </div>
+      {workspaces.map((workspace, index) => {
+        const key = shortcut && index === 0;
+        return (
+          <PlaceChip
+            key={workspace.id}
+            kind="workspace"
+            label={`ワークスペース ${workspace.label}${key ? " (t)" : ""}`}
+            keyshortcuts={key ? "t" : undefined}
+            title={`このワークスペースを選択（サイドバーと同じ）${key ? " (t)" : ""}`}
+            onPress={() => {
+              onFocusWorkspace(workspace.id);
+            }}
+          >
+            <span className="mac-place-chip-name">{workspace.label}</span>
+          </PlaceChip>
+        );
+      })}
+      {agents.flatMap((agent) => [
+        <AgentPill
+          key={agent.agentId}
+          agent={agent}
+          onFocusAgent={onFocusAgent}
+        />,
+        // The end of a direct talk with it, beside its pill as on the task's
+        // page: an act about the talk, not an answer to a question.
+        agent.directTalk === undefined ? null : (
+          <EndDirectTalk key={`direct-${agent.agentId}`} agent={agent} />
+        ),
+      ])}
+      {issue === undefined ? null : (
+        <IssueItemLink issue={issue} menu={menuFor(issue.url)} />
       )}
-      <PassedByScreening task={task} />
-      <dl className="orchestrator-popover-facts">
-        {question === undefined ? null : (
-          <>
-            <dt>{question.label}</dt>
-            <dd>{span(now - question.at)} 前</dd>
-            <dt>起票者</dt>
-            <dd>
-              {question.contact === undefined ? (
-                question.raiser
-              ) : (
-                <>
-                  {question.raiser === undefined
-                    ? null
-                    : `${question.raiser}、対象: `}
-                  <AgentPill
-                    agent={question.contact}
-                    onFocusAgent={onFocusAgent}
-                  />
-                </>
-              )}
-            </dd>
-          </>
-        )}
-        {task.request === undefined ? null : (
-          <>
-            <dt>リクエスト</dt>
-            <dd>
-              {task.request.text}
-              {task.request.sentAt === undefined ? " · 送信待ち" : ""}
-            </dd>
-          </>
-        )}
-        {task.instruction === undefined ? null : (
-          <>
-            <dt>
-              {task.instructionHeld === true
-                ? "指示（保留: エージェントがターミナル）"
-                : "指示"}
-            </dt>
-            <dd>{task.instruction.map((one) => one.text).join(" / ")}</dd>
-          </>
-        )}
-        {task.trustWait === undefined ? null : (
-          <>
-            <dt>開始</dt>
-            <dd data-trust-wait>{task.trustWait} についての信頼の回答待ち</dd>
-          </>
-        )}
-        {task.waitVerdict === undefined ? null : (
-          <>
-            <dt>待機の確認</dt>
-            <dd data-wait-verdict={task.waitVerdict.verdict}>
-              {waitVerdictWords(task.waitVerdict, clockText)}
-            </dd>
-          </>
-        )}
-        {due === undefined ? null : (
-          <>
-            <dt>{task.plan.deadline === undefined ? "最遅終了" : "期限"}</dt>
-            <dd>
-              {clockText(due)} · {dueWords(due, now)}
-              {task.plan.deadline !== undefined &&
-              task.plan.latestFinish !== undefined &&
-              task.plan.latestFinish.at !== task.plan.deadline.at
-                ? `（最遅終了 ${clockText(task.plan.latestFinish.at)}）`
-                : ""}
-              {task.plan.risk === undefined
-                ? ""
-                : ` · ${RISK_WORDS[task.plan.risk as keyof typeof RISK_WORDS] ?? task.plan.risk}`}
-            </dd>
-          </>
-        )}
-        {task.needsAction === undefined ? null : (
-          <>
-            <dt>要対応</dt>
-            <dd>{task.needsAction}</dd>
-          </>
-        )}
-      </dl>
+      {pulls.map((pull) => (
+        <PullItemLink key={pull.url} pull={pull} menu={menuFor(pull.url)} />
+      ))}
     </section>
   );
 }
 
 /**
- * Any task over the diagram, in full: its head, its facts, its Workspaces'
- * terminals to go to (`t` the first), and 開く for its view.
+ * Any task over the diagram: its head, its places and items (`t` goes to
+ * the first Workspace), and the one composer at its foot.
  */
 function TaskDetails({
   task,
-  node,
-  now,
   onFocusAgent,
   onFocusWorkspace,
+  onOpenTask,
 }: {
   readonly task: TaskWire;
-  readonly node: GraphNode;
-  readonly now: number;
   readonly onFocusAgent: (agentId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
+  readonly onOpenTask: (task: TaskWire) => void;
 }) {
   const workspaces = useTaskWorkspaces(task);
   const first = workspaces[0];
@@ -2750,16 +2327,14 @@ function TaskDetails({
         onFocusWorkspace(first.id);
       }}
     >
-      <header className="orchestrator-popover-head">
-        <PopoverHead
-          task={task}
-          node={node}
-          workspaces={workspaces}
-          onFocusWorkspace={onFocusWorkspace}
-          shortcut
-        />
-      </header>
-      <TaskFacts task={task} now={now} onFocusAgent={onFocusAgent} />
+      <TaskHead task={task} level="h3" onOpenTask={onOpenTask} />
+      <TaskFacts
+        task={task}
+        workspaces={workspaces}
+        onFocusAgent={onFocusAgent}
+        onFocusWorkspace={onFocusWorkspace}
+        shortcut
+      />
       <TaskEntries task={task} offers={offers} />
       {/* The instruction, always at the popover's foot. */}
       <PopoverFoot task={task} question={undefined} onAnswered={noAnswer} />
@@ -2800,8 +2375,22 @@ export function PassedByScreening({ task }: { readonly task: TaskWire }) {
   );
 }
 
-/** What a question was raised in, as DevHub recorded it: a small line. */
+/**
+ * What a question was raised in, as DevHub recorded it: a small line — for
+ * a member's, the screener's verdict and its reason
+ * (`docs/orchestrator.md`, "Screening: the screener, then the leader").
+ */
 function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
+  if (escalation.screener !== undefined)
+    return (
+      <p
+        className="orchestrator-cause"
+        data-cause="screener"
+        data-verdict={escalation.screener.verdict}
+      >
+        スクリーナー: {screenerLine(escalation.screener)}
+      </p>
+    );
   if (escalation.origin === "devhub") {
     // The ledger's `<kind> <marks>` says what it is, its kind first; the
     // board's kind beside it would say it twice.
@@ -2837,8 +2426,10 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
   return (
     <button
       type="button"
-      className="orchestrator-chip"
+      className="mac-button"
+      data-size="small"
       disabled={ending}
+      data-busy={ending ? "" : undefined}
       aria-busy={ending || undefined}
       title={`${agent.name} と直接対話中: Orchestrator からの配信を保留中。`}
       onClick={() => {
@@ -2853,18 +2444,46 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
           });
       }}
     >
-      直接対話を終了
+      <BusyGlyph>直接対話を終了</BusyGlyph>
     </button>
   );
 }
 
 /**
- * A task's agent, as a pill: open, it jumps to it; stopped with a session
- * to go on with (再開できる), it is resumed — `agent resume <id>`'s path, the
- * person's own act, never refused for the run queue — and jumped to once
- * back (Resuming… meanwhile; a second click does nothing); a failure stays
- * put and is reported. `onGone` is told when it navigates away (a popover
- * closes then).
+ * The model and the effort an Agent runs on, as its pill's facts, in the
+ * words its conversation's pickers show (`TaskAgentWire.runs`): the model
+ * first, so the effort gives way first. A CLI with no effort says the
+ * model alone; nothing known says nothing.
+ */
+export function runsFacts(runs: TaskAgentWire["runs"]): readonly string[] {
+  return [runs?.model, runs?.effort].filter(
+    (part): part is string => part !== undefined,
+  );
+}
+
+/** The same, named, for a tooltip: where the pill is too small or cut. */
+function runsTold(runs: TaskAgentWire["runs"]): string {
+  const parts = [
+    runs?.model === undefined ? undefined : `モデル ${runs.model}`,
+    runs?.effort === undefined ? undefined : `Effort ${runs.effort}`,
+  ].filter((part): part is string => part !== undefined);
+  return parts.length === 0 ? "" : ` · ${parts.join(" · ")}`;
+}
+
+/**
+ * What opens a task's ended agent's conversation over the board
+ * (`EndedConversation`): the board's, given to every pill under it.
+ */
+const OpenEnded = createContext<(agent: TaskAgentWire) => void>(() => {
+  throw new Error("a task's agent pill is drawn outside the board");
+});
+
+/**
+ * A task's agent, as a pill: open, it jumps to it; stopped, it opens its
+ * conversation as it ended, read without starting its CLI
+ * (`EndedConversation`), where it can be resumed — `agent resume <id>`'s
+ * path, the person's own act. `onGone` is told when it navigates away (a
+ * popover closes then).
  */
 function AgentPill({
   agent,
@@ -2877,65 +2496,40 @@ function AgentPill({
   readonly onGone?: () => void;
   readonly children?: ReactNode;
 }) {
-  const reportFailure = useAgentsPart("reportFailure");
-  const [resuming, setResuming] = useState(false);
-  const busy = useRef(false);
-  const can = agent.live || agent.resumable;
+  const openEnded = useContext(OpenEnded);
+  const blocked = !agent.live && agent.obstacle !== undefined;
   return (
-    <button
-      type="button"
-      className="orchestrator-chip is-agent is-link"
-      disabled={!can}
-      aria-busy={resuming || undefined}
-      data-resuming={resuming || undefined}
-      title={
+    <PlaceChip
+      kind="agent"
+      status={agent.status as AgentStatus | undefined}
+      title={`${
         agent.live
           ? `${agent.name} を表示 — 直接対話する`
           : agent.resumable
-            ? `${agent.name} を会話のまま再開して表示`
-            : `${agent.name} は停止中で、続けられる会話がない`
-      }
-      onClick={() => {
-        if (agent.live) {
-          onFocusAgent(agent.agentId);
-          onGone?.();
-          return;
-        }
-        if (!agent.resumable || busy.current) return;
-        busy.current = true;
-        setResuming(true);
-        shellBridge()
-          .resumeAgent(agent.agentId)
-          .then(
-            () => {
-              // Main jumped to it once it was back.
-              onGone?.();
-            },
-            (error: unknown) => {
-              reportFailure(error);
-            },
-          )
-          .finally(() => {
-            busy.current = false;
-            setResuming(false);
-          });
+            ? `${agent.name} は停止中: 会話を表示 — 再開できる`
+            : agent.obstacle !== undefined
+              ? `${agent.name} は停止中で、再開できない: ${obstacleSaid(agent.obstacle)}`
+              : `${agent.name} は停止中で、続けられる会話がない`
+      }${runsTold(agent.runs)}`}
+      onPress={() => {
+        if (agent.live) onFocusAgent(agent.agentId);
+        else openEnded(agent);
+        onGone?.();
       }}
     >
-      {agent.status === undefined ? null : (
-        <StatusMark status={agent.status as AgentStatus} unread={undefined} />
-      )}
-      {agent.name}
+      <span className="mac-place-chip-name">{agent.name}</span>
+      <PlaceChipFacts facts={runsFacts(agent.runs)} />
       {children}
       {agent.live ? null : (
-        <span className="orchestrator-chip-sub">
-          {resuming
-            ? "再開中…"
-            : agent.resumable
-              ? "停止中 · 再開可能"
+        <span className="mac-place-chip-sub">
+          {agent.resumable
+            ? "停止中 · 再開可能"
+            : blocked
+              ? "停止中 · 再開できない"
               : "停止中"}
         </span>
       )}
-    </button>
+    </PlaceChip>
   );
 }
 
@@ -2949,17 +2543,17 @@ function AgentPill({
  */
 function QuestionDetails({
   task,
-  node,
   now,
   places,
   onAnswered,
   onFocusAgent,
   onFocusWorkspace,
+  onOpenTask,
 }: {
   readonly task: TaskWire;
-  readonly node: GraphNode;
   readonly now: number;
   readonly places: ThreadPlaces;
+  readonly onOpenTask: (task: TaskWire) => void;
   readonly onAnswered: () => void;
   /** An agent pill: jump to it (the popover stays its entry's). */
   readonly onFocusAgent: (agentId: string) => void;
@@ -2986,19 +2580,6 @@ function QuestionDetails({
   const { keys } = taskItems(task);
   const chips =
     question === undefined ? [] : linksBesides(question.links, keys);
-  // Who raised it, by its origin, never guessed: DevHub by a rule, the
-  // orchestrator (the leader), else the member — its pill when it is one of
-  // the task's agents; a bug report's by its own origin.
-  const raiser =
-    bug !== undefined
-      ? BUG_RAISERS[bug.origin]
-      : question!.origin === "devhub"
-        ? "DevHub"
-        : question!.origin === "leader"
-          ? "Orchestrator"
-          : contact === undefined
-            ? "メンバー"
-            : undefined;
   const card =
     bug !== undefined ? (
       <ReportCard
@@ -3064,37 +2645,16 @@ function QuestionDetails({
         takeTaskKey(event, task, offers, reportFailure);
       }}
     >
-      <header className="orchestrator-popover-head">
-        <PopoverHead
-          task={task}
-          node={node}
-          workspaces={workspaces}
-          onFocusWorkspace={onFocusWorkspace}
-          shortcut={false}
-          raised={
-            bug !== undefined
-              ? reportRef("bug", bug.id)
-              : reportRef("escalation", question!.id)
-          }
-        />
-      </header>
+      <TaskHead task={task} level="h3" onOpenTask={onOpenTask} />
       <TaskFacts
         task={task}
-        now={now}
+        workspaces={workspaces}
         onFocusAgent={onFocusAgent}
+        onFocusWorkspace={onFocusWorkspace}
+        shortcut={false}
         {...(question?.agentId === undefined
           ? {}
           : { contact: question.agentId })}
-        shown={{
-          ...(contact === undefined ? {} : { agentId: contact.agentId }),
-          links: question?.links ?? [],
-        }}
-        question={{
-          label: bug === undefined ? "エスカレーション" : "不具合報告",
-          at: bug === undefined ? question!.question.at : bug.at,
-          raiser,
-          contact,
-        }}
       />
       {card}
       {/* Held at the popover's foot while what was raised scrolls above
@@ -3143,14 +2703,11 @@ export function checkWords(
 }
 
 /** A gate's whole say, on hover: who, when expected, its checks. */
-function gateTooltip(node: GraphNode, now: number): string | undefined {
+function gateTooltip(node: GraphNode): string | undefined {
   if (node.kind !== "gate") return undefined;
   return [
     node.title,
     ...(node.by === undefined ? [] : [`担当: ${node.by}`]),
-    ...(node.due === undefined
-      ? []
-      : [`予定 ${clockText(node.due)}（${dueWords(node.due, now)}）`]),
     ...(node.check === undefined
       ? []
       : [
@@ -3169,17 +2726,6 @@ function clockText(at: number): string {
   const date = new Date(at);
   const two = (n: number) => String(n).padStart(2, "0");
   return `${String(date.getMonth() + 1)}/${String(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
-
-/** How far off a time is: `in 3d`, `in 5h`, `in 20m`, `Past the time`. */
-export function dueWords(dueAt: number, now: number): string {
-  const ms = dueAt - now;
-  if (ms <= 0) return "期限超過";
-  const minutes = Math.ceil(ms / 60_000);
-  if (minutes < 60) return `あと ${String(minutes)} 分`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `あと ${String(hours)} 時間`;
-  return `あと ${String(Math.round(hours / 24))} 日`;
 }
 
 // --- one task -------------------------------------------------------------------
@@ -3286,31 +2832,28 @@ const TaskView = memo(function TaskView({
       <div className="orchestrator-reading-head">
         <button
           type="button"
-          className="orchestrator-back"
+          className="mac-button orchestrator-back"
+          data-kind="quiet"
+          data-size="small"
           onClick={onBack}
           aria-label={`${backTo} に戻る`}
           title={`${backTo} に戻る (⎋)`}
         >
-          <span aria-hidden="true">←</span> {backTo}
+          <ArrowLeftIcon />
+          {backTo}
         </button>
-        <div className="orchestrator-reading-title">
-          <span className="orchestrator-card-id">%{task.id}</span>
-          <h2>{task.title}</h2>
-          {task.needsAction === undefined ? null : (
-            <span
-              className="orchestrator-needs-mark"
-              title={`要対応: ${task.needsAction}`}
-            >
-              △ {task.needsAction}
-            </span>
-          )}
-          <span
-            className="orchestrator-state"
-            data-state={task.state}
-            data-queued={task.queued}
-          >
-            {taskStateDisplayWords(task.plan.place)}
-          </span>
+        <TaskHead task={task} level="h2" />
+        {/* Its state, as its node says it: the status primitive and the
+            one flag. */}
+        <div className="orchestrator-task-state" data-queued={task.queued}>
+          <NodeState
+            state={
+              task.plan.place === undefined ? "none" : task.plan.place.kind
+            }
+            queued={task.queued === true}
+            words={taskStateDisplayWords(task.plan.place)}
+            task={task}
+          />
           {task.queued === true ? <QueuedMark /> : null}
         </div>
         {task.trustWait === undefined ? null : (
@@ -3320,7 +2863,9 @@ const TaskView = memo(function TaskView({
         )}
         {task.state !== "done" && task.mayBeStale !== undefined ? (
           <p className="orchestrator-reading-stale">
-            <span className="orchestrator-chip is-stale">古い可能性あり</span>
+            <span className="mac-flag" data-tone="warning">
+              古い可能性あり
+            </span>
             {task.mayBeStale.reasons.join("; ")}
             <span className="orchestrator-reading-stale-note">
               {" "}
@@ -3336,16 +2881,7 @@ const TaskView = memo(function TaskView({
                 key={agent.agentId}
                 agent={agent}
                 onFocusAgent={onFocusAgent}
-              >
-                {agent.model === undefined ? null : (
-                  <span
-                    className="orchestrator-chip-sub"
-                    title="プロファイル本来のモデルに代えて指定したモデル"
-                  >
-                    {agent.model}
-                  </span>
-                )}
-              </AgentPill>,
+              />,
               agent.directTalk === undefined ? null : (
                 <EndDirectTalk key={`direct-${agent.agentId}`} agent={agent} />
               ),
@@ -3396,16 +2932,6 @@ const TaskView = memo(function TaskView({
             ))}
           </div>
         ) : null}
-        {deadlineOf(task) === undefined || task.state === "done" ? null : (
-          <div className="orchestrator-task-wait">
-            <span className="orchestrator-task-label">期限</span>
-            {clockText(deadlineOf(task)!)} · {dueWords(deadlineOf(task)!, now)}
-            {task.plan.deadline === undefined ? "（後続タスクの期限から）" : ""}
-            {task.plan.risk === undefined
-              ? ""
-              : ` · ${RISK_WORDS[task.plan.risk]}`}
-          </div>
-        )}
         {task.request === undefined ? null : (
           <article className="orchestrator-entry" data-role="person">
             <div className="orchestrator-entry-byline">
@@ -3441,7 +2967,7 @@ const TaskView = memo(function TaskView({
             {/* Under each, as an escalation's answer is under it: its
                 special actions as quick replies, over the task's bar. */}
             {(report) => (
-              <InstructComposer task={task} actions={bugActions(report)} />
+              <TaskComposer task={task} actions={bugActions(report)} />
             )}
           </BugReports>
         )}
@@ -3477,7 +3003,7 @@ const TaskView = memo(function TaskView({
               />
             }
           >
-            <AnswerComposer escalation={one} onAnswered={onAnswered} />
+            <TaskComposer key={one.id} question={one} onAnswered={onAnswered} />
           </ReportCard>
         ))}
         {task.done === undefined ? null : (
@@ -3600,38 +3126,25 @@ function LinkChip({
     reportFailure,
   );
   return (
-    <button
-      type="button"
-      className="orchestrator-chip is-link"
-      // One name on the chip: its label, else its reference; the other,
+    <a
+      href={link}
+      className="orchestrator-link"
+      // One name on the link: its label, else its reference; the other,
       // with the URL, on hover.
       title={label === undefined ? link : `${linkLabel(link)} — ${link}`}
-      onClick={() => {
+      onClick={(event) => {
+        event.preventDefault();
         void bridge.openLink(link, target).catch(reportFailure);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}
     >
       {label ?? linkLabel(link)}
-    </button>
+    </a>
   );
 }
 
-/** A folder, as the Workspace picker draws one. */
-function FolderGlyph() {
-  return (
-    <svg
-      className="orchestrator-folder-glyph"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M1.8 4.2a1 1 0 0 1 1-1h3l1.4 1.6h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9.4a1 1 0 0 1-1-1z" />
-    </svg>
-  );
-}
-
-/** Go to a Workspace's editor: the glyph and its name, nothing on hover. */
+/** Go to a Workspace: the place chip. */
 function WorkspaceButton({
   jump,
   onFocusWorkspace,
@@ -3640,17 +3153,15 @@ function WorkspaceButton({
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   return (
-    <button
-      type="button"
-      className="orchestrator-chip is-link is-workspace"
-      aria-label={`ワークスペース ${jump.label}`}
-      onClick={() => {
+    <PlaceChip
+      kind="workspace"
+      label={`ワークスペース ${jump.label}`}
+      onPress={() => {
         onFocusWorkspace(jump.id);
       }}
     >
-      <FolderGlyph />
-      {jump.label}
-    </button>
+      <span className="mac-place-chip-name">{jump.label}</span>
+    </PlaceChip>
   );
 }
 
@@ -3695,7 +3206,8 @@ export function OrchestratorStart({
         )}
         <button
           type="button"
-          className="mac-button default"
+          className="mac-button"
+          data-kind="primary"
           disabled={problem !== undefined || starting}
           onClick={() => {
             setStarting(true);
@@ -3718,18 +3230,3 @@ export function OrchestratorStart({
 function waitsOn(task: TaskWire): TaskWire["plan"]["after"] {
   return task.plan.after.filter((one) => !one.satisfied);
 }
-
-/** Its own deadline, else the latest finish derived from after it. */
-function deadlineOf(task: TaskWire): number | undefined {
-  if (task.state === "done") return undefined;
-  return task.plan.deadline?.at ?? task.plan.latestFinish?.at;
-}
-
-const RISK_WORDS: Readonly<
-  Record<NonNullable<TaskWire["plan"]["risk"]>, string>
-> = {
-  overdue: "期限超過",
-  late: "間に合わない",
-  behind: "遅れ気味",
-  scope_conflict: "範囲の衝突",
-};

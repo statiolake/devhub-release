@@ -44,7 +44,6 @@
 import { privateDirectoryLines } from "./privateDirectory.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { Buffer } from "node:buffer";
-import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import {
 	errorWireAt,
@@ -66,9 +65,7 @@ import { gitDirectoryOf } from "./gitDirectory.js";
 import { openByteStream, streamEnds, type StreamLaunch } from "./byteStream.js";
 import { shellQuote } from "./quote.js";
 import {
-	NO_USER_TMUX_CONFIG,
 	RuntimeFileError,
-	userTmuxConfigDigest,
 	type ByteStream,
 	type DeepestExisting,
 	type DirEntry,
@@ -88,7 +85,6 @@ import {
 	type ToolchainReading,
 	type NodeProgram,
 	type TmuxProgram,
-	type UserTmuxConfig,
 	type Watcher,
 } from "./runtime.js";
 import {
@@ -1037,33 +1033,6 @@ export abstract class RemoteShellRuntime {
 					`on ${this.machineName}: ${lastLine(written.stderr.toString("utf8"))}`,
 			);
 		}
-	}
-
-	/**
-	 * DevHub's tmux config, carried across on every connection.
-	 *
-	 * The file lives on this Mac — it is beside `settings.toml`, where a person
-	 * edits it — and tmux reads it on the far machine, so it has to be *there*.
-	 * Copied rather than cached: it is a few hundred bytes over a connection that
-	 * is already open, and the alternative is a rule about when a copy has gone
-	 * stale, which is a rule that will be wrong the first time somebody edits
-	 * their config and reconnects to find nothing changed.
-	 *
-	 * A config that is no longer here is removed from over there for the same
-	 * reason. "Always current" has to mean both directions or it means neither.
-	 */
-	async userTmuxConfig(localPath: string): Promise<UserTmuxConfig> {
-		const { home } = await this.describeRemote();
-		const directory = posix.join(home, this.delivery("tmux").directory);
-		const remotePath = posix.join(directory, "tmux.conf");
-		const text = await readFile(localPath, "utf8").catch(() => undefined);
-		if (text === undefined) {
-			await this.removeTree(remotePath);
-			return NO_USER_TMUX_CONFIG;
-		}
-		await this.makeDirectory(directory);
-		await this.writeTextFile(remotePath, text, 0o600);
-		return { path: remotePath, digest: userTmuxConfigDigest(text) };
 	}
 
 	/**

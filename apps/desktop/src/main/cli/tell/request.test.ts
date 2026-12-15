@@ -75,11 +75,11 @@ describe("devhub --tell's words, as the app reads them", () => {
 			workspace: "/work/app",
 		});
 		expect(
-			command(["sessions", "--folder", "../tools"], "/work/app").command,
-		).toMatchObject({ verb: "sessions", folder: "/work/tools" });
+			command(["sessions", "--workspace", "../tools"], "/work/app").command,
+		).toMatchObject({ verb: "sessions", workspace: "/work/tools" });
 		expect(
-			command(["agent", "resume", "c1", "--folder", "~/x"]).command,
-		).toMatchObject({ verb: "agent-resume", folder: "/home/d/x" });
+			command(["agent", "resume", "c1", "--workspace", "~/x"]).command,
+		).toMatchObject({ verb: "agent-resume", workspace: "/home/d/x" });
 		expect(
 			command(["agent", "new", "--workspace", "."], "/srv/app").command,
 		).toEqual({ verb: "agent-new", workspace: "/srv/app" });
@@ -267,7 +267,7 @@ describe("agent resume text from stdin", () => {
 describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 	// One case per verb and text flag: the words, and where the text lands.
 	const cases: readonly (readonly [readonly string[], string])[] = [
-		[["bug", "Wrong pane", "--body", "-"], "body"],
+		[["bug", "new", "Wrong pane", "--body", "-"], "body"],
 		[["bug", "separate", "3", "--reason", "-"], "reason"],
 		[["escalation", "edit", "4", "--body", "-"], "body"],
 		[["escalation", "reraise", "4", "--body", "-"], "body"],
@@ -302,7 +302,7 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 	it("refuses an empty pipe loudly rather than sending an empty text", () => {
 		for (const stdin of ["", "\n", "  \n\t"]) {
 			const told = tellFromWords(
-				["bug", "Wrong pane", "--body", "-"],
+				["bug", "new", "Wrong pane", "--body", "-"],
 				"/w",
 				"/h",
 				stdin,

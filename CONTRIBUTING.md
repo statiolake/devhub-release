@@ -52,6 +52,15 @@ no Electron suite and no app: run the full suite before pushing. Under root the 
 unprivileged `devhub-test` user, so tests that rely on a permission being
 refused behave as on CI. Iterate with it; push and let CI be the final check.
 
+The fmt stage checks the Markdown too: everything under `docs/` and the
+three files at the root are prettier's (`fmt:check` in
+`apps/desktop/package.json`). A table a test renders from the code (the
+Orchestrator spec's kinds, verdicts, decoys and verbs:
+`apps/desktop/src/model/ruleCards.test.ts`) stands between
+`<!-- prettier-ignore-start -->` and `<!-- prettier-ignore-end -->`, so the
+formatter leaves it as rendered; write it from the renderer, never by hand.
+The design book's pages (`docs/design/book`) are not formatted.
+
 Types are checked with `tsgo` (pinned `@typescript/native-preview`); if its
 result looks wrong, compare with `pnpm --filter @devhub/desktop run
 typecheck:tsc` before changing code.

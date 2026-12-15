@@ -1,6 +1,6 @@
 /**
  * Tab pages and buffers by key (`:help gt`, `:help ]b`, `:help CTRL-^`):
- * `gt` / `{N}gt` (page N) / `gT` / `{N}gT`, `]b` / `[b` (`:bn` / `:bp`, with
+ * `gt` / `{N}gt` (tab N of the layout tree, `session/treeTabs.ts`) / `gT` / `{N}gT`, `]b` / `[b` (`:bn` / `:bp`, with
  * a count), `]B` / `[B` (`:blast` / `:bfirst`), and `CTRL-^` (the window's
  * alternate buffer, `{N}CTRL-^` buffer N). They are the session's
  * operations (`editor/session/`), run once for the window however many
@@ -21,7 +21,7 @@ import {
   stepBuffer,
   type Found,
 } from "../../session/buffers";
-import { nextTab, previousTab } from "../../session/tabs";
+import { nextTab, previousTab } from "../../session/treeTabs";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 
@@ -34,17 +34,21 @@ function editFound(session: Session, found: Found): Step {
 
 export const nextTabPage = defineAction({
   id: "nextTabPage",
-  keys: ["gt"],
+  keys: [],
   run: (ctx) => {
-    ctx.session.apply(nextTab(ctx.session.state, ctx.count));
+    ctx.session.apply(
+      nextTab(ctx.session.state, ctx.session.tabs(), ctx.count),
+    );
   },
 });
 
 export const previousTabPage = defineAction({
   id: "previousTabPage",
-  keys: ["gT"],
+  keys: [],
   run: (ctx) => {
-    ctx.session.apply(previousTab(ctx.session.state, ctx.count));
+    ctx.session.apply(
+      previousTab(ctx.session.state, ctx.session.tabs(), ctx.count),
+    );
   },
 });
 

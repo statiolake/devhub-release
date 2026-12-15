@@ -3,24 +3,32 @@
 import { describe, expect, it } from "vitest";
 import type { EditorOpenWire } from "../../ipc/contract";
 import { deleteBuffers } from "../session/buffers";
+import { bufferForPath } from "../session/buffers";
 import {
   bufferOf,
   currentWindow,
   cursorsFor,
   emptySession,
-  tabWindows,
   type Session,
   type Step,
 } from "../session/model";
-import { closeWindow } from "../session/windows";
+import { closeWindows, goToWindow, openWindow } from "../session/windows";
+import { oneWindow } from "../core/testing/tree";
 import { followOpens, stillOpen, type OpenTarget } from "./opens";
 
 class FakeTarget implements OpenTarget {
-  store: { state: Session } = { state: emptySession("/work").session };
+  /** The pane commands sent, as their words. */
+  readonly sent: string[][] = [];
+  store: { state: Session };
   focused = 0;
   private readonly listeners = new Set<() => void>();
+  constructor(session: Session) {
+    this.store = { state: session };
+  }
   apply(step: Step): void {
     expect(step.error).toBeUndefined();
+    for (const effect of step.effects)
+      if (effect.type === "pane") this.sent.push([...effect.words]);
     this.store.state = step.session;
     for (const listener of this.listeners) listener();
   }
@@ -31,10 +39,22 @@ class FakeTarget implements OpenTarget {
   focus(): void {
     this.focused += 1;
   }
+  /** The tree answers a `tab new --buffer N`: a window on N, with the keyboard. */
+  tabMade(): void {
+    const words = this.sent[this.sent.length - 1] ?? [];
+    expect(words.slice(0, 2)).toEqual(["tab", "new"]);
+    const buffer = Number(words[words.indexOf("--buffer") + 1]);
+    const made = openWindow(this.store.state, { buffer });
+    this.apply(goToWindow(made.step.session, made.window, { place: false }));
+  }
 }
 
-async function started(held: readonly EditorOpenWire[], waited: string[] = []) {
-  const target = new FakeTarget();
+async function started(
+  held: readonly EditorOpenWire[],
+  waited: string[] = [],
+  session: Session = oneWindow(),
+) {
+  const target = new FakeTarget(session);
   const closed: string[] = [];
   let send: ((open: EditorOpenWire) => void) | undefined;
   await followOpens(target, {
@@ -47,6 +67,8 @@ async function started(held: readonly EditorOpenWire[], waited: string[] = []) {
   });
   return { target, closed, send: (open: EditorOpenWire) => send?.(open) };
 }
+
+const TAB_NEW = ["tab", "new", "--kind", "editor", "--buffer"];
 
 describe("the Editor page's opens", () => {
   it("opens a held file in the current window at its 1-based line and column, and takes the keys", async () => {
@@ -63,19 +85,21 @@ describe("the Editor page's opens", () => {
     expect(target.focused).toBe(1);
   });
 
-  it("opens an extension's file in a split as `:sp`/`:vs` make it, or a tab page (XT15)", async () => {
+  it("opens an extension's file in a split as `:sp`/`:vs` make it, or a new tab (XT15)", async () => {
     const { target, send } = await started([
       { path: "/work/a.ts", wait: false },
     ]);
     send({ path: "/work/b.ts", wait: false, split: "horizontal" });
+    expect(target.sent[0]?.slice(0, 2)).toEqual(["split", "down"]);
     send({ path: "/work/c.ts", wait: false, split: "vertical" });
-    let s = target.store.state;
-    expect(s.windows.size).toBe(3);
-    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/c.ts");
+    expect(target.sent[1]?.slice(0, 2)).toEqual(["split", "right"]);
     send({ path: "/work/d.ts", wait: false, split: "tab" });
-    s = target.store.state;
-    expect(s.tabPages).toHaveLength(2);
-    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/d.ts");
+    const s = target.store.state;
+    expect(target.sent[2]).toEqual([
+      ...TAB_NEW,
+      String(bufferForPath(s, "/work/d.ts")),
+      "--focus",
+    ]);
   });
 
   it("opens one sent later the same way", async () => {
@@ -85,39 +109,45 @@ describe("the Editor page's opens", () => {
     expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/b.ts");
   });
 
-  it("puts a --wait file in a tab page of its own, and says it is closed once its window closes", async () => {
+  it("with no window current (no Editor place in the tree), opens in a new tab, at its line", async () => {
+    const { target } = await started(
+      [{ path: "/work/a.ts", line: 3, column: 2, wait: false }],
+      [],
+      emptySession("/work").session,
+    );
+    const buffer = bufferForPath(target.store.state, "/work/a.ts");
+    expect(target.sent).toEqual([[...TAB_NEW, String(buffer), "--focus"]]);
+    target.tabMade();
+    const s = target.store.state;
+    expect(cursorsFor(s, currentWindow(s).id)?.cursors[0]?.head).toEqual({
+      lineNumber: 3,
+      column: 2,
+    });
+  });
+
+  it("puts a --wait file in a tab of its own, and says it is closed once its window closes, not before it is shown", async () => {
     const { target, closed } = await started([
       { path: "/work/COMMIT_EDITMSG", wait: true },
     ]);
-    expect(target.store.state.tabPages).toHaveLength(2);
+    expect(target.sent[0]?.slice(0, 2)).toEqual(["tab", "new"]);
+    // Waiting for the tree's window: not closed.
+    target.apply({ session: target.store.state, effects: [] });
     expect(closed).toEqual([]);
-    target.apply(closeWindow(target.store.state));
+    target.tabMade();
+    expect(closed).toEqual([]);
+    const shown = target.store.state.current ?? 0;
+    target.apply(closeWindows(target.store.state, [shown], false));
     expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
     // Told once: a later change says nothing more.
     target.apply({ session: target.store.state, effects: [] });
     expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
   });
 
-  it("says a --wait file is closed by :q in the editor's only window (its tab page alone left)", async () => {
-    const { target, closed } = await started([
-      { path: "/work/COMMIT_EDITMSG", wait: true },
-    ]);
-    // The person closed the other tab page: the file is in the only window.
-    const first = target.store.state.tabPages[0];
-    target.apply(
-      closeWindow(target.store.state, { window: tabWindows(first)[0] }),
-    );
-    expect(target.store.state.windows.size).toBe(1);
-    expect(closed).toEqual([]);
-    target.apply(closeWindow(target.store.state));
-    expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
-    expect(target.store.state.windows.size).toBe(1);
-  });
-
   it("says a --wait file is closed when its buffer is deleted (:bd)", async () => {
     const { target, closed } = await started([
       { path: "/work/notes.md", wait: true },
     ]);
+    target.tabMade();
     const s = target.store.state;
     target.apply(deleteBuffers(s, { buffers: [currentWindow(s).buffer] }));
     expect(closed).toEqual(["/work/notes.md"]);

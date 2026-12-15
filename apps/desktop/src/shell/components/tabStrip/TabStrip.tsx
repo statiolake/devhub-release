@@ -1,8 +1,7 @@
 /**
- * The tab strip (`docs/design-language.md`, "The tab strip"): the one
- * strip for everything that has tabs — the Editor's tab pages
- * (`editor/page/Chrome.tsx`) and a Workspace's terminal layout
- * (`shell/pane/PaneApp.tsx`). To the pointer as VS Code's: a press goes to
+ * The tab strip (`docs/design-language.md`, "Tab strip and tab"): the one
+ * strip for everything that has tabs: a Workspace's layout tree
+ * (`shell/pane/PaneApp.tsx`), whose tabs the Editor's are. To the pointer as VS Code's: a press goes to
  * the tab, the middle button or the close button (shown on the current
  * tab and under the pointer; a dot in its place when the tab holds
  * something modified) closes it, a drag along the strip moves it (a line
@@ -13,6 +12,7 @@
  */
 
 import {
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -20,6 +20,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { useGlide } from "../../glide";
+import { useLingering } from "../../motion";
 import "./tabStrip.css";
 
 export interface StripTab {
@@ -40,9 +42,47 @@ export interface StripTab {
   readonly close?: {
     readonly label: string;
     readonly title: string;
-    /** Shown as its dot only, never pressed (the last tab page). */
-    readonly disabled?: boolean;
   };
+  /**
+   * Its lock mark's words, where the close button would be: the tab's
+   * panes are fixed and it is never closed.
+   */
+  readonly locked?: string;
+  /**
+   * Its terminals take what is typed in any one of them: its mark, and
+   * the sentence the mark says. Drawn before the tab's close or lock.
+   */
+  readonly broadcast?: { readonly label: string; readonly glyph: ReactNode };
+  /** Something in it is at work: the spinner in place of its icon, with these words. */
+  readonly busy?: string;
+  /** Something in it finished or asks, unseen: an accent dot before the close, with these words. */
+  readonly unread?: string;
+  /**
+   * An Agent is acting on it: a line in the Agent's colour (`colour`, a
+   * colour token's value) along its foot, with these words.
+   */
+  readonly touched?: { readonly label: string; readonly colour: string };
+}
+
+/**
+ * Which tabs stay when `dropped` of them leave for want of room: the ones
+ * furthest from the current tab leave first (of two as far, the later), and
+ * the current one never does.
+ */
+export function kept(
+  count: number,
+  current: number,
+  dropped: number,
+): ReadonlySet<number> {
+  const leaving = Array.from({ length: count }, (_, index) => index)
+    .filter((index) => index !== current)
+    .sort((a, b) => Math.abs(b - current) - Math.abs(a - current) || b - a)
+    .slice(0, dropped);
+  return new Set(
+    Array.from({ length: count }, (_, index) => index).filter(
+      (index) => !leaving.includes(index),
+    ),
+  );
 }
 
 export interface TabStripProps {
@@ -55,6 +95,29 @@ export interface TabStripProps {
   /** Move tab `from` to index `to`. */
   readonly onMove?: (from: number, to: number) => void;
   readonly onNew?: () => void;
+  /**
+   * How many times a locked tab refused a key or a press: each new
+   * count emphasises the lock marks for a moment.
+   */
+  readonly lockRefused?: number;
+  /**
+   * Where a pane being dragged would land on the strip: the tab of that
+   * index (the whole tab shows the drop mark), or the strip's end (a tab
+   * of its own).
+   */
+  readonly paneDrop?: number | "end" | undefined;
+  /**
+   * A tab dragged out of the strip (below it): where the pointer is, each
+   * move; undefined when it is back on the strip, which is the reorder's.
+   */
+  readonly onDragOut?: (
+    from: number,
+    at: { readonly x: number; readonly y: number } | undefined,
+  ) => void;
+  /** It was let go out of the strip. */
+  readonly onDropOut?: (from: number) => void;
+  /** The count of the tabs that left for want of room was pressed: the picker on the tabs. */
+  readonly onOverflow?: () => void;
 }
 
 /** Where a tab being dragged would go: before tab `slot` (the tab count: after the last). */
@@ -70,6 +133,23 @@ const DRAG_THRESHOLD = 4;
 const keepFocus = (event: MouseEvent) => {
   event.preventDefault();
 };
+
+function LockGlyph() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
+  );
+}
 
 function CloseGlyph() {
   return (
@@ -92,9 +172,62 @@ export function TabStrip({
   onClose,
   onMove,
   onNew,
+  lockRefused,
+  paneDrop,
+  onDragOut,
+  onDropOut,
+  onOverflow,
 }: TabStripProps) {
   const [drag, setDrag] = useState<TabDrag | undefined>(undefined);
   const dragged = useRef(false);
+  // A tab that closes fades in its place and then the ones after it glide
+  // over it; one that opens arrives in its place. A strip that is as long
+  // as before lost no tab: one whose key changed is the same tab.
+  const strip = useRef<HTMLDivElement>(null);
+  const count = useRef(tabs.length);
+  const closed = tabs.length < count.current;
+  count.current = tabs.length;
+  const drawn = useLingering(tabs, (tab) => tab.key, closed);
+  useGlide(
+    strip,
+    ".devhub-tab:not([data-leaving])",
+    (tab) => tab.dataset["tab"],
+    drawn.map((one) => one.item.key).join("\u0000"),
+    { arrival: "scale" },
+  );
+  // Overflow: once the tabs are as narrow as they go, the ones furthest
+  // from the current leave into a count at the strip's end, one more each
+  // time the row still does not fit; measured again when the tabs or the
+  // strip's width change.
+  const [dropped, setDropped] = useState(0);
+  const [width, setWidth] = useState(0);
+  const current = tabs.findIndex((tab) => tab.current);
+  const measured = `${String(width)}:${String(current)}:${tabs.map((tab) => tab.key).join("|")}`;
+  const lastMeasured = useRef(measured);
+  if (lastMeasured.current !== measured) {
+    lastMeasured.current = measured;
+    if (dropped !== 0) setDropped(0);
+  }
+  useLayoutEffect(() => {
+    const own = strip.current;
+    if (own === null) return undefined;
+    setWidth(own.clientWidth);
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => {
+      setWidth(own.clientWidth);
+    });
+    observer.observe(own);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const own = strip.current;
+    if (own === null) return;
+    if (own.scrollWidth > own.clientWidth && dropped < tabs.length - 1)
+      setDropped(dropped + 1);
+  }, [dropped, measured, tabs.length]);
+  const staying = kept(tabs.length, current, dropped);
   const startDrag = (
     event: ReactPointerEvent<HTMLDivElement>,
     from: number,
@@ -103,21 +236,46 @@ export function TabStrip({
     const strip = event.currentTarget.parentElement;
     if (!strip) return;
     const startX = event.clientX;
+    const startY = event.clientY;
+    let out = false;
+    const outside = (e: PointerEvent) =>
+      onDragOut !== undefined &&
+      e.clientY > strip.getBoundingClientRect().bottom;
     const pointer = event.pointerId;
     dragged.current = false;
     let slot: number | undefined;
     const slotAt = (x: number) =>
-      [...strip.querySelectorAll(".devhub-tab")].filter((tab) => {
-        const r = tab.getBoundingClientRect();
-        return r.left + r.width / 2 < x;
-      }).length;
+      [...strip.querySelectorAll(".devhub-tab:not([data-leaving])")].filter(
+        (tab) => {
+          const r = tab.getBoundingClientRect();
+          return r.left + r.width / 2 < x;
+        },
+      ).length;
+    // On the window: a tab pulled out of the strip in one move is still
+    // this drag's.
     const move = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
-      if (!dragged.current && Math.abs(e.clientX - startX) < DRAG_THRESHOLD)
+      if (
+        !dragged.current &&
+        Math.abs(e.clientX - startX) < DRAG_THRESHOLD &&
+        Math.abs(e.clientY - startY) < DRAG_THRESHOLD
+      )
         return;
       if (!dragged.current) {
         dragged.current = true;
         strip.setPointerCapture(pointer);
+      }
+      if (outside(e)) {
+        // Out of the strip it is no reorder: no slot is marked.
+        out = true;
+        slot = undefined;
+        setDrag({ from, slot: from });
+        onDragOut?.(from, { x: e.clientX, y: e.clientY });
+        return;
+      }
+      if (out) {
+        out = false;
+        onDragOut?.(from, undefined);
       }
       const next = slotAt(e.clientX);
       if (next !== slot) {
@@ -127,25 +285,32 @@ export function TabStrip({
     };
     const end = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
-      strip.removeEventListener("pointermove", move);
-      strip.removeEventListener("pointerup", end);
-      strip.removeEventListener("pointercancel", end);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
       if (strip.hasPointerCapture(pointer))
         strip.releasePointerCapture(pointer);
       setDrag(undefined);
+      if (out) {
+        if (e.type === "pointerup") onDropOut?.(from);
+        else onDragOut?.(from, undefined);
+        return;
+      }
       if (dragged.current && slot !== undefined && e.type === "pointerup") {
         const to = slot > from ? slot - 1 : slot;
         if (to !== from) onMove(from, to);
       }
     };
-    strip.addEventListener("pointermove", move);
-    strip.addEventListener("pointerup", end);
-    strip.addEventListener("pointercancel", end);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   };
   return (
     <div
+      ref={strip}
       className="devhub-tabs"
       role="tablist"
+      data-pane-drop={paneDrop === "end" ? "" : undefined}
       aria-label={label}
       style={style}
       onMouseDown={keepFocus}
@@ -153,7 +318,9 @@ export function TabStrip({
         if (event.target === event.currentTarget) onNew?.();
       }}
     >
-      {tabs.map((tab, index) => {
+      {drawn.map(({ item: tab, leaving }) => {
+        // Its place among the tabs there are; one that is leaving has none.
+        const index = leaving ? -1 : tabs.indexOf(tab);
         const drop =
           drag === undefined ||
           drag.slot === drag.from ||
@@ -165,16 +332,28 @@ export function TabStrip({
                 ? "after"
                 : undefined;
         const close = tab.close;
+        if (!leaving && !staying.has(index)) return null;
         return (
           <div
             key={tab.key}
-            className="devhub-tab"
+            className="mac-hit devhub-tab"
             role="tab"
-            aria-selected={tab.current}
+            data-tab={tab.key}
+            data-leaving={leaving ? "" : undefined}
+            inert={leaving}
+            aria-selected={tab.current && !leaving}
             title={tab.title}
             data-modified={tab.modified === true ? "" : undefined}
+            data-touched={tab.touched === undefined ? undefined : ""}
+            aria-description={tab.touched?.label}
+            style={
+              tab.touched === undefined
+                ? undefined
+                : ({ "--touch": tab.touched.colour } as CSSProperties)
+            }
             data-dragged={drag?.from === index ? "" : undefined}
             data-drop={drop}
+            data-pane-drop={paneDrop === index ? "" : undefined}
             onPointerDown={(event) => {
               startDrag(event, index);
             }}
@@ -188,10 +367,21 @@ export function TabStrip({
             onAuxClick={(event) => {
               if (event.button !== 1 || close === undefined) return;
               event.preventDefault();
-              if (close.disabled !== true) onClose?.(index);
+              onClose?.(index);
             }}
           >
-            <span className="devhub-tab-icon">{tab.icon}</span>
+            {tab.busy === undefined ? (
+              <span className="devhub-tab-icon">{tab.icon}</span>
+            ) : (
+              <span
+                className="devhub-tab-icon"
+                role="img"
+                aria-label={tab.busy}
+                title={tab.busy}
+              >
+                <span className="mac-spinner" />
+              </span>
+            )}
             <span className="devhub-tab-label">{tab.label}</span>
             {(tab.details ?? []).map((detail, at) => (
               <span
@@ -202,12 +392,45 @@ export function TabStrip({
                 {detail.text}
               </span>
             ))}
+            {tab.broadcast === undefined ? null : (
+              <span
+                className="devhub-tab-broadcast"
+                role="img"
+                aria-label={tab.broadcast.label}
+                title={tab.broadcast.label}
+              >
+                {tab.broadcast.glyph}
+              </span>
+            )}
+            {tab.unread === undefined ? null : (
+              <span
+                className="devhub-tab-unread"
+                role="img"
+                aria-label={tab.unread}
+                title={tab.unread}
+              />
+            )}
+            {tab.locked === undefined ? null : (
+              <span
+                // A new count is a new element: the motion starts over.
+                key={`lock-${String(lockRefused ?? 0)}`}
+                className="devhub-tab-lock"
+                role="img"
+                aria-label={tab.locked}
+                title={tab.locked}
+                data-refused={
+                  lockRefused !== undefined && lockRefused > 0 ? "" : undefined
+                }
+              >
+                <LockGlyph />
+              </span>
+            )}
             {close === undefined ? null : (
               <button
                 type="button"
                 tabIndex={-1}
-                className="devhub-tab-close"
-                disabled={close.disabled === true}
+                className="mac-icon-button devhub-tab-close"
+                data-size="small"
                 aria-label={close.label}
                 title={close.title}
                 onPointerDown={(event) => {
@@ -225,6 +448,38 @@ export function TabStrip({
           </div>
         );
       })}
+      {onNew === undefined ? null : (
+        // New tab, directly after the last tab.
+        <button
+          type="button"
+          tabIndex={-1}
+          className="mac-icon-button devhub-tabs-new"
+          aria-label="新しいタブ"
+          title="新しいタブ"
+          onClick={onNew}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M8 3.5v9M3.5 8h9"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      )}
+      {dropped === 0 ? null : (
+        <button
+          type="button"
+          tabIndex={-1}
+          className="mac-hit devhub-tabs-more"
+          aria-label={`ほかのタブ ${String(dropped)} 件`}
+          title={`ほかのタブ ${String(dropped)} 件`}
+          onClick={onOverflow}
+        >
+          +{dropped}
+        </button>
+      )}
     </div>
   );
 }

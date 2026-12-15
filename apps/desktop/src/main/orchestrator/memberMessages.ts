@@ -58,6 +58,27 @@ export const VAGUE_FRAMINGS: readonly RegExp[] = [
 ];
 
 /**
+ * Hearsay, gone from every text DevHub writes — to an agent or to the
+ * person: DevHub states what it knows as a fact, in its own voice, never as
+ * speech it passes on for someone ("DevHub が代わりに伝えています", "…との
+ * ことです", "X が…と答えた"). What someone wrote is quoted and attributed
+ * plainly (「マスターが答えた: 「…」」). `memberMessages.test.ts` holds the
+ * sources to it.
+ */
+export const HEARSAY_FORMS: readonly RegExp[] = [
+	/代わりに(お?伝え|知らせ|添え)/u,
+	/私の代わり/u,
+	/とのこと/u,
+	/[だた]そう(です|だ)/u,
+	/と(言|申)って(い|お)/u,
+	/と伝えてい/u,
+	/と(応答|回答)し(た|ました|てい)/u,
+	/と答え(た(?!ら)|ました|てい)/u,
+	/on (the (person|master|user)'s|your|their) behalf/iu,
+	/\b(answered|says|said|reports|reported) that (it|they|he|she|the|this|a|an|no)\b/iu,
+];
+
+/**
  * Said with the first message of a member started for a task on a profile
  * of `[orchestrator] plan_first` (`planFirstProfile`): settle a large
  * change's plan with the leader first. Every other member is not told.

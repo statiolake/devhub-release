@@ -16,7 +16,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
-import { AgentPickerSheet } from "./AgentPickerSheet";
+import { AgentPicker } from "./AgentPicker";
 import { SessionPicker } from "../components/shell/SessionPicker";
 import type { PastSessionWire } from "../../ipc/contract";
 
@@ -56,12 +56,30 @@ const SESSIONS: readonly PastSessionWire[] = [
   },
 ];
 
-function mountNewAgent() {
+/** A session whose worktree was removed and whose branch was then deleted. */
+const LOST: PastSessionWire = {
+  id: "s-lost",
+  title: "Deleted branch",
+  cwd: "/projects/widget_lost",
+  resumableHere: false,
+  worktree: {
+    root: "/projects/widget_lost",
+    branch: "deleted",
+    present: false,
+    lost: "branch_gone",
+  },
+};
+
+function mountNewAgent(
+  sessions: readonly PastSessionWire[] = SESSIONS,
+  resumeSessionElsewhere = vi.fn().mockResolvedValue(undefined),
+) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  const resumeSessionElsewhere = vi.fn().mockResolvedValue(undefined);
+  const reportFailure = vi.fn();
   const onDismiss = vi.fn();
   const value = {
     dispatch,
+    reportFailure,
     resumeSessionElsewhere,
     state: {
       status: "ready",
@@ -77,7 +95,7 @@ function mountNewAgent() {
       },
     },
     listAgentSessions: vi.fn((_place: unknown, profileId: string) =>
-      Promise.resolve(profileId === "claude" ? SESSIONS : []),
+      Promise.resolve(profileId === "claude" ? sessions : []),
     ),
     previewAgentSession: vi.fn().mockResolvedValue([]),
     agentProfiles: {
@@ -96,10 +114,10 @@ function mountNewAgent() {
   } as unknown as PickerValue;
   render(
     <PickerContext.Provider value={value}>
-      <AgentPickerSheet workspaceId={WORKSPACE} onDismiss={onDismiss} />
+      <AgentPicker workspaceId={WORKSPACE} onDismiss={onDismiss} />
     </PickerContext.Provider>,
   );
-  return { dispatch, resumeSessionElsewhere, onDismiss };
+  return { dispatch, resumeSessionElsewhere, onDismiss, reportFailure };
 }
 
 function optionNames(): string[] {
@@ -115,10 +133,10 @@ describe("New Agent's earlier sessions", () => {
     mountNewAgent();
     await screen.findByRole("option", { name: /Refactor the parser/u });
     expect(optionNames()).toEqual([
-      "新規 Claude セッション",
-      "Claude セッション: Docs | Write the README · main",
-      "Claude セッション: Refactor the parser | topic（ワークツリー widget_topic）",
-      "Claude セッション: Old experiment | old（ワークツリー widget_gone、削除済み — 再作成）",
+      "新規 Claude セッション | New Claude Session",
+      "Claude セッション: Docs | Claude Session · Write the README · main",
+      "Claude セッション: Refactor the parser | Claude Session · topic（ワークツリー widget_topic）",
+      "Claude セッション: Old experiment | Claude Session · old（ワークツリー widget_gone、削除済み — 再作成）",
     ]);
   });
 
@@ -129,7 +147,7 @@ describe("New Agent's earlier sessions", () => {
       target: { value: "docs" },
     });
     expect(optionNames()[0]).toBe(
-      "Claude セッション: Docs | Write the README · main",
+      "Claude セッション: Docs | Claude Session · Write the README · main",
     );
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "topic" },
@@ -153,10 +171,37 @@ describe("New Agent's earlier sessions", () => {
       },
       cwd: "/projects/widget_gone",
       presentation: "tui",
-      split: false,
     });
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
+  });
+
+  it("lists a session whose worktree cannot be made again saying why, and does not offer it", async () => {
+    const { dispatch, resumeSessionElsewhere, onDismiss } = mountNewAgent([
+      ...SESSIONS,
+      LOST,
+    ]);
+    const row = await screen.findByRole("option", { name: /Deleted branch/u });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveTextContent(
+      "ワークツリー widget_lost は削除済みで、ブランチ deleted ももうないため、作り直せません。",
+    );
+    fireEvent.click(row);
+    expect(resumeSessionElsewhere).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("reports a resume there that failed, never dropping it", async () => {
+    const failure = new Error("the machine did not answer");
+    const { reportFailure } = mountNewAgent(
+      SESSIONS,
+      vi.fn().mockRejectedValue(failure),
+    );
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Old experiment/u }),
+    );
+    await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
   });
 
   it("resumes this Workspace's own session in it, as before", async () => {
@@ -182,7 +227,7 @@ describe("/resume", () => {
         question="Which?"
         cli="Claude"
         source={{
-          list: () => Promise.resolve(SESSIONS),
+          list: () => Promise.resolve([...SESSIONS, LOST]),
           preview: () => Promise.resolve([]),
         }}
         onChoose={onChoose}
@@ -201,6 +246,16 @@ describe("/resume", () => {
     expect(topic).toHaveTextContent("topic（ワークツリー widget_topic）");
     fireEvent.click(topic);
     expect(onChooseElsewhere).toHaveBeenCalledWith(SESSIONS[1]);
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it("lists a session whose worktree cannot be made again saying why, and does not offer it", async () => {
+    const { onChoose, onChooseElsewhere } = mountResume();
+    const row = await screen.findByRole("option", { name: /Deleted branch/u });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveTextContent("ブランチ deleted ももうないため");
+    fireEvent.click(row);
+    expect(onChooseElsewhere).not.toHaveBeenCalled();
     expect(onChoose).not.toHaveBeenCalled();
   });
 

@@ -10,13 +10,16 @@ import { describe, expect, it } from "vitest";
 
 import { runChildHere, type ChildOutcome } from "./childRun.js";
 
-function run(script: string): Promise<ChildOutcome> {
+function run(
+	script: string,
+	stdin = new Uint8Array(1024 * 1024),
+): Promise<ChildOutcome> {
 	return runChildHere({
 		file: "/bin/sh",
 		args: ["-c", script],
 		cwd: undefined,
 		env: { PATH: process.env.PATH },
-		stdin: new Uint8Array(1024 * 1024),
+		stdin,
 		stdoutBytes: 4096,
 		stderrBytes: 4096,
 		overflow: "truncate",
@@ -44,6 +47,13 @@ describe("a child that leaves its input unread", () => {
 	it("that reads it all is simply closed", async () => {
 		const outcome = await run("cat >/dev/null");
 		expect(outcome).toMatchObject({ kind: "closed", code: 0 });
+	});
+});
+
+describe("a child given input of no bytes", () => {
+	it("that closed its input before reading has left nothing unread: simply closed", async () => {
+		const outcome = await run("exec 0<&-; sleep 0.1", new Uint8Array(0));
+		expect(outcome).toMatchObject({ kind: "closed", code: 0, signal: null });
 	});
 });
 

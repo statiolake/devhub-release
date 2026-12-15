@@ -66,3 +66,9 @@
 - No compatibility shims or aliases; a big-bang change is fine.
 - Every surface is drawn in one design language: its tokens and primitives
   only, never a colour, size or spacing of its own (`docs/design-language.md`).
+
+## When your work is challenged
+
+When the user challenges your work, evaluate the feedback on its merits. If
+your reasoning still holds, defend it. If you're unsure, investigate further.
+If you were wrong, acknowledge the specific mistake and correct it.

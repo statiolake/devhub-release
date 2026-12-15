@@ -89,11 +89,9 @@ describe("the Editor page's notices in main", () => {
 			summary: "a.txt がディスク上で変更されました",
 			actions: ["再読み込み", "上書き保存"],
 			handle: "conflict:1",
-			stays: true,
 		});
 		expect(reported).toHaveLength(1);
 		expect(reported[0]?.key).toBe("editor:7:conflict:1");
-		expect(reported[0]?.stays).toBe(true);
 		expect(reported[0]?.actions?.map((one) => one.label)).toEqual([
 			"再読み込み",
 			"上書き保存",
@@ -112,7 +110,6 @@ describe("the Editor page's notices in main", () => {
 		const { reported, resolved, say } = host(page);
 		say(page, CHANNELS.editorNotice, { summary: "b.txt はありません" });
 		expect(reported[0]).toEqual({ summary: "b.txt はありません" });
-		expect(reported[0]?.stays).toBeUndefined();
 		say(page, CHANNELS.editorNotice, {
 			key: "gone:2",
 			summary: "c.txt はディスク上から削除されました",
@@ -156,5 +153,11 @@ describe("the Editor page's notices in main", () => {
 			summary: "x",
 			detail: "y",
 		});
+		// An info notice (an answer asked for) keeps its level; no other is one.
+		expect(editorNotice({ summary: "全 3 行", level: "info" })).toEqual({
+			summary: "全 3 行",
+			level: "info",
+		});
+		expect(() => editorNotice({ summary: "x", level: "loud" })).toThrow();
 	});
 });

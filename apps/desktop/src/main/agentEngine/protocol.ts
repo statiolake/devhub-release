@@ -224,6 +224,19 @@ export type EngineQuestion =
 	 * the session copied there first); null: nothing. Asked at each start.
 	 */
 	| { readonly kind: "launch-env"; readonly session: string | null }
+	/**
+	 * Start a host in the place of this Agent's, which cannot start its CLI
+	 * again itself (`ReplaceHost`): the pane is main's. Answered once the
+	 * new host is started.
+	 */
+	| {
+			readonly kind: "replace-host";
+			readonly file: string;
+			readonly args: readonly string[];
+			readonly env: Readonly<Record<string, string>> | null;
+			readonly mark: readonly string[];
+			readonly why: string;
+	  }
 	| { readonly kind: "journal" }
 	/**
 	 * Keep these as the Agent's held messages: answered once they are on

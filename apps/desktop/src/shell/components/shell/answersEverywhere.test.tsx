@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+
+/**
+ * No surface lays out its own answers (`docs/design-language.md`, "The order
+ * of answers"): each one that asks draws its row with `Answers`, by role.
+ * The source of each is checked for it, and the surfaces that take their
+ * answers as data are drawn and their order read.
+ */
+
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { NoticeParts } from "../../toasts/NoticeParts";
+import { ANSWER_COLUMN, ANSWER_ROW } from "./Answers";
+import { Empty } from "./SurfaceState";
+
+const SRC = join(__dirname, "..", "..", "..");
+const source = (path: string) => readFileSync(join(SRC, path), "utf8");
+
+/** Every surface that asks, and the row's class it must not draw itself. */
+const ASKING: readonly (readonly [file: string, row?: string])[] = [
+  ["shell/components/shell/Dialog.tsx", "mac-dialog-actions"],
+  ["shell/conversation/RequestCard.tsx"],
+  ["shell/agents/OrchestratorComposer.tsx", "orchestrator-options"],
+  ["shell/agents/OrchestratorRequest.tsx"],
+  ["shell/toasts/NoticeParts.tsx", "toast-actions"],
+  ["shell/components/shell/SurfaceState.tsx", "mac-empty-actions"],
+  ["shell/pageHost/BrowserPage.tsx"],
+  ["settings/Collection.tsx", "mac-empty-actions"],
+  ["settings/TrustSection.tsx"],
+];
+
+afterEach(cleanup);
+
+describe("the order of answers, everywhere DevHub asks", () => {
+  it("is one order: in a row the default last and Cancel before it; in a column the default first and Cancel last", () => {
+    expect(ANSWER_ROW).toEqual([
+      "destructive",
+      "alternative",
+      "cancel",
+      "default",
+    ]);
+    expect(ANSWER_COLUMN).toEqual([
+      "default",
+      "alternative",
+      "destructive",
+      "cancel",
+    ]);
+  });
+
+  for (const [file, row] of ASKING)
+    it(`${file} draws its answers with the one row`, () => {
+      const text = source(file);
+      expect(text).toMatch(/<Answers\b/u);
+      // Its row's class is on `Answers`, never on an element of its own.
+      if (row !== undefined)
+        expect(text).not.toMatch(
+          new RegExp(
+            `<(div|span|footer)[^>]*className="[^"]*\\b${row}\\b`,
+            "u",
+          ),
+        );
+    });
+
+  it("only `Answers` draws the row's own class", () => {
+    for (const [file] of ASKING)
+      expect(source(file), file).not.toContain('"mac-answers');
+  });
+
+  it("a notice's own answer is last, what comes with it before", () => {
+    render(
+      <NoticeParts
+        notice={{
+          level: "error",
+          summary: "保存できませんでした。",
+          actions: ["詳細をコピー", "再試行"],
+        }}
+        end={null}
+        onAct={() => undefined}
+      />,
+    );
+    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual(
+      ["詳細をコピー", "再試行"],
+    );
+    expect(document.querySelector(".mac-answers.toast-actions")).not.toBeNull();
+  });
+
+  it("an empty state's offered button is last, whatever order it was given in", () => {
+    render(
+      <Empty
+        title="ターミナルが終了しました"
+        actions={[
+          { label: "再起動", primary: true, run: () => undefined },
+          { label: "閉じる", run: () => undefined },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual(
+      ["閉じる", "再起動"],
+    );
+  });
+});

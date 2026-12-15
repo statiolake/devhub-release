@@ -37,7 +37,7 @@ import {
 	memoryRecords,
 	AGENTS_OFF,
 } from "../agent/conversation/limitResumeTestKit.js";
-import { wireAgents } from "./agentWiring.js";
+import { wireAgents, type AgentSaid } from "./agentWiring.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { terminalSession } from "../agent/conversation/resume.js";
 import { makeTempDir } from "../../model/testTemp.js";
@@ -64,7 +64,7 @@ function wired(
 		Promise.resolve({}),
 	trust: {
 		readonly check?: () => Promise<TrustOutcome>;
-		readonly report?: (message: string) => void;
+		readonly report?: (said: AgentSaid) => void;
 		readonly orchestratorSkill?: OrchestratorLaunchSkill;
 	} = {},
 ) {
@@ -460,7 +460,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 	});
 
 	it("starts Claude without the servers left out, and says which", async () => {
-		const reported: string[] = [];
+		const reported: AgentSaid[] = [];
 		const docs = {
 			name: "docs",
 			file: "/srv/api/.mcp.json",
@@ -477,7 +477,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 					leftOut: [docs],
 					projectRoot: "/srv/api",
 				}),
-			report: (message) => reported.push(message),
+			report: (said) => reported.push(said),
 		});
 		await adapter.launch(
 			WORKSPACE,
@@ -491,10 +491,15 @@ describe("trust before a GUI Agent's CLI runs", () => {
 			spawn.mock.calls[0] as unknown as [{ command: { args: string[] } }]
 		)[0].command.args;
 		expect(args).toContain('{"disabledMcpjsonServers":["docs"]}');
+		// A fact to know, naming the Agent; which servers is under it.
 		expect(reported).toEqual([
-			expect.stringMatching(
-				/starts without the MCP server docs \(npx -y @acme\/docs\)/,
-			),
+			{
+				level: "info",
+				summary: expect.stringMatching(
+					/は、信頼されていない MCP サーバーを使わずに起動します。$/,
+				) as unknown,
+				detail: expect.stringContaining("docs (npx -y @acme/docs)") as unknown,
+			},
 		]);
 	});
 });

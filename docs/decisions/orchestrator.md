@@ -48,44 +48,44 @@ the events `conflict`, `mention` and `pr_closed` (not read yet). `ForkPool.holds
 turns about a task whose member the person is talking with; a leader turn
 about a task may run beside its member's ("Concurrency").
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| `#sweep` (`svc`) | merge | the loop: one pass over the plan order, mode-aware |
-| `#observe`'s ~20 watchers (`svc` 5951-5998) | merge | each becomes a field writer (events, escalation, instruction) or a leader turn; only the loop delivers to members |
-| `taskStateOf` (`model/taskState.ts`) | keep, one caller | "What the board shows": inputs are `is_working`, `is_waiting`, the escalation |
-| `queueBookOf`, `QueueBook`, `runQueue` (`model/queueBook.ts`) | delete | `run_background`'s counters; no queue, no `scheduled`, no turn |
-| `admitOf`, `admit` | merge | `run_background`'s limit (a counter); no run-queue turn |
-| `readInvariant`'s own facts, `handlingOther`/`orderOther` (`invariant.ts`) | delete | one state function; the loop's facts |
-| `#processing`, `processingNow`, `#heldByOff` (`svc`) | delete | `is_working()`, `is_waiting()` |
-| `TaskStatus`, `taskStatus`, `statusOf`, `#factStatus`, `TASK_STATUS_WORDS` (`model/tasks.ts`, `svc`) | delete | `TaskWire` carries the state |
-| `plan.taskState` "waiting", `requireRunnable`, `waitingProblem` | merge | `is_waiting()`; a start on a waiting task is refused by the same predicate |
-| `Task.queuedStart`, `queueStart`, `#startQueued`, `ports.startQueued`, `TellService.runQueued`, `task unqueue` | delete | the leader's command runs through `run_background` at once; accepted-not-started is `is_working()`; `task unqueue` refused by name |
-| `#reserved`/`ADMIT_GRACE_MS`, `#starting`, `#starts`/`beginStart`, `#madeIn` | merge | `run_background`'s accepted runs; `beginStart` only as the bind-first hint for a new agent's id |
-| `startFailure`, `#startFailures` | merge | a count on the task's last start; twice in a row raises `start_failed` |
-| `#queueHandling`, `#validHandlingStart`, `#deliverQueuedHandling`, `lastNeedsHandling`, `#handlingFingerprint` | merge | `nag(task)` and `task.nag` (fingerprint without `rev` bookkeeping) |
-| `InvariantWatch.ladder`, `#ladder`, `#climb`, `LadderStep`, `#forkFingerprint`'s retry | delete | the loop asks again; the second nag raises `stalled` |
-| `#leaderHandles`, `#leaderStarts`, `workflowNeedsLeader` | delete | the loop's branches decide who acts |
-| `task.needs_handling` and its reasons (`not_blocked`, `ci_failing`, `unresolved_comments`, `links_closed`, `gate_overdue`, `blocked_no_gate`, `cards_closed`, `pr_under_closed_issue`) | merge | `not_blocked` → the nag; `ci_failing`, `unresolved_comments`, `pr_under_closed_issue` → events; `links_closed`, `cards_closed` → the completion evaluator; `gate_overdue` → rule kind; `blocked_no_gate` → `wait_unrecorded` |
-| `Breach.inFlight` | merge | no event is recorded while CI runs on the head |
-| `ForkPool.holds` | merge | `is_working()` |
-| `FORK_CAP`, `SAVING_FORK_CAP`, `#forkCap` | keep | `run_background`'s leader-turn limit |
-| `max_running` | keep | `run_background`'s member limit |
-| `EventDispatcher.#mode` copy; the seven off/pinned tests (`#heldByOff`, `#ladder`, `#watchWaiting`, `#modeOf`, `ForkPool.#pinned`, `admitOf`'s pinned, `#pinnedEvents`) | merge | `is_waiting()` and `run_background`, reading `OrchestratorModeControl` only |
-| `#deliver` / `ports.deliver` call sites (audit 1 §13, rows 1-23) | merge | the loop's `send`/`deliver` for members; `run_background` for leader turns; direct mode holds, never drops |
-| `screen()`'s `ports.deliver` of a verdict | merge | the leader's answer becomes `escalation_answer`, delivered by the loop |
-| `#checkWorkflowTurn` correction | merge | the `workflow_check` event |
-| `#watchWaiting`, `waitWatch.ts`, `illegal_wait_background` / `illegal_wait_foreground` | change | judges only a turn in progress a whole interval, never an idle member nor a turn waiting on the person, escalated or not; on BACKGROUND/FOREGROUND interrupts the member, stops its running call and background tasks, then sends `illegal_wait` (raise an escalation instead); one outstanding per member; `Task.waitVerdict` shown on the task ("Waiting on background work") |
-| `backgroundWait.ts`, `#watchBackground` | keep | leaders only ("Waiting on background work") |
-| `agentWorks` counting `background` | change | background tasks alone are not `is_working()` |
-| `pickTaskAgent` vs `#handlingMember` | merge | one picker ("The task's member") |
-| "member not idle → the leader starts another" (`#leaderStarts`) | delete | a member in error is still the member |
-| `#watchRechecks`, `RECHECK_MS`, `Escalation.recheck`, `escalation recheck`, `RECHECK_EVENT` | delete | "The hour": withdraw and re-pass |
-| `#chaseScreening`, `SCREENING_TRIES` | merge | the loop screens an unscreened escalation on every pass where nothing runs for the task |
-| `#forwardQuestion`, `#answerQuestion`, `QUESTION_TRIES` | merge | `member_question` kind (coexists); the question a `question` notice on its task, given by the loop |
-| `#answerPermission`, permission rules | keep | `permission` kind (coexists) |
-| `#sayOfSync` dependency sync notices | keep | a leader turn (`devhub.dependency_sync`), not dispatched in off (its row stays due) |
-| `#resetToPrimaryEntry` | change | runs at the first full reading after the mode turns on, not in off |
-| retired-type comments (`task.idle`, `task.obsolete` in `events.ts`, `mode.ts`, `svc`) | delete | — |
+| Mechanism (where)                                                                                                                                                                      | Fate             | In this spec                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `#sweep` (`svc`)                                                                                                                                                                       | merge            | the loop: one pass over the plan order, mode-aware                                                                                                                                                                                                                                                                                                                              |
+| `#observe`'s ~20 watchers (`svc` 5951-5998)                                                                                                                                            | merge            | each becomes a field writer (events, escalation, instruction) or a leader turn; only the loop delivers to members                                                                                                                                                                                                                                                               |
+| `taskStateOf` (`model/taskState.ts`)                                                                                                                                                   | keep, one caller | "What the board shows": inputs are `is_working`, `is_waiting`, the escalation                                                                                                                                                                                                                                                                                                   |
+| `queueBookOf`, `QueueBook`, `runQueue` (`model/queueBook.ts`)                                                                                                                          | delete           | `run_background`'s counters; no queue, no `scheduled`, no turn                                                                                                                                                                                                                                                                                                                  |
+| `admitOf`, `admit`                                                                                                                                                                     | merge            | `run_background`'s limit (a counter); no run-queue turn                                                                                                                                                                                                                                                                                                                         |
+| `readInvariant`'s own facts, `handlingOther`/`orderOther` (`invariant.ts`)                                                                                                             | delete           | one state function; the loop's facts                                                                                                                                                                                                                                                                                                                                            |
+| `#processing`, `processingNow`, `#heldByOff` (`svc`)                                                                                                                                   | delete           | `is_working()`, `is_waiting()`                                                                                                                                                                                                                                                                                                                                                  |
+| `TaskStatus`, `taskStatus`, `statusOf`, `#factStatus`, `TASK_STATUS_WORDS` (`model/tasks.ts`, `svc`)                                                                                   | delete           | `TaskWire` carries the state                                                                                                                                                                                                                                                                                                                                                    |
+| `plan.taskState` "waiting", `requireRunnable`, `waitingProblem`                                                                                                                        | merge            | `is_waiting()`; a start on a waiting task is refused by the same predicate                                                                                                                                                                                                                                                                                                      |
+| `Task.queuedStart`, `queueStart`, `#startQueued`, `ports.startQueued`, `TellService.runQueued`, `task unqueue`                                                                         | delete           | the leader's command runs through `run_background` at once; accepted-not-started is `is_working()`; `task unqueue` refused by name                                                                                                                                                                                                                                              |
+| `#reserved`/`ADMIT_GRACE_MS`, `#starting`, `#starts`/`beginStart`, `#madeIn`                                                                                                           | merge            | `run_background`'s accepted runs; `beginStart` only as the bind-first hint for a new agent's id                                                                                                                                                                                                                                                                                 |
+| `startFailure`, `#startFailures`                                                                                                                                                       | merge            | a count on the task's last start; twice in a row raises `start_failed`                                                                                                                                                                                                                                                                                                          |
+| `#queueHandling`, `#validHandlingStart`, `#deliverQueuedHandling`, `lastNeedsHandling`, `#handlingFingerprint`                                                                         | merge            | `nag(task)` and `task.nag` (fingerprint without `rev` bookkeeping)                                                                                                                                                                                                                                                                                                              |
+| `InvariantWatch.ladder`, `#ladder`, `#climb`, `LadderStep`, `#forkFingerprint`'s retry                                                                                                 | delete           | the loop asks again; the second nag raises `stalled`                                                                                                                                                                                                                                                                                                                            |
+| `#leaderHandles`, `#leaderStarts`, `workflowNeedsLeader`                                                                                                                               | delete           | the loop's branches decide who acts                                                                                                                                                                                                                                                                                                                                             |
+| `task.needs_handling` and its reasons (`not_blocked`, `ci_failing`, `unresolved_comments`, `links_closed`, `gate_overdue`, `blocked_no_gate`, `cards_closed`, `pr_under_closed_issue`) | merge            | `not_blocked` → the nag; `ci_failing`, `unresolved_comments`, `pr_under_closed_issue` → events; `links_closed`, `cards_closed` → the completion evaluator; `gate_overdue` → rule kind; `blocked_no_gate` → `wait_unrecorded`                                                                                                                                                    |
+| `Breach.inFlight`                                                                                                                                                                      | merge            | no event is recorded while CI runs on the head                                                                                                                                                                                                                                                                                                                                  |
+| `ForkPool.holds`                                                                                                                                                                       | merge            | `is_working()`                                                                                                                                                                                                                                                                                                                                                                  |
+| `FORK_CAP`, `SAVING_FORK_CAP`, `#forkCap`                                                                                                                                              | keep             | `run_background`'s leader-turn limit                                                                                                                                                                                                                                                                                                                                            |
+| `max_running`                                                                                                                                                                          | keep             | `run_background`'s member limit                                                                                                                                                                                                                                                                                                                                                 |
+| `EventDispatcher.#mode` copy; the seven off/pinned tests (`#heldByOff`, `#ladder`, `#watchWaiting`, `#modeOf`, `ForkPool.#pinned`, `admitOf`'s pinned, `#pinnedEvents`)                | merge            | `is_waiting()` and `run_background`, reading `OrchestratorModeControl` only                                                                                                                                                                                                                                                                                                     |
+| `#deliver` / `ports.deliver` call sites (audit 1 §13, rows 1-23)                                                                                                                       | merge            | the loop's `send`/`deliver` for members; `run_background` for leader turns; direct mode holds, never drops                                                                                                                                                                                                                                                                      |
+| `screen()`'s `ports.deliver` of a verdict                                                                                                                                              | merge            | the leader's answer becomes `escalation_answer`, delivered by the loop                                                                                                                                                                                                                                                                                                          |
+| `#checkWorkflowTurn` correction                                                                                                                                                        | merge            | the `workflow_check` event                                                                                                                                                                                                                                                                                                                                                      |
+| `#watchWaiting`, `waitWatch.ts`, `illegal_wait_background` / `illegal_wait_foreground`                                                                                                 | change           | judges only a turn in progress a whole interval, never an idle member nor a turn waiting on the person, escalated or not; on BACKGROUND/FOREGROUND interrupts the member, stops its running call and background tasks, then sends `illegal_wait` (raise an escalation instead); one outstanding per member; `Task.waitVerdict` shown on the task ("Waiting on background work") |
+| `backgroundWait.ts`, `#watchBackground`                                                                                                                                                | keep             | leaders only ("Waiting on background work")                                                                                                                                                                                                                                                                                                                                     |
+| `agentWorks` counting `background`                                                                                                                                                     | change           | background tasks alone are not `is_working()`                                                                                                                                                                                                                                                                                                                                   |
+| `pickTaskAgent` vs `#handlingMember`                                                                                                                                                   | merge            | one picker ("The task's member")                                                                                                                                                                                                                                                                                                                                                |
+| "member not idle → the leader starts another" (`#leaderStarts`)                                                                                                                        | delete           | a member in error is still the member                                                                                                                                                                                                                                                                                                                                           |
+| `#watchRechecks`, `RECHECK_MS`, `Escalation.recheck`, `escalation recheck`, `RECHECK_EVENT`                                                                                            | delete           | "The hour": withdraw and re-pass                                                                                                                                                                                                                                                                                                                                                |
+| `#chaseScreening`, `SCREENING_TRIES`                                                                                                                                                   | merge            | the loop screens an unscreened escalation on every pass where nothing runs for the task                                                                                                                                                                                                                                                                                         |
+| `#forwardQuestion`, `#answerQuestion`, `QUESTION_TRIES`                                                                                                                                | merge            | `member_question` kind (coexists); the question a `question` notice on its task, given by the loop                                                                                                                                                                                                                                                                              |
+| `#answerPermission`, permission rules                                                                                                                                                  | keep             | `permission` kind (coexists)                                                                                                                                                                                                                                                                                                                                                    |
+| `#sayOfSync` dependency sync notices                                                                                                                                                   | keep             | a leader turn (`devhub.dependency_sync`), not dispatched in off (its row stays due)                                                                                                                                                                                                                                                                                             |
+| `#resetToPrimaryEntry`                                                                                                                                                                 | change           | runs at the first full reading after the mode turns on, not in off                                                                                                                                                                                                                                                                                                              |
+| retired-type comments (`task.idle`, `task.obsolete` in `events.ts`, `mode.ts`, `svc`)                                                                                                  | delete           | —                                                                                                                                                                                                                                                                                                                                                                               |
 
 ### Escalations
 
@@ -139,34 +139,34 @@ unread; no built-in workflow (`default_workflow` names one); a leader's
 at raise, as a release does; whether a task has escalated is one predicate
 (any pending escalation, screening included, or a member's CLI question).
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| `Escalation.review`, `.secret`, `.byDevhub`, `rule` prefixes, `REQUEST_PREFIX`, "byDevhub with no rule" (deadline) | merge | `origin`; a member's report has no kind; the screener sets `class` at release; DevHub's own `kind`s |
-| `isBugRule`/`isBugRuleOf`, `isDirectModeRule`/`isDirectRule`, `isPermissionRule`, `isQuestionRule` | merge | one `kind` comparison |
-| `escalationDependencies`, `autoAfter`, `after`, `activatedAt`, `waiting` state | delete | one ordinary escalation per task; rule kinds raised when the place is free |
-| `supersedes` (direct mode, DevHub bug) | delete | `devhub_*` coexist; `direct_talk` is a leader rule kind |
-| footprint, `--scope`, `--about`, cross-task overlap, `escalationRules.test.ts` property test | delete | — |
-| `EscalationAction` (`deadline`, `after`, `done`), `applyAction`, `--action` | delete | `deadline_passed` is the leader's; it moves the deadline itself |
-| premise, `premiseRev` | keep | approvals only: `premiseRev` and the PR head DevHub reads at release |
-| `--branch NAME@SHA` | delete | DevHub records the head |
-| `releaseGates`, `refuseGatesOnAsked`, `gatesReleased`, `holdsGatesOff` | delete | an escalation touches no gate |
-| screening by a leader fork, `returnEscalation`, revise, `releaseScreened`, `escalation return` / `release` | change | the screener role (`role=screener`, `[orchestrator.purposes] screener`, its own charter, no transcript access) and `escalation screen ID <verdict>`; release checks per class |
-| `withdrawn.returned` | delete | — |
-| `briefProblems` at raise (required sections, `(a)`/`(b)` matching, number refs), `hasEvidence` as a warning (`briefWarnings`), `escalationBrief.ts` | change | nothing checked at raise but an empty body; the checks move to release, per class (evidence for an approval, attachments counted) |
-| `handlerAnswerRefusal` | merge | "What only the person answers": anything released to the board |
-| `answer()` per-kind branches (`svc` 4341-5100), `#answerNow`, `answerFor`, `#copyAnswer` | merge | validate, record `escalation_answer`, close; the loop delivers; the copy to the main leader stays |
-| member-side `--kind`, `--step`, `--option`, `--recommend*`, `--reversible`/`--irreversible` on `escalation new` | delete | the screener names class, step, options and recommendation at release |
-| `REVIEW_OPTIONS` 完了 / 直してほしい, `withDefaultOption` 完了, `acceptsReview`, `lastReview`, `approvedByButton` | merge | `approval` kind: 承認 / 直してほしい; `approvals[step]` |
-| typed 完了 refusal in workflow tasks | delete | approval is a button on an approval escalation, in every task |
-| rule escalations `unmanage`, `task-needs-handling`, `purposes-exhausted`, deadline | merge | `unmanaged`, `stalled`/`start_failed`, `no_profile`, `deadline_passed` |
-| direct-mode escalation, `DIRECT_PERSON_ONLY` | merge | `direct_talk`, the leader's |
-| `devhub-bug` rules, `#retryRule` | keep | `devhub_bug` kind, リトライ |
-| tracking task for a request with no `--task` (`tell:3117`) | keep | its task follows the default workflow without approval |
-| `withdrawMoved`, `withdrawnMoved`, `#answeredLate`, v1 no-recommendation branches | delete | — |
-| `escalationBrief.ts` header, `svc:3755` comment, `escalations.ts:177`, `:218-221` comments | delete or rewrite | — |
-| `answerInFile` silently un-screening | delete | answering a screening escalation is the leader's `escalation answer` |
-| help text "escalation takes: new, show, list, edit, withdraw." (`command.ts:2814`) | rewrite | "The command line" |
-| (new) decoys | add | `model/decoys.ts`: named wrong turns with their answers ("Named wrong turns"): `escalation screen … release --as incomplete`, `task done` with an open card, a wait-for-background verb, `task link <issue>`, `escalation new --to-master` |
+| Mechanism (where)                                                                                                                                   | Fate              | In this spec                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Escalation.review`, `.secret`, `.byDevhub`, `rule` prefixes, `REQUEST_PREFIX`, "byDevhub with no rule" (deadline)                                  | merge             | `origin`; a member's report has no kind; the screener sets `class` at release; DevHub's own `kind`s                                                                                                                                        |
+| `isBugRule`/`isBugRuleOf`, `isDirectModeRule`/`isDirectRule`, `isPermissionRule`, `isQuestionRule`                                                  | merge             | one `kind` comparison                                                                                                                                                                                                                      |
+| `escalationDependencies`, `autoAfter`, `after`, `activatedAt`, `waiting` state                                                                      | delete            | one ordinary escalation per task; rule kinds raised when the place is free                                                                                                                                                                 |
+| `supersedes` (direct mode, DevHub bug)                                                                                                              | delete            | `devhub_*` coexist; `direct_talk` is a leader rule kind                                                                                                                                                                                    |
+| footprint, `--scope`, `--about`, cross-task overlap, `escalationRules.test.ts` property test                                                        | delete            | —                                                                                                                                                                                                                                          |
+| `EscalationAction` (`deadline`, `after`, `done`), `applyAction`, `--action`                                                                         | delete            | `deadline_passed` is the leader's; it moves the deadline itself                                                                                                                                                                            |
+| premise, `premiseRev`                                                                                                                               | keep              | approvals only: `premiseRev` and the PR head DevHub reads at release                                                                                                                                                                       |
+| `--branch NAME@SHA`                                                                                                                                 | delete            | DevHub records the head                                                                                                                                                                                                                    |
+| `releaseGates`, `refuseGatesOnAsked`, `gatesReleased`, `holdsGatesOff`                                                                              | delete            | an escalation touches no gate                                                                                                                                                                                                              |
+| screening by a leader fork, `returnEscalation`, revise, `releaseScreened`, `escalation return` / `release`                                          | change            | the screener role (`role=screener`, `[orchestrator.purposes] screener`, its own charter, no transcript access) and `escalation screen ID <verdict>`; release checks per class                                                              |
+| `withdrawn.returned`                                                                                                                                | delete            | —                                                                                                                                                                                                                                          |
+| `briefProblems` at raise (required sections, `(a)`/`(b)` matching, number refs), `hasEvidence` as a warning (`briefWarnings`), `escalationBrief.ts` | change            | nothing checked at raise but an empty body; the checks move to release, per class (evidence for an approval, attachments counted)                                                                                                          |
+| `handlerAnswerRefusal`                                                                                                                              | merge             | "What only the person answers": anything released to the board                                                                                                                                                                             |
+| `answer()` per-kind branches (`svc` 4341-5100), `#answerNow`, `answerFor`, `#copyAnswer`                                                            | merge             | validate, record `escalation_answer`, close; the loop delivers; the copy to the main leader stays                                                                                                                                          |
+| member-side `--kind`, `--step`, `--option`, `--recommend*`, `--reversible`/`--irreversible` on `escalation new`                                     | delete            | the screener names class, step, options and recommendation at release                                                                                                                                                                      |
+| `REVIEW_OPTIONS` 完了 / 直してほしい, `withDefaultOption` 完了, `acceptsReview`, `lastReview`, `approvedByButton`                                   | merge             | `approval` kind: 承認 / 直してほしい; `approvals[step]`                                                                                                                                                                                    |
+| typed 完了 refusal in workflow tasks                                                                                                                | delete            | approval is a button on an approval escalation, in every task                                                                                                                                                                              |
+| rule escalations `unmanage`, `task-needs-handling`, `purposes-exhausted`, deadline                                                                  | merge             | `unmanaged`, `stalled`/`start_failed`, `no_profile`, `deadline_passed`                                                                                                                                                                     |
+| direct-mode escalation, `DIRECT_PERSON_ONLY`                                                                                                        | merge             | `direct_talk`, the leader's                                                                                                                                                                                                                |
+| `devhub-bug` rules, `#retryRule`                                                                                                                    | keep              | `devhub_bug` kind, リトライ                                                                                                                                                                                                                |
+| tracking task for a request with no `--task` (`tell:3117`)                                                                                          | keep              | its task follows the default workflow without approval                                                                                                                                                                                     |
+| `withdrawMoved`, `withdrawnMoved`, `#answeredLate`, v1 no-recommendation branches                                                                   | delete            | —                                                                                                                                                                                                                                          |
+| `escalationBrief.ts` header, `svc:3755` comment, `escalations.ts:177`, `:218-221` comments                                                          | delete or rewrite | —                                                                                                                                                                                                                                          |
+| `answerInFile` silently un-screening                                                                                                                | delete            | answering a screening escalation is the leader's `escalation answer`                                                                                                                                                                       |
+| help text "escalation takes: new, show, list, edit, withdraw." (`command.ts:2814`)                                                                  | rewrite           | "The command line"                                                                                                                                                                                                                         |
+| (new) decoys                                                                                                                                        | add               | `model/decoys.ts`: named wrong turns with their answers ("Named wrong turns"): `escalation screen … release --as incomplete`, `task done` with an open card, a wait-for-background verb, `task link <issue>`, `escalation new --to-master` |
 
 ### Tasks, workflows and completion
 
@@ -237,7 +237,7 @@ code (the leader's `task new --issue` from `devhub.untracked_issues`);
 | `report.accepted` fact                                                                                                                                                                               | merge                                             | `approval = "<step>"` on the state                                                                                                                                                                                                                                                                                              |
 | `requires_review = true` on a workflow state (`model/projectWorkflow.ts`, `#reviewRequired`): the task leaves the state — entered elsewhere by DevHub, or closed in it — only with `report.accepted` | merge                                             | interim, ahead of the rest: `approval = "<step>"` on the next state                                                                                                                                                                                                                                                             |
 | non-workflow tasks hard-wired to need a review                                                                                                                                                       | merge                                             | the built-in default workflow. Done ahead of the rest: `task done` needs no review unless the workflow's state has `requires_review` (a last review answered 直してほしい still holds it)                                                                                                                                       |
-| `#workflowCardsState` mapping ambiguous/unmatched to `parked`                                                                                                                                        | change                                            | 「ステップ未確定」, not waiting                                                                                                                                                                                                                                                                                              |
+| `#workflowCardsState` mapping ambiguous/unmatched to `parked`                                                                                                                                        | change                                            | 「ステップ未確定」, not waiting                                                                                                                                                                                                                                                                                                 |
 | `enterWorkflow`, turn-end rollback, `#resolveAmbiguousWorkflows` (quick_text)                                                                                                                        | keep                                              | "Reading and entering"                                                                                                                                                                                                                                                                                                          |
 | `laneId` plumbing (`githubItems.ts`, `invariant.ts:157`, `cardTree.ts:171`)                                                                                                                          | delete                                            | lanes match by name                                                                                                                                                                                                                                                                                                             |
 | `HeldWhy "parked"`, `HELD_WORDS`                                                                                                                                                                     | rename                                            | the workflow's `paused`                                                                                                                                                                                                                                                                                                         |
@@ -249,33 +249,33 @@ code (the leader's `task new --issue` from `devhub.untracked_issues`);
 
 ### Texts
 
-| Text | Fate |
-| --- | --- |
-| charter (`orchestratorCharter.ts`) lines on completion order (67, 137, 158), "止まるのは催促だけ" (102), rule escalations (86, 96), plan review's "blocking レーン" (168) | rewrite to "The charter" |
-| `/devhub` skill (`devhubSkill.ts` 502-504, 556): completion order | rewrite: approval at the workflow's step, then the workflow's own steps |
-| `tell` `raised()` "on 完了, task done" (`tell:3254`) | delete |
-| `missing_escalation`, `task_pr_handling`, `workflow_handling` (`injectedTexts.ts`) | merge into the nag's texts and the events' texts |
-| docs elsewhere linking `#the-tasks-cards-a-tree-and-its-lane-set` (`docs/research/issue-workflow-models.md`) | now "One controlling Issue" |
+| Text                                                                                                                                                                      | Fate                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| charter (`orchestratorCharter.ts`) lines on completion order (67, 137, 158), "止まるのは催促だけ" (102), rule escalations (86, 96), plan review's "blocking レーン" (168) | rewrite to "The charter"                                                |
+| `/devhub` skill (`devhubSkill.ts` 502-504, 556): completion order                                                                                                         | rewrite: approval at the workflow's step, then the workflow's own steps |
+| `tell` `raised()` "on 完了, task done" (`tell:3254`)                                                                                                                      | delete                                                                  |
+| `missing_escalation`, `task_pr_handling`, `workflow_handling` (`injectedTexts.ts`)                                                                                        | merge into the nag's texts and the events' texts                        |
+| docs elsewhere linking `#the-tasks-cards-a-tree-and-its-lane-set` (`docs/research/issue-workflow-models.md`)                                                              | now "One controlling Issue"                                             |
 
 ### Phase 7: the four kinds, the leader's screening, notices, free work
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| `Escalation.class` (`question`, `approval`, `secret`, `devhub_request`), set by the screener | merge | `Escalation.kind`, chosen by the member: `proceed`, `blocked_by_mechanism`, `devhub_bug`; `done` by `task done` |
-| the screener (`role=screener`, its fresh session, `[orchestrator.purposes] screener`, its charter, `screenerMessage`) | change | a leader turn (`esc=N`) screens; no transcript verbs while it does; `purposes.screener` refused on load |
-| `escalation screen … release --as C`, `--option`, `--recommend-option`, `--reversible`, `--step`, `leader`, `return`, `withdraw` | change | `escalation screen N send-back|answer|release`; `release --incomplete` the decoy |
-| the `returned` state, `escalation revise`, `returnEscalation`, `reviseEscalation` | merge | send-back withdraws; `escalation reraise N` raises any withdrawn one again |
-| `escalation answer` (the leader's) | merge | `escalation screen N answer` |
-| rule kinds held for the leader (`stalled`, `wait_unrecorded`, `gate_overdue`, `deadline_passed`, `workflow_unmatched`, `unmanaged`, `direct_talk`, `start_failed`), `heldForLeader`, `#ruleQueue`, `#ruleSettled`, `leader_rule` | change | notices (`Task.notices`, `model/notices.ts`); the leader's one retry, then `devhub_bug`; `start_member` bounds the start ask |
-| `hourExempt` (approvals and secrets on the board) | delete | the hour withdraws every kind |
-| "an escalation exempts only from nagging" and deliveries beside it | change | a delivery to the member withdraws it; so does a change of workflow state, and a `devhub_bug` |
-| `is_waiting()` for a gate, a predecessor or the workflow state | change | `is_gated()`: no nag and no start ask; events, the person's words and answers, screening and notices still go; the event message says it is not the task's turn yet; off unchanged |
-| `DEFAULT_WORKFLOW`, `readDefaultWorkflow`, `DEFAULT_APPROVAL_STEP`, `Task.tracking`'s no-approval variant | delete | no workflow: work is free; `[orchestrator.github] default_workflow` names one to use |
-| `approval = "<step>"` read off the premise at every reading | change | entering is gated; staying is not; leaving consumes the proceed (`TaskApproval.entered`) |
-| `task done` as "evaluate now" | change | `task done` raises `done` (allowed by `done_allowed`, or with no workflow); 「完了」 closes it; an ephemeral or tracking task closes at once |
-| `decoy_done_open_cards` | change | `done_not_allowed`, `done_follow_up`, `kind_question` |
-| direct-mode identifiers (`isDirect`, `setDirect`, `#heldByDirect`, …) | rename | direct talk (`isDirectTalk`, `setDirectTalk`, …) |
-| plan review skipped while a task's state or an overdue gate moved; no word of inversions | change | states and overdue gates are changes; the review names the inversions |
+| Mechanism (where)                                                                                                                                                                                                                | Fate   | In this spec                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------ |
+| `Escalation.class` (`question`, `approval`, `secret`, `devhub_request`), set by the screener                                                                                                                                     | merge  | `Escalation.kind`, chosen by the member: `proceed`, `blocked_by_mechanism`, `devhub_bug`; `done` by `task done`                                                                    |
+| the screener (`role=screener`, its fresh session, `[orchestrator.purposes] screener`, its charter, `screenerMessage`)                                                                                                            | change | a leader turn (`esc=N`) screens; no transcript verbs while it does; `purposes.screener` refused on load                                                                            |
+| `escalation screen … release --as C`, `--option`, `--recommend-option`, `--reversible`, `--step`, `leader`, `return`, `withdraw`                                                                                                 | change | `escalation screen N send-back                                                                                                                                                     | answer | release`; `release --incomplete` the decoy |
+| the `returned` state, `escalation revise`, `returnEscalation`, `reviseEscalation`                                                                                                                                                | merge  | send-back withdraws; `escalation reraise N` raises any withdrawn one again                                                                                                         |
+| `escalation answer` (the leader's)                                                                                                                                                                                               | merge  | `escalation screen N answer`                                                                                                                                                       |
+| rule kinds held for the leader (`stalled`, `wait_unrecorded`, `gate_overdue`, `deadline_passed`, `workflow_unmatched`, `unmanaged`, `direct_talk`, `start_failed`), `heldForLeader`, `#ruleQueue`, `#ruleSettled`, `leader_rule` | change | notices (`Task.notices`, `model/notices.ts`); the leader's one retry, then `devhub_bug`; `start_member` bounds the start ask                                                       |
+| `hourExempt` (approvals and secrets on the board)                                                                                                                                                                                | delete | the hour withdraws every kind                                                                                                                                                      |
+| "an escalation exempts only from nagging" and deliveries beside it                                                                                                                                                               | change | a delivery to the member withdraws it; so does a change of workflow state, and a `devhub_bug`                                                                                      |
+| `is_waiting()` for a gate, a predecessor or the workflow state                                                                                                                                                                   | change | `is_gated()`: no nag and no start ask; events, the person's words and answers, screening and notices still go; the event message says it is not the task's turn yet; off unchanged |
+| `DEFAULT_WORKFLOW`, `readDefaultWorkflow`, `DEFAULT_APPROVAL_STEP`, `Task.tracking`'s no-approval variant                                                                                                                        | delete | no workflow: work is free; `[orchestrator.github] default_workflow` names one to use                                                                                               |
+| `approval = "<step>"` read off the premise at every reading                                                                                                                                                                      | change | entering is gated; staying is not; leaving consumes the proceed (`TaskApproval.entered`)                                                                                           |
+| `task done` as "evaluate now"                                                                                                                                                                                                    | change | `task done` raises `done` (allowed by `done_allowed`, or with no workflow); 「完了」 closes it; an ephemeral or tracking task closes at once                                       |
+| `decoy_done_open_cards`                                                                                                                                                                                                          | change | `done_not_allowed`, `done_follow_up`, `kind_question`                                                                                                                              |
+| direct-mode identifiers (`isDirect`, `setDirect`, `#heldByDirect`, …)                                                                                                                                                            | rename | direct talk (`isDirectTalk`, `setDirectTalk`, …)                                                                                                                                   |
+| plan review skipped while a task's state or an overdue gate moved; no word of inversions                                                                                                                                         | change | states and overdue gates are changes; the review names the inversions                                                                                                              |
 
 **Migration on load** (once, in the tasks file's reader): `class =
 "approval"` → `kind = "proceed"` (its 承認 → 「すすめてよい」); `"secret"` →
@@ -342,19 +342,19 @@ the prompt's, and a 「リトライ」 on one ran another's condition). The hour
 automatic removals: the withdrawals on a workflow move, a prompt gone or a
 condition read false are gone.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| prompts and DevHub's own as rows of the ledger to the person (`Standing.board`, `answered`, `note`; `numberedRows`, `toBoard`, `onBoard`, `turnedOnBoard`, `BoardRow`) | merge | escalations with a `condition`; `observed` / `devhub_bug` |
-| the past ones (`PastAlarm`, `pastAlarms`, `PAST_ALARMS_KEPT`, `atTheHour`, the chain: `raisedAs`, `chainNote`) | merge | withdrawn escalations, the last `CLOSED_KEPT` (50) closed ones kept; no chain |
-| `KindRule.premise` / `retry` | change | `KIND_CARDS`: `hour`, `special` |
-| `permission`, `member_question` kinds (`escalation list --kind`) | rename | `observed` (refused by the old name, pointing to it) |
-| `--replaces N`; the `devhub_bug` override; `task done` withdrawing what is pending | delete | one draft per task, amended; one shown per task, its raise waiting |
-| `Escalation.workflowState`, withdrawal on a workflow move, a prompt gone, a condition read false, a task closed | delete | the hour, and the running member |
-| the board wire's `devhub`, `devhubPast`; `EscalationWire.source`; `status` `counts.alarms` | rename | `untasked`; `kind` / `subject`; `counts.untasked` |
-| `EscalationWire.addenda`, `withdrawn.stale` (and the store's `addenda`, `withAddenda`, the carried re-raise of a member-moved escalation) | delete | DevHub's raise about no task beside the task's slot; a `devhub_bug` goes off the task in place, its number kept |
-| answering a CLI's prompt from the board directly (the service's `answerRequest` port; pictures refused on such an answer) | change | the answer goes to the leader, which passes it on (`agent answer`, only the person's own answer to the escalation raised for that request); the port is gone |
-| a terminal-held task: questions refused at the door, an open one withdrawn (端末エージェント), answers refused | change | escalations as on any task; the person's answer goes to a leader turn (the loop gives only that to a terminal-held task) |
-| the person's draft answer keeping a question against an instruction; an answer to a withdrawn escalation taken as "unchanged" | change | a running member withdraws it regardless; the answer is refused, saying it was withdrawn and not sent |
+| Mechanism (where)                                                                                                                                                      | Fate   | In this spec                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| prompts and DevHub's own as rows of the ledger to the person (`Standing.board`, `answered`, `note`; `numberedRows`, `toBoard`, `onBoard`, `turnedOnBoard`, `BoardRow`) | merge  | escalations with a `condition`; `observed` / `devhub_bug`                                                                                                    |
+| the past ones (`PastAlarm`, `pastAlarms`, `PAST_ALARMS_KEPT`, `atTheHour`, the chain: `raisedAs`, `chainNote`)                                                         | merge  | withdrawn escalations, the last `CLOSED_KEPT` (50) closed ones kept; no chain                                                                                |
+| `KindRule.premise` / `retry`                                                                                                                                           | change | `KIND_CARDS`: `hour`, `special`                                                                                                                              |
+| `permission`, `member_question` kinds (`escalation list --kind`)                                                                                                       | rename | `observed` (refused by the old name, pointing to it)                                                                                                         |
+| `--replaces N`; the `devhub_bug` override; `task done` withdrawing what is pending                                                                                     | delete | one draft per task, amended; one shown per task, its raise waiting                                                                                           |
+| `Escalation.workflowState`, withdrawal on a workflow move, a prompt gone, a condition read false, a task closed                                                        | delete | the hour, and the running member                                                                                                                             |
+| the board wire's `devhub`, `devhubPast`; `EscalationWire.source`; `status` `counts.alarms`                                                                             | rename | `untasked`; `kind` / `subject`; `counts.untasked`                                                                                                            |
+| `EscalationWire.addenda`, `withdrawn.stale` (and the store's `addenda`, `withAddenda`, the carried re-raise of a member-moved escalation)                              | delete | DevHub's raise about no task beside the task's slot; a `devhub_bug` goes off the task in place, its number kept                                              |
+| answering a CLI's prompt from the board directly (the service's `answerRequest` port; pictures refused on such an answer)                                              | change | the answer goes to the leader, which passes it on (`agent answer`, only the person's own answer to the escalation raised for that request); the port is gone |
+| a terminal-held task: questions refused at the door, an open one withdrawn (端末エージェント), answers refused                                                         | change | escalations as on any task; the person's answer goes to a leader turn (the loop gives only that to a terminal-held task)                                     |
+| the person's draft answer keeping a question against an instruction; an answer to a withdrawn escalation taken as "unchanged"                                          | change | a running member withdraws it regardless; the answer is refused, saying it was withdrawn and not sent                                                        |
 
 **Migration on load** (once, version 6 → 7, the old file copied aside as
 `orchestrator-tasks.json.v6.migrated`): each row on the board becomes an
@@ -382,12 +382,12 @@ exactly as long as its escalation and closes when it closes. An
 escalation on no task is a DevHub bug, thrown where it is made or stored.
 An escalation on a task that closes or is dropped is withdrawn with it.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
+| Mechanism (where)                                                                                                                                                                            | Fate   | In this spec                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------- |
 | the board wire's `untasked`, `status` `counts.untasked`; the screen's section of escalations about no task; the CLI's `(no task)` in `escalation list` and `task: none` in `escalation show` | delete | the tracking task, on the graph and the board like any task |
-| an escalation with no `taskId` (`Escalation.taskId?`, `AnsweredOther.taskId?`) | delete | `taskId` required; `requireEscalationTask` throws |
-| a `devhub_bug` taken off its task in place (`detach`) | change | moved onto a tracking task (`toTracking`) |
-| an escalation left open on a task closed or dropped | change | withdrawn with the task (「タスクが閉じたので取り下げ」) |
+| an escalation with no `taskId` (`Escalation.taskId?`, `AnsweredOther.taskId?`)                                                                                                               | delete | `taskId` required; `requireEscalationTask` throws           |
+| a `devhub_bug` taken off its task in place (`detach`)                                                                                                                                        | change | moved onto a tracking task (`toTracking`)                   |
+| an escalation left open on a task closed or dropped                                                                                                                                          | change | withdrawn with the task (「タスクが閉じたので取り下げ」)    |
 
 **Migration on load** (once, version 7 → 8, the old file copied aside as
 `orchestrator-tasks.json.v7.migrated`): an open escalation about no task
@@ -411,10 +411,10 @@ done` there asks the master, the default staying as it was:
 on `task done`, doing what 「完了」 does (the decision log, the main
 leader told, the cleanup), with no `done` escalation.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| the contact check asking `task done` for `--agent` | change | `task done [--agent A]`; left out: the caller, else the task's member |
-| `done_allowed = true` as the only per-state word on completion | change | `done_confirm = false` beside it: closed at once, unconfirmed |
+| Mechanism (where)                                              | Fate   | In this spec                                                          |
+| -------------------------------------------------------------- | ------ | --------------------------------------------------------------------- |
+| the contact check asking `task done` for `--agent`             | change | `task done [--agent A]`; left out: the caller, else the task's member |
+| `done_allowed = true` as the only per-state word on completion | change | `done_confirm = false` beside it: closed at once, unconfirmed         |
 
 ## How a task is done in a state: one key, `done`
 
@@ -433,10 +433,10 @@ two keys for that one fact (`done_confirm` meant nothing without
 `done_allowed`). The old keys are refused on load, each saying what to
 write.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
+| Mechanism (where)                                                     | Fate   | In this spec                                                                     |
+| --------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------- |
 | `work = "complete"`, and the evaluator's built-in "every card closed" | change | `done = "auto"` on a state; when is its `when`, with the fact `cards.all_closed` |
-| `done_allowed = true`, `done_confirm = false` | merge | `done = "confirm"`, `done = "self"` |
+| `done_allowed = true`, `done_confirm = false`                         | merge  | `done = "confirm"`, `done = "self"`                                              |
 
 ## Guarded moves are put back whenever they are seen
 
@@ -454,11 +454,11 @@ member, the leader and the person. The person's own move is no approval:
 DevHub cannot tell it from an agent's `gh` on the same token, so the safe
 reading puts both back and the person approves in DevHub.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| the turn-end check putting an unmatched card back | keep | "Reading and entering"; a guard's put-back runs at every reading besides |
-| `workflow_unmatched` for a move into a gated state outside a turn | change | "Guarded moves": put back, the leader told by `devhub.workflow_guard` |
-| "the gate is on entering, never on leaving" | change | `exit_approval = "<step>"` |
+| Mechanism (where)                                                 | Fate   | In this spec                                                             |
+| ----------------------------------------------------------------- | ------ | ------------------------------------------------------------------------ |
+| the turn-end check putting an unmatched card back                 | keep   | "Reading and entering"; a guard's put-back runs at every reading besides |
+| `workflow_unmatched` for a move into a gated state outside a turn | change | "Guarded moves": put back, the leader told by `devhub.workflow_guard`    |
+| "the gate is on entering, never on leaving"                       | change | `exit_approval = "<step>"`                                               |
 
 ## Off pauses acting, never reading
 
@@ -476,12 +476,12 @@ write to GitHub — is held as the condition it is, level, for the turn-on.
 A guarded move put back is a write, so it waits too; so do the blocked-by
 sync's writes. A pinned task goes as in full, writes included.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| `suspended` GitHub polling, `tickOff`, `OFF_LINKED_INTERVAL_MS` | drop | "Modes": GitHub read as in full |
-| `githubPaused`, the `paused` port | drop | "Pinned tasks": cards current in every mode |
-| a guard's put-back while off | change | "Guarded moves": not while off, acted on at the turn-on |
-| the blocked-by sync's writes while off | change | "Dependencies and GitHub's blocked-by": held but a pinned task's |
+| Mechanism (where)                                               | Fate   | In this spec                                                     |
+| --------------------------------------------------------------- | ------ | ---------------------------------------------------------------- |
+| `suspended` GitHub polling, `tickOff`, `OFF_LINKED_INTERVAL_MS` | drop   | "Modes": GitHub read as in full                                  |
+| `githubPaused`, the `paused` port                               | drop   | "Pinned tasks": cards current in every mode                      |
+| a guard's put-back while off                                    | change | "Guarded moves": not while off, acted on at the turn-on          |
+| the blocked-by sync's writes while off                          | change | "Dependencies and GitHub's blocked-by": held but a pinned task's |
 
 ## Guarded moves are said, never put back
 
@@ -501,13 +501,13 @@ move). An open escalation of the task still keeps the member untold
 (#175); it is told once none is open, if the move still stands. A move
 standing when 「すすめてよい」 is given is let through then.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| the turn-end check putting an unmatched card back (`restore`) | drop | "Reading and entering": the member told, nothing written |
-| a guard's put-back (`#putBack`, its "never fought" bookkeeping) | drop | "Guarded moves": said once per move |
-| `WorkflowPlacementChange`'s `restore`, the unassigning in `changeWorkflowPlacement` | drop | `entry` is DevHub's only placement write |
-| `Task.placed` | keep | "Guarded moves": what a move is judged against, and where the member is told to move it back to |
-| the `workflow_guarded` notice's "not put back" summaries | drop | one summary: an unapproved move was seen |
+| Mechanism (where)                                                                   | Fate | In this spec                                                                                    |
+| ----------------------------------------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------------- |
+| the turn-end check putting an unmatched card back (`restore`)                       | drop | "Reading and entering": the member told, nothing written                                        |
+| a guard's put-back (`#putBack`, its "never fought" bookkeeping)                     | drop | "Guarded moves": said once per move                                                             |
+| `WorkflowPlacementChange`'s `restore`, the unassigning in `changeWorkflowPlacement` | drop | `entry` is DevHub's only placement write                                                        |
+| `Task.placed`                                                                       | keep | "Guarded moves": what a move is judged against, and where the member is told to move it back to |
+| the `workflow_guarded` notice's "not put back" summaries                            | drop | one summary: an unapproved move was seen                                                        |
 
 ## A task's pull request's details are read through
 
@@ -525,12 +525,12 @@ over it. "Not read" means only that a read is in flight; a failed one is
 `github_unread`. Removing the three-valued "not read" state itself (readers
 awaiting the read) is a separate design question, not taken here.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| `#pulls` pruned to the open pull requests the passes watch | change | "Read on demand, as the loop sweeps": kept while a task links it |
-| `due` counting only unread items | change | a task's pull request with no details is due too |
-| `#pullFacts`' `details.state ?? item.state` | change | details older than the item in another state are a miss (`#detailsOf`) |
-| `readNow` reading details only with workflows configured | change | a pull request is read with its details, always |
+| Mechanism (where)                                          | Fate   | In this spec                                                           |
+| ---------------------------------------------------------- | ------ | ---------------------------------------------------------------------- |
+| `#pulls` pruned to the open pull requests the passes watch | change | "Read on demand, as the loop sweeps": kept while a task links it       |
+| `due` counting only unread items                           | change | a task's pull request with no details is due too                       |
+| `#pullFacts`' `details.state ?? item.state`                | change | details older than the item in another state are a miss (`#detailsOf`) |
+| `readNow` reading details only with workflows configured   | change | a pull request is read with its details, always                        |
 
 ## Events: one first responder, one ladder, one event at a time
 
@@ -643,7 +643,7 @@ own failures were escalations on tracking tasks.
   leader may pass, edit or remove a gate); the master rung is a bug
   report titled 「誰も解消できなかった: …」.
 - A bug report has no hour (it is no escalation).
-- The bug verb: `devhub --tell bug "…" [--blocking]`, separate by
+- The bug verb: `devhub --tell bug new "…" [--blocking]`, separate by
   default, returning at once; its numbers `bug N`; 「別タスクに移す」 the
   master's, `bug separate N` the raiser's (its own) and the leader's.
 - A task shows one escalation; the member's live requests (a permission
@@ -653,35 +653,35 @@ own failures were escalations on tracking tasks.
   their own ladders per subject; their master rung is a separate bug
   report. No escalation on a task retreats to a tracking task.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| news for the member and notices to the leader as two mechanisms (`via: "member"` / `"notice"`) | change | "Events, notifications and escalation": one table, the first responder per kind |
-| `limit`, `then`, `notice_again` on the kinds | drop | the rung on the ledger row; one notification per rung |
-| member news never escalating | change | the ladder: member → leader (audit) → master |
-| the nag and `stalled` | change | the event `no_progress`, member first |
-| every pending news item in one delivery | drop | "One event at a time": a queue, management before work, then oldest |
-| `workflow_check`, `devhub.workflow_guard`, the `workflow_guarded` toast, `#guards` | drop | one event, `workflow_unmatched`, leader first |
-| `#workflowInHand`, `#escalationOpenOn`, `#tellGuard`'s hold, `cleanup_leftovers`' exclusion, `#underway`'s list, `#escalated(turned = false)`, `#raisedOn` as a hold, `loopTells`, the pool's direct-talk `holds`, `eventMutes` for open drafts | drop | "What stops the clock: one predicate" |
-| `#recordEvents` skipping a task while off (`leftAlone`) | drop | off stops telling; observing goes on |
-| `#watchRunning`, `withdrawn_moved` | keep | "One escalation per task, and running members" |
-| `#withdrawRunning`'s move to a tracking task | drop | a bug report is no escalation |
-| `standsWhileRunning` | drop | derived (#194 follow-up): what stands for a condition (`standsForCondition`) is ruled by it alone, so a run withdraws only an agent's words |
-| `report_withdrawn`, `hour_withdrawn` | keep | the running member (a run the leader did not start), the hour |
-| `#promoteDrafts`' `#wordsDue` events half | drop | `#memberBusy`, the instruction half of `#wordsDue`, `#answerInFlight` and `#promptUnraised` stay (the request shown first) |
-| `devhub_bug` as an escalation kind, its 「リトライ」 | drop | "Bug reports": `TasksFile.bugReports`, `devhub --tell bug` |
-| `toTracking`, `#raiseDevhub`'s elsewhere branch | drop | "Events with no task" |
-| a tracking task closing under its `devhub_bug` (#172) | drop | a separate report's task closes only when the report is handled |
-| the card's `hour` flag | drop | "The hour": every kind |
-| `#answeredLately`, `#answerInFlight`'s hour cap | drop | "Active and quiescent": an answer in flight is active |
-| the notification paths reading the last poll (`#recordEvents`, `#noticeConditions`, the nag, `#raiseExhausted`, `#guardWorkflow`) | change | "Reading GitHub": through `readCards({ fresh: true })` before any reprimand |
-| `member_silent` (`#observeSilent`) as an escalation | drop | "Long turns: the audit" |
-| a failed wait check or interrupt only logged | change | a bug report on the task |
-| 「リトライ」 counting a notice afresh for the leader | change | the ladder starts again from the first responder |
-| `github_unread`, `no_profile`, a failed step as escalations; `sync_refused` as a notice | change | "DevHub's own failures": a notice-board entry (`report` / `resolve` by key) with 「再試行」 |
-| `suppress_event`, `SUPPRESSIBLE_EVENTS` (`ci_failing`) | change | the same mute as the master's 「既知: 通知しない」; any event, until its condition clears |
-| a notification's "what to do" (the news lines' 「直す」, the nag's ways out, `start_member`'s list of verbs) | drop | "A notification is a fact": the fact, where and when read |
-| `deadline_passed` as a notice | drop | the board's 期限超過 flag and the plan review |
-| "not read yet" as a resting state of a fact (#171) | change | "Reading GitHub: a cache, read through" |
+| Mechanism (where)                                                                                                                                                                                                                               | Fate   | In this spec                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| news for the member and notices to the leader as two mechanisms (`via: "member"` / `"notice"`)                                                                                                                                                  | change | "Events, notifications and escalation": one table, the first responder per kind                                                             |
+| `limit`, `then`, `notice_again` on the kinds                                                                                                                                                                                                    | drop   | the rung on the ledger row; one notification per rung                                                                                       |
+| member news never escalating                                                                                                                                                                                                                    | change | the ladder: member → leader (audit) → master                                                                                                |
+| the nag and `stalled`                                                                                                                                                                                                                           | change | the event `no_progress`, member first                                                                                                       |
+| every pending news item in one delivery                                                                                                                                                                                                         | drop   | "One event at a time": a queue, management before work, then oldest                                                                         |
+| `workflow_check`, `devhub.workflow_guard`, the `workflow_guarded` toast, `#guards`                                                                                                                                                              | drop   | one event, `workflow_unmatched`, leader first                                                                                               |
+| `#workflowInHand`, `#escalationOpenOn`, `#tellGuard`'s hold, `cleanup_leftovers`' exclusion, `#underway`'s list, `#escalated(turned = false)`, `#raisedOn` as a hold, `loopTells`, the pool's direct-talk `holds`, `eventMutes` for open drafts | drop   | "What stops the clock: one predicate"                                                                                                       |
+| `#recordEvents` skipping a task while off (`leftAlone`)                                                                                                                                                                                         | drop   | off stops telling; observing goes on                                                                                                        |
+| `#watchRunning`, `withdrawn_moved`                                                                                                                                                                                                              | keep   | "One escalation per task, and running members"                                                                                              |
+| `#withdrawRunning`'s move to a tracking task                                                                                                                                                                                                    | drop   | a bug report is no escalation                                                                                                               |
+| `standsWhileRunning`                                                                                                                                                                                                                            | drop   | derived (#194 follow-up): what stands for a condition (`standsForCondition`) is ruled by it alone, so a run withdraws only an agent's words |
+| `report_withdrawn`, `withdrawn_recheck`                                                                                                                                                                                                         | keep   | the running member (a run the leader did not start), the re-check                                                                           |
+| `#promoteDrafts`' `#wordsDue` events half                                                                                                                                                                                                       | drop   | `#memberBusy`, the instruction half of `#wordsDue`, `#answerInFlight` and `#promptUnraised` stay (the request shown first)                  |
+| `devhub_bug` as an escalation kind, its 「リトライ」                                                                                                                                                                                            | drop   | "Bug reports": `TasksFile.bugReports`, `devhub --tell bug new`                                                                              |
+| `toTracking`, `#raiseDevhub`'s elsewhere branch                                                                                                                                                                                                 | drop   | "Events with no task"                                                                                                                       |
+| a tracking task closing under its `devhub_bug` (#172)                                                                                                                                                                                           | drop   | a separate report's task closes only when the report is handled                                                                             |
+| the card's `hour` flag                                                                                                                                                                                                                          | drop   | "The hour": every kind                                                                                                                      |
+| `#answeredLately`, `#answerInFlight`'s hour cap                                                                                                                                                                                                 | drop   | "Active and quiescent": an answer in flight is active                                                                                       |
+| the notification paths reading the last poll (`#recordEvents`, `#noticeConditions`, the nag, `#raiseExhausted`, `#guardWorkflow`)                                                                                                               | change | "Reading GitHub": through `readCards({ fresh: true })` before any reprimand                                                                 |
+| `member_silent` (`#observeSilent`) as an escalation                                                                                                                                                                                             | drop   | "Long turns: the audit"                                                                                                                     |
+| a failed wait check or interrupt only logged                                                                                                                                                                                                    | change | a bug report on the task                                                                                                                    |
+| 「リトライ」 counting a notice afresh for the leader                                                                                                                                                                                            | change | the ladder starts again from the first responder                                                                                            |
+| `github_unread`, `no_profile`, a failed step as escalations; `sync_refused` as a notice                                                                                                                                                         | change | "DevHub's own failures": a notice-board entry (`report` / `resolve` by key) with 「再試行」                                                 |
+| `suppress_event`, `SUPPRESSIBLE_EVENTS` (`ci_failing`)                                                                                                                                                                                          | change | the same mute as the master's 「既知: 通知しない」; any event, until its condition clears                                                   |
+| a notification's "what to do" (the news lines' 「直す」, the nag's ways out, `start_member`'s list of verbs)                                                                                                                                    | drop   | "A notification is a fact": the fact, where and when read                                                                                   |
+| `deadline_passed` as a notice                                                                                                                                                                                                                   | drop   | the board's 期限超過 flag and the plan review                                                                                               |
+| "not read yet" as a resting state of a fact (#171)                                                                                                                                                                                              | change | "Reading GitHub: a cache, read through"                                                                                                     |
 
 **What changed against the draft on the way in:**
 
@@ -733,11 +733,11 @@ task: active until it is over), naming the task (`instruction_leader`);
 they are not kept, and a member bound later is not sent them. No leader
 running either: DevHub's own failure on the アプリ内通知, with the words.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| the master's words kept on a task with no member, replayed to a member bound later | drop | "The master's words are not events": to the leader at once |
-| `start_member`'s line for a waiting instruction of the master's | keep | only words kept for a member (the leader's, or the master's held for a member that went) |
-| the composer's fixed 「メンバーに指示」 | change | the recipient `#wordsRecipient` decides |
+| Mechanism (where)                                                                  | Fate   | In this spec                                                                             |
+| ---------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------- |
+| the master's words kept on a task with no member, replayed to a member bound later | drop   | "The master's words are not events": to the leader at once                               |
+| `start_member`'s line for a waiting instruction of the master's                    | keep   | only words kept for a member (the leader's, or the master's held for a member that went) |
+| the composer's fixed 「メンバーに指示」                                            | change | the recipient `#wordsRecipient` decides                                                  |
 
 ## Bug reports: the master's words by the task's bar, and 「再試行」
 
@@ -778,12 +778,12 @@ stayed open with the words on their way (`BugReport.answer`, the wire's
   said. The reader refuses a report with words or a handling it does not
   read, rather than read it as open.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| 「リーダーへの言葉」 and 送る on a report (`OrchestratorBugReports.tsx`), `handleBugReport(…, "words", markdown)` | drop | the task's bar (`instruct`) |
-| `BugReport.answer`, `handled: words`, `BugReportWire.answering` | drop | "Bug reports": dropped on load, said |
-| `#sayBugWords`, `bug_words`, `task.notice`'s `bug`, its relevance and turn-end cases | drop | — |
-| `reread` on a report raised on an event | change | `retry` 「再試行」 |
+| Mechanism (where)                                                                                                 | Fate   | In this spec                         |
+| ----------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------ |
+| 「リーダーへの言葉」 and 送る on a report (`OrchestratorBugReports.tsx`), `handleBugReport(…, "words", markdown)` | drop   | the task's bar (`instruct`)          |
+| `BugReport.answer`, `handled: words`, `BugReportWire.answering`                                                   | drop   | "Bug reports": dropped on load, said |
+| `#sayBugWords`, `bug_words`, `task.notice`'s `bug`, its relevance and turn-end cases                              | drop   | —                                    |
+| `reread` on a report raised on an event                                                                           | change | `retry` 「再試行」                   |
 
 ## Bug reports: the escalation's format, and closed quietly by a special action
 
@@ -825,12 +825,12 @@ nothing".
   on an event's report, else `close`), a line each, within version 9 as
   #182's words were.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| `BugReportEntry`'s own layout, `.orchestrator-bug-facts`, `-body`, `-actions`, `-failed` | drop | `ReportCard` (`OrchestratorReport.tsx`) |
-| 「直した・読み直して」, `handled: reread` | change | 「閉じる」, `close` (converted on load) |
-| `RungTold.to` | change | adds `master`: the ladder over, closed by the master |
-| `DECISION_KINDS` | change | adds `bug_report` |
+| Mechanism (where)                                                                        | Fate   | In this spec                                         |
+| ---------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------- |
+| `BugReportEntry`'s own layout, `.orchestrator-bug-facts`, `-body`, `-actions`, `-failed` | drop   | `ReportCard` (`OrchestratorReport.tsx`)              |
+| 「直した・読み直して」, `handled: reread`                                                | change | 「閉じる」, `close` (converted on load)              |
+| `RungTold.to`                                                                            | change | adds `master`: the ladder over, closed by the master |
+| `DECISION_KINDS`                                                                         | change | adds `bug_report`                                    |
 
 ## quick_text steps are GUI sessions, on a bare profile
 
@@ -931,12 +931,12 @@ task's one escalation, and the member's live requests (a CLI's prompt, a
 - Stored files with both are normalised once on load (`withPrecedence`),
   a line each; the stored shape is unchanged, so version 9 stays.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| a bug report "overlaid beside" the task's escalation; DevHub's raise beside a standing report | change | "What stands on a task: one, the strongest" |
-| `bugsAwaitMaster` | change | `forMaster`, `awaitsMaster` |
-| `#watchRunning`, `#withdrawRunning` | rename | `#watchOverridden`, `#withdrawOverridden` (`overrideOf`, `overrideNote`) |
-| — | add | `withdrawn_bug` (the raiser told), `withPrecedence` (on load) |
+| Mechanism (where)                                                                             | Fate   | In this spec                                                             |
+| --------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------ |
+| a bug report "overlaid beside" the task's escalation; DevHub's raise beside a standing report | change | "What stands on a task: one, the strongest"                              |
+| `bugsAwaitMaster`                                                                             | change | `forMaster`, `awaitsMaster`                                              |
+| `#watchRunning`, `#withdrawRunning`                                                           | rename | `#watchOverridden`, `#withdrawOverridden` (`overrideOf`, `overrideNote`) |
+| —                                                                                             | add    | `withdrawn_bug` (the raiser told), `withPrecedence` (on load)            |
 
 ## A bug report holds an escalation back to its draft: never withdrawn
 
@@ -1008,14 +1008,14 @@ other way round, the report being the stronger.
   the walk shows it (a proceed and a forwarded question, two questions
   of one member). Put to the owner.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| the withdrawal by a bug report, `overrideNote`'s 「不具合報告 bug N が立ったので取り下げ」 | change | `TaskStore.hold`, `holdEscalation`: back to the task's draft |
-| `withdrawn_bug` (the raiser told) | drop | — |
-| `#withdrawOverridden` | rename | `#withdrawRunning`, the running member's alone (`RUNNING_NOTE`) |
-| `withPrecedence`'s withdrawal on load | change | held on load, said |
-| the screening not given while a report stands | drop | held, the escalation is not in screening |
-| every open report on a task standing | change | the oldest stands, a later one waits |
+| Mechanism (where)                                                                          | Fate   | In this spec                                                    |
+| ------------------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------- |
+| the withdrawal by a bug report, `overrideNote`'s 「不具合報告 bug N が立ったので取り下げ」 | change | `TaskStore.hold`, `holdEscalation`: back to the task's draft    |
+| `withdrawn_bug` (the raiser told)                                                          | drop   | —                                                               |
+| `#withdrawOverridden`                                                                      | rename | `#withdrawRunning`, the running member's alone (`RUNNING_NOTE`) |
+| `withPrecedence`'s withdrawal on load                                                      | change | held on load, said                                              |
+| the screening not given while a report stands                                              | drop   | held, the escalation is not in screening                        |
+| every open report on a task standing                                                       | change | the oldest stands, a later one waits                            |
 
 ## A member's live request takes the task's slot: one thing stands, always
 
@@ -1061,12 +1061,46 @@ hold.
 - Under a bug report DevHub's raise is still not made (read again each
   pass), the leader's `agent forward` still refused.
 
-| Mechanism (where) | Fate | In this spec |
-| --- | --- | --- |
-| a live request beside the task's escalation (`raiseByDevhub`, "Escalations and running members") | change | it takes the slot; the escalation is held back to its draft |
-| `TaskStore.hold`, the hold applied by `#watchOverridden` each pass | change | `applyPrecedence` on every write of the store |
-| `withPrecedence` (on load) | rename | `applyPrecedence`, which also holds an escalation stored beside a live request |
-| `draft.held = { at, bug }` | change | `{ at, bug }` or `{ at, escalation }` (`HeldUnder`) |
-| `whatStands` passing every escalation through | change | the first (strongest) alone |
-| drafts promoted in number order | change | in `precedes` order |
-| the walk asserting one thing only while a report stands | change | unconditional, in the store and on the wire, every step |
+| Mechanism (where)                                                                                | Fate   | In this spec                                                                   |
+| ------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------------------------------ |
+| a live request beside the task's escalation (`raiseByDevhub`, "Escalations and running members") | change | it takes the slot; the escalation is held back to its draft                    |
+| `TaskStore.hold`, the hold applied by `#watchOverridden` each pass                               | change | `applyPrecedence` on every write of the store                                  |
+| `withPrecedence` (on load)                                                                       | rename | `applyPrecedence`, which also holds an escalation stored beside a live request |
+| `draft.held = { at, bug }`                                                                       | change | `{ at, bug }` or `{ at, escalation }` (`HeldUnder`)                            |
+| `whatStands` passing every escalation through                                                    | change | the first (strongest) alone                                                    |
+| drafts promoted in number order                                                                  | change | in `precedes` order                                                            |
+| the walk asserting one thing only while a report stands                                          | change | unconditional, in the store and on the wire, every step                        |
+
+## The screener comes back, in front of the leader
+
+Recorded 2026-12-15 (statiolake/project-items#271).
+
+The leader spent most of its tokens screening members' escalations. The
+owner: 「エスカレがself-containedかつエスカレ対象かどうかはscreenerという軽量モデル
+で決めさせる。過去経緯がなくても判断できるかどうかとかはむしろコンテキストを持って
+ないほうが得なので。」 A light model now reads each member's escalation first
+and sends it back, straight to the master, or to the leader ("Screening:
+the screener, then the leader").
+
+The first screener (phase 2, `67aad143`) was a role of its own: a fresh
+agent session per escalation on `[orchestrator.purposes] screener`, with
+its own charter, the `devhub` CLI and read access to the task's Issue and
+pull requests, which classified each report (question, approval, secret,
+DevHub request, the leader's, return, withdraw) and ran per-class release
+checks. Phase 7 (`98341c0f`, `ec5beb48`) folded it into a leader turn when
+the classes went (the member names what it asks, a kind is never chosen
+afterwards): a second agent with a CLI, a charter and verbs of its own did
+what a leader fork could, at the cost of another full session per report.
+What is kept from it is what worked: it cannot read the transcript, it
+never rewrites the report, the release checks are DevHub's. What is not
+repeated: no classification (the kind is what the escalation carries),
+no agent session, CLI, charter, role or purpose of its own — it is one
+`quick_text` step with no tools that sees the text alone and answers a
+word and a sentence; and its criteria are rule cards, not a charter of
+its own.
+
+| Mechanism (where)                                                       | Fate   | In this spec                                                                                                                     |
+| ----------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| every member's escalation to a leader turn (`screening` notice at once) | change | the screener first (`#runScreeners`); the notice only once it handed it on (`leader`, `failed`, a `master` it could not release) |
+| the leader's release criteria, written in the charter                   | change | `SCREENER_CRITERIA` in `model/ruleCards.ts`, read by the screener's prompt, the charter, the member skill and this spec          |
+| `purposes.screener` refused as "screening is a leader turn"             | change | still refused, pointing at `[orchestrator] screener_model`                                                                       |

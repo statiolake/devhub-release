@@ -66,6 +66,16 @@
  *            offset at which the conversation last became idle and when, in
  *            the host's epoch seconds (`HostLink.markIdle`), which a DevHub
  *            attaching again counts its idle time from.
+ * - `replacing` written by DevHub (`REPLACE_SCRIPT`) before it starts a new
+ *            host in the pane of one that cannot start its CLI again (a host
+ *            an earlier DevHub started; "Replacing a host" below): the mark's
+ *            lines, as `again.mark` holds them. With it, `replacing.old`:
+ *            the old host and everything it started, each as `pid start`,
+ *            when the process at the old host's pid is this directory's host
+ *            by its command line; empty when it is not. While `replacing`
+ *            is there the host is neither over nor written to: a stream and
+ *            a write wait. The new host removes it once its own `pid` is
+ *            written.
  * - `exit`   written (atomically) once, when the host is over (the CLI ended
  *            with no `again` waiting): the CLI's exit status as a decimal (128 + n for a signal, as `sh` reports it),
  *            or the word `host` when the host itself could not start the CLI
@@ -74,9 +84,34 @@
  * No `exit` and no live `pid` means the host was killed: tmux killed the
  * session (DevHub's Stop, or a person's `kill-session`) or the machine went
  * down. That is the one way to tell "stopped" from "ended".
+ *
+ * # Replacing a host
+ *
+ * A host outlives the DevHub that started it, so one may be running an
+ * earlier DevHub's script: it wrote no `cli.start` (so nothing says its
+ * `cli` pid is still its CLI's), or it cannot take a restart's whole argv.
+ * `RESTART_SCRIPT` signals nothing for such a host and says so with
+ * `WRITE_EXIT.notInPlace`, and DevHub starts a host of its own script in the
+ * same pane, state directory and journal, on the argv the restart asked for
+ * (the CLI resumes its session by id): `REPLACE_SCRIPT`, then tmux's
+ * `respawn-pane -k`.
+ *
+ * What is stopped, and by what: tmux closes the old pane's terminal, which
+ * hangs up the old host and its CLI by tmux's own handle on the pane, never
+ * by a pid. A pid is signalled only for a process the system itself names
+ * as the old host's: the process at `pid` whose command line is the host's
+ * for this directory (`HOSTS_FUNCTION`), and its descendants, each acted on
+ * only while it is still the process read (pid and start). The new host
+ * stops those that outlived the hang-up before it starts its CLI, and
+ * refuses to start one while any still runs: two CLIs never write one
+ * session. Where the process at `pid` is not this directory's host, nothing
+ * is signalled: the pane is closed, the old input pipe is removed (a CLI
+ * left reading it has no writer and reads its end), the stale records go,
+ * and the new CLI starts.
  */
 
 import {
+	PROCESS_START,
 	REAP_EXIT,
 	REAP_FUNCTION,
 	REAP_GRACE_TENTHS,
@@ -111,6 +146,25 @@ export function argvWords(argv: readonly string[]): string {
 /** `$0` of the host, so that `ps` on any machine says what it is. */
 export const HOST_NAME = "devhub-agent-host";
 
+/**
+ * `hosts PID DIR`: the process at PID is the host of the state directory
+ * DIR, by the command line the system reports for it: `$0` is `HOST_NAME`
+ * and `$1` the directory (`hostSessionCommand`). Linux (busybox included)
+ * gives the argv word by word in `/proc/PID/cmdline`; macOS has only `ps`,
+ * which joins the words with spaces.
+ */
+export const HOSTS_FUNCTION = `hosts() {
+  if [ -r "/proc/$1/cmdline" ]; then
+    tr '\\000' '\\n' <"/proc/$1/cmdline" 2>/dev/null |
+      _d="$2" awk 'p == "${HOST_NAME}" && $0 == ENVIRON["_d"] { f = 1 } { p = $0 } END { exit !f }'
+  else
+    case "$(LC_ALL=C ps -ww -o args= -p "$1" 2>/dev/null) " in
+      *" ${HOST_NAME} $2 "*) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+}`;
+
 /** `$0` of the shell a CLI is started through, for the moment before it is the CLI. */
 const CLI_NAME = "devhub-agent-cli";
 
@@ -131,43 +185,6 @@ const CLI_UMASK = "DEVHUB_CLI_UMASK";
  * variable away, and the CLI never sees it.
  */
 export const SECRET_READER = "DEVHUB_SECRET_READER";
-
-/**
- * `started PID`: when the process at that pid started, as a word to compare,
- * or nothing when there is none. A pid alone is not a process: once the one
- * DevHub recorded has ended, the system gives the number to the next process
- * that starts, anyone's. So every pid the scripts here read from a file, and
- * every one they hold that a shell may already have reaped, is acted on only
- * while `started` says the same as when it was recorded.
- *
- * Linux (busybox included) has `/proc/PID/stat`, whose 22nd field is the
- * start in clock ticks since boot; the command name before it may hold
- * spaces and parentheses, so the fields are counted after its last `) `.
- * macOS has no `/proc`, and its `ps` says the start to the second; its pids
- * are handed out in order, so one recycled within the second is not a case.
- *
- * `alive FILE`: the process whose pid `FILE` holds is running, and is the one
- * that started when `FILE.start` says. A host an earlier DevHub started wrote
- * no `.start`; its pid is taken as it was then, by `kill -0` alone.
- *
- * `same PID WORD`: the process at PID is still the one that started at WORD.
- *
- * No single quote in it: the host defines it again inside the single-quoted
- * script its CLI is started through.
- */
-export const PROCESS_START = `started() {
-  if [ -r "/proc/$1/stat" ]; then
-    _st=$(cat "/proc/$1/stat" 2>/dev/null) && _st=\${_st##*") "} &&
-      set -- $_st && shift 19 && printf "%s\\n" "$1"
-  else
-    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null
-  fi
-}
-same() { [ -n "$2" ] && [ "$(started "$1")" = "$2" ]; }
-alive() {
-  _pid=$(cat "$1" 2>/dev/null) && [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null || return 1
-  [ ! -f "$1.start" ] || same "$_pid" "$(cat "$1.start" 2>/dev/null)"
-}`;
 
 /**
  * The host itself. `$1` is the state directory; the rest is the CLI's argv.
@@ -197,6 +214,8 @@ alive() {
  */
 export const HOST_SCRIPT = `set -u
 ${PROCESS_START}
+${TREE_FUNCTION}
+${REAP_FUNCTION}
 ${CLI_UMASK}=$(umask)
 export ${CLI_UMASK}
 umask 077
@@ -204,9 +223,20 @@ D=$1
 shift
 command exec 2>>"$D/err" || exit 70
 say() { printf 'devhub-agent-host: %s\\n' "$*" >&2; }
-ended() { printf '%s\\n' "$1" >"$D/exit.new" && mv -f "$D/exit.new" "$D/exit"; }
+ended() { printf '%s\\n' "$1" >"$D/exit.new" && mv -f "$D/exit.new" "$D/exit" && rm -f "$D/replacing"; }
 refuse() { say "$1"; ended host; exit 70; }
 chmod 700 "$D" || refuse "cannot make $D its login's own (0700)"
+if [ -f "$D/replacing" ]; then
+  # In the place of a host that could not start its CLI again: what the
+  # system named as that host's and still runs is stopped first, so that no
+  # two CLIs write one session, and that host's records go.
+  rm -f "$D/exit"
+  reap "$(cat "$D/replacing.old" 2>/dev/null)" ||
+    refuse "the CLI this host takes the place of is still running, so another is not started on its session"
+  rm -f "$D/in" "$D/cli" "$D/cli.start" "$D/again" "$D/again.new" "$D/again.mark" "$D/replacing.old" &&
+    cat "$D/replacing" >"$D/again.now" ||
+    refuse "cannot take the place of the host that was in $D"
+fi
 : >>"$D/out" || refuse "cannot create the journal $D/out"
 chmod 600 "$D/err" "$D/out" &&
   { [ ! -f "$D/in.log" ] || chmod 600 "$D/in.log"; } ||
@@ -218,6 +248,7 @@ printf '3\\n' >"$D/version" || refuse "cannot record the host's version in $D/ve
   mv -f "$D/pid.start.new" "$D/pid.start" &&
   printf '%s\\n' "$$" >"$D/pid.new" && mv -f "$D/pid.new" "$D/pid"; } ||
   refuse "cannot record the host's pid and its start in $D/pid"
+rm -f "$D/replacing" || refuse "cannot say that the host in $D is in place"
 run() {
   /bin/sh -c '${PROCESS_START}
 t=
@@ -336,6 +367,8 @@ D=$1
 N=$2
 T=\${3:-${STREAM_POLL_TENTHS}}
 say() { printf 'devhub-agent-stream: %s\\n' "$*" >&2; }
+# A host being replaced is not over: the next one is on its way.
+over() { [ ! -f "$D/replacing" ] && { [ -f "$D/exit" ] || ! alive "$D/pid"; }; }
 # A whole second is said as one: a \`sleep\` that takes no fraction still takes it.
 if [ $((T % 10)) -eq 0 ]; then P=$((T / 10)); else P=$((T / 10)).$((T % 10)); fi
 nap() { sleep "$P" 2>/dev/null || sleep 1; }
@@ -356,7 +389,7 @@ s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; exit ${STREAM
 last=$((s))
 [ "$last" -ge "$N" ] ||
   { say "the journal $D/out has $last bytes, fewer than the $N already read: it was truncated or replaced"; exit ${STREAM_EXIT.truncated}; }
-if [ -f "$D/exit" ] || ! alive "$D/pid"; then exit ${STREAM_EXIT.hostOver}; fi
+if over; then exit ${STREAM_EXIT.hostOver}; fi
 if [ "$N" -gt 0 ]; then F=$N; else F=1; fi
 exec 4<&0
 tail -c +$F -f "$D/out" &
@@ -368,7 +401,7 @@ w=$!
 ww=$(started "$w")
 stop() { same "$w" "$ww" && kill "$w" 2>/dev/null; same "$t" "$tt" && kill "$t" 2>/dev/null; exit "$1"; }
 while :; do
-  if [ -f "$D/exit" ] || ! alive "$D/pid"; then stop ${STREAM_EXIT.hostOver}; fi
+  if over; then stop ${STREAM_EXIT.hostOver}; fi
   s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; stop ${STREAM_EXIT.stateMissing}; }
   s=$((s))
   [ "$s" -ge "$last" ] ||
@@ -380,7 +413,12 @@ done
 `;
 
 /** How a write to the host refuses, as its exit status. */
-export const WRITE_EXIT = { stateMissing: 3, hostGone: 4 } as const;
+export const WRITE_EXIT = {
+	stateMissing: 3,
+	hostGone: 4,
+	/** The host cannot start its CLI again itself ("Replacing a host"). */
+	notInPlace: 6,
+} as const;
 
 /**
  * One line into the CLI, and into `in.log`. `$1` is the state directory; stdin
@@ -405,9 +443,10 @@ export const WRITE_SCRIPT = `set -u
 umask 077
 ${PROCESS_START}
 D=$1
-while [ ! -f "$D/pid" ]; do
+# A host being replaced is waited for like one starting: its pipe is the next's to make.
+while [ ! -f "$D/pid" ] || [ -f "$D/replacing" ]; do
   [ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
-  [ ! -f "$D/exit" ] || { echo "the host in $D ended before it started" >&2; exit ${WRITE_EXIT.hostGone}; }
+  [ ! -f "$D/exit" ] || [ -f "$D/replacing" ] || { echo "the host in $D ended before it started" >&2; exit ${WRITE_EXIT.hostGone}; }
   sleep 0.1 2>/dev/null || sleep 1
 done
 [ -p "$D/in" ] || { echo "there is no input pipe at $D/in" >&2; exit ${WRITE_EXIT.stateMissing}; }
@@ -443,10 +482,14 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  * running even then is said, with `REAP_EXIT.leftRunning`, after the CLI was
  * stopped and the restart set going.
  *
- * A host from before restarts (no `cli`) is refused rather than left to end
- * the Agent when its CLI is stopped, and one that would add the argv to its
- * own (no `version`) rather than started on two sessions' arguments. Like
- * `WRITE_SCRIPT`'s, no sentence here may say "is not running".
+ * A host an earlier DevHub started that cannot do this is not asked to, and
+ * nothing of it is signalled: `WRITE_EXIT.notInPlace`, with which host on
+ * stderr, and DevHub starts a host of its own in its place ("Replacing a
+ * host"). Those are a host from before restarts (no `cli`: stopping its CLI
+ * would end the Agent), one that wrote no `cli.start` (nothing says the
+ * process at its `cli` pid is still its CLI), one that would add the argv to
+ * its own (no `version`), and a `2` given an argument of more than one line.
+ * Like `WRITE_SCRIPT`'s, no sentence here may say "is not running".
  */
 export const RESTART_SCRIPT = `set -u
 umask 077
@@ -457,13 +500,14 @@ ${REAP_FUNCTION}
 if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! alive "$D/pid"; then
   echo "the host in $D has ended or never started, so there is no CLI to start again" >&2; exit ${WRITE_EXIT.hostGone}
 fi
+[ ! -f "$D/replacing" ] || { echo "the host in $D is already being replaced" >&2; exit 1; }
 [ -f "$D/cli" ] ||
-  { echo "the host in $D cannot start its CLI again: it was started by a DevHub from before restarts" >&2; exit 1; }
+  { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before restarts" >&2; exit ${WRITE_EXIT.notInPlace}; }
 [ -f "$D/cli.start" ] ||
-  { echo "the host in $D cannot start its CLI again: it was started by a DevHub from before the CLI's start was recorded with its pid, so DevHub cannot tell its CLI from another process that has the pid since. Stop the Agent and start it again" >&2; exit 1; }
+  { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before the CLI's start was recorded with its pid, so nothing says the process at that pid is still its CLI" >&2; exit ${WRITE_EXIT.notInPlace}; }
 v=$(cat "$D/version" 2>/dev/null)
 [ "$v" = 3 ] || [ "$v" = 2 ] ||
-  { echo "the host in $D cannot start its CLI again: it was started by a DevHub from before a restart gave the CLI's whole argv. Stop the Agent and start it again" >&2; exit 1; }
+  { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before a restart gave the CLI's whole argv" >&2; exit ${WRITE_EXIT.notInPlace}; }
 [ ! -f "$D/again" ] || { echo "the CLI in $D is already being started again" >&2; exit 1; }
 IFS= read -r n || { echo "the restart of $D carried nothing" >&2; exit 2; }
 case $n in ''|*[!0-9]*) echo "the restart of $D carried no count of arguments" >&2; exit 2 ;; esac
@@ -475,7 +519,7 @@ while [ "$i" -lt "$n" ]; do
   case $k in ''|*[!0-9]*) echo "the restart of $D carried an argument without its count of lines" >&2; exit 2 ;; esac
   if [ "$v" = 2 ]; then
     [ "$k" -eq 0 ] ||
-      { echo "the host in $D cannot start its CLI again on an argument of more than one line: it was started by a DevHub from before restarts carried those. Stop the Agent and start it again" >&2; exit 1; }
+      { rm -f "$D/again.new"; echo "the host in $D cannot start its CLI again in place on an argument of more than one line: it was started by a DevHub from before restarts carried those" >&2; exit ${WRITE_EXIT.notInPlace}; }
   else
     printf '%s\\n' "$k" >>"$D/again.new" || exit 1
   fi
@@ -493,10 +537,10 @@ c=$(cat "$D/cli")
 cs=$(cat "$D/cli.start")
 same "$c" "$cs" ||
   { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
-family=$(tree "$c")
 # Each with its start, so that what is stopped after the grace is what was
 # read here, and not a process given one of these pids since.
-known=$(for p in $family; do printf '%s %s\\n' "$p" "$(started "$p")"; done)
+known=$(tree "$c")
+family=$(printf '%s\\n' "$known" | while read -r p w; do printf '%s ' "$p"; done)
 case " $(echo $family) " in
   *" $c "*) ;;
   *) same "$c" "$cs" || { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
@@ -509,7 +553,53 @@ mv -f "$D/again.new" "$D/again" || exit 1
 # (a cat of its own) before it ends, which a SIGTERM to the cat would cut.
 waited=0
 while [ -n "$(living "$c")" ] && [ "$waited" -lt ${REAP_GRACE_TENTHS} ]; do tick; done
-reap $(printf '%s\\n' "$known" | while read -r p w; do same "$p" "$w" && printf '%s ' "$p"; done) || { echo "the CLI in $D was stopped, but not everything it started" >&2; exit ${REAP_EXIT.leftRunning}; }
+reap "$known" || { echo "the CLI in $D was stopped, but not everything it started" >&2; exit ${REAP_EXIT.leftRunning}; }
+`;
+
+/** What `REPLACE_SCRIPT` says of the process at the host's recorded pid. */
+export const REPLACED = {
+	/** It is this directory's host: it and what it started are stopped. */
+	identified: "identified",
+	/** It is some other process: nothing is signalled. */
+	unidentified: "unidentified",
+} as const;
+
+/**
+ * Make ready for a new host in the place of the one in `$1` ("Replacing a
+ * host"); stdin is the mark. Writes `replacing.old` (the old host's tree,
+ * when the system names the process at `pid` as this directory's host) and
+ * then `replacing`, and says which of `REPLACED` on stdout. It signals
+ * nothing and removes nothing of the running host's: a replacement that
+ * does not come about (`UNREPLACE_SCRIPT`) leaves that host as it was.
+ */
+export const REPLACE_SCRIPT = `set -u
+umask 077
+D=$1
+${PROCESS_START}
+${TREE_FUNCTION}
+${HOSTS_FUNCTION}
+[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
+if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! alive "$D/pid"; then
+  echo "the host in $D has ended or never started, so there is no CLI to start again" >&2; exit ${WRITE_EXIT.hostGone}
+fi
+[ ! -f "$D/replacing" ] || { echo "the host in $D is already being replaced" >&2; exit 1; }
+rm -f "$D/replacing.new" "$D/replacing.old" || exit 1
+cat >"$D/replacing.new" || exit 1
+[ -s "$D/replacing.new" ] || { echo "the replacement of the host in $D carried no mark" >&2; exit 2; }
+h=$(cat "$D/pid") || exit 1
+if hosts "$h" "$D"; then
+  tree "$h" >"$D/replacing.old" || exit 1
+  found=${REPLACED.identified}
+else
+  : >"$D/replacing.old" || exit 1
+  found=${REPLACED.unidentified}
+fi
+mv -f "$D/replacing.new" "$D/replacing" || exit 1
+echo "$found"
+`;
+
+/** A replacement that did not come about: the host in `$1` is as it was. */
+export const UNREPLACE_SCRIPT = `rm -f "$1/replacing" "$1/replacing.new" "$1/replacing.old"
 `;
 
 /** Everything DevHub has written to the host. `$1` is the state directory. */
@@ -530,12 +620,14 @@ export const STDERR_TAIL_BYTES = 4096;
  * `exit` is looked for again once the host is found gone: a host writes it
  * as its last act, so it can be written between the first look and the
  * check that the host is alive, and that host ended as it says, not
- * vanished.
+ * vanished. A host being replaced (`replacing`) is running: the next one is
+ * on its way.
  */
 export const ENDING_SCRIPT = `D=$1
 ${PROCESS_START}
 [ -d "$D" ] || { echo missing; exit 0; }
-if [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
+if [ -f "$D/replacing" ]; then echo running
+elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 elif [ -f "$D/pid" ] && alive "$D/pid"; then echo running
 elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 else echo vanished

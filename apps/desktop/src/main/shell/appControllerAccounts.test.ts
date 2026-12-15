@@ -111,7 +111,6 @@ function launching(profile: AgentProfile = PROFILE) {
 		type: "create_agent",
 		workspaceId: WS,
 		profileId: profile.id,
-		presentation: "full",
 	});
 	run();
 	const finish = () => {
@@ -139,6 +138,7 @@ function controller(fields: object) {
 			board: new NoticeBoard({
 				changed: () => undefined,
 				journal: new NoticeJournal({ write: () => undefined }),
+				copy: () => undefined,
 			}),
 		},
 		fields,

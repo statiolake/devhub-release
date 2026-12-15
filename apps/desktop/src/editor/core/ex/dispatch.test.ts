@@ -17,6 +17,7 @@ function spy() {
   const entry = defineEx({
     name: "spy",
     title: "spy",
+    english: "test",
     range: true,
     bang: true,
     bar: true,
@@ -35,6 +36,7 @@ function spy() {
 const mark = defineEx({
   name: "mark",
   title: "mark",
+  english: "test",
   range: true,
   bar: true,
   args: "none",
@@ -62,6 +64,7 @@ function boom() {
   const entry = defineEx({
     name: "boom",
     title: "boom",
+    english: "test",
     args: "none",
     bar: true,
     run(ctx) {

@@ -1,7 +1,7 @@
 /**
  * The extension hosts in Electron (`hosts.ts` is the supervisor): the UI
  * host as a utility process, the mesh's ports as `MessageChannelMain`s, the
- * Editors' and right areas' ends and states sent to their instances, their
+ * Editors' and page hosts' ends and states sent to their instances, their
  * requests, and where the host program is on each place.
  */
 
@@ -64,7 +64,7 @@ export function electronUiHost(): UiHostProcess {
 	};
 }
 
-/** An Editor's (or a right area's) ends, sent to its instance while it lives. */
+/** An Editor's (or a page host's) ends, sent to its instance while it lives. */
 export function pageEndsOf(instance: RegionInstance): PageEnds {
 	return {
 		deliver: (end, port) => {
@@ -117,7 +117,7 @@ export function hostProgramOn(
 }
 
 /**
- * The Editor's two requests, and a right area's one, each naming its
+ * The Editor's two requests, and a page host's one, each naming its
  * instance (`regionInstances.ts`); an instance that ends ends its hosts.
  */
 export function installExtensionHostIpc(
@@ -128,10 +128,10 @@ export function installExtensionHostIpc(
 	) => void,
 	instance: (id: unknown, kind: RegionKind) => RegionInstance,
 ): void {
-	// A right area's port to the UI host, for its extension tabs.
+	// A page host's port to the UI host, for its extension tabs.
 	const sides = new Map<number, PageEnds>();
-	listen(CHANNELS.startSidePages, (_event, id) => {
-		const side = instance(id, "side");
+	listen(CHANNELS.startPageHostPages, (_event, id) => {
+		const side = instance(id, "pageHost");
 		let ends = sides.get(side.id);
 		if (ends === undefined) {
 			const made = pageEndsOf(side);

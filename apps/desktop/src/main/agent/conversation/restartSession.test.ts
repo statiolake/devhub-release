@@ -6,7 +6,11 @@
  * a second DevHub attaching to what the first left.
  */
 
-import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	reapHostGroups,
+	spawnHostGroup,
+	noHostInPlace,
+} from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +26,7 @@ import {
 	hostSessionCommand,
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
-import { RESTARTED } from "./protocolAdapter.js";
+import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -106,7 +110,11 @@ describe("Restart session through a real host", () => {
 			guiAgentCli(profile, { env: {} }),
 		);
 		const hosted = (link: HostLink) =>
-			hostOn(link, (session) => guiAgentCli(profile, { env: {} }, session));
+			hostOn(
+				link,
+				(session) => guiAgentCli(profile, { env: {} }, session),
+				noHostInPlace,
+			);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -154,7 +162,7 @@ describe("Restart session through a real host", () => {
 			"< One.",
 			"> Keep going",
 			"Bash interrupted",
-			`-- ${RESTARTED}`,
+			`-- ${NOTICE_WORDS.restarted().text}`,
 		]);
 
 		await say("Go on");
@@ -166,7 +174,7 @@ describe("Restart session through a real host", () => {
 		const live = conversation.reading().transcript;
 		expect(live.session.sessionId).toBe(SESSION);
 		expect(lines(live).slice(-3)).toEqual([
-			`-- ${RESTARTED}`,
+			`-- ${NOTICE_WORDS.restarted().text}`,
 			"> Go on",
 			"< Going on.",
 		]);
@@ -219,8 +227,10 @@ describe("Restart session through a real host", () => {
 		const refusal =
 			"The profile Claude gives a key as plain text (env OPENAI_API_KEY), so DevHub will not start it.";
 		const conversation = new AgentConversation(
-			hostOn(new HostLink(new LocalRuntime(), directory), () =>
-				Promise.reject(new Error(refusal)),
+			hostOn(
+				new HostLink(new LocalRuntime(), directory),
+				() => Promise.reject(new Error(refusal)),
+				noHostInPlace,
 			),
 			new ClaudeAdapter("boot-a"),
 			() => undefined,
@@ -230,7 +240,7 @@ describe("Restart session through a real host", () => {
 		await until(conversation, idle);
 		await expect(conversation.restart()).rejects.toThrow(refusal);
 		expect(lines(conversation.reading().transcript)).not.toContain(
-			`-- ${RESTARTED}`,
+			`-- ${NOTICE_WORDS.restarted().text}`,
 		);
 		await conversation.command({
 			kind: "send",

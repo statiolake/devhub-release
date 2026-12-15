@@ -35,7 +35,7 @@ import {
 } from "../../model/devhubLink";
 import type { AgentStatus } from "../../ipc/appShell";
 import type { ClosedLinkWire } from "../../ipc/contract";
-import { StatusMark } from "../components/sidebar/StatusMark";
+import { PLACE_KIND_LABEL, PlaceChip } from "../components/PlaceChip";
 import { createPublishedContext } from "../model/publishedValue";
 import { devhubMenu, linkMenuHandlers, type ShowMenu } from "./linkMenu";
 import type { BrowserOpener } from "../../model/fileOpeners";
@@ -79,86 +79,6 @@ export const DevhubLinksProvider = Links.Provider;
 
 export const useDevhubLinks: () => DevhubLinks | undefined = Links.useValue;
 
-const KIND_LABEL: Record<ResolvedLink["kind"], string> = {
-  agent: "エージェント",
-  workspace: "ワークスペース",
-  file: "ファイル",
-  task: "タスク",
-  escalation: "エスカレーション",
-  orchestrator: "Orchestrator",
-  session: "セッション",
-};
-
-function Glyph({ kind }: { readonly kind: ResolvedLink["kind"] }) {
-  const path = (() => {
-    switch (kind) {
-      // A head and shoulders.
-      case "agent":
-      case "session":
-        return (
-          <>
-            <circle cx="8" cy="5.5" r="2.5" />
-            <path d="M3.5 13.5c.6-2.6 2.4-4 4.5-4s3.9 1.4 4.5 4" />
-          </>
-        );
-      // A folder.
-      case "workspace":
-        return <path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" />;
-      // A page with a folded corner.
-      case "file":
-        return (
-          <>
-            <path d="M4 2.5h5l3 3v8H4z" />
-            <path d="M9 2.5v3h3" />
-          </>
-        );
-      // A checkbox.
-      case "task":
-        return (
-          <>
-            <rect x="3" y="3" width="10" height="10" rx="2" />
-            <path d="M5.5 8.2 7.3 10l3.4-4" />
-          </>
-        );
-      // A flag.
-      case "escalation":
-        return (
-          <>
-            <path d="M4 13.5v-11" />
-            <path d="M4 3h7.5l-1.8 2.6L11.5 8.2H4" />
-          </>
-        );
-      // Three linked nodes.
-      case "orchestrator":
-        return (
-          <>
-            <circle cx="8" cy="4" r="1.6" />
-            <circle cx="4" cy="12" r="1.6" />
-            <circle cx="12" cy="12" r="1.6" />
-            <path d="M7.2 5.4 4.8 10.6M8.8 5.4l2.4 5.2" />
-          </>
-        );
-    }
-  })();
-  return (
-    <svg
-      className="devhub-link-glyph"
-      viewBox="0 0 16 16"
-      width="1em"
-      height="1em"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {path}
-    </svg>
-  );
-}
-
 /** The text an unusable link is left as, with the quiet mark. */
 function Missing({
   children,
@@ -168,9 +88,9 @@ function Missing({
   readonly href: string;
 }) {
   return (
-    <span className="devhub-link is-missing" data-href={href}>
-      <span className="devhub-link-text">{children ?? href}</span>
-      <span className="devhub-link-missing">見つかりません</span>
+    <span className="mac-place-missing" data-href={href}>
+      <span className="mac-place-missing-text">{children ?? href}</span>
+      <span className="mac-place-missing-mark">見つかりません</span>
     </span>
   );
 }
@@ -186,21 +106,17 @@ function Chip({
     switch (target.kind) {
       case "agent":
         return (
-          <>
-            <StatusMark
-              status={target.agent.status as AgentStatus}
-              unread={undefined}
-            />
-            <span className="devhub-link-name">{target.agent.displayName}</span>
-          </>
+          <span className="mac-place-chip-name">
+            {target.agent.displayName}
+          </span>
         );
       case "workspace":
         return (
-          <span className="devhub-link-name">{target.workspace.label}</span>
+          <span className="mac-place-chip-name">{target.workspace.label}</span>
         );
       case "file":
         return (
-          <span className="devhub-link-name">
+          <span className="mac-place-chip-name">
             {baseName(target.path)}
             {positionSuffix(target.line, target.column)}
           </span>
@@ -208,24 +124,30 @@ function Chip({
       case "task":
         return (
           <>
-            <span className="devhub-link-sub">%{String(target.task.id)}</span>
-            <span className="devhub-link-name">{target.task.title}</span>
+            <span className="mac-place-chip-sub">
+              %{String(target.task.id)}
+            </span>
+            <span className="mac-place-chip-name">{target.task.title}</span>
           </>
         );
       case "escalation":
         return (
           <>
-            <span className="devhub-link-sub">
+            <span className="mac-place-chip-sub">
               !{String(target.escalation.id)}
             </span>
-            <span className="devhub-link-name">{target.escalation.title}</span>
+            <span className="mac-place-chip-name">
+              {target.escalation.title}
+            </span>
           </>
         );
       case "orchestrator":
-        return <span className="devhub-link-name">Orchestrator</span>;
+        return <span className="mac-place-chip-name">Orchestrator</span>;
       case "session":
         return (
-          <span className="devhub-link-name">{target.session.slice(0, 8)}</span>
+          <span className="mac-place-chip-name">
+            {target.session.slice(0, 8)}
+          </span>
         );
     }
   })();
@@ -254,13 +176,15 @@ function Chip({
     links.reportFailure,
   );
   return (
-    <button
-      type="button"
-      // A link to a place in DevHub, so it has a link's hand (tokens.css).
-      role="link"
-      className="devhub-link"
-      data-kind={target.kind}
-      onClick={(event) => {
+    <PlaceChip
+      kind={target.kind}
+      status={
+        target.kind === "agent"
+          ? (target.agent.status as AgentStatus)
+          : undefined
+      }
+      label={`${PLACE_KIND_LABEL[target.kind]} ${nameOf(target)}`}
+      onPress={(event) => {
         event.preventDefault();
         event.stopPropagation();
         void open().catch(links.reportFailure);
@@ -268,11 +192,29 @@ function Chip({
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}
     >
-      <Glyph kind={target.kind} />
-      <span className="devhub-link-kind">{KIND_LABEL[target.kind]}</span>
       {label}
-    </button>
+    </PlaceChip>
   );
+}
+
+/** A place's name, as its chip's accessible name says it. */
+function nameOf(target: ResolvedLink): string {
+  switch (target.kind) {
+    case "agent":
+      return target.agent.displayName;
+    case "workspace":
+      return target.workspace.label;
+    case "file":
+      return `${baseName(target.path)}${positionSuffix(target.line, target.column)}`;
+    case "task":
+      return `%${String(target.task.id)} ${target.task.title}`;
+    case "escalation":
+      return `!${String(target.escalation.id)} ${target.escalation.title}`;
+    case "orchestrator":
+      return "Orchestrator";
+    case "session":
+      return target.session.slice(0, 8);
+  }
 }
 
 /** A session link: the agent that runs it, once main has said which. */
@@ -359,18 +301,16 @@ function ClosedChip({
   const ref = `${kind === "task" ? "%" : "!"}${String(closed.id)}`;
   const when = `${closed.how} ${closedDay(closed.at)}`;
   return (
-    <span
-      className="devhub-link is-closed"
-      data-kind={kind}
-      data-href={href}
+    <PlaceChip
+      kind={kind}
+      closed
+      href={href}
       title={`${ref} は閉じています (${closed.how}, ${new Date(closed.at).toLocaleString()})${closed.taskId === undefined ? "" : `: %${String(closed.taskId)} のもの`}`}
     >
-      <Glyph kind={kind} />
-      <span className="devhub-link-kind">{KIND_LABEL[kind]}</span>
-      <span className="devhub-link-sub">{ref}</span>
-      <span className="devhub-link-name">{closed.title}</span>
-      <span className="devhub-link-closed">閉じた · {when}</span>
-    </span>
+      <span className="mac-place-chip-sub">{ref}</span>
+      <span className="mac-place-chip-name">{closed.title}</span>
+      <span className="mac-place-chip-sub">閉じた · {when}</span>
+    </PlaceChip>
   );
 }
 

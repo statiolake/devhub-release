@@ -1,6 +1,8 @@
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -61,7 +63,14 @@ import {
 import { useSettledArrangement } from "./orchestratorGroup";
 import { useGlide } from "../../glide";
 import { useSharedStructure } from "../../model/sharedStructure";
-import { StatusMark, unreadShows } from "./StatusMark";
+import {
+  BUG_STOPPED_WORD,
+  StatusMark,
+  agentStatus,
+  unreadShows,
+} from "../StatusMark";
+import { useKeptScroll } from "./useKeptScroll";
+import { agentMark, agentWord } from "./status";
 import { mergeExitingRows, useClosingExit } from "./closingExit";
 import {
   laneColorToken,
@@ -71,6 +80,7 @@ import {
 import { moveIntent, sourceOfTreeItem } from "./reorder";
 import { useReorder, type Reorder } from "./useReorder";
 import { useSidebarOverlay } from "./useSidebarOverlay";
+import { obstacleSaid } from "../../../model/resumeObstacle";
 import {
   agentNote,
   agentRowFacts,
@@ -99,6 +109,12 @@ const MODE_WORDS: Readonly<Record<"full" | "saving" | "off", string>> = {
 export interface SidebarProps {
   readonly snapshot: AppSnapshot;
 }
+
+/**
+ * Whether the keys are in the Sidebar. Its selected row is then the current
+ * one (`data-current` on the row's tree item; the row primitive draws it).
+ */
+const SidebarKeyed = createContext(false);
 
 function treeContextButtons(tree: HTMLElement): HTMLButtonElement[] {
   return [
@@ -280,6 +296,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   readonly reorder: Reorder;
 }) {
   const selectRow = useSelectRow();
+  const keyed = useContext(SidebarKeyed);
   const { openLink } = useSidebar();
 
   // A Workspace on its way out takes no instructions. This is the view half
@@ -351,6 +368,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       draggable={!closing && !identity.fixed && !underOrchestrator}
       aria-level={level}
       aria-selected={selected}
+      data-current={selected && keyed ? "" : undefined}
       aria-busy={closing || undefined}
       // A Workspace is always open, under the Orchestrator row too (the
       // person: 「ワークスペースまで畳まれるとは思わなんだ…そこはたためない
@@ -359,7 +377,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       data-side={side}
     >
       <div
-        className={`sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${selected ? " is-selected" : ""}${terminals !== undefined && unreadShows(terminals.status, terminals.unread) ? " is-unread" : ""}`}
+        className={`mac-list-row sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${terminals !== undefined && unreadShows(terminals.status, terminals.unread) ? " is-unread" : ""}`}
         data-state={workspace.state.kind}
         // The same facts, drawn. The expanded row shows two of them and the
         // rail shows none, and this is where all of them are — which is why it
@@ -432,7 +450,9 @@ const WorkspaceRow = memo(function WorkspaceRow({
             {/* The name, then the branch, on one line that fades out under the
                 marks rather than ellipsising into them — see `.row-text`. */}
             <span className="row-text">
-              <span className="row-label">{workspace.label}</span>
+              <span className="mac-list-title row-label">
+                {workspace.label}
+              </span>
               {tidy === undefined ? null : (
                 <span className="row-tidy" data-tidy={tidy}>
                   整理が必要
@@ -491,9 +511,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
           {collapsed || terminals === undefined ? null : (
             <span className="row-terminal-activity">
               <StatusMark
-                status={terminals.status}
-                unread={terminals.unread}
-                subject="ターミナル"
+                status={agentStatus(terminals.status, terminals.unread)}
+                word={agentWord(
+                  terminals.status,
+                  terminals.unread,
+                  "ターミナル",
+                )}
               />
             </span>
           )}
@@ -516,6 +539,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           {workspace.canCreateAgent && !closing && (
             <button
               className="mac-icon-button row-action-button"
+              data-size="small"
               type="button"
               // Why it is off, or that the profiles behind it need
               // attention, is in its name and nowhere on hover: the button
@@ -542,6 +566,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           {!closing && !identity.fixed && (
             <button
               className="mac-icon-button row-action-button"
+              data-size="small"
               type="button"
               aria-label={
                 deletesWorktree
@@ -677,10 +702,13 @@ const AgentRowItem = memo(function AgentRowItem({
 }) {
   const dispatch = useSidebarDispatch();
   const selectRow = useSelectRow();
+  const keyed = useContext(SidebarKeyed);
   // What the orchestration says of each Agent (a Sidebar with no board: none).
   const sidebarBoard =
     (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
   const agentStates = sidebarBoard.agentStates ?? {};
+  // Its one mark: its own status, or its task's stop on a bug report.
+  const mark = agentMark(agent, sidebarBoard);
   const control = agent.controlState;
   const stopFailed = control.kind === "stop-failed";
   // A stop that failed says why, in the vocabulary every other
@@ -760,9 +788,10 @@ const AgentRowItem = memo(function AgentRowItem({
       draggable={!closing && draggable}
       aria-level={level}
       aria-selected={agentSelected}
+      data-current={agentSelected && keyed ? "" : undefined}
     >
       <div
-        className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}`}
+        className={`mac-list-row sidebar-row agent-row${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}`}
         data-control-state={agent.controlState.kind}
         // The one fact, for the rail — where the words are off and
         // the pointer is the only way to ask which Agent this is.
@@ -782,7 +811,14 @@ const AgentRowItem = memo(function AgentRowItem({
         // the tooltip is about in either state, so the row is what
         // it is anchored on.
         data-tooltip-lines={JSON.stringify(
-          tooltipLines(agentTooltipFacts(agent, agentStates[agent.id], model)),
+          tooltipLines(
+            agentTooltipFacts(
+              agent,
+              agentStates[agent.id],
+              model,
+              mark.word === BUG_STOPPED_WORD,
+            ),
+          ),
         )}
         // The prompt cache's line is a countdown, composed when the
         // tooltip is drawn (`RowTooltip`), not when the row is.
@@ -802,18 +838,16 @@ const AgentRowItem = memo(function AgentRowItem({
         <div className="row-head">
           {/* An Agent's icon column, and what it puts in it: its
                 one status mark — the unread dot included, see
-                `unreadShows` in `StatusMark.tsx`.
+                `agentStatus` in `components/StatusMark.tsx`.
 
-                Indented the way a file tree draws a child: right of
-                the connector, under its Workspace's name, so which
-                Workspace an Agent belongs to is said by where it
-                stands as well as by the guide. In the rail it comes
+                Indented under its Workspace's name, which is what
+                says whose Agent it is; no guide is drawn. In the rail it comes
                 back to the one column every row leads with. The
                 button's hit area covers the whole row
                 (`.sidebar-context-button::after`), so the mark is
                 still part of what selects the row. */}
           <span className="row-glyph">
-            <StatusMark status={agent.status} unread={agent.unread} />
+            <StatusMark {...mark} />
           </span>
           <button
             className="sidebar-context-button"
@@ -823,16 +857,11 @@ const AgentRowItem = memo(function AgentRowItem({
             aria-current={agentSelected ? "page" : undefined}
             aria-label={`${agentDescription}${model === undefined ? "" : `、モデル ${model}`}`}
             disabled={agent.controlState.kind === "stopping"}
-            // Option-click opens the Agent beside its workbench; a
-            // plain click gives it the whole content area. The same
-            // pair as Return and Option-Return in the picker, because
-            // it is the same choice, and it is stated in the intent
-            // rather than applied afterwards.
+            // Its place in its Workspace's tree, given the keys.
             onClick={(event) =>
               selectRow(event, {
                 type: "select_context",
                 context: { kind: "agent", agentId: agent.id },
-                split: event.altKey,
               })
             }
           >
@@ -847,7 +876,7 @@ const AgentRowItem = memo(function AgentRowItem({
                   (naming, note) follows and wraps out of sight when there
                   is no room. */}
               <span className="row-run">
-                <span className="row-label">{leading}</span>
+                <span className="mac-list-title row-label">{leading}</span>
                 {agent.billing === "api" ? (
                   <span
                     className="row-model billing-tag"
@@ -892,6 +921,7 @@ const AgentRowItem = memo(function AgentRowItem({
           {agent.controlState.kind === "stopping" ? null : (
             <button
               className="mac-icon-button row-action-button agent-row-action"
+              data-size="small"
               type="button"
               aria-label={`「${agent.displayName}」を停止`}
               onClick={() =>
@@ -1066,7 +1096,7 @@ function WorkspaceMarks({
           is about no Issue. */}
       {repository?.pending ? (
         <span
-          className="mac-spinner row-issue-spinner"
+          className="mac-spinner"
           role="status"
           aria-label={`Issue #${String(repository.pending.number)} を読み込み中`}
         />
@@ -1079,7 +1109,7 @@ function WorkspaceMarks({
           is the one thing here that is not simply context. */}
       {repository?.unavailable ? (
         <span
-          className="row-link-button row-mark-unavailable"
+          className="mac-hit row-link-button row-mark-unavailable"
           role="img"
           aria-label={unavailableText(repository.unavailable)}
         >
@@ -1090,7 +1120,7 @@ function WorkspaceMarks({
           one column down the Sidebar whatever else a row has to show. */}
       {pullRequest && repository ? (
         <button
-          className={`row-link-button is-pr-${pullRequest.state}`}
+          className={`mac-hit row-link-button is-pr-${pullRequest.state}`}
           type="button"
           aria-label={describe(pullRequestFacts(pullRequest))}
           onClick={() => {
@@ -1168,7 +1198,9 @@ function SidebarResizeHandle({
 
   return (
     <div
-      className={`sidebar-resize-handle${dragging ? " is-dragging" : ""}`}
+      className="mac-sash sidebar-resize-handle"
+      data-axis="row"
+      data-dragging={dragging ? "" : undefined}
       role="separator"
       aria-label="サイドバーのサイズを変更"
       aria-orientation="vertical"
@@ -1251,6 +1283,7 @@ function OrchestratorRow({
   const board = sidebar.board ?? EMPTY_BOARD;
   const reportFailure = sidebar.reportFailure;
   const selectRow = useSelectRow();
+  const keyed = useContext(SidebarKeyed);
   const context = snapshot.selection.context;
   // The board, or its Workspace's editor: both are this row's.
   const selected =
@@ -1305,36 +1338,24 @@ function OrchestratorRow({
       role="treeitem"
       aria-level={1}
       aria-selected={selected}
+      data-current={selected && keyed ? "" : undefined}
       aria-expanded={hasGroup ? true : undefined}
       data-orchestrator="true"
       data-open={hasGroup ? "true" : undefined}
       {...(hasGroup ? pointerHandlers : {})}
     >
       <div
-        className={`sidebar-row orchestrator-row${selected ? " is-selected" : ""}${agent !== undefined && unreadShows(agent.status, agent.unread) ? " is-unread" : ""}`}
+        className={`mac-list-row sidebar-row orchestrator-row${agent !== undefined && unreadShows(agent.status, agent.unread) ? " is-unread" : ""}`}
         data-tooltip-lines={JSON.stringify(
           tooltipLines(facts.map((text) => ({ text }))),
         )}
         onContextMenu={
-          workspace === undefined || closing
+          workspace === undefined || closing || agent === undefined
             ? undefined
             : (event) => {
                 event.preventDefault();
                 openRowMenu(
                   orchestratorMenuItems({
-                    // The folder's editor is the board's Terminal tab, as
-                    // `Cmd+Q E` on the row: the person stays on the
-                    // Orchestrator screen.
-                    showEditor: () => {
-                      selectRow(
-                        { detail: 1 },
-                        {
-                          type: "show_orchestrator_view",
-                          view: { kind: "terminal" },
-                          reason: "explicit",
-                        },
-                      );
-                    },
                     orchestratorAgentId: agent?.id,
                     restart: (clean) => {
                       void shellBridge()
@@ -1365,7 +1386,7 @@ function OrchestratorRow({
           >
             {collapsed ? <WorkspaceGlyph glyphName="orchestrator" /> : null}
             <span className="row-text">
-              <span className="row-label">Orchestrator</span>
+              <span className="mac-list-title row-label">Orchestrator</span>
               {agent?.activity === undefined || collapsed ? null : (
                 <span className="row-name">{agent.activity}</span>
               )}
@@ -1375,7 +1396,10 @@ function OrchestratorRow({
             <span className="row-marks orchestrator-marks">
               {agent === undefined ? null : (
                 <span className="orchestrator-status">
-                  <StatusMark status={agent.status} unread={agent.unread} />
+                  <StatusMark
+                    status={agentStatus(agent.status, agent.unread)}
+                    word={agentWord(agent.status, agent.unread)}
+                  />
                 </span>
               )}
               {waiting > 0 ? (
@@ -1393,6 +1417,7 @@ function OrchestratorRow({
           {workspace?.canCreateAgent === true && !closing ? (
             <button
               className="mac-icon-button row-action-button"
+              data-size="small"
               type="button"
               aria-label={`Orchestrator にエージェントを作成${createAgentCaveat(agentProfilesAvailability, agentProfiles.length)}`}
               disabled={
@@ -1507,7 +1532,10 @@ function sidebarRowKey(row: HTMLElement): string | undefined {
 function ClosingGhostRow({ label }: { label: string }) {
   return (
     <li className="sidebar-tree-item is-exiting" aria-hidden="true">
-      <div className="sidebar-row workspace-row" data-state="closing">
+      <div
+        className="mac-list-row sidebar-row workspace-row"
+        data-state="closing"
+      >
         <div className="row-head">
           {/* Empty, and still here: the row is the picture of one that has just
               stopped existing, so its name has to stay on the column the names
@@ -1515,7 +1543,7 @@ function ClosingGhostRow({ label }: { label: string }) {
           <span className="row-glyph" />
           <span className="sidebar-context-button">
             <span className="row-text">
-              <span className="row-label">{label}</span>
+              <span className="mac-list-title row-label">{label}</span>
             </span>
           </span>
         </div>
@@ -1529,6 +1557,8 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   // given back as the object the rows were last drawn with, so a memoised
   // row whose Workspace did not change is not drawn again.
   const snapshot = useSharedStructure(published);
+  // The keys are in the Sidebar: its selection is the current one.
+  const [keyed, setKeyed] = useState(false);
   const dispatchIntent = useSidebarDispatch();
   const sidebar = useSidebar();
   const { dispatch, agentProfiles, usageLimits, closeWorkspace } = sidebar;
@@ -1860,6 +1890,10 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   const overlay = useSidebarOverlay(collapsed, paneRef, reorder.active);
 
   const drawnCollapsed = collapsed && overlay.phase === "closed";
+  // One list, scrolled once: where the person left it is kept as the rail
+  // grows into the card and back (`useKeptScroll.ts`).
+  const scrollRegionRef = useRef<HTMLDivElement>(null);
+  useKeptScroll(scrollRegionRef, drawnCollapsed ? "rail" : "column");
   const drawn = useMemo(
     () =>
       drawnCollapsed === snapshot.sidebar.collapsed
@@ -1887,341 +1921,358 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   );
 
   return (
-    <aside
-      ref={paneRef}
-      className="sidebar"
-      aria-label="ワークスペースのナビゲーション"
-      // Collapsed is drawn and never rendered differently: the same rows in the
-      // same order, with the words taken off. So the tree the arrows walk, the
-      // labels a screen reader reads and the roving tab stop are one set of
-      // markup in both states, and there is no second render path to keep in
-      // step with the first.
-      data-collapsed={drawnCollapsed ? "true" : undefined}
-      // The rail grown over the content, retracting, or landing as compact
-      // mode goes off. See `sidebarPage.css` — the same pane, raised.
-      data-overlay={overlay.phase === "closed" ? undefined : overlay.phase}
-      // The Agents' tree growing in out of the rail, or folding back into it.
-      // See `shell.css`, "The tree growing in".
-      data-tree={overlay.tree}
-      {...overlay.paneHandlers}
-      // A row chosen in the floating Sidebar does what a row does, and the
-      // card goes, the way a browser's tab bar folds away after a tab is
-      // picked.
-      onClickCapture={(event) => {
-        const item = (event.target as Element).closest<HTMLElement>(
-          "[data-tree-item-id]",
-        );
-        if (item !== null) overlay.dismiss();
-      }}
-      // A row is in the air, so the rows it may not land among are dimmed:
-      // the lit part of the list is the range. See `styles/reorder.css`.
-      data-reordering={reorder.active ? "true" : undefined}
-      style={{ "--sidebar-width": `${renderedWidth}px` } as React.CSSProperties}
-      // Escape leaves the Sidebar, from anywhere in it: a row, the tree, the
-      // resize handle. One handler on the pane rather than one per control,
-      // because "the way out" is a fact about the pane. The row menu is a
-      // native menu (`rowMenu.ts`) and answers its own Escape before this
-      // page ever sees the key, so the key means one thing at a time.
-      onKeyDown={(event) => {
-        if (isImeComposing(event.nativeEvent)) return;
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        // The floating Sidebar goes first; the keyboard goes back with it.
-        overlay.dismiss();
-        leaveSidebar();
-      }}
-    >
-      {/* The Sidebar runs the full height of the window, so its own top strip
+    <SidebarKeyed.Provider value={keyed}>
+      <aside
+        ref={paneRef}
+        className="sidebar"
+        aria-label="ワークスペースのナビゲーション"
+        onFocus={() => {
+          setKeyed(true);
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget))
+            setKeyed(false);
+        }}
+        // Collapsed is drawn and never rendered differently: the same rows in the
+        // same order, with the words taken off. So the tree the arrows walk, the
+        // labels a screen reader reads and the roving tab stop are one set of
+        // markup in both states, and there is no second render path to keep in
+        // step with the first.
+        data-collapsed={drawnCollapsed ? "true" : undefined}
+        // The rail grown over the content, retracting, or landing as compact
+        // mode goes off. See `sidebarPage.css` — the same pane, raised.
+        data-overlay={overlay.phase === "closed" ? undefined : overlay.phase}
+        // The Agents' tree growing in out of the rail, or folding back into it.
+        // See `shell.css`, "The tree growing in".
+        data-tree={overlay.tree}
+        {...overlay.paneHandlers}
+        // A row chosen in the floating Sidebar does what a row does, and the
+        // card goes, the way a browser's tab bar folds away after a tab is
+        // picked.
+        onClickCapture={(event) => {
+          const item = (event.target as Element).closest<HTMLElement>(
+            "[data-tree-item-id]",
+          );
+          if (item !== null) overlay.dismiss();
+        }}
+        // A row is in the air, so the rows it may not land among are dimmed:
+        // the lit part of the list is the range. See `styles/reorder.css`.
+        data-reordering={reorder.active ? "true" : undefined}
+        style={
+          { "--sidebar-width": `${renderedWidth}px` } as React.CSSProperties
+        }
+        // Escape leaves the Sidebar, from anywhere in it: a row, the tree, the
+        // resize handle. One handler on the pane rather than one per control,
+        // because "the way out" is a fact about the pane. The row menu is a
+        // native menu (`rowMenu.ts`) and answers its own Escape before this
+        // page ever sees the key, so the key means one thing at a time.
+        onKeyDown={(event) => {
+          if (isImeComposing(event.nativeEvent)) return;
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          // The floating Sidebar goes first; the keyboard goes back with it.
+          overlay.dismiss();
+          leaveSidebar();
+        }}
+      >
+        {/* The Sidebar runs the full height of the window, so its own top strip
           is where the window buttons live and where the window is dragged. */}
-      <div className="sidebar-scroll-region" {...reorder.regionProps}>
-        <ul
-          ref={workspaceTreeRef}
-          className="workspace-tree"
-          role="tree"
-          aria-label="開いているワークスペース"
-          onFocusCapture={(event) => {
-            const button = (
-              event.target as HTMLElement
-            ).closest<HTMLButtonElement>("[data-tree-item-id]");
-            if (!button) return;
-            const treeItemId = button.dataset.treeItemId;
-            if (!treeItemId) return;
-            treeFocusId.current = treeItemId;
-            treeHadFocus.current = true;
-            setTreeTabStop(event.currentTarget, button);
-          }}
-          onBlurCapture={(event) => {
-            const tree = event.currentTarget;
-            const next = event.relatedTarget;
-            if (next instanceof Node && tree.contains(next)) return;
-            const left = event.target;
-            // Removed while focused: not a decision to leave.
-            queueMicrotask(() => {
-              if (left.isConnected) treeHadFocus.current = false;
-            });
-          }}
-          onKeyDown={(event) => {
-            if (
-              isImeComposing(event.nativeEvent) ||
-              event.target instanceof HTMLInputElement
-            ) {
-              return;
-            }
-            const active = event.currentTarget.ownerDocument
-              .activeElement as HTMLElement | null;
-            const activeItem = active?.closest<HTMLButtonElement>(
-              "[data-tree-item-id]",
-            );
-            if (
-              !activeItem ||
-              activeItem.parentElement?.closest("[role=dialog]")
-            ) {
-              return;
-            }
-            const items = treeContextButtons(event.currentTarget);
-            const index = items.indexOf(activeItem);
-            if (index < 0) return;
-            const focusItem = (item: HTMLButtonElement | null | undefined) => {
-              if (!item) return;
-              const treeItemId = item.dataset.treeItemId;
+        <div
+          ref={scrollRegionRef}
+          className="sidebar-scroll-region"
+          {...reorder.regionProps}
+        >
+          <ul
+            ref={workspaceTreeRef}
+            className="workspace-tree"
+            role="tree"
+            aria-label="開いているワークスペース"
+            onFocusCapture={(event) => {
+              const button = (
+                event.target as HTMLElement
+              ).closest<HTMLButtonElement>("[data-tree-item-id]");
+              if (!button) return;
+              const treeItemId = button.dataset.treeItemId;
               if (!treeItemId) return;
               treeFocusId.current = treeItemId;
-              setTreeTabStop(event.currentTarget, item);
-              item.focus();
-            };
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              const delta = event.key === "ArrowDown" ? 1 : -1;
-              // Option moves the row instead of moving to it — the drag,
-              // under a key, so that a list nobody can drag is still a list
-              // that can be arranged. The chord `Cmd+Q Alt+↑` raises the
-              // same intent through the same rule; this is the version that
-              // needs no prefix once the keyboard is already in the tree.
-              if (event.altKey) {
-                const treeItemId = activeItem.dataset.treeItemId;
-                const source = treeItemId
-                  ? sourceOfTreeItem(snapshot, treeItemId)
-                  : undefined;
-                const intent = source
-                  ? moveIntent(snapshot, source, delta)
-                  : undefined;
-                // The roving tab stop is keyed to the row's id, and the row
-                // keeps its id wherever it lands, so the keyboard follows it
-                // without anything here having to put it back.
-                if (intent) dispatchIntent(intent);
+              treeHadFocus.current = true;
+              setTreeTabStop(event.currentTarget, button);
+            }}
+            onBlurCapture={(event) => {
+              const tree = event.currentTarget;
+              const next = event.relatedTarget;
+              if (next instanceof Node && tree.contains(next)) return;
+              const left = event.target;
+              // Removed while focused: not a decision to leave.
+              queueMicrotask(() => {
+                if (left.isConnected) treeHadFocus.current = false;
+              });
+            }}
+            onKeyDown={(event) => {
+              if (
+                isImeComposing(event.nativeEvent) ||
+                event.target instanceof HTMLInputElement
+              ) {
                 return;
               }
-              focusItem(items[(index + delta + items.length) % items.length]);
-              return;
-            }
-            if (event.key === "Home" || event.key === "End") {
-              event.preventDefault();
-              focusItem(event.key === "Home" ? items[0] : items.at(-1));
-              return;
-            }
-            const item = activeItem.closest<HTMLElement>("[role=treeitem]");
-            if (!item) return;
-            // The tree's horizontal keys, as WAI-ARIA's tree has them. Every
-            // row with children is always open — a Workspace, and the
-            // Orchestrator row's group — so → and ← only walk: → enters the
-            // first child, ← goes to the parent.
-            if (event.key === "ArrowRight") {
-              const child = item.querySelector<HTMLButtonElement>(
-                ":scope > [role=group] [data-tree-item-id]:not([disabled])",
+              const active = event.currentTarget.ownerDocument
+                .activeElement as HTMLElement | null;
+              const activeItem = active?.closest<HTMLButtonElement>(
+                "[data-tree-item-id]",
               );
-              if (!child) return;
-              event.preventDefault();
-              focusItem(child);
-              return;
-            }
-            if (event.key === "ArrowLeft") {
-              const parent =
-                item.parentElement?.closest<HTMLElement>("[role=treeitem]");
-              if (!parent) return;
-              event.preventDefault();
-              focusItem(
-                parent.querySelector<HTMLButtonElement>(
-                  ":scope > .sidebar-row [data-tree-item-id]",
-                ),
-              );
-            }
-          }}
-        >
-          {/* The Orchestrator first, above Scratch: the board and the agent
+              if (
+                !activeItem ||
+                activeItem.parentElement?.closest("[role=dialog]")
+              ) {
+                return;
+              }
+              const items = treeContextButtons(event.currentTarget);
+              const index = items.indexOf(activeItem);
+              if (index < 0) return;
+              const focusItem = (
+                item: HTMLButtonElement | null | undefined,
+              ) => {
+                if (!item) return;
+                const treeItemId = item.dataset.treeItemId;
+                if (!treeItemId) return;
+                treeFocusId.current = treeItemId;
+                setTreeTabStop(event.currentTarget, item);
+                item.focus();
+              };
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const delta = event.key === "ArrowDown" ? 1 : -1;
+                // Option moves the row instead of moving to it — the drag,
+                // under a key, so that a list nobody can drag is still a list
+                // that can be arranged. The chord `Cmd+Q Alt+↑` raises the
+                // same intent through the same rule; this is the version that
+                // needs no prefix once the keyboard is already in the tree.
+                if (event.altKey) {
+                  const treeItemId = activeItem.dataset.treeItemId;
+                  const source = treeItemId
+                    ? sourceOfTreeItem(snapshot, treeItemId)
+                    : undefined;
+                  const intent = source
+                    ? moveIntent(snapshot, source, delta)
+                    : undefined;
+                  // The roving tab stop is keyed to the row's id, and the row
+                  // keeps its id wherever it lands, so the keyboard follows it
+                  // without anything here having to put it back.
+                  if (intent) dispatchIntent(intent);
+                  return;
+                }
+                focusItem(items[(index + delta + items.length) % items.length]);
+                return;
+              }
+              if (event.key === "Home" || event.key === "End") {
+                event.preventDefault();
+                focusItem(event.key === "Home" ? items[0] : items.at(-1));
+                return;
+              }
+              const item = activeItem.closest<HTMLElement>("[role=treeitem]");
+              if (!item) return;
+              // The tree's horizontal keys, as WAI-ARIA's tree has them. Every
+              // row with children is always open — a Workspace, and the
+              // Orchestrator row's group — so → and ← only walk: → enters the
+              // first child, ← goes to the parent.
+              if (event.key === "ArrowRight") {
+                const child = item.querySelector<HTMLButtonElement>(
+                  ":scope > [role=group] [data-tree-item-id]:not([disabled])",
+                );
+                if (!child) return;
+                event.preventDefault();
+                focusItem(child);
+                return;
+              }
+              if (event.key === "ArrowLeft") {
+                const parent =
+                  item.parentElement?.closest<HTMLElement>("[role=treeitem]");
+                if (!parent) return;
+                event.preventDefault();
+                focusItem(
+                  parent.querySelector<HTMLButtonElement>(
+                    ":scope > .sidebar-row [data-tree-item-id]",
+                  ),
+                );
+              }
+            }}
+          >
+            {/* The Orchestrator first, above Scratch: the board and the agent
                 that coordinates the others. Walked like any row. */}
-          <OrchestratorRow
-            snapshot={drawn}
-            collapsed={drawnCollapsed}
-            workspace={orchestrator}
-            agentProfiles={agentProfiles.profiles}
-            agentProfilesAvailability={agentProfiles.availability}
-            onCreateAgent={openAgentPicker}
-            groups={groups}
-            pointerHandlers={settled.pointerHandlers}
-            renderItem={(item) =>
-              item.kind === "helper" ? (
-                <AgentRowItem
-                  key={item.key}
-                  agent={item.agent}
-                  workspace={item.workspace}
-                  identity={ORCHESTRATOR_IDENTITY}
-                  selected={
-                    rowSelection(drawn, item.workspace).selectedAgentId ===
-                    item.agent.id
-                  }
-                  agentProfiles={agentProfiles.profiles}
-                  closing={item.workspace.close.kind === "running"}
-                  onAgentMenu={openAgentMenu}
-                  reorder={reorder}
-                  level={2}
-                  underOrchestrator
-                  draggable={false}
-                />
-              ) : (
-                <ManagedWorkspaceItem
-                  key={item.key}
-                  workspace={item.workspace}
-                  repository={repositories.get(item.workspace.id)}
-                  {...rowSelection(drawn, item.workspace)}
-                  orchestratorAgentId={drawn.orchestratorAgentId}
-                  collapsed={drawn.sidebar.collapsed}
-                  scratchWorkspaceId={drawn.scratchWorkspaceId}
-                  agentProfiles={agentProfiles.profiles}
-                  agentProfilesAvailability={agentProfiles.availability}
-                  onCreateAgent={openAgentPicker}
-                  onCloseWorkspace={closeWorkspaceRow}
-                  onAgentMenu={openAgentMenu}
-                  onWorkspaceMenu={openWorkspaceMenu}
-                  reorder={reorder}
-                />
-              )
-            }
-          />
-          {/* Scratch first, as the tree's first row: it is a Workspace, so it
+            <OrchestratorRow
+              snapshot={drawn}
+              collapsed={drawnCollapsed}
+              workspace={orchestrator}
+              agentProfiles={agentProfiles.profiles}
+              agentProfilesAvailability={agentProfiles.availability}
+              onCreateAgent={openAgentPicker}
+              groups={groups}
+              pointerHandlers={settled.pointerHandlers}
+              renderItem={(item) =>
+                item.kind === "helper" ? (
+                  <AgentRowItem
+                    key={item.key}
+                    agent={item.agent}
+                    workspace={item.workspace}
+                    identity={ORCHESTRATOR_IDENTITY}
+                    selected={
+                      rowSelection(drawn, item.workspace).selectedAgentId ===
+                      item.agent.id
+                    }
+                    agentProfiles={agentProfiles.profiles}
+                    closing={item.workspace.close.kind === "running"}
+                    onAgentMenu={openAgentMenu}
+                    reorder={reorder}
+                    level={2}
+                    underOrchestrator
+                    draggable={false}
+                  />
+                ) : (
+                  <ManagedWorkspaceItem
+                    key={item.key}
+                    workspace={item.workspace}
+                    repository={repositories.get(item.workspace.id)}
+                    {...rowSelection(drawn, item.workspace)}
+                    orchestratorAgentId={drawn.orchestratorAgentId}
+                    collapsed={drawn.sidebar.collapsed}
+                    scratchWorkspaceId={drawn.scratchWorkspaceId}
+                    agentProfiles={agentProfiles.profiles}
+                    agentProfilesAvailability={agentProfiles.availability}
+                    onCreateAgent={openAgentPicker}
+                    onCloseWorkspace={closeWorkspaceRow}
+                    onAgentMenu={openAgentMenu}
+                    onWorkspaceMenu={openWorkspaceMenu}
+                    reorder={reorder}
+                  />
+                )
+              }
+            />
+            {/* Scratch first, as the tree's first row: it is a Workspace, so it
                 is walked, selected and focused the way every Workspace is. */}
-          <WorkspaceRow
-            key={scratch.id}
-            workspace={scratch}
-            identity={rowIdentity(scratch, snapshot.scratchWorkspaceId)}
-            repository={repositories.get(scratch.id)}
-            {...rowSelection(drawn, scratch)}
-            orchestratorAgentId={drawn.orchestratorAgentId}
-            collapsed={drawn.sidebar.collapsed}
-            agentProfiles={agentProfiles.profiles}
-            agentProfilesAvailability={agentProfiles.availability}
-            chordDigit={armed ? 0 : undefined}
-            onCreateAgent={openAgentPicker}
-            onCloseWorkspace={closeWorkspaceRow}
-            onAgentMenu={openAgentMenu}
-            onWorkspaceMenu={openWorkspaceMenu}
-            reorder={reorder}
-            // An agent of the orchestrator's in Scratch is drawn under the
-            // Orchestrator row (`orchestratorItems`): this row lists the
-            // person's.
-            side={scratch.agents.some(orchestratorsAgent) ? "own" : undefined}
-          />
-          {/* Between Scratch and the rest, as a row of the tree that is not
+            <WorkspaceRow
+              key={scratch.id}
+              workspace={scratch}
+              identity={rowIdentity(scratch, snapshot.scratchWorkspaceId)}
+              repository={repositories.get(scratch.id)}
+              {...rowSelection(drawn, scratch)}
+              orchestratorAgentId={drawn.orchestratorAgentId}
+              collapsed={drawn.sidebar.collapsed}
+              agentProfiles={agentProfiles.profiles}
+              agentProfilesAvailability={agentProfiles.availability}
+              chordDigit={armed ? 0 : undefined}
+              onCreateAgent={openAgentPicker}
+              onCloseWorkspace={closeWorkspaceRow}
+              onAgentMenu={openAgentMenu}
+              onWorkspaceMenu={openWorkspaceMenu}
+              reorder={reorder}
+              // An agent of the orchestrator's in Scratch is drawn under the
+              // Orchestrator row (`orchestratorItems`): this row lists the
+              // person's.
+              side={scratch.agents.some(orchestratorsAgent) ? "own" : undefined}
+            />
+            {/* Between Scratch and the rest, as a row of the tree that is not
                 one: `role="none"` takes it out of the tree the arrows walk
                 (`treeContextButtons` only finds the rows' own buttons) and
                 leaves the heading and its buttons where they always were. */}
-          <li role="none">
-            <div className="sidebar-section-heading">
-              <h2>ワークスペース</h2>
-              {/* The two ways to start work, kept together at the trailing edge:
+            <li role="none">
+              <div className="sidebar-section-heading">
+                <h2>ワークスペース</h2>
+                {/* The two ways to start work, kept together at the trailing edge:
                   open a workspace you have, or take an Issue and let DevHub make
                   one. */}
-              <span className="sidebar-section-actions">
-                <button
-                  className="mac-icon-button"
-                  type="button"
-                  aria-label="Issue をアサイン"
-                  onClick={openIssueAssignment}
-                >
-                  {/* An act, not a state: DevHub's own mark, the same one the
+                <span className="sidebar-section-actions">
+                  <button
+                    className="mac-icon-button"
+                    type="button"
+                    aria-label="Issue をアサイン"
+                    onClick={openIssueAssignment}
+                  >
+                    {/* An act, not a state: DevHub's own mark, the same one the
                     Agent shortcut for opening an Issue wears. The Octicon a
                     Workspace row shows is GitHub reporting on an Issue that
                     exists, which this button's is not. */}
-                  <Glyph name="openIssue" />
-                </button>
-                <button
-                  ref={pickerTriggerRef}
-                  className="mac-icon-button"
-                  type="button"
-                  aria-label="ワークスペースピッカーを開く"
-                  onClick={openPicker}
-                >
-                  <Glyph name="plus" />
-                </button>
-              </span>
-            </div>
-          </li>
-          {/* `rows` and not the snapshot: the last Workspace to close still
+                    <Glyph name="openIssue" />
+                  </button>
+                  <button
+                    ref={pickerTriggerRef}
+                    className="mac-icon-button"
+                    type="button"
+                    aria-label="ワークスペースピッカーを開く"
+                    onClick={openPicker}
+                  >
+                    <Glyph name="plus" />
+                  </button>
+                </span>
+              </div>
+            </li>
+            {/* `rows` and not the snapshot: the last Workspace to close still
                 has a ghost fading in its place, and swapping the whole list for
                 "No workspaces open" underneath it is exactly the jump the ghost
                 is there to prevent. */}
-          {rows.length > 0 ? (
-            rows.map((entry) =>
-              entry.kind === "exiting" ? (
-                <ClosingGhostRow key={entry.row.id} label={entry.row.label} />
-              ) : (
-                <WorkspaceRow
-                  key={entry.workspace.id}
-                  workspace={entry.workspace}
-                  identity={rowIdentity(
-                    entry.workspace,
-                    snapshot.scratchWorkspaceId,
-                  )}
-                  repository={repositories.get(entry.workspace.id)}
-                  {...rowSelection(drawn, entry.workspace)}
-                  orchestratorAgentId={drawn.orchestratorAgentId}
-                  collapsed={drawn.sidebar.collapsed}
-                  agentProfiles={agentProfiles.profiles}
-                  agentProfilesAvailability={agentProfiles.availability}
-                  chordDigit={
-                    armed ? liveDigits.get(entry.workspace.id) : undefined
-                  }
-                  onCreateAgent={openAgentPicker}
-                  onCloseWorkspace={closeWorkspaceRow}
-                  onAgentMenu={openAgentMenu}
-                  onWorkspaceMenu={openWorkspaceMenu}
-                  reorder={reorder}
-                  // A managed Workspace here holds an agent of the person's
-                  // (`holdsOwnAgents`): this row lists those, the
-                  // Orchestrator row's the managed ones.
-                  side={entry.workspace.managed === true ? "own" : undefined}
-                />
-              ),
-            )
-          ) : (
-            <li role="none">
-              <p className="sidebar-empty">
-                開いているワークスペースはありません
-              </p>
-            </li>
-          )}
-        </ul>
-      </div>
-      <UsageLimits limits={usageLimits} />
-      {/* A rail has no width to set: it is exactly its glyph column, or — on a
+            {rows.length > 0 ? (
+              rows.map((entry) =>
+                entry.kind === "exiting" ? (
+                  <ClosingGhostRow key={entry.row.id} label={entry.row.label} />
+                ) : (
+                  <WorkspaceRow
+                    key={entry.workspace.id}
+                    workspace={entry.workspace}
+                    identity={rowIdentity(
+                      entry.workspace,
+                      snapshot.scratchWorkspaceId,
+                    )}
+                    repository={repositories.get(entry.workspace.id)}
+                    {...rowSelection(drawn, entry.workspace)}
+                    orchestratorAgentId={drawn.orchestratorAgentId}
+                    collapsed={drawn.sidebar.collapsed}
+                    agentProfiles={agentProfiles.profiles}
+                    agentProfilesAvailability={agentProfiles.availability}
+                    chordDigit={
+                      armed ? liveDigits.get(entry.workspace.id) : undefined
+                    }
+                    onCreateAgent={openAgentPicker}
+                    onCloseWorkspace={closeWorkspaceRow}
+                    onAgentMenu={openAgentMenu}
+                    onWorkspaceMenu={openWorkspaceMenu}
+                    reorder={reorder}
+                    // A managed Workspace here holds an agent of the person's
+                    // (`holdsOwnAgents`): this row lists those, the
+                    // Orchestrator row's the managed ones.
+                    side={entry.workspace.managed === true ? "own" : undefined}
+                  />
+                ),
+              )
+            ) : (
+              <li role="none">
+                <p className="sidebar-empty">
+                  開いているワークスペースはありません
+                </p>
+              </li>
+            )}
+          </ul>
+        </div>
+        <UsageLimits limits={usageLimits} />
+        {/* A rail has no width to set: it is exactly its glyph column, or — on a
           window with no title bar — exactly what the traffic lights need. The
           handle is absent rather than disabled, because a
           disabled separator is a keyboard stop that answers nothing — and the
           width it would set is still there, waiting, for when the Sidebar
           comes back. */}
-      {collapsed || overlay.phase !== "closed" ? null : (
-        <SidebarResizeHandle
-          width={renderedWidth}
-          onPreview={previewResize}
-          onCommit={resize}
-        />
-      )}
-      {/* One tooltip for the whole tree, decided here and drawn on a child of
+        {collapsed || overlay.phase !== "closed" ? null : (
+          <SidebarResizeHandle
+            width={renderedWidth}
+            onPreview={previewResize}
+            onCommit={resize}
+          />
+        )}
+        {/* One tooltip for the whole tree, decided here and drawn on a child of
           the window. See `RowTooltip.tsx` — this view is 44px wide on a
           collapsed rail, so a tooltip drawn in it is clipped by it, which is
           the exact failure `title` was replaced to avoid. Where it goes is the
           owner's and takes no argument from here: beside the row, always. */}
-      <RowTooltip generation={overlay.generation} />
-    </aside>
+        <RowTooltip generation={overlay.generation} />
+      </aside>
+    </SidebarKeyed.Provider>
   );
 }
 
@@ -2258,7 +2309,13 @@ function resumableWorkAt(
                 text: `再開可能: ${last.name} (devhub --tell agent resume %${String(task.id)})`,
               },
             ]
-          : []),
+          : last.obstacle !== undefined
+            ? [
+                {
+                  text: `再開できない: ${last.name}（${obstacleSaid(last.obstacle)}）`,
+                },
+              ]
+            : []),
       ],
     };
   }

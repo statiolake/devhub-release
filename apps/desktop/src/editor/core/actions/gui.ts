@@ -91,6 +91,8 @@ export const guiSelectAll = defineAction({
 export const guiWrite = defineAction({
   id: "guiWrite",
   keys: ["<D-s>"],
+  // Typed in normal mode `<D-s>` is the page's first: the last picker
+  // again (`pickers.ts`). This is what insert mode's `<D-s>` runs.
   modes: ["normal", "visual"],
   run(ctx) {
     ctx.runEx("w");
@@ -100,20 +102,22 @@ export const guiWrite = defineAction({
 export const guiSearch = defineAlias({
   id: "guiSearch",
   keys: ["<D-f>"],
+  // Typed in normal mode `<D-f>` is the page's first: live grep
+  // (`pickers.ts`). This is what insert mode's `<D-f>` runs.
   modes: ["normal", "visual"],
   to: "/",
 });
 
 export const nextLine = defineAlias({
   id: "nextLine",
-  keys: ["<C-n>"],
+  keys: [],
   modes: ["normal", "visual"],
   to: "j",
 });
 
 export const previousLine = defineAlias({
   id: "previousLine",
-  keys: ["<C-p>"],
+  keys: [],
   modes: ["normal", "visual"],
   to: "k",
 });

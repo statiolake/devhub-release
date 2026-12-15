@@ -21,12 +21,8 @@ import { useId, useState } from "react";
 import type { OrchestratorForkWire } from "../../ipc/contract";
 import type { WorkState } from "../../model/conversation";
 import { elapsedText, useTickingNow } from "../conversation/BackgroundTasks";
-import {
-  ArrowLeftIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-} from "../conversation/icons";
-import { StatusMark } from "../conversation/StatusMark";
+import { ArrowLeftIcon } from "../conversation/icons";
+import { StatusMark, workStatus } from "../components/StatusMark";
 import { RefWords } from "./orchestratorTitles";
 
 /** The glyph each state wears: a tool call's. */
@@ -126,7 +122,7 @@ export function ForkGroup({
           aria-label={`リーダー: ${sentence}`}
           onClick={() => setFolded((was) => !was)}
         >
-          {shown ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          <span className="mac-twisty" aria-hidden="true" />
           <span className="orchestrator-fork-glyph" aria-hidden="true">
             ⑂
           </span>
@@ -181,7 +177,7 @@ function ForkLine({
   const detail = useId();
   const words = (
     <>
-      <StatusMark state={MARK[fork.state]} />
+      <StatusMark status={workStatus(MARK[fork.state])} />
       <span className="conversation-background-title">
         ⑂ <RefWords text={fork.label} />
       </span>
@@ -208,7 +204,7 @@ function ForkLine({
       <div className="conversation-background-row">
         <button
           type="button"
-          className="conversation-background-line"
+          className="mac-hit conversation-background-line"
           title="トランスクリプトを開く"
           onClick={() => openFork(agentId)}
         >
@@ -230,7 +226,7 @@ function ForkLine({
         <div className="conversation-background-row">
           <button
             type="button"
-            className="conversation-background-line"
+            className="mac-hit conversation-background-line"
             aria-expanded={open}
             aria-controls={detail}
             title={fork.state === "done" ? "要約を表示" : "理由を表示"}
@@ -274,7 +270,8 @@ function DropButton({
   return (
     <button
       type="button"
-      className="orchestrator-fork-route"
+      className="mac-button"
+      data-size="small"
       aria-label={`キャンセル: ${fork.label}`}
       title={
         fork.person === true
@@ -292,7 +289,8 @@ function RouteButton({ onRoute }: { readonly onRoute: () => void }) {
   return (
     <button
       type="button"
-      className="orchestrator-fork-route"
+      className="mac-button"
+      data-size="small"
       title="このリーダーが処理していたものを今すぐメインリーダーに送る"
       onClick={onRoute}
     >
@@ -328,7 +326,9 @@ export function ForkPaneHeader({
     >
       <button
         type="button"
-        className="orchestrator-fork-back"
+        className="mac-button orchestrator-fork-back"
+        data-kind="quiet"
+        data-size="small"
         aria-label="メインリーダーに戻る"
         title="メインリーダーに戻る (Escape)"
         // The header is where the keys are once a fork is opened.
@@ -340,7 +340,7 @@ export function ForkPaneHeader({
       </button>
       {fork === undefined ? null : (
         <>
-          <StatusMark state={MARK[fork.state]} />
+          <StatusMark status={workStatus(MARK[fork.state])} />
           <span className="orchestrator-fork-header-label">
             ⑂ <RefWords text={fork.label} linked />
           </span>

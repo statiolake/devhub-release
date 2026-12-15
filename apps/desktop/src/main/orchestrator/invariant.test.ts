@@ -253,6 +253,44 @@ describe("what a task's rules could not read now: unread is not false", () => {
 		expect(unread(row("pr_closed", `${PR_KEY} closed`))).toBe(false);
 	});
 
+	it("says once that every card of an open task is closed, as the fact; one still open or not read says nothing of it (statiolake/project-items#249)", () => {
+		const closedIssue = issue({
+			state: "closed",
+			comments: { count: 0 },
+			asked: null,
+		});
+		const merged = pullItem({
+			state: "merged",
+			pull: { ...pullItem().pull!, state: "merged" },
+		});
+		const closedOf = (items: ItemFacts[]) => {
+			const reading = readInvariant({
+				items,
+				agents: [],
+				tasks: [task({ cardUrls: [URL, PR] })],
+			}).observations.get(7)!;
+			return {
+				seen: reading.seen.filter((one) => one.kind === "cards_closed"),
+				notRead: reading.notRead,
+			};
+		};
+		const all = closedOf([closedIssue, merged]);
+		expect(all.seen).toHaveLength(1);
+		expect(all.seen[0]!.marks).toBe(`${ISSUE_KEY} closed,${PR_KEY} merged`);
+		expect(all.seen[0]!.text).toBe(
+			`タスクのカードがすべて閉じましたが、タスクは開いたままです: Issue ${URL} (クローズ済み)、PR ${PR} (マージ済み)`,
+		);
+		// The Issue open (the pull request's merge is `pr_closed`'s to say),
+		// or the pull request open (`pr_under_closed_issue`'s): not this.
+		expect(closedOf([readIssue, merged]).seen).toEqual([]);
+		expect(closedOf([closedIssue, pullItem()]).seen).toEqual([]);
+		// A card not read: not said, and a row of it stands (unread is not open).
+		const partly = closedOf([closedIssue]);
+		expect(partly.seen).toEqual([]);
+		expect(partly.notRead(row("cards_closed", all.seen[0]!.marks))).toBe(true);
+		expect(all.notRead(row("cards_closed", all.seen[0]!.marks))).toBe(false);
+	});
+
 	it("a merged or closed pull request: its checks, threads and conflict are read as none, so their rows go — never kept unread", () => {
 		for (const state of ["merged", "closed"] as const) {
 			const {

@@ -12,12 +12,15 @@
  */
 
 import type { EditorCommandWire } from "./extensionBroker.js";
-import type { SideTab } from "../model/sideArea.js";
 import type {
 	ChildIdentity,
 	LayoutRect,
 	LayoutState,
+	TreeEntry,
 } from "../model/windowLayout.js";
+import type { PageKind, WorkspaceLayout } from "../model/layoutTree.js";
+import type { ResumeObstacle } from "../model/resumeObstacle.js";
+import type { IssueContext } from "../model/issueReferences.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
 import type { GroupEntry } from "../model/group.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
@@ -35,6 +38,7 @@ import type {
 	FileRange,
 } from "./conversation.js";
 import type { VoiceApi, VoiceConsentWire } from "./voice.js";
+import type { ConversationEvent } from "../model/conversation.js";
 import type { TrustAnswerWire, TrustReviewWire } from "./trust.js";
 import type {
 	AgentLaunchWire,
@@ -258,8 +262,6 @@ export interface IssueAgentAssignment extends IssueAssignmentBase {
 	 * DevHub should start the agent and say nothing.
 	 */
 	readonly actionId?: string;
-	/** The agent beside the editor rather than over it — ⌥Return, as ever. */
-	readonly split: boolean;
 	/** TUI or GUI, as the agent row said when it was taken (⌘ flips it). */
 	readonly presentation: "tui" | "gui";
 	/**
@@ -655,12 +657,24 @@ export interface EscalationWire {
 	/**
 	 * `draft`: an agent's raise not shown yet (it is shown once its raiser
 	 * stops, its task's member is not running and the task has no other);
-	 * `screening`: a member's escalation waiting for the leader's screening
+	 * `screening`: a member's escalation waiting for the screener, then the leader's screening
 	 * turn. Neither is on the board.
 	 */
 	readonly state: "draft" | "screening" | "open" | "answered" | "withdrawn";
 	/** The leader's screening turn released it: who and why. */
 	readonly screened?: { readonly by: string; readonly reason: string };
+	/**
+	 * The screener's verdict on a member's (`model/screener.ts`): back to
+	 * its raiser, to the person, to the leader, or `failed` (it gave none,
+	 * `reason` why: the leader screened it); `refused`: why DevHub could
+	 * not carry out a `master`.
+	 */
+	readonly screener?: {
+		readonly verdict: "return" | "master" | "leader" | "failed";
+		readonly reason: string;
+		readonly at: number;
+		readonly refused?: string;
+	};
 	/** The task's agent it is from and the answer is for: the one pill it shows. */
 	readonly agentId?: string;
 	/** What "yes" does (`model/escalationRules.ts`). */
@@ -836,10 +850,19 @@ export interface GateWire {
 	};
 }
 
+/** A link of a terminal's output: a file its text names, or a web page. */
+export type TerminalLinkWire =
+	| {
+			readonly kind: "file";
+			readonly path: string;
+			readonly range?: FileRange;
+	  }
+	| { readonly kind: "url"; readonly url: string };
+
 /**
  * Where a link came from, as its page knows it (`openLink`): the Workspace
  * it is about (a task's, a row's, a terminal's), the Agent it came from, the
- * Workspace whose region (its right area, its terminal, its Editor) it was
+ * Workspace whose region (its page host, its terminal, its Editor) it was
  * clicked in — at least one. Main resolves its Workspace from this
  * (`linkWorkspace` in `main/shell/linkRoute.ts`, `docs/browser.md`); the
  * Agent is shown beside it when it is open there.
@@ -851,6 +874,17 @@ export interface LinkTarget {
 }
 
 /** An agent bound to a task, as the board names it. */
+/**
+ * A task's ended agent's conversation (`readEndedConversation`): its events,
+ * folded as a live one's are, or why DevHub cannot read it without its CLI.
+ */
+export type EndedConversationWire =
+	| {
+			readonly kind: "events";
+			readonly events: readonly ConversationEvent[];
+	  }
+	| { readonly kind: "unreadable"; readonly why: string };
+
 export interface TaskAgentWire {
 	readonly agentId: string;
 	readonly name: string;
@@ -860,13 +894,29 @@ export interface TaskAgentWire {
 	readonly status?: string;
 	readonly workspaceId?: string;
 	readonly workspaceLabel?: string;
-	/** Stopped, with a Claude or Codex session to go on with. */
+	/**
+	 * Stopped, with a Claude or Codex session to go on with, and nothing
+	 * known in the way of going on with it (`obstacle`).
+	 */
 	readonly resumable: boolean;
+	/**
+	 * It has a session to go on with, and this is in the way: read by main
+	 * once per board refresh (`model/resumeObstacle.ts`). Said where the
+	 * agent is named, by `obstacleSaid`.
+	 */
+	readonly obstacle?: ResumeObstacle;
 	readonly stoppedAt?: number;
 	readonly profileId?: string;
 	readonly kind?: string;
 	/** The model it ran on over its profile's own (`model/agentModel.ts`). */
 	readonly model?: string;
+	/**
+	 * The model and effort it runs on, as its conversation's pickers say
+	 * them (`sessionRuns` in `model/conversation.ts`); stopped, what it last
+	 * ran on. Of a terminal Agent only a model it was started on by name is
+	 * known. Absent parts are not known, or the CLI has no such notion.
+	 */
+	readonly runs?: { readonly model?: string; readonly effort?: string };
 	readonly machine?: string;
 	readonly folder?: string;
 	readonly branch?: string;
@@ -879,7 +929,7 @@ export interface TaskAgentWire {
 /** A task, as the board and `--tell` carry it. See `model/tasks.ts`. */
 export interface TaskPullWire {
 	readonly url: string;
-	/** Its card class as last read (closed, blocked, parked, not_mine, workable). */
+	/** Its card class as last read (closed, workable). */
 	readonly cardClass?: CardClassWire;
 	/** `owner/name`. */
 	readonly repo: string;
@@ -895,15 +945,15 @@ export interface TaskPullWire {
 	readonly ciMuted?: { readonly by: string };
 	readonly additions?: number;
 	readonly deletions?: number;
+	/**
+	 * Where it is to merge, when read: the branch, and the repository
+	 * (`owner/name`) only when its head is in another one (a fork's).
+	 */
+	readonly base?: { readonly branch: string; readonly repo?: string };
 }
 
 /** A task's linked Issue, as its row shows it. */
-export type CardClassWire =
-	| "closed"
-	| "blocked"
-	| "parked"
-	| "not_mine"
-	| "workable";
+export type CardClassWire = "closed" | "workable";
 
 export interface TaskIssueWire {
 	readonly url: string;
@@ -952,7 +1002,7 @@ export interface TaskWire {
 	 * what every view and the CLI say (`done` for a done one).
 	 */
 	readonly state: TaskStateKind;
-	/** 待機: why, in words (`waitReasonWords`): `端末エージェント`, `オフ`, `前が未了`, `寝かせ中`, with `· 保留中の指示あり` / `· 保留中の質問あり`. */
+	/** 待機: why, in words (`waitReasonWords`): `端末エージェント`, `オフ`, `前が未了`, a paused workflow state's name, with `· 保留中の指示あり` / `· 保留中の質問あり`. */
 	readonly waitingWhy?: string;
 	/** A custom timer's scratch task (`Task.ephemeral`): never on the board. */
 	readonly ephemeral?: true;
@@ -1067,8 +1117,8 @@ export interface TaskWire {
 	 */
 	readonly pulls?: readonly TaskPullWire[];
 	/**
-	 * Why its cards hold it (`cardsStateOf`), in words: `ブロック中`,
-	 * `寝かせ中`, `担当が他の人`; absent: they do not.
+	 * Why its cards hold it, in words: `ブロック中`, or the name of the
+	 * paused workflow state it is in; absent: they do not.
 	 */
 	readonly cardsHold?: string;
 	/**
@@ -1098,20 +1148,6 @@ export interface BugReportWire {
 
 /** The Orchestrator's mode, as the board and the commands say it. */
 export type OrchestratorModeWire = "full" | "saving" | "off";
-
-/**
- * Where `Cmd+Q O` puts the keys in a page of the Orchestrator screen: its
- * board, its conversation, or the other of the two (`toggle`).
- */
-/**
- * `terminal`: the ターミナル tab, or — from it — back to the tab it was
- * reached from (`toggle_workspace_agent` on the Orchestrator row).
- */
-export type OrchestratorFocusHalfWire =
-	| "board"
-	| "conversation"
-	| "toggle"
-	| "terminal";
 
 /**
  * The Orchestrator screen's board: the tasks by status, the orchestrator,
@@ -1478,16 +1514,27 @@ export interface OrchestratorActionsBridge {
 	 * The person's own act: never refused for the run queue, and it counts.
 	 * Resolves with the agent now running it.
 	 */
-	resumeAgent(agentId: string): Promise<string>;
+	resumeAgent(agentId: string): Promise<string | undefined>;
 	/**
 	 * Direct talk on or off for an agent the orchestrator manages (its
 	 * pane's banner, or End direct talk on the board): the person's own act.
 	 */
 	setAgentDirect(agentId: string, on: boolean): Promise<void>;
+	/**
+	 * A task's ended agent's conversation, read from its stored session
+	 * without starting its CLI; sending needs `resumeAgent`.
+	 */
+	readEndedConversation(agentId: string): Promise<EndedConversationWire>;
 	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
 	startOrchestrator(): Promise<void>;
 	/** Full, saving or off (`main/orchestrator/mode.ts`): the person's choice. */
 	setOrchestratorMode(mode: OrchestratorModeWire): Promise<void>;
+	/**
+	 * 「一括再確認」, the person back to work: every escalation an agent
+	 * raised re-checked by its raiser, and the plan reviewed now
+	 * (`OrchestratorService.recheck`, as `orchestrator recheck`).
+	 */
+	recheckOrchestrator(): Promise<void>;
 	/**
 	 * A fork that failed: send its delivery to the orchestrator itself now,
 	 * rather than when its hold runs out (`forks.ts`, `FAILED_HOLD_MS`).
@@ -1530,16 +1577,10 @@ export interface OrchestratorActionsBridge {
 	): Promise<void>;
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
 	onOpenOrchestratorRequest(listener: () => void): () => void;
-	/**
-	 * `Cmd+Q O` on the Orchestrator row: where in this page the keys go —
-	 * the board, the orchestrator agent's pane (its composer, or its TUI
-	 * terminal), or (`toggle`, the TUI page, where both are drawn) the other
-	 * of the two from where the page's focus is. See
-	 * `shell/agents/orchestratorFocus.ts`.
-	 */
-	onFocusOrchestratorHalf(
-		listener: (half: OrchestratorFocusHalfWire) => void,
-	): () => void;
+	/** `focus_status_bar`: the keys go on the window's status bar. */
+	onFocusStatusBar(listener: () => void): () => void;
+	/** `resume_picker`: the last picker closed opens as it was. */
+	onResumePicker(listener: () => void): () => void;
 }
 
 /**
@@ -1564,7 +1605,7 @@ export interface OrchestratorActionsBridge {
  * the answer to both questions is the same for all of them.
  */
 /**
- * A Workspace's region whose page main keeps state for — its right area
+ * A Workspace's region whose page main keeps state for — its page host
  * (`side`) or its Editor — as one mount of it in the window's document.
  *
  * `instance` is the key every request and push of that region carries, in
@@ -1580,6 +1621,26 @@ export interface RegionInstanceWire {
 	readonly instance: number;
 }
 
+/** A Workspace's layout tree, where it is not one of the window's regions. */
+export interface WorkspaceTreeWire {
+	readonly workspaceId: string;
+	readonly layout: WorkspaceLayout;
+}
+
+/** A Workspace's tree as the arrangement says it, in the window or not. */
+export function treeOf(
+	arrangement: WindowArrangementWire | undefined,
+	workspaceId: string,
+): WorkspaceLayout | undefined {
+	if (arrangement === undefined) return undefined;
+	const shown = arrangement.trees.find(
+		(one) => one.workspaceId === workspaceId,
+	);
+	if (shown !== undefined) return shown.layout;
+	return arrangement.others.find((one) => one.workspaceId === workspaceId)
+		?.layout;
+}
+
 /**
  * What the window holds, as main says it (`windowArrangementChanged`): the
  * arrangement (`LayoutState`) and the regions it is made of. The document
@@ -1587,31 +1648,43 @@ export interface RegionInstanceWire {
  * (`model/windowLayout.ts`, `windowRegions`); main lays nothing out.
  */
 export interface WindowArrangementWire {
+	/**
+	 * Which saying this is, counted up: one asked for
+	 * (`getWindowArrangement`) and one pushed are told apart by it.
+	 */
+	readonly revision: number;
 	readonly state: LayoutState;
-	/** Each Workspace terminal kept in the window, by its editor key. */
-	readonly workspaceTerminals: readonly {
-		readonly editorKey: string;
-		readonly workspaceId: string;
-	}[];
+	/** Each Workspace's layout tree kept in the window, by its editor key. */
+	readonly trees: readonly TreeEntry[];
+	/**
+	 * The tree of each Workspace that has one and is not in the window
+	 * (what a picker says of it). With `trees`, every Workspace's tree, each
+	 * once: a tree is said here and nowhere else (`treeOf`).
+	 */
+	readonly others: readonly WorkspaceTreeWire[];
 	readonly sides: readonly RegionInstanceWire[];
 	readonly editors: readonly RegionInstanceWire[];
 }
 
 /**
  * Where main put the keyboard (`placeKeyboard`): the region `keyboardChild`
- * answers, for the document to put its focus in. `onBoard` is the
- * Orchestrator's board rather than its GUI Agent's conversation beside it.
+ * answers, for the document to put its focus in.
  */
 export interface KeyboardPlacementWire {
 	readonly identity: ChildIdentity;
-	readonly onBoard: boolean;
+	/**
+	 * Which placement this is: the document says it back once its focus is
+	 * there (`keyboardLanded`), and the keys typed until then wait in main
+	 * (`main/shell/heldKeys.ts`).
+	 */
+	readonly sequence: number;
 }
 
 /**
  * The region of the document that holds its focus (`contentFocused`).
  * `agents` with `terminal` is an Agent's own terminal in the Agents region;
- * `workspaceTerminal` a Workspace's terminal (its editor area, the board's
- * Terminal tab, a right area's ターミナル); `side` a right area's own
+ * `tree` a Workspace's layout tree's own UI and `page` one subject's
+ * renderer in it (its editor area); `side` a page host's own
  * chrome (`chrome`) or what is in its page's place (`page`: the browser's
  * page, or what the area says instead of it); `editor` a Workspace's Editor.
  */
@@ -1619,14 +1692,14 @@ export type FocusedRegionWire =
 	| { readonly kind: "shell" | "sidebar" | "conversations" | "modal" }
 	| {
 			readonly kind: "agents";
-			readonly onBoard: boolean;
 			readonly terminal: boolean;
 	  }
-	| { readonly kind: "workspaceTerminal" }
+	| { readonly kind: "tree" }
 	| {
-			readonly kind: "side";
-			readonly workspaceId: string;
-			readonly part: "chrome" | "page";
+			readonly kind: "page";
+			readonly of: PageKind;
+			/** The focus is in a terminal (an Agent's may be a conversation). */
+			readonly terminal: boolean;
 	  }
 	| { readonly kind: "editor"; readonly workspaceId: string };
 
@@ -1657,7 +1730,7 @@ export interface BrowserGuestWire {
 /**
  * A browser tab's page closed itself (`window.close()`, its `<webview>`'s
  * `close`): main closes the tab (`browserPageClosed`). Keyed by the
- * Workspace, as the webview is: the right area need not be on screen.
+ * Workspace, as the webview is: the page host need not be on screen.
  */
 export interface BrowserPageClosedWire {
 	readonly workspaceId: string;
@@ -1719,7 +1792,7 @@ export interface BrowserCursorArrivedWire {
  * The `<webview>`s the document is to hold for one Workspace's browser
  * (`browserGuests`): one per tab, made or still to be made, in the
  * partition main decided (`main/browser/webviews.ts`), and the tab whose
- * page is shown in the right area's place, if any.
+ * page is shown in the page host's place, if any.
  */
 export interface BrowserGuestsWire {
 	readonly workspaceId: string;
@@ -1732,8 +1805,12 @@ export interface BrowserGuestsWire {
 		 * scale, so the page is laid out and drawn at it.
 		 */
 		readonly zoom: number;
+		/**
+		 * Its page shows nothing (`BrowserPageProblemWire`): its pane says
+		 * why in its place, and the webview is not seen.
+		 */
+		readonly problem?: true;
 	}[];
-	readonly shown?: number;
 }
 
 /**
@@ -2595,10 +2672,10 @@ export interface AgentsBridge
 	 *
 	 * There is one, and there used to be two. An Agent had its own namespace
 	 * because it had its own provider, its own framing and its own idea of a
-	 * screen; now an Agent is a tmux session like any other, so `agent:<uuid>`
-	 * is simply another surface key this API answers about, alongside
-	 * `workspace-terminal:<uuid>`. What the key names is
-	 * the resolver's business, not the page's.
+	 * screen; now an Agent is a PTY like a pane of a Workspace's layout, so
+	 * `agent:<uuid>` is simply another surface key this API answers about,
+	 * alongside `page:<workspace>:<pane>`. What the key names is the
+	 * resolver's business, not the page's.
 	 */
 	readonly terminal: DevhubTerminalApi;
 	/**
@@ -2624,6 +2701,34 @@ export interface AgentsBridge
  */
 export interface TerminalSurfaceBridge {
 	/**
+	 * `terminal_scroll_mode`: the surface of this key enters its scrollback
+	 * mode (`shell/terminal/control/scrollMode.ts`).
+	 */
+	onTerminalScrollMode(listener: (surfaceKey: string) => void): () => void;
+	/**
+	 * Whether `path`, a word of the surface's output that could name a file
+	 * (`shell/terminal/control/links.ts`), names one: against the
+	 * terminal's own directory, on its machine.
+	 */
+	terminalFileThere(surfaceKey: string, path: string): Promise<boolean>;
+	/**
+	 * What an Issue reference in the surface's output is resolved against
+	 * (`model/issueReferences.ts`): its Workspace's GitHub repository, and
+	 * the clones DevHub knows, as the repository status last read them.
+	 */
+	terminalIssueContext(surfaceKey: string): Promise<IssueContext>;
+	/**
+	 * A link in the surface's output followed. A file opens by the ordinary
+	 * rule; `over`, the glance (Alt added to the click that opens): an
+	 * Editor window for a file, a browser view for a web page, over the
+	 * surface's own pane, which shows the terminal again when it closes.
+	 */
+	openTerminalLink(
+		surfaceKey: string,
+		link: TerminalLinkWire,
+		over: boolean,
+	): Promise<void>;
+	/**
 	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
@@ -2640,11 +2745,11 @@ export interface TerminalSurfaceBridge {
 }
 
 /**
- * One terminal pane — a region of the window's document per Agent terminal
- * (named by its id) and per Workspace's terminal (`ws:<workspace id>`, its
- * `ws-` session).
+ * One terminal region — of the window's document per Agent terminal (named
+ * by its id) and per Workspace's terminal (`ws:<workspace id>`, its layout
+ * of panes).
  *
- * The region is a terminal surface on that session and nothing else: no header,
+ * The region is its terminal surfaces and nothing else: no header,
  * no buttons. It reads the projection for its name and the appearance
  * for its font, like the Agents page, and asks nothing of its own; closing is
  * main's (`Cmd+Q X`, the shell exiting, `--tell pane close`).
@@ -2668,6 +2773,11 @@ export interface PaneBridge
 	 */
 	paneAct(workspaceId: string, words: readonly string[]): Promise<void>;
 	/**
+	 * A key or a press asked a locked tab for what it refuses: its lock
+	 * mark answers, emphasised for a moment.
+	 */
+	onLockRefused(listener: () => void): () => void;
+	/**
 	 * A border dragged: the split at `path` of tab `tab` (0-based) shared out
 	 * as `weights` (`model/layoutTree.ts`, `divide`). A failure rejects.
 	 */
@@ -2683,6 +2793,8 @@ export interface PaneBridge
 export interface PaneAreaWire {
 	readonly cols: number;
 	readonly rows: number;
+	/** The smallest pane a split may leave, in the same cells (`LayoutArea.least`). */
+	readonly least: { readonly cols: number; readonly rows: number };
 }
 
 /** `general.notice_seconds`: how long a toast stays up; `0` is for ever. */
@@ -2694,22 +2806,24 @@ export interface NoticeSettingsWire {
 	readonly hideAfterSeconds: number;
 }
 
+/** A notice's level; what each means and does is `NOTICE_LEVELS` (`main/shell/noticeBoard.ts`). */
+export type NoticeLevel = "error" | "info";
+
 /**
- * A toast on screen, as main's notice board says it (`main/shell/noticeBoard.ts`).
+ * A notice on screen, as main's notice board says it (`main/shell/noticeBoard.ts`).
  * The page draws these and holds nothing else: what a button does is a
  * closure in main, reached by the entry's `id` and the button's index.
  */
 export interface ToastWire {
 	readonly id: number;
 	readonly summary: string;
-	/** Why, in the cause's own words. */
+	/** Why, and what to do, in the person's terms. */
 	readonly detail?: string;
-	/** `info` is a status (a link copied), drawn quietly; `error` an alert. */
-	readonly level: "error" | "info";
-	/** The buttons' labels, in order; the first is the primary one. */
+	readonly level: NoticeLevel;
+	/** The buttons' labels, in reading order; the notice's own answer is the last. */
 	readonly actions: readonly string[];
-	/** Waiting on the person (a sign-in): never hidden by the clock. */
-	readonly stays: boolean;
+	/** The notice time takes it off the screen: all but one that shows progress. */
+	readonly leaves: boolean;
 }
 
 /**
@@ -2732,7 +2846,7 @@ export interface NoticesBridge {
 	act(id: number, index: number): void;
 	/**
 	 * Toast `id` left the screen: the person put it away (×, Escape,
-	 * `Cmd+Q D` is main's own), or its time ran out. One way.
+	 * `Cmd+Q Shift+D` is main's own), or its time ran out. One way.
 	 */
 	hide(id: number, reason: "person" | "timeout"): void;
 	/** The pointer or the keyboard reached toast `id`: it is read. */
@@ -2883,8 +2997,8 @@ export interface ShellBridge
 		CommandLineBridge {
 	/** The notices (`NoticesBridge`). */
 	readonly notices: NoticesBridge;
-	/** One right area's requests and pushes, bound to its instance. */
-	side(instance: number): SideBridge;
+	/** One page host's requests and pushes, bound to its instance. */
+	pageHost(instance: number): PageHostBridge;
 	/** One Editor's requests and pushes, bound to its instance. */
 	editor(instance: number): EditorBridge;
 	/**
@@ -2898,7 +3012,7 @@ export interface ShellBridge
 
 	/**
 	 * A DevHub command a binding of an engine the document itself owns names
-	 * (the command line with no Editor, a right area's code views): run for the
+	 * (the command line with no Editor, a page host's code views): run for the
 	 * Workspace in view, as an Editor's `runBoundCommand` is for its own. A
 	 * failure rejects, and the engine says it.
 	 */
@@ -2920,6 +3034,8 @@ export interface ShellBridge
 	 * What the window holds (`WindowArrangementWire`): as it is when the
 	 * document starts listening, then each change.
 	 */
+	/** What the window holds now, asked (a tree read after a command's answer). */
+	getWindowArrangement(): Promise<WindowArrangementWire>;
 	onWindowArrangement(
 		listener: (arrangement: WindowArrangementWire) => void,
 	): () => void;
@@ -2933,6 +3049,8 @@ export interface ShellBridge
 	): () => void;
 	/** The document's focus moved to another region. One way. */
 	contentFocused(focus: ContentFocusWire): void;
+	/** The focus is where placement `sequence` put it. One way. */
+	keyboardLanded(sequence: number): void;
 	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
 	browserGuestAttached(guest: BrowserGuestWire): Promise<void>;
 	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
@@ -2955,8 +3073,6 @@ export interface ResumeElsewhereWire {
 	/** Where the CLI said it ran. */
 	readonly cwd?: string;
 	readonly presentation?: AgentPresentationWire;
-	/** Beside the editor. */
-	readonly split?: boolean;
 }
 
 /** The branches the workspace picker offers, and the repository they are of. */
@@ -3023,6 +3139,11 @@ export interface SessionWorktreeWire {
 	readonly branch?: string;
 	/** The folder is still a worktree of the repository. */
 	readonly present: boolean;
+	/**
+	 * The folder is gone and cannot be made again, and why: the row says so
+	 * and is not offered (`model/resumeObstacle.ts`).
+	 */
+	readonly lost?: "branch_gone" | "branch_unrecorded";
 }
 
 /** One message of a session's last exchanges, as the resume picker previews it. */
@@ -3043,7 +3164,7 @@ export interface SessionPreviewLineWire {
  * preload it was loaded with, and stated by the bridge interfaces above.
  */
 /**
- * One tab of a Workspace's browser, as its right area's strip draws it
+ * One tab of a Workspace's browser, as its page host's strip draws it
  * (`docs/browser.md`).
  */
 export interface BrowserTabWire {
@@ -3051,6 +3172,8 @@ export interface BrowserTabWire {
 	readonly title: string;
 	readonly url: string;
 	readonly loading: boolean;
+	readonly canGoBack: boolean;
+	readonly canGoForward: boolean;
 	/** Its session is not kept: an in-memory profile, gone when it closes. */
 	readonly incognito: boolean;
 	/** Its container: 0 the full session, 1, 2, 3 … a secret container. */
@@ -3061,6 +3184,12 @@ export interface BrowserTabWire {
 	 * (`model/browserContainer.ts`).
 	 */
 	readonly folder?: string;
+	/**
+	 * The Agent whose container it is in, as the Sidebar names it, and the
+	 * container's name there; absent: the person's.
+	 */
+	readonly owner?: string;
+	readonly containerName?: string;
 	/** The Agent acting on it now, by name: the strip says so on the tab. */
 	readonly actor?: string;
 	/** Why its page shows nothing: the pane draws this, with a reload, in the page's place. */
@@ -3088,10 +3217,12 @@ export type BrowserPageProblemWire =
 			readonly reason: string;
 	  };
 
-/** A Workspace's browser, as its right area's toolbar draws it. */
+/** A Workspace's browser, as its page host's toolbar draws it. */
 export interface BrowserChromeWire {
-	/** What this Workspace's Agents may do with the browser: the dropdown in the right area's tab row (`[browser] mode` is the default; OFF at every start unless it says otherwise). The person is never held to it. */
+	/** What this Workspace's Agents may do with the browser: the status bar's Full · Secret Only · Off while a browser pane has the keys (`[browser] mode` is the default; Off at every start unless it says otherwise). The person is never held to it. */
 	readonly mode: "full" | "secret" | "off";
+	/** Whether a file an Agent names for a page is the person's to approve each time, or sent from inside the Workspace's folder (`model/browserFiles.ts`): 「毎回選ぶ」 at every start. */
+	readonly fileSending: "ask" | "agent";
 	/** Who has it: an Agent, or the person (they took over, or were asked). */
 	readonly holder: "agent" | "person";
 	/** An Agent is acting now, or did under two seconds ago. */
@@ -3166,14 +3297,9 @@ export interface BrowserCommentWire {
 	readonly where: "here" | "detached" | "elsewhere";
 }
 
-/** What a Workspace's right area draws (`model/sideArea.ts`). */
-export interface SideWire {
+/** What a Workspace's browser panes draw: its browser's chrome (`BrowserPage`). */
+export interface PageHostWire {
 	readonly workspaceId: string;
-	readonly tab: SideTab;
-	/** Its extension tabs: each side page's title, after DevHub's tabs. */
-	readonly pages: readonly SidePageWire[];
-	/** Whether its terminal's session is up: the ターミナル tab's empty state when not. */
-	readonly terminal: boolean;
 	readonly browser: BrowserChromeWire;
 }
 
@@ -3245,27 +3371,8 @@ export type GroupAction =
 	/** The tab is on screen: what came is read. */
 	| { readonly kind: "read" };
 
-/** An extension's side page's tab, from its manifest. */
-export interface SidePageWire {
-	readonly tab: `page:${string}`;
-	readonly repository: string;
-	readonly title: string;
-	/**
-	 * An `on_demand` page (`[extensions."o/r"] page`): opened by its command,
-	 * its tab has a close. An `always` page has none.
-	 */
-	readonly closable: boolean;
-}
-
-/** Something the person did in a right area's page. */
-export type SideAction =
-	| {
-			readonly kind: "show-tab";
-			readonly tab: SideTab;
-	  }
-	| { readonly kind: "start-terminal" }
-	/** An `on_demand` page's tab closed (`close_page:<owner/repo>`). */
-	| { readonly kind: "close-page"; readonly repository: string }
+/** Something the person did in a page host's page. */
+export type PageHostAction =
 	| { readonly kind: "navigate"; readonly url: string }
 	| { readonly kind: "back" }
 	| { readonly kind: "forward" }
@@ -3281,6 +3388,7 @@ export type SideAction =
 			readonly container?: number;
 	  }
 	| { readonly kind: "browser-mode"; readonly mode: "full" | "secret" | "off" }
+	| { readonly kind: "browser-file-sending"; readonly sending: "ask" | "agent" }
 	| { readonly kind: "move-tab"; readonly id: number; readonly index: number }
 	| { readonly kind: "take-over" }
 	| { readonly kind: "hand-back" }
@@ -3309,25 +3417,25 @@ export type SideAction =
 	  };
 
 /**
- * A right area's page (`side.html#<workspace id>`): the tab strip
+ * A page host's page (`PageApp`): the tab strip
  * (ターミナル, ブラウザ), the browser's toolbar and its tabs, what the
  * browser says (an Agent driving, an Agent asking, a site asking), and the
  * terminal's empty state. Everything it draws is main's; everything it does
  * is an `act`.
  */
 /**
- * A right area's half of the window's bridge, bound to one instance of it
+ * A page host's half of the window's bridge, bound to one instance of it
  * (`ShellBridge.side`): its tab strip, its browser's chrome and what the
  * browser says.
  */
-export interface SideBridge {
-	getSide(): Promise<SideWire>;
+export interface PageHostBridge {
+	getPageHost(): Promise<PageHostWire>;
 	/** The Workspace's group chat (the グループ tab). */
 	getGroup(): Promise<GroupWire>;
 	onGroup(listener: (group: GroupWire) => void): () => void;
 	groupAct(action: GroupAction): Promise<void>;
-	onSide(listener: (side: SideWire) => void): () => void;
-	act(action: SideAction): Promise<void>;
+	onPageHost(listener: (side: PageHostWire) => void): () => void;
+	act(action: PageHostAction): Promise<void>;
 	/** `Cmd+L` from the page: put the keys in the address. */
 	onFocusAddress(listener: () => void): () => void;
 	/**
@@ -3336,12 +3444,18 @@ export interface SideBridge {
 	 * (`EXTENSION_HOST_PORT_MESSAGE`, the port transferred with it), posted
 	 * by this preload, as the Editor page's do.
 	 */
-	startSidePages(): void;
+	startPageHostPages(): void;
 	/**
 	 * An extension page's question in the quick pick (a row's menu, `g?`):
 	 * the row's index, the text typed, or -1 when cancelled.
 	 */
 	askPage(request: QuickPickRequestWire): Promise<number | string>;
+	/**
+	 * What a view of an extension page tells the person (a search that
+	 * went round, a change refused in a read-only view): a notice, as
+	 * everything DevHub says is.
+	 */
+	tellPage(said: PageSaidWire): Promise<void>;
 	/** A view's `<D-c>`: main's clipboard, as the Editor's. */
 	writeClipboard(text: string): Promise<void>;
 	/** An extension page's web frames. */
@@ -3402,8 +3516,6 @@ export interface EditorStartWire {
 	readonly commands: readonly EditorCommandWire[];
 	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
-	/** The file tree as this Workspace last had it (`main/editorHost/session.ts`). */
-	readonly tree?: EditorTreeWire;
 	/**
 	 * Where each window was scrolled when this Workspace's page was last
 	 * discarded (`main/shell/editorPages.ts`): kept in memory for this run.
@@ -3416,13 +3528,6 @@ export interface EditorViewWire {
 	readonly window: number;
 	readonly buffer: number;
 	readonly state: unknown;
-}
-
-/** The file tree's place, kept per Workspace: whether it is open, and its width. */
-export interface EditorTreeWire {
-	readonly open: boolean;
-	/** In CSS pixels. */
-	readonly width: number;
 }
 
 /** One entry of a directory the file tree lists. */
@@ -3617,15 +3722,6 @@ export interface EditorFileChangeWire {
 	readonly read: EditorFileReadWire;
 }
 
-/**
- * `show_page:<owner/repo>` of an Editor extension: show its
- * page's split. It never hides it: hiding is the right area's toggle.
- */
-export interface EditorShowPageWire {
-	readonly extension: string;
-	readonly title: string;
-}
-
 /** An extension's `info` or `log` for the Editor to show (the command line). */
 export interface EditorShowExtensionWire {
 	/** Its `owner/repo`. */
@@ -3648,6 +3744,62 @@ export interface EditorOpenWire {
 	readonly split?: "horizontal" | "vertical" | "tab";
 }
 
+/**
+ * One window of an Editor page, as the page says its windows
+ * (`tellEditorWindows`): the subject of its place in the Workspace's tree
+ * (`main/pane/editorPages.ts`), what the place is called (its buffer's
+ * name), and its buffer, by number, with whether it is modified: closing
+ * the last windows on a modified buffer is refused.
+ */
+export interface EditorWindowWire {
+	/** The window's number, as the subject id its place shows. */
+	readonly id: string;
+	readonly label: string;
+	readonly buffer: number;
+	readonly modified?: true;
+	/**
+	 * Where its buffer's file lives (`PaneContext`): a container file's
+	 * folder in the container, a machine file's folder; absent for a
+	 * buffer of no file.
+	 */
+	readonly context?: { readonly container?: true; readonly cwd: string };
+	/** It shows the file tree (`session/fileTree.ts`). */
+	readonly files?: true;
+}
+
+/**
+ * What the tree asks of an Editor page about its windows
+ * (`onEditorPaneAsk`): a window for a new place (`open`: showing
+ * `buffer` (`"new"`: a new empty one; `"files"`: the file tree's), else `from`'s, else a new empty
+ * buffer; with `from`'s cursors),
+ * or windows whose places closed (`close`; `force`: a modified buffer no
+ * window shows any more is dropped). Answered by `answerEditorPane`.
+ */
+export type EditorPaneAskWire =
+	| {
+			readonly id: number;
+			readonly kind: "open";
+			readonly buffer?: number | "new" | "files";
+			readonly from?: string;
+			readonly file?: {
+				readonly path: string;
+				readonly line?: number;
+				readonly column?: number;
+			};
+	  }
+	| {
+			readonly id: number;
+			readonly kind: "close";
+			readonly windows: readonly string[];
+			readonly force: boolean;
+	  };
+
+/** An Editor page's answer to a place ask: the window made, done, or why not. */
+export type EditorPaneAnswerWire =
+	| { readonly window: string }
+	| { readonly done: true }
+	| { readonly error: string };
+
 /** What the page takes once it is ready: the opens held for it, and the files still waited on. */
 export interface EditorOpensWire {
 	readonly opens: readonly EditorOpenWire[];
@@ -3666,11 +3818,6 @@ export interface ShellRequestWire {
 	/** The machine's absolute paths `%` put in `command` (offsets), for the toolchain to rename. */
 	readonly paths?: readonly { readonly start: number; readonly end: number }[];
 }
-
-/** What `:terminal` got back: the window is open, or why not (E-prefixed words). */
-export type OpenTerminalOutcomeWire =
-	| { readonly opened: true }
-	| { readonly error: string };
 
 /** What `:!` and its kin got back: each request's output (stdout and stderr as written) and exit, or why not. */
 export type ShellOutcomeWire =
@@ -3745,6 +3892,13 @@ export type EditorSearchEventWire =
  * chrome"): an error or a warning, raised in DevHub's notices as every
  * other (`main/shell/noticeBoard.ts`). Main keeps it under the page.
  */
+/** What an extension page's view says to the person (`tellPage`). */
+export interface PageSaidWire {
+	readonly summary: string;
+	/** `info`: an answer or a result, not a failure. */
+	readonly level: "error" | "info";
+}
+
 export interface EditorNoticeWire {
 	/**
 	 * A fact of the page's (a buffer whose file changed on disk), one toast
@@ -3760,6 +3914,12 @@ export interface EditorNoticeWire {
 	readonly shared?: boolean;
 	readonly summary: string;
 	readonly detail?: string;
+	/** The program's own words about it (`Notice.technical`): never drawn. */
+	readonly technical?: string;
+	/**
+	 * Not a failure (`NOTICE_LEVELS`); an error when absent.
+	 */
+	readonly level?: "info";
 	/**
 	 * The buttons' words: pressing one is told back to the page
 	 * (`onEditorNoticeAction`) by the notice's `handle` and the button's
@@ -3768,12 +3928,6 @@ export interface EditorNoticeWire {
 	readonly actions?: readonly string[];
 	/** Which notice's buttons these are, to the page: with `actions`. */
 	readonly handle?: string;
-	/**
-	 * It waits on the person (a question, or a fact with its remedies): its
-	 * toast stays until it is answered, resolved or put away, never timing
-	 * out (`Notice.stays`).
-	 */
-	readonly stays?: boolean;
 }
 
 /** A notice's button pressed (`EditorNoticeWire.actions`). */
@@ -3796,6 +3950,16 @@ export interface EditorBridge {
 	 * run, rejects in its own words when it could not.
 	 */
 	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
+	/**
+	 * A pane command of this Editor's Workspace (`pane …`, the words after
+	 * the name): a window split, closed, the keyboard to another place.
+	 * Settles once the tree has answered (its reading is sent as every
+	 * snapshot is, not ordered before the answer: the page reads it after,
+	 * `getSnapshot`); rejects in the tree's words. A close that would lose
+	 * something asks the person (close anyway / cancel): it is their own.
+	 * `byKey`: a key asked, so a locked tab's refusal is its mark.
+	 */
+	runEditorPane(words: readonly string[], byKey: boolean): Promise<void>;
 	commandLineNow: CommandLineBridge["commandLineNow"];
 	runCommandLine: CommandLineBridge["runCommandLine"];
 	/**
@@ -3853,11 +4017,6 @@ export interface EditorBridge {
 	): Promise<ShellOutcomeWire>;
 	/** CTRL-C: stop what `runShell(id)` started. */
 	cancelShell(id: number): void;
-	/**
-	 * `:terminal`: a window of the Workspace's terminal in its container
-	 * (`main/shell/containers.ts`); an error without one.
-	 */
-	openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
 	/**
 	 * A web page a language server asked the Editor to show
 	 * (`window/showDocument`, a URI that is not a file): opened as a link
@@ -3918,6 +4077,15 @@ export interface EditorBridge {
 	): Promise<readonly string[]>;
 	/** A file a `--wait` follows is closed here: the waiting `devhub` returns. */
 	tellEditorClosed(path: string): void;
+	/** The page's windows, whenever they or their labels or refusals change. */
+	tellEditorWindows(windows: readonly EditorWindowWire[]): void;
+	/**
+	 * What the tree asks about the page's windows (`EditorPaneAskWire`):
+	 * those held until now, then each as it comes. Called once the page has
+	 * its session.
+	 */
+	onEditorPaneAsk(listener: (ask: EditorPaneAskWire) => void): void;
+	answerEditorPane(id: number, answer: EditorPaneAnswerWire): void;
 	/** Hot exit: keep this modified buffer as it is now (`main/editorHost/hotExit.ts`). */
 	backupEditorBuffer(backup: EditorBackupWire): void;
 	/** Hot exit: buffer `number` no longer needs keeping (written, undone, dropped). */
@@ -3927,8 +4095,6 @@ export interface EditorBridge {
 	 * about to be discarded): send it, then `editorFlushed`.
 	 */
 	onEditorFlush(listener: () => void): () => void;
-	/** `show_page` for an Editor extension's page. */
-	onEditorShowPage(listener: (toggle: EditorShowPageWire) => void): void;
 	onEditorShowExtension(
 		listener: (show: EditorShowExtensionWire) => void,
 	): void;
@@ -3980,8 +4146,6 @@ export interface EditorBridge {
 	): () => void;
 	/** A question in DevHub's quick pick: the row's index, the text typed, or -1 when cancelled. */
 	askEditor(request: QuickPickRequestWire): Promise<number | string>;
-	/** Keep the file tree's place for this Workspace. */
-	saveEditorTree(tree: EditorTreeWire): void;
 	/**
 	 * The page (re)started and wants its Workspace's extension hosts
 	 * (`main/extensionHosts/`): any it had end, new ones start. Each of the
@@ -4037,7 +4201,9 @@ export const CHANNELS = {
 	resumeAgent: "devhub:resume-agent",
 	setAgentDirect: "devhub:set-agent-direct",
 	startOrchestrator: "devhub:start-orchestrator",
+	readEndedConversation: "devhub:read-ended-conversation",
 	setOrchestratorMode: "devhub:set-orchestrator-mode",
+	recheckOrchestrator: "devhub:recheck-orchestrator",
 	routeOrchestratorFork: "devhub:route-orchestrator-fork",
 	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
 	moveOrchestratorTask: "devhub:move-orchestrator-task",
@@ -4046,7 +4212,8 @@ export const CHANNELS = {
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	sendOrchestratorInstruction: "devhub:send-orchestrator-instruction",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
-	focusOrchestratorHalf: "devhub:focus-orchestrator-half",
+	focusStatusBar: "devhub:focus-status-bar",
+	resumePicker: "devhub:resume-picker",
 	openOrchestratorFile: "devhub:open-orchestrator-file",
 	openLinkedFile: "devhub:open-linked-file",
 	openFileInBrowser: "devhub:open-file-in-browser",
@@ -4092,6 +4259,8 @@ export const CHANNELS = {
 	placeKeyboard: "devhub:place-keyboard",
 	/** The person put the keyboard in a region (`ContentFocusWire`). */
 	contentFocused: "devhub:content-focused",
+	/** The document's focus is where a placement put it (its `sequence`). */
+	keyboardLanded: "devhub:keyboard-landed",
 	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
 	browserGuestAttached: "devhub:browser-guest-attached",
 	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
@@ -4127,28 +4296,34 @@ export const CHANNELS = {
 	failedToStart: "devhub:failed-to-start",
 	/** The chord prefix was armed or disarmed: the Sidebar numbers its rows. */
 	chordArmedChanged: "devhub:chord-armed-changed",
+	/** A terminal surface, by its key, enters its scrollback mode (`terminal_scroll_mode`). */
+	terminalScrollMode: "devhub:terminal-scroll-mode",
+	terminalFileThere: "devhub:terminal-file-there",
+	terminalIssueContext: "devhub:terminal-issue-context",
+	openTerminalLink: "devhub:open-terminal-link",
 	/** A row's context menu, put up by main as a native menu. */
 	showContextMenu: "devhub:show-context-menu",
 	copyDevhubLink: "devhub:copy-devhub-link",
 	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	restartOrchestrator: "devhub:restart-orchestrator",
 	copyText: "devhub:copy-text",
-	/** A right area's page asks what it draws (`SideBridge.getSide`). */
-	getSide: "devhub:side:get",
-	/** What a right area's page draws, pushed whenever it moves. */
-	sideChanged: "devhub:side:changed",
-	/** Something the person did in a right area's page (`SideAction`). */
-	sideAct: "devhub:side:act",
-	/** A right area's page asks for its Workspace's group chat (`SideBridge.getGroup`). */
-	getGroup: "devhub:side:group:get",
-	/** The group chat a right area's page draws, pushed whenever it moves. */
-	groupChanged: "devhub:side:group:changed",
+	/** A page host's page asks what it draws (`PageHostBridge.getPageHost`). */
+	getPageHost: "devhub:page-host:get",
+	/** What a page host's page draws, pushed whenever it moves. */
+	pageHostChanged: "devhub:page-host:changed",
+	/** Something the person did in a page host's page (`PageHostAction`). */
+	pageHostAct: "devhub:page-host:act",
+	/** A page host's page asks for its Workspace's group chat (`PageHostBridge.getGroup`). */
+	getGroup: "devhub:page-host:group:get",
+	/** The group chat a page host's page draws, pushed whenever it moves. */
+	groupChanged: "devhub:page-host:group:changed",
 	/** Something the person did on the グループ tab (`GroupAction`). */
-	groupAct: "devhub:side:group:act",
-	startSidePages: "devhub:side:start-pages",
-	askSidePage: "devhub:side:ask-page",
+	groupAct: "devhub:page-host:group:act",
+	startPageHostPages: "devhub:page-host:start-pages",
+	askPageHostPage: "devhub:page-host:ask-page",
+	tellPageHostPage: "devhub:page-host:tell-page",
 	/** `Cmd+L`: put the keys in the browser's address. */
-	sideFocusAddress: "devhub:side:focus-address",
+	pageHostFocusAddress: "devhub:page-host:focus-address",
 	getEditorStart: "devhub:editor:get-start",
 	saveEditorSession: "devhub:editor:save-session",
 	getEditorTheme: "devhub:editor:get-theme",
@@ -4163,12 +4338,14 @@ export const CHANNELS = {
 	paneAct: "devhub:pane:act",
 	paneDivide: "devhub:pane:divide",
 	runBoundCommand: "devhub:editor:run-bound-command",
+	runEditorPane: "devhub:editor:run-pane",
 	commandLineNow: "devhub:command-line:now",
 	runCommandLine: "devhub:command-line:run",
 	getCommandLineHistory: "devhub:command-line:get-history",
 	commandLineHistoryChanged: "devhub:command-line:history-changed",
 	commandLineTyped: "devhub:command-line:typed",
 	openCommandLine: "devhub:command-line:open",
+	lockRefused: "devhub:pane:lock-refused",
 	editorThemeChanged: "devhub:editor:theme-changed",
 	readEditorFile: "devhub:editor:read-file",
 	getEditorContainer: "devhub:editor:get-container",
@@ -4185,10 +4362,13 @@ export const CHANNELS = {
 	takeEditorOpens: "devhub:editor:take-opens",
 	editorOpen: "devhub:editor:open",
 	editorClosed: "devhub:editor:closed",
+	editorWindows: "devhub:editor:windows",
+	editorPaneAsk: "devhub:editor:pane-ask",
+	takeEditorPaneAsks: "devhub:editor:take-pane-asks",
+	answerEditorPane: "devhub:editor:answer-pane",
 	backupEditorBuffer: "devhub:editor:backup-buffer",
 	discardEditorBackup: "devhub:editor:discard-backup",
 	flushEditor: "devhub:editor:flush",
-	editorShowPage: "devhub:editor:show-page",
 	editorShowExtension: "devhub:editor:show-extension",
 	editorToggleMarkdownPreview: "devhub:editor:toggle-markdown-preview",
 	editorOpenInBrowser: "devhub:editor:open-in-browser",
@@ -4204,7 +4384,6 @@ export const CHANNELS = {
 	watchEditorDirectories: "devhub:editor:watch-directories",
 	editorDirectoryChanged: "devhub:editor:directory-changed",
 	askEditor: "devhub:editor:ask",
-	saveEditorTree: "devhub:editor:save-tree",
 	startExtensionHosts: "devhub:editor:start-extension-hosts",
 	reconnectExtensionHosts: "devhub:editor:reconnect-extension-hosts",
 	extensionHostPort: "devhub:editor:extension-host-port",
@@ -4212,7 +4391,6 @@ export const CHANNELS = {
 	readClipboard: "devhub:read-clipboard",
 	runShell: "devhub:editor:run-shell",
 	cancelShell: "devhub:editor:cancel-shell",
-	openContainerTerminal: "devhub:editor:open-container-terminal",
 	openEditorLink: "devhub:editor:open-link",
 	/** The `toasts` page: a button pressed on toast `id`. */
 	noticeAct: "devhub:notice-act",
@@ -4279,9 +4457,12 @@ export interface CommandLineBridge {
 	/**
 	 * A line naming one of DevHub's commands: main reads and runs it through
 	 * the path its key takes. Settles with what it says back (refused and
-	 * why, or the command's `--help`), or `null` when it ran.
+	 * why, or the command's `--help`), or `null` when it ran. `said`: the
+	 * line was typed where there is no place for output (the document's
+	 * line, no Editor): main says the `--help` itself, as an info notice,
+	 * and settles with `null`.
 	 */
-	runCommandLine(line: string): Promise<LineAnswer | null>;
+	runCommandLine(line: string, said?: boolean): Promise<LineAnswer | null>;
 	/** The lines typed (main keeps them for the window): as they are, then each change. */
 	onCommandLineHistory(
 		listener: (lines: readonly string[]) => void,
@@ -4305,6 +4486,8 @@ export interface CommandLineEntryWire {
 	readonly name: string;
 	/** What it does: `ワークスペースを追加…`; none for a command that declares none (the person's own). */
 	readonly title?: string;
+	/** The same in English, when the title is not: `Add Workspace…`. */
+	readonly english?: string;
 	/** Where it belongs: `ワークスペース`, `ページ`, an extension's title. */
 	readonly category: string;
 	/** Every key sequence that reaches it, written out: `⌘Q N`. */
@@ -4323,6 +4506,31 @@ export interface QuickPickRowWire {
 	readonly unavailable?: string;
 	/** The second line, dimmer: what the asker said about the row. */
 	readonly detail?: string;
+	/**
+	 * The label in English, when the label is DevHub's own words: shown
+	 * under it and matched as it is (`Candidate.english`). A row whose
+	 * label is data (a file, an extension's choice) has none.
+	 */
+	readonly english?: string;
+	/**
+	 * The row is an earlier session of an Agent's CLI: its last exchanges
+	 * are previewed beside the list while the person is on it
+	 * (`previewAgentSession`).
+	 */
+	readonly session?: SessionRowWire;
+}
+
+/** An earlier session a row stands for: what its preview is read by. */
+export interface SessionRowWire {
+	readonly place: WorkspacePlaceWire;
+	readonly profileId: string;
+	/** The CLI's name, for what the preview says ("Claude"). */
+	readonly cli: string;
+	readonly session: string;
+	/** The directory the listing said it ran in. */
+	readonly cwd?: string;
+	/** When it last changed, in ms since the epoch, when the CLI says. */
+	readonly updatedAt?: number;
 }
 
 /**
@@ -4337,8 +4545,11 @@ export interface QuickPickRequestWire {
 	/** The asker's prompt, as the question under the title. */
 	readonly question: string;
 	readonly rows: readonly QuickPickRowWire[];
-	/** A line to type, starting with `default`. */
-	readonly input?: { readonly default: string };
+	/**
+	 * A line to type, starting with `default`. `problem`: what was wrong with
+	 * what was typed the last time it was asked, said on the field.
+	 */
+	readonly input?: { readonly default: string; readonly problem?: string };
 }
 
 /** One row of Theme: Preview…: a theme that can be worn. */
@@ -4358,14 +4569,22 @@ export interface RecentlyClosedRowWire {
 	readonly detail: string;
 }
 
-/** One row of the notification history, as the popover draws it. */
+/**
+ * One row of the notification history, as the popover draws it: what the
+ * notice said, no more and no less.
+ */
 export interface NotificationHistoryRowWire {
-	/** What the toast said. */
+	/** What the notice said. */
 	readonly message: string;
-	/** When, and its second line if it had one: `3 分前 · …`. */
-	readonly detail: string;
-	/** What choosing it does, when it does something. */
-	readonly target?: string;
+	/** Its second line, if it had one. */
+	readonly detail?: string;
+	readonly level: NoticeLevel;
+	/** When: `3 分前`. */
+	readonly when: string;
+	/** Its buttons' labels, as on the notice. */
+	readonly actions: readonly string[];
+	/** Not seen yet when the history opened. */
+	readonly unread: boolean;
 }
 
 /**
@@ -4408,7 +4627,7 @@ export type ModalRequest =
 	 *
 	 * `Cmd+Q G`. Stepping (`Cmd+N`, `{`, `Shift+N`) is for the neighbour; this
 	 * is for the one you can name. It is the ordinary picker, so `Return`
-	 * activates and `Option-Return` mounts an Agent beside its workbench — the
+	 * activates and `Command-Shift-Return` mounts an Agent beside its workbench — the
 	 * same two gestures, meaning the same two things, as in the workspace
 	 * picker.
 	 */
@@ -4483,6 +4702,11 @@ export type ModalRequest =
 			 * draws it; absent while there is no bar: a sheet.
 			 */
 			readonly atBell?: true;
+			/**
+			 * A button that was just pressed and left its entry as it was
+			 * (詳細をコピー): the history is shown again with it saying so.
+			 */
+			readonly confirmed?: { readonly row: number; readonly action: number };
 	  }
 	/**
 	 * Theme: Preview… — every theme that can be worn. The row under the

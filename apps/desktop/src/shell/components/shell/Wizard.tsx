@@ -10,7 +10,7 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useSheetHost } from "./sheetHost";
+import { useFloatHost } from "./floatHost";
 import { Picker } from "./Picker";
 import {
   runWizard,
@@ -51,7 +51,7 @@ function takeFocusOnce(node: HTMLElement | null): void {
 }
 
 export function Wizard({ start, onFinished }: WizardProps) {
-  const host = useSheetHost();
+  const host = useFloatHost();
   const [screen, setScreen] = useState<Screen>();
   // The flow is started once and outlives every render of it. A second run
   // would ask the same questions into a presenter nobody is reading.
@@ -133,9 +133,9 @@ export function Wizard({ start, onFinished }: WizardProps) {
   if (!screen) return null;
   if (screen.kind === "working") {
     return createPortal(
-      <div className="mac-scrim mac" role="presentation">
+      <div className="mac-dialog-scrim mac" role="presentation">
         <section
-          className="mac-sheet picker wizard-working"
+          className="mac-dialog picker wizard-working"
           role="dialog"
           aria-modal="true"
           aria-label={screen.message}

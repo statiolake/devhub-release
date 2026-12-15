@@ -122,6 +122,15 @@ function make(
 			terminals.push([w, argv, o]);
 			return Promise.resolve();
 		},
+		runPane: (words) =>
+			words[0] === "list"
+				? Promise.resolve({
+						message: "alpha: 1 tab(s)",
+						data: { panes: [{ id: "rpane0001", focused: true }] },
+					})
+				: words[0] === "zoom"
+					? Promise.resolve({ message: "zoomed", data: undefined })
+					: Promise.reject(new Error(`there is no pane ${words[1] ?? ""}`)),
 		attachContainer: (w, ref) => {
 			attached.push([w, ref]);
 			return Promise.resolve();
@@ -346,6 +355,22 @@ describe("main's services (XT10)", () => {
 		await expect(call("workspace.terminal.run", ["w1", []])).rejects.toThrow(
 			/program/u,
 		);
+	});
+
+	it("runs a pane command as its words: what it said and its data, a refusal as the rejection", async () => {
+		const { call } = make();
+		expect(await call("layout.pane", [["list"]])).toEqual({
+			message: "alpha: 1 tab(s)",
+			data: { panes: [{ id: "rpane0001", focused: true }] },
+		});
+		expect(await call("layout.pane", [["zoom", "rpane0001"]])).toEqual({
+			message: "zoomed",
+			data: null,
+		});
+		await expect(call("layout.pane", [["focus", "rnone0001"]])).rejects.toThrow(
+			/there is no pane rnone0001/u,
+		);
+		await expect(call("layout.pane", ["list"])).rejects.toThrow(/the words/u);
 	});
 
 	it("attaches a container by name, Compose service or dev container, and refuses the rest", async () => {

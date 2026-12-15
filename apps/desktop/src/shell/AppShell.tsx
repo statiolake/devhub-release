@@ -5,7 +5,7 @@
  * The title bar over both columns when `appearance.title_bar` says `shown`,
  * the two states in which no region is laid over the content — starting, and
  * nothing selected — and the seam between the two halves of a split. The
- * Sidebar, the Agents, the right areas and the Editors are regions of their
+ * Sidebar, the Agents, the page hosts and the Editors are regions of their
  * own, positioned over this one from the window's arrangement.
  *
  * What goes wrong here is handed to main and drawn with the notices. A
@@ -69,13 +69,8 @@ function Workbench() {
         sidebarCollapsed={state.snapshot.sidebar.collapsed}
         canGoBack={state.snapshot.history?.canGoBack ?? false}
         canGoForward={state.snapshot.history?.canGoForward ?? false}
-        sideShown={state.snapshot.sideShown === true}
         keepAwake={state.snapshot.keepAwake === true}
         unreadNotifications={state.snapshot.unreadNotifications ?? 0}
-        sideAvailable={
-          state.snapshot.selection.context.kind === "agent" &&
-          state.snapshot.selection.presentation !== "beside"
-        }
         onDispatch={onDispatch}
       />
       {/* And the same band in the other chrome, where there is no bar to be

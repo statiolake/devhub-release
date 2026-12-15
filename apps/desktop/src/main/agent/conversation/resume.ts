@@ -46,6 +46,10 @@ import { CancellationToken } from "../../terminal/ports.js";
 import { RuntimeFileError, type Runtime } from "../../runtime/runtime.js";
 import { isTaskNotificationText } from "./claude/decode.js";
 import { SessionNotResumable, SessionsUnreadable } from "./failures.js";
+import {
+	worktreeLost,
+	type WorktreeLost,
+} from "../../../model/resumeObstacle.js";
 import { appServerArgs } from "./codex/argv.js";
 import { decodeLine, Reader, threadListResponse } from "./codex/decode.js";
 import type { ThreadListParams } from "./codex/protocol/v2/ThreadListParams.js";
@@ -105,6 +109,12 @@ export interface SessionWorktree {
 	readonly branch?: string;
 	/** The folder is still one of the repository's worktrees. */
 	readonly present: boolean;
+	/**
+	 * The folder is gone and cannot be made again, and why
+	 * (`model/resumeObstacle.ts`): the session is listed saying so, not
+	 * offered. Set only by a listing told the repository's branches.
+	 */
+	readonly lost?: WorktreeLost;
 }
 
 /**
@@ -139,6 +149,20 @@ export interface RepositoryWorktrees {
 		readonly branch?: string;
 	}[];
 	readonly siblingPrefix: string;
+	/**
+	 * The worktrees DevHub removed from it, each with the branch it was on
+	 * (`model/removedWorktrees.ts`): what says a session ran in one of them
+	 * when its folder was named by its caller, not by the prefix.
+	 */
+	readonly removed: readonly {
+		readonly path: string;
+		readonly branch?: string;
+	}[];
+	/**
+	 * The branches the clone can see, its own and its remotes'
+	 * (`visibleBranches`): what a removed worktree is made again from.
+	 */
+	readonly branches: ReadonlySet<string>;
 }
 
 /**
@@ -453,10 +477,32 @@ export function placeSessions(
 			});
 			continue;
 		}
+		// A worktree DevHub removed: the folder and the branch it was on are
+		// DevHub's own record, over what the CLI last wrote.
+		const gone =
+			cwd === undefined
+				? undefined
+				: repository.removed.find((one) => within(one.path, cwd));
+		if (gone !== undefined) {
+			const branch = gone.branch ?? session.branch;
+			const lost = worktreeLost(branch, repository.branches);
+			placed.push({
+				...session,
+				resumableHere: false,
+				worktree: {
+					root: gone.path,
+					...(branch === undefined ? {} : { branch }),
+					present: false,
+					...(lost === undefined ? {} : { lost }),
+				},
+			});
+			continue;
+		}
 		const prefix = repository.siblingPrefix;
 		if (cwd !== undefined && cwd.startsWith(prefix)) {
 			const segment = cwd.slice(prefix.length).split("/")[0] ?? "";
 			if (segment.length > 0) {
+				const lost = worktreeLost(session.branch, repository.branches);
 				placed.push({
 					...session,
 					resumableHere: false,
@@ -464,6 +510,7 @@ export function placeSessions(
 						root: `${prefix}${segment}`,
 						...(session.branch === undefined ? {} : { branch: session.branch }),
 						present: false,
+						...(lost === undefined ? {} : { lost }),
 					},
 				});
 				continue;
@@ -1043,6 +1090,11 @@ function jsonObject(
 	);
 }
 
+/** Whether a profile's CLI keeps sessions DevHub can list. */
+export function listsSessions(kind: AgentProfile["kind"]): boolean {
+	return kind === "claude" || kind === "codex";
+}
+
 function resumableKind(kind: AgentProfile["kind"]): ResumableKind {
 	if (kind === "claude" || kind === "codex") return kind;
 	throw new Error(`a ${kind} profile has no sessions DevHub can list`);
@@ -1224,6 +1276,11 @@ export function claudeRepositoryProjects(
 				claudeProjectName(worktree.path),
 			),
 			`${claudeProjectName(repository.siblingPrefix)}*`,
+			// The removed worktrees named by their callers, and folders in them.
+			...repository.removed.flatMap((gone) => [
+				claudeProjectName(gone.path),
+				`${claudeProjectName(gone.path)}-*`,
+			]),
 		]),
 	];
 }
@@ -1430,11 +1487,13 @@ export async function claudeSessionPresent(
 	root: string,
 	session: string,
 ): Promise<boolean> {
-	const directory = await claudeProjectDirectory(
-		runtime,
-		profile,
-		await runtime.realpath(root),
-	);
+	// A folder that is gone has no real path: Claude kept the session under
+	// the path it ran in, which is the one given.
+	const real =
+		(await runtime.stat(root)) === "absent"
+			? root
+			: await runtime.realpath(root);
+	const directory = await claudeProjectDirectory(runtime, profile, real);
 	return (await runtime.stat(`${directory}/${session}.jsonl`)) === "file";
 }
 
@@ -2091,7 +2150,10 @@ async function listCodexSessions(
 				parseCodexListing(stdout, stderr, 3).filter(
 					(thread) =>
 						thread.cwd !== undefined &&
-						thread.cwd.startsWith(asked.repository!.siblingPrefix),
+						(thread.cwd.startsWith(asked.repository!.siblingPrefix) ||
+							asked.repository!.removed.some((gone) =>
+								within(gone.path, thread.cwd!),
+							)),
 				),
 			)
 		: listed;

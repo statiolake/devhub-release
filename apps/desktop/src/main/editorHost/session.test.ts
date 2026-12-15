@@ -39,16 +39,24 @@ describe("the Editor's sessions", () => {
 		expect(again.get(sessionKey("local", "/work/b"))).toBeUndefined();
 	});
 
-	it("keeps the file tree's place per Workspace beside its session", () => {
+	it("leaves the file tree's place an older DevHub kept: the layout tree has it now", () => {
+		writeFileSync(
+			file(),
+			JSON.stringify({
+				version: 1,
+				sessions: { [A]: "kept" },
+				trees: { [A]: { open: true, width: 260 } },
+			}),
+		);
 		const sessions = new EditorSessions(dir, 10_000);
-		expect(sessions.tree(A)).toBeUndefined();
-		sessions.setTree(A, { open: true, width: 260 });
-		sessions.setTree(B, { open: false, width: 200 });
+		expect(sessions.refused).toBeUndefined();
+		expect(sessions.get(A)).toBe("kept");
+		sessions.set(B, "other");
 		sessions.flush();
-		const again = new EditorSessions(dir);
-		expect(again.tree(A)).toEqual({ open: true, width: 260 });
-		expect(again.tree(B)).toEqual({ open: false, width: 200 });
-		expect(again.refused).toBeUndefined();
+		expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({
+			version: 1,
+			sessions: { [A]: "kept", [B]: "other" },
+		});
 	});
 
 	it("writes what is pending at once on flush", () => {

@@ -360,3 +360,43 @@ func TestTellSendsTheSessionContext(t *testing.T) {
 		t.Errorf("sent %v", sent)
 	}
 }
+
+// An open typed in a terminal offers a marker; the command waits on it only
+// when the app answers that the file opened over that terminal.
+func TestOpenFromATerminalWaitsWhenTheAppSaysSo(t *testing.T) {
+	for _, waiting := range []bool{true, false} {
+		socket := shortSocket(t)
+		requests := fakeDevhub(t, socket, func(request map[string]any) map[string]any {
+			if request["kind"] != "open" {
+				return map[string]any{"ok": true, "message": "over"}
+			}
+			if _, explicit := request["waitMarkerPath"]; explicit {
+				t.Errorf("an open without --wait sent waitMarkerPath")
+			}
+			marker, _ := request["terminalMarkerPath"].(string)
+			if marker == "" || request["tty"] != "/dev/pts/7" {
+				t.Errorf("sent %v", request)
+			}
+			if waiting {
+				go func() { time.Sleep(300 * time.Millisecond); os.Remove(marker) }()
+				return map[string]any{"ok": true, "message": "ignored", "waiting": true}
+			}
+			return map[string]any{"ok": true, "message": "Opened a.txt."}
+		})
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"a.txt"}, localEnv(socket), IO{
+			Stdin: strings.NewReader(""), StdinTerminal: true,
+			Stdout: &stdout, Stderr: &stderr,
+			Cwd: "/work/repo", Home: "/home/u", TempDir: t.TempDir(),
+			Tty: func() string { return "/dev/pts/7" },
+		}, nil)
+		sent := requests()
+		if waiting {
+			if code != 0 || stdout.String() != "" || len(sent) != 2 || sent[1]["kind"] != "wait-ended" {
+				t.Errorf("waiting: code %d stdout %q stderr %q sent %v", code, stdout.String(), stderr.String(), sent)
+			}
+		} else if code != 0 || stdout.String() != "Opened a.txt.\n" || len(sent) != 1 {
+			t.Errorf("not waiting: code %d stdout %q stderr %q sent %v", code, stdout.String(), stderr.String(), sent)
+		}
+	}
+}

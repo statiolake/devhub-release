@@ -97,8 +97,7 @@ describe("the file tree's rows", () => {
       "b10.txt",
       "README.md",
     ]);
-    const x = treeRows(s).find((row) => row.name === "x.ts");
-    expect(x?.ancestors).toEqual(["/w/src", "/w/src/lib"]);
+    expect(treeRows(s).find((row) => row.name === "x.ts")?.depth).toBe(2);
     expect(shownDirectories(s)).toEqual(["/w", "/w/src", "/w/src/lib"]);
   });
 
@@ -165,8 +164,8 @@ describe("the file tree's keys", () => {
     ]);
   });
 
-  it("; + <C-CR> make the node (a file's folder) the root, and - goes up", () => {
-    for (const key of [";", "+", "<C-CR>"] as const) {
+  it("; + <D-CR> make the node (a file's folder) the root, and - goes up", () => {
+    for (const key of [";", "+", "<D-CR>"] as const) {
       const s = keys(tree(), "j", key).state;
       expect(s.root).toBe("/w/src");
       expect(shown(s)).toEqual(["lib/", "a.ts"]);
@@ -202,23 +201,16 @@ describe("the file tree's keys", () => {
     ]);
     expect(keys(s, "/").effects).toEqual([{ type: "filter" }]);
     expect(keys(s, "q").effects).toEqual([{ type: "close" }]);
-    expect(keys(s, "<C-b>").effects).toEqual([{ type: "close" }]);
+    // `<C-b>` is no key of the tree's: DevHub's `<D-q>b` hides it.
+    expect(keys(s, "<C-b>").effects).not.toContainEqual({ type: "close" });
     expect(keys({ ...s, filter: "x" }, "<Esc>").state.filter).toBe("");
   });
 
-  it("<C-w>l goes back to the editor, <C-w>< and <C-w>> resize, anything else beeps", () => {
+  it("leaves CTRL-W to the window it is drawn in: not a key of its own, anything unknown beeps", () => {
     const s = tree();
-    expect(keys(s, "<C-w>", "l").effects).toEqual([{ type: "focusEditor" }]);
-    expect(keys(s, "<C-w>", "<C-l>").effects).toEqual([
-      { type: "focusEditor" },
-    ]);
-    expect(keys(s, "<C-w>", "<lt>").effects).toEqual([
-      { type: "resize", by: -16 },
-    ]);
-    expect(keys(s, "<C-w>", ">").effects).toEqual([{ type: "resize", by: 16 }]);
-    const other = keys(s, "<C-w>", "j");
-    expect(other.beep).toBe(true);
-    expect(other.state.pending).toBeUndefined();
+    const w = treeKey(s, "<C-w>");
+    expect(w.beep).toBe(true);
+    expect(w.state.pending).toBeUndefined();
     expect(treeKey(s, "x").beep).toBe(true);
   });
 });

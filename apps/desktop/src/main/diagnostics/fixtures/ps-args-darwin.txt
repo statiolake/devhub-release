@@ -14,7 +14,7 @@
   150 <defunct>
   151 (vm_stat)
   152 ps -A -o pid=,args=
-  200 tmux -L devhub new-session -d -s scratch
+  200 tmux -L devhub new-session -d -s devhub-pty
   210 /bin/sh -c set -u\nD=$1\n devhub-agent-host /Users/me/Library/Application Support/DevHub/agent-hosts/h1 /Users/me/.local/bin/claude --output-format stream-json
   211 node /Users/me/.npm/_npx/9b1/node_modules/@modelcontextprotocol/server-github/dist/index.js
   212 claude

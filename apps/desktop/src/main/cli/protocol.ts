@@ -74,15 +74,25 @@ export type ControlRequest =
 	  }
 	| {
 			/**
-			 * `devhub`, with nothing after it: bring DevHub to the front.
+			 * `devhub`, with nothing after it: typed in one of DevHub's
+			 * terminals, an empty Editor over that terminal, as `devhub
+			 * <file>` opens a file there (an editor run with no file);
+			 * anywhere else, DevHub brought to the front.
 			 *
 			 * It is a request of its own rather than an `open` with no path
-			 * because it is not an open — nothing is chosen, nothing is
-			 * revealed, and the selection the person left is the selection
-			 * they come back to. Every other request here ends by bringing
-			 * DevHub forward; this one is that ending on its own.
+			 * because away from DevHub's terminals it is not an open — nothing
+			 * is chosen, nothing is revealed, and the selection the person
+			 * left is the selection they come back to. Every other request
+			 * here ends by bringing DevHub forward; this one is that ending on
+			 * its own.
 			 */
 			readonly kind: "activate";
+			/** Which computer the asking `devhub` runs on, as an `open`'s. */
+			readonly machine?: string;
+			/** The asking `devhub`'s controlling terminal, as an `open`'s. */
+			readonly tty?: string;
+			/** The marker it waits on when the answer says `waiting`, as an `open`'s. */
+			readonly terminalMarkerPath?: string;
 	  }
 	| {
 			/**
@@ -137,6 +147,18 @@ export type ControlRequest =
 			 * opened.
 			 */
 			readonly waitMarkerPath?: string;
+			/**
+			 * The asking `devhub`'s controlling terminal, as for a `tell`: an
+			 * open from a pane's terminal goes over that pane (an Editor window
+			 * on the terminal, which comes back when the window closes).
+			 */
+			readonly tty?: string;
+			/**
+			 * Without `--wait`, from a terminal: the marker the command waits
+			 * on when the answer says `waiting` (the file opened over its own
+			 * terminal). Removed like a `--wait`'s.
+			 */
+			readonly terminalMarkerPath?: string;
 	  }
 	| {
 			/**
@@ -208,10 +230,11 @@ export type ControlRequest =
 			 */
 			readonly machine?: string;
 			/**
-			 * The pane the asking `devhub` runs in, by the terminal's own name
-			 * for it: what `pane …` / `term …` read `self` as.
+			 * The asking `devhub`'s controlling terminal (`/dev/pts/3`), as the
+			 * machine names it: the PTY whose terminal it is is the pane
+			 * `pane …` / `term …` read `self` as.
 			 */
-			readonly pane?: string;
+			readonly tty?: string;
 	  }
 	| {
 			/**
@@ -265,6 +288,10 @@ export type ControlRequest =
  * union rather than declared beside it so there is one statement of the shape.
  */
 export type ControlOpenRequest = Extract<ControlRequest, { kind: "open" }>;
+export type ControlActivateRequest = Extract<
+	ControlRequest,
+	{ kind: "activate" }
+>;
 
 export interface ControlResponse {
 	readonly ok: boolean;
@@ -292,6 +319,17 @@ export interface ControlResponse {
 	 * paths on its machine) and sends the request again with `files`.
 	 */
 	readonly files?: readonly string[];
+	/**
+	 * An `open` that landed over the asking command's own terminal: the
+	 * command waits until it is closed, as with `--wait`.
+	 */
+	readonly waiting?: true;
+}
+
+/** What an `open` did: the sentence, and whether the command is to wait for it. */
+export interface OpenAnswer {
+	readonly message: string;
+	readonly waiting?: true;
 }
 
 /**
@@ -338,7 +376,23 @@ export function parseControlRequest(line: string): ControlRequest {
 		case "ping":
 			return { kind: "ping" };
 		case "activate":
-			return { kind: "activate" };
+			return {
+				kind: "activate",
+				...(record["machine"] === undefined
+					? {}
+					: { machine: requireString(record["machine"], "machine") }),
+				...(record["tty"] === undefined
+					? {}
+					: { tty: requireString(record["tty"], "tty") }),
+				...(record["terminalMarkerPath"] === undefined
+					? {}
+					: {
+							terminalMarkerPath: requireAbsolute(
+								record["terminalMarkerPath"],
+								"terminalMarkerPath",
+							),
+						}),
+			};
 		case "open":
 			return {
 				kind: "open",
@@ -359,6 +413,17 @@ export function parseControlRequest(line: string): ControlRequest {
 							waitMarkerPath: requireAbsolute(
 								record["waitMarkerPath"],
 								"waitMarkerPath",
+							),
+						}),
+				...(record["tty"] === undefined
+					? {}
+					: { tty: requireString(record["tty"], "tty") }),
+				...(record["terminalMarkerPath"] === undefined
+					? {}
+					: {
+							terminalMarkerPath: requireAbsolute(
+								record["terminalMarkerPath"],
+								"terminalMarkerPath",
 							),
 						}),
 			};
@@ -395,9 +460,9 @@ export function parseControlRequest(line: string): ControlRequest {
 				...(record["machine"] === undefined
 					? {}
 					: { machine: requireString(record["machine"], "machine") }),
-				...(record["pane"] === undefined
+				...(record["tty"] === undefined
 					? {}
-					: { pane: requireString(record["pane"], "pane") }),
+					: { tty: requireString(record["tty"], "tty") }),
 			};
 		case "clipboard":
 			return clipboardRequest(record);

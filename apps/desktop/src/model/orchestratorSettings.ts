@@ -13,6 +13,7 @@
 
 import type { GitHubApiWire } from "../ipc/contract.js";
 import { CLAUDE_EFFORTS } from "./cliDefaults.js";
+import { MODEL_ALIASES, modelProblem } from "./agentModel.js";
 import { apiLimited, rateVerdict } from "./githubBudget.js";
 import { isSlug, ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
 import {
@@ -45,6 +46,13 @@ export interface OrchestratorConfig {
   readonly model: string | undefined;
   /** Its `--effort` (`CLAUDE_EFFORTS`); absent: `[agents.claude] effort`. */
   readonly effort: string | undefined;
+  /**
+   * The model the screener runs on (`model/screener.ts`): its one
+   * `--model` over the `quick_text` profile its session starts on, when
+   * that profile is Claude's (another kind runs its profile's own). Default
+   * `DEFAULT_SCREENER_MODEL`, Claude's lightest.
+   */
+  readonly screener_model: string;
   /**
    * The environment of every orchestrator session (the router and its forks): `CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000"`, say.
    * Over DevHub's own launch environment.
@@ -162,8 +170,9 @@ export interface OrchestratorConfig {
  * - `review_deep`: an agent reviewing at the level of analysis and design.
  *
  * There is no `handler` nor `screener`: every other delivery — the
- * screening of a member's escalation included — is a fork of the router on
- * `[orchestrator] model` / `effort`.
+ * leader's screening of a member's escalation included — is a fork of the
+ * router on `[orchestrator] model` / `effort`; the screener before it is a
+ * `quick_text` step on `[orchestrator] screener_model`.
  */
 export const PURPOSES = [
   "quick_text",
@@ -515,7 +524,7 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "task.human_direct":
     "the person talking to a task's member raises `direct_talk` on the task, a rule kind for the leader: catch up on the conversation, then answer it",
   "escalation.withdrawn":
-    "DevHub withdraws an escalation an hour old, whatever its kind, and its task goes through the loop again; the premise is checked when the answer arrives",
+    "DevHub withdraws an agent's escalation when its member runs or when the person re-checks them all (「一括再確認」), telling its raiser to look again; the premise is checked when the answer arrives",
   "task.unowned":
     "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
   "task.stalled":
@@ -680,10 +689,14 @@ export function orchestratorLaunchProfile(
   };
 }
 
+/** The screener's model unless set: Claude's lightest alias (`MODEL_ALIASES`, cheapest first). */
+export const DEFAULT_SCREENER_MODEL: string = MODEL_ALIASES[0];
+
 export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   root: DEFAULT_ORCHESTRATOR_ROOT,
   model: undefined,
   effort: undefined,
+  screener_model: DEFAULT_SCREENER_MODEL,
   env: {},
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
@@ -709,6 +722,7 @@ export const ORCHESTRATOR_KEYS = [
   "root",
   "model",
   "effort",
+  "screener_model",
   "env",
   "event_prompt",
   "init_prompt",
@@ -748,6 +762,8 @@ export function orchestratorProblem(
     !(CLAUDE_EFFORTS as readonly string[]).includes(config.effort)
   )
     return "effort";
+  if (modelProblem(config.screener_model) !== undefined)
+    return "screener_model";
   if (promptProblem(config.event_prompt)) return "event_prompt";
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
@@ -1092,6 +1108,8 @@ export function orchestratorDocument(
     const value = config[key];
     if (value !== undefined) document[key] = value;
   }
+  if (config.screener_model !== DEFAULT_SCREENER_MODEL)
+    document["screener_model"] = config.screener_model;
   if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
   if (config.plan_first.length > 0)
     document["plan_first"] = [...config.plan_first];

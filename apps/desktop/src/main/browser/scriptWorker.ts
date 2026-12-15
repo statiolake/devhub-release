@@ -217,7 +217,7 @@ const context = guard({
 
 const browser = guard({
   tabs() { return call("tabs").then(() => order.map((id) => pages.get(id))); },
-  newTab(options = {}) { return call("newTab", { url: options.url === undefined ? "about:blank" : String(options.url), incognito: options.incognito === true, container: Number.isInteger(options.container) ? options.container : undefined }).then((tab) => pageFor(tab)); },
+  newTab(options = {}) { return call("newTab", { url: options.url === undefined ? "about:blank" : String(options.url), incognito: options.incognito === true, container: options.container === undefined ? undefined : String(options.container) }).then((tab) => pageFor(tab)); },
   contexts() { return [context]; },
 }, "browser");
 

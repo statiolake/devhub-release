@@ -137,9 +137,18 @@ export function notice(
   id: string,
   text: string,
   level: "info" | "warning" | "error" = "info",
-  raw: JsonValue | undefined = undefined,
+  detail: string | undefined = undefined,
+  quoted: string | undefined = undefined,
 ): TranscriptEntry {
-  return { kind: "notice", id: entryId(id), parent: null, level, text, raw };
+  return {
+    kind: "notice",
+    id: entryId(id),
+    parent: null,
+    level,
+    text,
+    detail,
+    ...(quoted === undefined ? {} : { quoted }),
+  };
 }
 
 export const USAGE: Usage = {

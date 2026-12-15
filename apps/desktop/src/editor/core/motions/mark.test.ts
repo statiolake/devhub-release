@@ -1,10 +1,10 @@
+import { oneWindow } from "../testing/tree";
 import { describe, expect, it } from "vitest";
 import { editBuffer } from "../../session/buffers";
 import { SessionStore } from "../../session/host";
 import {
   currentBuffer,
   currentWindow,
-  emptySession,
   withWindow,
   type Session,
   type Step,
@@ -92,7 +92,7 @@ describe("special marks", () => {
 
 describe("a file mark in another buffer", () => {
   function store(): SessionStore {
-    let s = must(openPath(must(emptySession("/work")), { path: "a" }));
+    let s = must(openPath(oneWindow(), { path: "a" }));
     s = must(openPath(s, { path: "b" }));
     s = must(editBuffer(s, { buffer: 1 }));
     s = withWindow(s, { ...currentWindow(s), alternate: undefined });

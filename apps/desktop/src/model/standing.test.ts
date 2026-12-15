@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { clockTime } from "./clockTime.js";
 import {
   STANDING_KINDS,
   STANDING_KINDS_LIST,
@@ -84,7 +85,12 @@ describe("the ladder (nextRung)", () => {
   });
 
   it("tells a one-off and a once-per-marks kind once, no ladder past it", () => {
-    for (const kind of ["comment", "mention", "pr_closed"] as const) {
+    for (const kind of [
+      "comment",
+      "mention",
+      "pr_closed",
+      "cards_closed",
+    ] as const) {
       const one: Condition = { ...failing, kind, marks: "c1" };
       expect(STANDING_KINDS[kind].once, kind).toBe(true);
       expect(nextRung(tell([row(one)], one, "member", 20)[0]!), kind).toBe(
@@ -292,17 +298,41 @@ describe("the master's rung (unsettledEvent)", () => {
       "leader",
       Date.UTC(2026, 0, 1, 2),
     )[0]!;
-    const { title, markdown } = unsettledEvent(said, [
-      "読んだ時刻: 2026-01-01T03:00:00.000Z",
-      "acme/app#9: open",
-    ]);
-    expect(title).toContain("%1");
-    expect(title).toContain("ci_failing");
+    const now = Date.UTC(2026, 0, 1, 3);
+    const { title, markdown } = unsettledEvent(
+      said,
+      ["acme/app#9: 開いている"],
+      undefined,
+      { now, name: () => undefined },
+    );
+    // In the person's words: the event by what it is called, never its
+    // kind's id; times on their clock, never an ISO stamp.
+    expect(title).toBe("誰も解消できなかった: %1 の CI が落ちている");
     expect(markdown).toContain("## DevHub が見ている事実");
-    expect(markdown).toContain(`- ci_failing: ${failing.text}`);
-    expect(markdown).toContain("- acme/app#9: open");
-    expect(markdown).toContain("- メンバー (2026-01-01T01:00:00.000Z)");
-    expect(markdown).toContain("- リーダー (2026-01-01T02:00:00.000Z)");
+    expect(markdown).toContain(`- CI が落ちている: ${failing.text}`);
+    expect(markdown).toContain("- acme/app#9: 開いている");
+    expect(markdown).toContain(
+      `- メンバー (${clockTime(Date.UTC(2026, 0, 1, 1), now)})`,
+    );
+    expect(markdown).toContain(
+      `- リーダー (${clockTime(Date.UTC(2026, 0, 1, 2), now)})`,
+    );
+    // A line to an agent is headed by its kind's id: not shown here.
+    expect(
+      unsettledEvent(
+        {
+          ...said,
+          rungs: [
+            { to: "leader", at: now, text: "[start_member] %1 を始める" },
+          ],
+        },
+        [],
+        undefined,
+        { now, name: () => undefined },
+      ).markdown,
+    ).toContain(`- リーダー (${clockTime(now, now)}): %1 を始める`);
+    expect(markdown).not.toContain("ci_failing");
+    expect(markdown).not.toMatch(/\d{4}-\d\d-\d\dT/u);
     // No retry: the master's buttons are the report's.
     expect(markdown).not.toContain("リトライ");
   });
@@ -336,6 +366,12 @@ describe("the ledger holds no row of the person's, and no retired kind", () => {
 describe("the last words of those told on the ladder (lastWordsSection, statiolake/project-items#205)", () => {
   const at = Date.UTC(2026, 0, 1, 1);
   const member = "a1b2c3d4-0000-4000-8000-000000000000";
+  const shown = {
+    now: at,
+    name: (id: string) =>
+      id === member ? "member-7" : id === "f0" ? "fork 0" : undefined,
+  };
+  const told = clockTime(at, at);
 
   it("quotes each agent told as its own, says why where there are no words, and never the master's rung", () => {
     const section = lastWordsSection(
@@ -359,13 +395,20 @@ describe("the last words of those told on the ladder (lastWordsSection, statiola
         undefined,
         undefined,
       ],
+      shown,
+    );
+    // An agent by its name, the time on the person's clock; one whose name
+    // is not known any more is its role alone — never an id.
+    expect(section).toContain(
+      `### メンバー [member-7](devhub:agent/${member}) (${told} に伝えた)\n\n> 一行目\n>\n> 三行目\n`,
     );
     expect(section).toContain(
-      `### メンバー [a1b2c3d4](devhub:agent/${member}) (2026-01-01T01:00:00.000Z に伝えた)\n\n> 一行目\n>\n> 三行目\n`,
+      `[fork 0](devhub:agent/f0) (${told} に伝えた)\n\n(何も言わずにターンを終えた)`,
     );
     expect(section).toContain(
-      "[f0](devhub:agent/f0) (2026-01-01T01:00:00.000Z に伝えた)\n\n(何も言わずにターンを終えた)",
+      `### リーダー (${told} に伝えた)\n\n(伝えた語を受けたターンが終わっていない`,
     );
+    expect(section).not.toMatch(/\[f[1-4]\]|a1b2c3d4\]|\d{4}-\d\d-\d\dT/u);
     expect(section).toContain(
       "(伝えた語を受けたターンが終わっていない: 取っていないか、まだ動いている)",
     );
@@ -390,13 +433,14 @@ describe("the last words of those told on the ladder (lastWordsSection, statiola
     const section = lastWordsSection(
       [{ to: "leader", at, text: "t", agentId: "f0" }],
       [{ kind: "said", text: long }],
+      shown,
     );
     expect(section).toContain(
       `> ${"あ".repeat(QUOTED_WORDS_CHARS)}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(long.length)} 字は末尾の「全文」に)`,
     );
     expect(
       section.endsWith(
-        `## 全文\n\n### リーダー [f0](devhub:agent/f0)\n\n> ${long}`,
+        `## 全文\n\n### リーダー [fork 0](devhub:agent/f0)\n\n> ${long}`,
       ),
     ).toBe(true);
   });

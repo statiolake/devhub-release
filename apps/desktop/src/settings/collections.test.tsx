@@ -638,12 +638,13 @@ describe("the actions an agent is sent", () => {
         name: /Agent Action をデフォルトに戻す/u,
       }),
     );
-    const question = await screen.findByRole("dialog");
-    expect(within(question).getAllByRole("option")[0]).toHaveAccessibleName(
+    const question = await screen.findByRole("alertdialog");
+    // The answer that changes nothing is the one under Return: the last.
+    expect(within(question).getAllByRole("button").at(-1)).toHaveAccessibleName(
       /この設定のままにする/u,
     );
     fireEvent.click(
-      within(question).getByRole("option", {
+      within(question).getByRole("button", {
         name: /Agent Action をリセット/u,
       }),
     );
@@ -660,12 +661,12 @@ describe("the actions an agent is sent", () => {
         name: /Agent Action をデフォルトに戻す/u,
       }),
     );
-    const question = await screen.findByRole("dialog");
+    const question = await screen.findByRole("alertdialog");
     fireEvent.click(
-      within(question).getByRole("option", { name: /この設定のままにする/u }),
+      within(question).getByRole("button", { name: /この設定のままにする/u }),
     );
     expect(resets).toHaveLength(0);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   /* The link reads the same on every screen; what it is *about* is in its

@@ -1,52 +1,52 @@
 /**
- * Tab pages (`:help tabpage`): `:tabnew :tabe :tabc :tabo :tabn :tabp :tabN
- * :tabfir :tabr :tabl :tabm :tabs`. They are the session's operations
- * (`editor/session/tabs.ts`), run once however many cursors there are. A
- * tab page that is not there is E474 (`tabPageIndex`).
+ * Tab pages (`:help tabpage`): `:tabnew :tabe :tabc :tabn :tabp :tabN
+ * :tabfir :tabr :tabl :tabm :tabs`. A tab page is a tab of the Workspace's
+ * layout tree, with whatever panes are in it (`session/treeTabs.ts`), so
+ * each is a pane command, run once however many cursors there are and
+ * waiting for the tree: `pane tab new --kind editor` (a window on the file
+ * named, else on a new empty buffer), `pane tab N`, `pane tab move N`, and
+ * `pane close … --scope tab` (all or none, `!` forces). A tab
+ * that is not there is E474 (`tabIndex`).
  *
- * `:tabnew` and `:tabe` take a number before the name: the new page goes
- * after page N (`:0tabnew` before the first, `:$tabnew` after the last), and
- * their file argument has `%`, `#` and `~` expanded (`core/fileNames.ts`).
+ * A file argument has `%`, `#` and `~` expanded (`core/fileNames.ts`). A
+ * new tab goes where the tree puts one (after the last); a number before
+ * `:tabnew` is not taken.
  *
  * Not here: a count or range before the other names (`:2tabclose`; the
  * argument form `:tabclose 2` works), `:tab {cmd}` and `+cmd`.
  */
 
 import { openPath } from "../../../session/open";
+import { tabWindow } from "../../../session/windows";
 import {
-  goToTab,
+  closeTabs,
   listTabs,
+  moveTab,
   nextTab,
   previousTab,
-  tabClose,
-  tabMove,
-  tabMoveTarget,
-  tabNew,
-  tabOnly,
-  tabPageIndex,
-} from "../../../session/tabs";
+  showTab,
+} from "../../../session/treeTabs";
 import type { ExCommand, ExContext } from "../../context";
 import { defineEx } from "../../registry";
 import { fileArgument } from "./files";
 
-/** `:[N]tabnew [file]` `:[N]tabe [file]`: a new tab page after page N (default: the current one). */
+/** `:tabnew [file]` `:tabe [file]`: a new tab with a window on it. */
 function newTab(ctx: ExContext, command: ExCommand): void {
   const { state } = ctx.session;
-  const n = command.spans?.[0].end;
-  const at = n === undefined ? undefined : Math.min(n, state.tabPages.length);
   const arg = command.args.trim();
   if (arg === "") {
-    ctx.session.apply(tabNew(state, { at }));
+    ctx.session.apply(tabWindow(state, { buffer: "new" }));
     return;
   }
   const file = fileArgument(ctx, arg);
   if (file === undefined) return;
-  ctx.session.apply(openPath(state, { ...file, tab: true, tabAt: at }));
+  ctx.session.apply(openPath(state, { ...file, tab: true }));
 }
 
 export const tabnew = defineEx({
   name: "tabnew",
   title: "新しいタブページを開く",
+  english: "Open a new tab page",
   range: "number",
   bar: true,
   args: "raw",
@@ -57,6 +57,7 @@ export const tabnew = defineEx({
 export const tabedit = defineEx({
   name: "tabedit",
   title: "新しいタブページでファイルを開く",
+  english: "Open a file in a new tab page",
   abbrev: "tabe",
   range: "number",
   bar: true,
@@ -65,43 +66,23 @@ export const tabedit = defineEx({
   run: (ctx, command) => newTab(ctx, command),
 });
 
-/** The page the argument names (the current one when it names none), or the error. */
-function pageOf(ctx: ExContext, arg: string): number | undefined {
-  const { state } = ctx.session;
-  const index = tabPageIndex(arg, state.currentTab, state.tabPages.length);
-  if (typeof index === "object") {
-    ctx.error(index.error);
-    return undefined;
-  }
-  return index;
-}
-
 export const tabclose = defineEx({
   name: "tabclose",
   title: "タブページを閉じる",
+  english: "Close the tab page",
   abbrev: "tabc",
   bang: true,
   bar: true,
   args: "raw",
-  run(ctx, command) {
-    const index = pageOf(ctx, command.args);
-    if (index === undefined && command.args.trim() !== "") return;
-    ctx.session.apply(tabClose(ctx.session.state, { index }));
-  },
-});
-
-export const tabonly = defineEx({
-  name: "tabonly",
-  title: "ほかのタブページをすべて閉じる",
-  abbrev: "tabo",
-  bang: true,
-  bar: true,
-  args: "raw",
-  run(ctx, command) {
-    const index = pageOf(ctx, command.args);
-    if (index === undefined && command.args.trim() !== "") return;
-    ctx.session.apply(tabOnly(ctx.session.state, { index }));
-  },
+  run: (ctx, command) =>
+    void ctx.session.apply(
+      closeTabs(
+        ctx.session.state,
+        ctx.session.tabs(),
+        command.args,
+        command.bang,
+      ),
+    ),
 });
 
 /** `:tabn [N]` `:tabp [N]`: the argument is a count (`N`), not a page index with a sign. */
@@ -118,25 +99,27 @@ function countArg(ctx: ExContext, arg: string): number | undefined | false {
 export const tabnext = defineEx({
   name: "tabnext",
   title: "次のタブページ",
+  english: "Next tab page",
   abbrev: "tabn",
   bar: true,
   args: "raw",
   run(ctx, command) {
     const count = countArg(ctx, command.args);
     if (count === false) return;
-    ctx.session.apply(nextTab(ctx.session.state, count));
+    ctx.session.apply(nextTab(ctx.session.state, ctx.session.tabs(), count));
   },
 });
 
 function previous(ctx: ExContext, arg: string): void {
   const count = countArg(ctx, arg);
   if (count === false) return;
-  ctx.session.apply(previousTab(ctx.session.state, count));
+  ctx.session.apply(previousTab(ctx.session.state, ctx.session.tabs(), count));
 }
 
 export const tabprevious = defineEx({
   name: "tabprevious",
   title: "前のタブページ",
+  english: "Previous tab page",
   abbrev: "tabp",
   bar: true,
   args: "raw",
@@ -146,67 +129,72 @@ export const tabprevious = defineEx({
 export const tabNext = defineEx({
   name: "tabNext",
   title: "前のタブページ（:tabprevious と同じ）",
+  english: "Previous tab page (same as :tabprevious)",
   abbrev: "tabN",
   bar: true,
   args: "raw",
   run: (ctx, command) => previous(ctx, command.args),
 });
 
+function first(ctx: ExContext): void {
+  ctx.session.apply(showTab(ctx.session.state, ctx.session.tabs(), 0));
+}
+
 export const tabfirst = defineEx({
   name: "tabfirst",
   title: "最初のタブページ",
+  english: "First tab page",
   abbrev: "tabfir",
   bar: true,
   args: "none",
-  run: (ctx) => void ctx.session.apply(goToTab(ctx.session.state, 0)),
+  run: first,
 });
 
 export const tabrewind = defineEx({
   name: "tabrewind",
   title: "最初のタブページ（:tabfirst と同じ）",
+  english: "First tab page (same as :tabfirst)",
   abbrev: "tabr",
   bar: true,
   args: "none",
-  run: (ctx) => void ctx.session.apply(goToTab(ctx.session.state, 0)),
+  run: first,
 });
 
 export const tablast = defineEx({
   name: "tablast",
   title: "最後のタブページ",
+  english: "Last tab page",
   abbrev: "tabl",
   bar: true,
   args: "none",
   run(ctx) {
-    const { state } = ctx.session;
-    ctx.session.apply(goToTab(state, state.tabPages.length - 1));
+    const tree = ctx.session.tabs();
+    ctx.session.apply(showTab(ctx.session.state, tree, tree.tabs.length - 1));
   },
 });
 
 export const tabmove = defineEx({
   name: "tabmove",
   title: "タブページを指定した位置に移動する",
+  english: "Move the tab page to the given position",
   abbrev: "tabm",
   bar: true,
   args: "raw",
-  run(ctx, command) {
-    const { state } = ctx.session;
-    const to = tabMoveTarget(
-      command.args,
-      state.currentTab,
-      state.tabPages.length,
-    );
-    if (typeof to === "object") {
-      ctx.error(to.error);
-      return;
-    }
-    ctx.session.apply(tabMove(state, to));
-  },
+  run: (ctx, command) =>
+    void ctx.session.apply(
+      moveTab(ctx.session.state, ctx.session.tabs(), command.args),
+    ),
 });
 
 export const tabs = defineEx({
   name: "tabs",
-  title: "タブページとそのウィンドウの一覧",
+  title: "タブページとその中身の一覧",
+  english: "List tab pages and what they hold",
   bar: true,
   args: "none",
-  run: (ctx) => ctx.output(listTabs(ctx.session.state).join("\n"), ":tabs"),
+  run: (ctx) =>
+    ctx.output(
+      listTabs(ctx.session.state, ctx.session.tabs()).join("\n"),
+      ":tabs",
+    ),
 });

@@ -197,7 +197,7 @@ function moveChanges(ctx: MotionContext, by: number): Pos | undefined {
 
 export const changeOlder = defineMotion({
   id: "changeOlder",
-  keys: ["g;"],
+  keys: [],
   type: "exclusive",
   absolute: true,
   run: (ctx, _cursor, count) => moveChanges(ctx, -count),

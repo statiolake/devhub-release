@@ -20,7 +20,7 @@ import { parseGitHubItemUrl } from "../../model/github";
 import { worktreeDirectory } from "../../model/worktrees";
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
-import { IssueAssignmentSheet } from "./IssueAssignmentSheet";
+import { IssueAssignmentPicker } from "./IssueAssignmentPicker";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -122,7 +122,7 @@ function mount(overrides: Partial<PickerValue> = {}) {
   } as unknown as PickerValue;
   render(
     <PickerContext.Provider value={value}>
-      <IssueAssignmentSheet onDismiss={onDismiss} />
+      <IssueAssignmentPicker onDismiss={onDismiss} />
     </PickerContext.Provider>,
   );
   return {
@@ -169,7 +169,7 @@ function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
   } as unknown as PickerValue;
   const view = render(
     <PickerContext.Provider value={value}>
-      <IssueAssignmentSheet onDismiss={vi.fn()} />
+      <IssueAssignmentPicker onDismiss={vi.fn()} />
     </PickerContext.Provider>,
   );
   return {
@@ -177,7 +177,7 @@ function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
     rerender: (next: PickerValue) => {
       view.rerender(
         <PickerContext.Provider value={next}>
-          <IssueAssignmentSheet onDismiss={vi.fn()} />
+          <IssueAssignmentPicker onDismiss={vi.fn()} />
         </PickerContext.Provider>,
       );
     },
@@ -202,7 +202,7 @@ async function choose(dialogName: RegExp, rowName: string | RegExp) {
 async function answer(
   name: string | RegExp,
   text?: string,
-  modifiers: { altKey?: boolean; metaKey?: boolean } = {},
+  modifiers: { metaKey?: boolean } = {},
 ) {
   const dialog = await screen.findByRole("dialog", { name });
   if (text !== undefined) {
@@ -270,7 +270,6 @@ describe("assigning an Issue", () => {
         place: { kind: "local", path: "/projects/widget_128" },
         profileId: "claude",
         actionId: "implement",
-        split: false,
         presentation: "tui",
       });
     });
@@ -321,7 +320,7 @@ describe("assigning an Issue", () => {
     });
     expect(dialog).not.toHaveTextContent(/以前のセッションを続けて/u);
     expect(dialog).toHaveTextContent(
-      `エージェントはこのフォルダで起動します。${displayKeys("⌥↩")} でエディタの横に開き、${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`,
+      `エージェントはこのフォルダで起動します。${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`,
     );
   });
 
@@ -1332,7 +1331,6 @@ describe("going on with an earlier session", () => {
         profileId: "claude",
         // The Issue's action is still said, into the resumed session.
         actionId: "implement",
-        split: false,
         presentation: "tui",
         resume: "session-1",
       });

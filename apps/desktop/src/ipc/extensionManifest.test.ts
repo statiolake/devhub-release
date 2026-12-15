@@ -10,6 +10,7 @@ import {
 	type ExtensionManifest,
 	grantedAt,
 	HOST_SENSITIVE,
+	manifestRefusal,
 	parseHostGrants,
 	parseManifest,
 	partPlace,
@@ -31,7 +32,7 @@ function docker(): Record<string, unknown> {
 		name: "docker",
 		title: "Docker",
 		version: "1.2.0",
-		apiVersion: 3,
+		apiVersion: 4,
 		activation: ["startup", "language:rust"],
 		command: {
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
@@ -94,7 +95,6 @@ describe("validateManifest", () => {
 		expect(manifest.page).toEqual({
 			title: "Docker",
 			icon: "container",
-			placement: "side",
 		});
 		expect(manifest.command).toEqual({
 			part: "ui",
@@ -137,7 +137,6 @@ describe("validateManifest", () => {
 		expect(manifest.page).toEqual({
 			title: "Sample",
 			icon: "beaker",
-			placement: "side",
 		});
 		expect(manifest.parts.toolchain?.servers).toEqual([
 			{
@@ -176,8 +175,22 @@ describe("validateManifest", () => {
 
 	it("refuses another API version with the design's sentence", () => {
 		expect(refusals((m) => (m.apiVersion = 2))).toEqual([
-			`apiVersion: "docker" is written for DevHub's extension API 2, and this DevHub has API 3: it needs a release written for API 3`,
+			`apiVersion: "docker" is written for DevHub's extension API 2, and this DevHub has API 4: it needs a release written for API 4`,
 		]);
+	});
+
+	it("says another API version to the person in one Japanese sentence, which way it is", () => {
+		const problems = (api: number) => {
+			const result = validateManifest({ ...docker(), apiVersion: api });
+			if (result.ok) throw new Error("accepted");
+			return result.problems;
+		};
+		expect(manifestRefusal(problems(3), "me/copilot.devhub v0.10.0")).toBe(
+			"me/copilot.devhub v0.10.0 は拡張 API 3 向けです。この DevHub は API 4 です。API 4 向けの版に上げてください。",
+		);
+		expect(manifestRefusal(problems(5), "me/copilot.devhub v2.0.0")).toBe(
+			"me/copilot.devhub v2.0.0 は拡張 API 5 向けです。この DevHub は API 4 です。DevHub を更新してください。",
+		);
 	});
 
 	it("refuses text that is not JSON", () => {
@@ -273,14 +286,9 @@ describe("validateManifest", () => {
 			"parts.machine.node.exec[0]: must be absolute",
 		],
 		[
-			"an unknown placement",
-			(m) => (m.page.placement = "panel"),
-			"page.placement: must be editor or side",
-		],
-		[
-			"an editor page of an extension that is not an Editor extension",
+			"a page's placement (one placement: a pane of its own)",
 			(m) => (m.page.placement = "editor"),
-			"page.placement: only an Editor extension",
+			"page.placement: is not a manifest's any more: a page has one placement, a pane of its own, opened by show_page:<owner/repo> (or the extension's ex command) right of the focused pane; remove it",
 		],
 		[
 			"a chord in the manifest (keys are the person's, decision 13)",
@@ -326,7 +334,6 @@ describe("validateManifest", () => {
 			"a lower-case ex command",
 			(m) => {
 				m.editor = true;
-				m.page.placement = "side";
 				m.command.ex = "docker";
 			},
 			"command.ex: must be an ex command's name",
@@ -552,7 +559,7 @@ describe("validateManifest", () => {
 			refusals((m) => {
 				m.name = "";
 				m.parts.ui.main = "/x";
-				m.page.placement = "panel";
+				m.page.placement = "side";
 			}),
 		).toHaveLength(3);
 	});
@@ -887,7 +894,7 @@ describe("the API as messages", () => {
 
 describe("no when on the extension side", () => {
 	const NO_WHEN =
-		'is not a manifest\'s any more: whether a page is shown is the person\'s setting ([extensions."owner/repo"] page = "always" | "on_demand"), and a palette entry is listed wherever the extension runs; remove it';
+		"is not a manifest's any more: a page is shown when the person opens it (show_page:<owner/repo>, a pane of its own), and a palette entry is listed wherever the extension runs; remove it";
 
 	it("refuses files, a page's when and a palette entry's when, naming the fix", () => {
 		expect(
@@ -916,7 +923,6 @@ describe("no when on the extension side", () => {
 		expect(manifest.page).toEqual({
 			title: "Docker",
 			icon: "container",
-			placement: "side",
 		});
 		expect(manifest.command?.palette).toEqual([
 			{ id: "open", title: "Docker: Show Containers" },

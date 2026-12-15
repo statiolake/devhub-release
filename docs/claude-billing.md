@@ -2,10 +2,10 @@
 
 A Claude Agent in DevHub is one Agent with two backends:
 
-| backend | what runs | billed to |
-| --- | --- | --- |
-| **CLI** (as always) | the Claude CLI in stream-json `-p` mode, signed in to the plan | the plan's subscription: its 5-hour and weekly windows, then its extra usage if on |
-| **Agent SDK** | the public [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)'s `query()`, with the API key from DevHub's secret store | the linked Claude Console organization, as **Agent SDK usage** |
+| backend             | what runs                                                                                                                                            | billed to                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **CLI** (as always) | the Claude CLI in stream-json `-p` mode, signed in to the plan                                                                                       | the plan's subscription: its 5-hour and weekly windows, then its extra usage if on |
+| **Agent SDK**       | the public [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)'s `query()`, with the API key from DevHub's secret store | the linked Claude Console organization, as **Agent SDK usage**                     |
 
 Anthropic's help article on the plans' monthly API credits says they cover
 `claude -p` and the Agent SDK "when you run them yourself with an API key
@@ -35,18 +35,18 @@ of DevHub. Two ways put a session there:
   Agent SDK backend while the subscription is out. The record is
   `claude-backend.json`, kept across a restart; it goes when the Agent is
   switched back (or starts on the CLI after all: no key readable, the
-  monthly limit, the bridge's fallback). The band reads *On the API key until
-  Claude's subscription resets*.
+  monthly limit, the bridge's fallback). The band reads _On the API key until
+  Claude's subscription resets_.
 - **The profile** (`billingVia: "profile"`): a Claude profile hands its CLI
   a key, `secrets = { ANTHROPIC_API_KEY = "<name>" }` (or
   `ANTHROPIC_AUTH_TOKEN`, a gateway's token) in `[[agent_profiles]]`. Claude
   Code in `-p` mode bills that key on every turn. It is read off the profile
   the Agent was launched with (its copy, kept from the launch), by the
   variable's **name** only: the value, and which secret holds it, never
-  reach the snapshot. The band reads *On the API key its profile gives it*.
+  reach the snapshot. The band reads _On the API key its profile gives it_.
 
-Both say so on the Sidebar row's tag too. Only the switch disables *Continue
-in terminal* (the subscription is out); a profile's key goes with the
+Both say so on the Sidebar row's tag too. Only the switch disables _Continue
+in terminal_ (the subscription is out); a profile's key goes with the
 profile to the terminal.
 
 Not seen, because DevHub's launch does not say it: a key Claude Code finds by
@@ -73,7 +73,7 @@ was started with) and a Codex signed in with an API key.
   DevHub already resumes a stopped Agent when it resets
   (`[agents] resume_after_limit`), so by default it asks rather than spends:
   - `ask`: each Agent stopped at that limit carries a banner at the top of
-    its conversation, *Claude's 5-hour limit until HH:MM*, with
+    its conversation, _Claude's 5-hour limit until HH:MM_, with
     **「API で続ける」** (switch every Agent stopped at this limit to the API
     key now, and tell each to go on) and **「待つ」** (leave them for the
     reset). Both are plain buttons: Tab reaches them, Return or Space
@@ -148,8 +148,8 @@ The API backend is chosen (the weekly switch, a 5-hour stop on `auto`,
 is above 0 and the tracked spend is **below** it (`billingChoice`,
 `main/agent/claudeBilling.ts`):
 
-- **Limit 0**: never. Settings and the Usage popup say *limit reached ·
-  monthly limit $0*.
+- **Limit 0**: never. Settings and the Usage popup say _limit reached ·
+  monthly limit $0_.
 - **Tracked spend at the limit**: nothing switches to the API any more,
   Agents on it go back to the subscription (the CLI, same session) at their
   next idle point, a restart of an Agent recorded on API starts on the CLI,
@@ -161,14 +161,14 @@ organizations cannot use it (it answers 403 or 404), and it lands hours late.
 ### No credit left
 
 When a request on the API is refused because the organization has no credit
-left — a 400 `invalid_request_error` saying *Your credit balance is too low to
-access the Anthropic API…* (Claude Code: *Credit balance too low · Add
-funds: …*) — the adapter writes one fixed notice (`creditRefusal`,
+left — a 400 `invalid_request_error` saying _Your credit balance is too low to
+access the Anthropic API…_ (Claude Code: _Credit balance too low · Add
+funds: …_) — the adapter writes one fixed notice (`creditRefusal`,
 `CREDIT_EXHAUSTED_NOTICE`), the round reads it (`creditStop`), and the API is
 **unusable**: the allowance says no, Agents on it go back to the subscription
 when idle, no new session starts on it, the Orchestrator's `apiUsable` is
 false, and one notice says why. The Usage popup's API bar is full, solid red:
-*credit exhausted · API refused*.
+_credit exhausted · API refused_.
 
 It clears (`ApiSpend.current`) when the month rolls over, when a request on
 the API succeeds again (the tracked spend rises), after **6 hours**
@@ -180,7 +180,7 @@ DevHub also starts without it.
 
 `devhub --tell secrets set|delete` tells the app at once: the key probe
 forgets its answer, "no credit left" is re-checked, and the Usage popup and
-Settings' *Registered* redraw. A key added or removed by hand (the Keychain,
+Settings' _Registered_ redraw. A key added or removed by hand (the Keychain,
 the file) is seen within the probe's 30 seconds: the probe is asked every 30
 seconds while `api_switch` is on, and a changed answer redraws.
 
@@ -401,14 +401,14 @@ is an estimate — the key may be used elsewhere too — so the fill is
 `~41%`. Its title and aria label say it counts only DevHub's own use of the
 key.
 
-| State | Under the bar |
-| --- | --- |
-| No API key registered | `unavailable · requires API key (how…)` |
-| Limit $0 | `limit reached · monthly limit $0` (bar full, solid red) |
-| No credit left | `credit exhausted · API refused` (bar full, solid red) |
-| Tracked spend | `~$4.10 / $100 this month (DevHub)`, `· limit reached` at the limit |
+| State                 | Under the bar                                                       |
+| --------------------- | ------------------------------------------------------------------- |
+| No API key registered | `unavailable · requires API key (how…)`                             |
+| Limit $0              | `limit reached · monthly limit $0` (bar full, solid red)            |
+| No credit left        | `credit exhausted · API refused` (bar full, solid red)              |
+| Tracked spend         | `~$4.10 / $100 this month (DevHub)`, `· limit reached` at the limit |
 
-*(how…)* opens a small popover: a link to the Console page where the key is
+_(how…)_ opens a small popover: a link to the Console page where the key is
 made (platform.claude.com/settings/keys), and the command that registers it —
 on macOS `pbpaste | devhub --tell secrets set <api_key_secret>`, elsewhere
 the same without `pbpaste`, read from stdin (paste, Enter, Ctrl-D) — with a

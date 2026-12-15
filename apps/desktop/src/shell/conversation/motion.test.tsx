@@ -172,10 +172,8 @@ describe("under Reduce Motion", () => {
     expect(reducedIn(tokens)).toContain(".conversation-surface *");
     const reduced = reducedIn(css);
     for (const selector of [
-      ".conversation-activity-dots span",
       ".conversation-request-eyebrow::before",
       ".conversation-waiting-mark",
-      '.conversation-tool-mark[data-status="running"]::before',
       "details::details-content",
       ".conversation-dictation",
     ]) {

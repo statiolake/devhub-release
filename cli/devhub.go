@@ -32,22 +32,45 @@ type Caller struct {
 	Origin  string // DEVHUB_ORIGIN
 	Machine string // DEVHUB_MACHINE
 	Context string // DEVHUB_CONTEXT: the session's role and subject
-	// Pane is DevHub's id for the pane this runs in (DEVHUB_PANE): what
-	// `pane …` and `term …` read `self` as.
-	Pane string
+	// Tty is this process's controlling terminal (`/dev/pts/3`): the app
+	// finds the pane whose terminal it is, which `pane …` and `term …` read
+	// `self` as; an open from a pane's terminal goes over that pane. Asked
+	// for --tell and for an open.
+	Tty func() string
+}
+
+func (caller Caller) tty() string {
+	if caller.Tty == nil {
+		return ""
+	}
+	return caller.Tty()
 }
 
 // RequestFor is the control request for a parsed command.
 func RequestFor(command Command, cwd, home, marker string, caller Caller) (Request, bool) {
 	switch command.Kind {
 	case KindActivate:
-		return Request{Kind: "activate"}, true
-	case KindOpen:
+		// Typed in one of DevHub's terminals, an empty Editor over it, as
+		// `devhub <file>` opens a file there: the terminal and its marker
+		// are the open's. Anywhere else the app only comes to the front.
 		return Request{
+			Kind: "activate", Machine: caller.Machine,
+			Tty: caller.tty(), TerminalMarkerPath: marker,
+		}, true
+	case KindOpen:
+		request := Request{
 			Kind: "open", Path: ExpandPath(command.Path, cwd, home), Cwd: cwd,
 			Machine: caller.Machine, Origin: caller.Origin,
-			Position: command.Position, WaitMarkerPath: marker,
-		}, true
+			Position: command.Position, Tty: caller.tty(),
+		}
+		// --wait waits wherever the file opens; without it the marker is
+		// only for a file that opens over this command's own terminal.
+		if command.Wait {
+			request.WaitMarkerPath = marker
+		} else {
+			request.TerminalMarkerPath = marker
+		}
+		return request, true
 	case KindAddAgent:
 		args := command.Args
 		if args == nil {
@@ -68,7 +91,7 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		return Request{
 			Kind: "tell", Argv: command.Args, Cwd: cwd, Home: home,
 			Machine: caller.Machine, Origin: caller.Origin, Context: caller.Context,
-			Pane: caller.Pane,
+			Tty: caller.tty(),
 		}, true
 	}
 	return Request{}, false
@@ -92,6 +115,8 @@ type IO struct {
 	Cwd           string
 	Home          string
 	TempDir       string
+	// Tty reads the controlling terminal (controllingTerminal).
+	Tty func() string
 }
 
 func devhubMain(argv []string, env map[string]string, start time.Time) int {
@@ -102,6 +127,7 @@ func devhubMain(argv []string, env map[string]string, start time.Time) int {
 		Stdin: os.Stdin, StdinTerminal: isTerminal(os.Stdin),
 		Stdout: os.Stdout, Stderr: os.Stderr,
 		Cwd: cwd, Home: home, TempDir: os.TempDir(),
+		Tty: controllingTerminal,
 	}, os.Environ())
 	writeTrace(os.Stderr)
 	return code
@@ -138,7 +164,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		fmt.Fprintf(io_.Stderr, "DEVHUB_CONTROL_SOCKET is not set. Run %s to write a launcher that sets it.\n", InstallCommandHint)
 		return 1
 	}
-	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"], Pane: env["DEVHUB_PANE"]}
+	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"], Tty: io_.Tty}
 	var launcher Launcher
 	if caller.Machine == "" || caller.Machine == "local" {
 		launch, err := ParseLaunchCommand(env[LaunchCommandVariable])
@@ -154,7 +180,13 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		return runToolchain(command, socketPath, launcher, caller, io_)
 	}
 	marker := ""
-	if command.Kind == KindOpen && command.Wait {
+	// A marker for --wait, and for any open typed in a terminal — a bare
+	// `devhub` too, which is an empty Editor there: DevHub opens what is
+	// asked for from one of its own terminals over that terminal, and this
+	// command waits there until it is closed, as an editor run in a
+	// terminal does (EDITOR=devhub).
+	opens := command.Kind == KindOpen || command.Kind == KindActivate
+	if opens && (command.Wait || caller.tty() != "") {
 		made, err := CreateMarker(io_.TempDir)
 		if err != nil {
 			fmt.Fprintf(io_.Stderr, "devhub: %s\n", err)
@@ -237,7 +269,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 		fmt.Fprintln(io_.Stderr, response.Message)
 		return 1, nil
 	}
-	if marker == "" {
+	if marker == "" || !(command.Wait || response.Waiting) {
 		fmt.Fprintln(io_.Stdout, response.Message)
 		return 0, nil
 	}

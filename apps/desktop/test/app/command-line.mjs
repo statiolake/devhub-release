@@ -6,13 +6,14 @@
 // - `<D-q>:` opens the command line: the Editor's component in insert mode,
 //   its keys its own; a name that is no command comes back with why under
 //   it; `<C-c>` closes it; `<Tab>` puts a name from the table in the line,
-//   and one `<CR>` runs the command through the path its key takes (Settings opens);
+//   `<CR>` takes it and the next `<CR>` runs the command through the path
+//   its key takes (Settings opens);
 //   `<D-q>:` pressed in the Settings window brings the line to the front
 //   with the keys.
 // - There is one command line, and `:` and `<D-q>:` are two keys for it:
 //   in the Editor they are one key — the same line (`CommandLine.tsx`) in
 //   the same place (`lineLayer.ts`), the same markup, box and look, the
-//   same menu completing alike (typing never selects, `<C-n>` opens the
+//   same menu completing alike (typing never selects, `<C-x><C-o>` opens the
 //   menu with nothing selected, `<Tab>` selects and puts the item in the
 //   line, `<C-e>` puts back what was typed, `<CR>` runs the line as it
 //   reads), and the same effect: `<D-q>:w<CR>` writes the buffer. Outside
@@ -20,7 +21,7 @@
 //   in: an Editor's command is refused with why under the line. One
 //   history, whichever key and wherever; `@:` runs a DevHub line again as
 //   it ran; a DevHub command's `--help` is the Editor's output buffer by
-//   either key, and under the line where there is no Editor.
+//   either key, and an info notice where there is no Editor.
 // - A `global` binding to the person's own command (`user:` in
 //   `commands.ts`) runs it with its `args`, the same from the Editor and
 //   from the Sidebar; a binding to a command `commands.ts` does not have is
@@ -36,9 +37,11 @@
 //
 //   scripts/with-xvfb.sh node test/app/command-line.mjs   (after the build)
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -180,6 +183,38 @@ async function inDocument(expression) {
   );
 }
 
+/**
+ * What DevHub says its panes are, for a wait that timed out on the Editor's
+ * text: whether the window is there with the file, which the page's own
+ * markup cannot say once the probe is the thing that is wrong.
+ */
+function panesAsDevHubSaysThem(cwd) {
+  const told = spawnSync(
+    app.cliPath,
+    ["--tell", "pane", "list", "--workspace", cwd],
+    {
+      cwd,
+      env: app.cliEnv,
+      timeout: 10_000,
+    },
+  );
+  return `pane list (exit ${String(told.status)}): ${String(told.stdout).trim()} ${String(told.stderr).trim()}`;
+}
+
+/** `until`, and at its timeout what DevHub says of the panes as well. */
+async function untilWithPanes(what, cwd, check) {
+  try {
+    return await until(what, check);
+  } catch (error) {
+    const active = await inDocument(
+      `(() => { const e = document.activeElement; return e === null ? "none" : e.tagName + "." + e.className + " in " + (e.closest(".region")?.dataset.region ?? "-") + "/" + (e.closest(".region")?.dataset.of ?? "-"); })()`,
+    );
+    throw new Error(
+      `${error.message}; the keys are in ${String(active)}; ${panesAsDevHubSaysThem(cwd)}`,
+    );
+  }
+}
+
 async function until(what, check, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -292,7 +327,7 @@ async function inEditor(file = "src/core/core0.ts") {
   app.cli([file], paths.workspaceA);
   await until("the Editor with the keys", () =>
     inDocument(
-      `document.hasFocus() && [...document.querySelectorAll(".region[data-region='editor']:not([data-hidden]) .view-lines")].some((el) => el.getBoundingClientRect().width > 0) && document.activeElement?.closest("[data-region='editor']") != null`,
+      `document.hasFocus() && [...document.querySelectorAll(".region[data-of='editor']:not([data-hidden]) .view-lines")].some((el) => el.getBoundingClientRect().width > 0) && document.activeElement?.closest("[data-of='editor']") != null`,
     ),
   );
   key("Escape");
@@ -334,13 +369,16 @@ try {
   async function timedOpen() {
     await inDocument(`(() => {
       const now = () => performance.timeOrigin + performance.now();
-      window.__lineSeen = { painted: undefined, typed: undefined };
+      window.__lineSeen = { drawn: undefined, painted: undefined, typed: undefined };
       if (window.__lineWatch) return true;
       window.__lineWatch = true;
       const frame = () => {
         const seen = window.__lineSeen;
         const root = document.querySelector(".devhub-editor-cmdline");
         const field = root?.querySelector(".devhub-editor-cmdline-line");
+        // In the document (before its first paint): a wait before this is
+        // the key's way to the document, one after it the drawing.
+        if (seen.drawn === undefined && root) seen.drawn = now();
         if (seen.painted === undefined && field && field.querySelector(".view-lines")?.getBoundingClientRect().width > 0)
           seen.painted = now();
         if (seen.typed === undefined && field) {
@@ -371,10 +409,24 @@ try {
     );
     key("ctrl+c");
     await noLine();
-    return { paint: seen.painted - opened, typed: seen.typed - typed };
+    return {
+      paint: seen.painted - opened,
+      typed: seen.typed - typed,
+      drawn: seen.drawn - opened,
+    };
   }
 
   await test("the first <D-q>: after start is as immediate as every later one: drawn, and the key after it typed in it", async () => {
+    // After start: the tab's terminal has drawn (the document's
+    // `terminal:first-paint` mark). Until then main and the document are
+    // still starting, and a key typed then waits behind that work on its
+    // way to the document, as no later key does: that wait is the start's,
+    // not the first line's.
+    await until("the tab's terminal drawn, the start over", () =>
+      inDocument(
+        `performance.getEntriesByName("devhub:terminal:first-paint").length > 0`,
+      ),
+    );
     // The first open of the run, with nothing drawn by Monaco yet.
     const first = await timedOpen();
     const later = [];
@@ -418,7 +470,7 @@ try {
     await noLine();
   });
 
-  await test("<Tab> puts a name from the table in the line; one <CR> runs it as its key does", async () => {
+  await test("<Tab> puts a name from the table in the line; <CR> takes it and the next <CR> runs it as its key does", async () => {
     await open();
     type("open_settin");
     key("Tab");
@@ -427,8 +479,14 @@ try {
       offered.menu.some((row) => row.startsWith("open_settings")),
       JSON.stringify(offered.menu),
     );
-    // The item <Tab> selected is in the line: one <CR> runs it.
+    // The item <Tab> selected is in the line. <CR> takes it: the menu
+    // closes and nothing runs; the next <CR> runs the line.
     await lineSays("the name completed", (now) => now.text === "open_settings");
+    key("Return");
+    await lineSays(
+      "the candidate taken, the menu closed",
+      (now) => now.text === "open_settings" && now.menu.length === 0,
+    );
     key("Return");
     await noLine();
     await until("the Settings window, with the keys", () =>
@@ -471,7 +529,15 @@ try {
 
   await test("a binding to a command commands.ts does not have is said", async () => {
     key("ctrl+F8");
-    await until("the refusal said", async () => (await notified("nope")) > 0);
+    await until(
+      "the refusal said",
+      async () => (await notified("nope")) > 0,
+    ).catch(async (error) => {
+      // What was said instead, for whoever reads the failure.
+      throw new Error(
+        `${error.message}; the notices: ${JSON.stringify(await texts(".toast"))}`,
+      );
+    });
   });
 
   /**
@@ -491,8 +557,10 @@ try {
       "typed",
       (now) => now.text === "open_settin" && now.menu.length === 0,
     );
-    // <C-n> opens the menu: nothing selected, nothing put in the line
-    key("ctrl+n");
+    // <C-x><C-o> opens the menu: nothing selected, nothing put in the line
+    // (<C-n> with no menu is the history's next row)
+    key("ctrl+x");
+    key("ctrl+o");
     let now = await on("the menu, nothing selected", (n) => n.menu.length > 0);
     assert.deepEqual(now.selected, [], JSON.stringify(now));
     assert.equal(now.text, "open_settin");
@@ -610,6 +678,583 @@ try {
     );
   });
 
+  await test("the line runs in the page with the keys: an Editor window's Editor, else none", async () => {
+    const file = join(paths.workspaceA, "src", "core", "core2.ts");
+    // From the Sidebar: the keys leave it with the file's open, and go
+    // on with the tree's focus (they used to stay where the open put
+    // them, the tree's mark on another pane).
+    await onSidebar();
+    await inEditor("src/core/core2.ts");
+    // The Workspace on screen: the file opened in it.
+    const workspace = await until("the Workspace on screen", () =>
+      inDocument(
+        `window.devhub.getSnapshot().then((s) => s.selection.context.workspaceId)`,
+      ),
+    );
+    const act = (words) =>
+      inDocument(
+        `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)}).then(() => true)`,
+      );
+    /** The place of `of` the tree on screen draws, by its id. */
+    const paneOf = (of) =>
+      inDocument(
+        `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page[data-of='${of}']")].map((one) => one.dataset.pane)`,
+      );
+    const focusedIs = (of) =>
+      until(`the ${of} with the keys`, () =>
+        inDocument(
+          `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")?.dataset.of === "${of}"`,
+        ),
+      );
+    // The terminal the Workspace began with: gone to at the end.
+    const [first] = await paneOf("terminal");
+    assert.ok(first, "the Workspace's first terminal");
+    // A terminal beside the window, with the keys.
+    await act(["split", "right", "--focus"]);
+    await focusedIs("terminal");
+    await until("the terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page[data-of='terminal']") != null`,
+      ),
+    );
+    // The Editor's command, refused with why: no Editor has the keys.
+    await open();
+    type("write");
+    key("Return");
+    const refused = await lineSays(
+      "refused with why",
+      (now) => now.note.length > 0,
+    );
+    assert.deepEqual(refused.note, [
+      "write はエディタのコマンドです: ここにエディタはありません",
+    ]);
+    key("ctrl+c");
+    await noLine();
+    // A DevHub command runs.
+    const before = await notified("hello from a terminal");
+    await open();
+    type("user:hello from a terminal");
+    key("Return");
+    await until(
+      "the command's notice",
+      async () => (await notified("hello from a terminal")) > before,
+    );
+    await noLine();
+    // The window again, by the tree: its Editor's line, its buffer.
+    const [window] = await paneOf("editor");
+    assert.ok(window, "the Editor window's place");
+    await act(["focus", window]);
+    await focusedIs("editor");
+    await until("the window's frame with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest("[data-of='editor']") != null`,
+      ),
+    );
+    type("ggOwritten after the terminal");
+    key("Escape");
+    await open();
+    type("w");
+    key("Return");
+    await until("the window's buffer written", () =>
+      readFileSync(file, "utf8").startsWith("written after the terminal\n"),
+    );
+    await noLine();
+    // And an Editor command that lays windows out: a window beside it.
+    await open();
+    type("vs");
+    key("Return");
+    await until(
+      "two windows",
+      async () => (await paneOf("editor"))?.length === 2,
+    );
+    await noLine();
+    // One window again, for what follows.
+    await open();
+    type("close");
+    key("Return");
+    await until(
+      "one window",
+      async () => (await paneOf("editor"))?.length === 1,
+    );
+    // A move in the tree typed on the Sidebar takes the keys along.
+    await onSidebar();
+    await open();
+    type(`pane focus ${first}`);
+    key("Return");
+    await until("the first terminal's mark", () =>
+      inDocument(
+        `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")?.dataset.pane === "${first}"`,
+      ),
+    );
+    await until("the first terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page")?.dataset.pane === "${first}"`,
+      ),
+    );
+  });
+
+  await test("<D-q>v, s and c open the same as the pane with the keys: from an Editor window a window on its buffer, from a terminal a terminal in its folder", async () => {
+    /** The panes the tree on screen draws: id, kind, box, the mark. */
+    const panes = () =>
+      inDocument(
+        `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => { const box = one.getBoundingClientRect(); return { id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined, left: Math.round(box.left), top: Math.round(box.top), right: Math.round(box.right), bottom: Math.round(box.bottom) }; })`,
+      );
+    /** `<D-q>` and a key: the one more pane it opened, with the mark. */
+    const opens = async (stroke, what) => {
+      const before = await panes();
+      const from = before.find((one) => one.focused);
+      assert.ok(from, `a pane with the keys before ${what}`);
+      key("super+q");
+      key(stroke);
+      const after = await until(what, async () => {
+        const now = await panes();
+        const made = now?.filter(
+          (one) => !before.some((old) => old.id === one.id),
+        );
+        return made?.length === 1 && made[0].focused ? now : undefined;
+      });
+      const made = after.find(
+        (one) => !before.some((old) => old.id === one.id),
+      );
+      return { before, from, after, made };
+    };
+    /** `<D-q>x`: the pane with the keys closed. */
+    const closes = async (what) => {
+      const count = (await panes()).length;
+      key("super+q");
+      key("x");
+      await until(what, async () => (await panes())?.length === count - 1);
+    };
+    const origin = async (id) => (await panes()).find((one) => one.id === id);
+
+    // From an Editor window.
+    await inEditor("src/core/core3.ts");
+    const text = () =>
+      inDocument(
+        `document.activeElement?.closest(".region")?.querySelector(".view-lines")?.textContent ?? ""`,
+      );
+    const buffer = await until("the window's text", text);
+    /**
+     * The window with the keys draws the buffer `id`'s window draws: the
+     * same lines from the top, as many as each has room for (a line wraps
+     * at its window's width, so a narrower window draws fewer).
+     */
+    const sameAs = async (id) => {
+      const [mine, theirs] = await inDocument(
+        `[document.activeElement?.closest(".pane-page"), document.querySelector(".pane-page[data-pane='${id}']")].map((one) => one?.querySelector(".view-lines")?.textContent ?? "")`,
+      );
+      const length = Math.min(mine.length, theirs.length);
+      return length > 0 && mine.slice(0, length) === theirs.slice(0, length);
+    };
+    // `v` follows the tree's one rule for a split (`splitPlace`,
+    // `docs/design-language.md`): to the right while both halves keep
+    // 240, stacked under the pane once they would not. Both are met here:
+    // this window, one of several in its tab, is too narrow to halve; the
+    // terminal alone in a tab of its own, further down, is wide enough.
+    const LEAST = 240;
+    // A pane's cells round its half: within a cell or two of the line
+    // either answer is the rule's.
+    const NEAR = 24;
+    /** Where `v` put the pane it made: "right" or "under", as the rule says for the width it was asked from. */
+    const placedByRule = async (split) => {
+      const half = (split.from.right - split.from.left) / 2;
+      const from = await origin(split.from.id);
+      const where = JSON.stringify([split.from, from, split.made]);
+      if (split.made.left >= from.right - 2 && split.made.top === from.top) {
+        assert.ok(
+          half >= LEAST - NEAR,
+          `to the right though its half would be ${String(half)} wide: ${where}`,
+        );
+        return "right";
+      }
+      assert.ok(
+        split.made.top >= from.bottom - 2 && split.made.left === from.left,
+        `neither right of the pane nor under it: ${where}`,
+      );
+      assert.ok(
+        half < LEAST + NEAR,
+        `stacked though its half would be ${String(half)} wide: ${where}`,
+      );
+      return "under";
+    };
+    const narrow = await opens("v", "a window beside or under");
+    assert.equal(narrow.made.of, "editor");
+    assert.equal(
+      await placedByRule(narrow),
+      "under",
+      "a window too narrow to halve is stacked under",
+    );
+    await until("the new window with the keys, on the same buffer", () =>
+      sameAs(narrow.from.id),
+    );
+    const below = await opens("s", "a window below");
+    assert.equal(below.made.of, "editor");
+    const above = await origin(below.from.id);
+    assert.ok(
+      below.made.top >= above.bottom - 2 && below.made.left === above.left,
+      `below the window: ${JSON.stringify([above, below.made])}`,
+    );
+    await until("the window below on the same buffer", () =>
+      sameAs(below.from.id),
+    );
+    // A tab of its own: nothing of the old tab is drawn; `:tabnew`'s empty buffer.
+    const tab = await opens("c", "an Editor window in a new tab");
+    assert.equal(tab.made.of, "editor");
+    assert.deepEqual(
+      tab.after.map((one) => one.id),
+      [tab.made.id],
+    );
+    await until("an empty buffer", async () => (await text()) !== buffer);
+    // `<D-q>X` closes the tab: the old one again, its panes as they were.
+    key("super+q");
+    key("X");
+    await until("the first tab again", async () => {
+      const now = await panes();
+      return (
+        now?.length === tab.before.length &&
+        tab.before.every((old) => now.some((one) => one.id === old.id))
+      );
+    });
+    await closes("the window below closed");
+    await closes("the window to the right closed");
+
+    // From a terminal, in a folder it went to.
+    const folder = join(paths.workspaceA, "src");
+    const said = join(paths.root, "same-folder");
+    const first = (await panes()).find((one) => one.of === "terminal");
+    assert.ok(first, "a terminal of the tab");
+    await open();
+    type(`pane focus ${first.id}`);
+    key("Return");
+    await until("the terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page")?.dataset.pane === "${first.id}"`,
+      ),
+    );
+    type(`cd ${folder}`);
+    key("Return");
+    const pwd = async (name, what) => {
+      const file = `${said}-${name}`;
+      type(`pwd > ${file}`);
+      key("Return");
+      return until(what, () =>
+        existsSync(file) ? readFileSync(file, "utf8").trim() : undefined,
+      );
+    };
+    assert.equal(await pwd("origin", "the terminal's folder"), folder);
+    const beside = await opens("v", "a terminal to the right");
+    assert.equal(beside.made.of, "terminal");
+    // Right of it or under it, as its width says (this tab is crowded).
+    await placedByRule(beside);
+    await until("the new terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page")?.dataset.pane === "${beside.made.id}"`,
+      ),
+    );
+    assert.equal(await pwd("right", "the new terminal's folder"), folder);
+    const under = await opens("s", "a terminal below");
+    assert.equal(under.made.of, "terminal");
+    assert.ok(
+      under.made.top >= (await origin(beside.made.id)).bottom - 2,
+      "below the terminal",
+    );
+    const tabbed = await opens("c", "a terminal in a new tab");
+    assert.equal(tabbed.made.of, "terminal");
+    assert.deepEqual(
+      tabbed.after.map((one) => one.id),
+      [tabbed.made.id],
+    );
+    await until("the tab's terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page")?.dataset.pane === "${tabbed.made.id}"`,
+      ),
+    );
+    assert.equal(await pwd("tab", "the tab's terminal's folder"), folder);
+    // Alone in its tab the terminal is wide enough to halve: to the right.
+    const wide = await opens("v", "a terminal to the right of the tab's");
+    assert.equal(wide.made.of, "terminal");
+    assert.equal(
+      await placedByRule(wide),
+      "right",
+      "a terminal wide enough to halve splits to the right",
+    );
+    key("super+q");
+    key("X");
+    await until("the first tab again", async () =>
+      (await panes())?.some((one) => one.id === first.id),
+    );
+    await closes("the terminal below closed");
+    await closes("the terminal to the right closed");
+  });
+
+  await test("<D-q>V asks what opens to the right in the one picker: a row for each thing that can be made, an Agent of each profile among them, answered from the CLI too", async () => {
+    /** `devhub --tell pane …` as the person, from a terminal of DevHub's. */
+    const tell = (...words) =>
+      execFileSync(app.cliPath, ["--tell", "pane", ...words], {
+        cwd: paths.workspaceA,
+        env: { ...app.cliEnv, DEVHUB_ORIGIN: "local\tscratch\tnone" },
+        timeout: 30_000,
+      }).toString();
+    const terminals = () =>
+      inDocument(
+        `document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page[data-of='terminal']").length`,
+      );
+    await inEditor();
+    const before = await terminals();
+    key("super+q");
+    key("V");
+    const asked = await until("the question", () => {
+      const said = tell("asks");
+      return /pane answer (q\d+) (\S+)/u.exec(said) ?? undefined;
+    });
+    const rows = asked[2].split("|");
+    // A terminal, the profile's Agent as a row of its own (no second
+    // question), an Editor window; then what a pane may show again.
+    assert.ok(rows.includes("new:terminal"), asked[2]);
+    assert.ok(rows.includes("new:agent:fake"), asked[2]);
+    assert.ok(rows.includes("new:editor"), asked[2]);
+    assert.ok(!rows.includes("new:agent"), asked[2]);
+    tell("answer", asked[1], "new:terminal");
+    await until(
+      "a terminal more, to the right",
+      async () => (await terminals()) === before + 1,
+    );
+    assert.doesNotMatch(tell("asks"), /pane answer/u);
+    key("super+q");
+    key("x");
+    await until(
+      "the terminal closed",
+      async () => (await terminals()) === before,
+    );
+  });
+
+  await test("<D-q>b shows the file tree at the left edge of a tab of terminals alone; a file chosen opens in a new pane right of it; <D-q>b again takes the tree away", async () => {
+    const panes = () =>
+      inDocument(
+        `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => { const box = one.getBoundingClientRect(); return { id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined, left: Math.round(box.left), right: Math.round(box.right), height: Math.round(box.height), tree: one.querySelector(".devhub-editor-tree") !== null }; })`,
+      );
+    // The Workspace on screen and a file of its folder.
+    const root = await until("the Workspace's folder", () =>
+      inDocument(
+        `window.devhub.getSnapshot().then((s) => s.workspaces.find((one) => one.id === s.selection.context.workspaceId)?.root)`,
+      ),
+    );
+    const name = "tree-chosen.txt";
+    writeFileSync(join(root, name), "chosen in the tree\n");
+    // A tab of its own with a terminal alone.
+    const first = (await panes()).find((one) => one.of === "terminal");
+    assert.ok(first, "a terminal of the tab");
+    await open();
+    type(`pane focus ${first.id}`);
+    key("Return");
+    await until("the terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page")?.dataset.pane === "${first.id}"`,
+      ),
+    );
+    key("super+q");
+    key("c");
+    const alone = await until("a tab of one terminal", async () => {
+      const now = await panes();
+      return now?.length === 1 && now[0].of === "terminal" && now[0].focused
+        ? now[0]
+        : undefined;
+    });
+    // The tree: left of the terminal, as tall, with the keys.
+    key("super+q");
+    key("b");
+    // The panes glide to their places (`docs/pane-motion.md`): the tree is
+    // at the left edge once the terminal has stopped where it goes.
+    let before;
+    const shown = await until(
+      "the tree at the left edge, at rest",
+      async () => {
+        const now = await panes();
+        const tree = now?.find((one) => one.tree);
+        if (now?.length !== 2 || !tree?.focused) return undefined;
+        const places = JSON.stringify(now.map((one) => [one.left, one.right]));
+        const still = places === before;
+        before = places;
+        return still ? { now, tree } : undefined;
+      },
+    );
+    const terminal = shown.now.find((one) => one.id === alone.id);
+    assert.ok(terminal, "the terminal is still in the tab");
+    assert.ok(
+      shown.tree.right <= terminal.left + 2 &&
+        Math.abs(shown.tree.height - terminal.height) <= 2,
+      `left of the terminal, full height: ${JSON.stringify(shown.now)}`,
+    );
+    // The file, by the tree's filter, opens in a new pane right of the tree.
+    await until("the file listed", () =>
+      inDocument(
+        `[...document.querySelectorAll(".devhub-editor-tree-label")].some((one) => one.textContent === "${name}")`,
+      ),
+    );
+    type("/");
+    type(name);
+    key("Return");
+    // The filter leaves the folders and this file: the last row is it.
+    await until("the filter kept, the tree with the keys", () =>
+      inDocument(
+        `!document.activeElement?.matches("input") && [...document.querySelectorAll(".devhub-editor-tree-label")].at(-1)?.textContent === "${name}"`,
+      ),
+    );
+    type("G");
+    key("Return");
+    const opened = await until("the file in a pane of its own", async () => {
+      const now = await panes();
+      const window = now?.find((one) => one.of === "editor" && !one.tree);
+      return now?.length === 3 && window?.focused ? { now, window } : undefined;
+    });
+    assert.ok(
+      opened.window.left >= opened.now.find((one) => one.tree).right - 2,
+      `right of the tree: ${JSON.stringify(opened.now)}`,
+    );
+    await untilWithPanes("the file's text", root, () =>
+      inDocument(
+        `[...document.querySelectorAll(".region:not([data-hidden]) .view-lines")].some((one) => one.textContent.replace(/\\u00a0/g, " ").includes("chosen in the tree"))`,
+      ),
+    );
+    // `<D-q>b` from the window: the tree goes, the rest stays.
+    key("super+q");
+    key("b");
+    await until("the tree gone", async () => {
+      const now = await panes();
+      return now?.length === 2 && !now.some((one) => one.tree);
+    });
+    // The tab closed, for what follows.
+    key("super+q");
+    key("X");
+    await until("the first tab again", async () =>
+      (await panes())?.some((one) => one.id === first.id),
+    );
+  });
+
+  await test("devhub <file> typed in a terminal opens it over that terminal and waits; :q shows the terminal again and the command exits; EDITOR=devhub writes a commit message", async () => {
+    const panes = () =>
+      inDocument(
+        `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => ({ id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined }))`,
+      );
+    const root = await until("the Workspace's folder", () =>
+      inDocument(
+        `window.devhub.getSnapshot().then((s) => s.workspaces.find((one) => one.id === s.selection.context.workspaceId)?.root)`,
+      ),
+    );
+    const name = "over-terminal.txt";
+    const exit = join(root, "over-terminal.exit");
+    writeFileSync(join(root, name), "opened over the terminal\n");
+    rmSync(exit, { force: true });
+    // A tab of its own with a terminal alone, the keys in it.
+    const first = (await panes()).find((one) => one.of === "terminal");
+    assert.ok(first, "a terminal of the tab");
+    await open();
+    type(`pane focus ${first.id}`);
+    key("Return");
+    await until("the terminal with the keys", () =>
+      inDocument(
+        `document.activeElement?.closest(".pane-page")?.dataset.pane === "${first.id}"`,
+      ),
+    ).catch(async (error) => {
+      // Where the keys are instead, for whoever reads the failure.
+      throw new Error(
+        `${error.message}; wanted ${first.id}; the keys: ${await inDocument(
+          `(() => { const a = document.activeElement; return (a?.tagName ?? "none") + "." + (a?.className ?? "") + " in pane " + (a?.closest(".pane-page")?.dataset.pane ?? "none") + "; line: " + (document.querySelector(".devhub-editor-cmdline") !== null) + "; notes: " + [...document.querySelectorAll(".devhub-editor-cmdline-note, .toast")].map((n) => n.textContent).join(" | "); })()`,
+        )}; panes: ${JSON.stringify(await panes())}`,
+      );
+    });
+    key("super+q");
+    key("c");
+    const alone = await until("a tab of one terminal", async () => {
+      const now = await panes();
+      return now?.length === 1 && now[0].of === "terminal" && now[0].focused
+        ? now[0]
+        : undefined;
+    });
+    const overTerminal = (what) =>
+      untilWithPanes(what, root, async () => {
+        const now = await panes();
+        return now?.length === 1 && now[0].of === "editor" && now[0].focused
+          ? now[0]
+          : undefined;
+      });
+    const terminalBack = (what) =>
+      until(what, async () => {
+        const now = await panes();
+        return (
+          now?.length === 1 && now[0].id === alone.id && now[0].focused === true
+        );
+      });
+    // `devhub` on the terminal's PATH, as a person has it from "Install
+    // 'devhub' command in PATH" (the harness has none: without it the shell
+    // says 127 and nothing opens), and the terminal in the Workspace's
+    // folder (the tab's terminal opened in the folder of the one before it,
+    // wherever that one went).
+    const bin = join(paths.root, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "devhub"),
+      [
+        "#!/bin/sh",
+        `export DEVHUB_CONTROL_SOCKET=${JSON.stringify(app.cliEnv.DEVHUB_CONTROL_SOCKET)}`,
+        `export DEVHUB_LAUNCH_COMMAND='["/bin/false"]'`,
+        `exec ${JSON.stringify(app.cliPath)} "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    type(`export PATH=${bin}:$PATH; cd ${root}`);
+    key("Return");
+    // The file, typed in the terminal: an Editor window in the terminal's
+    // place, the command still waiting.
+    type(`devhub ${name}; echo $? > over-terminal.exit`);
+    key("Return");
+    await overTerminal("the file over the terminal");
+    await untilWithPanes("the file's text", root, () =>
+      inDocument(
+        `[...document.querySelectorAll(".region:not([data-hidden]) .view-lines")].some((one) => one.textContent.replace(/\\u00a0/g, " ").includes("opened over the terminal"))`,
+      ),
+    );
+    assert.equal(existsSync(exit), false, "the command waits for the window");
+    // `:q`: the terminal again, with the keys, and the command over.
+    type(":q");
+    key("Return");
+    await terminalBack("the terminal back in its place");
+    await until("the command's exit status", () =>
+      existsSync(exit) ? readFileSync(exit, "utf8").trim() === "0" : false,
+    );
+    // EDITOR=devhub: git waits on the window and takes what was written.
+    const repo = join(root, "over-terminal-repo");
+    rmSync(repo, { recursive: true, force: true });
+    execFileSync("git", ["init", "--quiet", repo]);
+    type(
+      `EDITOR=devhub git -C over-terminal-repo -c user.name=t -c user.email=t@example.invalid commit --allow-empty --quiet`,
+    );
+    key("Return");
+    await overTerminal("the commit message over the terminal");
+    type("ifrom the window");
+    key("Escape");
+    type(":wq");
+    key("Return");
+    await terminalBack("the terminal back after the commit");
+    await until("the commit with that message", () => {
+      try {
+        return (
+          execFileSync("git", ["-C", repo, "log", "-1", "--format=%s"], {
+            encoding: "utf8",
+          }).trim() === "from the window"
+        );
+      } catch {
+        return false;
+      }
+    });
+    key("super+q");
+    key("X");
+    await until("the first tab again", async () =>
+      (await panes())?.some((one) => one.id === first.id),
+    );
+  });
+
   await test("one history: a line typed after either key is recalled after the other, in the Editor and outside it", async () => {
     await inEditor();
     type(":");
@@ -620,13 +1265,14 @@ try {
     key("super+q");
     key("colon");
     await lineSays("the line", (now) => now.focused);
-    key("Up");
+    // The lines run before are the rows under the line, the newest
+    // first: <Down> chooses the first and <Tab> puts it in the line.
+    key("Down");
+    key("Tab");
     await lineSays(
       "the line typed after :, recalled",
       (now) => now.text === "user:hello by colon",
     );
-    // (The lines run before are above the one typed, as in Vim's
-    // command-line window: a new line is typed on the last.)
     key("ctrl+c");
     await noLine();
     key("super+q");
@@ -641,7 +1287,8 @@ try {
     await noLine();
     type(":");
     await lineSays("the line", (now) => now.focused);
-    key("Up");
+    key("Down");
+    key("Tab");
     await lineSays(
       "the line typed after <D-q>:, recalled",
       (now) => now.text === "user:hello by prefix",
@@ -650,12 +1297,17 @@ try {
     await noLine();
     await onSidebar();
     await open();
-    key("Up");
+    key("Down");
+    key("Tab");
     await lineSays(
       "the Editor's lines, recalled where there is no Editor",
       (now) => now.text === "focus_sidebar",
     );
-    key("Up");
+    key("ctrl+u");
+    await lineSays("the line empty again", (now) => now.text === "");
+    key("Down");
+    key("Down");
+    key("Tab");
     await lineSays(
       "and the one before",
       (now) => now.text === "user:hello by prefix",
@@ -708,7 +1360,7 @@ try {
     );
   });
 
-  await test("a DevHub command's --help: the Editor's output buffer by either key, under the line where there is no Editor", async () => {
+  await test("a DevHub command's --help: the Editor's output buffer by either key, an info notice where there is no Editor", async () => {
     await inEditor();
     const windows = () => inDocument("window.devhubEditorProbe.windows()");
     const usageBy = async (opening) => {
@@ -749,9 +1401,12 @@ try {
         ),
         "--help runs nothing",
       );
-      const usage = output.find((one) => !one.current)?.value;
+      const usage = output.find(
+        (one) => !one.current && one.value?.includes("open_settings"),
+      )?.value;
       // The output window closed again, for the next.
-      type(":only");
+      await open();
+      type("pane close next");
       key("Return");
       await until(
         "one window",
@@ -771,12 +1426,15 @@ try {
     await open();
     type("open_settings --help");
     key("Return");
-    const said = await lineSays(
-      "the usage under the line",
-      (now) => now.note.length > 0,
-    );
-    assert.deepEqual(said.note, [byColon]);
-    key("ctrl+c");
+    // No Editor to show it in: the usage is an info notice, and the line
+    // is closed (nothing is said under it).
+    await until("the usage as a notice", async () =>
+      (await texts(".toast-detail")).some((text) => text === byColon),
+    ).catch(async (error) => {
+      throw new Error(
+        `${String(error)}: ${JSON.stringify({ usage: byColon, notices: await texts(".toast-detail") })}`,
+      );
+    });
     await noLine();
   });
 
@@ -965,9 +1623,10 @@ try {
       // The next line has it back, the newest of the history.
       type(":");
       await lineSays("the next line, with the keys", (now) => now.focused);
-      key("Up");
+      key("Down");
+      key("Tab");
       await lineSays(
-        "the kept line back after <Up>",
+        "the kept line back, the first row of the history",
         (now) => now.text === "echo kept",
       );
     });

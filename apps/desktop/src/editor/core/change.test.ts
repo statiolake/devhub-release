@@ -94,14 +94,14 @@ describe("u and CTRL-R, a count repeats them", () => {
     v.isMode("normal");
   });
 
-  it("u with nothing to undo says so and fails", () => {
+  it("u with nothing to undo does nothing, says nothing, and fails", () => {
     const v = vim("|abc").keys("u");
     v.is("|abc");
-    expect(v.engine.message?.text).toBe("最古の変更です");
+    expect(v.engine.message).toBeUndefined();
     expect(v.engine.lastFailed).toBe(true);
-    expect(vim("|abc").keys("<C-r>").engine.message?.text).toBe(
-      "最新の変更です",
-    );
+    const redone = vim("|abc").keys("<C-r>");
+    expect(redone.engine.message).toBeUndefined();
+    expect(redone.engine.lastFailed).toBe(true);
   });
 
   it("u puts back the cursors the change started from; CTRL-R those it left", () => {

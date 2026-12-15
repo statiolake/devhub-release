@@ -38,7 +38,6 @@ import {
   type CloseInspectionProjection,
   type DisplayPath,
   type RuntimeId,
-  type SurfacePresentation,
   type WorkspaceId,
   type WorkspaceLocation,
 } from "./domain.js";
@@ -470,18 +469,14 @@ export class AppCoordinator {
       selectedPath: DisplayPath;
     }
   >();
-  // The presentation rides along with the profile from the moment the request
-  // is made until the Agent is in the model, because "open it beside the
-  // workbench" is part of that one request — not a second command that could
-  // arrive after the row already appeared somewhere else. The Agent's own
-  // presentation rides the same way, for the same reason, resolved against
+  // The Agent's presentation rides along with the profile from the moment
+  // the request is made until the Agent is in the model, resolved against
   // the profile as soon as there is one.
   private readonly resolvedProfiles = new Map<
     OperationId,
     {
       workspaceId: WorkspaceId;
       profile: AgentProfile;
-      presentation: SurfacePresentation;
       agentPresentation: AgentPresentation;
       name: string | undefined;
     }
@@ -500,7 +495,6 @@ export class AppCoordinator {
       workspaceId: WorkspaceId;
       agentId: AgentId;
       profile: AgentProfile;
-      presentation: SurfacePresentation;
       agentPresentation: AgentPresentation;
       name: string | undefined;
     }
@@ -511,6 +505,8 @@ export class AppCoordinator {
    * selected (`IntentFocus`). Cleared when the operation ends either way.
    */
   private readonly unfocused = new Set<OperationId>();
+  /** The Agent starts whose place the tree is making (`create_agent`'s `placed`). */
+  private readonly placedByTree = new Set<OperationId>();
   /** Opens the orchestrator's side asked for (`open_folder`'s `managed`). */
   private readonly orchestratorOpens = new Set<OperationId>();
   /** Opens the person made explicitly (`open_folder`'s `byPerson`). */
@@ -524,7 +520,6 @@ export class AppCoordinator {
   private readonly requestedPresentations = new Map<
     OperationId,
     {
-      presentation: SurfacePresentation;
       agentPresentation: AgentPresentation | undefined;
       /** The name it is started with (`create_agent`'s `name`). */
       name: string | undefined;
@@ -696,14 +691,7 @@ export class AppCoordinator {
     const beforeRevision = this.model.snapshot().revision;
     switch (intent.type) {
       case "select_context":
-        this.model.selectContext(
-          intent.context,
-          intent.presentation,
-          intent.reason,
-        );
-        return this.transitionOutcome(beforeRevision, id);
-      case "swap_split_focus":
-        this.model.swapSplitFocus();
+        this.model.selectContext(intent.context, intent.reason);
         return this.transitionOutcome(beforeRevision, id);
       case "navigate_history":
         this.model.navigateHistory(intent.direction);
@@ -732,12 +720,6 @@ export class AppCoordinator {
             intent.selectedPath,
           ),
         );
-        return this.transitionOutcome(beforeRevision, id);
-      case "resize_split":
-        this.model.setSplitRatio(intent.ratio);
-        return this.transitionOutcome(beforeRevision, id);
-      case "resize_orchestrator_board":
-        this.model.setBoardShare(intent.share);
         return this.transitionOutcome(beforeRevision, id);
       case "place_smart_buttons":
         this.model.placeSmartButtons(intent.presentation, intent.spot);
@@ -795,11 +777,11 @@ export class AppCoordinator {
         );
       case "create_agent":
         if (intent.focus === "none") this.unfocused.add(id);
+        if (intent.placed === true) this.placedByTree.add(id);
         return this.beginProfileResolution(
           intent.workspaceId,
           intent.profileId,
           intent.extraArgs ?? [],
-          intent.presentation,
           intent.agentPresentation,
           intent.resume,
           id,
@@ -847,7 +829,9 @@ export class AppCoordinator {
         );
         return this.transitionOutcome(beforeRevision, id);
       case "stop_agent":
-        return this.askAbout(intent.agentId, { kind: "stop" }, id);
+        return intent.force === true
+          ? this.forceAgentAct(intent.agentId, { kind: "stop" }, id)
+          : this.askAbout(intent.agentId, { kind: "stop" }, id);
       case "confirm_stop_agent":
         return this.confirmAgentAct(intent.confirmationId, "stop", id);
       case "retry_stop_agent":
@@ -896,20 +880,43 @@ export class AppCoordinator {
         this.emit({ kind: "snapshot", snapshot });
         return { kind: "updated", snapshot };
       }
-      case "side_area_shown":
-        this.model.showSideArea(intent.shown, {
-          ...(intent.workspaceId === undefined
-            ? {}
-            : { workspaceId: intent.workspaceId }),
-          ...(intent.tab === undefined ? {} : { tab: intent.tab }),
-          focus: intent.focus,
-        });
-        return this.transitionOutcome(beforeRevision, id);
-      case "resize_side_area":
-        this.model.resizeSideArea(intent.share);
-        return this.transitionOutcome(beforeRevision, id);
+      case "page_touched":
+      case "pages_handed_over": {
+        if (intent.type === "page_touched")
+          this.model.touchPage(
+            intent.workspaceId,
+            intent.of,
+            intent.page,
+            intent.agentId,
+          );
+        else this.model.handOverPages(intent.workspaceId, intent.of);
+        // Not persisted: a touch lasts a turn.
+        const snapshot = this.snapshot();
+        if (snapshot.revision === beforeRevision) {
+          this.emit({ kind: "noop" });
+          return { kind: "noop", snapshot };
+        }
+        this.emit({ kind: "snapshot", snapshot });
+        return { kind: "updated", snapshot };
+      }
+      case "terminal_labels_set": {
+        this.model.setTerminalLabels(intent.workspaceId, intent.labels);
+        // Not persisted: the facts are the PTY server's, read again after a
+        // launch, so a change is a snapshot and never a save.
+        const snapshot = this.snapshot();
+        if (snapshot.revision === beforeRevision) {
+          this.emit({ kind: "noop" });
+          return { kind: "noop", snapshot };
+        }
+        this.emit({ kind: "snapshot", snapshot });
+        return { kind: "updated", snapshot };
+      }
       case "terminal_layout_set":
-        this.model.setTerminalLayout(intent.workspaceId, intent.layout);
+        this.model.setTerminalLayout(
+          intent.workspaceId,
+          intent.layout,
+          intent.ended,
+        );
         return this.transitionOutcome(beforeRevision, id);
       case "keep_awake": {
         this.model.setKeepAwake(intent.on);
@@ -922,12 +929,6 @@ export class AppCoordinator {
         this.emit({ kind: "snapshot", snapshot });
         return { kind: "updated", snapshot };
       }
-      case "focus_pane":
-        this.model.focusPane(intent.target);
-        return this.transitionOutcome(beforeRevision, id);
-      case "cycle_pane_focus":
-        this.model.cyclePaneFocus(intent.direction);
-        return this.transitionOutcome(beforeRevision, id);
       case "window_closed":
         return this.detach("window_closed");
       case "quit":
@@ -1124,7 +1125,6 @@ export class AppCoordinator {
     workspaceId: WorkspaceId,
     profileId: AgentProfileId,
     extraArgs: readonly string[],
-    presentation: SurfacePresentation,
     agentPresentation: AgentPresentation | undefined,
     resume: string | undefined,
     id: OperationId,
@@ -1144,7 +1144,6 @@ export class AppCoordinator {
       id,
     );
     this.requestedPresentations.set(token.operationId, {
-      presentation,
       agentPresentation,
       name,
     });
@@ -1212,7 +1211,6 @@ export class AppCoordinator {
       workspaceId,
       profileId,
       [],
-      "full",
       presentation,
       session,
       id,
@@ -1257,6 +1255,18 @@ export class AppCoordinator {
       purpose: purposeOf(agent, act),
     });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
+  }
+
+  /** `act` done without `askAbout`'s question, which was asked elsewhere. */
+  private forceAgentAct(
+    agent: AgentId,
+    act: AgentAct,
+    id: OperationId,
+  ): IntentOutcome {
+    if (!this.model.agent(agent) || !this.model.workspaceForAgent(agent)) {
+      throw domainRefusal(DomainErrorCode.UnknownAgent);
+    }
+    return this.doAgentAct(agent, act, id);
   }
 
   /** The answer to `askAbout`'s question: `act` is the one it asked about. */
@@ -1604,6 +1614,7 @@ export class AppCoordinator {
     this.resolvedLocations.delete(id);
     this.requestedPresentations.delete(id);
     this.unfocused.delete(id);
+    this.placedByTree.delete(id);
     this.explicitOpens.delete(id);
     this.orchestratorOpens.delete(id);
     this.personOpens.delete(id);
@@ -1695,7 +1706,6 @@ export class AppCoordinator {
       if (!this.unfocused.delete(token.operationId))
         this.model.selectContext(
           { kind: "workspace", workspaceId: existing.id },
-          "full",
           reason,
         );
       const snapshot = this.snapshot();
@@ -1726,11 +1736,7 @@ export class AppCoordinator {
     // command line asked: then it is in the Sidebar, and nothing moves.
     const reason = this.openReason(token.operationId);
     if (!this.unfocused.delete(token.operationId))
-      this.model.selectContext(
-        { kind: "workspace", workspaceId },
-        "full",
-        reason,
-      );
+      this.model.selectContext({ kind: "workspace", workspaceId }, reason);
     const snapshot = this.snapshot();
     this.emit({ kind: "snapshot", snapshot });
     this.emit({ kind: "operation_completed", token });
@@ -1771,7 +1777,6 @@ export class AppCoordinator {
     this.resolvedProfiles.set(nextToken.operationId, {
       workspaceId,
       profile,
-      presentation: requested?.presentation ?? "full",
       agentPresentation,
       name: requested?.name,
     });
@@ -1857,7 +1862,6 @@ export class AppCoordinator {
       workspaceId,
       agentId,
       profile: resolved.profile,
-      presentation: resolved.presentation,
       agentPresentation: resolved.agentPresentation,
       name: resolved.name,
     });
@@ -1912,7 +1916,6 @@ export class AppCoordinator {
         target.agentId === agentId,
     );
     const profile = expected.profile;
-    const presentation = expected.presentation;
     this.launchProfiles.delete(token.operationId);
     const replaced = this.replacedByLaunch.get(token.operationId);
     this.replacedByLaunch.delete(token.operationId);
@@ -1924,15 +1927,16 @@ export class AppCoordinator {
     const focus = this.unfocused.delete(token.operationId)
       ? ("none" as const)
       : undefined;
+    const placed = this.placedByTree.delete(token.operationId);
     try {
       this.model.addAgent(
         workspaceId,
         agentId,
         profile,
         expected.agentPresentation,
-        presentation,
         focus,
         expected.name,
+        placed,
       );
     } catch (raw) {
       const error = refusal(raw);
@@ -1948,8 +1952,7 @@ export class AppCoordinator {
       });
       throw error;
     }
-    if (focus !== "none")
-      this.model.selectContext({ kind: "agent", agentId }, presentation);
+    if (focus !== "none") this.model.selectContext({ kind: "agent", agentId });
     const snapshot = this.snapshot();
     this.emit({ kind: "snapshot", snapshot });
     this.emit({ kind: "operation_completed", token });

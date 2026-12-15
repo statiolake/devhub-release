@@ -283,6 +283,8 @@ describe("the GitHub items", () => {
 					checks: "FAILURE",
 					additions: 120,
 					deletions: 8,
+					base: "develop",
+					headRepo: "someone/fork",
 				},
 			},
 		});
@@ -312,9 +314,16 @@ describe("the GitHub items", () => {
 			title: "#9",
 			additions: 120,
 			deletions: 8,
+			// Where it is to merge, and the repository its head is in.
+			base: "develop",
+			headRepo: "someone/fork",
 		});
-		// The query asks the size with the review state.
+		// The query asks the size with the review state, and the base and
+		// the head's repository of every pull request (workflows or none).
 		expect(run.asked[1]?.query).toContain("additions deletions");
+		expect(run.asked[1]?.query).toContain(
+			"baseRefName headRepository{ nameWithOwner }",
+		);
 		// From then on, one request a pass: the search, carrying the details.
 		expect(run.delays.at(-1)).toBe(90_000);
 		await run.next();

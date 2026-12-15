@@ -2,9 +2,11 @@
 // harness profile (`test/harness/app.mjs`: its own HOME, XDG directories, tmux
 // socket directory and user data, nothing of an enclosing tmux), a pane of
 // colour-coded lines, the wheel, and where the content is drawn, frame by
-// frame. One scroll is one motion: it moves one way only, a notch is one
-// glide (one picture taken from tmux, never a line first and the rest a round
-// trip later), and it rests exactly where tmux's copy mode is.
+// frame. The history is the view's own (the pty host's engine, `PtyView`;
+// tmux only holds the PTY). One scroll is one motion: it moves one way only,
+// a notch is one glide (one picture from the view, never a line first and
+// the rest a round trip later), it starts within two frames of the wheel,
+// and it rests on a whole row.
 //
 //   ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs     (after the app's build)
 //
@@ -215,52 +217,37 @@ try {
   const rect = await page.evaluate(
     "(() => { const r = document.querySelector('.control-grids').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()",
   );
-  /** tmux's view: the history line at its top, as pixels. */
-  const tmuxTop = () => {
-    // In copy mode its own copy's history (the live one grows under it).
-    const [mode, scroll, history, copied] = app
-      .tmux(
-        "display",
-        "-p",
-        "-t",
-        paneId,
-        "#{pane_mode}|#{scroll_position}|#{history_size}|#{copy_position_limit}",
-      )
-      .trim()
-      .split("|");
-    return mode === ""
-      ? Number(history) * ch
-      : (Number(copied) - Number(scroll)) * ch;
-  };
   const position = (s) => s.line * ch - s.at;
   const samples = () => page.evaluate("window.__samples.splice(0)");
   const settle = async () => {
-    // At rest: tmux and the page both still.
+    // At rest: the page still, and no ghost beside the canvas.
     let last = "";
     for (let i = 0; i < 40; i += 1) {
       await sleep(150);
-      const now = `${String(tmuxTop())}:${String(await page.evaluate("JSON.stringify(window.__sampleNow())"))}`;
+      const now = String(
+        await page.evaluate("JSON.stringify(window.__sampleNow())"),
+      );
       if (now === last) return;
       last = now;
     }
   };
   await settle();
   await samples();
-  // P and tmux's top differ by the rows above line 1 (the command's).
   const base = await page.evaluate("window.__sampleNow()");
   assert.ok(base, "no frame sampled");
-  const offset = position(base) - tmuxTop();
+  /** P: pixels from where the view stood at the bottom, before any scroll. */
+  const from = (s) => position(s) - position(base);
   /**
    * The frames a check counted, for its failure: each frame's time from the
-   * first, its place (P, from tmux's line 1) and the ghost's offset from the
-   * canvas (`-` when none is shown).
+   * first, its place (P) and the ghost's offset from the canvas (`-` when
+   * none is shown).
    */
   const told = (frames) =>
     `${String(frames.length)} frames: ` +
     frames
       .map(
         (s) =>
-          `${String(Math.round(s.t - frames[0].t))}ms P${String(Math.round(position(s) - offset))} g${s.ghost === null ? "-" : String(Math.round(s.ghost))}`,
+          `${String(Math.round(s.t - frames[0].t))}ms P${String(Math.round(from(s)))} g${s.ghost === null ? "-" : String(Math.round(s.ghost))}`,
       )
       .join(", ");
   const motion = (frames, dir) => {
@@ -280,9 +267,8 @@ try {
     }
     return shifts;
   };
-  // The new picture meets the old one where tmux's lines meet: a picture
-  // slid by other than tmux scrolled shows a jump at the seam (the lines
-  // that came while copy mode stood still, 20 past it), and snaps after.
+  // The new picture meets the old one where the lines meet: a picture slid
+  // by other than the view moved shows a jump at the seam.
   const seamless = (frames) => {
     for (const s of frames) {
       if (s.seam === null) continue;
@@ -295,13 +281,16 @@ try {
       );
     }
   };
+  /** At rest on a whole row, no ghost shown; its place (P). */
   const rests = async (name) => {
     const last = await page.evaluate("window.__sampleNow()");
-    assert.equal(
-      position(last) - offset,
-      tmuxTop(),
-      `${name}: rests off tmux's view`,
+    assert.equal(last.ghost, null, `${name}: a ghost still shown at rest`);
+    const rows = from(last) / ch;
+    assert.ok(
+      Math.abs(rows - Math.round(rows)) < 0.01,
+      `${name}: rests between rows, at P${String(from(last))}`,
     );
+    return from(last);
   };
   const wheel = (deltaY) =>
     page.send("Input.dispatchMouseEvent", {
@@ -312,51 +301,69 @@ try {
       deltaY,
     });
 
-  // The wheel drawn ahead of tmux (`copyAhead.ts`): the content has moved
-  // in the first frame after the wheel — the first notch into copy mode
-  // and those in it — not a round trip of tmux's later; and it rests on
-  // tmux's view as ever.
-  const firstFrame = (deltaY) =>
+  // The wheel's round trip to the view and back is inside two frames.
+  const soon = (deltaY) =>
     page.evaluate(`new Promise((resolve) => {
       const el = document.querySelector('.control-grids');
       const r = el.getBoundingClientRect();
-      // Where the content is: its sample's line and how far in, not its time.
       const at = () => { const s = window.__sampleNow(); return s ? s.line + ':' + s.at : ''; };
       const before = at();
       el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${String(deltaY)}, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true }));
-      requestAnimationFrame(() => setTimeout(() => resolve(at() !== before), 0));
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(at() !== before), 0)));
     })`);
+  const hops = () => {
+    try {
+      return app
+        .cli(["--tell", "debug", "keys"], paths.workspaceA)
+        .toString()
+        .split("\n")
+        .filter((line) => /wheel|scroll|frame|waits/u.test(line))
+        .slice(-20)
+        .join("\n");
+    } catch (failure) {
+      return `(debug keys failed: ${String(failure)})`;
+    }
+  };
   for (const [name, delta] of [
-    ["into copy mode", -120],
-    ["up in copy mode", -120],
-    ["down in copy mode", 120],
+    ["up from the bottom", -120],
+    ["up in the history", -120],
+    ["down in the history", 120],
   ]) {
-    const moved = await firstFrame(delta);
+    const moved = await soon(delta);
     await settle();
     await samples();
-    await check(`a notch ${name}: moves in the frame it comes in`, async () => {
-      assert.ok(moved, "nothing moved in the wheel's frame");
+    await check(`a notch ${name}: moves within two frames`, async () => {
+      // Where the round trip went, hop by hop: the page's wheel and frames,
+      // and the pty host's view (`devhub --tell debug keys`).
+      if (!moved)
+        assert.fail(`nothing moved two frames after the wheel:\n${hops()}`);
       await rests(name);
     });
   }
-  app.tmux("send-keys", "-t", paneId, "-X", "cancel");
-  await settle();
-  await samples();
+  // The three notches' hops, kept in the log beside the verdicts: what a
+  // notch costs at each hop on this machine, pass or fail.
+  console.log(
+    hops()
+      .split("\n")
+      .map((line) => `# ${line}`)
+      .join("\n"),
+  );
 
-  // Notches (a Linux wheel's 120 px): each one glide, one way, onto tmux.
+  // Notches (a Linux wheel's 120 px): each one glide, one way, onto a row.
   for (const [i, delta] of [-120, -120, -120, -120, 120, 120].entries()) {
+    const before = from(await page.evaluate("window.__sampleNow()"));
     await wheel(delta);
     await settle();
     const frames = await samples();
     const name = `notch ${String(i + 1)} (${delta < 0 ? "up" : "down"})`;
-    await check(`${name}: one glide, one way, onto tmux's view`, async () => {
-      assert.equal(
-        motion(frames, Math.sign(delta)),
-        1,
-        `shifts; tmux at P${String(tmuxTop())}; ${told(frames)}`,
-      );
+    await check(`${name}: one glide, one way, onto a row`, async () => {
+      assert.equal(motion(frames, Math.sign(delta)), 1, told(frames));
       seamless(frames);
-      await rests(name);
+      const after = await rests(name);
+      assert.ok(
+        Math.sign(after - before) === Math.sign(delta),
+        `${name}: did not move (${String(before)} to ${String(after)})`,
+      );
     });
   }
 
@@ -385,35 +392,46 @@ try {
     await settle();
     const frames = await samples();
     const name = `flick ${String(i + 1)} (peak ${String(flick.peak)} px/ms)`;
-    await check(`${name}: one way only, onto tmux's view`, async () => {
+    await check(`${name}: one way only, onto a row`, async () => {
       assert.ok(frames.length > 2, "no frames");
       motion(frames, -1);
       await rests(name);
     });
   }
 
-  // Output while copy mode is open, then the wheel down to its end: one
-  // glide down onto the live screen, past the lines that came meanwhile.
-  app.tmux("send-keys", "-t", paneId, "-X", "cancel");
-  await settle();
-  await wheel(-30);
+  // Output while the view is up in the history, then the wheel down to its
+  // end: one glide down onto the live screen, past the lines that came
+  // meanwhile.
+  await wheel(-120);
   await settle();
   const tty = app.tmux("display", "-p", "-t", paneId, "#{pane_tty}").trim();
-  let out = "";
+  // From the line's start: the prompt's line is written over, not wrapped.
+  let out = "\r";
   for (let n = LINES + 1; n <= LINES + 20; n += 1)
     out += `\x1b[48;2;${String(n % 256)};${String(n >> 8)};77m${String(n).padEnd(Number(cols))}\x1b[0m\r\n`;
   writeFileSync(tty, out);
   await sleep(500);
   await samples();
-  await wheel(240);
-  await settle();
-  const exit = await samples();
+  // Notch by notch, each let come to rest, until a notch moves no more.
+  const down = [];
+  let at = Number.NaN;
+  for (let i = 0; i < 200; i += 1) {
+    await wheel(240);
+    await settle();
+    down.push(await samples());
+    const now = from(await page.evaluate("window.__sampleNow()"));
+    if (now === at) break;
+    at = now;
+  }
   await check(
-    "leaving copy mode after output: one glide down, onto the live screen",
+    "down to the live screen after output: each notch one way, onto the lines that came",
     async () => {
-      assert.equal(motion(exit, 1), 1, `shifts; ${told(exit)}`);
-      seamless(exit);
-      await rests("leaving copy mode");
+      for (const frames of down) {
+        motion(frames, 1);
+        seamless(frames);
+      }
+      const rest = await rests("the live screen");
+      assert.equal(rest, 20 * ch, `rests at P${String(rest)}, not 20 rows on`);
     },
   );
   page.close();

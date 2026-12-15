@@ -21,8 +21,8 @@ import { useEffect, useRef, useState } from "react";
 import type { WorkspaceSnapshot } from "../../../ipc/appShell";
 
 /**
- * How long a ghost stands. The same number as the `row-exit` animation in
- * `shell.css`; the animation is what the person sees and this is only what
+ * How long a ghost stands. The same number as `--motion-base`, which the
+ * `row-exit` animation in `shell.css` runs for; the animation is what the person sees and this is only what
  * keeps the element alive long enough to finish it, so if one changes the
  * other has to.
  */

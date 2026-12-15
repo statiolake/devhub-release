@@ -288,6 +288,12 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
  * (`judge`), never the condition.
  */
 export type LoopNoticeFacts = Pick<LoopTask, "member" | "memberWorking"> & {
+  /**
+   * Its member's turn ended with background work still listed
+   * (`MemberState.background`): the illegal-waiting watch's, every
+   * `WAIT_CHECK_MS`, not `no_progress`.
+   */
+  readonly memberBackground?: boolean;
   readonly held?: Exclude<WaitReason, { kind: "off" }> | undefined;
 };
 
@@ -310,7 +316,9 @@ export function loopReads(
  * The loop's own condition for a task (`docs/orchestrator.md`, "Who is
  * told first"): no member while one is needed (`start_member`, the
  * leader's), or a member nobody moves (`no_progress`, the member's: its
- * marks the task's fingerprint, so a move is another event). None with a
+ * marks the task's fingerprint, so a move is another event; not while it
+ * left background work running: the illegal-waiting watch judges that,
+ * `memberBackground`). None with a
  * terminal agent, an unfollowed one, or held (a gate only stops
  * `no_progress`; a gated task with no member is not given one); none
  * known while it cannot be read (`loopReads`). Whether it is told is the
@@ -322,6 +330,8 @@ export function loopConditions(
   if (!loopReads(task) || task.held !== undefined) return undefined;
   if (task.member === "unfollowed") return undefined;
   if (task.memberWorking) return undefined;
+  if (task.member !== "none" && task.memberBackground === true)
+    return undefined;
   // A start already accepted or on its way is the member coming: asking
   // again starts a second one (`memberWorking`, above).
   return task.member === "none" ? "start_member" : "no_progress";

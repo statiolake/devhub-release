@@ -10,17 +10,20 @@
  * every region after it. `window/stacking.test.ts` holds this file to that.
  *
  * What may be over a shown page, and take its pointer: only a control the
- * person can see and means to use (the right area's chrome, a divider's
- * grab, a menu, a sheet, a toast). Nothing else is over a page, or it takes
- * no pointer there:
+ * person can see and means to use (a browser pane's chrome, a tree's strip,
+ * seam or placeholder, a menu, a sheet, a toast). Nothing else is over a
+ * page, or it takes no pointer there:
  * - the shell region's ground is under the pages (`--z-behind`, the
  *   `.surface` in `shell.css`), though it is positioned and comes later,
  *   and its layout box (`.app-shell-content`) takes no pointer;
  * - on macOS, a region shown is never the window's drag band (`no-drag`);
- * - a right area takes none where its page shows (`.region[data-region=side]`);
+ * - a Workspace's tree paints nothing under its places and takes no pointer
+ *   there (`.region[data-region=tree]`, `pane/panePage.css`), and a browser
+ *   pane's region takes none where its page shows
+ *   (`.region[data-of=browser]`);
  * - a region kept but not shown is `inert`;
  * - what is drawn over a page for the person to see (the Agent's cursor,
- *   the comment pins) takes none (`side.css`, `.browser-overlay`);
+ *   the comment pins) takes none (`pageHost.css`, `.browser-overlay`);
  * - a divider's drag shield (`window/dragShield.ts`) lasts the drag only.
  * `test/app/browser-clicks.mjs` presses the window and checks the page got it.
  */
@@ -43,6 +46,28 @@ body,
   overflow: hidden;
 }
 
+/* A pane's page is a card on the chrome (`docs/design-language.md`,
+   "Panes"): the region clips what the page draws to the card's corners. */
+.region[data-region="page"] {
+  border-radius: var(--radius-large);
+}
+
+/* The ground of a pane that was, while panes move (`paneGlide.ts`): its
+   card where it was seen, before every region in the document and so under
+   them all, taking no pointer. There for the motion only. */
+.pane-ghost {
+  position: absolute;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  pointer-events: none;
+}
+
+/* A glance's page that left, for its leaving: over the page that was
+   under it (it is earlier or later in the document as its name falls). */
+.region[data-leaving] {
+  z-index: var(--z-raised);
+}
+
 /* What a zoomed region draws (the Agent panes' zoom): the region's own box,
    in the zoom's pixels. */
 .region-zoomed {
@@ -57,9 +82,8 @@ body,
   content-visibility: hidden;
 }
 
-/* The Sidebar's resize handle straddles its trailing edge, over the content
-   beside it (`shell.css`, `.sidebar-resize-handle`), as every divider's grab
-   reaches over both neighbours. */
+/* The Sidebar's resize handle is the gap past its trailing edge
+   (`shell.css`, `.sidebar-resize-handle`), outside the region's box. */
 .region[data-region="sidebar"] {
   overflow: visible;
 }
@@ -94,10 +118,15 @@ body,
   z-index: var(--z-sidebar);
 }
 
-/* A right area lies over its browser's page: the pointer goes through it
-   where nothing of the area is drawn (its page slot), and reaches the page
-   (`side.css` gives the chrome and the empty states back their input). */
-.region[data-region="side"] {
+/* A Workspace's tree lies over every page its panes show, a browser
+   pane's region over its own, and a Workspace's Editor over its tree (its
+   windows are drawn in their places' slots; it draws only what floats):
+   the pointer goes through them where nothing is drawn (the places, the
+   page slot), and reaches what is under (`panePage.css`, `pageHost.css` and
+   `editor/page/editor.css` give what they draw back its input). */
+.region[data-region="tree"],
+.region[data-region="page"][data-of="browser"],
+.region[data-region="editor"] {
   pointer-events: none;
 }
 
@@ -106,7 +135,7 @@ body,
   height: 100%;
 }
 
-/* The browsers' pages: each placed over its right area's page slot
+/* The browsers' pages: each placed over its pane's page slot
    (`side/webviewLayer.ts`). A page not seen is laid out where it was, under
    the shell region's ground, taking no input: still drawn, so it goes on
    painting — its timers, `requestAnimationFrame`, a screenshot — while an
@@ -122,6 +151,9 @@ body,
   position: absolute;
   display: flex;
   pointer-events: auto;
+  /* The web content is clipped to the card's lower corners. */
+  overflow: hidden;
+  border-radius: 0 0 var(--radius-large) var(--radius-large);
   /* A browser's canvas: a page that paints no background of its own is on
      white, as in any browser, never on DevHub's ground (a guest draws
      transparent where its page draws nothing). */
@@ -138,10 +170,15 @@ body,
    press: made untouchable at the press, a page still heard the drag's first
    move over it (every run of the browser suite's divider test); from the
    hover, never. */
-body:is(.is-resizing-split, .is-resizing-rows, .is-resizing-sidebar)
+body:is(
+    .is-resizing-pane-row,
+    .is-resizing-pane-column,
+    .is-resizing-pane-move,
+    .is-resizing-sidebar
+  )
   #webviews
   > .browser-page,
-body:has(.split-divider:hover, .sidebar-resize-handle:hover)
+body:has(.pane-border:hover, .sidebar-resize-handle:hover)
   #webviews
   > .browser-page {
   pointer-events: none;

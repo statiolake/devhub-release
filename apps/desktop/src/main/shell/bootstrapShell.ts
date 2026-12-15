@@ -235,7 +235,7 @@ export async function bootstrapShell(
 	const socketPath = controlSocketPath(userDataPath);
 
 	const control = await startControlServer(socketPath, {
-		activate: () => controller.activateFromCli(),
+		activate: (request) => controller.activateFromCli(request),
 		open: (request) => controller.openFromCli(request),
 		waitEnded: (waitMarkerPath) => controller.waitEndedFromCli(waitMarkerPath),
 		addAgent: (profileId, args, cwd) =>

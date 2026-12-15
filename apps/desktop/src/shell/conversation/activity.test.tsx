@@ -99,11 +99,31 @@ describe("ActivityLine", () => {
     const slot = container.querySelector(".conversation-activity-slot");
     expect(slot).toBeEmptyDOMElement();
     expect(slot).toHaveAttribute("aria-hidden", "true");
+    // A turn whose start nothing recorded: what it does, and no time.
     rerender(
       <ActivityLine
         transcript={transcriptOf([put(user("u", "hi")), RUNNING])}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("思考中…0 秒");
+    expect(screen.getByRole("status")).toHaveTextContent(/^思考中…$/);
+  });
+
+  it("counts the time from the turn's recorded start, not from when it is drawn", () => {
+    const started: ConversationEvent = {
+      ...RUNNING,
+      at: Date.now() - 125_000,
+    };
+    render(
+      <ActivityLine
+        transcript={transcriptOf([
+          put(user("u", "hi")),
+          started,
+          put(tool("t", "Bash: sleep 300", { status: "running" })),
+        ])}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Bash を実行中…2 分 05 秒",
+    );
   });
 });

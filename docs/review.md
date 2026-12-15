@@ -4,7 +4,7 @@ Reviewing an Agent's changes beside it is an extension,
 **`statiolake/review-relay`** (its `devhub/` front-end; the core, the
 standalone viewer and the VS Code extension are released from the same
 tag). DevHub has no Review of its own and bundles none: the レビュー tab
-that was built in (`shell/side/ReviewTab.tsx`, `main/review/*`,
+that was built in (`shell/pageHost/ReviewTab.tsx`, `main/review/*`,
 `model/review.ts`) was removed when the extension did everything it did
 (RV4, [`editor-tasks.md`](editor-tasks.md)). How the extension is made,
 and what it takes from the API, is
@@ -28,16 +28,15 @@ version. Its release must be one written for this DevHub's extension API
 
 ## What it is in DevHub
 
-- **A side page**, レビュー, among the right area's tabs (ターミナル,
-  ブラウザ, エディタ and the extensions' pages,
-  [`window-and-pages.md`](window-and-pages.md)): the Workspace's changes as a
+- **A page**, レビュー, a pane of its own in the Workspace's layout tree
+  ([`decisions/layout.md`](decisions/layout.md)): the Workspace's changes as a
   diff, viewed marks and changed since viewed, and the person's comments,
-  sent to the Agent beside the area. What it draws in its page is the
+  sent to the Workspace's Agent. What it draws in its page is the
   extension's (its own frame); its README says what it shows and its keys.
 - **差分を開く** (`d`), a task entry (`command.task`): on the Orchestrator
   screen's task popover, and in the command line beside a task's Agent, for a
-  task with an open Workspace. It shows that Workspace's page with the
-  Review side page (`pages.show`), beside the task's Agent.
+  task with an open Workspace. It opens the Review page in that Workspace
+  (`pages.show`), right of the focused pane.
 - **Its command**, `show_page:statiolake/review-relay`, has no default
   key: the person binds it, as the old tab's `Cmd+Q Cmd+R` was bound:
 
@@ -50,6 +49,7 @@ version. Its release must be one written for this DevHub's extension API
 
   `show_review` went with the built-in tab; a binding that names it is
   refused, saying the command above.
+
 - **File links** in an Agent's conversation and `devhub:file` links
   beside one of the Workspace's Agents go to the extension when it takes
   them (`links.handleFile`), else to the Editor.
@@ -88,7 +88,7 @@ reads its storage:
   未確認のみ, the send mode, and every comment, pending or sent.
 - **Its viewed marks**, per diff, are handed to the extension in the same
   storage (the key `devhub-import`: `{ version: 1, ref, diffs: [{ scope,
-  marks: { path: blob | "-" } }] }`). The extension's `machine` part,
+marks: { path: blob | "-" } }] }`). The extension's `machine` part,
   when it starts on that Workspace, gives each diff's marks to its core's
   import, which copies each snapshot's content out of git, and then empties
   `diffs`. A path whose blob git no longer has is skipped and logged; a
@@ -109,6 +109,7 @@ reads its storage:
   newer, the person's since; its ref still goes). A file that is not JSON
   is moved aside (`review.json.unreadable-<ms>`) and said, as the tab did.
 - **The tab shown** on a Workspace (`side_tab = "review"` in the state
-  file) is read as the extension's page.
+  file) reads as the terminal's: a page is a pane now, opened by its
+  command.
 
 Nothing else reads the old shapes.

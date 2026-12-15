@@ -6,12 +6,15 @@
  * belongs to a Surface is drawn in that Surface, and drawn the same way in
  * every one of them — a reader who has seen one has seen them all.
  *
- * The shape is the Finder's empty view, not a card: a large quiet glyph, one
- * sentence, and at most a couple of actions. There is no heading-and-paragraph
- * layout here, because a Surface with nothing in it is not a document.
+ * The shape is the Finder's empty view, not a card: a large quiet glyph, what
+ * this is, one fact, and its button (one, but for a Workspace that cannot
+ * be reached, which is answered three ways). There is no
+ * second form inside it: what a bug report needs (`technical`) is the
+ * program's own words, so it goes to the log, never under the sentence.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Answers } from "./Answers";
+import { useEffect, useRef, type ReactNode } from "react";
 
 export interface SurfaceAction {
   readonly label: string;
@@ -38,6 +41,12 @@ function Frame({
 }) {
   const primary = useRef<HTMLButtonElement | null>(null);
 
+  // The program's own words, where a bug report finds them: the log.
+  useEffect(() => {
+    if (technical !== undefined && technical !== "")
+      console.error(`[devhub] ${title} ${technical}`);
+  }, [title, technical]);
+
   /**
    * The primary action takes the keyboard when the Surface appears.
    *
@@ -54,6 +63,17 @@ function Frame({
     primary.current?.focus();
   }, [title, message]);
 
+  const button = (action: SurfaceAction) => (
+    <button
+      key={action.label}
+      ref={action.primary ? primary : undefined}
+      type="button"
+      className="mac-button"
+      onClick={action.run}
+    >
+      {action.label}
+    </button>
+  );
   return (
     <div className="mac mac-empty" role={role} data-tone={tone}>
       <span className="mac-empty-glyph" aria-hidden="true">
@@ -61,56 +81,40 @@ function Frame({
       </span>
       <p className="mac-empty-title">{title}</p>
       {message ? <p className="mac-empty-message">{message}</p> : null}
-      {technical ? <TechnicalDetails text={technical} /> : null}
       {actions && actions.length > 0 ? (
-        <div className="mac-empty-actions">
-          {actions.map((action) => (
-            <button
-              key={action.label}
-              ref={action.primary ? primary : undefined}
-              type="button"
-              className={`mac-button${action.primary ? " default" : ""}`}
-              onClick={action.run}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
+        <Answers
+          className="mac-empty-actions"
+          by={{
+            // The one the pane offers first goes on; the others are beside it.
+            default: actions.filter((one) => one.primary).map(button),
+            alternative: actions.filter((one) => !one.primary).map(button),
+          }}
+        />
       ) : null}
     </div>
   );
 }
 
 /**
- * What a bug report needs and a reader usually does not: folded away, set in
- * monospace, selectable, and copied whole with one press.
+ * Something is on its way. One line, and the spinner that says so.
+ *
+ * `late`: for a wait that is usually over before it could be read (a pane
+ * just made, waiting for its terminal). Nothing is said until it has
+ * lasted `--motion-slower`; until then the surface is empty.
  */
-function TechnicalDetails({ text }: { readonly text: string }) {
-  const [copied, setCopied] = useState(false);
+export function Waiting({
+  label,
+  late,
+}: {
+  readonly label: string;
+  readonly late?: boolean;
+}) {
   return (
-    <details className="mac-empty-technical">
-      <summary>技術的な詳細</summary>
-      <pre className="mac-empty-technical-text">{text}</pre>
-      <button
-        type="button"
-        className="mac-button mac-empty-copy"
-        onClick={() => {
-          void navigator.clipboard?.writeText(text).then(
-            () => setCopied(true),
-            () => setCopied(false),
-          );
-        }}
-      >
-        {copied ? "コピーしました" : "コピー"}
-      </button>
-    </details>
-  );
-}
-
-/** Something is on its way. One line, and the spinner that says so. */
-export function Waiting({ label }: { readonly label: string }) {
-  return (
-    <div className="mac mac-empty" role="status">
+    <div
+      className="mac mac-empty"
+      role="status"
+      data-late={late === true ? "" : undefined}
+    >
       <span className="mac-spinner" aria-hidden="true" />
       <p className="mac-empty-message">{label}</p>
     </div>
@@ -132,7 +136,7 @@ export function Failure({
   readonly summary: string;
   readonly detail?: string;
   readonly actions?: readonly SurfaceAction[];
-  /** Identifiers and raw words for a bug report, folded under the actions. */
+  /** Identifiers and raw words for a bug report: written to the log. */
   readonly technical?: string;
 }) {
   return (

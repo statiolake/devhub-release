@@ -1,11 +1,11 @@
 /** `:b :bn :bp :bN :bf :br :bl :ls :files :buffers :bd :bw` through the command line. */
 
+import { oneWindow } from "../../testing/tree";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../../session/host";
 import { setModified } from "../../../session/buffers";
 import {
   currentWindow,
-  emptySession,
   ok,
   type Session,
   type Step,
@@ -20,7 +20,7 @@ function must(step: Step): Session {
 
 /** Buffers 1 "a", 2 "b", 3 "c" listed, the window on 1 (alternate: none). */
 function three() {
-  let s = must(openPath(must(emptySession("/work")), { path: "a" }));
+  let s = must(openPath(oneWindow(), { path: "a" }));
   s = must(openPath(s, { path: "b", tab: true }));
   s = must(openPath(s, { path: "c", tab: true }));
   const store = new SessionStore({ session: s, effects: [] });

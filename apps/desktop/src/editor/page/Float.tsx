@@ -43,7 +43,7 @@ import { BaseKeys } from "../../shell/surfaces/baseKeys";
 import { monaco } from "../monaco/load";
 import { readKey } from "../monaco/keys";
 import { resolveLanguage } from "../monaco/languageConfig";
-import type { Rect } from "../session/layout";
+import type { LayoutRect as Rect } from "../../model/windowLayout";
 import { box } from "./frames";
 import {
   FLOAT_KEYS_START,

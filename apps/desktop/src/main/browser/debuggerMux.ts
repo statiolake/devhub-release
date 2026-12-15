@@ -112,7 +112,15 @@ export type DevHubMethod =
 	| "DOM.resolveNode"
 	| "Runtime.callFunctionOn"
 	| "Runtime.releaseObject"
-	| "Page.captureScreenshot";
+	| "Page.captureScreenshot"
+	| "DOM.setFileInputFiles";
+
+/** A page's file chooser, held instead of a dialog while an Agent has the page. */
+export interface FileChooserOpened {
+	readonly backendNodeId: number;
+	readonly sessionId?: string;
+	readonly multiple: boolean;
+}
 
 /**
  * What hears an Agent's command before it goes (`DebuggerMux.onAgentCommand`):
@@ -148,6 +156,11 @@ export class DebuggerMux {
 	private clientCount = 0;
 	/** Whether focus emulation was last turned on on the attachment. */
 	private focusEmulated = false;
+	/** Whether file choosers were last intercepted on the attachment. */
+	private choosersHeld = false;
+	private readonly chooserListeners = new Set<
+		(chooser: FileChooserOpened) => void
+	>();
 	/** The attachment is the mux's own (not one it found already made). */
 	private attachedHere = false;
 	private readonly clientListeners = new Set<() => void>();
@@ -305,10 +318,21 @@ export class DebuggerMux {
 	async devhub(
 		method: DevHubMethod,
 		params: Readonly<Record<string, unknown>> = {},
+		sessionId?: string,
 	): Promise<unknown> {
 		if (this.target.isDestroyed()) throw new Error("the tab is closed");
 		this.ensureAttached();
-		return this.command(method, params);
+		return this.command(method, params, sessionId);
+	}
+
+	/**
+	 * Hear a file chooser the page opened while an Agent had it: Chromium
+	 * showed no dialog, and the chooser waits for files
+	 * (`DOM.setFileInputFiles`, through `devhub`).
+	 */
+	onFileChooser(listener: (chooser: FileChooserOpened) => void): () => void {
+		this.chooserListeners.add(listener);
+		return () => this.chooserListeners.delete(listener);
 	}
 
 	/** Hear the page's events as a client does, without sending as one: DevHub's own. */
@@ -347,7 +371,37 @@ export class DebuggerMux {
 		// The page has the focus while an Agent has it, and is as the
 		// window is once none has (`agentHold.ts`).
 		this.emulateFocus();
+		this.holdChoosers();
 		for (const listener of [...this.clientListeners]) listener();
+	}
+
+	/**
+	 * A page's file chooser is DevHub's while an Agent's client is open:
+	 * Chromium shows no dialog — nobody driving the page could answer one —
+	 * and tells `Page.fileChooserOpened` instead (`onFileChooser`). The
+	 * person's own click then gets a dialog of DevHub's
+	 * (`WorkspaceBrowserImpl.fileChooser`). With no client, Chromium's own.
+	 */
+	private holdChoosers(): void {
+		const held = this.clientCount > 0;
+		if (
+			held === this.choosersHeld ||
+			!this.attachedHere ||
+			this.target.isDestroyed() ||
+			!this.target.debugger.isAttached()
+		)
+			return;
+		this.choosersHeld = held;
+		void this.command("Page.enable", {})
+			.then(() =>
+				this.command("Page.setInterceptFileChooserDialog", { enabled: held }),
+			)
+			.catch((error: unknown) => {
+				console.warn(
+					"[devhub] browser: the page's file chooser was not taken over:",
+					error,
+				);
+			});
 	}
 
 	/** Focus emulation on while an Agent's client is open, off otherwise. */
@@ -379,6 +433,7 @@ export class DebuggerMux {
 		this.listeners.clear();
 		this.commandListeners.clear();
 		this.clientListeners.clear();
+		this.chooserListeners.clear();
 		this.detach();
 	}
 
@@ -398,6 +453,8 @@ export class DebuggerMux {
 			// — a raw CDP client gets it as Playwright would.
 			this.focusEmulated = false;
 			this.emulateFocus();
+			this.choosersHeld = false;
+			this.holdChoosers();
 		}
 		if (this.wired) return;
 		this.wired = true;
@@ -415,6 +472,17 @@ export class DebuggerMux {
 			}
 			if (verdict === "keep") return;
 			this.track(method, params, sessionId);
+			if (method === "Page.fileChooserOpened") {
+				const node = params["backendNodeId"];
+				if (typeof node === "number") {
+					const chooser: FileChooserOpened = {
+						backendNodeId: node,
+						...(sessionId.length === 0 ? {} : { sessionId }),
+						multiple: params["mode"] === "selectMultiple",
+					};
+					for (const listener of [...this.chooserListeners]) listener(chooser);
+				}
+			}
 			for (const listener of [...this.listeners]) {
 				listener(
 					method,

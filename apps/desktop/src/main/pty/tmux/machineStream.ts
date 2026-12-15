@@ -29,7 +29,7 @@ import {
 	quoteData,
 	type ControlEvent,
 	type TmuxId,
-} from "../../ptyHost/control/tmuxControl.js";
+} from "./tmuxControl.js";
 import type {
 	PtyEvent,
 	PtyInput,
@@ -37,8 +37,14 @@ import type {
 	PtySnapshot,
 	PtyStream,
 } from "../ptyServer.js";
-import { PANE_STATE, PANE_STATE_FIELDS, restoreSequence } from "./restore.js";
+import {
+	factsOf,
+	PANE_STATE,
+	PANE_STATE_FIELDS,
+	restoreSequence,
+} from "./restore.js";
 import { PTY_TARGET, sendsFor, type PtyMouseModes } from "./input.js";
+import type { PageFacts } from "../../../model/pageLabel.js";
 import { PTY_BELL_MESSAGE, PTY_DIED_MESSAGE, PTY_OPTION } from "./names.js";
 
 /** The control client's child, on pipes (`ptyHost/host.ts` starts it). */
@@ -62,7 +68,15 @@ export interface MachineStreamOptions {
 }
 
 const FIELD = "\u001f";
-const TITLES = "devhub-pty-title";
+/** The subscription that says a PTY's title, program in front or folder changed. */
+const FACTS = "devhub-pty-facts";
+const FACTS_FORMAT = `#{pane_current_command}${FIELD}#{pane_current_path}${FIELD}#{pane_title}`;
+
+/** `FACTS_FORMAT`'s value, read. */
+function readFacts(value: string): PageFacts {
+	const [command = "", cwd = "", ...title] = value.split(FIELD);
+	return { command, cwd, title: title.join(FIELD) };
+}
 const PANES_FORMAT = `#{pane_id}${FIELD}#{window_id}${FIELD}#{${PTY_OPTION}}`;
 const MOUSE_FORMAT =
 	"#{mouse_any_flag}#{mouse_button_flag}#{mouse_standard_flag}#{mouse_sgr_flag}";
@@ -95,6 +109,8 @@ export class TmuxMachineStream implements PtyStream {
 	readonly #subscribers = new Set<(event: PtyEvent) => void>();
 	/** Ids whose end was said: a window that closes after is not said again. */
 	readonly #exited = new Set<string>();
+	/** Ids this stream knew and whose PTY went: what is typed to one has no one to reach. */
+	readonly #went = new Set<string>();
 	#reading: Promise<void> | undefined;
 	#ended = false;
 	readonly #started: Promise<void>;
@@ -158,10 +174,22 @@ export class TmuxMachineStream implements PtyStream {
 	}
 
 	input(id: string, input: PtyInput): void {
-		const placed = this.#byId.get(id);
-		if (placed === undefined || this.#ended) return;
-		const target = `%${String(placed.pane)}`;
+		if (this.#ended) return;
+		const known = this.#byId.get(id);
 		void (async () => {
+			// A PTY made a moment ago (a pane split in a broadcasting tab, and
+			// a key right after) is one this stream has not read yet: it is
+			// read, in the order asked, and what was typed is its. One that
+			// ended has no one to type to; any other is said, never dropped.
+			const placed = known ?? (await this.#placed(id));
+			if (this.#ended || this.#went.has(id)) return;
+			if (placed === undefined) {
+				this.#o.anomaly(
+					`${input.kind} for PTY ${id} was not sent: no such PTY is running`,
+				);
+				return;
+			}
+			const target = `%${String(placed.pane)}`;
 			let mouse: PtyMouseModes = {
 				any: false,
 				button: false,
@@ -243,8 +271,23 @@ export class TmuxMachineStream implements PtyStream {
 			"-f",
 			`pause-after=${String(this.#o.pauseAfter ?? 2)}`,
 		]);
-		await this.#command(["refresh-client", "-B", `${TITLES}:%*:#{pane_title}`]);
+		await this.#command([
+			"refresh-client",
+			"-B",
+			`${FACTS}:%*:${FACTS_FORMAT}`,
+		]);
 		await this.#readPanes();
+	}
+
+	/**
+	 * Where a PTY this stream has not read is: after the reading under way,
+	 * which may have asked before it was made, and one more asked now.
+	 */
+	async #placed(id: string): Promise<Placed | undefined> {
+		await this.#started;
+		await this.#reading;
+		if (!this.#byId.has(id)) await this.#readPanes();
+		return this.#byId.get(id);
 	}
 
 	/** Which pane and window each PTY is, read again; one at a time. */
@@ -342,6 +385,7 @@ export class TmuxMachineStream implements PtyStream {
 			cols,
 			rows,
 			vt,
+			facts: factsOf(fields, FIELD),
 			alternate,
 			history: Math.max(0, capture.lines.length - rows),
 		};
@@ -412,10 +456,14 @@ export class TmuxMachineStream implements PtyStream {
 				return;
 			}
 			case "subscription-changed": {
-				if (event.name !== TITLES || event.pane === undefined) return;
+				if (event.name !== FACTS || event.pane === undefined) return;
 				const id = this.#byPane.get(event.pane);
 				if (id !== undefined)
-					this.#emit(id, { kind: "changed", id, title: event.value });
+					this.#emit(id, {
+						kind: "changed",
+						id,
+						facts: readFacts(event.value),
+					});
 				return;
 			}
 			case "exit":
@@ -453,6 +501,7 @@ export class TmuxMachineStream implements PtyStream {
 	/** A PTY's window is gone: its end, said once, and its place forgotten. */
 	#gone(id: string, placed: Placed): void {
 		this.#byId.delete(id);
+		this.#went.add(id);
 		if (this.#byPane.get(placed.pane) === id) this.#byPane.delete(placed.pane);
 		if (this.#byWindow.get(placed.window) === id)
 			this.#byWindow.delete(placed.window);

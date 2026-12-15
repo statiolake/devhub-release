@@ -1,4 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	openSync,
+	readFileSync,
+	readSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -77,20 +84,57 @@ describe("the decision log", () => {
 	describe("bounded: what finished work leaves does not grow", () => {
 		const lines = (dir: string) =>
 			readFileSync(join(dir, DECISIONS_FILE), "utf8").trim().split("\n");
+		/**
+		 * How many lines the file has, asked after every record: what was
+		 * appended since the last asking is read and counted, the whole file
+		 * only when it grew shorter (compacted). Reading it whole each time
+		 * was five thousand readings of a thousand lines and more: most of
+		 * this test's time, and past its budget on a loaded machine.
+		 */
+		const lineCounter = (dir: string) => {
+			const file = join(dir, DECISIONS_FILE);
+			let size = 0;
+			let count = 0;
+			return (): number => {
+				const now = statSync(file).size;
+				if (now < size) {
+					size = 0;
+					count = 0;
+				}
+				if (now > size) {
+					const added = Buffer.alloc(now - size);
+					const fd = openSync(file, "r");
+					try {
+						readSync(fd, added, 0, added.length, size);
+					} finally {
+						closeSync(fd);
+					}
+					for (const byte of added) if (byte === 0x0a) count += 1;
+					size = now;
+				}
+				return count;
+			};
+		};
 
 		it("keeps the newest DECISIONS_KEPT records, in memory and on disk, however many are made", () => {
 			const dir = makeTempDir("decisions-");
 			const said: string[] = [];
 			const log = DecisionLog.at(dir, (line) => said.push(line));
 			const made = 5 * DECISIONS_KEPT;
+			const onDisk = lineCounter(dir);
+			let most = 0;
 			for (let n = 1; n <= made; n++) {
 				const one = log.append(
 					{ kind: "answer", text: `決定 ${String(n)}`, summarizing: true },
 					n,
 				);
 				log.summarized(one.id, `決定: ${String(n)}`);
-				expect(lines(dir).length).toBeLessThanOrEqual(2 * DECISIONS_KEPT);
+				most = Math.max(most, onDisk());
+				if (most > 2 * DECISIONS_KEPT) break;
 			}
+			expect(most).toBeLessThanOrEqual(2 * DECISIONS_KEPT);
+			// The count is the file's own: read whole, it says the same.
+			expect(onDisk()).toBe(lines(dir).length);
 			const all = log.search({ limit: Number.MAX_SAFE_INTEGER });
 			expect(all).toHaveLength(DECISIONS_KEPT);
 			expect(all[0]?.id).toBe(made);

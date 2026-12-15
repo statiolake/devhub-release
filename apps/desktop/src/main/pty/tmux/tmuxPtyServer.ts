@@ -9,12 +9,16 @@
  * (`boundary.test.ts` holds the line).
  */
 
+import { posix } from "node:path";
+import { readLayout } from "../../../model/layoutTree.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import type { TmuxTerminalRuntime } from "../../terminal/tmux.js";
+import type { PtyWindow, TmuxTerminalRuntime } from "../../terminal/tmux.js";
 import type {
+	AdoptedTab,
 	PtyInfo,
 	PtyInput,
 	PtyListing,
+	PtyProcesses,
 	PtyServer,
 	PtySignal,
 	PtySize,
@@ -24,7 +28,8 @@ import type {
 } from "../ptyServer.js";
 import type { RuntimeId } from "../../runtime/runtime.js";
 import { sendsFor } from "./input.js";
-import { PANE_STATE, restoreSequence } from "./restore.js";
+import { factsOf, PANE_STATE, restoreSequence } from "./restore.js";
+import { FIELD_SEPARATOR } from "../../terminal/command.js";
 
 /** How much history a snapshot carries above the screen. */
 export const SNAPSHOT_HISTORY = 2000;
@@ -34,6 +39,31 @@ export function tmuxPtyServers(
 	runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>,
 ): (machine: RuntimeId) => Promise<PtyServer> {
 	return async (machine) => new TmuxPtyServer(await runtimeFor(machine));
+}
+
+/** A PTY window as the port says a PTY. */
+function ptyInfoOf(window: PtyWindow): PtyInfo {
+	return {
+		id: window.id,
+		kind: window.kind,
+		workspaceId: window.workspaceId,
+		pid: window.pid,
+		cols: window.cols,
+		rows: window.rows,
+		activity: window.activity,
+		command: window.command,
+		written: window.written,
+		cwd: window.cwd,
+		tty: window.tty,
+		...(window.argv === undefined ? {} : { argv: window.argv }),
+		title: window.title,
+		...(window.exited === undefined ? {} : { exited: window.exited }),
+		...(window.shell === undefined
+			? {}
+			: { shell: posix.basename(window.shell) }),
+		...adoptedOf(window.from),
+		...(window.context === undefined ? {} : { context: window.context }),
+	};
 }
 
 export class TmuxPtyServer implements PtyServer {
@@ -59,21 +89,16 @@ export class TmuxPtyServer implements PtyServer {
 		cancel = new CancellationToken(),
 	): Promise<PtyListing> {
 		const listing = await this.runtime.ptyList(screensOf, cancel);
-		const ptys: PtyInfo[] = listing.windows.map((window) => ({
-			id: window.id,
-			kind: window.kind,
-			workspaceId: window.workspaceId,
-			pid: window.pid,
-			cols: window.cols,
-			rows: window.rows,
-			activity: window.activity,
-			command: window.command,
-			cwd: window.cwd,
-			...(window.argv === undefined ? {} : { argv: window.argv }),
-			title: window.title,
-			...(window.exited === undefined ? {} : { exited: window.exited }),
-		}));
-		return { ptys, screens: listing.screens };
+		return { ptys: listing.windows.map(ptyInfoOf), screens: listing.screens };
+	}
+
+	async processes(cancel = new CancellationToken()): Promise<PtyProcesses> {
+		const read = await this.runtime.ptyProcesses(cancel);
+		return {
+			server: read.serverPid,
+			clients: read.clients,
+			ptys: read.windows.map(ptyInfoOf),
+		};
 	}
 
 	async resize(
@@ -124,6 +149,7 @@ export class TmuxPtyServer implements PtyServer {
 			cols,
 			rows,
 			vt: new TextEncoder().encode(restoreSequence(lines, fields)),
+			facts: factsOf(fields, FIELD_SEPARATOR),
 			alternate,
 			history: Math.max(0, lines.length - rows),
 		};
@@ -148,5 +174,51 @@ function windowSpec(spec: PtySpec) {
 		...(spec.command === undefined ? {} : { command: spec.command }),
 		...(spec.size === undefined ? {} : { size: spec.size }),
 		keepAfterExit: spec.keepAfterExit,
+		...(spec.title === undefined ? {} : { title: spec.title }),
+		...(spec.context === undefined ? {} : { context: spec.context }),
+	};
+}
+
+/**
+ * The tab a terminal pane was in before it moved (`ptyAdoptTerminals`), as
+ * it was written; nothing when there is none or it does not read, and the
+ * pane then comes back as a tab of its own.
+ */
+export function adoptedOf(from: string | undefined): {
+	readonly adopted?: AdoptedTab;
+} {
+	if (from === undefined) return {};
+	let value: unknown;
+	try {
+		value = JSON.parse(from);
+	} catch {
+		return {};
+	}
+	if (typeof value !== "object" || value === null) return {};
+	const tab = value as Record<string, unknown>;
+	const { group, order, active, focused, zoomed } = tab;
+	if (
+		typeof group !== "string" ||
+		typeof order !== "number" ||
+		typeof active !== "boolean" ||
+		typeof focused !== "string" ||
+		(zoomed !== undefined && typeof zoomed !== "string")
+	)
+		return {};
+	const read = readLayout({
+		tabs: [{ root: tab["root"], focused }],
+		active: 0,
+	});
+	const root = read?.tabs[0]?.root;
+	if (root === undefined) return {};
+	return {
+		adopted: {
+			group,
+			order,
+			active,
+			focused,
+			...(zoomed === undefined ? {} : { zoomed }),
+			root,
+		},
 	};
 }

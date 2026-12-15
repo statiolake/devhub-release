@@ -55,7 +55,8 @@ export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
           <span>{message}</span>
           <button
             type="button"
-            className="mac-button plain"
+            className="mac-button"
+            data-kind="quiet"
             onClick={() => {
               setMessage(undefined);
             }}

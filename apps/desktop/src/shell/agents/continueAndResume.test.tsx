@@ -97,7 +97,6 @@ function pane() {
       workspaceId="workspace-1"
       label="Claude 1"
       cli="Claude"
-      appearance={undefined}
       hidden={false}
     />,
   );
@@ -112,12 +111,20 @@ describe("/resume inside a GUI Agent", () => {
     ).toBeInTheDocument();
     expect(bridge.listSessions).toHaveBeenLastCalledWith("agent-1", "here");
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "すべてのプロジェクト" }),
-    );
+    // The scope is one segmented control: the chosen one is the checked radio.
+    expect(
+      screen.getByRole("radio", { name: "このプロジェクト" }),
+    ).toBeChecked();
+    const everywhere = screen.getByRole("radio", {
+      name: "すべてのプロジェクト",
+    });
+    fireEvent.click(everywhere);
     const other = await screen.findByRole("option", {
       name: /Another project's work/,
     });
+    expect(
+      screen.getByRole("radio", { name: "すべてのプロジェクト" }),
+    ).toBeChecked();
     expect(bridge.listSessions).toHaveBeenLastCalledWith(
       "agent-1",
       "everywhere",

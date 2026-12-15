@@ -103,6 +103,7 @@ function workspace(
     canCreateAgent: true,
     lastAgentId: undefined,
     terminals: { status: "idle", unread: undefined },
+    terminalLabels: {},
     paneTree: { kind: "content" },
     paneTerminals: [],
   } as unknown as WorkspaceSnapshot;
@@ -112,11 +113,10 @@ function snapshotOf(workspaces: readonly WorkspaceSnapshot[]): AppSnapshot {
   return {
     schemaVersion: 1,
     revision: 1,
-    selection: { context: { kind: "global" }, presentation: "full" },
+    selection: { context: { kind: "global" } },
     layout: { kind: "unavailable" },
     workspaces,
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     editorHost: { kind: "ready" },
     history: { canGoBack: false, canGoForward: false },
@@ -829,45 +829,6 @@ describe("an Agent's terminal, across the wire", () => {
     expect(unread(true)).toBeDefined();
   });
 
-  it("projects the right area: shown, its share, its Workspace's tab, and what is on screen", async () => {
-    const model = await withAgent();
-    const workspaceId = model.agent(AG)!.workspaceId;
-    model.showSideArea(true, { workspaceId, tab: "browser", focus: true });
-    model.resizeSideArea(0.3);
-    const wire = snapshotWire(
-      model.snapshot(),
-      "ready",
-      () => undefined,
-      () => undefined,
-      () => false,
-    );
-    expect(wire.sideShown).toBe(true);
-    expect(wire.sideShare).toBe(0.3);
-    expect(wire.visibleSide).toEqual({ workspaceId, tab: "browser" });
-    expect(wire.sideFocus).toBe(true);
-    expect(wire.workspaces.find((one) => one.id === workspaceId)?.sideTab).toBe(
-      "browser",
-    );
-  });
-
-  it("says nothing of a right area that is hidden, at its default, on its terminal", async () => {
-    const model = await withAgent();
-    const wire = snapshotWire(
-      model.snapshot(),
-      "ready",
-      () => undefined,
-      () => undefined,
-      () => false,
-    );
-    expect(wire.sideShown).toBeUndefined();
-    expect(wire.sideShare).toBeUndefined();
-    expect(wire.visibleSide).toBeUndefined();
-    expect(wire.sideFocus).toBeUndefined();
-    expect(wire.workspaces.every((one) => one.sideTab === undefined)).toBe(
-      true,
-    );
-  });
-
   it("takes an Agent's metadata and its way back to DevHub's label, and refuses a pair it could not keep", () => {
     const meta = (key: unknown, value?: unknown) =>
       intentFromWire({
@@ -926,25 +887,6 @@ describe("an Agent's terminal, across the wire", () => {
     expect(() => workspace(false)).toThrow(InvalidIntent);
   });
 
-  it("takes the right area's divider and its button, and refuses what they could not be", () => {
-    const resize = (share: unknown) =>
-      intentFromWire({ type: "resize_side_area", share } as AppIntentWire);
-    expect(resize(0.3)).toEqual({ type: "resize_side_area", share: 0.3 });
-    expect(() => resize(0.95)).toThrow(InvalidIntent);
-    expect(() => resize("0.5")).toThrow(InvalidIntent);
-    const shown = (value: unknown) =>
-      intentFromWire({
-        type: "side_area_shown",
-        shown: value,
-      } as AppIntentWire);
-    expect(shown(true)).toEqual({
-      type: "side_area_shown",
-      shown: true,
-      focus: false,
-    });
-    expect(() => shown("yes")).toThrow(InvalidIntent);
-  });
-
   it("takes the Keep awake switch, and refuses what it could not be", () => {
     const keep = (value: unknown) =>
       intentFromWire({ type: "keep_awake", on: value } as AppIntentWire);
@@ -969,12 +911,14 @@ describe("the Orchestrator pane's intents", () => {
       reason: "explicit",
       drawn: true,
     });
-    expect(
+    // The board's Terminal tab is no view any more: its Workspace's
+    // terminals are ordinary tabs.
+    expect(() =>
       intentFromWire({
         type: "show_orchestrator_view",
         view: { kind: "terminal" },
-      }),
-    ).toEqual({ type: "show_orchestrator_view", view: { kind: "terminal" } });
+      } as never),
+    ).toThrow();
     expect(intentFromWire({ type: "leave_orchestrator_view" })).toEqual({
       type: "leave_orchestrator_view",
     });

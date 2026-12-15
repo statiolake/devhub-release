@@ -21,10 +21,14 @@ type Request struct {
 	Machine        string    `json:"machine,omitempty"`
 	Origin         string    `json:"origin,omitempty"`
 	Context        string    `json:"context,omitempty"`
-	Pane           string    `json:"pane,omitempty"` // tell: the pane this runs in (Caller.Pane)
+	Tty            string    `json:"tty,omitempty"` // tell, open, activate: the controlling terminal (Caller.Tty)
 	Position       *Position `json:"position,omitempty"`
 	WaitMarkerPath string    `json:"waitMarkerPath,omitempty"`
-	ProfileID      string    `json:"profileId,omitempty"`
+	// open without --wait, and activate, from a terminal: the marker this
+	// command waits on when the app answers that the editor opened over
+	// that terminal.
+	TerminalMarkerPath string `json:"terminalMarkerPath,omitempty"`
+	ProfileID          string `json:"profileId,omitempty"`
 	// add-agent: always sent, empty included; the app requires the array.
 	Args  *[]string `json:"args,omitempty"`
 	Argv  []string  `json:"argv,omitempty"`
@@ -50,6 +54,9 @@ type Response struct {
 	// tell only: the words name files (`--attach`) to be read here, where
 	// the command runs, and sent with the request again.
 	Files []string `json:"files,omitempty"`
+	// open only: the file opened over this command's own terminal, so the
+	// command waits for it to be closed (its marker to go) as --wait does.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // ErrNotRunning is a socket with nobody behind it.

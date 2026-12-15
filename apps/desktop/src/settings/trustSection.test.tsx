@@ -174,8 +174,8 @@ describe("Settings ▸ Trust", () => {
       "tool/Users/me/src/app/bin/tool · sha256:0123456789ab…",
       "/srv/scratchフォルダ",
     ]);
-    expect(options()[1]).toHaveClass("is-depth-1");
-    expect(options()[0]).not.toHaveClass("is-depth-1");
+    expect(options()[1]).toHaveAttribute("data-depth", "1");
+    expect(options()[0]).not.toHaveAttribute("data-depth");
     expect(
       screen.getAllByRole("presentation").map((heading) => heading.textContent),
     ).toEqual([

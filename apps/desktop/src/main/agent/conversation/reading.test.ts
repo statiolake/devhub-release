@@ -56,6 +56,38 @@ describe("reading a conversation", () => {
 		});
 	});
 
+	it("says the model and effort the session runs on, in its pickers' words", () => {
+		const session = {
+			...EMPTY_TRANSCRIPT.session,
+			model: {
+				current: "opus",
+				choices: [{ id: "opus", label: "Opus 4.5" }],
+			},
+			effort: { current: "high", choices: [] },
+		};
+		expect(
+			observeConversation({
+				transcript: { ...EMPTY_TRANSCRIPT, session },
+				lost: undefined,
+				crashed: undefined,
+			}).runs,
+		).toEqual({ model: "Opus 4.5", effort: "high" });
+		// A model that takes no effort: the model alone.
+		expect(
+			observeConversation({
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					session: {
+						...session,
+						effort: { current: undefined, choices: [] },
+					},
+				},
+				lost: undefined,
+				crashed: undefined,
+			}).runs,
+		).toEqual({ model: "Opus 4.5" });
+	});
+
 	it("is unknown while connecting, as a screen nobody has read", () => {
 		expect(
 			observeConversation({

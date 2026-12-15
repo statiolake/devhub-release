@@ -1,3 +1,4 @@
+import { OBSERVED_KINDS, type StandingKind } from "./standing.js";
 import type { TomlValue } from "./tomlDocument.js";
 
 const FIELDS = [
@@ -5,6 +6,7 @@ const FIELDS = [
   "issue.lane",
   "issue.assigned",
   "issue.assigned_to_me",
+  "issue.assignees",
   "pull.exists",
   "pull.state",
   "pull.base",
@@ -95,7 +97,19 @@ export interface WorkflowState {
    * "Completion"). Absent: `task done` is refused in this state.
    */
   readonly done?: DoneMode;
+  /**
+   * The task's events DevHub observes on its cards (`OBSERVED_KINDS`:
+   * `ci_failing`, `review_comments`, …) that are not said while the task
+   * is in this state (docs/orchestrator.md, "Workflows"): read by the one
+   * reading of a task's observations (`readInvariant`), so a muted event
+   * is told to nobody, and is said again once the task is read in a state
+   * that does not mute it, if it still holds.
+   */
+  readonly mute?: readonly StandingKind[];
 }
+
+/** What `mute` takes, said when it is refused. */
+const MUTE_RULE = `mute takes a list of the events observed on the task's cards, each once: ${[...OBSERVED_KINDS].join(", ")}`;
 
 /** `work = "complete"`: gone, said by name with what replaces it. */
 export const WORK_COMPLETE_GONE =
@@ -288,16 +302,18 @@ export function workflowEntries(
     // Its entry requires its approval.
     if (state.approval !== undefined && approved(state.approval) !== true)
       return [];
-    if (
-      facts["issue.assigned"] === true &&
-      facts["issue.assigned_to_me"] === false
-    )
-      return [];
     const after: WorkflowFacts = {
       ...facts,
       ...(entry.lane === undefined ? {} : { "issue.lane": entry.lane }),
       ...(entry.assign_to_me === true
-        ? { "issue.assigned": true, "issue.assigned_to_me": true }
+        ? {
+            "issue.assigned": true,
+            "issue.assigned_to_me": true,
+            // The viewer's login is not known here, so who is assigned
+            // after the write is not: a state entered by assign_to_me
+            // says issue.assigned_to_me, not a login.
+            "issue.assignees": undefined,
+          }
         : {}),
     };
     const applied = readWorkflow(states, after, approved);
@@ -362,6 +378,7 @@ export function parseProjectWorkflows(
               "approval",
               "exit_approval",
               "done",
+              "mute",
             ].includes(key)
           )
             return fail(
@@ -465,6 +482,22 @@ export function parseProjectWorkflows(
             drop !== undefined)
         )
           return fail(`${path}.exit_approval`);
+        const mute = entry["mute"];
+        if (
+          mute !== undefined &&
+          (!Array.isArray(mute) ||
+            mute.length === 0 ||
+            new Set(mute).size !== mute.length ||
+            !mute.every(
+              (one): one is StandingKind =>
+                typeof one === "string" &&
+                (OBSERVED_KINDS as ReadonlySet<string>).has(one),
+            ))
+        )
+          return fail(
+            `${path}.mute`,
+            `${MUTE_RULE}; the state 「${name}」 has ${JSON.stringify(mute)}`,
+          );
         return {
           name,
           ...(workState === undefined ? {} : { work: workState }),
@@ -480,6 +513,7 @@ export function parseProjectWorkflows(
             ? {}
             : { exit_approval: exitApproval }),
           ...(doneMode === undefined ? {} : { done: doneMode }),
+          ...(mute === undefined ? {} : { mute: mute as StandingKind[] }),
         };
       });
       // `approved` names a step of this workflow: some state's approval
@@ -557,7 +591,12 @@ function readCondition(
     "pull.authored_by_me",
     "cards.all_closed",
   ].includes(fact);
-  if (fact === "pull.comments" || fact === "wait.met" || fact === APPROVED) {
+  if (
+    fact === "issue.assignees" ||
+    fact === "pull.comments" ||
+    fact === "wait.met" ||
+    fact === APPROVED
+  ) {
     if (typeof contains !== "string" || contains.trim() === "")
       return fail(path);
     return { fact, contains, ...(not === undefined ? {} : { not }) };
@@ -583,9 +622,10 @@ export function projectWorkflowsDocument(
   return Object.fromEntries(
     Object.entries(workflows).map(([key, states]) => [
       key,
-      states.map(({ entry, ...state }) => ({
+      states.map(({ entry, mute, ...state }) => ({
         ...state,
         when: state.when.map((one) => ({ ...one })),
+        ...(mute === undefined ? {} : { mute: [...mute] }),
         ...(entry === undefined ? {} : { entry: { ...entry } }),
       })),
     ]),

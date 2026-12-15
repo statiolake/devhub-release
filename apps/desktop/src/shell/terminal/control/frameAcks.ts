@@ -1,9 +1,9 @@
 /**
- * The page's count of the pane frames its control client sent and it drew,
- * and the acks that say so (`PageToControl` `ack`). The client keeps at most
- * a few frames unacknowledged in flight (`MAX_UNACKED`, `controlClient.ts`)
- * and sends no rows past them, so an ack that never goes is a terminal that
- * shows nothing new while its keys still reach tmux.
+ * The page's count of the frames its view sent and it drew, and the acks
+ * that say so (`PageToControl` `ack`). The view keeps at most a few frames
+ * unacknowledged in flight (`MAX_UNACKED`, `main/ptyHost/ptyView.ts`) and
+ * sends no rows past them, so an ack that never goes is a terminal that
+ * shows nothing new while its keys still reach the program.
  *
  * Two ways that happened: the count outlived its client — each client numbers
  * its frames from 1, and one attached anew (its session ended by its last

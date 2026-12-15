@@ -5,6 +5,7 @@ import {
   type TerminalPaneObservation,
 } from "./terminalActivity.js";
 import { scratchModel } from "./testWorkspaces.js";
+import { newTab, selectTab, single, split, zoom } from "./layoutTree.js";
 import {
   displayPath,
   Workspace,
@@ -15,103 +16,128 @@ import {
 const WORKING = { status: "working", unread: undefined } as const;
 const UNREAD = { status: "idle", unread: "idle" } as const;
 
-function pane(
-  id: string,
-  running: boolean,
-  inView = false,
-): TerminalPaneObservation {
-  return { pane: id, running, inView };
+function pane(id: string, running: boolean): TerminalPaneObservation {
+  return { id, running };
 }
 
-describe("a Workspace's terminal panes", () => {
+const NONE: ReadonlySet<string> = new Set();
+const on = (...ids: string[]): ReadonlySet<string> => new Set(ids);
+
+const A = "raaaaaaaa";
+const B = "rbbbbbbbb";
+const C = "rcccccccc";
+
+describe("a Workspace's terminals", () => {
   it("is idle and draws nothing until something runs", () => {
     const panes = new TerminalPanes();
     expect(panes.activity).toEqual(TERMINALS_IDLE);
-    expect(panes.observe([pane("%1", false)], false)).toBe(false);
+    expect(panes.observe([pane(A, false)], NONE)).toBe(false);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
   });
 
   it("goes working → finished unseen → unread → viewed → read", () => {
     const panes = new TerminalPanes();
-    expect(panes.observe([pane("%1", true)], false)).toBe(true);
+    expect(panes.observe([pane(A, true)], NONE)).toBe(true);
     expect(panes.activity).toEqual(WORKING);
     // The command exited, or went quiet: the same event here.
-    expect(panes.observe([pane("%1", false)], false)).toBe(true);
+    expect(panes.observe([pane(A, false)], NONE)).toBe(true);
     expect(panes.activity).toEqual(UNREAD);
     // Still unread round after round while nobody looks.
-    expect(panes.observe([pane("%1", false)], false)).toBe(false);
+    expect(panes.observe([pane(A, false)], NONE)).toBe(false);
     expect(panes.activity).toEqual(UNREAD);
-    // The Workspace is visible, but the pane's window is not on screen.
-    expect(panes.observe([pane("%1", false, false)], true)).toBe(false);
+    // Another terminal is on screen, not this one.
+    expect(panes.observe([pane(A, false)], on(B))).toBe(false);
     expect(panes.activity).toEqual(UNREAD);
     // Now it is: read.
-    expect(panes.observe([pane("%1", false, true)], true)).toBe(true);
+    expect(panes.observe([pane(A, false)], on(A))).toBe(true);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
   });
 
   it("is never unread when it finishes while being looked at", () => {
     const panes = new TerminalPanes();
-    panes.observe([pane("%1", true, true)], true);
-    panes.observe([pane("%1", false, true)], true);
+    panes.observe([pane(A, true)], on(A));
+    panes.observe([pane(A, false)], on(A));
     expect(panes.activity).toEqual(TERMINALS_IDLE);
   });
 
   it("goes back to working when output resumes, and unread again when it settles", () => {
     const panes = new TerminalPanes();
-    panes.observe([pane("%1", true)], false);
-    panes.observe([pane("%1", false)], false);
+    panes.observe([pane(A, true)], NONE);
+    panes.observe([pane(A, false)], NONE);
     expect(panes.activity).toEqual(UNREAD);
-    panes.observe([pane("%1", true)], false);
+    panes.observe([pane(A, true)], NONE);
     // Unread is still owed, and drawn as working (`unreadShows`).
     expect(panes.activity).toEqual({ status: "working", unread: "idle" });
-    panes.observe([pane("%1", false)], false);
+    panes.observe([pane(A, false)], NONE);
     expect(panes.activity).toEqual(UNREAD);
   });
 
-  it("is read by `read` for the panes on screen only", () => {
+  it("is read by `read` for the terminals on screen only", () => {
     const panes = new TerminalPanes();
-    panes.observe([pane("%1", true, true), pane("%2", true, false)], false);
-    panes.observe([pane("%1", false, true), pane("%2", false, false)], false);
+    panes.observe([pane(A, true), pane(B, true)], NONE);
+    panes.observe([pane(A, false), pane(B, false)], NONE);
     expect(panes.activity).toEqual(UNREAD);
-    // %1 is read; %2's window is not the one on screen, so it is still owed.
-    expect(panes.read()).toBe(false);
+    // A is read; B is not on screen, so it is still owed.
+    expect(panes.read(on(A))).toBe(false);
     expect(panes.activity).toEqual(UNREAD);
-    // %2 closed: nothing left to look at, and so nothing left unread.
-    expect(panes.observe([pane("%1", false, true)], false)).toBe(true);
+    // B closed: nothing left to look at, and so nothing left unread.
+    expect(panes.observe([pane(A, false)], NONE)).toBe(true);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
   });
 
-  it("rolls several panes up: working if any is, unread if any is", () => {
+  it("rolls several terminals up: working if any is, unread if any is", () => {
     const panes = new TerminalPanes();
-    panes.observe([pane("%1", true), pane("%2", true)], false);
-    panes.observe([pane("%1", false), pane("%2", true)], false);
+    panes.observe([pane(A, true), pane(B, true)], NONE);
+    panes.observe([pane(A, false), pane(B, true)], NONE);
     expect(panes.activity).toEqual({ status: "working", unread: "idle" });
   });
 
-  it("forgets a pane that closed, unread included", () => {
+  it("forgets a terminal that closed, unread included", () => {
     const panes = new TerminalPanes();
-    panes.observe([pane("%1", true)], false);
-    panes.observe([pane("%1", false)], false);
-    expect(panes.observe([], false)).toBe(true);
+    panes.observe([pane(A, true)], NONE);
+    panes.observe([pane(A, false)], NONE);
+    expect(panes.observe([], NONE)).toBe(true);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
-    // A pane first seen idle was never seen working: no unread.
-    panes.observe([pane("%3", false)], false);
+    // A terminal first seen idle was never seen working: no unread.
+    panes.observe([pane(C, false)], NONE);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
   });
 });
 
 describe("the model's half of seen", () => {
   const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
+  const OTHER = workspaceId("550e8400-e29b-41d4-a716-446655440001");
+
+  /** A, B split in the first tab; C alone in the second; the first shown. */
+  const LAYOUT = newTab(
+    split(
+      single({ id: A, of: "terminal" }),
+      A,
+      "right",
+      { id: B, of: "terminal" },
+      {
+        focus: false,
+      },
+    ),
+    { id: C, of: "terminal" },
+    false,
+  );
 
   function model() {
     const app = scratchModel();
-    app.addWorkspace(
-      new Workspace(
-        WS,
-        workspaceLocation({ kind: "local", path: "/dev/a" }),
-        displayPath("/dev/a"),
-      ),
-    );
+    for (const [id, path] of [
+      [WS, "/dev/a"],
+      [OTHER, "/dev/b"],
+    ] as const) {
+      app.addWorkspace(
+        new Workspace(
+          id,
+          workspaceLocation({ kind: "local", path }),
+          displayPath(path),
+        ),
+      );
+    }
+    app.setTerminalLayout(WS, LAYOUT);
     return app;
   }
 
@@ -119,16 +145,38 @@ describe("the model's half of seen", () => {
     return app.snapshot().workspaces.find((one) => one.id === WS)?.terminals;
   }
 
+  /** One terminal working, then finished. */
+  function finish(app: ReturnType<typeof model>, id: string) {
+    app.observeTerminalActivity([{ workspaceId: WS, panes: [pane(id, true)] }]);
+    app.observeTerminalActivity([
+      { workspaceId: WS, panes: [pane(id, false)] },
+    ]);
+  }
+
+  it("is on screen for the current tab of the Workspace in view, in front", () => {
+    const app = model();
+    expect(app.terminalsOnScreen(WS)).toEqual(NONE);
+    app.setWindowFocused(true);
+    app.selectContext({ kind: "workspace", workspaceId: WS });
+    expect(app.terminalsOnScreen(WS)).toEqual(on(A, B));
+    expect(app.terminalsOnScreen(OTHER)).toEqual(NONE);
+    app.setTerminalLayout(WS, zoom(LAYOUT, B));
+    expect(app.terminalsOnScreen(WS)).toEqual(on(B));
+    app.setTerminalLayout(WS, selectTab(LAYOUT, 1));
+    expect(app.terminalsOnScreen(WS)).toEqual(on(C));
+    app.selectContext({ kind: "workspace", workspaceId: OTHER });
+    expect(app.terminalsOnScreen(WS)).toEqual(NONE);
+    app.selectContext({ kind: "workspace", workspaceId: WS });
+    app.setWindowFocused(false);
+    expect(app.terminalsOnScreen(WS)).toEqual(NONE);
+  });
+
   it("raises unread for a Workspace nobody is looking at, and clears it when it is selected", () => {
     const app = model();
     app.setWindowFocused(true);
-    app.observeTerminalActivity([
-      { workspaceId: WS, panes: [pane("%1", true, true)] },
-    ]);
+    app.observeTerminalActivity([{ workspaceId: WS, panes: [pane(A, true)] }]);
     expect(terminalsOf(app)).toEqual(WORKING);
-    app.observeTerminalActivity([
-      { workspaceId: WS, panes: [pane("%1", false, true)] },
-    ]);
+    app.observeTerminalActivity([{ workspaceId: WS, panes: [pane(A, false)] }]);
     expect(terminalsOf(app)).toEqual(UNREAD);
     app.selectContext({ kind: "workspace", workspaceId: WS });
     expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
@@ -139,14 +187,35 @@ describe("the model's half of seen", () => {
     app.setWindowFocused(true);
     app.selectContext({ kind: "workspace", workspaceId: WS });
     app.setWindowFocused(false);
-    app.observeTerminalActivity([
-      { workspaceId: WS, panes: [pane("%1", true, true)] },
-    ]);
-    app.observeTerminalActivity([
-      { workspaceId: WS, panes: [pane("%1", false, true)] },
-    ]);
+    finish(app, A);
     expect(terminalsOf(app)).toEqual(UNREAD);
     app.setWindowFocused(true);
+    expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
+  });
+
+  it("is not seen in a tab behind, and is read when its tab is turned to", () => {
+    const app = model();
+    app.setWindowFocused(true);
+    app.selectContext({ kind: "workspace", workspaceId: WS });
+    finish(app, C);
+    expect(terminalsOf(app)).toEqual(UNREAD);
+    app.setTerminalLayout(WS, selectTab(LAYOUT, 1));
+    expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
+  });
+
+  it("is not seen behind a zoomed pane, nor while another Workspace is in view, and is read when shown", () => {
+    const app = model();
+    app.setWindowFocused(true);
+    app.selectContext({ kind: "workspace", workspaceId: WS });
+    app.setTerminalLayout(WS, zoom(LAYOUT, B));
+    finish(app, A);
+    expect(terminalsOf(app)).toEqual(UNREAD);
+    app.setTerminalLayout(WS, LAYOUT);
+    expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
+    app.selectContext({ kind: "workspace", workspaceId: OTHER });
+    finish(app, A);
+    expect(terminalsOf(app)).toEqual(UNREAD);
+    app.selectContext({ kind: "workspace", workspaceId: WS });
     expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
   });
 
@@ -154,12 +223,7 @@ describe("the model's half of seen", () => {
     const app = model();
     app.setWindowFocused(true);
     app.selectContext({ kind: "workspace", workspaceId: WS });
-    app.observeTerminalActivity([
-      { workspaceId: WS, panes: [pane("%1", true, true)] },
-    ]);
-    app.observeTerminalActivity([
-      { workspaceId: WS, panes: [pane("%1", false, true)] },
-    ]);
+    finish(app, B);
     expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
   });
 
@@ -167,8 +231,8 @@ describe("the model's half of seen", () => {
     const app = model();
     const before = app.snapshot().revision;
     app.observeTerminalActivity([
-      { workspaceId: "gone", panes: [pane("%1", true)] },
-      { workspaceId: WS, panes: [pane("%1", false)] },
+      { workspaceId: "gone", panes: [pane(A, true)] },
+      { workspaceId: WS, panes: [pane(A, false)] },
     ]);
     expect(app.snapshot().revision).toBe(before);
   });

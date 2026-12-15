@@ -201,7 +201,7 @@ describe("the answers", () => {
       ),
     ];
     expect(
-      buttons.map((button) => button.hasAttribute("data-primary")),
+      buttons.map((button) => button.getAttribute("data-kind") === "primary"),
     ).toEqual([true, false, false]);
     fireEvent.keyDown(card(), { key: "Enter" });
     await waitFor(() =>
@@ -281,9 +281,10 @@ describe("the keyboard after an answer", () => {
     fireEvent.change(reason, { target: { value: "not now" } });
     fireEvent.keyDown(reason, { key: "Enter" });
     expect(actions.answer).not.toHaveBeenCalled();
-    expect(
-      card().querySelector('[aria-keyshortcuts="Meta+Enter"]'),
-    ).toHaveTextContent(SEND_KEY);
+    // The key that answers is in the button's tooltip, not on its face.
+    const answer = card().querySelector('[aria-keyshortcuts="Meta+Enter"]')!;
+    expect(answer).toHaveTextContent(/^Deny$/u);
+    expect(answer).toHaveAttribute("title", `Deny (${SEND_KEY})`);
     fireEvent.keyDown(reason, { key: "Enter", metaKey: true });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p1", {

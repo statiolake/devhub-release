@@ -7,6 +7,7 @@
  * a `FakePending` the test answers.
  */
 
+import { oneWindow } from "./testing/tree";
 import { describe, expect, it } from "vitest";
 import { bufferFlags, bufferForPath, editBuffer } from "../session/buffers";
 import { SessionStore } from "../session/host";
@@ -14,12 +15,12 @@ import {
   bufferName,
   currentBuffer,
   currentWindow,
-  emptySession,
   withWindow,
   type Session,
   type Step,
 } from "../session/model";
 import { openPath } from "../session/open";
+import { diagnosticFloat } from "./actions/diagnostic";
 import { CANNOT_WAIT } from "./engine";
 import { jumpList } from "./jumps";
 import { allPending, DEADLINE_MS, type JumpLocation } from "./pending";
@@ -130,6 +131,7 @@ function lspWait(server: Server) {
   return defineEx({
     name: "lspwait",
     title: "lspwait",
+    english: "test",
     args: "none",
     run(ctx) {
       ctx.awaitResult(
@@ -152,6 +154,8 @@ function waitingVim(
     entries: [
       format(server),
       definition(server),
+      // The stand-in has Vim's `gd`; the Editor's is the diagnostics.
+      { ...diagnosticFloat, keys: [] },
       alwaysDefers(server),
       lspWait(server),
     ],
@@ -261,6 +265,7 @@ describe("a waiting command", () => {
         defineEx({
           name: "choose",
           title: "choose",
+          english: "test",
           args: "none",
           run(ctx) {
             ctx.awaitResult(
@@ -287,6 +292,7 @@ describe("a waiting command", () => {
         defineEx({
           name: "run",
           title: "run",
+          english: "test",
           args: "none",
           run(ctx) {
             ctx.awaitResult(
@@ -465,18 +471,20 @@ describe("where it may not wait", () => {
     expect(v.engine.waiting).toBe(false);
   });
 
-  it("an ex command waits as its line's last, not before more", async () => {
+  it("an ex command waits, and the rest of its line after it; never inside :g", async () => {
     const { v, server } = waitingVim("|a");
     v.keys(":lspwait<CR>");
     expect(v.engine.waiting).toBe(true);
     await server.last<string>().answer("formatted");
     expect(said(v)).toBe("formatted");
+    // The rest of the line waits for the answer, as a key typed after it
+    // would (the one rule of a command that waits).
     v.keys(":lspwait | s/a/b/<CR>");
-    expect(said(v)).toBe(CANNOT_WAIT);
-    expect(server.last().cancelled).toBe(1);
-    expect(v.engine.waiting).toBe(false);
+    expect(v.engine.waiting).toBe(true);
     v.is("|a");
-    v.keys(":g/a/lspwait<CR>");
+    await server.last<string>().answer("again");
+    v.is("|b");
+    v.keys(":g/b/lspwait<CR>");
     expect(said(v)).toBe(CANNOT_WAIT);
   });
 
@@ -494,7 +502,7 @@ describe("where it may not wait", () => {
 
 describe("a deferred motion", () => {
   function store(): SessionStore {
-    let s = must(openPath(must(emptySession("/work")), { path: "a" }));
+    let s = must(openPath(oneWindow(), { path: "a" }));
     s = must(openPath(s, { path: "b" }));
     s = must(editBuffer(s, { buffer: 1 }));
     s = withWindow(s, { ...currentWindow(s), alternate: undefined });

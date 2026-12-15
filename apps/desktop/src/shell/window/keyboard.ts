@@ -27,10 +27,10 @@ import type {
 /** The key a region is registered and marked by (`data-region-key`). */
 export function regionKey(identity: ChildIdentity): string {
   switch (identity.kind) {
-    case "workspaceTerminal":
-      return `workspaceTerminal:${identity.editorKey}`;
-    case "side":
-    case "browserPage":
+    case "tree":
+      return `tree:${identity.editorKey}`;
+    case "page":
+      return `page:${identity.workspaceId}:${identity.of}:${identity.page}`;
     case "editor":
       return `${identity.kind}:${identity.workspaceId}`;
     default:
@@ -50,9 +50,13 @@ let reported: string | undefined;
 /** While the document itself moves the focus, placing the keyboard. */
 let placing = false;
 let report: (focus: ContentFocusWire) => void = () => undefined;
-/** The webview of each Workspace's browser page shown now (`webviewLayer.ts`). */
-let browserPage: (workspaceId: string) => HTMLElement | undefined = () =>
-  undefined;
+/** Tell main the focus is where its placement put it (`keyboardLanded`). */
+let landedAt: (sequence: number) => void = () => undefined;
+/** The webview of each browser tab (`webviewLayer.ts`). */
+let browserPage: (
+  workspaceId: string,
+  tab: number,
+) => HTMLElement | undefined = () => undefined;
 
 /**
  * Make a region known: its element takes the focus when the keyboard is
@@ -80,9 +84,9 @@ export function registerRegion(
   };
 }
 
-/** The browser's page of a Workspace, for a placement on it. */
+/** A browser tab's page, for a placement on its pane. */
 export function setBrowserPages(
-  find: (workspaceId: string) => HTMLElement | undefined,
+  find: (workspaceId: string, tab: number) => HTMLElement | undefined,
 ): void {
   browserPage = find;
 }
@@ -115,16 +119,27 @@ function focusWithin(container: HTMLElement): void {
 }
 
 /** Put the focus where main placed the keyboard. */
+/**
+ * Whether the focus is moving because main placed the keyboard (`place`),
+ * not because the person or a page put it somewhere.
+ */
+export function placingKeyboard(): boolean {
+  return placing;
+}
+
 export function place(next: KeyboardPlacementWire): void {
   placing = true;
   try {
-    land(next);
+    // The keys typed since main placed the keyboard wait there for this
+    // (`main/shell/heldKeys.ts`). A region not drawn yet says it as it
+    // comes (`registerRegion`).
+    if (land(next)) landedAt(next.sequence);
   } finally {
     placing = false;
   }
 }
 
-function land(next: KeyboardPlacementWire): void {
+function land(next: KeyboardPlacementWire): boolean {
   const same =
     placement !== undefined &&
     regionKey(placement.identity) === regionKey(next.identity);
@@ -132,16 +147,68 @@ function land(next: KeyboardPlacementWire): void {
   // The command line (`editor/page/lineLayer.ts`) is typed in for what
   // has the keys: it keeps them while the keyboard stays there. Placed
   // elsewhere, they go, and the line closes.
-  if (same && inCommandLine(document.activeElement)) return;
+  if (same && inCommandLine(document.activeElement)) return true;
   const identity = next.identity;
-  if (identity.kind === "browserPage") {
-    browserPage(identity.workspaceId)?.focus();
-    return;
-  }
   const region = regions.get(regionKey(identity));
-  if (region === undefined) return;
-  if (region.element.contains(document.activeElement)) return;
+  if (region === undefined) return false;
+  // A browser tab's pane: the keys in its page, which is a webview in the
+  // layer under the regions (`webviewLayer.ts`), unless its pane says
+  // otherwise (its address being typed in, a page that shows nothing).
+  // Wherever else in the pane they were (a tab of its strip just pressed,
+  // its toolbar's Back): a key there would not be the page's, and Back
+  // would be the window's (`main/shell/historyKeys.ts`). A page not on
+  // screen yet takes them as it comes (`browserPageShown`).
+  if (identity.kind === "page" && identity.of === "browser") {
+    const active = document.activeElement;
+    if (typing(active) && region.element.contains(active)) return true;
+    // A blank tab's pane names its address the keys' home.
+    const home = [
+      ...region.element.querySelectorAll<HTMLElement>("[data-focus-home]"),
+    ].find(drawn);
+    if (home !== undefined) {
+      home.focus({ preventScroll: true });
+      return true;
+    }
+    const page = browserPage(identity.workspaceId, Number(identity.page));
+    if (page !== undefined && !page.hasAttribute("data-hidden")) {
+      if (active !== page) page.focus();
+      return true;
+    }
+  }
+  if (region.element.contains(document.activeElement)) return true;
   focusWithin(region.element);
+  return true;
+}
+
+/**
+ * A browser tab's page came on screen (`webviewLayer.ts`): the keyboard
+ * placed on its pane before it was there (a link opened in a new tab, a
+ * pane gone to another of its tabs) lands in it now. Only while the keys
+ * are still that pane's, or nowhere: never taken from another region.
+ */
+export function browserPageShown(workspaceId: string, tab: number): void {
+  if (placement === undefined) return;
+  const identity = placement.identity;
+  if (
+    identity.kind !== "page" ||
+    identity.of !== "browser" ||
+    identity.workspaceId !== workspaceId ||
+    Number(identity.page) !== tab
+  )
+    return;
+  const active = document.activeElement;
+  if (
+    active !== null &&
+    active !== document.body &&
+    placedRegion()?.contains(active) !== true
+  )
+    return;
+  place(placement);
+}
+
+/** The focus back where main placed the keyboard (from the status bar). */
+export function placeAgain(): void {
+  if (placement !== undefined) place(placement);
 }
 
 /**
@@ -185,23 +252,16 @@ function regionWire(
     case "agents":
       return {
         kind: "agents",
-        onBoard: target.closest(".orchestrator-board") !== null,
         terminal: target.matches(".control-input"),
       };
-    case "workspaceTerminal":
-      return { kind: "workspaceTerminal" };
-    case "side":
+    case "tree":
+      return { kind: "tree" };
+    case "page":
       return {
-        kind: "side",
-        workspaceId: identity.workspaceId,
-        part:
-          target.closest("[data-side-page]") !== null ||
-          target.tagName === "WEBVIEW"
-            ? "page"
-            : "chrome",
+        kind: "page",
+        of: identity.of,
+        terminal: target.matches(".control-input"),
       };
-    case "browserPage":
-      return { kind: "side", workspaceId: identity.workspaceId, part: "page" };
     case "editor":
       return { kind: "editor", workspaceId: identity.workspaceId };
     case "sidebar":
@@ -224,14 +284,10 @@ function say(region: FocusedRegionWire): void {
 function focused(event: FocusEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
-  // A browser's page: its webview is in the layer under the regions, not in
-  // the right area's region (`webviewLayer.ts`).
-  const workspace =
-    target.tagName === "WEBVIEW"
-      ? (target as HTMLElement).dataset["workspace"]
-      : undefined;
-  if (workspace !== undefined) {
-    say({ kind: "side", workspaceId: workspace, part: "page" });
+  // A browser tab's page: its webview is in the layer under the regions,
+  // not in its pane's region (`webviewLayer.ts`).
+  if (target.tagName === "WEBVIEW") {
+    say({ kind: "page", of: "browser", terminal: false });
     return;
   }
   const container = target.closest<HTMLElement>("[data-region-key]");
@@ -280,9 +336,13 @@ export function installKeyboard(bridge: {
     listener: (placement: KeyboardPlacementWire) => void,
   ): () => void;
   contentFocused(focus: ContentFocusWire): void;
+  keyboardLanded(sequence: number): void;
 }): () => void {
   report = (focus) => {
     bridge.contentFocused(focus);
+  };
+  landedAt = (sequence) => {
+    bridge.keyboardLanded(sequence);
   };
   document.addEventListener("focusin", focused, true);
   document.addEventListener("pointerup", choseInSidebar, true);
@@ -301,5 +361,6 @@ export function resetKeyboardForTests(): void {
   placement = undefined;
   reported = undefined;
   report = () => undefined;
+  landedAt = () => undefined;
   browserPage = () => undefined;
 }

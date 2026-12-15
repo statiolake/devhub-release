@@ -24,15 +24,15 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useId,
   useState,
   type ReactNode,
 } from "react";
 import type { EntryId, RunningTask } from "../../model/conversation";
 import { useConversationActions } from "./ConversationContext";
-import { ChevronDownIcon, ChevronRightIcon, StopIcon } from "./icons";
-import { StatusMark } from "./StatusMark";
+import { StopIcon } from "./icons";
+import { useSourceNow } from "./sourceClock";
+import { StatusMark } from "../components/StatusMark";
 
 /**
  * How long something has run, as the CLI says it: `45s`, `3m 12s`,
@@ -48,18 +48,6 @@ export function elapsedText(ms: number): string {
   return `${seconds}s`;
 }
 
-/** The time now, moving once a second while `ticking`. */
-function useNow(ticking: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [ticking]);
-  return now;
-}
-
 /**
  * What else a pane's owner puts in this footer, above its own row: the
  * Orchestrator's forks of its session (`OrchestratorForks`), its background
@@ -69,7 +57,7 @@ export const ComposerFooterExtra = createContext<ReactNode>(null);
 
 /** The time now, moving once a second while `ticking`: for what counts up beside the composer. */
 export function useTickingNow(ticking: boolean): number {
-  return useNow(ticking);
+  return useSourceNow(ticking);
 }
 
 export function backgroundSentence(count: number): string {
@@ -94,7 +82,7 @@ export function ComposerFooter({
   const list = useId();
   const sentence = backgroundSentence(tasks.length);
   const shown = open && tasks.length > 0;
-  const now = useNow(
+  const now = useSourceNow(
     shown && tasks.some((task) => task.startedAt !== undefined),
   );
   return (
@@ -110,7 +98,7 @@ export function ComposerFooter({
             aria-label={sentence}
             onClick={() => setOpen((was) => !was)}
           >
-            {shown ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            <span className="mac-twisty" aria-hidden="true" />
             <span className="conversation-background-mark" aria-hidden="true" />
             <span className="conversation-background-count">{sentence}</span>
             {shown ? null : (
@@ -175,7 +163,8 @@ function TaskLine({
         <TaskWords task={task} openTask={openTask} now={now} />
         <button
           type="button"
-          className="conversation-background-stop"
+          className="mac-icon-button conversation-background-stop"
+          data-size="small"
           aria-label="停止"
           title={stoppable === true ? "このタスクを停止" : stoppable.reason}
           disabled={stoppable !== true}
@@ -194,7 +183,8 @@ function TaskLine({
           </span>
           <button
             type="button"
-            className="conversation-confirm-go"
+            className="mac-button conversation-confirm-go"
+            data-size="small"
             onClick={() => {
               setConfirming(false);
               void stopTask(task.id).catch(reportFailure);
@@ -204,7 +194,8 @@ function TaskLine({
           </button>
           <button
             type="button"
-            className="conversation-confirm-cancel"
+            className="mac-button conversation-confirm-cancel"
+            data-size="small"
             onClick={() => setConfirming(false)}
           >
             キャンセル
@@ -227,7 +218,7 @@ function TaskWords({
   const words = (
     <>
       {/* Every task listed is at work: the list holds nothing else. */}
-      <StatusMark state="running" />
+      <StatusMark status="working" />
       <span className="conversation-background-title">{task.title}</span>
       <span className="conversation-background-kind">{task.kind}</span>
       {task.startedAt === undefined ? null : (
@@ -244,7 +235,7 @@ function TaskWords({
   return (
     <button
       type="button"
-      className="conversation-background-line"
+      className="mac-hit conversation-background-line"
       title="起動元を開く"
       onClick={() => openTask(call)}
     >

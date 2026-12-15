@@ -8,6 +8,8 @@
 // Each `[data-pixels=NAME]` element is captured too, and its painted
 // pixels — the row through its middle and the column through its middle,
 // each pixel `#rrggbb` — printed as one more JSON line (`PIXELS `).
+// Under each `[data-corners=NAME]`, every shape's corner radii and the
+// rounded shape it stands in are printed as another (`CORNERS `).
 //
 //   electron layoutProbe.mjs <page.html> <scale>
 import { writeFileSync } from "node:fs";
@@ -118,6 +120,82 @@ app.whenReady().then(async () => {
     }
     if (pixelBoxes.length > 0) {
       process.stdout.write(`PIXELS ${JSON.stringify(pixels)}\n`);
+    }
+    // Under each `[data-corners=NAME]`: every element that has a corner or
+    // a ground, with the rounded, grounded shape it stands in (`outer`)
+    // and how far each of its corners is from that shape's.
+    const corners = await win.webContents.executeJavaScript(`
+      (() => {
+        const px = (value) => parseFloat(value) || 0;
+        const radii = (cs) => [
+          px(cs.borderTopLeftRadius), px(cs.borderTopRightRadius),
+          px(cs.borderBottomRightRadius), px(cs.borderBottomLeftRadius),
+        ];
+        const grounded = (cs) =>
+          cs.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+          cs.backgroundImage !== "none" ||
+          cs.boxShadow !== "none" ||
+          px(cs.borderTopWidth) > 0;
+        const named = (el) =>
+          el.tagName.toLowerCase() +
+          [...el.classList].map((one) => "." + one).join("") +
+          [...el.attributes]
+            .filter((one) => /^(data-(size|shape|height|kind)|role)$/.test(one.name))
+            .map((one) => "[" + one.name + "=" + one.value + "]")
+            .join("");
+        const out = {};
+        for (const root of document.querySelectorAll("[data-corners]")) {
+          const rows = [];
+          for (const el of root.querySelectorAll("*")) {
+            const cs = getComputedStyle(el);
+            const box = el.getBoundingClientRect();
+            if (box.width === 0 || box.height === 0) continue;
+            const own = radii(cs);
+            const ground = grounded(cs);
+            if (Math.max(...own) === 0 && !ground) continue;
+            let outer = el.parentElement;
+            let clipped = false;
+            while (outer !== null && outer !== root) {
+              const ocs = getComputedStyle(outer);
+              if (Math.max(...radii(ocs)) > 0 && grounded(ocs)) break;
+              outer = outer.parentElement;
+            }
+            const row = {
+              name: named(el),
+              radii: own,
+              width: box.width,
+              height: box.height,
+              ground,
+              row: el.matches(".mac-list-row, .mac-hit"),
+            };
+            if (outer !== null && outer !== root) {
+              const ocs = getComputedStyle(outer);
+              const obox = outer.getBoundingClientRect();
+              for (let up = el.parentElement; up !== null; up = up.parentElement) {
+                if (getComputedStyle(up).overflow !== "visible") clipped = true;
+                if (up === outer) break;
+              }
+              const left = box.left - obox.left;
+              const right = obox.right - box.right;
+              const top = box.top - obox.top;
+              const bottom = obox.bottom - box.bottom;
+              row.outer = {
+                name: named(outer),
+                radii: radii(ocs),
+                clipped,
+                // Per corner (as radii): the gap across and the gap down.
+                gaps: [[left, top], [right, top], [right, bottom], [left, bottom]],
+              };
+            }
+            rows.push(row);
+          }
+          out[root.dataset.corners] = rows;
+        }
+        return out;
+      })()
+    `);
+    if (Object.keys(corners).length > 0) {
+      process.stdout.write(`CORNERS ${JSON.stringify(corners)}\n`);
     }
     process.stdout.write(`LAYOUT ${JSON.stringify(result)}\n`);
     app.exit(0);

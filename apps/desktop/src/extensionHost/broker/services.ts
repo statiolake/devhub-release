@@ -83,6 +83,7 @@ const MAIN_MEMBERS = [
   "browser.open",
   "browser.pickElement",
   "workspace.terminal.run",
+  "layout.pane",
   "storage.get",
   "storage.set",
   "workspace.storage.get",

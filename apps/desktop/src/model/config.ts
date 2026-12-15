@@ -230,6 +230,8 @@ const DEFAULT_GIT = "git";
 const DEFAULT_TMUX_SOCKET = "devhub";
 const DEFAULT_FONT_FAMILY = "ui-monospace";
 const MAX_TERMINAL_MARGIN = 64;
+/** The space round a terminal's text unless the person sets one: the card's inset. */
+export const DEFAULT_TERMINAL_MARGIN = 8;
 
 export type WorkspaceKind = "directory" | "git_repository" | "git_worktree";
 
@@ -907,25 +909,6 @@ export interface ExtensionConfig {
   readonly secrets: Readonly<Record<string, string>>;
   /** `[extensions."o/r".hosts]`: host → the host-sensitive capabilities granted a remote part there. */
   readonly hosts: Readonly<Record<string, readonly string[]>>;
-  /**
-   * Whether its right-area page's tab is always there or only once its
-   * command opens it (`pagePresence`). Absent: `always`. Checked against
-   * the manifest by main: an extension whose page is in the Editor, or
-   * that has none, has no tab to say this of.
-   */
-  readonly page?: PagePresence;
-}
-
-/** A right-area page's tab: always there, or only once opened (`show_page:`), then closable. */
-export type PagePresence = "always" | "on_demand";
-
-export const PAGE_PRESENCES: readonly PagePresence[] = ["always", "on_demand"];
-
-/** What `[extensions."o/r"] page` means: absent is `always`, so no tab vanishes. */
-export function pagePresence(
-  config: Pick<ExtensionConfig, "page">,
-): PagePresence {
-  return config.page ?? "always";
 }
 
 /** A language server's name: what `:lsp info <name>` is typed with. */
@@ -1096,7 +1079,7 @@ export function defaultAppearance(): AppearanceConfig {
     terminalFontThicken: false,
     terminalScrollSensitivity: 3,
     sidebarDensity: "compact",
-    terminalMargin: 4,
+    terminalMargin: DEFAULT_TERMINAL_MARGIN,
   };
 }
 
@@ -1312,12 +1295,7 @@ export type ValidationCode =
   | "invalid_project_directory"
   | "invalid_resume_message"
   | "invalid_orchestrator"
-  | "retired_orchestrator_profile"
-  | "retired_orchestrator_tiers"
-  | "retired_orchestrator_presentation"
-  | "retired_orchestrator_delivery"
-  | "retired_orchestrator_handler"
-  | "retired_orchestrator_review"
+  | "retired_key"
   | "invalid_orchestrator_purpose"
   | "invalid_orchestrator_text"
   | "ambiguous_date_token"
@@ -1400,58 +1378,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Keys a past DevHub read and this one does not, with why they went: refused
- * by name (`REFUSED_KEYS`), as every key DevHub no longer takes is. A `*`
- * segment stands for any one key: an action's own id, for instance.
- */
-const RETIRED_KEYS: Readonly<Record<string, string>> = {
-  "appearance.editor_fast_scroll_speed":
-    "it paced the Neovim editor's wheel, and DevHub has no Neovim editor any more: files open in the Editor tab (docs/editor.md)",
-  "themes.*.neovim_colorscheme":
-    "DevHub draws no Neovim any more, so there is no colorscheme to wear with the theme; a Neovim you run in a terminal reads its own",
-  "themes.*.neovim_plugin":
-    "DevHub draws no Neovim any more, so there is no colorscheme plugin to name with the theme",
-  "orchestrator.delivery_interval":
-    "saving no longer coalesces deliveries: it delivers as full does, each event at once to a leader turn of its own, and saves by running fewer leader turns and fewer tasks at once and by nagging less",
-  "orchestrator.state_resend":
-    "nothing is said again on a clock any more (re-sends cost tokens): a state is said once, on its onset, and one nobody acts on is retried once and then raised to you as an escalation; the plan review goes every 30 minutes",
-  "agent_actions.issue.*.start":
-    "an Issue action always sends its wording as the new Agent's first message; `confirm_before_send` decides whether the window shows it for review first",
-  "appearance.color_scheme":
-    "DevHub's colours are the theme `appearance.theme` names; to choose light or dark for DevHub itself, use `appearance.mode`",
-  "appearance.theme_dark":
-    "DevHub's themes are its own now, not VS Code's: `appearance.theme = \"light:<name>,dark:<name>\"` names a built-in theme or a `[themes.<name>]` table for each appearance",
-  "appearance.theme_light":
-    "DevHub's themes are its own now, not VS Code's: `appearance.theme = \"light:<name>,dark:<name>\"` names a built-in theme or a `[themes.<name>]` table for each appearance",
-  "appearance.terminal_theme":
-    "the terminal wears the theme `appearance.theme` names; for colours of your own, write them as a `[themes.<name>]` table and name it there",
-  "orchestrator.wait_reminder_interval":
-    "there is no reminder of waits any more: a task waiting in the plan comes back as `task.runnable` when what is before it is satisfied; what needs action is said once, on its onset",
-  "orchestrator.reminder_interval":
-    "what needs action is said once, on its onset (nothing is re-sent on a clock)",
-  "orchestrator.needs_action_reminder":
-    "what needs action is said once, on its onset (nothing is re-sent on a clock)",
-  "orchestrator.usage_thresholds":
-    "the orchestrator is not woken over usage any more (`usage.threshold` is gone): saving switches by itself at `orchestrator.saving_threshold`, and `devhub --tell usage` reads the windows",
-  "orchestrator.review_interval":
-    "there is no review listing what stands any more: a state is said once, on its onset, and the plan review (`timer.review_plan`) goes every 30 minutes",
-  "general.workbench":
-    "DevHub has no VS Code any more: every Workspace's editor area is its terminal, and files open in the Editor tab (docs/editor.md)",
-  "general.editor":
-    "DevHub has no VS Code any more, and no editor to choose: files open in DevHub's Editor tab (docs/editor.md), and `nvim` is an ordinary program in a terminal",
-  "general.workbench_freeze":
-    "it froze VS Code workbenches, and DevHub has no VS Code any more",
-  "general.workbench_discard_minutes":
-    "it discarded VS Code workbenches, and DevHub has no VS Code any more",
-  "runtimes.tmux":
-    "DevHub runs its own tmux, inside the app (and the same one on an SSH host), never one from your PATH",
-  "terminal.tmux_control_mode":
-    "DevHub's terminals are always tmux control clients now, every pane drawn by DevHub; there is no other terminal to choose (docs/terminal-mode.md)",
-  "runtimes.herdr":
-    "an Agent is now a tmux session on DevHub's own socket, so there is no separate Agent runtime to point at; the program to run is each profile's own `command`",
-};
-
 /** What `primary_entry_point` must be, said when it is not. */
 export const PRIMARY_ENTRY_POINT_RULE =
   'each Project workflow marks exactly one state primary_entry_point = true, and that state has an entry table (DevHub enters unmatched tasks there at its start: docs/orchestrator.md, "Reading and entering")';
@@ -1460,88 +1386,191 @@ export const PRIMARY_ENTRY_POINT_RULE =
 export const DROP_RULE =
   'drop = true marks a state whose tasks DevHub drops by rule (docs/orchestrator.md, "Workflows"): only true, and never on a state with an entry or the primary_entry_point';
 
-const BLOCKED_LANES_MOVED =
-  'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "waiting" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")';
+const LEADER_FORKS =
+  "リーダーのターンは（メンバーのエスカレーションのリーダーによる審査も）すべて、`orchestrator.model` と `orchestrator.effort` で動くリーダーのフォークです。そのモデルを使うなら、そちらに書いてください。";
 
-/** The codes of the orchestrator's keys refused by name, each its own text (`settings/errorMessage.ts`). */
-type RetiredOrchestratorCode = Extract<
-  ValidationCode,
-  `retired_orchestrator_${string}`
->;
+/** Where `[orchestrator.tiers]` went: a profile per purpose. */
+function purposesMoved(): string {
+  return `用途ごとのプロファイルになりました。\`[orchestrator.purposes]\` に ${PURPOSES.map((one) => `\`${one}\``).join("、")} を（それぞれプロファイル ID かその順序付きリスト、例: \`solver = ["claude-max", "codex-pro"]\`）、それと \`orchestrator.usage_limit_percent\` を書きます。`;
+}
+
+/** Where a blocking lane went: `work`, a state of the Project's workflow. */
+function lanesMoved(work: "waiting" | "paused"): string {
+  return `Project のワークフローに置き換わりました。レーンごとに \`[[orchestrator.github.workflows."OWNER/NUMBER"]]\` の状態を、\`work = "${work}"\` と \`when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }]\` で書きます（\`docs/orchestrator.md\` の「Workflows」）。`;
+}
+
+const NO_VS_CODE = "DevHub に VS Code はもうありません。";
+const SAID_ONCE =
+  "対応が必要なことは、始まったときに一度だけ伝えます（時間が来ても再送しません）。";
+const KEY_EXAMPLE =
+  '例: `keys = "<D-q><D-j>" in = "global" command = "show_terminal"`（`docs/keybindings.md`）';
 
 /**
- * Keys DevHub refuses by name, the one place they are kept: each moved
- * (where to) or removed (what it did), said with the refusal. A moved key
- * is not ignored, since it would silently stop doing what it did; a removed
- * one has nothing to ignore it into. A `*` segment stands for any one key.
- * Most are `unknown_key` with the hint; the orchestrator's are their own
- * codes, which its documentation names.
+ * A key DevHub refuses by name: `removed`, why it went; `moved`, where what
+ * it held is written now. Each is Japanese sentences, each ending in 「。」,
+ * said once for every key of its kind (`retiredKeysSentences`); a `*`
+ * segment stands for any one key, and a function is given the key's parts.
  */
-export const REFUSED_KEYS: Readonly<
-  Record<
-    string,
-    | { readonly hint: string | ((path: readonly string[]) => string) }
-    | { readonly code: RetiredOrchestratorCode }
-  >
-> = {
-  "orchestrator.blocking_lanes": { hint: BLOCKED_LANES_MOVED },
-  "orchestrator.blocked_lanes": { hint: BLOCKED_LANES_MOVED },
-  "orchestrator.github.blocking_lanes": { hint: BLOCKED_LANES_MOVED },
-  "orchestrator.github.blocked_lanes": { hint: BLOCKED_LANES_MOVED },
-  "orchestrator.github.quiet_lanes": {
-    hint: 'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "paused" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")',
+export type RefusedKey =
+  | { readonly removed: string }
+  | { readonly moved: string | ((path: readonly string[]) => string) };
+
+/**
+ * Keys a past DevHub read and this one does not, the one place they are
+ * kept: refused by name, never ignored, since a moved key would silently stop
+ * doing what it did, and a removed one has nothing to be ignored into.
+ */
+export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
+  "appearance.editor_fast_scroll_speed": {
+    removed: `Neovim エディタのホイールの速さでしたが、DevHub に Neovim エディタはもうありません。ファイルはエディタタブで開きます（\`docs/editor.md\`）。`,
   },
-  "orchestrator.in_progress_lane": {
-    hint: "removed: DevHub no longer moves cards (a lane is changed on GitHub); delete this key",
+  "themes.*.neovim_colorscheme": {
+    removed:
+      "DevHub はもう Neovim を描かないので、テーマに合わせるカラースキームはありません。ターミナルで動かす Neovim は自分の設定を読みます。",
   },
-  "orchestrator.github.in_progress_lanes": {
-    hint: "removed: DevHub no longer moves cards, so there is no lane to move a card to (change a lane on GitHub); delete this key",
+  "themes.*.neovim_plugin": {
+    removed:
+      "DevHub はもう Neovim を描かないので、テーマと一緒に指定するカラースキームのプラグインはありません。",
   },
-  "orchestrator.saving_interval": {
-    hint: "removed: saving no longer queues or paces deliveries — it is full with lower concurrency (fewer leader turns and tasks at once), every line delivered on its own as soon as it is due; delete this key",
+  "appearance.color_scheme": {
+    removed:
+      "DevHub の色は `appearance.theme` が指定するテーマです。DevHub 自体のライトとダークは `appearance.mode` で選びます。",
   },
-  // The orchestrator always runs Claude Code, on `model`, `effort` and
-  // `env` of its own.
-  "orchestrator.profile": { code: "retired_orchestrator_profile" },
-  // `[orchestrator.tiers]` became `[orchestrator.purposes]`.
-  "orchestrator.tiers": { code: "retired_orchestrator_tiers" },
-  "orchestrator.tier_limit_percent": { code: "retired_orchestrator_tiers" },
-  // Every delivery is a fork of the router now: no `delivery` to choose.
-  "orchestrator.delivery": { code: "retired_orchestrator_delivery" },
-  // It is always a GUI agent: the orchestrator's side starts nothing else.
-  "orchestrator.presentation": { code: "retired_orchestrator_presentation" },
-  // Forks always return their summary to the main leader: no reviewer.
-  "orchestrator.review": { code: "retired_orchestrator_review" },
-  // Leaders are forks of the router, on its model: no `handler`, and the
-  // screening of a member's escalation is a leader turn: no `screener`.
-  "orchestrator.purposes.handler": { code: "retired_orchestrator_handler" },
-  "orchestrator.purposes.screener": { code: "retired_orchestrator_handler" },
-  // What a server is told is the settings tree's, one fact in
-  // one place.
+  "appearance.theme_dark": {
+    moved:
+      'DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。`appearance.theme = "light:<name>,dark:<name>"` で、それぞれの外観に組み込みテーマか `[themes.<name>]` テーブルを指定します。',
+  },
+  "appearance.theme_light": {
+    moved:
+      'DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。`appearance.theme = "light:<name>,dark:<name>"` で、それぞれの外観に組み込みテーマか `[themes.<name>]` テーブルを指定します。',
+  },
+  "appearance.terminal_theme": {
+    moved:
+      "ターミナルは `appearance.theme` が指定するテーマの色を使います。独自の色は `[themes.<name>]` テーブルに書き、そこで指定します。",
+  },
+  "general.workbench": {
+    removed: `${NO_VS_CODE}各ワークスペースのエディタ領域はターミナルで、ファイルはエディタタブで開きます（\`docs/editor.md\`）。`,
+  },
+  "general.editor": {
+    removed:
+      "DevHub に VS Code はもうなく、選ぶエディタもありません。ファイルは DevHub のエディタタブで開き（`docs/editor.md`）、`nvim` はターミナルで動かす普通のプログラムです。",
+  },
+  "general.workbench_freeze": {
+    removed: `VS Code のワークベンチを凍結する設定でした。${NO_VS_CODE}`,
+  },
+  "general.workbench_discard_minutes": {
+    removed: `VS Code のワークベンチを破棄する設定でした。${NO_VS_CODE}`,
+  },
+  "runtimes.tmux": {
+    removed:
+      "DevHub はアプリに入っている自分の tmux を使い（SSH ホストでも同じものを使います）、PATH 上の tmux は使いません。",
+  },
+  "terminal.tmux_control_mode": {
+    removed:
+      "DevHub のターミナルは常に tmux のコントロールクライアントで、ペーンはすべて DevHub が描きます。選べる別のターミナルはありません（`docs/terminal-mode.md`）。",
+  },
+  "runtimes.herdr": {
+    removed:
+      "Agent は DevHub 自身のソケット上の tmux セッションなので、別の Agent ランタイムを指定する必要はありません。実行するプログラムは各プロファイルの `command` です。",
+  },
+  "agent_actions.issue.*.start": {
+    removed:
+      "Issue アクションは常にその文面を新しい Agent の最初のメッセージとして送ります。送る前にウインドウで確認するかどうかは `confirm_before_send` で決めます。",
+  },
+  // What a server is told is the settings tree's, one fact in one place.
   "editor.language_servers.*.settings": {
-    hint: `moved: a server's settings are in ${USER_SETTINGS} beside this file, VS Code's setting ids as TOML keys (\`rust-analyzer.check.command = "clippy"\` or \`[rust-analyzer.check]\`); move them there and delete this key`,
+    moved: `サーバーの設定は、このファイルの隣の \`${USER_SETTINGS}\` に、VS Code の設定 ID を TOML のキーとして書きます（\`rust-analyzer.check.command = "clippy"\` や \`[rust-analyzer.check]\`）。`,
   },
   "editor.language_servers.*.init_options": {
-    hint: (path) =>
-      `moved: a server's initializationOptions are a section of ${USER_SETTINGS} beside this file, which \`init_options_section\` here names (\`init_options_section = "${path[2] ?? ""}"\` and a \`[${path[2] ?? ""}]\` table there); move them there and delete this key`,
+    moved: (path) =>
+      `サーバーの \`initializationOptions\` は、このファイルの隣の \`${USER_SETTINGS}\` の、ここの \`init_options_section\` が指すセクションに書きます（\`init_options_section = "${path[2] ?? ""}"\` と、そちらの \`[${path[2] ?? ""}]\` テーブル）。`,
   },
   // One table of bindings, the Editor's included (docs/keybindings.md).
   "keybindings.prefix": {
-    hint: 'moved: the key-binding table is [[keybindings]] entries, a sequence each, in Vim notation: the prefix is the first key of each, as [[keybindings]] keys = "<D-q><D-j>" in = "global" command = "show_terminal" (docs/keybindings.md); delete this key',
+    moved: `キーバインドは \`[[keybindings]]\` の項目で、それぞれ Vim 記法のキー列です。プレフィックスは各キー列の最初のキーとして書きます（${KEY_EXAMPLE}）。`,
   },
   "keybindings.chords": {
-    hint: 'moved: each chord is a [[keybindings]] entry with the prefix written in its keys, as keys = "<D-q><D-j>" in = "global" command = "show_terminal" (docs/keybindings.md); delete this key',
+    moved: `各コードは \`[[keybindings]]\` の項目で、プレフィックスをキー列に含めて書きます（${KEY_EXAMPLE}）。`,
   },
   // An extension's settings are the settings tree's, as a server's are.
   "extensions.*.settings": {
-    hint: `moved: an extension's settings are in ${USER_SETTINGS} beside this file, under the extension's name (\`[<name>] <setting> = ...\`, the name in its manifest); move them there and delete this key`,
+    moved: `拡張機能の設定は、このファイルの隣の \`${USER_SETTINGS}\` に、拡張機能の名前（マニフェストの \`name\`）の下に書きます（\`[<name>] <setting> = ...\`）。`,
   },
-  ...Object.fromEntries(
-    Object.entries(RETIRED_KEYS).map(([key, why]) => [
-      key,
-      { hint: `removed: ${why}; delete this key` },
-    ]),
-  ),
+  // An extension's page is a pane's page (docs/decisions/layout.md).
+  "extensions.*.page": {
+    removed:
+      "拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。`show_page:<owner/repo>` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。",
+  },
+  "orchestrator.blocking_lanes": { moved: lanesMoved("waiting") },
+  "orchestrator.blocked_lanes": { moved: lanesMoved("waiting") },
+  "orchestrator.github.blocking_lanes": { moved: lanesMoved("waiting") },
+  "orchestrator.github.blocked_lanes": { moved: lanesMoved("waiting") },
+  "orchestrator.github.quiet_lanes": { moved: lanesMoved("paused") },
+  "orchestrator.in_progress_lane": {
+    removed:
+      "DevHub はもうカードを動かしません（レーンは GitHub で変えます）。",
+  },
+  "orchestrator.github.in_progress_lanes": {
+    removed:
+      "DevHub はもうカードを動かさないので、カードを移す先のレーンはありません（レーンは GitHub で変えます）。",
+  },
+  "orchestrator.saving_interval": {
+    removed:
+      "保存モードはもう配信を溜めたり間隔を空けたりしません。同時実行数を減らしたフル（リーダーターンとタスクを同時に少なく）で、各行は期限が来ればすぐ、それぞれ配信します。",
+  },
+  "orchestrator.delivery_interval": {
+    removed:
+      "保存モードはもう配信をまとめません。フルと同じく各イベントをすぐ、それぞれのリーダーターンに配信し、リーダーターンとタスクの同時実行数と催促を減らして節約します。",
+  },
+  "orchestrator.state_resend": {
+    removed:
+      "時間が来ても何も再送しなくなりました（再送はトークンを使います）。状態は始まったときに一度だけ伝え、誰も対応しなければ一度だけ再試行してから、エスカレーションとしてあなたに上げます。計画のレビューは 30 分ごとです。",
+  },
+  "orchestrator.wait_reminder_interval": {
+    removed:
+      "待ちの催促はなくなりました。計画で待っているタスクは、その前のものが満たされると `task.runnable` として戻ってきます。対応が必要なことは、始まったときに一度だけ伝えます。",
+  },
+  "orchestrator.reminder_interval": { removed: SAID_ONCE },
+  "orchestrator.needs_action_reminder": { removed: SAID_ONCE },
+  "orchestrator.usage_thresholds": {
+    removed:
+      "使用量で Orchestrator を起こすことはなくなりました（`usage.threshold` はありません）。保存モードには `orchestrator.saving_threshold` で自動的に切り替わり、各ウィンドウの使用量は `devhub --tell usage` で読めます。",
+  },
+  "orchestrator.review_interval": {
+    removed:
+      "今の状態を一覧するレビューはなくなりました。状態は始まったときに一度だけ伝え、計画のレビュー（`timer.review_plan`）は 30 分ごとです。",
+  },
+  // The orchestrator always runs Claude Code, on `model`, `effort` and
+  // `env` of its own.
+  "orchestrator.profile": {
+    removed:
+      "Orchestrator は常に Claude Code で動きます。自身のセッションには `orchestrator.model` と `orchestrator.effort` を、環境には `orchestrator.env` を設定し、起動するセッションのプロファイルは `orchestrator.purposes` で指定します。",
+  },
+  // `[orchestrator.tiers]` became `[orchestrator.purposes]`.
+  "orchestrator.tiers": { moved: purposesMoved() },
+  "orchestrator.tier_limit_percent": { moved: purposesMoved() },
+  // Every delivery is a fork of the router now: no `delivery` to choose.
+  "orchestrator.delivery": {
+    removed:
+      "配信は常にリーダーのセッションのフォークになりました（リーダーの Context、憲章、種類を共有します）。フォークは `orchestrator.model` と `orchestrator.effort` で動きます。",
+  },
+  // It is always a GUI agent: the orchestrator's side starts nothing else.
+  "orchestrator.presentation": {
+    removed:
+      "Orchestrator は、起動するものすべてと同じく、常に GUI エージェントとして動きます。",
+  },
+  // Forks always return their summary to the main leader: no reviewer.
+  "orchestrator.review": {
+    removed:
+      "フォークはすべて要約をメインリーダーに返し、それをレビューするものはありません。",
+  },
+  // Leaders are forks of the router, on its model: no `handler`; the
+  // screener is a `quick_text` step on its own model: no `screener` purpose.
+  "orchestrator.purposes.handler": { removed: LEADER_FORKS },
+  "orchestrator.purposes.screener": {
+    removed:
+      "スクリーナーは quick_text のプロファイルで動き、そのモデルは `orchestrator.screener_model` で決めます。",
+  },
 };
 
 /** `path` is `pattern`'s, a `*` segment any one key. */
@@ -1594,48 +1623,73 @@ function refusedKeysIn(document: Record<string, unknown>): RefusedFound[] {
   return found;
 }
 
+/** What `refused` says, the key's parts given for a `moved` function. */
+function refusedText(refused: RefusedKey, path: readonly string[]): string {
+  if ("removed" in refused) return refused.removed;
+  return typeof refused.moved === "string"
+    ? refused.moved
+    : refused.moved(path);
+}
+
+/**
+ * What is said of the refused keys, in Japanese: for each kind, its keys
+ * once, then why they went (or where), then what to do, a sentence each.
+ */
+export function retiredKeysSentences(
+  kinds: readonly {
+    readonly keys: readonly string[];
+    readonly refused: RefusedKey;
+    readonly path: readonly string[];
+  }[],
+): string {
+  return kinds
+    .map(({ keys, refused, path }) => {
+      const these = keys.length === 1 ? "このキー" : "これらのキー";
+      const named = keys.join("、");
+      return "removed" in refused
+        ? `${named} は使われなくなりました。${refusedText(refused, path)}${these}は削除してください。`
+        : `${named} の内容は別の場所に移りました。${refusedText(refused, path)}そちらに書き移して、${these}は削除してください。`;
+    })
+    .join("");
+}
+
+/** What is said of `pattern` of `REFUSED_KEYS` alone, quoted as code, a `*` read `<name>`. */
+export function retiredKeySentences(pattern: string): string {
+  const refused = REFUSED_KEYS[pattern];
+  if (refused === undefined) throw new Error(`${pattern} is not refused`);
+  const path = pattern.split(".").map((one) => (one === "*" ? "<name>" : one));
+  return retiredKeysSentences([
+    { keys: [`\`${path.join(".")}\``], refused, path },
+  ]);
+}
+
 /**
  * The refusal of the keys `REFUSED_KEYS` names, all of them at once, so one
- * edit of the file clears them: one key is refused as its entry says; more
- * are each listed, as the tables and keys to delete, with what was said
- * of their kind once.
+ * edit of the file clears them: `retired_key` at the first, and every one
+ * said in its kind's sentences (`retiredKeysSentences`).
  */
 function refusal(found: readonly RefusedFound[]): ConfigError {
   const [first] = found;
   if (first === undefined) throw new Error("no key was refused");
-  const path = tomlKey(first.segments);
-  const textOf = (one: RefusedFound): string => {
-    const refused = REFUSED_KEYS[one.pattern];
-    if (refused === undefined || "code" in refused)
-      return `refused as ${refused?.code ?? "a retired key"}; delete this key`;
-    return typeof refused.hint === "string"
-      ? refused.hint
-      : refused.hint(one.segments);
-  };
-  if (found.length === 1) {
-    const refused = REFUSED_KEYS[first.pattern];
-    if (refused !== undefined && "code" in refused)
-      return new ConfigError({ code: refused.code, path });
-    return new ConfigError({ code: "unknown_key", path, hint: textOf(first) });
-  }
   const named = (one: RefusedFound): string =>
     one.table ? `[${tomlKey(one.segments)}]` : tomlKey(one.segments);
   const kinds = new Map<string, RefusedFound[]>();
   for (const one of found)
     kinds.set(one.pattern, [...(kinds.get(one.pattern) ?? []), one]);
-  const each = [...kinds.values()]
-    .map((ones) => `${ones.map(named).join(", ")}: ${textOf(ones[0] ?? first)}`)
-    .join("; ");
-  // The first's own code when it has one (a retired key's), as one alone
-  // would be refused: the rest are in the hint.
-  const firstRefused = REFUSED_KEYS[first.pattern];
   return new ConfigError({
-    code:
-      firstRefused !== undefined && "code" in firstRefused
-        ? firstRefused.code
-        : "unknown_key",
-    path,
-    hint: `is one of ${String(found.length)} keys this DevHub no longer takes; delete each of ${found.map(named).join(", ")} (${each})`,
+    code: "retired_key",
+    path: tomlKey(first.segments),
+    hint: retiredKeysSentences(
+      [...kinds.entries()].map(([pattern, ones]) => {
+        const refused = REFUSED_KEYS[pattern];
+        if (refused === undefined) throw new Error(`${pattern} is not refused`);
+        return {
+          keys: ones.map(named),
+          refused,
+          path: (ones[0] ?? first).segments,
+        };
+      }),
+    ),
   });
 }
 
@@ -1955,13 +2009,7 @@ function languageServersFromValue(
   return servers;
 }
 
-const EXTENSION_KEYS = [
-  "version",
-  "enabled",
-  "secrets",
-  "hosts",
-  "page",
-] as const;
+const EXTENSION_KEYS = ["version", "enabled", "secrets", "hosts"] as const;
 
 function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
   const extensions: Record<string, ExtensionConfig> = {};
@@ -1983,15 +2031,11 @@ function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
     const hostsTable = requireTable(table["hosts"] ?? {}, `${path}.hosts`);
     for (const host of Object.keys(hostsTable))
       hosts[host] = optionalStringArray(hostsTable, host, `${path}.hosts`, []);
-    const page = table["page"];
-    if (page !== undefined && typeof page !== "string")
-      fail("invalid_type", `${path}.page`);
     extensions[name] = {
       version: requiredString(table, "version", path),
       enabled: optionalBoolean(table, "enabled", path, true),
       secrets,
       hosts,
-      ...(page === undefined ? {} : { page: page as PagePresence }),
     };
   }
   return extensions;
@@ -2047,11 +2091,6 @@ function validateExtensions(
     if (!EXTENSION_NAME.test(name)) fail("invalid_extension", path);
     if (extension.version === "" || /\s/u.test(extension.version))
       fail("invalid_extension", `${path}.version`);
-    if (
-      extension.page !== undefined &&
-      !PAGE_PRESENCES.includes(extension.page)
-    )
-      fail("invalid_extension", `${path}.page`);
     for (const [slot, secret] of Object.entries(extension.secrets))
       if (slot === "" || !isSecretName(secret))
         fail("invalid_extension", `${path}.secrets.${slot}`);
@@ -3594,7 +3633,7 @@ export function interpretConfig(document: unknown): Config {
         appearanceTable,
         "terminal_margin",
         "appearance",
-        4,
+        DEFAULT_TERMINAL_MARGIN,
       ),
     },
     themes: customThemesFromValue(table["themes"]),
@@ -3635,6 +3674,9 @@ export function interpretConfig(document: unknown): Config {
       root: orchestratorText("root") ?? DEFAULT_ORCHESTRATOR.root,
       model: orchestratorText("model"),
       effort: orchestratorText("effort"),
+      screener_model:
+        orchestratorText("screener_model")?.trim() ??
+        DEFAULT_ORCHESTRATOR.screener_model,
       env: (() => {
         const table = requireTable(
           orchestratorTable["env"] ?? {},
@@ -4048,9 +4090,6 @@ export function configDocument(config: Config): Record<string, TomlValue> {
                     [...grants],
                   ]),
                 ),
-                ...(extension.page === undefined
-                  ? {}
-                  : { page: extension.page }),
               },
             ]),
           ),

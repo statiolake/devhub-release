@@ -19,7 +19,7 @@
  *
  * **Never in the page, never in the way.** It is drawn by the window's
  * document over the tab's `<webview>`, taking no input
- * (`shell/side/BrowserOverlay.tsx`), so a page can neither see nor break it
+ * (`shell/pageHost/BrowserOverlay.tsx`), so a page can neither see nor break it
  * and the person's moves and presses reach the page. What it shows comes
  * from the commands an Agent sends through the tab's shared debugger
  * (`DebuggerMux.onAgentCommand`) — the one road the CLI's verbs, scripts and
@@ -84,8 +84,7 @@ export function gestureOf(
 		case "DOM.focus":
 		case "DOM.scrollIntoViewIfNeeded":
 		case "DOM.getContentQuads":
-		case "DOM.getBoxModel":
-		case "DOM.setFileInputFiles": {
+		case "DOM.getBoxModel": {
 			const ref = node();
 			return ref === undefined ? undefined : { kind: "target", node: ref };
 		}

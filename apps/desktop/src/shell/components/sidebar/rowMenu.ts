@@ -274,21 +274,18 @@ export function agentMenuItems(
 }
 
 /**
- * What a right-click on the Orchestrator row offers: Show Editor, and while
- * an orchestrator runs, Restart the orchestrator (its session again, the
+ * What a right-click on the Orchestrator row offers while an orchestrator
+ * runs: Restart the orchestrator (its session again, the
  * same conversation) and Clean-restart the orchestrator… (a new session;
  * main asks first, the ellipsis says so), apart as the destructive one is.
  * Both are main's (`main/orchestrator/restart.ts`), and the command line's too.
  */
 export function orchestratorMenuItems(actions: {
-  readonly showEditor: () => void;
   /** The orchestrator agent running now: absent, nothing to restart. */
   readonly orchestratorAgentId: string | undefined;
   readonly restart: (clean: boolean) => void;
 }): RowMenuItem[] {
-  const items: RowMenuItem[] = [
-    { id: "show-editor", label: "エディタを表示", run: actions.showEditor },
-  ];
+  const items: RowMenuItem[] = [];
   if (actions.orchestratorAgentId !== undefined) {
     items.push(
       {

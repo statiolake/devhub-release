@@ -3,6 +3,7 @@ import type {
   PermissionAsk,
   PromptCache,
   QuestionAsk,
+  SessionRuns,
 } from "./conversation.js";
 import { TerminalPanes } from "./terminalActivity.js";
 import { isFollowedKind } from "./sessionNames.js";
@@ -1643,6 +1644,8 @@ export interface AgentObservation {
    * (`contextKey` in `conversation.ts`); absent for a terminal Agent.
    */
   readonly contextKey?: string;
+  /** The model and effort a GUI Agent's session runs on (`sessionRuns`). */
+  readonly runs?: SessionRuns;
   /** The permission prompt a GUI Agent waits on (`permissionAsk`). */
   readonly permission?: PermissionAsk;
   /** The question a GUI Agent asks through its CLI's question tool. */
@@ -1834,6 +1837,7 @@ export class Agent {
   private groupTurnValue = false;
   private asleepValue = false;
   private contextKeyValue: string | undefined;
+  private runsValue: SessionRuns | undefined;
   private permissionValue: PermissionAsk | undefined;
   private questionValue: QuestionAsk | undefined;
   private limitStopValue: AgentLimitStop | undefined;
@@ -1974,6 +1978,7 @@ export class Agent {
     copy.groupTurnValue = this.groupTurnValue;
     copy.asleepValue = this.asleepValue;
     copy.contextKeyValue = this.contextKeyValue;
+    copy.runsValue = this.runsValue;
     copy.permissionValue = this.permissionValue;
     copy.questionValue = this.questionValue;
     copy.limitStopValue = this.limitStopValue;
@@ -2105,6 +2110,19 @@ export class Agent {
   /** Read by main only (the orchestrator, the profile picker): no revision. */
   setStop(stop: AgentStop | undefined): void {
     this.stopValue = stop;
+  }
+
+  /** The model and effort its session runs on (`sessionRuns`); GUI only. */
+  get runs(): SessionRuns | undefined {
+    return this.runsValue;
+  }
+
+  setRuns(runs: SessionRuns | undefined): boolean {
+    const now = this.runsValue;
+    if (now?.model === runs?.model && now?.effort === runs?.effort)
+      return false;
+    this.runsValue = runs;
+    return true;
   }
 
   setContextKey(key: string | undefined): boolean {
@@ -2744,11 +2762,10 @@ export function sameContext(
  * cross this seam.
  *
  * There are two kinds, and there used to be five. A terminal is no longer a
- * DevHub Surface — it is the Workspace's editor area, on the same tmux session
- * it always was — so `workspace-terminal` names nothing the shell page
- * can put on screen. The tmux runtime still owns those sessions and still
- * spells their keys that way on the wire it shares with the Agents; what is
- * gone is the idea that a person could *select* one. Scratch's editor was the
+ * DevHub Surface — it is the Workspace's editor area, a layout of PTYs — so a
+ * pane's key (`page:` on the terminal wire it shares with the Agents)
+ * names nothing the shell page can put on screen: a person selects the
+ * Workspace, not one of its panes. Scratch's editor was the
  * third, `global-editor`, until Scratch became a Workspace with an editor
  * like any other.
  */
@@ -2770,8 +2787,8 @@ export function surfaceKeyName(key: SurfaceKey): string {
  *
  * This is what the Activity ring became, and it is smaller than one on
  * purpose. A context no longer offers a choice of things to look at: a
- * Workspace *is* its editor, full width, and an Agent is that same editor
- * with the Agent's pane beside it. Nothing chooses, so nothing can be disabled,
+ * Workspace *is* its tree of places, full width, and an Agent is a place in
+ * it, focused (`docs/decisions/layout.md`). Nothing chooses, so nothing can be disabled,
  * and there is no state in which the selection and what is on screen disagree.
  *
  * `unavailable` carries no reason. The Workspace's own state is the reason and
@@ -2780,45 +2797,12 @@ export function surfaceKeyName(key: SurfaceKey): string {
  */
 export type SurfaceLayout =
   | { readonly kind: "editor"; readonly editor: SurfaceKey }
-  | { readonly kind: "agent"; readonly agent: SurfaceKey }
-  | {
-      readonly kind: "split";
-      readonly editor: SurfaceKey;
-      readonly agent: SurfaceKey;
-    }
   /**
    * The orchestrator screen: the board, and the orchestrator agent beside
    * it — `undefined` while none is assigned, which is the board alone.
    */
   | { readonly kind: "orchestrator"; readonly agent: SurfaceKey | undefined }
   | { readonly kind: "unavailable" };
-
-/**
- * How much of the content area the thing you selected takes.
- *
- * Selecting an Agent used to mean one arrangement — the editor, with the
- * Agent's pane beside it — so the layout could be read off the context alone.
- * It cannot any more: the same Agent is either the whole content area or half
- * of it, and which one is what the person asked for when they selected it.
- * Plain click, Return: `full`. Option-click, Option-Return: `beside`.
- *
- * It is a property of the *selection*, not of the Agent. Opening an Agent
- * beside the editor and later opening the same Agent on its own are two
- * selections of one Agent, so nothing about the Agent itself changes and
- * nothing has to be stored on it or remembered between launches.
- *
- * A split has two halves, and either can be the one in front, so a Workspace
- * carries this too: `beside` on a Workspace is the same two panes as `beside`
- * on its Agent, with the keyboard in the editor rather than in the Agent. That
- * is how "which half of the split am I in" is written down — as what is
- * selected, not as a second notion of focus.
- *
- * A Workspace with no Agents has no other half, so `full` is the only
- * presentation it is ever recorded with — which
- * `AppModel.selectContext` enforces rather than leaving a second value lying
- * around that nothing reads.
- */
-export type SurfacePresentation = "full" | "beside";
 
 /** One input to the consolidated Workspace close inspection. */
 export type ResourceInspection =
@@ -2914,16 +2898,12 @@ function unsavedEditorsResource(
 export interface CloseInspectionInputs {
   readonly agents: ResourceInspection;
   readonly terminalProcesses: ResourceInspection;
-  readonly terminalPanes: ResourceInspection;
-  readonly terminalWindows: ResourceInspection;
   readonly unsavedEditors: UnsavedEditorsInspection;
 }
 
 export const CLEAN_INSPECTION: CloseInspectionInputs = {
   agents: CLEAN,
   terminalProcesses: CLEAN,
-  terminalPanes: CLEAN,
-  terminalWindows: CLEAN,
   unsavedEditors: CLEAN,
 };
 
@@ -2931,8 +2911,6 @@ export const CLEAN_INSPECTION: CloseInspectionInputs = {
 export interface BusyReasons {
   readonly agents: number;
   readonly terminalProcesses: number;
-  readonly terminalPanes: number;
-  readonly terminalWindows: number;
   readonly unsavedEditors: number;
 }
 
@@ -2950,8 +2928,6 @@ export const CLEAN_CLOSE_INSPECTION: CloseInspection = { kind: "clean" };
 const INSPECTION_FIELDS = [
   "agents",
   "terminalProcesses",
-  "terminalPanes",
-  "terminalWindows",
   "unsavedEditors",
 ] as const;
 
@@ -2978,8 +2954,6 @@ export function consolidateCloseInspection(
   const reasons: Record<(typeof INSPECTION_FIELDS)[number], number> = {
     agents: 0,
     terminalProcesses: 0,
-    terminalPanes: 0,
-    terminalWindows: 0,
     unsavedEditors: 0,
   };
   let anyBusy = false;

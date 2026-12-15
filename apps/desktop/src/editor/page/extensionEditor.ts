@@ -34,14 +34,14 @@ import type { WorkspaceEdit } from "../core/languageFeatures";
 import type { Pos } from "../core/types";
 import { addList, bufferForPath, deleteBuffers } from "../session/buffers";
 import {
-  currentWindowId,
+  currentWindowIfAny,
   isFailed,
   normalisePath,
   type BufferNumber,
   type Session,
   type Step,
 } from "../session/model";
-import { splitWindow } from "../session/windows";
+import { splitWindow, tabWindow } from "../session/windows";
 import type { ExtensionDiagnostics } from "./diagnostics";
 
 /** What this needs of the controller. */
@@ -280,19 +280,23 @@ export class ExtensionEditor {
     readonly follow?: boolean;
   }): void {
     const s = this.target.session;
-    const from = currentWindowId(s);
+    // Below the window with the keyboard; with none, in a tab of its own.
+    const from = currentWindowIfAny(s)?.id;
     const added = addList(s, {
       title: params.title,
       text: params.text,
-      from,
+      ...(from === undefined ? {} : { from }),
       ...(params.language === undefined ? {} : { language: params.language }),
       ...(params.follow === true ? { follow: true } : {}),
     });
-    const step = splitWindow(added.session, {
-      side: "below",
-      window: from,
-      buffer: added.buffer,
-    });
+    const step =
+      from === undefined
+        ? tabWindow(added.session, { buffer: added.buffer })
+        : splitWindow(added.session, {
+            side: "below",
+            window: from,
+            buffer: added.buffer,
+          });
     this.target.apply(step);
     if (isFailed(step))
       throw new Error(step.error ?? "the list buffer could not be shown");

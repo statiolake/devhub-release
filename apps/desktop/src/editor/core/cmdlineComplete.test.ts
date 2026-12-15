@@ -185,6 +185,7 @@ describe("an extension's command", () => {
       defineEx({
         name: "Docker",
         title: "Docker",
+        english: "test",
         args: "raw",
         complete: "extension",
         run() {},

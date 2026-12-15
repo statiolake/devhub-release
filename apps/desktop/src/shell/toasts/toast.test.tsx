@@ -46,6 +46,7 @@ function mount(
       drawn(board.toasts());
     },
     journal: new NoticeJournal({ write: () => undefined }),
+    copy: (text) => writeClipboard(text),
   });
   options.before?.(board);
 
@@ -225,7 +226,7 @@ describe("two facts from two sources", () => {
     expect(said()).toEqual([expect.stringContaining("b is not answering.")]);
   });
 
-  it("give `Cmd+Q D` the newest, and then the other", () => {
+  it("give `Cmd+Q Shift+D` the newest, and then the other", () => {
     const page = mount();
     page.report({ key: "machine:ssh:a", summary: "a is not answering." });
     page.report({ summary: "Opening failed." });
@@ -256,7 +257,6 @@ describe("a notice's buttons", () => {
       key: "tailscale-sign-in-waiting:ssh:devbox",
       summary: "Waiting for Tailscale sign-in.",
       actions: [{ label: "login.tailscale.com を開く", run: opened }],
-      stays: true,
     });
     fireEvent.click(
       screen.getByRole("button", { name: "login.tailscale.com を開く" }),
@@ -283,9 +283,17 @@ describe("a notice's buttons", () => {
       await Promise.resolve();
     });
     expect(said()).toEqual([
-      expect.stringContaining("「再試行」を完了できませんでした。"),
+      expect.stringContaining("再試行を実行できませんでした。"),
     ]);
-    expect(said()[0]).toContain("the host is gone");
+    // The exception's words are not drawn: they are copied for a report.
+    expect(said()[0]).not.toContain("the host is gone");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "詳細をコピー" }));
+      await Promise.resolve();
+    });
+    expect(page.writeClipboard).toHaveBeenCalledWith(
+      "再試行を実行できませんでした。\nthe host is gone",
+    );
   });
 });
 
@@ -301,7 +309,6 @@ describe("a toast's time on screen", () => {
     expect(page.board.history()).toEqual([
       expect.objectContaining({
         summary: "DevHub could not save.",
-        open: true,
         unread: true,
       }),
     ]);
@@ -369,19 +376,23 @@ describe("a toast's time on screen", () => {
     expect(toasts()).toHaveLength(0);
   });
 
-  it("is not the clock's for a notice waiting on the person", () => {
+  it("is the clock's for an error as for an info; only one that shows progress stays until it is done", () => {
     vi.useFakeTimers();
     const page = mount();
     page.report({
-      key: "tailscale-sign-in-waiting:ssh:devbox",
-      summary: "Waiting for Tailscale sign-in.",
+      key: "container-build",
+      summary: "Dev Container をビルド中…",
+      level: "info",
       stays: true,
     });
+    page.report({ summary: "全 120 行", level: "info" });
     page.report({ key: "repository_status", summary: GH_MISSING });
     wait((DEFAULT_NOTICE_SECONDS + 1) * 1000);
     expect(said()).toEqual([
-      expect.stringContaining("Waiting for Tailscale sign-in."),
+      expect.stringContaining("Dev Container をビルド中…"),
     ]);
+    page.resolve("container-build");
+    expect(toasts()).toHaveLength(0);
   });
 
   it("does not come back on screen when the fact it says is said again", () => {
@@ -414,29 +425,90 @@ describe("the room the stack takes", () => {
   });
 });
 
-describe("copying a notice", () => {
-  it("a status has no Copy button", () => {
+describe("a notice is drawn by its level", () => {
+  it("an info with nothing but its summary is the one-line form", () => {
     const page = mount();
     page.report({ summary: "コピーしました: devhub://x", level: "info" });
-    expect(
-      screen.queryByRole("button", { name: "エラーメッセージをコピー" }),
-    ).toBeNull();
+    const toast = toasts()[0] as HTMLElement;
+    expect(toast.dataset.level).toBe("info");
+    expect(toast.dataset.quiet).toBe("");
+    expect(toast.getAttribute("role")).toBe("status");
+    expect(toast.querySelector(".toast-detail")).toBeNull();
+    expect(toast.querySelector(".toast-actions")).toBeNull();
   });
 
-  it("an error has a Copy button that copies summary and detail", async () => {
+  it("an info with a detail or a button is the full notice with the info mark", () => {
+    const page = mount();
+    page.report({
+      summary: "a.txt は既にあります。",
+      level: "info",
+      actions: [{ label: "上書き", run: () => undefined }],
+    });
+    const toast = toasts()[0] as HTMLElement;
+    expect(toast.dataset.quiet).toBeUndefined();
+    expect(toast.querySelector(".mac-severity-info")).not.toBeNull();
+    expect(toast.querySelector(".toast-actions")).not.toBeNull();
+  });
+
+  it("an error has its parts and no button of its own making", () => {
     const page = mount();
     page.report({ summary: "DevHub could not save.", detail: "disk full" });
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", { name: "エラーメッセージをコピー" }),
-      );
-      await Promise.resolve();
-    });
-    expect(page.writeClipboard).toHaveBeenCalledWith(
-      "DevHub could not save.\ndisk full",
-    );
+    const toast = toasts()[0] as HTMLElement;
+    expect(toast.dataset.level).toBe("error");
+    expect(toast.dataset.quiet).toBeUndefined();
+    expect(toast.getAttribute("role")).toBe("alert");
+    expect(toast.querySelector(".mac-severity-error")).not.toBeNull();
+    expect(toast.querySelector(".toast-actions")).toBeNull();
+    expect(
+      [...toast.querySelectorAll("button")].map((one) =>
+        one.getAttribute("aria-label"),
+      ),
+    ).toEqual(["閉じる"]);
   });
 
+  it("the notice's own answer is the last button", () => {
+    const page = mount();
+    page.report({
+      summary: "設定を読み取れませんでした。",
+      actions: [
+        { label: "設定を開く", run: () => undefined },
+        { label: "再試行", run: () => undefined },
+      ],
+    });
+    const toast = toasts()[0] as HTMLElement;
+    expect(
+      [...toast.querySelectorAll(".toast-action")].map(
+        (one) => one.textContent,
+      ),
+    ).toEqual(["設定を開く", "再試行"]);
+  });
+
+  it("one that shows progress has its level's mark, as every notice: severity is the mark only", () => {
+    const page = mount();
+    page.report({
+      key: "build",
+      summary: "ビルド中…",
+      level: "info",
+      stays: true,
+    });
+    const toast = toasts()[0] as HTMLElement;
+    expect(toast.querySelector(".toast-mark.mac-severity-info")).not.toBeNull();
+  });
+});
+
+describe("the stack", () => {
+  it("never holds more than three: the oldest is in the history", () => {
+    const page = mount();
+    for (const n of [1, 2, 3, 4]) page.report({ summary: `failure ${n}` });
+    expect(said()).toEqual([
+      expect.stringContaining("failure 2"),
+      expect.stringContaining("failure 3"),
+      expect.stringContaining("failure 4"),
+    ]);
+  });
+});
+
+describe("copying a notice", () => {
   it("Cmd+C on a focused notice copies the selection, or all of it", () => {
     const page = mount();
     page.report({ summary: "DevHub could not save.", detail: "disk full" });

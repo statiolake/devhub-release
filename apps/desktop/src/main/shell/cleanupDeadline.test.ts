@@ -46,25 +46,28 @@ describe("a close whose machine does not answer", () => {
 
 	it("names what is still running, and on which machine", () => {
 		expect(
-			sessionsLeftRunning("terminal", "ssh:build-box.example.com", unreachable),
-		).toBe("terminal sessions on ssh:build-box.example.com");
+			sessionsLeftRunning("terminal", "build-box.example.com", unreachable),
+		).toBe("build-box.example.com のターミナル");
 		expect(
-			sessionsLeftRunning("agents", "ssh:build-box.example.com", unreachable),
-		).toBe("Agent sessions on ssh:build-box.example.com");
+			sessionsLeftRunning("agents", "build-box.example.com", unreachable),
+		).toBe("build-box.example.com のエージェント");
 	});
 
 	it("says it in one sentence, however many steps left something", () => {
 		const said = sessionsLeftRunningDetail([
-			"Agent sessions on ssh:build-box.example.com",
-			"terminal sessions on ssh:build-box.example.com",
+			"build-box.example.com のエージェント",
+			"build-box.example.com のターミナル",
 		]);
-		expect(said).toContain("Agent sessions on ssh:build-box.example.com");
-		expect(said).toContain("terminal sessions on ssh:build-box.example.com");
+		expect(said).toContain("build-box.example.com のエージェント");
+		expect(said).toContain("build-box.example.com のターミナル");
 		// And it says what happens to them next, because now something does:
 		// the machine stays in `session_machines`, so the sweep asks it again
 		// and closes exactly these (`sessionSweep.ts`).
-		expect(said).toContain("tmux");
-		expect(said).toMatch(/next time it can reach it/u);
+		// In the person's terms: no word of the system's.
+		expect(said).not.toContain("tmux");
+		expect(said).toMatch(
+			/次にそのマシンへ接続できたときに、DevHub が閉じます。$/u,
+		);
 	});
 
 	it("continues past a machine DevHub stopped connecting to until it is signed in again", () => {
@@ -72,10 +75,10 @@ describe("a close whose machine does not answer", () => {
 		expect(
 			sessionsLeftRunning(
 				"agents",
-				"ssh:build-box.example.com",
+				"build-box.example.com",
 				signInFailure("build-box.example.com", "the person cancelled it"),
 			),
-		).toBe("Agent sessions on ssh:build-box.example.com");
+		).toBe("build-box.example.com のエージェント");
 	});
 
 	it("does not continue past a machine that answered and refused", () => {
@@ -86,7 +89,7 @@ describe("a close whose machine does not answer", () => {
 			withSummary(errorWireAt("tmux_command_failed"), "no such session"),
 		);
 		expect(
-			sessionsLeftRunning("terminal", "ssh:build-box.example.com", refused),
+			sessionsLeftRunning("terminal", "build-box.example.com", refused),
 		).toBeUndefined();
 	});
 
@@ -96,7 +99,7 @@ describe("a close whose machine does not answer", () => {
 		expect(
 			sessionsLeftRunning(
 				"terminal",
-				"ssh:build-box.example.com",
+				"build-box.example.com",
 				new CloseTimeout("close_terminal_unknown"),
 			),
 		).toBeUndefined();
@@ -108,7 +111,7 @@ describe("a close whose machine does not answer", () => {
 		// forgetting where the work is.
 		for (const step of ["editor", "view", "worktree", "state"] as const) {
 			expect(
-				sessionsLeftRunning(step, "ssh:build-box.example.com", unreachable),
+				sessionsLeftRunning(step, "build-box.example.com", unreachable),
 			).toBeUndefined();
 		}
 	});

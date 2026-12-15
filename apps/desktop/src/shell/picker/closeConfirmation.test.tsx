@@ -18,6 +18,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -29,7 +30,7 @@ import type {
 } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
 import type { PickerBridge } from "../../ipc/contract";
-import { CloseConfirmationSheet } from "./CloseConfirmationSheet";
+import { CloseConfirmation } from "./CloseConfirmation";
 import {
   SCRATCH_ID,
   scratchWorkspace,
@@ -46,15 +47,13 @@ function snapshotWith(agents: boolean): AppSnapshot {
     readiness: "ready",
     editorHost: { status: "ready", host: "local" } as AppSnapshot["editorHost"],
     layout: {
-      kind: "split",
+      kind: "editor",
       editorKey: `workspace-editor:${WORKSPACE_ID}`,
-      agentKey: `agent:${AGENT_ID}`,
     },
     selection: {
       context: { kind: "agent", agentId: AGENT_ID },
     } as AppSnapshot["selection"],
     sidebar: { width: 240 } as AppSnapshot["sidebar"],
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -167,9 +166,7 @@ const CLOSE_WORKSPACE: ConfirmationPurposeWire = {
     workspaceId: WORKSPACE_ID,
     workspaceLabel: "folderA",
     agents: { kind: "busy", count: 2 },
-    terminalPanes: { kind: "clean" },
     terminalProcesses: { kind: "clean" },
-    terminalWindows: { kind: "clean" },
     unsavedEditors: { kind: "unsaved", tabs: ["main.ts", "Untitled-1"] },
   },
   worktree: "keep",
@@ -203,7 +200,7 @@ function mount(
   window.devhub = client(snapshot, dispatch);
   render(
     <PickerProvider>
-      <CloseConfirmationSheet
+      <CloseConfirmation
         request={{
           kind: "close-confirmation",
           confirmationId: CONFIRMATION_ID,
@@ -218,9 +215,9 @@ function mount(
 
 /** The rows, in the order the arrows and Return walk them. */
 function rows(): string[] {
-  return screen
-    .getAllByRole("option")
-    .map((row) => row.querySelector(".mac-list-title")?.textContent ?? "");
+  return within(screen.getByRole("alertdialog"))
+    .getAllByRole("button")
+    .map((row) => row.textContent ?? "");
 }
 
 describe("stopping an Agent, asked on the modal layer", () => {
@@ -253,25 +250,24 @@ describe("stopping an Agent, asked on the modal layer", () => {
    * safe one first — the rule in `Picker`'s docstring. It was two buttons with
    * the destructive one under Return, which is the opposite arrangement.
    */
-  it("offers two rows, with Cancel first and therefore under Return", async () => {
+  it("offers two answers, with Cancel last and therefore under Return", async () => {
     mount(snapshotWith(true), vi.fn());
     await waitFor(() => {
-      expect(rows()).toEqual(["キャンセル", "エージェントを停止"]);
+      expect(rows()).toEqual(["エージェントを停止", "キャンセル"]);
     });
-    expect(screen.getAllByRole("option")[0]).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      within(screen.getByRole("alertdialog")).getAllByRole("button").at(-1),
+    ).toHaveAttribute("data-kind", "primary");
   });
 
-  it("stops nothing on Return, because Cancel is the row it lands on", async () => {
+  it("stops nothing on Return, because Cancel is the default answer", async () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith(true), onDismiss);
     await waitFor(() => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
 
     expect(dispatch).not.toHaveBeenCalled();
     // Cancelling settles the confirmation, so the modal goes.
@@ -287,7 +283,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
 
     expect(dispatch).not.toHaveBeenCalled();
     await waitFor(() => {
@@ -295,14 +291,14 @@ describe("stopping an Agent, asked on the modal layer", () => {
     });
   });
 
-  it("stops the Agent on the second row", async () => {
+  it("stops the Agent on its own answer", async () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith(true), onDismiss);
     await waitFor(() => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByText("エージェントを停止"));
+    fireEvent.click(screen.getByRole("button", { name: "エージェントを停止" }));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
@@ -332,7 +328,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByText("エージェントを停止"));
+    fireEvent.click(screen.getByRole("button", { name: "エージェントを停止" }));
 
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalled();
@@ -368,19 +364,19 @@ describe("continuing an Agent that is not idle, asked on the modal layer", () =>
       });
       expect(
         screen.getByText(
-          "待機中ではありません。CLI を停止し、新しいエージェントでセッションを再開します: 実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクも一緒に停止します。",
+          "このエージェントは作業中です。続けると、実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクは停止し、新しいエージェントがセッションを再開します。",
         ),
       ).toBeInTheDocument();
-      expect(rows()).toEqual(["キャンセル", row]);
+      expect(rows()).toEqual([row, "キャンセル"]);
     });
 
-    it(`continues on the second row (${presentation})`, async () => {
+    it(`continues on its own answer (${presentation})`, async () => {
       const onDismiss = vi.fn();
       const dispatch = mount(snapshotWith(true), onDismiss, purpose);
       await waitFor(() => {
         expect(rows()).toHaveLength(2);
       });
-      fireEvent.click(screen.getByText(row));
+      fireEvent.click(screen.getByRole("button", { name: row }));
       await waitFor(() => {
         expect(dispatch).toHaveBeenCalledWith({
           type: "confirm_continue_agent",
@@ -419,7 +415,7 @@ describe("continuing an Agent that is not idle, asked on the modal layer", () =>
     await waitFor(() => {
       expect(rows()).toHaveLength(2);
     });
-    fireEvent.click(screen.getByText("GUI で続ける"));
+    fireEvent.click(screen.getByRole("button", { name: "GUI で続ける" }));
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalled();
     });
@@ -435,7 +431,7 @@ describe("closing a workspace with things open in it", () => {
     await waitFor(() => {
       expect(screen.getByText("「folderA」を閉じますか？")).toBeInTheDocument();
     });
-    expect(rows()).toEqual(["キャンセル", "ワークスペースを閉じる"]);
+    expect(rows()).toEqual(["ワークスペースを閉じる", "キャンセル"]);
   });
 
   /**
@@ -446,14 +442,14 @@ describe("closing a workspace with things open in it", () => {
   it("keeps the diagnostics, and only the ones that are not clean", async () => {
     mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(screen.getByText("エージェント")).toBeInTheDocument();
+      expect(screen.getByText("作業中のエージェント")).toBeInTheDocument();
     });
-    expect(screen.getByText("2 件処理中")).toBeInTheDocument();
+    expect(screen.getByText("2 件")).toBeInTheDocument();
     expect(screen.getByText("未保存のファイル")).toBeInTheDocument();
     expect(screen.getByText("main.ts, Untitled-1")).toBeInTheDocument();
     // A clean resource is not news, and listing it would bury the ones that are.
     expect(
-      screen.queryByText("分割したターミナルペイン"),
+      screen.queryByText("ターミナルで実行中のプログラム"),
     ).not.toBeInTheDocument();
   });
 
@@ -462,7 +458,7 @@ describe("closing a workspace with things open in it", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          "以下のものもすべて閉じます。未保存の変更は破棄されます。",
+          "閉じると、以下のものもすべて閉じ、未保存の変更は破棄されます。",
         ),
       ).toBeInTheDocument();
     });
@@ -504,7 +500,7 @@ describe("closing a workspace with things open in it", () => {
     });
     expect(
       screen.getByText(
-        "以下のものもすべて閉じます。未保存の変更は破棄されます。",
+        "閉じると、以下のものもすべて閉じ、未保存の変更は破棄されます。",
       ),
     ).toBeInTheDocument();
   });
@@ -513,7 +509,7 @@ describe("closing a workspace with things open in it", () => {
     mount(snapshotWith(true), vi.fn(), closeWorkspaceWith({ kind: "clean" }));
     await waitFor(() => {
       expect(
-        screen.getByText("以下のものもすべて閉じます。"),
+        screen.getByText("閉じると、以下のものもすべて閉じます。"),
       ).toBeInTheDocument();
     });
     expect(screen.queryByText("未保存のファイル")).not.toBeInTheDocument();
@@ -539,13 +535,15 @@ describe("closing a workspace with things open in it", () => {
     expect(screen.queryByText("ワークツリー")).not.toBeInTheDocument();
   });
 
-  it("closes the workspace on the second row", async () => {
+  it("closes the workspace on its own answer", async () => {
     const dispatch = mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByText("ワークスペースを閉じる"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "ワークスペースを閉じる" }),
+    );
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
@@ -573,7 +571,7 @@ describe("closing a workspace with things open in it", () => {
 describe("restarting an Agent's session that is not idle, asked on the modal layer", () => {
   afterEach(cleanup);
 
-  it("names the Agent, what stops, and restarts on the second row", async () => {
+  it("names the Agent, what stops, and restarts on its own answer", async () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith(true), onDismiss, {
       kind: "agent_restart",
@@ -586,11 +584,11 @@ describe("restarting an Agent's session that is not idle, asked on the modal lay
     });
     expect(
       screen.getByText(
-        "待機中ではありません。CLI を停止し、同じセッションで再起動します: 実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクも一緒に停止します。",
+        "このエージェントは作業中です。再起動すると、実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクは停止します。会話は残ります。",
       ),
     ).toBeInTheDocument();
-    expect(rows()).toEqual(["キャンセル", "セッションを再起動"]);
-    fireEvent.click(screen.getByText("セッションを再起動"));
+    expect(rows()).toEqual(["セッションを再起動", "キャンセル"]);
+    fireEvent.click(screen.getByRole("button", { name: "セッションを再起動" }));
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
         type: "confirm_restart_agent",
@@ -650,7 +648,7 @@ describe("what a confirmation knows about itself", () => {
       await waitFor(() => {
         expect(rows()).toHaveLength(2);
       });
-      fireEvent.click(screen.getByText(rows()[1]!));
+      fireEvent.click(screen.getByRole("button", { name: rows()[0]! }));
       await waitFor(() => {
         expect(dispatch).toHaveBeenCalledWith(expected);
       });
@@ -675,14 +673,15 @@ describe("the one Cancel a confirmation has", () => {
     ],
     ["a close", CLOSE_WORKSPACE],
   ] as const) {
-    it(`is its first row, and nothing else, for ${name}`, async () => {
+    it(`is its last answer, the one under Return, and nothing else, for ${name}`, async () => {
       mount(snapshotWith(true), vi.fn(), purpose);
       await waitFor(() => {
         expect(rows()).toHaveLength(2);
       });
-      expect(rows()[0]).toBe("キャンセル");
-      expect(screen.getAllByText("キャンセル")).toHaveLength(1);
-      expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
+      expect(rows().at(-1)).toBe("キャンセル");
+      expect(
+        screen.getAllByRole("button", { name: "キャンセル" }),
+      ).toHaveLength(1);
     });
   }
 });

@@ -25,9 +25,16 @@ import { promises as fs } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { JsonValue } from "../../ipc/extensionHost.js";
-import { REVIEW_EXTENSION } from "../../model/sideArea.js";
 import { failureText } from "../../model/wire.js";
 import { parseWorkspaceKey, workspaceKey } from "./storage.js";
+
+/**
+ * The Review extension's repository: where DevHub's own レビュー tab went
+ * (RV4, `docs/review.md`). Named only to carry what the person had there
+ * over to it (the `show_review` chord's diagnostic, `review.json`); nothing
+ * is bundled.
+ */
+export const REVIEW_EXTENSION = "statiolake/review-relay";
 
 /** The extension's state key (its `STATE_KEY`). */
 export const REVIEW_STATE_KEY = "review";

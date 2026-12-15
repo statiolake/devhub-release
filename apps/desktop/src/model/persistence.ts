@@ -21,6 +21,10 @@
  * nothing points at any more.
  */
 
+import {
+  decodeRemovedWorktrees,
+  type RemovedWorktreeRecord,
+} from "./removedWorktrees.js";
 import { readLayout, type WorkspaceLayout } from "./layoutTree.js";
 import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
 import { modelOf, modelProblem } from "./agentModel.js";
@@ -74,29 +78,12 @@ import {
   type RuntimeId,
   type WorkspaceLocation,
 } from "./domain.js";
-import {
-  AppModel,
-  SIDEBAR_DEFAULT_WIDTH,
-  SPLIT_DEFAULT_RATIO,
-  BOARD_DEFAULT_SHARE,
-  BOARD_MAX_SHARE,
-  BOARD_MIN_SHARE,
-  SPLIT_MAX_RATIO,
-  SPLIT_MIN_RATIO,
-} from "./appModel.js";
+import { AppModel, SIDEBAR_DEFAULT_WIDTH } from "./appModel.js";
 import {
   TERMINAL_ZOOM_NONE,
   isTerminalZoomPercent,
   terminalZoomFromOffset,
 } from "./terminalZoom.js";
-import {
-  REVIEW_EXTENSION,
-  SIDE_DEFAULT_SHARE,
-  isSideShare,
-  isSideTab,
-  pageSideTab,
-  type SideTab,
-} from "./sideArea.js";
 import { isSmartButtonsSpot, type SmartButtonsSpot } from "./smartButtons.js";
 import {
   decodeAgentAliases,
@@ -113,7 +100,7 @@ import { decodeSessionNames, type SessionNameRecord } from "./sessionNames.js";
  *
  * Older files still load. A version-1 file's activity is a field this build
  * has no use for and drops on the next save, and a missing `split` is the
- * default ratio. A version-2 or version-3 file's `closing` /
+ * default dividers. A version-2 or version-3 file's `closing` /
  * `closing_failed` lifecycle loads as an ordinary open Workspace, because it
  * was never closed: nothing about a close is written down while it runs any
  * more, and resuming one from a persisted midpoint is what this version exists
@@ -621,8 +608,6 @@ export interface WorkspaceStateRecord {
   container?: ContainerAttachmentRecord;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
-  /** Its right area is on ブラウザ, レビュー, エディタ or an extension's page (`model/sideArea.ts`); absent: ターミナル. */
-  side_tab?: Exclude<SideTab, "terminal">;
   /**
    * Its terminal's layout (`layoutTree.ts`), as it writes it; absent: none.
    * One that does not read is left out: the panes still running come back
@@ -639,20 +624,14 @@ export interface NavigationState {
   context?: NavigationContextRecord;
 }
 
-/** Where the divider sits when an Agent is selected. */
-export interface SplitState {
-  ratio: number;
-  /** The Orchestrator board's share; absent: the default. */
-  board_share?: number;
-  /**
-   * The right area beside a full Agent is shown (`model/sideArea.ts`).
-   * Absent is hidden — its default, and what every file written before it
-   * means.
-   */
-  side_shown?: boolean;
-  /** The right area's share of the content width; absent: the default. */
-  side_share?: number;
-}
+/**
+ * The window's dividers: none now (a tree's shares are its layout's). Its
+ * `ratio`, the divider of an Agent beside the editor, went with that
+ * arrangement, `side_shown` and `side_share` with the page host beside a
+ * full Agent, and `board_share` with the Orchestrator's board becoming a
+ * pane; a file that has them keeps them unread until the next save.
+ */
+export type SplitState = Record<string, never>;
 
 /** How far the Agent panes are zoomed, in percent (`model/terminalZoom.ts`). */
 export interface TerminalState {
@@ -798,6 +777,11 @@ export interface PersistedAppState {
    * an entry that does not read is left out. See `model/recentlyClosed.ts`.
    */
   agent_aliases: AgentAliasRecord[];
+  /**
+   * The worktrees DevHub removed and the clone each was of. Main's, and the
+   * same bargain. See `model/removedWorktrees.ts`.
+   */
+  removed_worktrees: RemovedWorktreeRecord[];
 }
 
 export function freshState(): PersistedAppState {
@@ -807,7 +791,7 @@ export function freshState(): PersistedAppState {
     session_machines: [],
     navigation: {},
     sidebar: { width: SIDEBAR_DEFAULT_WIDTH, collapsed: false, order: [] },
-    split: { ratio: SPLIT_DEFAULT_RATIO },
+    split: {},
     terminal: { zoom_percent: TERMINAL_ZOOM_NONE },
     smart_buttons: {},
     window: {
@@ -827,6 +811,7 @@ export function freshState(): PersistedAppState {
     recently_closed: [],
     session_names: [],
     agent_aliases: [],
+    removed_worktrees: [],
   };
 }
 
@@ -1284,6 +1269,7 @@ export function validateState(state: PersistedAppState): void {
   decodeArray("recently_closed", state.recently_closed);
   decodeArray("session_names", state.session_names);
   decodeArray("agent_aliases", state.agent_aliases);
+  decodeArray("removed_worktrees", state.removed_worktrees);
   decodeObject("navigation", state.navigation);
   if (state.navigation.context !== undefined) {
     decodeObject("navigation.context", state.navigation.context);
@@ -1306,31 +1292,13 @@ export function validateState(state: PersistedAppState): void {
   // one; the range is only meaningful once the value is known to be a number.
   decodeNumber("sidebar.width", state.sidebar.width);
   decodeBoolean("sidebar.collapsed", state.sidebar.collapsed);
-  decodeNumber("split.ratio", state.split.ratio);
-  if (
-    state.split.side_share !== undefined &&
-    !isSideShare(state.split.side_share)
-  ) {
-    fail("STATE_INVALID");
-  }
-  if (state.split.board_share !== undefined) {
-    decodeNumber("split.board_share", state.split.board_share);
-    if (
-      state.split.board_share < BOARD_MIN_SHARE ||
-      state.split.board_share > BOARD_MAX_SHARE
-    ) {
-      fail("STATE_INVALID");
-    }
-  }
   decodeNumber("terminal.zoom_percent", state.terminal.zoom_percent);
   if (!isTerminalZoomPercent(state.terminal.zoom_percent)) {
     fail("STATE_INVALID");
   }
   if (
     state.sidebar.width < MIN_SIDEBAR_WIDTH ||
-    state.sidebar.width > MAX_SIDEBAR_WIDTH ||
-    state.split.ratio < SPLIT_MIN_RATIO ||
-    state.split.ratio > SPLIT_MAX_RATIO
+    state.sidebar.width > MAX_SIDEBAR_WIDTH
   ) {
     fail("STATE_INVALID");
   }
@@ -1709,13 +1677,13 @@ export function movedKeysNotice(
 export function heldKeyNotice(
   agent: SnapshotKeyReport["held"][number],
   how: {
-    /** Its tmux session's name. */
+    /** Its PTY's name (`ptyName`). */
     readonly session: string;
     /** Its machine (`agent.machine`), as the person knows it. */
     readonly where: string;
   },
 ): string {
-  return `DevHub could not move the key the Agent ${agent.name} was started with as plain text (${agent.given.join(", ")}) into its secret store: ${agent.reason}. So it did not bring the Agent back, and the key stays in DevHub's state file; DevHub tries again at each start. Its session, ${how.session} on ${how.where}, is not closed by DevHub's sweep, but a change of the terminal socket ends it. Closing its Workspace discards this Agent and the record of its key.`;
+  return `DevHub could not move the key the Agent ${agent.name} was started with as plain text (${agent.given.join(", ")}) into its secret store: ${agent.reason}. So it did not bring the Agent back, and the key stays in DevHub's state file; DevHub tries again at each start. Its program, ${how.session} on ${how.where}, is not closed by DevHub's sweep, but a change of the terminal socket ends it. Closing its Workspace discards this Agent and the record of its key.`;
 }
 
 /** What is said when a held Agent's record goes with its Workspace. */
@@ -1932,23 +1900,6 @@ export function hydrateModel(
     // is closed is a row that goes back where it was if it is opened again,
     // and the order is read as a permutation request over whatever is there.
     model.restoreWorkspaceOrder(state.sidebar.order.map(parseWorkspaceId));
-    model.restoreSplitRatio(state.split.ratio);
-    if (state.split.board_share !== undefined) {
-      model.setBoardShare(state.split.board_share);
-    }
-    model.restoreSideArea({
-      shown: state.split.side_shown === true,
-      ...(state.split.side_share === undefined
-        ? {}
-        : { share: state.split.side_share }),
-      tabs: new Map(
-        state.workspaces.flatMap((record) =>
-          record.side_tab === undefined
-            ? []
-            : [[parseWorkspaceId(record.workspace_id), record.side_tab]],
-        ),
-      ),
-    });
     model.restoreTerminalLayouts(
       new Map(
         state.workspaces.flatMap((record) =>
@@ -2077,9 +2028,6 @@ export function stateFromSnapshot(
       ...(workspace.container === undefined
         ? {}
         : { container: containerAttachmentRecord(workspace.container) }),
-      ...(workspace.sideTab === "terminal"
-        ? {}
-        : { side_tab: workspace.sideTab }),
       ...(workspace.terminalLayout === undefined
         ? {}
         : { terminal_layout: workspace.terminalLayout }),
@@ -2121,16 +2069,7 @@ export function stateFromSnapshot(
       collapsed: snapshot.sidebar.collapsed,
       order: [...snapshot.workspaceOrder],
     },
-    split: {
-      ratio: snapshot.splitRatio,
-      ...(snapshot.boardShare === BOARD_DEFAULT_SHARE
-        ? {}
-        : { board_share: snapshot.boardShare }),
-      ...(snapshot.sideShown ? { side_shown: true } : {}),
-      ...(snapshot.sideShare === SIDE_DEFAULT_SHARE
-        ? {}
-        : { side_share: snapshot.sideShare }),
-    },
+    split: {},
     terminal: { zoom_percent: snapshot.terminalZoomPercent },
     smart_buttons: { ...snapshot.smartButtons },
   };
@@ -2716,29 +2655,27 @@ function decodeWorkspaceRecord(
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
-    ...decodeSideTab(object["side_tab"]),
     ...decodeTerminalLayout(object["terminal_layout"]),
   };
 }
+
+/** The window's dividers: whatever an older file has (a `ratio`, a `board_share`) unread. */
+function decodeSplit(_split: Record<string, unknown>): SplitState {
+  return {};
+}
+
+/**
+ * What the person is told, once, when a saved arrangement did not read:
+ * what was running is back, each in a tab of its own (`takeIn`).
+ */
+export const LAYOUT_RESET_NOTICE =
+  "保存されていたペーンの並びを読めなかったため、開いていたものをそれぞれ 1 つのタブに並べ直しました。";
 
 function decodeTerminalLayout(value: unknown): {
   terminal_layout?: WorkspaceLayout;
 } {
   const layout = value === undefined ? undefined : readLayout(value);
   return layout === undefined ? {} : { terminal_layout: layout };
-}
-
-/**
- * A Workspace's right-area tab. `"review"`, DevHub's own レビュー tab
- * until the Review extension took it (RV4), is that extension's side page
- * now (`docs/review.md`), so the person comes back to the same place.
- * Terminal is the default and kept as absent.
- */
-function decodeSideTab(value: unknown): {
-  side_tab?: Exclude<SideTab, "terminal">;
-} {
-  const tab = value === "review" ? pageSideTab(REVIEW_EXTENSION) : value;
-  return isSideTab(tab) && tab !== "terminal" ? { side_tab: tab } : {};
 }
 
 function decodeNavigation(where: string, value: unknown): NavigationState {
@@ -3282,6 +3219,20 @@ function decodeParsed(parsed: Extract<Parsed, { kind: "document" }>): Decoded {
   if (version < 10) migrateToVersion10(object);
   if (version < 11) migrateToVersion11(object);
   const migrationNotes = version < 12 ? migrateToVersion12(object) : [];
+  // An arrangement that does not read (one written before panes and pages
+  // had these names, a damaged one) is left out, and the person is told.
+  if (
+    Array.isArray(object["workspaces"]) &&
+    object["workspaces"].some(
+      (one: unknown) =>
+        typeof one === "object" &&
+        one !== null &&
+        (one as Record<string, unknown>)["terminal_layout"] !== undefined &&
+        readLayout((one as Record<string, unknown>)["terminal_layout"]) ===
+          undefined,
+    )
+  )
+    migrationNotes.push(LAYOUT_RESET_NOTICE);
   if (version < 13) migrateToVersion13(object);
   const fresh = freshState();
   // A key this build reads and the file does not have is the default; a key
@@ -3307,6 +3258,7 @@ function decodeParsed(parsed: Extract<Parsed, { kind: "document" }>): Decoded {
       // The same bargain: labels, not work. See `model/sessionNames.ts`.
       session_names: decodeSessionNames(object["session_names"]),
       agent_aliases: decodeAgentAliases(object["agent_aliases"]),
+      removed_worktrees: decodeRemovedWorktrees(object["removed_worktrees"]),
       navigation:
         object["navigation"] === undefined
           ? fresh.navigation
@@ -3336,24 +3288,7 @@ function decodeParsed(parsed: Extract<Parsed, { kind: "document" }>): Decoded {
       split:
         object["split"] === undefined
           ? fresh.split
-          : {
-              ratio: decodeNumber(
-                "split.ratio",
-                decodeObject("split", object["split"])["ratio"],
-              ),
-              ...(decodeObject("split", object["split"])["side_shown"] === true
-                ? { side_shown: true }
-                : {}),
-              ...(decodeObject("split", object["split"])["side_share"] ===
-              undefined
-                ? {}
-                : {
-                    side_share: decodeNumber(
-                      "split.side_share",
-                      decodeObject("split", object["split"])["side_share"],
-                    ),
-                  }),
-            },
+          : decodeSplit(decodeObject("split", object["split"])),
       // Absent is `100`, the setting untouched — what every file written
       // before the zoom existed means, and what a fresh one means.
       terminal:

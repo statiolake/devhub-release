@@ -1,0 +1,335 @@
+// @vitest-environment jsdom
+
+/**
+ * The window's one status bar (`docs/design-language.md`, "Status bar"):
+ * the registry a page's items are in, the order they are drawn in, what
+ * leaves when room is short, a switch, an item's own card.
+ */
+
+import "@testing-library/jest-dom/vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fitted, ordered, StatusBar } from "./StatusBar";
+import { hintParts, installLinkHint, linkDestination } from "./linkHint";
+import {
+  clearStatus,
+  registerStatus,
+  setStatusHint,
+  statusHint,
+  resetStatus,
+  StatusPage,
+  useStatusItems,
+  type StatusItem,
+} from "./registry";
+
+afterEach(() => {
+  cleanup();
+  resetStatus();
+});
+
+const RECT = { x: 0, y: 0, width: 800, height: 24 };
+const item = (
+  id: string,
+  side: "left" | "right",
+  order: number,
+  more: Partial<StatusItem> = {},
+): StatusItem => ({
+  id,
+  side,
+  order,
+  text: id,
+  tooltip: `about ${id}`,
+  ...more,
+});
+
+const drawn = () =>
+  [...document.querySelectorAll(".status-bar [data-item]")].map(
+    (one) => (one as HTMLElement).dataset["item"],
+  );
+
+describe("the status bar's order", () => {
+  it("draws the left from the left edge and the right towards the right edge, the mode first", () => {
+    const all = ordered([
+      item("name", "left", 1),
+      item("mode", "left", 5, { mode: true }),
+      item("position", "right", 0),
+      item("language", "right", 1),
+    ]);
+    expect(all.left.map((one) => one.id)).toEqual(["mode", "name"]);
+    expect(all.right.map((one) => one.id)).toEqual(["language", "position"]);
+  });
+
+  it("drops whole items, the last of the left then the first of the right, never the first of the left", () => {
+    const all = ordered([
+      item("a", "left", 0),
+      item("b", "left", 1),
+      item("x", "right", 1),
+      item("y", "right", 0),
+    ]);
+    const ids = (n: number) => {
+      const now = fitted(all, n);
+      return [...now.left, ...now.right].map((one) => one.id);
+    };
+    expect(ids(1)).toEqual(["a", "x", "y"]);
+    expect(ids(2)).toEqual(["a", "y"]);
+    expect(ids(3)).toEqual(["a"]);
+    expect(ids(9)).toEqual(["a"]);
+  });
+});
+
+describe("the status bar", () => {
+  it("shows the items of the page it is given, and is there, the same box, with none", () => {
+    registerStatus("page:w:editor:1", [
+      item("mode", "left", 0, { mode: true }),
+    ]);
+    registerStatus("page:w:terminal:t", [item("title", "left", 1)]);
+    const view = render(
+      <StatusBar rect={RECT} page="page:w:editor:1" back={() => {}} />,
+    );
+    expect(drawn()).toEqual(["mode"]);
+    view.rerender(
+      <StatusBar rect={RECT} page="page:w:terminal:t" back={() => {}} />,
+    );
+    expect(drawn()).toEqual(["title"]);
+    view.rerender(<StatusBar rect={RECT} page={undefined} back={() => {}} />);
+    expect(drawn()).toEqual([]);
+    const bar = screen.getByRole("toolbar");
+    expect(bar.style.height).toBe("24px");
+    clearStatus("page:w:terminal:t");
+  });
+
+  it("follows a page as it replaces its items", () => {
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    act(() => {
+      registerStatus("p", [item("a", "left", 0)]);
+    });
+    expect(drawn()).toEqual(["a"]);
+    act(() => {
+      registerStatus("p", [item("b", "left", 0)]);
+    });
+    expect(drawn()).toEqual(["b"]);
+    expect(() => {
+      registerStatus("p", [item("b", "left", 0), item("b", "right", 0)]);
+    }).toThrow(/share an id/u);
+  });
+
+  it("draws a switch as a switch, lit by its state, and runs its command", () => {
+    const press = vi.fn();
+    registerStatus("p", [item("hide", "right", 0, { on: true, press })]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    const toggle = screen.getByRole("switch", { name: "about hide" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws a set of choices as the segmented control: all shown, the one in force checked, one press to choose", () => {
+    const choose = vi.fn();
+    registerStatus("p", [
+      {
+        id: "speed",
+        side: "right",
+        order: 1,
+        tooltip: "速さ",
+        choices: {
+          options: [
+            { id: "slow", label: "Slow", tooltip: "ゆっくり" },
+            { id: "fast", label: "Fast" },
+          ],
+          chosen: "slow",
+          choose,
+        },
+      },
+    ]);
+    render(
+      <StatusBar
+        rect={{ x: 0, y: 0, width: 800, height: 24 }}
+        page="p"
+        back={() => {}}
+      />,
+    );
+    const group = screen.getByRole("radiogroup", { name: "速さ" });
+    expect(group).toHaveClass("status-bar-item", "mac-segmented");
+    const [slow, fast] = screen.getAllByRole("radio");
+    expect(slow).toHaveAttribute("aria-checked", "true");
+    expect(slow).toHaveAttribute("title", "ゆっくり");
+    expect(fast).toHaveAttribute("aria-checked", "false");
+    expect(fast).toHaveClass("mac-button");
+    fireEvent.click(slow!);
+    expect(choose).not.toHaveBeenCalled();
+    fireEvent.click(fast!);
+    expect(choose).toHaveBeenCalledExactlyOnceWith("fast");
+  });
+
+  it("an item with no command is not pressable; Escape gives the keys back", () => {
+    const back = vi.fn();
+    registerStatus("p", [item("where", "right", 0)]);
+    render(<StatusBar rect={RECT} page="p" back={back} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("toolbar"), { key: "Escape" });
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens an item's own card on a press and closes it on the next", () => {
+    registerStatus("p", [
+      item("github", "right", 0, { card: <p>the rest</p> }),
+    ]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    const button = screen.getByRole("button", { name: "about github" });
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog")).toHaveTextContent("the rest");
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("a page's parts", () => {
+  function Part({ part, id }: { part: string; id: string }) {
+    useStatusItems(part, [item(id, "left", 0)]);
+    return null;
+  }
+
+  it("are one page's items while they are mounted, and gone with them", () => {
+    const view = render(
+      <StatusPage.Provider value="p">
+        <StatusBar rect={RECT} page="p" back={() => {}} />
+        <Part part="one" id="a" />
+        <Part part="two" id="b" />
+      </StatusPage.Provider>,
+    );
+    expect(drawn().sort()).toEqual(["a", "b"]);
+    view.rerender(
+      <StatusPage.Provider value="p">
+        <StatusBar rect={RECT} page="p" back={() => {}} />
+        <Part part="one" id="a" />
+      </StatusPage.Provider>,
+    );
+    expect(drawn()).toEqual(["a"]);
+  });
+});
+
+describe("the hint: where a link leads", () => {
+  const hint = () => document.querySelector(".status-bar-hint");
+
+  it("is drawn between the two sides, whichever page is shown, and moves no item", () => {
+    registerStatus("a", [
+      item("name", "left", 0),
+      item("language", "right", 0),
+    ]);
+    render(<StatusBar rect={RECT} page="a" back={() => undefined} />);
+    expect(hint()).toBeNull();
+    act(() => {
+      setStatusHint("pointer", "https://example.com/a");
+    });
+    expect(hint()?.parentElement?.closest(".status-bar-spacer")).not.toBeNull();
+    expect(hint()).toHaveTextContent("https://example.com/a");
+    expect(hint()).toHaveAttribute("aria-hidden", "true");
+    expect(drawn()).toEqual(["name", "language"]);
+    act(() => {
+      setStatusHint("pointer", undefined);
+    });
+    expect(
+      document.querySelector(".status-bar-hint:not([inert] *)"),
+    ).toBeNull();
+  });
+
+  it("shows the one set last, and the one before when that is cleared", () => {
+    render(<StatusBar rect={RECT} page={undefined} back={() => undefined} />);
+    act(() => {
+      setStatusHint("terminal:1", "https://one.example/");
+      setStatusHint("pointer", "https://two.example/");
+    });
+    expect(hint()).toHaveTextContent("https://two.example/");
+    act(() => {
+      setStatusHint("pointer", undefined);
+    });
+    expect(hint()).toHaveTextContent("https://one.example/");
+  });
+
+  it("keeps an address's scheme and host and its end whole, the middle giving way", () => {
+    expect(
+      hintParts(
+        "https://github.com/example/project/pull/123/files?diff=split&w=1#r456",
+      ),
+    ).toEqual({
+      lead: "https://github.com",
+      middle: "/example/project/pull/123/files",
+      tail: "?diff=split&w=1#r456",
+    });
+    expect(hintParts("https://example.com/a")).toEqual({
+      lead: "https://example.com",
+      middle: "/a",
+      tail: "",
+    });
+    // A path: its end (the file's name) stays.
+    expect(
+      hintParts("/work/project/apps/desktop/src/shell/statusBar/registry.ts:12")
+        .tail,
+    ).toBe("usBar/registry.ts:12");
+  });
+
+  it("is the address a link carries, never its words", () => {
+    const { container } = render(
+      <>
+        <a href="https://evil.example/login">https://bank.example</a>
+        <a href="#" data-destination="/work/a.ts:3">
+          a.ts
+        </a>
+        <a href="#">here</a>
+        <a href="docs/readme.md">relative</a>
+        <span>text</span>
+      </>,
+    );
+    const [deceptive, file, own, relative] = container.querySelectorAll("a");
+    expect(linkDestination(deceptive!)).toBe("https://evil.example/login");
+    expect(linkDestination(file!)).toBe("/work/a.ts:3");
+    expect(linkDestination(own!)).toBeUndefined();
+    expect(linkDestination(relative!)).toBe("docs/readme.md");
+    expect(linkDestination(container.querySelector("span"))).toBeUndefined();
+  });
+
+  it("follows the pointer over the document's links", () => {
+    installLinkHint(document);
+    const { container } = render(
+      <p>
+        <a href="https://example.com/x">
+          <em>x</em>
+        </a>
+      </p>,
+    );
+    fireEvent.mouseOver(container.querySelector("em")!);
+    expect(statusHint()).toBe("https://example.com/x");
+    fireEvent.mouseOver(container.querySelector("p")!);
+    expect(statusHint()).toBeUndefined();
+  });
+});
+
+// `docs/design-language.md`, "Status bar": a session's settings (model,
+// effort, permission mode, context) are the composer's, all of them; none
+// is a status item, so no one of them stands alone in the bar.
+describe("a session's settings", () => {
+  it("are drawn by the conversation itself, which registers no status item", () => {
+    const folder = join(__dirname, "..", "conversation");
+    const registering = readdirSync(folder).filter(
+      (file) =>
+        /\.tsx?$/u.test(file) &&
+        !/\.test\./u.test(file) &&
+        /useStatusItems|registerStatus/u.test(
+          readFileSync(join(folder, file), "utf8"),
+        ),
+    );
+    expect(registering).toEqual([]);
+    const pickers = readFileSync(join(folder, "SettingPickers.tsx"), "utf8");
+    expect(pickers).toMatch(
+      /SETTING_NAMES = \["model", "effort", "mode"\] as const/u,
+    );
+  });
+});

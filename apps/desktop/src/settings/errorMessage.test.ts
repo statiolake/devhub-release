@@ -16,8 +16,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { SettingsDiagnosticCodeWire } from "../ipc/settings";
-import { errorMessage, ruleMessage } from "./errorMessage";
+import {
+  SETTINGS_FILE_NAME,
+  type SettingsDiagnosticCodeWire,
+} from "../ipc/settings";
+import {
+  errorMessage,
+  fileDiagnosticMessage,
+  ruleMessage,
+} from "./errorMessage";
 
 const CODES: readonly SettingsDiagnosticCodeWire[] = [
   "io",
@@ -26,6 +33,7 @@ const CODES: readonly SettingsDiagnosticCodeWire[] = [
   "parse",
   "missing_required_field",
   "unknown_key",
+  "retired_key",
   "invalid_type",
   "unsupported_version",
   "invalid_string",
@@ -98,6 +106,20 @@ describe("a refused save", () => {
     expect(message).toContain(
       "(invalid_command, workspace_sources[0].command)",
     );
+  });
+
+  it("says retired keys as their sentences, naming each key once", () => {
+    const hint =
+      'extensions."me/a".page は使われなくなりました。拡張機能のページは、ペーンになりました。このキーは削除してください。';
+    const message = fileDiagnosticMessage({
+      code: "retired_key",
+      path: 'extensions."me/a".page',
+      hint,
+    });
+    expect(message).toBe(
+      `${SETTINGS_FILE_NAME} に読み取れない問題があるため、最後に解析できた版で動作しています。${ruleMessage("retired_key")}${hint}（retired_key）`,
+    );
+    expect(message.split('extensions."me/a".page')).toHaveLength(2);
   });
 
   it("names the position when the diagnostic is about the file, not a field", () => {

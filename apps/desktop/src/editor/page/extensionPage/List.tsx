@@ -1,5 +1,5 @@
 /**
- * A `list` drawn: Explorer's look, the UI font, 22 px rows with a
+ * A `list` drawn: Explorer's look, the UI font, rows of the one height with a
  * chevron twisty, the description dimmed and a badge pill. A section is a
  * sticky heading (its title, a badge, a chevron) over its rows; `m` or
  * `<S-F10>` opens the focused row's menu in the quick pick (`model.ts`).
@@ -7,8 +7,8 @@
 
 import { useEffect, useRef } from "react";
 import type { ListNode } from "../../../../../../packages/extension-api/devhub";
-import { Chevron } from "../fileTree/icons";
 import { visibleRows, type ListState } from "./model";
+import { rowsInSight } from "./rowsInSight";
 import type { ExtensionPage } from "./surface";
 
 /** The class of a page's text input (the filter, a form field), whose keys the surface's listener leaves to it. */
@@ -51,7 +51,7 @@ export function ListRegion({
     const element = rowsRef.current;
     if (element === null) return;
     const measure = () => {
-      page.setHalfPage(element.clientHeight / 22 / 2);
+      page.setHalfPage(rowsInSight(element) / 2);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -125,9 +125,15 @@ export function ListRegion({
               }
             }}
           >
-            <span className="devhub-extension-page-twistie">
-              {one.parent ? <Chevron open={one.open} /> : null}
-            </span>
+            <span
+              className="mac-twisty"
+              aria-hidden="true"
+              {...(one.parent
+                ? one.open
+                  ? { "data-open": "" }
+                  : {}
+                : { "data-leaf": "" })}
+            />
             <span className="devhub-extension-page-label">{one.row.label}</span>
             {one.row.description === undefined ? null : (
               <span className="devhub-extension-page-description">

@@ -6,7 +6,11 @@
  * the real Claude adapter and conversation.
  */
 
-import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	reapHostGroups,
+	spawnHostGroup,
+	noHostInPlace,
+} from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,8 +108,10 @@ describe("Run in Background through a real host", () => {
 		});
 
 		const conversation = new AgentConversation(
-			hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
-				guiAgentCli(profile, { env: {} }, session),
+			hostOn(
+				new HostLink(new LocalRuntime(), directory),
+				(session) => guiAgentCli(profile, { env: {} }, session),
+				noHostInPlace,
 			),
 			new ClaudeAdapter("boot-a"),
 			() => undefined,

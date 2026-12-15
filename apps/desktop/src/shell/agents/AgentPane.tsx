@@ -13,7 +13,7 @@ import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
 import type { AgentPresentationWire, AgentWire } from "../../ipc/appShell";
 
 /**
- * Every running Agent, mounted; the selected one shown.
+ * The running Agents this pane holds, mounted; the one on screen shown.
  *
  * Whether this is the whole content area or the trailing share of a split is
  * not a question this component has any part in: the region it is drawn in
@@ -30,6 +30,7 @@ export function AgentPane({
   appearance,
   activeKey,
   presentation,
+  holds,
   footerExtra,
 }: {
   readonly snapshot: AppSnapshot;
@@ -49,6 +50,12 @@ export function AgentPane({
    */
   readonly presentation: AgentPresentationWire;
   /**
+   * Which Agents this pane's pool keeps mounted: an Agent's own place in
+   * its Workspace's tree holds that Agent (`PageApp.tsx`), the
+   * Orchestrator's row its agent and its forks.
+   */
+  readonly holds: (agentId: string) => boolean;
+  /**
    * What a GUI Agent's composer footer carries besides its background tasks,
    * by Agent (the Orchestrator's forks): undefined for none.
    */
@@ -57,9 +64,10 @@ export function AgentPane({
   const pool = useMemo(
     () =>
       [...runningAgentSurfaces(snapshot).values()].filter(
-        (surface) => surface.presentation === presentation,
+        (surface) =>
+          surface.presentation === presentation && holds(surface.agentId),
       ),
-    [snapshot, presentation],
+    [snapshot, presentation, holds],
   );
   // What floats over the pane belongs to the Agent on screen and to no other.
   // The pool keeps every running Agent mounted so that coming back to one is
@@ -102,7 +110,6 @@ export function AgentPane({
                     .flatMap((workspace) => workspace.agents)
                     .find((agent) => agent.id === surface.agentId)?.apiAsk
                 }
-                appearance={appearance}
                 hidden={surface.key !== activeKey}
                 leader={snapshot.orchestratorAgentId === surface.agentId}
                 filesHere={

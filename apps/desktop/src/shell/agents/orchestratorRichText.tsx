@@ -17,8 +17,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { LinkTarget } from "../../ipc/contract";
+import type { LinkTarget, WorkspaceRepositoryWire } from "../../ipc/contract";
 import type { ImageRef } from "../../model/conversation";
+import { knownRepositories } from "../../model/issueReferences";
 import type { EscalationAttachment } from "../../model/escalationAttachments";
 import { ImageLightbox, ImageView, imageUrl } from "../conversation/EntryParts";
 import { base64Of } from "../conversation/FileEmbed";
@@ -30,8 +31,8 @@ import {
 } from "../conversation/ConversationContext";
 import { PathLinks, PathLinksProvider } from "../conversation/pathLinks";
 import {
-  IssueRepositoryProvider,
-  type IssueRepository,
+  IssuePlaceProvider,
+  type IssuePlace,
 } from "../conversation/issueLinks";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
@@ -235,9 +236,11 @@ export const RichText = memo(function RichText({
   const reportFailure = useAgentsPart("reportFailure");
   const same = useSamePlaces(places);
   const actions = useThreadActions(same, reportFailure, linkTarget);
-  const issueRepository = useMemo(
-    () => issueRepositoryOf(same.repository),
-    [same.repository],
+  // The clones DevHub knows (empty until the first round).
+  const rows = useAgentsPart("repositoryStatus").workspaces;
+  const issues = useMemo(
+    () => issuePlaceOf(same.repository, rows),
+    [same.repository, rows],
   );
   // What the links named is kept across a change of places: the new reader
   // starts from the old one's answers and checks them again in place.
@@ -253,9 +256,9 @@ export const RichText = memo(function RichText({
     <ConversationActionsProvider value={actions}>
       <PathLinksProvider value={links}>
         <AgentCwdProvider value={cwd}>
-          <IssueRepositoryProvider value={issueRepository}>
+          <IssuePlaceProvider value={issues}>
             <Markdown source={source} streaming={false} />
-          </IssueRepositoryProvider>
+          </IssuePlaceProvider>
           <Attachments attachments={attachments} />
         </AgentCwdProvider>
       </PathLinksProvider>
@@ -273,15 +276,24 @@ function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
   );
 }
 
-/** `owner/repo` as a bare `#12` is numbered in. */
-function issueRepositoryOf(
+/**
+ * What a thread's references are resolved against: its task's repository
+ * (`owner/repo`) for a bare `#12`, and the clones DevHub knows.
+ */
+function issuePlaceOf(
   repository: string | undefined,
-): IssueRepository | undefined {
+  rows: readonly WorkspaceRepositoryWire[],
+): IssuePlace {
   const [owner, name, ...rest] = (repository ?? "").split("/");
-  if (owner === undefined || owner === "" || name === undefined || name === "")
-    return undefined;
-  if (rest.length > 0) return undefined;
-  return { owner, repository: name, titles: new Map() };
+  const current =
+    owner === undefined ||
+    owner === "" ||
+    name === undefined ||
+    name === "" ||
+    rest.length > 0
+      ? undefined
+      : { owner, repository: name };
+  return { current, known: knownRepositories(rows), titles: new Map() };
 }
 
 const NO_ATTACHMENTS: readonly EscalationAttachment[] = [];

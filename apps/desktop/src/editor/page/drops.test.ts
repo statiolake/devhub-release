@@ -1,4 +1,4 @@
-/** Files dropped from the OS: which place takes them, and what is done. */
+/** Files dropped from the OS: which window takes them, and what is done. */
 
 import { describe, expect, it } from "vitest";
 import { openPath } from "../session/open";
@@ -6,35 +6,39 @@ import {
   bufferOf,
   currentWindow,
   currentWindowId,
-  emptySession,
   type Session,
   type Step,
 } from "../session/model";
-import { splitWindow } from "../session/windows";
-import { tabNew } from "../session/tabs";
-import { carryOutDrop, dropBox, dropPlaceAt, type DropTarget } from "./drops";
-import { pageFrames } from "./frames";
-import { TAB_STRIP_HEIGHT } from "../../shell/components/tabStrip/metrics";
+import { openWindow } from "../session/windows";
+import { oneWindow } from "../core/testing/tree";
+import {
+  carryOutDrop,
+  dropWindowAt,
+  type DropTarget,
+  type DropWindow,
+} from "./drops";
 import type { EditorNotice } from "./notices";
 
-const PAGE = { x: 0, y: 0, width: 800, height: 600 };
-
-/** `a.ts` left, `b.ts` right (current), and a second tab page so the strip shows. */
+/** Window 1 on `a.ts` (current), window 2 on `b.ts`. */
 function world(): Session {
-  let s = openPath(emptySession("/work").session, { path: "a.ts" }).session;
-  s = tabNew(s, {}).session;
-  s = openPath(s, { path: "a.ts" }).session;
-  s = splitWindow(s, { side: "right" }).session;
-  return openPath(s, { path: "b.ts" }).session;
+  const made = openWindow(oneWindow("a.ts"), {});
+  return openPath(made.step.session, { path: "b.ts", window: made.window })
+    .session;
 }
+
+/** Window 1 at the left half of the places, window 2 at the right. */
+const DRAWN: readonly DropWindow[] = [
+  { window: 1, rect: { x: 0, y: 0, width: 400, height: 578 } },
+  { window: 2, rect: { x: 400, y: 0, width: 400, height: 578 } },
+];
 
 class FakeTarget implements DropTarget {
   said: string[] = [];
   notices: EditorNotice[] = [];
   focused = 0;
   constructor(public session: Session) {}
-  chrome() {
-    return { frames: pageFrames(this.session, PAGE, 1) };
+  dropWindows() {
+    return DRAWN;
   }
   runStep(step: Step) {
     expect(step.error).toBeUndefined();
@@ -55,56 +59,29 @@ class FakeTarget implements DropTarget {
 }
 
 describe("where a drop lands", () => {
-  it("the window under the pointer (its title too), the tab strip, or nothing", () => {
-    const s = world();
-    const frames = pageFrames(s, PAGE, 1);
-    const [left, right] = frames.windows;
-    expect(dropPlaceAt(frames, 100, 300)).toEqual({
-      kind: "window",
-      window: left!.window,
-    });
-    expect(dropPlaceAt(frames, 700, 300)).toEqual({
-      kind: "window",
-      window: right!.window,
-    });
-    // A window's title bar is the window's.
-    expect(dropPlaceAt(frames, 100, TAB_STRIP_HEIGHT + 2)).toEqual({
-      kind: "window",
-      window: left!.window,
-    });
-    expect(dropPlaceAt(frames, 100, 10)).toEqual({ kind: "tabStrip" });
-    // The status bar takes nothing.
-    expect(dropPlaceAt(frames, 100, 595)).toBeUndefined();
-    // The outline is the window's whole box, title included.
-    expect(dropBox(frames, { kind: "window", window: left!.window })).toEqual({
-      x: left!.editor.x,
-      y: left!.title!.y,
-      width: left!.editor.width,
-      height: left!.editor.y + left!.editor.height - left!.title!.y,
-    });
-    expect(dropBox(frames, { kind: "tabStrip" })).toEqual(frames.tabStrip);
+  it("the window drawn under the pointer, or nothing", () => {
+    expect(dropWindowAt(DRAWN, 100, 300)?.window).toBe(1);
+    expect(dropWindowAt(DRAWN, 700, 300)?.window).toBe(2);
+    expect(dropWindowAt(DRAWN, 400, 0)?.window).toBe(2);
+    // Below the places (the status line, another pane) takes nothing.
+    expect(dropWindowAt(DRAWN, 100, 590)).toBeUndefined();
   });
 
-  it("a hidden tab strip takes nothing", () => {
-    const one = openPath(emptySession("/work").session, {
-      path: "a.ts",
-    }).session;
-    const frames = pageFrames(one, PAGE, 1);
-    expect(frames.tabStrip.height).toBe(0);
-    expect(dropPlaceAt(frames, 100, 0)).toEqual({
-      kind: "window",
-      window: currentWindowId(one),
-    });
+  it("a window held off screen (no size) takes nothing", () => {
+    const held: DropWindow[] = [
+      { window: 1, rect: { x: 0, y: 0, width: 0, height: 0 } },
+    ];
+    expect(dropWindowAt(held, 0, 0)).toBeUndefined();
   });
 });
 
 describe("carrying out a drop", () => {
   it("opens the files in the window dropped on, focuses the page, and says a folder is not opened", async () => {
     const target = new FakeTarget(world());
-    const left = target.chrome().frames.windows[0]!.window;
+    const left = 2;
     carryOutDrop(
       target,
-      { kind: "window", window: left },
+      left,
       [
         { path: "/work/c.ts", folder: false },
         { path: "/work/lib", folder: true },
@@ -132,7 +109,7 @@ describe("carrying out a drop", () => {
     const target = new FakeTarget(before);
     carryOutDrop(
       target,
-      { kind: "tabStrip" },
+      1,
       [{ path: "/Users/me/notes.md", folder: false }],
       "nas",
     );
@@ -150,12 +127,7 @@ describe("carrying out a drop", () => {
   it("a File with no path on disk is nothing to open", () => {
     const before = world();
     const target = new FakeTarget(before);
-    carryOutDrop(
-      target,
-      { kind: "tabStrip" },
-      [{ path: "", folder: false }],
-      undefined,
-    );
+    carryOutDrop(target, 1, [{ path: "", folder: false }], undefined);
     expect(target.session).toBe(before);
     expect(target.focused).toBe(0);
   });

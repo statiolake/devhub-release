@@ -78,7 +78,7 @@ function manifest(activation: readonly string[] = []): ExtensionManifest {
       name: "sample",
       title: "Sample",
       version: "1.0.0",
-      apiVersion: 3,
+      apiVersion: 4,
       activation,
       command: {
         part: "machine",
@@ -615,16 +615,15 @@ describe("the call log", () => {
 });
 
 describe("pages (XT6)", () => {
-  function pageManifest(placement: "editor" | "side"): ExtensionManifest {
+  function pageManifest(): ExtensionManifest {
     const parsed = parseManifest(
       JSON.stringify({
         name: "pager",
         title: "Pager",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
-        ...(placement === "editor" ? { editor: true } : {}),
-        page: { title: "Pager", placement },
+        page: { title: "Pager" },
         parts: { ui: { main: "dist/ui.js", capabilities: ["page"] } },
       }),
     );
@@ -632,8 +631,12 @@ describe("pages (XT6)", () => {
     return parsed.manifest;
   }
 
-  /** A broker with one page extension, a fake runner's `ui` part, and the part's view of it. */
-  function pages(placement: "editor" | "side") {
+  /**
+   * A broker with one page extension, a fake runner's `ui` part, and the
+   * part's view of it; the surface is a Workspace's pages' port, or with
+   * `editor` its Editor's, which opens none.
+   */
+  function pages(port: "pages" | "editor" = "pages") {
     const broker = new Broker({ now: () => 0, log: () => undefined });
     const [mainEnd, brokerMain] = pair();
     const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
@@ -689,14 +692,14 @@ describe("pages (XT6)", () => {
       extensions: [
         extension({
           repository: "me/pager",
-          manifest: pageManifest(placement),
-          approved: approvedAll(pageManifest(placement)),
+          manifest: pageManifest(),
+          approved: approvedAll(pageManifest()),
         }),
       ],
     });
     const [surfaceEnd, brokerEnd] = pair();
     const brokerPeer = new RpcPeer(brokerEnd, { name: "surface", anomaly });
-    if (placement === "side") broker.attachSide(brokerPeer, "w1");
+    if (port === "pages") broker.attachSide(brokerPeer, "w1");
     else broker.attachPage(brokerPeer, "w1");
     const surface = new RpcPeer(surfaceEnd, { name: "broker", anomaly });
     const drawn: unknown[] = [];
@@ -718,10 +721,10 @@ describe("pages (XT6)", () => {
   const settle = () => delivered(20);
 
   it("opens a page: the part is started and told, its trees and badge reach the surface", async () => {
-    const t = pages("side");
+    const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", pageId: "tab", placement: "side" },
+      { extension: "me/pager", pageId: "tab" },
       1000,
     );
     await settle();
@@ -729,7 +732,6 @@ describe("pages (XT6)", () => {
     const opened = t.events.find((e) => e.message === "pages.open");
     expect(opened?.args).toEqual([
       "p1",
-      "side",
       { id: "w1", label: "Work", folder: "/work", machine: { kind: "local" } },
     ]);
     await t.call("page.render", ["p1", [{ type: "text", text: "hi" }]]);
@@ -742,10 +744,10 @@ describe("pages (XT6)", () => {
   });
 
   it("sends a page's events to its own subscriptions, and says shown at once to a late onDidShow", async () => {
-    const t = pages("editor");
+    const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", pageId: "b7", placement: "editor" },
+      { extension: "me/pager", pageId: "b7" },
       1000,
     );
     await t.call("page.onAction", ["p1"], true);
@@ -769,10 +771,10 @@ describe("pages (XT6)", () => {
   });
 
   it("carries a page's frame messages both ways, each to its own frame (XT14)", async () => {
-    const t = pages("side");
+    const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", pageId: "tab", placement: "side" },
+      { extension: "me/pager", pageId: "tab" },
       1000,
     );
     await t.call("frame.onMessage", ["p1", "vis"], true);
@@ -809,10 +811,10 @@ describe("pages (XT6)", () => {
   });
 
   it("closes the surface's pages when its port closes", async () => {
-    const t = pages("editor");
+    const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", pageId: "b7", placement: "editor" },
+      { extension: "me/pager", pageId: "b7" },
       1000,
     );
     await t.call("page.onDidClose", ["p1"], true);
@@ -824,15 +826,16 @@ describe("pages (XT6)", () => {
     });
   });
 
-  it("refuses a page in the wrong placement", async () => {
+  it("opens no page on an Editor's port: a page is a pane of its own", async () => {
     const t = pages("editor");
     await expect(
       t.surface.request(
         "page/open",
-        { extension: "me/pager", pageId: "x", placement: "side" },
+        { extension: "me/pager", pageId: "x" },
         1000,
       ),
-    ).rejects.toThrow(/placed in the Editor/);
+    ).rejects.toMatchObject({ code: RPC_ERRORS.methodNotFound });
+    expect(t.activations()).toBe(0);
   });
 });
 
@@ -843,7 +846,7 @@ describe("a ui part's port (XT4)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation,
         command: { part: "ui", palette: [] },
         parts: { ui: { main: "dist/ui.js", capabilities: [] } },
@@ -1011,7 +1014,7 @@ describe("UI services (XT10)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1135,7 +1138,7 @@ describe("secrets and storage (XT11)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1210,7 +1213,7 @@ describe("agents and links (XT12)", () => {
         name,
         title: name,
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1366,9 +1369,9 @@ describe("a ui part reaching a Workspace's part (RV2)", () => {
         name: "pager",
         title: "Pager",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
-        page: { title: "Pager", placement: "side" },
+        page: { title: "Pager" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"] },
           machine: { main: "dist/machine.js", capabilities: [] },
@@ -1438,7 +1441,7 @@ describe("a ui part reaching a Workspace's part (RV2)", () => {
       );
       await new RpcPeer(surfaceEnd, { name: "broker", anomaly }).request(
         "page/open",
-        { extension: "me/pager", pageId: "tab", placement: "side" },
+        { extension: "me/pager", pageId: "tab" },
         1000,
       );
     }
@@ -1471,7 +1474,7 @@ describe("a part's own servers (decision 14)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1708,7 +1711,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
         name: "python",
         title: "Python",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
         command: { part: "toolchain", palette: [] },
         parts: {
@@ -1999,7 +2002,7 @@ describe("a ui part's own servers (LS14)", () => {
         name: "ghost",
         title: "Ghost",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
         command: { part: "ui", palette: [] },
         parts: {

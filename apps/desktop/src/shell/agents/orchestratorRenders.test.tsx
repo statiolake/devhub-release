@@ -24,6 +24,7 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { forgetEntryStates } from "./orchestratorHistory";
 import { askingTask, questionWire } from "./taskFixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
+import { agentsValue } from "./agentsFixture";
 
 // jsdom lays nothing out, so there is nothing for a node's popover to watch
 // its pane's size by.
@@ -107,11 +108,11 @@ function snapshot(): AppSnapshot {
   } as unknown as AppSnapshot;
 }
 
-const base = {
+const base = agentsValue({
   board: BOARD,
   dispatch: vi.fn().mockResolvedValue(undefined),
   reportFailure: vi.fn(),
-} as unknown as AgentsValue;
+});
 
 function page(value: AgentsValue, shot: AppSnapshot) {
   return (
@@ -186,10 +187,7 @@ describe("what updates that are not about the board draw again", () => {
     for (let tick = 0; tick < 20; tick += 1)
       act(() => {
         view.rerender(
-          page(
-            { ...base, state: { tick } } as unknown as AgentsValue,
-            snapshot(),
-          ),
+          page(agentsValue({ ...base, state: { tick } }), snapshot()),
         );
       });
     expect(drawn).toEqual({ markdown: 0, layout: 0 });

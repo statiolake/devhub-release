@@ -381,8 +381,6 @@ describe("close inspection", () => {
     const inspection = consolidateCloseInspection({
       agents: busy(2),
       terminalProcesses: busy(3),
-      terminalPanes: CLEAN,
-      terminalWindows: CLEAN,
       unsavedEditors: unsavedEditors(["main.ts"]),
     });
     expect(inspection).toEqual({
@@ -390,8 +388,6 @@ describe("close inspection", () => {
       reasons: {
         agents: 2,
         terminalProcesses: 3,
-        terminalPanes: 0,
-        terminalWindows: 0,
         unsavedEditors: 1,
       },
       unknownDiagnostics: [],
@@ -402,9 +398,10 @@ describe("close inspection", () => {
     const inspection = consolidateCloseInspection({
       agents: busy(1),
       terminalProcesses: unknownResource("close_terminal_unknown"),
-      terminalPanes: unknownResource("close_terminal_unknown"),
-      terminalWindows: unknownResource("close_editor_unknown"),
-      unsavedEditors: unsavedEditors([]),
+      unsavedEditors: {
+        kind: "unknown",
+        diagnostic: "close_editor_unknown",
+      },
     });
     expect(inspection.kind).toBe("requires-confirmation");
     if (inspection.kind !== "requires-confirmation") return;
@@ -426,15 +423,12 @@ describe("close inspection", () => {
       {
         agents: busy(2),
         terminalProcesses: unknownResource("close_terminal_unknown"),
-        terminalPanes: CLEAN,
-        terminalWindows: CLEAN,
         unsavedEditors: unsavedEditors(["main.ts"]),
       },
     );
     expect(projection.workspaceId).toBe(UUID_A);
     expect(projection.workspaceLabel).toBe("DevHub");
     expect(projection.agents).toEqual({ kind: "busy", count: 2 });
-    expect(projection.terminalPanes).toEqual({ kind: "clean" });
     expect(projection.unsavedEditors).toEqual({
       kind: "unsaved",
       tabs: ["main.ts"],
@@ -465,8 +459,6 @@ describe("close inspection", () => {
       reasons: {
         agents: 0,
         terminalProcesses: 0,
-        terminalPanes: 0,
-        terminalWindows: 0,
         unsavedEditors: 0,
       },
       unknownDiagnostics: ["close_editor_unresponsive"],

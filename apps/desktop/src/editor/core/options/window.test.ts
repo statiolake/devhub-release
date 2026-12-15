@@ -120,18 +120,6 @@ describe("the file's own facts: editor.line_ending and editor.bom", () => {
     ).toHaveLength(1);
   });
 
-  it("editor.show_tab_line is 1 by default, 0 to 2 only", () => {
-    const v = vim("|a");
-    expect(v.option("editor.show_tab_line")).toBe(1);
-    v.keys(":set editor.show_tab_line 2<CR>");
-    expect(v.option("editor.show_tab_line")).toBe(2);
-    v.keys(":set editor.show_tab_line 0<CR>");
-    expect(v.option("editor.show_tab_line")).toBe(0);
-    v.keys(":set editor.show_tab_line 3<CR>");
-    expect(v.engine.message?.error).toBe(true);
-    expect(v.option("editor.show_tab_line")).toBe(0);
-  });
-
   it("editor.mark_invisibles is on by default, a global boolean", () => {
     const v = vim("|a");
     expect(v.option("editor.mark_invisibles")).toBe(true);

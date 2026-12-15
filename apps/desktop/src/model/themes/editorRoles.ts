@@ -79,10 +79,10 @@ export interface EditorColors {
   readonly "editorBracketMatch.background": string;
   /** Between windows, around the command line. */
   readonly "editorGroup.border": string;
-  /** The current window's status line, the tab line's current tab page. */
+  /** The current window's status line. */
   readonly "statusBar.background": string;
   readonly "statusBar.foreground": string;
-  /** Every other window's status line, the tab line's other tab pages. */
+  /** Every other window's status line. */
   readonly "tab.inactiveBackground": string;
   readonly "tab.inactiveForeground": string;
   readonly focusBorder: string;

@@ -310,13 +310,21 @@ describe("the tooltip page", () => {
   });
 
   /**
-   * No shadow: the box is a flat card on the window's surfaces, like every
-   * popover DevHub draws, and a shadow painted into the four triangles the
-   * corner radius cuts away. See `tooltipPage.css`.
+   * The box is the float: its ground and its elevation are the primitive's,
+   * and a float never also has a border. See `tooltipPage.css`.
    */
-  it("casts no shadow, so the box's corners are empty", () => {
+  it("is the float at the small corner, with no border or shadow of its own", () => {
+    render(<Tooltip />);
+    send(FACTS);
+    const box = document.querySelector(".tooltip-box")!;
+    expect(box).toHaveClass("mac-float");
+    expect(box).toHaveAttribute("data-shape", "code");
     const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
     expect(css).not.toMatch(/^\s*box-shadow:/mu);
+    const at = css.indexOf("\n.tooltip-box {");
+    expect(css.slice(at, css.indexOf("}", at))).not.toMatch(
+      /border(?:-color)?:|background:/u,
+    );
   });
 
   /** The row's accessible name is already this sentence; see `TooltipApp`. */
@@ -503,7 +511,7 @@ describe("the tooltip page", () => {
   });
 
   /**
-   * What makes it inline is the stylesheet: an inline box sized in `em`,
+   * What makes it inline is the stylesheet: an inline box of the small icon,
    * aligned on the text, held to the last character by `nowrap`, and nothing
    * that would make it a flex column. And the qualifier wraps — held on one
    * line, a long path in it ran out of the box, which was a scrollbar.
@@ -517,13 +525,13 @@ describe("the tooltip page", () => {
     };
     const copy = rule(".tooltip-copy");
     expect(copy).toMatch(/display: inline(-flex)?;/u);
-    expect(copy).toMatch(/width: [\d.]+em;/u);
-    expect(copy).toMatch(/height: [\d.]+em;/u);
+    expect(copy).toMatch(/width: var\(--icon-size-small\);/u);
+    expect(copy).toMatch(/height: var\(--icon-size-small\);/u);
     expect(copy).toMatch(/vertical-align: /u);
     expect(copy).not.toMatch(/align-self|flex:/u);
     expect(rule(".tooltip-copy-join")).toMatch(/white-space: nowrap;/u);
     expect(rule(".tooltip-line-qualifier")).not.toMatch(/nowrap/u);
-    expect(rule(".tooltip-copy .sidebar-glyph")).toMatch(/width: 1em;/u);
+    expect(rule(".tooltip-copy .sidebar-glyph")).toMatch(/width: 100%;/u);
   });
 
   /**

@@ -5,7 +5,7 @@
  *
  * **Never in the page.** As the Agent's cursor is (`agentCursor.ts`), the
  * pins are drawn by the window's document over the tab's `<webview>`, taking
- * no input (`shell/side/BrowserOverlay.tsx`), so every press reaches the page
+ * no input (`shell/pageHost/BrowserOverlay.tsx`), so every press reaches the page
  * and the page can neither see nor break them. Where each element is comes
  * from DevHub's isolated world (`browserComments.ts`), in the page's CSS
  * pixels, scaled there by the zoom DevHub set.

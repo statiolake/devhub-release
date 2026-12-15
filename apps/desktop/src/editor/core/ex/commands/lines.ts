@@ -31,6 +31,7 @@ import {
 export const gotoLine = defineEx({
   name: "",
   title: "その行に移動する",
+  english: "Go to that line",
   range: true,
   run(ctx, command) {
     const spans = command.spans ?? [];
@@ -119,16 +120,12 @@ function primarySpan(ctx: ExContext, spans: readonly Span[]): number {
   return Math.max(found, 0);
 }
 
-/** A message for a command that touched more than 'report' (2) lines. */
-function report(ctx: ExContext, count: number, text: string): void {
-  if (count > 2) ctx.message(`${String(count)} ${text}`);
-}
-
 // ---- :d :y -----------------------------------------------------------------------
 
 export const del = defineEx({
   name: "delete",
   title: "行を削除する",
+  english: "Delete lines",
   abbrev: "d",
   range: true,
   bar: true,
@@ -147,7 +144,6 @@ export const del = defineEx({
     for (const group of groups) ctx.edit(lineRange(ctx, group), "");
     // The cursor goes to the line that is now where the lines were, at its
     // first non-blank.
-    const total = ctx.buffer.getLineCount();
     let removed = 0;
     const places = spans.map((span) => {
       const line = span.start - removed;
@@ -163,17 +159,13 @@ export const del = defineEx({
       };
     });
     ctx.placeCursors(places, primarySpan(ctx, spans));
-    report(
-      ctx,
-      spans.reduce((n, s) => n + s.end - s.start + 1, 0),
-      total === 0 ? "" : "行削除しました",
-    );
   },
 });
 
 export const yank = defineEx({
   name: "yank",
   title: "行をレジスタにコピーする",
+  english: "Yank lines into a register",
   abbrev: "y",
   range: true,
   bar: true,
@@ -188,11 +180,6 @@ export const yank = defineEx({
       type: "line",
       values: spans.map((s) => linesOf(ctx, s)),
     });
-    report(
-      ctx,
-      spans.reduce((n, s) => n + s.end - s.start + 1, 0),
-      "行ヤンクしました",
-    );
   },
 });
 
@@ -313,13 +300,12 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
       pairs.map((p) => p.span),
     ),
   );
-  const lines = pairs.reduce((n, p) => n + p.span.end - p.span.start + 1, 0);
-  report(ctx, lines, move ? "行移動しました" : "行追加しました");
 }
 
 const moveEntry: ExEntry = defineEx({
   name: "move",
   title: "行を指定した行の下に移動する",
+  english: "Move lines below the given line",
   abbrev: "m",
   range: true,
   zero: true,
@@ -331,6 +317,7 @@ const moveEntry: ExEntry = defineEx({
 const copyEntry: ExEntry = defineEx({
   name: "copy",
   title: "行を指定した行の下に複製する",
+  english: "Copy lines below the given line",
   abbrev: "co",
   range: true,
   zero: true,
@@ -346,6 +333,7 @@ export const copy = copyEntry;
 export const copyT = defineEx({
   name: "t",
   title: "行を指定した行の下に複製する（:copy と同じ）",
+  english: "Copy lines below the given line (same as :copy)",
   range: true,
   zero: true,
   bar: true,
@@ -358,6 +346,7 @@ export const copyT = defineEx({
 export const join = defineEx({
   name: "join",
   title: "行を連結する",
+  english: "Join lines",
   abbrev: "j",
   range: true,
   bar: true,
@@ -475,10 +464,8 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
   }
   const size = ctx.option(tabstop);
   const delta = sign * ctx.option(shiftwidth) * times;
-  let count = 0;
   for (const span of spans) {
     for (let l = span.start; l <= span.end; l++) {
-      count++;
       const text = ctx.buffer.getLineContent(l);
       // an empty line stays empty
       if (text === "") continue;
@@ -492,16 +479,12 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
     spans.map((s) => ({ lineNumber: s.end, x: wantX })),
     primarySpan(ctx, spans),
   );
-  if (count > 2) {
-    ctx.message(
-      `${String(count)} 行を ${mark} で ${String(times)} 回処理しました`,
-    );
-  }
 }
 
 export const shiftRight = defineEx({
   name: ">",
   title: "行のインデントを増やす",
+  english: "Increase the lines' indent",
   range: true,
   bar: true,
   args: "raw",
@@ -512,6 +495,7 @@ export const shiftRight = defineEx({
 export const shiftLeft = defineEx({
   name: "<",
   title: "行のインデントを減らす",
+  english: "Decrease the lines' indent",
   range: true,
   bar: true,
   args: "raw",
@@ -524,6 +508,7 @@ export const shiftLeft = defineEx({
 export const put = defineEx({
   name: "put",
   title: "レジスタの中身を行の下に貼り付ける",
+  english: "Put a register's contents below the line",
   abbrev: "pu",
   range: true,
   zero: true,
@@ -545,11 +530,9 @@ export const put = defineEx({
     const spans = exSpans(ctx, command, ".");
     const each = ctx.registers.forPut(value, spans.length);
     const last = ctx.buffer.getLineCount();
-    let total = 0;
     const edits = spans.map((span, i) => {
       // below line `span.end` (`:0put` and `:put!` on line 1: above the first)
       const lines = each[i].values[0];
-      total += lines.length;
       const text = lines.join("\n");
       const above = command.bang && span.end >= 1;
       const before = above ? span.end : span.end + 1;
@@ -592,7 +575,6 @@ export const put = defineEx({
       }),
       primarySpan(ctx, spans),
     );
-    report(ctx, total, "行追加しました");
   },
 });
 
@@ -612,6 +594,7 @@ function keysOfArgs(text: string): Key[] {
 export const normal = defineEx({
   name: "normal",
   title: "各行でノーマルモードのキーを実行する",
+  english: "Run Normal mode keys on each line",
   abbrev: "norm",
   range: true,
   bang: true,
@@ -722,6 +705,7 @@ interface SortLine {
 export const sort = defineEx({
   name: "sort",
   title: "行を並べ替える",
+  english: "Sort lines",
   abbrev: "sor",
   range: true,
   bang: true,
@@ -758,7 +742,6 @@ export const sort = defineEx({
       regex = new RegExp(pattern, matchCase ? "u" : "iu");
     }
     const spans = exSpans(ctx, command, "%");
-    let removed = 0;
     let first: number | undefined;
     for (const span of spans) {
       const original = linesOf(ctx, span);
@@ -832,7 +815,6 @@ export const sort = defineEx({
         }
         ordered = kept;
       }
-      removed += original.length - ordered.length;
       first ??= span.start;
       const next = ordered.map((i) => i.text);
       if (next.join("\n") === original.join("\n")) continue;
@@ -853,7 +835,6 @@ export const sort = defineEx({
       })),
       primarySpan(ctx, spans),
     );
-    report(ctx, removed, "行削除しました");
   },
 });
 
@@ -862,6 +843,7 @@ export const sort = defineEx({
 export const retab = defineEx({
   name: "retab",
   title: "タブとスペースの並びを今のタブ設定で直す",
+  english: "Redo tabs and spaces by the current tab settings",
   abbrev: "ret",
   range: true,
   bang: true,
@@ -991,6 +973,7 @@ function align(
 export const left = defineEx({
   name: "left",
   title: "行を左寄せにする",
+  english: "Left-align lines",
   abbrev: "le",
   range: true,
   bar: true,
@@ -1001,6 +984,7 @@ export const left = defineEx({
 export const right = defineEx({
   name: "right",
   title: "行を右寄せにする",
+  english: "Right-align lines",
   abbrev: "ri",
   range: true,
   bar: true,
@@ -1011,6 +995,7 @@ export const right = defineEx({
 export const center = defineEx({
   name: "center",
   title: "行を中央寄せにする",
+  english: "Center lines",
   abbrev: "ce",
   range: true,
   bar: true,

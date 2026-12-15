@@ -1,10 +1,10 @@
 /**
  * The grids on screen: one 2D canvas per grid, positioned where its box
- * (`GridBox`) says, repainted a dirty row at a time — tmux's panes, a
- * popup's, a chooser's preview (`terminal/control/`).
+ * (`GridBox`) says, repainted a dirty row at a time — a terminal's
+ * (`terminal/control/`).
  *
  * Thin on purpose — everything about *what* is on a grid is its owner's
- * (`terminal/control/paneGrids.ts`). A row is painted as runs of one style:
+ * (`terminal/control/terminalView.ts`). A row is painted as runs of one style:
  * the background filled, the text drawn (a run of single-width characters
  * as one string, anything wider cell by cell so a CJK glyph from a
  * fallback font still lands on its two cells), then the underline family
@@ -30,7 +30,6 @@ import {
   type GlyphBox,
   type Shape,
 } from "./glyphs";
-import { rowBleed } from "./borders";
 import {
   isActive,
   newScrollView,
@@ -249,76 +248,22 @@ interface GridCanvas {
   readonly ctx: CanvasRenderingContext2D;
   width: number;
   height: number;
-  /** How far the canvas reaches past the grid's cells (`Bleed`). */
-  bleed: Bleed;
 }
 
 /**
- * How far a grid's canvas reaches past its cells on each side, in CSS
- * pixels: the half cell of a border beside it (`setGridReach`), where each
- * of its rows goes on in the ground of its cell on that edge.
- */
-export interface Bleed {
-  readonly l: number;
-  readonly r: number;
-  readonly t: number;
-  readonly b: number;
-}
-
-const NO_BLEED: Bleed = { l: 0, r: 0, t: 0, b: 0 };
-
-/**
- * Where each part of a level stacks inside it: declared, so that nothing
- * depends on which element happened to be appended last. A level is one
- * element per `GridBox.z` (`GridPainter.level`). Inside it a pane's ground
- * (out to the borders beside it), a picture under the grids (a pane's last
- * picture as it leaves, `controlMotion.ts`), then the grids (a canvas, or a
- * grid's scroll port).
+ * Where a grid stacks inside its level: declared, so that nothing depends on
+ * which element happened to be appended last. A level is one element per
+ * `GridBox.z` (`GridPainter.level`); in it the grids (a canvas, or a grid's
+ * scroll port).
  */
 export const PART_Z = {
-  pane: 0,
-  shadow: 1,
-  grid: 3,
+  grid: 0,
 } as const;
 /** Inside a grid's scroll port: the canvas over the ghost, where they meet. */
 export const PORT_Z = {
   ghost: 0,
   canvas: 1,
 } as const;
-/**
- * A moving pane's elements (`GridPainter.motionGroup`): `outer` in the
- * level, `clipA` cutting left and top, `clipB` right and bottom, `content`
- * holding the grid's parts; `edges` beside the clips, for the lines the
- * pane draws on its own edges while it moves.
- */
-export interface MotionGroup {
-  readonly outer: HTMLDivElement;
-  readonly clipA: HTMLDivElement;
-  readonly clipB: HTMLDivElement;
-  readonly content: HTMLDivElement;
-  readonly edges: HTMLDivElement;
-}
-
-/** A motion group's elements, empty (`GridPainter.motionGroup`). */
-function makeMotionGroup(): MotionGroup {
-  const make = (className: string) => {
-    const el = document.createElement("div");
-    el.className = className;
-    return el;
-  };
-  const group = {
-    outer: make("grid-motion"),
-    clipA: make("grid-motion-clip"),
-    clipB: make("grid-motion-clip"),
-    content: make("grid-motion-content"),
-    edges: make("grid-motion-edges"),
-  };
-  group.clipB.append(group.content);
-  group.clipA.append(group.clipB);
-  group.outer.append(group.clipA, group.edges);
-  return group;
-}
-
 /**
  * A grid's scrolling (`scrollGlide.ts`): its display, and the ghost of what
  * was on screen when its view last moved.
@@ -353,13 +298,6 @@ export class GridPainter {
   private readonly canvases = new Map<number, GridCanvas>();
   /** One stacking element per `GridBox.z`, by z (`PART_Z`). */
   private readonly levels = new Map<number, HTMLDivElement>();
-  /** Each grid's pane while it moves (`motionGroup`), by grid. */
-  private readonly motion = new Map<number, MotionGroup>();
-  /** Where each part of a grid's was put, to move it into its group and back. */
-  private readonly parts = new Map<
-    HTMLElement,
-    { z: number; part: keyof typeof PART_Z; grid: number }
-  >();
   /** Each scrolling grid's display, by grid. */
   private readonly scrolls = new Map<number, ScrollSlot>();
   /**
@@ -369,10 +307,6 @@ export class GridPainter {
   private readonly shiftedGrids = new Map<number, number>();
   private font: FontSpec;
   private metrics: Metrics;
-  /** How far each grid's canvas reaches past its cells (`setGridReach`). */
-  private gridReach: ReadonlyMap<number, Bleed> = new Map();
-  /** Grounds of panes (`placeGrounds`), by key. */
-  private readonly grounds = new Map<number, HTMLDivElement>();
   private dpr: number;
   /** The grid face's cap height: an icon's size. */
   private capHeight = 0;
@@ -450,105 +384,11 @@ export class GridPainter {
     return el;
   }
 
-  /**
-   * `el` as part `part` of level `z`, moved there if it was elsewhere; a
-   * part of `grid`'s while that grid's pane moves, in its motion group
-   * (`motionGroup`) instead, in the same order.
-   */
-  private put(
-    el: HTMLElement,
-    z: number,
-    part: keyof typeof PART_Z,
-    grid?: number,
-  ): void {
-    const group = grid === undefined ? undefined : this.motion.get(grid);
-    const parent = group === undefined ? this.level(z) : group.content;
-    if (group !== undefined && group.outer.parentElement !== this.level(z))
-      this.level(z).append(group.outer);
+  /** `el` as a grid in level `z`, moved there if it was elsewhere. */
+  private put(el: HTMLElement, z: number): void {
+    const parent = this.level(z);
     if (el.parentElement !== parent) parent.append(el);
-    el.style.zIndex = String(PART_Z[part]);
-    if (grid !== undefined) this.parts.set(el, { z, part, grid });
-  }
-
-  /**
-   * A grid's pane while it moves (`docs/pane-motion.md`): its parts — its
-   * ground, its canvas or scroll port, what the page lays over it — in one
-   * element that the surface moves by transforms only. Two nested clips the
-   * surface's size cut its left and top, then its right and bottom; the
-   * content inside carries the parts, still placed in the surface's pixels.
-   * Made at a transition's start, let go at its end (`endMotion`): at rest
-   * the parts are in their level as ever.
-   */
-  motionGroup(grid: number, z: number): MotionGroup {
-    let group = this.motion.get(grid);
-    if (group === undefined) {
-      group = makeMotionGroup();
-      this.motion.set(grid, group);
-      this.level(z).append(group.outer);
-      for (const [el, at] of this.parts) {
-        if (!el.isConnected) this.parts.delete(el);
-        else if (at.grid === grid && el.parentElement === this.levels.get(at.z))
-          this.put(el, at.z, at.part, grid);
-      }
-    }
-    return group;
-  }
-
-  /** Every pane at rest: the parts back in their levels, the groups gone. */
-  endMotion(): void {
-    if (this.motion.size === 0) return;
-    const groups = [...this.motion.values()];
-    this.motion.clear();
-    for (const [el, at] of this.parts) {
-      if (!el.isConnected) this.parts.delete(el);
-      else if (groups.some((g) => el.parentElement === g.content))
-        this.put(el, at.z, at.part, at.grid);
-    }
-    for (const g of groups) g.outer.remove();
-    this.dropEmptyLevels();
-  }
-
-  /**
-   * A copy of a grid's picture as it is drawn now, at its CSS size: what a
-   * pane showed before its grid was resized, for the rows that leave it
-   * as it moves (`docs/pane-motion.md`).
-   */
-  picture(
-    grid: number,
-    region?: { x: number; y: number; w: number; h: number },
-  ): HTMLCanvasElement | undefined {
-    const entry = this.canvases.get(grid);
-    if (entry === undefined || entry.width < 0) return undefined;
-    const source = entry.canvas;
-    const { bleed } = entry;
-    // In the grid's own pixels: its bleed left out.
-    const given = region ?? {
-      x: 0,
-      y: 0,
-      w: parseFloat(source.style.width) - bleed.l - bleed.r,
-      h: parseFloat(source.style.height) - bleed.t - bleed.b,
-    };
-    const r = { ...given, x: given.x + bleed.l, y: given.y + bleed.t };
-    const d = this.dpr;
-    const copy = document.createElement("canvas");
-    copy.width = Math.max(1, Math.round(r.w * d));
-    copy.height = Math.max(1, Math.round(r.h * d));
-    copy.style.width = `${String(r.w)}px`;
-    copy.style.height = `${String(r.h)}px`;
-    copy
-      .getContext("2d")
-      ?.drawImage(
-        source,
-        Math.round(r.x * d),
-        Math.round(r.y * d),
-        copy.width,
-        copy.height,
-        0,
-        0,
-        copy.width,
-        copy.height,
-      );
-    return copy;
+    el.style.zIndex = String(PART_Z.grid);
   }
 
   /** Levels nothing is drawn in any more. */
@@ -594,7 +434,7 @@ export class GridPainter {
           throw new Error(
             `grid ${String(box.grid)}'s canvas has no 2D context: the page cannot draw it`,
           );
-        entry = { canvas, ctx, width: -1, height: -1, bleed: NO_BLEED };
+        entry = { canvas, ctx, width: -1, height: -1 };
         this.canvases.set(box.grid, entry);
         fresh = true;
       }
@@ -602,29 +442,22 @@ export class GridPainter {
       // In its level; a grid scrolling in pixels is in its port, which is.
       const port = this.scrolls.get(box.grid)?.port;
       if (port?.isConnected === true && canvas.parentElement === port)
-        this.put(port, box.z, "grid", box.grid);
-      else this.put(canvas, box.z, "grid", box.grid);
-      const bleed = this.gridReach.get(box.grid) ?? NO_BLEED;
+        this.put(port, box.z);
+      else this.put(canvas, box.z);
       canvas.style.display = "";
-      canvas.style.left = `${String(box.col * this.metrics.width - bleed.l)}px`;
-      canvas.style.top = `${String(box.row * this.metrics.height - bleed.t)}px`;
-      // Made again only when its size changes: the grid's, its bleed, or
+      canvas.style.left = `${String(box.col * this.metrics.width)}px`;
+      canvas.style.top = `${String(box.row * this.metrics.height)}px`;
+      // Made again only when its size changes: the grid's, or
       // its pixels (a font, a device pixel ratio). A repaint of everything
       // (a font that loaded) repaints its rows and keeps it — and keeps a
       // scroll under way.
-      const w = grid.width * this.metrics.width + bleed.l + bleed.r;
-      const h = grid.height * this.metrics.height + bleed.t + bleed.b;
+      const w = grid.width * this.metrics.width;
+      const h = grid.height * this.metrics.height;
       const pw = Math.max(1, Math.ceil(w * this.dpr));
       const ph = Math.max(1, Math.ceil(h * this.dpr));
-      const bleedChanged =
-        entry.bleed.l !== bleed.l ||
-        entry.bleed.r !== bleed.r ||
-        entry.bleed.t !== bleed.t ||
-        entry.bleed.b !== bleed.b;
       if (
         entry.width !== grid.width ||
         entry.height !== grid.height ||
-        bleedChanged ||
         canvas.width !== pw ||
         canvas.height !== ph ||
         canvas.style.width !== `${String(w)}px` ||
@@ -637,7 +470,6 @@ export class GridPainter {
         canvas.style.height = `${String(h)}px`;
         entry.width = grid.width;
         entry.height = grid.height;
-        entry.bleed = bleed;
         fresh = true;
       }
       const scrolled = changes.scrolled.get(box.grid) ?? 0;
@@ -777,7 +609,7 @@ export class GridPainter {
     // canvas, cut where the grid is.
     if (slot.ghost && slot.ghost.parentElement !== port)
       canvas.before(slot.ghost);
-    const left = `${String(box.col * cw - entry.bleed.l)}px`;
+    const left = `${String(box.col * cw)}px`;
     const top = `${String(box.row * ch)}px`;
     port.dataset.left = left;
     port.dataset.top = top;
@@ -845,81 +677,6 @@ export class GridPainter {
       if (this.scrolls.has(grid)) moving = true;
     }
     return moving;
-  }
-
-  /**
-   * How far each grid's canvas reaches past its cells: to the hairline on
-   * each side (`Bleed`).
-   */
-  setGridReach(reach: ReadonlyMap<number, Bleed>): void {
-    this.gridReach = reach;
-  }
-
-  /** A row's grounds continued into its canvas's bleed (`rowBleed`). */
-  private paintBleed(
-    ctx: CanvasRenderingContext2D,
-    state: GridState,
-    grid: {
-      readonly width: number;
-      readonly height: number;
-      readonly hls: ArrayLike<number>;
-    },
-    row: number,
-    bleed: Bleed,
-  ): void {
-    if (bleed.l <= 0 && bleed.r <= 0 && bleed.t <= 0 && bleed.b <= 0) return;
-    const base = row * grid.width;
-    for (const r of rowBleed(
-      grid.width,
-      grid.height,
-      row,
-      this.metrics,
-      bleed,
-    )) {
-      const attr = state.hl.get(grid.hls[base + r.col] ?? 0);
-      ctx.fillStyle = cssColor(resolveColors(attr, state.defaults).bg);
-      ctx.fillRect(r.x, r.y, r.w, r.h);
-    }
-  }
-
-  /**
-   * The panes' grounds, in CSS pixels, each under its grid in level `z`,
-   * reaching into the border beside it.
-   */
-  placeGrounds(
-    grounds: readonly {
-      readonly key: number;
-      readonly z: number;
-      readonly x: number;
-      readonly y: number;
-      readonly w: number;
-      readonly h: number;
-      readonly colour: number;
-      /** The grid whose pane it is: in its motion group while it moves. */
-      readonly grid?: number;
-    }[],
-  ): void {
-    const keep = new Set<number>();
-    for (const g of grounds) {
-      keep.add(g.key);
-      let el = this.grounds.get(g.key);
-      if (!el) {
-        el = document.createElement("div");
-        el.className = "grid-pane";
-        this.grounds.set(g.key, el);
-      }
-      this.put(el, g.z, "pane", g.grid);
-      el.style.left = `${String(g.x)}px`;
-      el.style.top = `${String(g.y)}px`;
-      el.style.width = `${String(g.w)}px`;
-      el.style.height = `${String(g.h)}px`;
-      el.style.background = cssColor(g.colour);
-    }
-    for (const [key, el] of this.grounds) {
-      if (keep.has(key)) continue;
-      el.remove();
-      this.grounds.delete(key);
-    }
   }
 
   /**
@@ -1049,17 +806,8 @@ export class GridPainter {
     if (!grid || row >= grid.height) return;
     const { ctx } = entry;
     const { width: cw, height: ch, baseline } = this.metrics;
-    const { bleed } = entry;
-    ctx.setTransform(
-      this.dpr,
-      0,
-      0,
-      this.dpr,
-      bleed.l * this.dpr,
-      bleed.t * this.dpr,
-    );
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const y = row * ch;
-    this.paintBleed(ctx, state, grid, row, bleed);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, y, grid.width * cw, ch);

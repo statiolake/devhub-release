@@ -23,6 +23,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { Lingers } from "../motion";
 import { shellBridge } from "../window/bridge";
 import { toAppError } from "../failure";
 import { isGitHubPage } from "../githubPage";
@@ -143,7 +144,19 @@ export function TooltipApp({
   const placement = useSyncExternalStore(watchTooltip, tooltipPlacement);
   const measure = useMeasure(request);
   const follow = useFollow();
-  if (request === undefined) return null;
+  // One that follows another within 300ms appears with no fade.
+  const hidden = useRef<number | undefined>(undefined);
+  const instant = useRef(false);
+  const shown = useRef(false);
+  if (shown.current !== (request !== undefined)) {
+    shown.current = request !== undefined;
+    if (request === undefined) hidden.current = performance.now();
+    else
+      instant.current =
+        hidden.current !== undefined &&
+        performance.now() - hidden.current < 300;
+  }
+  if (request === undefined) return <Lingers>{null}</Lingers>;
   const { lines } = request;
   const room = tooltipRoom(windowSize);
   // Laid out where it cannot be seen until it has a size: how a sentence
@@ -152,46 +165,50 @@ export function TooltipApp({
     placement === undefined
       ? undefined
       : tooltipRect(windowSize, placement, column);
+  // Not `role="tooltip"`, and hidden from the accessibility tree outright:
+  // the row's own accessible name is these same facts in words
+  // (`rowDescription.ts` composes both), so a reader announced them as the
+  // row was reached. Exposing them again would read the row twice, once as
+  // itself and once as its own tooltip.
   return (
-    // Not `role="tooltip"`, and hidden from the accessibility tree outright:
-    // the row's own accessible name is these same facts in words
-    // (`rowDescription.ts` composes both), so a reader announced them as the
-    // row was reached. Exposing them again would read the row twice, once as
-    // itself and once as its own tooltip.
-    <div
-      className="tooltip-box"
-      // Except where it holds something to act on that the row does not: the
-      // API part's "(how…)" and its Copy, which a reader must be able to reach.
-      aria-hidden={
-        lines.some((line) => line.kind === "meter" && line.register)
-          ? undefined
-          : "true"
-      }
-      ref={measure}
-      data-placed={rect === undefined ? undefined : ""}
-      // The most the box may be: the window less its margins. The box wraps
-      // to this width and stops at this height, so what is measured is what
-      // fits (`tooltipRoom`).
-      style={{
-        left: `${rect?.x ?? 0}px`,
-        top: `${rect?.y ?? 0}px`,
-        maxWidth: `min(var(--tooltip-max-width), ${room.width}px)`,
-        maxHeight: `${room.height}px`,
-      }}
-      onPointerEnter={() => tooltipPointerIs(true)}
-      onPointerLeave={() => tooltipPointerIs(false)}
-    >
-      {lines.map((line, index) =>
-        // The lines of one tooltip have no identity of their own: they are a
-        // row's facts in a fixed order, and a row that changes is a new list
-        // from top to bottom. The index is the identity.
-        line.kind === "meter" ? (
-          <MeterLine key={index} line={line} now={Date.now()} />
-        ) : (
-          <FactLine key={index} line={line} follow={follow} />
-        ),
-      )}
-    </div>
+    <Lingers>
+      <div
+        className="mac-float tooltip-box"
+        data-shape="code"
+        data-instant={instant.current ? "" : undefined}
+        // Except where it holds something to act on that the row does not: the
+        // API part's "(how…)" and its Copy, which a reader must be able to reach.
+        aria-hidden={
+          lines.some((line) => line.kind === "meter" && line.register)
+            ? undefined
+            : "true"
+        }
+        ref={measure}
+        data-placed={rect === undefined ? undefined : ""}
+        // The most the box may be: the window less its margins. The box wraps
+        // to this width and stops at this height, so what is measured is what
+        // fits (`tooltipRoom`).
+        style={{
+          left: `${rect?.x ?? 0}px`,
+          top: `${rect?.y ?? 0}px`,
+          maxWidth: `min(var(--tooltip-max-width), ${room.width}px)`,
+          maxHeight: `${room.height}px`,
+        }}
+        onPointerEnter={() => tooltipPointerIs(true)}
+        onPointerLeave={() => tooltipPointerIs(false)}
+      >
+        {lines.map((line, index) =>
+          // The lines of one tooltip have no identity of their own: they are a
+          // row's facts in a fixed order, and a row that changes is a new list
+          // from top to bottom. The index is the identity.
+          line.kind === "meter" ? (
+            <MeterLine key={index} line={line} now={Date.now()} />
+          ) : (
+            <FactLine key={index} line={line} follow={follow} />
+          ),
+        )}
+      </div>
+    </Lingers>
   );
 }
 
@@ -516,7 +533,8 @@ function RegisterHow({
         <code>{register.command}</code>
         <button
           type="button"
-          className="tooltip-how-copy"
+          className="mac-button"
+          data-size="small"
           onClick={() => {
             void shellBridge()
               .writeClipboard(register.command)

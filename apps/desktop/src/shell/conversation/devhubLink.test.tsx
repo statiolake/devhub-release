@@ -84,7 +84,7 @@ function drawn(
 }
 
 function chips(): readonly HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>("button.devhub-link")];
+  return [...document.querySelectorAll<HTMLElement>("button.mac-place-chip")];
 }
 
 describe("a devhub: link in Markdown", () => {
@@ -101,16 +101,16 @@ describe("a devhub: link in Markdown", () => {
     expect(
       chips().map((chip) => [chip.dataset["kind"], chip.textContent]),
     ).toEqual([
-      ["agent", "エージェントAPI fix"],
-      ["workspace", "ワークスペースlogin-fix"],
-      ["file", "ファイルa b.ts:40:2"],
-      ["escalation", "エスカレーション!12列を追加してよいか"],
-      ["orchestrator", "OrchestratorOrchestrator"],
+      ["agent", "API fix"],
+      ["workspace", "login-fix"],
+      ["file", "a b.ts:40:2"],
+      ["escalation", "!12列を追加してよいか"],
+      ["orchestrator", "Orchestrator"],
     ]);
-    // The agent's status mark, as the Sidebar draws it.
+    // The agent's status mark: an Agent that waits asks the person.
     expect(
-      chips()[0]!.querySelector(".status-mark")?.getAttribute("data-status"),
-    ).toBe("waiting");
+      chips()[0]!.querySelector(".mac-status")?.getAttribute("data-status"),
+    ).toBe("asking");
     // A chip is a button, not a link a browser could follow.
     expect(document.querySelector("a[href^='devhub:']")).toBeNull();
   });
@@ -126,7 +126,7 @@ describe("a devhub: link in Markdown", () => {
     );
     expect(chips()).toEqual([]);
     const missing = [
-      ...document.querySelectorAll<HTMLElement>(".devhub-link.is-missing"),
+      ...document.querySelectorAll<HTMLElement>(".mac-place-missing"),
     ];
     expect(missing.map((one) => one.textContent)).toEqual([
       "gone見つかりません",
@@ -168,27 +168,27 @@ describe("a devhub: link in Markdown", () => {
     ]);
     expect(chips()).toEqual([]);
     const shown = [
-      ...document.querySelectorAll<HTMLElement>(".devhub-link.is-closed"),
+      ...document.querySelectorAll<HTMLElement>(".mac-place-chip[data-closed]"),
     ];
     expect(shown.map((one) => one.textContent)).toEqual([
-      "タスク%7移行の作業閉じた · 完了 2026-12-10",
-      "エスカレーション!99本番に出してよいか閉じた · 回答済み 2026-12-10",
+      "%7移行の作業閉じた · 完了 2026-12-10",
+      "!99本番に出してよいか閉じた · 回答済み 2026-12-10",
     ]);
     expect(shown[1]!.title).toContain("%7 のもの");
     fireEvent.click(shown[0]!);
     expect(value!.navigate).not.toHaveBeenCalled();
     // One that never was, or main does not know: Not found, as ever.
     expect(
-      [
-        ...document.querySelectorAll<HTMLElement>(".devhub-link.is-missing"),
-      ].map((one) => one.textContent),
+      [...document.querySelectorAll<HTMLElement>(".mac-place-missing")].map(
+        (one) => one.textContent,
+      ),
     ).toEqual(["never見つかりません"]);
   });
 
   it("is text, marked, on a page that cannot follow it", () => {
     drawn("[o](devhub:orchestrator)", null);
     expect(chips()).toEqual([]);
-    expect(document.querySelector(".devhub-link.is-missing")).toHaveTextContent(
+    expect(document.querySelector(".mac-place-missing")).toHaveTextContent(
       "o見つかりません",
     );
   });
@@ -213,10 +213,8 @@ describe("a devhub: link in Markdown", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(chips().map((chip) => chip.textContent)).toEqual([
-      "エージェントAPI fix",
-    ]);
-    expect(document.querySelector(".devhub-link.is-missing")).toHaveTextContent(
+    expect(chips().map((chip) => chip.textContent)).toEqual(["API fix"]);
+    expect(document.querySelector(".mac-place-missing")).toHaveTextContent(
       "b見つかりません",
     );
   });

@@ -29,9 +29,9 @@
  * Mac's Agents as "nothing accounts for them". Now one another DevHub made is
  * a stray: left running and said (`strays`). One from before owners is this
  * DevHub's once its model names it (adopted, the owner written on it), and a
- * stray otherwise. `scratch` — the server's bootstrap anchor, which was the
- * folderless Scratch's terminal before Scratch was a Workspace — is accounted
- * for by nothing and goes when it is this DevHub's. The kill itself is the
+ * stray otherwise. `scratch` — the bootstrap anchor of a server a build
+ * before the PTY server started (`pty/tmux/legacySessions.ts`) — is
+ * accounted for by nothing and goes when it is this DevHub's. The kill itself is the
  * runtime's exact-record rule, which re-reads the marker, the listing and the
  * owner immediately before destroying anything.
  *
@@ -64,6 +64,7 @@ import {
 	PortFailure,
 	type MarkedSession,
 	type OwnedSessionRecord,
+	type StateNames,
 } from "../terminal/ports.js";
 import { runtimesLetGo } from "./lifecycle.js";
 import type { RuntimeId } from "../runtime/runtime.js";
@@ -81,6 +82,8 @@ export interface SweepAdapter {
 		record: OwnedSessionRecord,
 		cancel?: CancellationToken,
 	): Promise<void>;
+	/** What a person types there to run `args` on DevHub's tmux server. */
+	personCommand(args: readonly string[]): string;
 	/** Gives a session from before owners this DevHub's. */
 	adoptMarkedSession(
 		record: OwnedSessionRecord,
@@ -98,9 +101,7 @@ export interface AgentHostFiles {
 }
 
 /** What the model still accounts for, read fresh for every sweep. */
-export interface SweepAccounting {
-	readonly workspaces: ReadonlySet<string>;
-	readonly agents: ReadonlySet<string>;
+export interface SweepAccounting extends StateNames {
 	/** The Agents' terminals, by id (`model/agentTerminal.ts`). */
 	readonly terminals: ReadonlySet<string>;
 }
@@ -137,7 +138,11 @@ export interface SessionSweepWorld {
 	 * before owners that nothing here accounts for): left running, and said.
 	 * Empty when there are none.
 	 */
-	strays(machine: RuntimeId, sessions: readonly MarkedSession[]): void;
+	strays(
+		machine: RuntimeId,
+		sessions: readonly MarkedSession[],
+		personCommand: (args: readonly string[]) => string,
+	): void;
 }
 
 /**
@@ -145,8 +150,9 @@ export interface SessionSweepWorld {
  * Agent being launched (its session and host files come before its row), and
  * each Agent held out of the model because its snapshot's plain-text key
  * could not be moved into the secret store (`heldAgentIds`): its session and
- * host files are kept as they are. No `tm-` session is anyone's now
- * (`model/sideArea.ts`): the sweep takes every one.
+ * host files are kept as they are. No `tm-` session is anyone's now (the
+ * Workspace's terminals are its tree's, `docs/decisions/layout.md`): the
+ * sweep takes every one.
  */
 export function sweepAccounting(
 	workspaces: Iterable<{
@@ -177,11 +183,8 @@ export function isAccounted(
 ): boolean {
 	switch (session.kind) {
 		case "scratch":
-			// Scratch is a Workspace now, and its terminal is that Workspace's
-			// session. This one is only the tmux server's bootstrap anchor (see
-			// `TerminalTarget` in `ports.ts`) — and the folderless Scratch's
-			// terminal, for a state from before that — and nothing accounts
-			// for it.
+			// The bootstrap anchor of a server an older build started
+			// (`pty/tmux/legacySessions.ts`): nothing accounts for it.
 			return false;
 		case "workspace":
 			return accounted.workspaces.has(session.workspaceId);
@@ -362,7 +365,9 @@ export class SessionSweeper {
 					await adapter.closeMarkedSession(session, cancel);
 					reaped += 1;
 				}
-				this.#world.strays(machine, plan.strays);
+				this.#world.strays(machine, plan.strays, (args) =>
+					adapter.personCommand(args),
+				);
 			}
 			// A GUI Agent's host files go with its Agent, by the same rule as its
 			// session: kept while the model has the Agent, and only then. Read

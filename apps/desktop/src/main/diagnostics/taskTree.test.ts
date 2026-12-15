@@ -14,6 +14,7 @@ import {
 	type TaskTreeInput,
 	utilityLabel,
 } from "./taskTree.js";
+import type { PtyInfo } from "../pty/ptyServer.js";
 
 /**
  * A VS Code workbench's renderer, extension hosts and what they started
@@ -23,7 +24,7 @@ import {
 const WORKBENCH_PIDS = new Set([120, 121, 122, 123, 124, 125]);
 /**
  * An Agent's own terminal's shell (220), from when an Agent had one: the
- * right area shows its Workspace's terminal now, so it is left out too.
+ * page host shows its Workspace's terminal now, so it is left out too.
  */
 const AGENT_TERMINAL_PIDS = new Set([220]);
 const withoutWorkbench = <T extends { readonly pid: number }>(
@@ -38,6 +39,23 @@ const processes = withoutWorkbench(
 		readFileSync(new URL("./fixtures/ps-darwin.txt", import.meta.url), "utf8"),
 	),
 );
+
+/** A PTY as the listing has it: only who it is and its pid matter here. */
+function pty(
+	one: Pick<PtyInfo, "id" | "kind" | "workspaceId" | "pid">,
+): PtyInfo {
+	return {
+		...one,
+		cols: 80,
+		rows: 24,
+		activity: undefined,
+		command: "",
+		written: "",
+		cwd: "/",
+		tty: "",
+		title: "",
+	};
+}
 
 const input: TaskTreeInput = {
 	takenAt: Date.UTC(2026, 10, 3, 12),
@@ -69,37 +87,14 @@ const input: TaskTreeInput = {
 		},
 		{ id: "w2", label: "notes", agents: [] },
 	],
-	tmux: {
-		serverPid: 200,
-		panes: [
-			{
-				context: "workspace",
-				workspaceId: "w1",
-				agentId: undefined,
-				sessionName: "ws-0123456789abcdef0123",
-				paneId: "%1",
-				pid: 201,
-			},
-			{
-				context: "agent",
-				workspaceId: "w1",
-				agentId: "a1",
-				sessionName: "ag-a1",
-				paneId: "%2",
-				pid: 210,
-			},
-			{
-				context: "global",
-				workspaceId: "global",
-				agentId: undefined,
-				sessionName: "scratch",
-				paneId: "%0",
-				pid: 230,
-			},
-		],
-		clients: [
-			{ pid: 131, session: "ws-0123456789abcdef0123" },
-			{ pid: 150, session: "ag-a1" },
+	pty: {
+		server: 200,
+		// 131 DevHub's machine stream (in the pty host); 150 an older
+		// build's view, still attached.
+		clients: [131, 150],
+		ptys: [
+			pty({ id: "rterm0001", kind: "terminal", workspaceId: "w1", pid: 201 }),
+			pty({ id: "a1", kind: "agent", workspaceId: "w1", pid: 210 }),
 		],
 	},
 };
@@ -131,15 +126,8 @@ describe("attributing processes", () => {
 	it("groups a Workspace's terminal and Agents under it", () => {
 		expect(shape(find(tree.rows, "workspace:w1"))).toEqual({
 			widget: [
-				{
-					ターミナル: [{ "zsh[201]": ["nvim[202]"] }, "tmux クライアント[131]"],
-				},
-				{
-					"Fix the build": [
-						{ "claude[210]": ["mcp[211]"] },
-						"tmux クライアント[150]",
-					],
-				},
+				{ ターミナル: [{ "zsh[201]": ["nvim[202]"] }] },
+				{ "Fix the build": [{ "claude[210]": ["mcp[211]"] }] },
 			],
 		});
 	});
@@ -168,9 +156,14 @@ describe("attributing processes", () => {
 		});
 	});
 
-	it("puts the server and its anchor session under tmux, and the rest under Other", () => {
-		expect(shape(find(tree.rows, "tmux"))).toEqual({
-			tmux: ["tmux サーバー[200]", "zsh[230]"],
+	it("puts the server, what else runs on it, and its clients under the PTY server, and the rest under Other", () => {
+		// 230: a shell on the server that is no PTY of this DevHub's.
+		expect(shape(find(tree.rows, "pty-server"))).toEqual({
+			"PTY サーバー": [
+				{ "PTY サーバー (tmux)[200]": ["zsh[230]"] },
+				"PTY サーバーのクライアント[131]",
+				"PTY サーバーのクライアント[150]",
+			],
 		});
 		const other = find(tree.rows, "other");
 		expect(shape(other)).toEqual({ その他: ["git[140]"] });
@@ -204,17 +197,15 @@ describe("adding it up", () => {
 		expect(cli.processCount).toBe(2);
 	});
 
-	it("makes a Workspace's total its terminal and Agents", () => {
+	it("makes a Workspace's total its terminals and Agents", () => {
 		const workspace = find(tree.rows, "workspace:w1");
 		const kib =
 			7000 +
-			140000 +
-			4000 + // terminal
+			140000 + // terminal
 			520000 +
-			80000 +
-			4000; // Agent
+			80000; // Agent
 		expect(workspace.memoryBytes).toBe(kib * KIB);
-		expect(workspace.processCount).toBe(6);
+		expect(workspace.processCount).toBe(4);
 	});
 
 	it("counts every process DevHub has exactly once", () => {
@@ -297,19 +288,12 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 				agents: [{ id: "a1", label: "Codex", detail: "codex · GUI" }],
 			},
 		],
-		tmux: {
-			serverPid: 200,
-			panes: [
-				{
-					context: "agent",
-					workspaceId: "w1",
-					agentId: "a1",
-					sessionName: "ag-a1",
-					paneId: "%2",
-					pid: 210,
-				},
-			],
+		pty: {
+			server: 200,
 			clients: [],
+			ptys: [
+				pty({ id: "a1", kind: "agent-host", workspaceId: "w1", pid: 210 }),
+			],
 		},
 		ignore: new Set([152]),
 		memory: new Map([
@@ -394,7 +378,7 @@ describe("a journal stream no Agent here owns", () => {
 			electron: [{ pid: 100, type: "Browser" }],
 			pages: [],
 			workspaces: [],
-			tmux: { serverPid: undefined, panes: [], clients: [] },
+			pty: { server: undefined, clients: [], ptys: [] },
 		});
 		expect(shape(find(stray.rows, "devhub"))).toEqual({
 			DevHub: ["メイン[100]", "エージェントのジャーナルストリーム[140]"],

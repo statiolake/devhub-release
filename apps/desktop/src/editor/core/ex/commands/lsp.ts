@@ -58,15 +58,18 @@ export function lspWords(
   return [];
 }
 
-function acted(verb: string, names: readonly string[]): string {
-  return names.length === 0
-    ? `${verb} する言語サーバーが動いていません`
-    : `${names.join(", ")} を${verb === "restart" ? "再起動しました" : "停止しました"}`;
+/**
+ * What `:lsp restart|stop` says when it did nothing: no server to act on.
+ * One restarted or stopped says nothing, as the status bar shows it.
+ */
+function nothingActed(verb: string): string {
+  return `${verb === "restart" ? "再起動" : "停止"}する言語サーバーが動いていません`;
 }
 
 export const lsp = defineEx({
   name: "lsp",
   title: "言語サーバーの状態、再起動、停止、トレース、整形",
+  english: "Language servers: status, restart, stop, trace, format",
   bar: true,
   args: "raw",
   complete: "extension",
@@ -116,7 +119,9 @@ export const lsp = defineEx({
             () => (sub === "restart" ? host.restart(name) : host.stop(name)),
             `lsp ${sub}`,
           ),
-          (after, names) => after.message(acted(sub, names)),
+          (after, names) => {
+            if (names.length === 0) after.message(nothingActed(sub));
+          },
           wait,
         );
         return;

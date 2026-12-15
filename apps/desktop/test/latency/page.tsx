@@ -31,6 +31,7 @@ import {
 } from "../../src/model/conversation";
 import { ConversationSurface } from "../../src/shell/conversation/ConversationSurface";
 import type { ConversationActions } from "../../src/shell/conversation/ConversationContext";
+import { NO_ISSUE_PLACE } from "../../src/shell/conversation/issueLinks";
 import {
   InPlaceRenderService,
   RenderContext,
@@ -167,11 +168,10 @@ function Conversation({ index }: { readonly index: number }) {
       <ConversationSurface
         transcript={transcript}
         actions={actions}
-        appearance={undefined}
         hidden={false}
         label={`Agent ${String(index + 1)}`}
         savedDraft=""
-        issueRepository={undefined}
+        issues={NO_ISSUE_PLACE}
       />
     </div>
   );

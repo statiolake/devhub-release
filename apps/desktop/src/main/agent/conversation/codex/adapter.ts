@@ -115,7 +115,6 @@ import {
 } from "../elicitation.js";
 import {
 	ProtocolMismatch,
-	RESTARTED,
 	RESTART_MARK,
 	requireStoppable,
 	type AdapterStep,
@@ -126,6 +125,14 @@ import {
 	type SettingName,
 } from "../protocolAdapter.js";
 import { toolTitle } from "../toolTitle.js";
+import {
+	NOTICE_WORDS,
+	noticeDetail,
+	type NoticeWords,
+} from "../../../../model/noticeWords.js";
+
+/** The agent, as the transcript's sentences name it. */
+const AGENT = "Codex";
 import {
 	Reader,
 	accountResponse,
@@ -149,6 +156,8 @@ import {
 	reasoningTextDelta,
 	requestResolved,
 	rerouted,
+	reviewCompleted,
+	reviewStarted,
 	summaryNotice,
 	summaryPartAdded,
 	textDelta,
@@ -690,6 +699,13 @@ export class CodexAdapter implements ProtocolAdapter {
 	private readonly commandOutput = new Map<EntryId, string>();
 	private readonly fileChanges = new Map<EntryId, readonly FileChange[]>();
 	private noticeCount = 0;
+	/**
+	 * The automatic approval reviews under way, by thread: started, not yet
+	 * completed. Codex sends a review's own `guardianWarning` between the two,
+	 * so a warning on a thread with a review under way is that review's, which
+	 * its completion draws.
+	 */
+	private readonly reviewing = new Map<string, Set<string>>();
 	/** The keys of the notices said once (`noticeOnce`). */
 	private readonly said = new Set<string>();
 	private total: Tokens | undefined;
@@ -800,7 +816,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		) {
 			throw new Error(`${id} is not a ${which} this Codex offers`);
 		}
-		return this.step(() => {
+		return this.step(undefined, () => {
 			this.choose(which, id);
 			this.publishSession();
 		});
@@ -883,12 +899,12 @@ export class CodexAdapter implements ProtocolAdapter {
 		return { kind: "restart", session: [], mark: [RESTART_MARK] };
 	}
 
-	sent(line: string): AdapterStep {
-		return this.step(() => this.noteSent(line));
+	sent(line: string, at?: number): AdapterStep {
+		return this.step(at, () => this.noteSent(line));
 	}
 
-	received(line: string): AdapterStep {
-		return this.step(() => {
+	received(line: string, at?: number): AdapterStep {
+		return this.step(at, () => {
 			// A stopped conversation reads nothing but a new server's start.
 			try {
 				if (!this.broken || line === RESTART_MARK) this.dispatch(line);
@@ -937,8 +953,17 @@ export class CodexAdapter implements ProtocolAdapter {
 			`[devhub] ${this.codexName}: a "${kind}" line does not fold into the transcript, skipped; the conversation goes on: ${error.message}`,
 		);
 		const key = `invariant/${kind}`;
-		const words = `${this.codexName} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`;
-		this.noticeOnce(key, "warning", words, raw);
+		if (this.said.has(key)) return;
+		this.said.add(key);
+		this.notice(
+			"warning",
+			NOTICE_WORDS.skipped(AGENT),
+			`${this.codexName} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`,
+			raw,
+			null,
+			undefined,
+			true,
+		);
 	}
 
 	private refuseIfSpent(): void {
@@ -950,11 +975,20 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/** Runs one call. A throw leaves the adapter spent, since its bookkeeping may be half-updated. */
-	private step(work: () => void): AdapterStep {
+	/**
+	 * The instant of the line being folded, in ms since the epoch: the CLI's
+	 * own time for it if it gave one, else when DevHub read or wrote it;
+	 * undefined for a line read back that carries no time. What an instant in
+	 * the transcript is taken from, and nothing else is.
+	 */
+	private lineAt: number | undefined;
+
+	private step(at: number | undefined, work: () => void): AdapterStep {
 		this.refuseIfSpent();
 		this.spent = true;
 		this.events = [];
 		this.writes = [];
+		this.lineAt = at;
 		work();
 		this.publishMcp();
 		this.spent = false;
@@ -1009,6 +1043,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.noticeOnce(
 				`drift/${path.replace(/\[\d+\]/gu, "[]")}`,
 				"info",
+				NOTICE_WORDS.unread(AGENT),
 				`${this.codexName} sent something DevHub does not know at \`${path}\` (expected ${detail}); DevHub read past it.`,
 				undefined,
 			),
@@ -1024,7 +1059,13 @@ export class CodexAdapter implements ProtocolAdapter {
 		text: string,
 		raw: JsonValue | undefined,
 	): void {
-		this.noticeOnce(`past/${key}`, "warning", text, raw);
+		this.noticeOnce(
+			`past/${key}`,
+			"warning",
+			NOTICE_WORDS.unread(AGENT),
+			text,
+			raw,
+		);
 	}
 
 	/** Every event goes through here, so the adapter's own copy is the fold's. */
@@ -1037,7 +1078,8 @@ export class CodexAdapter implements ProtocolAdapter {
 			console.warn(`[devhub] ${this.codexName}: ${broke}`);
 			this.notice(
 				"error",
-				`${this.codexName} に書き込んだメッセージの DevHub 側の記録が壊れました: ${broke}`,
+				NOTICE_WORDS.ledgerBroke(AGENT),
+				`${this.codexName}: ${broke}`,
 				undefined,
 			);
 		}
@@ -1048,7 +1090,11 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	private setState(state: ConversationState): void {
-		this.emit({ type: "state", state });
+		this.emit({
+			type: "state",
+			state,
+			...(this.lineAt === undefined ? {} : { at: this.lineAt }),
+		});
 	}
 
 	/**
@@ -1131,16 +1177,34 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.emit({ type: "compacting", compacting });
 	}
 
+	/**
+	 * Says `words` in the transcript. `said` is the program's account of it
+	 * (DevHub's own, or Codex's text) and `raw` the event: the notice's
+	 * detail, never drawn; `said` is logged unless it is only information.
+	 */
 	private notice(
 		level: "info" | "warning" | "error",
-		text: string,
-		raw: JsonValue | undefined,
+		words: NoticeWords,
+		said: string | undefined,
+		raw?: JsonValue,
 		parent: EntryId | null = null,
 		id: EntryId = entryId(`notice/${(this.noticeCount += 1)}`),
+		/** The caller logged it already, in its own words. */
+		logged = false,
 	): void {
+		if (said !== undefined && level !== "info" && !logged)
+			console.warn(`[devhub] ${said}`);
 		this.emit({
 			type: "entry",
-			entry: { kind: "notice", id, parent, level, text, raw },
+			entry: {
+				kind: "notice",
+				id,
+				parent,
+				level,
+				text: words.text,
+				...(words.quoted === undefined ? {} : { quoted: words.quoted }),
+				detail: noticeDetail(said, raw),
+			},
 		});
 	}
 
@@ -1151,12 +1215,13 @@ export class CodexAdapter implements ProtocolAdapter {
 	private noticeOnce(
 		key: string,
 		level: "info" | "warning" | "error",
-		text: string,
+		words: NoticeWords,
+		said: string | undefined,
 		raw: JsonValue | undefined,
 	): void {
 		if (this.said.has(key)) return;
 		this.said.add(key);
-		this.notice(level, text, raw);
+		this.notice(level, words, said, raw);
 	}
 
 	private get codexName(): string {
@@ -1393,6 +1458,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					return this.noticeOnce(
 						`method/${message.method}`,
 						"info",
+						NOTICE_WORDS.undrawn(AGENT),
 						`${this.codexName} reported \`${message.method}\``,
 						JSON.parse(line) as JsonValue,
 					);
@@ -1453,7 +1519,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.broken = false;
 		this.dropSending(undefined, "restart");
 		this.emit({ type: "restarted" });
-		if (thread === undefined) this.notice("info", RESTARTED, undefined);
+		if (thread === undefined)
+			this.notice("info", NOTICE_WORDS.restarted(), undefined, undefined);
 		this.processEnded();
 		this.starts += 1;
 		this.reopening = thread === undefined;
@@ -1594,7 +1661,10 @@ export class CodexAdapter implements ProtocolAdapter {
 		) {
 			this.notice(
 				"error",
-				`${this.codexName} はそのスレッドを続行しませんでした: ${message}${openElsewhere(message)}`,
+				openElsewhere(message) === ""
+					? NOTICE_WORDS.threadNotContinued(AGENT, message)
+					: NOTICE_WORDS.threadOpenElsewhere(AGENT),
+				`${this.codexName} did not go on with the thread: ${message}`,
 				raw,
 			);
 			return this.setState({ phase: "ready", turn: this.turnState() });
@@ -1606,7 +1676,10 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.resuming = undefined;
 			this.notice(
 				"error",
-				`${this.codexName} はそのスレッドを続行しませんでした: ${message}${openElsewhere(message)}`,
+				openElsewhere(message) === ""
+					? NOTICE_WORDS.threadNotContinued(AGENT, message)
+					: NOTICE_WORDS.threadOpenElsewhere(AGENT),
+				`${this.codexName} did not go on with the thread: ${message}`,
 				raw,
 			);
 			if (from !== undefined) {
@@ -1635,7 +1708,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				// The account is read only to say "sign in" early; the thread will say it too.
 				this.notice(
 					"warning",
-					`${this.codexName} はアカウントを読み取れませんでした: ${message}`,
+					NOTICE_WORDS.accountUnread(AGENT, message),
+					`${this.codexName} could not read the account: ${message}`,
 					raw,
 				);
 				return this.openThread();
@@ -1644,13 +1718,15 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.publishSession();
 				return this.notice(
 					"warning",
-					`${this.codexName} はモデルを一覧できませんでした: ${message}。ここではモデルを変更できません。`,
+					NOTICE_WORDS.modelsUnlisted(AGENT, message),
+					`${this.codexName} could not list its models: ${message}`,
 					raw,
 				);
 			case "skills/list":
 				return this.notice(
 					"warning",
-					`${this.codexName} はスキルを一覧できませんでした: ${message}。$ の後に候補は出ません。`,
+					NOTICE_WORDS.skillsUnlisted(AGENT, message),
+					`${this.codexName} could not list its skills: ${message}`,
 					raw,
 				);
 			// Said in the MCP panel, where the request was made.
@@ -1666,7 +1742,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.server.reverts.delete(rpcKey(id!));
 				this.notice(
 					"error",
-					`${this.codexName} は最後のターンを取り消しませんでした: ${message}`,
+					NOTICE_WORDS.undoRefused(AGENT, message),
+					`${this.codexName} did not undo the last turn: ${message}`,
 					raw,
 				);
 				return this.setState({ phase: "ready", turn: this.turnState() });
@@ -1677,7 +1754,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.publishTurn();
 				return this.notice(
 					"error",
-					`${this.codexName} はターンを開始しませんでした: ${message}`,
+					NOTICE_WORDS.turnNotStarted(AGENT, message),
+					`${this.codexName} did not start the turn: ${message}`,
 					raw,
 				);
 			case "turn/steer":
@@ -1687,7 +1765,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.publishTurn();
 				return this.notice(
 					"error",
-					`${this.codexName} はメッセージを受け取りませんでした: ${message}`,
+					NOTICE_WORDS.messageRefused(AGENT, message),
+					`${this.codexName} did not take the message: ${message}`,
 					raw,
 				);
 			case "turn/interrupt": {
@@ -1696,8 +1775,9 @@ export class CodexAdapter implements ProtocolAdapter {
 				return this.notice(
 					"error",
 					thread === this.mainThread
-						? `${this.codexName} はターンを中断しませんでした: ${message}`
-						: `${this.codexName} はサブエージェントを停止しませんでした: ${message}`,
+						? NOTICE_WORDS.interruptRefused(AGENT, message)
+						: NOTICE_WORDS.subagentStopRefused(AGENT, message),
+					`${this.codexName} did not interrupt: ${message}`,
 					raw,
 				);
 			}
@@ -2004,6 +2084,34 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Threads, turns, items.
 
+	/**
+	 * An automatic approval review's outcome, once: approved is a step of the
+	 * turn; denied or timed out means the action did not run, which the
+	 * person may need to act on; aborted decided nothing.
+	 */
+	private onReviewCompleted(params: unknown): void {
+		const review = reviewCompleted(this.reader, params);
+		const under = this.reviewing.get(review.threadId);
+		under?.delete(review.reviewId);
+		if (under?.size === 0) this.reviewing.delete(review.threadId);
+		const said = review.rationale ?? "";
+		const [level, words] =
+			review.status === "approved"
+				? (["info", NOTICE_WORDS.approvalApproved(AGENT, said)] as const)
+				: review.status === "denied"
+					? (["warning", NOTICE_WORDS.approvalDenied(AGENT, said)] as const)
+					: review.status === "timedOut"
+						? (["warning", NOTICE_WORDS.approvalTimedOut(AGENT, said)] as const)
+						: (["info", NOTICE_WORDS.approvalAborted(AGENT, said)] as const);
+		this.notice(
+			level,
+			words,
+			`${this.codexName} automatic approval review: ${review.status}`,
+			params as JsonValue,
+			this.parentOf(review.threadId) ?? null,
+		);
+	}
+
 	/** Where a thread's entries hang: the top level, under the call that started it, or nowhere known. */
 	private parentOf(threadId: string): EntryId | null | undefined {
 		if (threadId === this.mainThread) return null;
@@ -2039,6 +2147,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.noticeOnce(
 				`unplaced/${threadId}`,
 				"warning",
+				NOTICE_WORDS.subagentUnplaced(AGENT),
 				`${this.codexName} said more on subagent thread ${threadId} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.`,
 				undefined,
 			);
@@ -2091,6 +2200,9 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.unresetLimit = undefined;
 		this.totalAtTurnStart = this.total;
 		this.turnOpen(true);
+		// app-server's own time for the turn, for one read back (a thread
+		// gone on with) that DevHub did not see start.
+		if (turn.startedAt !== null) this.lineAt ??= turn.startedAt * 1000;
 		this.setState({ phase: "ready", turn: "running" });
 	}
 
@@ -2149,6 +2261,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			id: error.turnId,
 			status: "failed",
 			durationMs: null,
+			startedAt: null,
 			items: [],
 			error: error.message,
 			usageLimited: error.usageLimited,
@@ -2241,6 +2354,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.noticeOnce(
 				`unplaced/${thread}`,
 				"warning",
+				NOTICE_WORDS.subagentUnplaced(AGENT),
 				`${this.codexName} ran subagent thread ${thread} but never said which call started it, so what that thread did is not shown.`,
 				undefined,
 			);
@@ -2311,6 +2425,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (item.type === "unreadable" && item.id === null) {
 			return this.notice(
 				"warning",
+				NOTICE_WORDS.unread(AGENT),
 				`${this.codexName} sent a \`${item.itemType}\` item DevHub cannot read (${item.why}).`,
 				item.raw,
 				this.parentOf(threadId) ?? null,
@@ -2615,7 +2730,8 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "enteredReviewMode":
 				return this.notice(
 					"info",
-					`レビュー開始: ${item.review}`,
+					NOTICE_WORDS.reviewStarted(item.review),
+					undefined,
 					undefined,
 					parent,
 					id,
@@ -2623,7 +2739,8 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "exitedReviewMode":
 				return this.notice(
 					"info",
-					`レビュー完了: ${item.review}`,
+					NOTICE_WORDS.reviewDone(item.review),
+					undefined,
 					undefined,
 					parent,
 					id,
@@ -2649,6 +2766,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "other":
 				return this.notice(
 					"info",
+					NOTICE_WORDS.undrawn(AGENT),
 					`${this.codexName} ${item.itemType} item`,
 					item.raw,
 					parent,
@@ -2657,6 +2775,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "unknown":
 				return this.notice(
 					"warning",
+					NOTICE_WORDS.unread(AGENT),
 					`${this.codexName} sent a \`${item.itemType}\` item, which DevHub does not know.`,
 					item.raw,
 					parent,
@@ -2667,6 +2786,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				// completion of the same item may draw as its kind.
 				return this.notice(
 					"warning",
+					NOTICE_WORDS.unread(AGENT),
 					`${this.codexName} sent a \`${item.itemType}\` item DevHub cannot read (${item.why}).`,
 					item.raw,
 					parent,
@@ -2889,6 +3009,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			return this.noticeOnce(
 				`unstarted/${threadId}`,
 				"warning",
+				NOTICE_WORDS.subagentUnplaced(AGENT),
 				`${this.codexName} reported on subagent thread ${threadId}, which DevHub never saw started.`,
 				about as unknown as JsonValue,
 			);
@@ -3444,9 +3565,10 @@ export class CodexAdapter implements ProtocolAdapter {
 	): void {
 		this.notice(
 			"warning",
+			NOTICE_WORDS.requestRefused(AGENT),
 			route === undefined
-				? `${this.codexName} asked DevHub for \`${method}\`, which DevHub does not know; DevHub answered that it cannot.`
-				: `${this.codexName} asked DevHub for \`${method}\`, which DevHub does not do (${route.unused}); DevHub answered that it cannot.`,
+				? `${this.codexName} asked DevHub for \`${method}\`, which DevHub does not know; DevHub refused it.`
+				: `${this.codexName} asked DevHub for \`${method}\`, which DevHub does not do (${route.unused}); DevHub refused it.`,
 			raw,
 		);
 		if (this.server.responded.has(rpcKey(rpcId))) return;
@@ -3654,7 +3776,10 @@ export class CodexAdapter implements ProtocolAdapter {
 			const error = errorNotification(this.reader, params);
 			this.notice(
 				error.willRetry ? "warning" : "error",
-				error.willRetry ? `${error.message}（再試行中）` : error.message,
+				error.willRetry
+					? NOTICE_WORDS.agentRetrying(AGENT, error.message)
+					: NOTICE_WORDS.agentError(AGENT, error.message),
+				`${this.codexName} reported an error${error.willRetry ? " it will retry" : ""}`,
 				params as JsonValue,
 				this.parentOf(error.threadId) ?? null,
 			);
@@ -3681,7 +3806,8 @@ export class CodexAdapter implements ProtocolAdapter {
 			if (threadId === this.mainThread) {
 				this.notice(
 					"warning",
-					`${this.codexName} がこの会話のスレッドを閉じました。`,
+					NOTICE_WORDS.threadClosed(AGENT),
+					undefined,
 					params as JsonValue,
 				);
 			}
@@ -3735,12 +3861,13 @@ export class CodexAdapter implements ProtocolAdapter {
 		"turn/diff/updated": unused("each file change shows its own diff"),
 		"turn/plan/updated": (params) => this.onPlanUpdated(params),
 		"item/started": (params) => this.onItemNotification(params, "started"),
-		"item/autoApprovalReview/started": unused(
-			"Codex handles automatic approval review",
-		),
-		"item/autoApprovalReview/completed": unused(
-			"Codex handles automatic approval review",
-		),
+		"item/autoApprovalReview/started": (params) => {
+			const review = reviewStarted(this.reader, params);
+			const under = this.reviewing.get(review.threadId) ?? new Set();
+			this.reviewing.set(review.threadId, under.add(review.reviewId));
+		},
+		"item/autoApprovalReview/completed": (params) =>
+			this.onReviewCompleted(params),
 		"autoApprovalReview/strictReviewRequired": unused(
 			"Codex handles automatic approval review",
 		),
@@ -3807,7 +3934,8 @@ export class CodexAdapter implements ProtocolAdapter {
 			}
 			this.notice(
 				"info",
-				`${reroute.fromModel} は ${reroute.toModel} に切り替わりました（${reroute.reason}）`,
+				NOTICE_WORDS.modelSwitched(reroute.fromModel, reroute.toModel),
+				`rerouted: ${reroute.reason}`,
 				params as JsonValue,
 				this.parentOf(reroute.threadId) ?? null,
 			);
@@ -3827,16 +3955,22 @@ export class CodexAdapter implements ProtocolAdapter {
 			const note = warning(this.reader, params);
 			this.notice(
 				"warning",
-				note.message,
+				NOTICE_WORDS.agentWarning(AGENT, note.message),
+				`${this.codexName} sent a warning`,
 				params as JsonValue,
 				note.threadId === null ? null : (this.parentOf(note.threadId) ?? null),
 			);
 		},
+		// A review's own verdict comes while it is under way and its
+		// completion draws it. With none under way, the reviewer stopped the
+		// turn after denying too many actions in it.
 		guardianWarning: (params) => {
 			const note = warning(this.reader, params);
+			if (note.threadId !== null && this.reviewing.has(note.threadId)) return;
 			this.notice(
 				"warning",
-				note.message,
+				NOTICE_WORDS.approvalTurnStopped(AGENT, note.message),
+				`${this.codexName} stopped the turn on automatic approval review`,
 				params as JsonValue,
 				note.threadId === null ? null : (this.parentOf(note.threadId) ?? null),
 			);
@@ -3849,6 +3983,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				note.summary.startsWith("Full-history hydration is deprecated")
 					? "info"
 					: "warning",
+				// Addressed to whoever drives Codex, not to the person.
+				NOTICE_WORDS.agentNote(AGENT),
 				note.details === null
 					? note.summary
 					: `${note.summary}\n${note.details}`,
@@ -3859,9 +3995,13 @@ export class CodexAdapter implements ProtocolAdapter {
 			const note = summaryNotice(this.reader, params);
 			this.notice(
 				"warning",
-				note.details === null
-					? note.summary
-					: `${note.summary}\n${note.details}`,
+				NOTICE_WORDS.agentWarning(
+					AGENT,
+					note.details === null
+						? note.summary
+						: `${note.summary}\n${note.details}`,
+				),
+				undefined,
 				params as JsonValue,
 			);
 		},

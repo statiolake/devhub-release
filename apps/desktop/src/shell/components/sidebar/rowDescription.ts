@@ -18,7 +18,7 @@ import { agentLeadingText } from "../../../model/domain";
 import { QUEUED_TEXT_WORDS, TASK_STATE_WORDS } from "../../../model/taskState";
 import { statusLabel } from "./status";
 import { isGitHubPage } from "../../githubPage";
-import { unreadShows } from "./StatusMark";
+import { BUG_STOPPED_WORD, unreadShows } from "../StatusMark";
 import { agentFailureLabel } from "../../../model/agentFailureWords";
 import {
   closeDiagnosticLabel,
@@ -770,6 +770,8 @@ export function agentTooltipFacts(
   orchestration?: AgentOrchestrationWire,
   /** The model it was given over its profile's own (`chosenModel`). */
   model?: string,
+  /** Its task is stopped on a bug report (`agentMark`). */
+  stopped = false,
 ): RowFact[] {
   const unread = unreadShows(agent.status, agent.unread);
   return said([
@@ -805,6 +807,9 @@ export function agentTooltipFacts(
           text: `%${String(orchestration.task.id)} (${TASK_STATE_WORDS[orchestration.task.state]}${orchestration.task.queued === true ? ` · ${QUEUED_TEXT_WORDS}` : ""}): ${orchestration.task.title}`,
           style: "muted",
         },
+    stopped
+      ? { icon: "statusError", text: BUG_STOPPED_WORD, style: "danger" }
+      : undefined,
     orchestration?.needsAction === undefined
       ? undefined
       : {

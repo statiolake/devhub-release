@@ -216,7 +216,7 @@ export class Broker {
   readonly #uiParts = new Map<string, UiPartConnection>();
   readonly #uiWaiters = new Map<string, ((c: UiPartConnection) => void)[]>();
   readonly #pages = new Map<string, RpcPeer>();
-  /** Extensions' pages on the Editor pages and right areas. */
+  /** Extensions' pages on the Editor pages and page hosts. */
   readonly #pagesOf: BrokerPages;
   /** UI state, the clipboard, the browser, the terminal, other Workspaces. */
   readonly #servicesOf: BrokerServices;
@@ -532,7 +532,7 @@ export class Broker {
       case "page":
         this.attachPage(rpc, peer.workspace);
         return;
-      case "side":
+      case "pageHost":
         this.attachSide(rpc, peer.workspace);
         return;
       case "uiPart":
@@ -653,7 +653,6 @@ export class Broker {
   /** A Workspace's Editor page: its activation events, its pages, an Editor extension's ex command. */
   attachPage(rpc: RpcPeer, workspace: string): void {
     this.#pages.set(workspace, rpc);
-    this.#pagesOf.attach(rpc, workspace, "editor");
     this.#servicesOf.pageAttached(workspace);
     this.#editorOf.pageAttached(workspace, rpc);
     rpc.on("ui/active", ({ active }) =>
@@ -682,9 +681,9 @@ export class Broker {
     }));
   }
 
-  /** A Workspace's right area (`side.html`): its extension tabs. */
+  /** A Workspace's port for its pages (`shell/pageHost/PageHostPages.tsx`). */
   attachSide(rpc: RpcPeer, workspace: string): void {
-    this.#pagesOf.attach(rpc, workspace, "side");
+    this.#pagesOf.attach(rpc, workspace);
   }
 
   /** A Workspace's host, and where it runs (main says, with the port). */
@@ -1731,10 +1730,7 @@ export class Broker {
       title: manifest.title,
       version: manifest.version,
       tag: extension.tag,
-      page:
-        manifest.page === undefined
-          ? null
-          : { title: manifest.page.title, placement: manifest.page.placement },
+      page: manifest.page === undefined ? null : { title: manifest.page.title },
       parts: roles.map((role) => {
         const part = manifest.parts[role] as PartManifest;
         return {

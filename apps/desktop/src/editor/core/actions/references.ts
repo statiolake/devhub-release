@@ -1,10 +1,10 @@
 /**
- * `grr`, the references to the symbol at the primary cursor as a result
+ * `gr`, the references to the symbol at the primary cursor as a result
  * list below the window, and `gO`, the buffer's symbols in the page's
  * picker (`docs/editor-extensions.md` "Features, keys and how each is
  * drawn").
  *
- * `grr` always opens the list, even for one reference (`<CR>` on a line
+ * `gr` always opens the list, even for one reference (`<CR>` on a line
  * opens it); the declaration is included. No answer is `E: <server>: 参照が見つかりません`; a server's error is the
  * command's. Without a server for the feature each says so
  * (`E: rust の言語サーバーはどれも参照を提供していません`).
@@ -17,7 +17,7 @@ import { defineAction } from "../registry";
 
 export const references = defineAction({
   id: "references",
-  keys: ["grr"],
+  keys: ["gr"],
   run(ctx) {
     if (!ctx.features.provides("references")) {
       ctx.error(noLanguageServer(ctx.language.id, "references"));

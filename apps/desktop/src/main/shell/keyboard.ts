@@ -70,20 +70,19 @@ import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	isBoundCommandId,
 	isPageCommandId,
-	pageCommand,
+	pageCommandRepository,
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
-import type { SideTab } from "../../model/sideArea.js";
-import { resolveChord, type ChordEffect } from "./chords.js";
+import {
+	resolveChord,
+	type ChordEffect,
+	type WorkspacePage,
+} from "./chords.js";
 import { KeyRouter, type RoutedKey } from "./keyRouter.js";
 import type { KeyStroke } from "./chords.js";
 import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
-import type {
-	AppSnapshotWire,
-	NavigationContext,
-	SurfacePresentationWire,
-} from "../../ipc/appShell.js";
+import type { AppSnapshotWire, NavigationContext } from "../../ipc/appShell.js";
 
 /**
  * What a chord needs from the rest of the app.
@@ -102,14 +101,8 @@ export interface ChordHost {
 	 * end with the keyboard in what they selected — out of the Sidebar too, if
 	 * that is where the chord was typed, because a chord is not the Sidebar's
 	 * own Return.
-	 *
-	 * Only an Agent has two presentations; absent means the plain, full one.
 	 */
-	selectContext(
-		context: NavigationContext,
-		presentation?: SurfacePresentationWire,
-		reason?: "explicit",
-	): void;
+	selectContext(context: NavigationContext, reason?: "explicit"): void;
 	/**
 	 * Somebody did something on this surface — a key the chords and the
 	 * history keys did not want (a modifier alone aside), a click, a scroll.
@@ -122,46 +115,34 @@ export interface ChordHost {
 	 * that holds its focus, or the page `contents` is (`keySurface.ts`).
 	 */
 	surfaceOf(contents: Electron.WebContents): KeySurface;
-	/** Side by side: move the keyboard between the editor and the Agent. */
-	swapSplitFocus(): void;
-	/** The next pane on screen, the terminal included (`Cmd+Q O`). */
-	cyclePaneFocus(): void;
+	/**
+	 * Whether this key to `contents` was taken to wait for the keyboard's
+	 * placement to land (`heldKeys.ts`): it is typed again then.
+	 */
+	held(contents: Electron.WebContents, input: Electron.Input): boolean;
 	/**
 	 * `pane …` / `term …` from a binding, its args the words after the
 	 * name: run for the person; a failure is said.
 	 */
 	runPaneCommand(name: PaneCommandName, args: readonly string[]): void;
+	/** Ask the tab on screen's new name, then `pane tab rename` it. */
+	renameTab(): void;
 	/**
-	 * Show or hide the right area beside an Agent (`Cmd+Q V`): its
-	 * Workspace's terminal and browser, starting the terminal the first time.
+	 * Show the Workspace's page — its tree, its browser's tab in front, its
+	 * Editor — with the keyboard in it (`AppController.showWorkspacePage`).
 	 */
-	toggleTerminal(agentId: string): void;
+	showWorkspacePage(workspaceId: string, page: WorkspacePage): void;
 	/**
-	 * The Workspace's other page of ブラウザ and ターミナル (`Cmd+Q Cmd+V`),
-	 * on screen where `routePage` says.
-	 */
-	switchSideTab(workspaceId: string): void;
-	/**
-	 * Show the Workspace's page on `tab`, with the keyboard in it, where
-	 * `routePage` says: beside its Agent, else in its own view. Never hides.
-	 */
-	showSideTab(workspaceId: string, tab: SideTab): void;
-	/**
-	 * `show_page:<owner/repo>`: show that extension's page
-	 * as one of the Workspace's, where `routePage` says.
+	 * `show_page:<owner/repo>`: that extension's page, a pane of the
+	 * Workspace's tree right of the focused one.
 	 */
 	showPage(workspaceId: string, repository: string): void;
-	/**
-	 * `close_page:<owner/repo>`: close that extension's `on_demand` page in
-	 * the Workspace; one that cannot be closed is said.
-	 */
-	closePage(workspaceId: string, repository: string): void;
-	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
-	toggleSideTerminal(agentId: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
 	browserTakeOver(workspaceId: string): void;
 	/** Agents' access to the browser, on or off. */
 	toggleBrowserAgents(workspaceId: string): void;
+	/** Whether Agents' files go to pages as the person approves each time, or as the Agent says. */
+	toggleBrowserFileSending(workspaceId: string): void;
 	/** Pick an element of the browser's page to comment on, or stop picking. */
 	browserPickElement(workspaceId: string): void;
 	/** The Workspace's Editor, its Markdown preview opened or closed. */
@@ -198,6 +179,10 @@ export interface ChordHost {
 	reopenInContainer(workspaceId: string): void;
 	/** `DevHub: Open Container Terminal`. */
 	openContainerTerminal(workspaceId: string): void;
+	/** The Workspace's file tree at the left edge of its tab on screen, or away. */
+	toggleFileTree(workspaceId: string): void;
+	/** The Workspace's focused terminal enters its scrollback mode. */
+	terminalScrollMode(workspaceId: string): void;
 	/** Manage with Orchestrator (`set_workspace_managed`). */
 	manageWorkspace(workspaceId: string): void;
 	/**
@@ -279,17 +264,14 @@ export interface ChordHost {
 	openOrchestratorRequest(): void;
 	/** The Orchestrator's mode: the person's choice. */
 	setOrchestratorMode(mode: "full" | "saving" | "off"): void;
+	/** Put the keys on the window's status bar. */
+	focusStatusBar(): void;
+	/** Open the last picker closed, as it was. */
+	resumePicker(): void;
+	/** Ask which mode, in the picker, and set it. */
+	pickOrchestratorMode(): void;
 	/** メインリーダーを再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	restartOrchestrator(clean: boolean): void;
-	/** The Orchestrator screen's Terminal tab, the keys in it. */
-	showOrchestratorTerminal(): void;
-	/**
-	 * `Cmd+Q O` on the Orchestrator row: the keys to the other of its two
-	 * halves, the conversation and the board (its Terminal tab when shown).
-	 */
-	swapOrchestratorFocus(): void;
-	/** The Orchestrator screen's ターミナル tab, or back to the tab before it. */
-	toggleOrchestratorTerminal(): void;
 	/** Every command, by name — `Cmd+Q :`. */
 	openCommandLine(): void;
 }
@@ -403,36 +385,21 @@ function performEffect(
 	switch (effect.kind) {
 		case "select-context": {
 			const why = effect.reason ?? reason;
-			if (why === undefined) {
-				host.selectContext(effect.context, effect.presentation);
-			} else {
-				host.selectContext(effect.context, effect.presentation, why);
-			}
+			if (why === undefined) host.selectContext(effect.context);
+			else host.selectContext(effect.context, why);
 			return;
 		}
-		case "swap-split-focus":
-			host.swapSplitFocus();
-			return;
-		case "cycle-pane-focus":
-			host.cyclePaneFocus();
-			return;
-		case "toggle-terminal":
-			host.toggleTerminal(effect.agentId);
-			return;
-		case "switch-side-tab":
-			host.switchSideTab(effect.workspaceId);
-			return;
-		case "show-side-tab":
-			host.showSideTab(effect.workspaceId, effect.tab);
-			return;
-		case "side-terminal":
-			host.toggleSideTerminal(effect.agentId);
+		case "show-workspace-page":
+			host.showWorkspacePage(effect.workspaceId, effect.page);
 			return;
 		case "browser-take-over":
 			host.browserTakeOver(effect.workspaceId);
 			return;
 		case "toggle-browser-agents":
 			host.toggleBrowserAgents(effect.workspaceId);
+			return;
+		case "toggle-browser-file-sending":
+			host.toggleBrowserFileSending(effect.workspaceId);
 			return;
 		case "browser-pick-element":
 			host.browserPickElement(effect.workspaceId);
@@ -470,6 +437,12 @@ function performEffect(
 		case "rename-agent":
 			host.renameAgent(effect.agentId);
 			return;
+		case "pane-words":
+			host.runPaneCommand("pane", effect.words);
+			return;
+		case "rename-tab":
+			host.renameTab();
+			return;
 		case "mark-agent-unread":
 			host.markAgentUnread(effect.agentId);
 			return;
@@ -496,6 +469,12 @@ function performEffect(
 			return;
 		case "reopen-in-container":
 			host.reopenInContainer(effect.workspaceId);
+			return;
+		case "toggle-file-tree":
+			host.toggleFileTree(effect.workspaceId);
+			return;
+		case "terminal-scroll-mode":
+			host.terminalScrollMode(effect.workspaceId);
 			return;
 		case "open-container-terminal":
 			host.openContainerTerminal(effect.workspaceId);
@@ -548,17 +527,17 @@ function performEffect(
 		case "orchestrator-mode":
 			host.setOrchestratorMode(effect.mode);
 			return;
+		case "focus-status-bar":
+			host.focusStatusBar();
+			return;
+		case "resume-picker":
+			host.resumePicker();
+			return;
+		case "orchestrator-mode-pick":
+			host.pickOrchestratorMode();
+			return;
 		case "orchestrator-restart":
 			host.restartOrchestrator(effect.clean);
-			return;
-		case "orchestrator-terminal":
-			host.showOrchestratorTerminal();
-			return;
-		case "orchestrator-swap-focus":
-			host.swapOrchestratorFocus();
-			return;
-		case "orchestrator-toggle-terminal":
-			host.toggleOrchestratorTerminal();
 			return;
 		case "open-command-line":
 			host.openCommandLine();
@@ -620,12 +599,10 @@ function commandOutcome(
 	const snapshot = host.snapshot();
 	if (!snapshot) return "nothing";
 	if (isPageCommandId(commandId)) {
-		// The Workspace in view's, where the Editor tab's chord would go.
+		// The Workspace in view's, where the Editor's chord would go.
 		const effect = resolveChord("show_editor", snapshot);
-		if (effect?.kind !== "show-side-tab") return "nothing";
-		const { action, repository } = pageCommand(commandId);
-		if (action === "close") host.closePage(effect.workspaceId, repository);
-		else host.showPage(effect.workspaceId, repository);
+		if (effect?.kind !== "show-workspace-page") return "nothing";
+		host.showPage(effect.workspaceId, pageCommandRepository(commandId));
 		return "done";
 	}
 	const effect = resolveChord(commandId, snapshot);
@@ -699,14 +676,19 @@ export function handleInput(
 
 /**
  * A pointer input that is somebody doing something where it landed: a press
- * of the ordinary buttons (a drag starts with one) or a scroll. Not a move,
- * and not the side buttons, which are Back and Forward (`historyButtons.ts`).
+ * of the ordinary buttons (a drag starts with one) or a scroll that moves.
+ * Not a move, not the side buttons, which are Back and Forward
+ * (`historyButtons.ts`), and not a wheel event that moves nothing — the one
+ * a trackpad sends when fingers merely rest on it.
  */
 export function isPointerInteraction(input: {
 	readonly type: string;
 	readonly button?: string;
+	readonly deltaX?: number;
+	readonly deltaY?: number;
 }): boolean {
-	if (input.type === "mouseWheel") return true;
+	if (input.type === "mouseWheel")
+		return (input.deltaX ?? 0) !== 0 || (input.deltaY ?? 0) !== 0;
 	return (
 		input.type === "mouseDown" &&
 		(input.button === "left" ||
@@ -715,15 +697,49 @@ export function isPointerInteraction(input: {
 	);
 }
 
+/** Keys that are only held for another: pressed alone, they do nothing. */
+const MODIFIER_KEYS = new Set([
+	"Meta",
+	"Control",
+	"Shift",
+	"Alt",
+	"AltGraph",
+	"CapsLock",
+	"Fn",
+	"FnLock",
+	"Hyper",
+	"Super",
+	"Symbol",
+	"SymbolLock",
+	"NumLock",
+	"ScrollLock",
+]);
+
+/**
+ * A key input that is somebody doing something where the keys are: a key
+ * pressed that is not a modifier alone (the first half of every chord, of
+ * Cmd+Tab out of DevHub) — what `isPointerInteraction` is for the pointer.
+ */
+export function isKeyInteraction(input: {
+	readonly type: string;
+	readonly key: string;
+}): boolean {
+	return input.type === "keyDown" && !MODIFIER_KEYS.has(input.key);
+}
+
 function attach(contents: Electron.WebContents, host: ChordHost): void {
 	// Every pointer event this contents receives passes here, so the test is a
 	// field read; only a press or a scroll goes further.
 	contents.on("input-event", (_event, input) => {
-		if (isPointerInteraction(input as { type: string; button?: string })) {
+		if (isPointerInteraction(input)) {
 			host.interacted(host.surfaceOf(contents));
 		}
 	});
 	contents.on("before-input-event", (event, input) => {
+		if (host.held(contents, input)) {
+			event.preventDefault();
+			return;
+		}
 		handleInput(
 			host,
 			input,

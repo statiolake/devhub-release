@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Title bar — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Title bar</h1>
+      <p class="lead">The frame’s top edge, and the one line a command answers on.</p>
+      <h2>Title bar</h2>
+      <div class="stage" data-pad="none"><div class="dh" style="width:100%"><script>DH.put(DH.titlebar({}))</script></div></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Bar</td><td><code>--titlebar-height</code> (38) on <code>--chrome</code>, padded by the inset. No line under it.</td></tr>
+        <tr><td>Controls</td><td>The icon button: 24 square, <code>--radius-medium</code>, glyph 16 in <code>--secondary</code>, 4 apart. Before the title: Sidebar, Back, Forward. After it: the bell, Keep awake.</td></tr>
+        <tr><td>Title</td><td>Centred in the room between; <code>--text-body</code> semibold; cut in its head first.</td></tr>
+        <tr><td>A control that is on</td><td>Lit: <code>--selection-focused</code> under the accent, its count or word at <code>--text-caption</code> semibold beside the glyph, padded 8.</td></tr>
+        <tr><td>A control with a word</td><td>Same shape, <code>--secondary</code>, the word at <code>--text-caption</code>. The word leaves when the bar is short of room.</td></tr>
+      </table>
+
+      <h2>Status bar</h2>
+      <p>One for the window, at its bottom edge under the panes. It shows the items of the page that has the keys. See <a href="statusbar.html">Status bar</a>.</p>
+
+      <h2>Command line</h2>
+      <p>The command line is the picker’s input: the same float, at the same place, with the same completion list under it. See <a href="pickers.html">Picker, command line, completion</a>.</p>
+    </main>
+  </body>
+</html>

@@ -2,7 +2,7 @@
   "name": "sample",
   "title": "Sample",
   "version": "1.0.0",
-  "apiVersion": 3,
+  "apiVersion": 4,
   "activation": ["language:rust"],
   "command": {
     "part": "ui",
@@ -10,8 +10,7 @@
   },
   "page": {
     "title": "Sample",
-    "icon": "beaker",
-    "placement": "side"
+    "icon": "beaker"
   },
   "parts": {
     "ui": {

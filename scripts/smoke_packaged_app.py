@@ -21,7 +21,7 @@ out: a dependency, a native helper or the libghostty wasm missing from
 answering. See `check_app_layout`; `exercise_tmux` runs the bundled tmux and
 asks it its version. Once the folder is open, `check_tmux_server` asks the tmux server
 the app started whether it is that tmux — the executable, not one from the
-PATH — and whether its panes find it first on theirs.
+PATH — and that its panes do not find a DevHub tmux first on theirs.
 
 It also starts the app with `[appearance] mode = "dark"` and a split
 `light:…,dark:…` theme, and requires the theme it publishes for its terminals
@@ -479,12 +479,30 @@ def server_executable(pid: int) -> Path | None:
 	return Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
 
 
+def pane_path_problem(path: str) -> str | None:
+	"""None when the PATH DevHub gives a pane puts no `tmux` of DevHub's first.
+
+	The tmux server is DevHub's hidden PTY server (docs/decisions/layout.md):
+	a pane is not in tmux, and the `tmux` it runs is the person's own. The
+	directory DevHub puts in front holds the pane tools (the clipboard tools),
+	never a `tmux`; one there is a shim an older DevHub wrote and did not
+	remove.
+	"""
+	first = path.split(":")[0]
+	if first == "":
+		return None
+	shim = Path(first) / "tmux"
+	if shim.exists():
+		return f"a pane's PATH starts {first}, which holds a DevHub tmux ({shim}): a pane's `tmux` is to be the person's own"
+	return None
+
+
 def check_tmux_server(tmux: Path, environment: dict[str, str], deadline: float) -> str | None:
-	"""The app's tmux server is the bundled tmux, and its panes' `tmux` is too.
+	"""The app's tmux server is the bundled tmux, and its panes' `tmux` is not DevHub's.
 
 	Asked of the server on the smoke profile's socket: its version, the
-	program its process runs, and the `tmux` first on the PATH it gives a
-	pane — DevHub's pane shim, which runs the bundled tmux by its path.
+	program its process runs, and the PATH it gives a pane, which puts no
+	`tmux` of DevHub's first (`pane_path_problem`).
 
 	The server starts when the Workspace's terminal attaches, which the
 	window does after `devhub smoke` has answered: so it is asked once its
@@ -521,14 +539,10 @@ def check_tmux_server(tmux: Path, environment: dict[str, str], deadline: float) 
 		text=True,
 		timeout=30,
 	).stdout.strip()
-	first = Path(path.removeprefix("PATH=").split(":")[0]) / "tmux"
-	try:
-		shim = first.read_text()
-	except OSError as error:
-		return f"a pane's PATH starts {path.removeprefix('PATH=').split(':')[0]}, with no DevHub tmux in it ({error})"
-	if str(tmux) not in shim:
-		return f"the tmux first on a pane's PATH ({first}) is not the bundled one:\n{shim}"
-	print(f"    the app's tmux server ({waited:.1f}s after the Workspace opened) is the bundled tmux {version}, and a pane's `tmux` ({first}) runs it")
+	problem = pane_path_problem(path.removeprefix("PATH="))
+	if problem is not None:
+		return problem
+	print(f"    the app's tmux server ({waited:.1f}s after the Workspace opened) is the bundled tmux {version}, and a pane's PATH has no DevHub tmux")
 	return None
 
 
@@ -793,14 +807,17 @@ def run_and_probe(
 			return 1
 		print(f"    devhub smoke opened it: {opened.stdout.strip()}")
 		# A file of that Workspace, which has no Agent: its Editor is one of
-		# the Workspace's pages, shown in the Workspace's own view — never
-		# refused for want of an Agent (`routePage`).
+		# the Workspace's panes — never refused for want of an Agent. The
+		# CLI says where it opened (`appController.ts`, "in its Editor").
 		edited = run_cli(cli, socket_path, ["smoke/smoke.txt"], state, max(started + timeout - time.monotonic(), 10.0))
-		if edited.returncode != 0 or "in its Workspace view" not in edited.stdout:
+		if edited.returncode != 0 or "in its Editor" not in edited.stdout:
 			print(f"    devhub smoke/smoke.txt ({edited.returncode}): {edited.stdout.strip()} {edited.stderr.strip()}", file=sys.stderr)
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
 		print(f"    devhub smoke/smoke.txt opened it: {edited.stdout.strip()}")
+		# Asked after a file was opened straight after the folder: a folder
+		# opened for itself starts with its terminal whichever of the two
+		# reached the tree first (`TreeLayout.opened`).
 		problem = check_tmux_server(tmux, environment, started + timeout)
 		if problem is not None:
 			print(f"    {problem}", file=sys.stderr)

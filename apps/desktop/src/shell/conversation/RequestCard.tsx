@@ -69,11 +69,13 @@ import {
   useRequestHandover,
 } from "./ConversationContext";
 import { DiffView, JsonView } from "./EntryParts";
+import { CheckIcon } from "./icons";
 import { ExternalLink, Markdown } from "./Markdown";
 import { urlTransform } from "./render/markdownHast";
 import { SEND_KEY, useMessageKeys, type MessageKeys } from "./messageKeys";
 import { knownToolRequest } from "./toolRequest";
 import { toolInputDiff } from "../../model/toolInputDiff";
+import { Answers } from "../components/shell/Answers";
 
 /**
  * What a request acts on, in a band that scrolls rather than grow past 40%
@@ -265,41 +267,47 @@ function Choices({
         }}
       >
         <textarea
+          className="mac-field"
+          data-size="panel"
           aria-label={shownLabel(writing.label) ?? writing.label}
           value={text}
           autoFocus
           onChange={(event) => setText(event.target.value)}
           {...keys}
         />
-        <div className="conversation-request-choices">
-          <button
-            type="button"
-            className="conversation-request-choice"
-            disabled={busy}
-            onClick={() => setWriting(undefined)}
-          >
-            戻る
-          </button>
-          <button
-            type="submit"
-            className="conversation-request-choice"
-            data-tone={writing.tone}
-            data-primary=""
-            title={`${writing.label} (${SEND_KEY})`}
-            aria-keyshortcuts="Meta+Enter"
-            disabled={busy}
-          >
-            {/* Return is a new line here, as in every field the Agent is
-                written to (`messageKeys.ts`): the key that answers is shown
-                where the digit of an answer is. */}
-            <span className="conversation-request-key" aria-hidden>
-              {SEND_KEY}
-            </span>
-            <span className="conversation-request-label">
-              {shownLabel(writing.label) ?? writing.label}
-            </span>
-          </button>
-        </div>
+        <Answers
+          className="conversation-request-choices"
+          by={{
+            cancel: (
+              <button
+                type="button"
+                className="mac-button conversation-request-choice"
+                disabled={busy}
+                onClick={() => setWriting(undefined)}
+              >
+                戻る
+              </button>
+            ),
+            default: (
+              <button
+                type="submit"
+                className="mac-button conversation-request-choice"
+                data-tone={writing.tone}
+                data-kind="primary"
+                title={`${writing.label} (${SEND_KEY})`}
+                aria-keyshortcuts="Meta+Enter"
+                disabled={busy}
+              >
+                {/* Return is a new line here, as in every field the Agent is
+                written to (`messageKeys.ts`): the key that answers is in the
+                tooltip. */}
+                <span className="conversation-request-label">
+                  {shownLabel(writing.label) ?? writing.label}
+                </span>
+              </button>
+            ),
+          }}
+        />
       </form>
     );
   }
@@ -310,15 +318,14 @@ function Choices({
         <button
           type="submit"
           form={submit.form}
-          className="conversation-request-choice"
+          className="mac-button conversation-request-choice"
           data-tone="allow"
-          data-primary=""
+          data-kind="primary"
           data-choice-index={0}
           aria-keyshortcuts="1"
           title={`${submit.label} (${SEND_KEY})`}
           disabled={busy}
         >
-          <ChoiceKey index={0} />
           <span className="conversation-request-label">{submit.label}</span>
         </button>
       )}
@@ -328,13 +335,16 @@ function Choices({
           <button
             key={choice.id}
             type="button"
-            className="conversation-request-choice"
+            className="mac-button conversation-request-choice"
             data-tone={choice.tone}
-            data-primary={
-              index === 0 && choice.tone !== "deny" ? "" : undefined
+            data-kind={
+              index === 0 && choice.tone !== "deny" ? "primary" : undefined
             }
             data-choice-index={index}
             aria-keyshortcuts={index < 9 ? `${index + 1}` : undefined}
+            // The digit that presses it from the keyboard is told in the
+            // tooltip, after the name; the first nine have one.
+            title={index < 9 ? `${choice.label} (${index + 1})` : undefined}
             disabled={busy}
             onClick={() => {
               if (choice.takesText) setWriting(choice);
@@ -342,7 +352,6 @@ function Choices({
                 send({ kind: "choice", choiceId: choice.id, text: undefined });
             }}
           >
-            <ChoiceKey index={index} />
             <ChoiceLabel
               label={choice.takesText ? `${choice.label}…` : choice.label}
             />
@@ -351,15 +360,6 @@ function Choices({
       })}
     </div>
   );
-}
-
-/** The digit that presses an answer from the keyboard: the first nine have one. */
-function ChoiceKey({ index }: { readonly index: number }) {
-  return index < 9 ? (
-    <span className="conversation-request-key" aria-hidden>
-      {index + 1}
-    </span>
-  ) : null;
 }
 
 type Picked = Readonly<Record<string, readonly string[]>>;
@@ -416,11 +416,21 @@ function previewed(question: Question): boolean {
 }
 
 /**
- * An option as a row of a list, as DevHub's pickers draw one: a check where
- * it is chosen, its label, and its description on one quiet line under it.
+ * An option as the one row, as a menu draws a choice: its label, its
+ * description on a quiet line under it, and at its end a check where it is
+ * chosen.
  * `control` is the card's radio or checkbox, there for the keyboard and
  * assistive technology; the answered record has none.
  */
+/** At a chosen row's end: the check a menu's chosen row has. */
+function PickedMark({ picked }: { readonly picked: boolean }) {
+  return (
+    <span className="conversation-question-mark" aria-hidden="true">
+      {picked ? <CheckIcon /> : null}
+    </span>
+  );
+}
+
 function OptionRow({
   label,
   description,
@@ -441,7 +451,8 @@ function OptionRow({
   const Row = control === undefined ? "div" : "label";
   return (
     <Row
-      className="conversation-question-option"
+      className="mac-list-row conversation-question-option"
+      data-current={picked ? "" : undefined}
       data-picked={picked || undefined}
       data-shown={shown || undefined}
       data-kind={multiple ? "checkbox" : "radio"}
@@ -449,9 +460,6 @@ function OptionRow({
       onMouseLeave={() => point(false)}
     >
       {control}
-      <span className="conversation-question-mark" aria-hidden="true">
-        {picked ? "✓" : ""}
-      </span>
       <span className="conversation-question-text">
         <span className="conversation-question-label">{label}</span>
         {description === "" ? null : (
@@ -463,6 +471,7 @@ function OptionRow({
           </span>
         )}
       </span>
+      <PickedMark picked={picked} />
     </Row>
   );
 }
@@ -500,7 +509,7 @@ function QuestionLayout({
       {question.header === "" && position === undefined ? null : (
         <div className="conversation-question-top">
           {question.header === "" ? null : (
-            <Header className="conversation-question-header">
+            <Header className="mac-badge conversation-question-header">
               {question.header}
             </Header>
           )}
@@ -593,13 +602,11 @@ function QuestionFields({
       after={
         question.allowsOther ? (
           <div
-            className="conversation-question-other-row"
+            className="mac-list-row conversation-question-other-row"
+            data-current={otherChosen ? "" : undefined}
             data-filled={otherChosen ? true : undefined}
             data-kind={question.multiSelect ? "checkbox" : "radio"}
           >
-            <span className="conversation-question-mark" aria-hidden="true">
-              {otherChosen ? "✓" : ""}
-            </span>
             <textarea
               className="conversation-question-other"
               aria-label={`${question.header}: その他`}
@@ -612,6 +619,7 @@ function QuestionFields({
               }}
               {...keys}
             />
+            <PickedMark picked={otherChosen} />
           </div>
         ) : null
       }
@@ -815,12 +823,12 @@ function FieldControl({
   const said = (
     <>
       {field.description === undefined ? null : (
-        <p className="conversation-form-description" id={`${id}-description`}>
+        <p className="mac-field-note" id={`${id}-description`}>
           {field.description}
         </p>
       )}
       {problem === undefined ? null : (
-        <p className="conversation-form-problem" id={`${id}-problem`}>
+        <p className="mac-field-note" data-tone="error" id={`${id}-problem`}>
           {problem}
         </p>
       )}
@@ -841,7 +849,7 @@ function FieldControl({
         data-invalid={problem === undefined ? undefined : true}
         aria-describedby={describedBy}
       >
-        <legend className="conversation-question-header">{label}</legend>
+        <legend className="conversation-form-label">{label}</legend>
         <div className="conversation-question-options">
           {input.options.map((option) => (
             <OptionRow
@@ -887,6 +895,7 @@ function FieldControl({
         <label className="conversation-form-check">
           <input
             type="checkbox"
+            className="mac-checkbox"
             checked={value === "true"}
             aria-describedby={describedBy}
             onChange={(event) => set(String(event.target.checked))}
@@ -902,12 +911,12 @@ function FieldControl({
       className="conversation-form-field"
       data-invalid={problem === undefined ? undefined : true}
     >
-      <label className="conversation-question-header" htmlFor={id}>
+      <label className="conversation-form-label" htmlFor={id}>
         {label}
       </label>
       <input
         id={id}
-        className="conversation-form-input"
+        className="mac-field conversation-form-input"
         type={inputType(input)}
         step={input.kind === "number" && !input.integer ? "any" : undefined}
         min={input.kind === "number" ? input.minimum : undefined}
@@ -1050,10 +1059,9 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
         ) {
           // Return on the card, or on the band that scrolls what it acts on,
           // is its primary answer, the one drawn filled.
-          const primary =
-            event.currentTarget.querySelector<HTMLButtonElement>(
-              "[data-primary]",
-            );
+          const primary = event.currentTarget.querySelector<HTMLButtonElement>(
+            '[data-kind="primary"]',
+          );
           if (!primary || primary.disabled) return;
           event.preventDefault();
           primary.click();

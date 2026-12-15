@@ -6,10 +6,10 @@
  */
 
 /*
- * One box, sized by its own text: the float (`docs/design-language.md`
- * "Float" and "Shell widgets"), its material and its hairline, at the
- * tooltip's own type and padding. No shadow: a shadow would be painted
- * into the four triangles the corner radius cuts away.
+ * One box, sized by its own text: the float (`.mac-float`, at the small
+ * corner; `docs/design-language.md`, "Hover and tooltip"), which gives it
+ * its ground, its ink and its elevation, at the tooltip's own type and
+ * padding. A float has no border.
  *
  * `width: max-content` with a maximum is what makes the measurement mean
  * anything: an element sized by its content does not depend on where it was
@@ -24,6 +24,20 @@
  */
 .tooltip-box[data-placed] {
   visibility: visible;
+  /* It fades in (after the delay its row waits) and, leaving, out
+     (`motion.tsx`, `Lingers`); one that follows another within 300ms is
+     simply there (`data-instant`). */
+  animation: tooltip-in var(--motion-fast) var(--ease-standard);
+}
+
+.tooltip-box[data-instant] {
+  animation: none;
+}
+
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .tooltip-box {
@@ -43,12 +57,8 @@
      reaches the cap. */
   overflow: hidden;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--material-float);
-  color: var(--primary);
   font-size: var(--text-caption);
-  line-height: 1.35;
+  line-height: var(--leading-tight);
   overflow-wrap: break-word;
 }
 
@@ -56,7 +66,11 @@
    edge, so the cut reads as one rather than as a line that ends early. Set
    by `TooltipApp.tsx` when the content is taller than the box. */
 .tooltip-box[data-capped] {
-  mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent);
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - var(--space-6)),
+    transparent
+  );
 }
 
 /*
@@ -83,8 +97,8 @@
 /* The mark, ahead of the fact it belongs to. */
 .tooltip-line-mark {
   display: flex;
-  width: 13px;
-  height: 13px;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
   flex: none;
   align-items: center;
   justify-content: center;
@@ -157,8 +171,8 @@
 
 .tooltip-line-mark .sidebar-glyph {
   display: block;
-  width: 13px;
-  height: 13px;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
   fill: none;
   stroke: currentcolor;
   stroke-linecap: round;
@@ -194,7 +208,7 @@
 .tooltip-line-link {
   color: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--line-strong);
+  text-decoration-color: var(--tertiary);
   text-underline-offset: 2px;
 }
 
@@ -208,7 +222,7 @@
    label and everything trailing it. */
 .tooltip-line.is-name .tooltip-line-text {
   font-size: var(--text-small);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 /* Where a Workspace is, beside its name in the heading: SSH, a dev
@@ -218,31 +232,31 @@
 .tooltip-line-qualifier {
   color: var(--secondary);
   font-size: var(--text-caption);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 
 /* A copy button in a path's words: as quiet as the box's dimmest ink at
    rest, the box's own ink under the pointer, and a check for a moment once
    the copy landed. No chrome — it is a mark the pointer can press.
 
-   Inline, like a character of the text: sized in `em` so it is the size of
-   the words it sits in, a small gap after the path, and centred on the
-   x-height rather than sat on the baseline. Its box is no taller than the
-   line's, so it never makes a line taller than the text alone would. */
+   Inline, like a character of the text: the small icon's size, a small gap
+   after the path, and centred on the x-height rather than sat on the
+   baseline. Its box is no taller than the line's, so it never makes a line
+   taller than the text alone would. */
 .tooltip-copy {
   display: inline-flex;
-  width: 1.1em;
-  height: 1.1em;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
   align-items: center;
   justify-content: center;
-  margin: 0 0 0 0.25em;
+  margin: 0 0 0 var(--space-1);
   padding: 0;
   border: 0;
   background: none;
   color: var(--secondary);
-  line-height: 1;
+  line-height: 0;
   opacity: 0.45;
-  vertical-align: -0.2em;
+  vertical-align: -2px;
 }
 
 .tooltip-copy:hover {
@@ -257,8 +271,8 @@
 
 .tooltip-copy .sidebar-glyph {
   display: block;
-  width: 1em;
-  height: 1em;
+  width: 100%;
+  height: 100%;
   fill: none;
   stroke: currentcolor;
   stroke-linecap: round;
@@ -333,12 +347,13 @@
  * is measured and how much on one line, a slim bar, and when it resets.
  *
  * A fixed width, so the bars of one box line up and share one scale by eye
- * whatever their labels say. The bar is the box's own ink until the measure is
- * near its end — the rule every usage meter keeps (`usageLevel.ts`) — and a
+ * whatever their labels say. The bar and the number are the box's own ink until the
+ * measure is near its end, then the usage ink (`shell.css`, `--usage-ink`,
+ * from the rule every usage meter keeps in `usageLevel.ts`) — and a
  * reading that is history is faded whole, number and bar together.
  */
 .tooltip-meter {
-  width: 200px;
+  width: calc(var(--space-8) * 6);
   padding: var(--space-1) 0 2px;
   font-variant-numeric: tabular-nums;
 }
@@ -355,22 +370,22 @@
 }
 
 .tooltip-meter-value {
-  color: var(--primary);
-  font-weight: 600;
+  color: var(--usage-ink, var(--primary));
+  font-weight: var(--weight-semibold);
 }
 
 .tooltip-meter-track {
   overflow: hidden;
-  height: 4px;
+  height: var(--space-1);
   margin: var(--space-1) 0 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--wash-strong);
 }
 
 .tooltip-meter-fill {
   height: 100%;
   border-radius: inherit;
-  background: var(--secondary);
+  background: var(--usage-ink, var(--secondary));
 }
 
 .tooltip-meter-reset {
@@ -378,38 +393,14 @@
   font-size: var(--text-caption);
 }
 
-.tooltip-meter[data-level="near"] .tooltip-meter-fill {
-  background: var(--waiting);
-}
-
-.tooltip-meter[data-level="near"] .tooltip-meter-value {
-  color: var(--waiting);
-}
-
-.tooltip-meter[data-level="at"] .tooltip-meter-fill {
-  background: var(--severity-error);
-}
-
-.tooltip-meter[data-level="at"] .tooltip-meter-value {
-  color: var(--severity-error);
-}
-
 /* DevHub's own tracking is an estimate: the fill is hatched, in its level's ink. */
 .tooltip-meter[data-estimate] .tooltip-meter-fill {
-  --estimate-ink: var(--secondary);
+  --estimate-ink: var(--usage-ink, var(--secondary));
   background: repeating-linear-gradient(
     -45deg,
     var(--estimate-ink) 0 1.5px,
     transparent 1.5px 3px
   );
-}
-
-.tooltip-meter[data-estimate][data-level="near"] .tooltip-meter-fill {
-  --estimate-ink: var(--waiting);
-}
-
-.tooltip-meter[data-estimate][data-level="at"] .tooltip-meter-fill {
-  --estimate-ink: var(--severity-error);
 }
 
 .tooltip-meter[data-stale] {
@@ -424,7 +415,7 @@
 
 .tooltip-meter-value[data-unknown] {
   color: var(--tertiary);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 
 /* The API part's "(how…)": a link in the words under the bar, set as the
@@ -436,7 +427,7 @@
   color: var(--secondary);
   font: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--line-strong);
+  text-decoration-color: var(--tertiary);
   text-underline-offset: 2px;
 }
 
@@ -469,31 +460,10 @@
   flex: 1;
   min-width: 0;
   padding: 2px var(--space-1);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-small);
   background: var(--wash-strong);
   color: var(--primary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   overflow-wrap: break-word;
-}
-
-.tooltip-how-copy {
-  padding: 1px var(--space-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-tag);
-  background: none;
-  color: var(--primary);
-  font: inherit;
-}
-
-.tooltip-how-copy:hover {
-  background: var(--wash-strong);
-}
-
-.tooltip-meter-how:focus-visible,
-.tooltip-how-copy:focus-visible,
-.tooltip-how .tooltip-line-link:focus-visible {
-  border-radius: 2px;
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
 }

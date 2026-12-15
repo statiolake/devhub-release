@@ -30,6 +30,7 @@ import { APP_ROOT } from "../shell/appRoot.js";
 import type {
 	ConversationFacts,
 	ConversationHost,
+	ReplaceHost,
 	WriteReceipt,
 } from "../agent/conversation/conversation.js";
 import { ConversationStopped } from "../agent/conversation/failures.js";
@@ -108,6 +109,8 @@ export function electronEngineLauncher(): EngineProcess {
 export interface ConversationServices {
 	/** Where the host of an Agent on this machine is, and what its CLI is. */
 	prepareHost(): Promise<PreparedHost>;
+	/** A host started in the place of that one (`ReplaceHost`). */
+	replaceHost: ReplaceHost;
 	/** Its CLI's environment now (`process-env`), at each start. */
 	processEnv(): Promise<Readonly<Record<string, string>>>;
 	/** The host of an Agent on another machine, which main reaches. */
@@ -488,6 +491,17 @@ export class EngineClient {
 				const prepared = await proxy.services.prepareHost();
 				proxy.instructions = prepared.instructions;
 				value = prepared;
+			} else if (question.kind === "replace-host") {
+				await proxy.services.replaceHost(
+					{
+						file: question.file,
+						args: question.args,
+						...(question.env === null ? {} : { env: question.env }),
+					},
+					question.mark,
+					question.why,
+				);
+				value = null;
 			} else if (question.kind === "process-env") {
 				value = await proxy.services.processEnv();
 			} else if (question.kind === "launch-env") {

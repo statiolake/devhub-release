@@ -4,17 +4,14 @@
  * (`core/view/mode.ts`) over the view's Monaco, one engine per side.
  *
  * - The page routes every key of a focused view here (`PageEffect` `view`)
- *   but `<Tab>`, `<S-Tab>` and `<D-c>`. In an Editor, `CTRL-W` and `:`
- *   typed with nothing pending are the Editor's (`isEditorKey`).
+ *   but `<S-Tab>`, `<D-c>` and, unless the view has two sides, `<Tab>`.
  * - The node's `actions` bind by `checkViewActions`; one taken comes back as
  *   `onAction(name, { node, view })`, the cursor and the visual range in the
  *   view's lines: an inline diff's with both numbers (`MergedLine`), a side
  *   by side diff's with its side and that side's number.
  * - A diff's composer is entered by `i`, `a`, `I` or `A` (changing keys,
  *   free in a view) unless the node's own action takes the key.
- * - Side by side, `CTRL-W h`/`CTRL-W l` (and `<C-h>`/`<C-l>`, `<Left>`/`<Right>`
- *   after it) move the keys between the sides, where `CTRL-W` is the page's
- *   (the right area).
+ * - Side by side, `<Tab>` moves the keys to the other side.
  * - `/` and `?` wait for a line: `line` says so, and the view draws the
  *   one command line (`CommandLine.tsx`) under it, this engine its target
  *   (`lineContext`): what it finds is shown as it is typed, as in the
@@ -43,6 +40,7 @@ import { endIncsearch, type HighlightHost } from "../../core/actions/highlight";
 import type { CmdlineKind } from "../../core/cmdline";
 import type { LineContext, LineTarget } from "../CommandLine";
 import type { LineNote } from "../controller";
+import { feedbackOf, plainText } from "../feedback";
 import { previewLineSearch } from "../lineSearch";
 import { personKeymap } from "../personKeymap";
 import type { Engine, Message } from "../../core/engine";
@@ -61,7 +59,7 @@ import type { monaco } from "../../monaco/load";
 import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
 import type { MergedLine } from "../../../model/lineDiff";
-import { isEditorKey, type Choice, type PageKey } from "./model";
+import type { Choice, PageKey } from "./model";
 import type { ExtensionPage, PageView } from "./surface";
 
 /** The action name a composer key carries: no part's name has a NUL. */
@@ -122,7 +120,6 @@ export class ViewKeys implements PageView {
   #actions: readonly ViewAction[] = [];
   #engines: SideEngine[] = [];
   #focused = 0;
-  #ctrlW = false;
   #line: LineKind | undefined;
   #version = 0;
   #message: Message | undefined;
@@ -239,27 +236,14 @@ export class ViewKeys implements PageView {
     return this.options.selectedText();
   }
 
-  key(key: PageKey): "done" | "beep" | "editor" {
+  key(key: PageKey): "done" | "beep" {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) return "beep";
     const engine = one.engine;
-    const idle =
-      !engine.pending && engine.awaitedLine === undefined && !this.#ctrlW;
-    if (idle && isEditorKey(this.options.page.state.placement, key))
-      return "editor";
-    if (this.#ctrlW) {
-      this.#ctrlW = false;
-      const to = ["h", "<C-h>", "<Left>"].includes(key)
-        ? 0
-        : ["l", "<C-l>", "<Right>"].includes(key)
-          ? 1
-          : undefined;
-      if (to === undefined) return "beep";
-      this.#focus(to);
-      return "done";
-    }
-    if (idle && key === "<C-w>" && this.#engines.length === 2) {
-      this.#ctrlW = true;
+    // A view of two sides: `<Tab>` goes to the other one.
+    const idle = !engine.pending && engine.awaitedLine === undefined;
+    if (idle && key === "<Tab>" && this.#engines.length === 2) {
+      this.#focus(this.#focused === 0 ? 1 : 0);
       return "done";
     }
     engine.handleKey(key);
@@ -277,12 +261,7 @@ export class ViewKeys implements PageView {
     return this.#line;
   }
 
-  /** The engine's last word (`E21: …`, a search not found): said under the view. */
-  get message(): Message | undefined {
-    return this.#message;
-  }
-
-  /** Changes when `line`, `message` or the refused actions do (`useSyncExternalStore`). */
+  /** Changes when `line` or the refused actions do (`useSyncExternalStore`). */
   get version(): number {
     return this.#version;
   }
@@ -421,11 +400,8 @@ export class ViewKeys implements PageView {
       { label: "選択とヤンク", detail: "v V <C-v> y" },
       { label: "マークとジャンプ", detail: "m ' ` <C-o> <C-i>" },
     );
-    if (
-      this.#engines.length === 2 &&
-      this.options.page.state.placement !== "editor"
-    ) {
-      out.push({ label: "反対側", detail: "<C-w>h <C-w>l" });
+    if (this.#engines.length === 2) {
+      out.push({ label: "反対側", detail: "<Tab>" });
     }
     return out;
   }
@@ -548,10 +524,27 @@ export class ViewKeys implements PageView {
     this.#changed();
   }
 
+  /**
+   * The engine's last word, when it is a new one, said as the Editor's
+   * windows say theirs (`feedback.ts`): a key that cannot do anything (a
+   * search that found nothing) says nothing; another error is a notice
+   * in its words without Vim's code (a change in the read-only view);
+   * anything else is an info notice (a search that went round).
+   */
   #messageChanged(message: Message | undefined): void {
     if (message === this.#message) return;
     this.#message = message;
-    this.#changed();
+    if (message === undefined || message.text === "") return;
+    const error = message.error || /^E\d+:/u.test(message.text);
+    if (!error) {
+      this.options.page.say({ summary: message.text, level: "info" });
+      return;
+    }
+    if (feedbackOf(message.text, "keys").kind === "none") return;
+    this.options.page.say({
+      summary: plainText(message.text),
+      level: "error",
+    });
   }
 
   #lineChanged(line: LineKind | undefined): void {

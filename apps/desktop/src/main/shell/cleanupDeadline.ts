@@ -16,7 +16,6 @@
 
 import type { CloseDiagnosticWire } from "../../ipc/appShell.js";
 import { CLOSE_STEPS, type CloseStep } from "../../model/domain.js";
-import type { RuntimeId } from "../runtime/runtime.js";
 import { NamedFailure } from "../../model/wire.js";
 
 /**
@@ -109,7 +108,8 @@ export function withCloseDeadline<T>(
  */
 export function sessionsLeftRunning(
 	step: CloseStep,
-	machine: RuntimeId,
+	/** The machine as a sentence names it (its host, not its id). */
+	machine: string,
 	error: unknown,
 ): string | undefined {
 	if (step !== "agents" && step !== "terminal") return undefined;
@@ -125,7 +125,7 @@ export function sessionsLeftRunning(
 		default:
 			return undefined;
 	}
-	return `${step === "agents" ? "Agent" : "terminal"} sessions on ${machine}`;
+	return `${machine} の${step === "agents" ? "エージェント" : "ターミナル"}`;
 }
 
 /**
@@ -136,8 +136,5 @@ export function sessionsLeftRunning(
  * it twice in two wordings would conclude two things had gone wrong.
  */
 export function sessionsLeftRunningDetail(left: readonly string[]): string {
-	return (
-		`${left.join(", ")}. They are marked as DevHub's on that machine's tmux ` +
-		`server; DevHub closes them the next time it can reach it.`
-	);
+	return `${left.join("、")}。次にそのマシンへ接続できたときに、DevHub が閉じます。`;
 }

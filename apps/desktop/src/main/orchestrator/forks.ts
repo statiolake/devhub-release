@@ -27,6 +27,15 @@
  *   but **the person's words go ahead** of everything else waiting (their
  *   answers, their direct words, their requests, an agent handed over),
  *   still behind a fork on the same subject.
+ * - **Forks of one conversation start one first**: while a fork of the
+ *   router's conversation (on the same purpose, so the same model) has not
+ *   had its first response yet, the next fork of it waits. Forks started
+ *   together would each write the same prompt cache again, at once; the
+ *   first one's first response writes it (`cacheWrittenAt`, the prompt
+ *   cache its CLI reports), and the rest then start together and read it. A first fork that ends —
+ *   done, or failed, its failure said as any — lets the rest go too; a
+ *   fresh session (a gate check) reads no cache of the router's and waits
+ *   for none.
  * - **A delivery that went stale while it waited is dropped** before it
  *   starts (`stale`: its subject is no longer so, or a leader turn acted on
  *   it since it was queued), and logged.
@@ -86,6 +95,7 @@ import {
 } from "../../model/standing.js";
 import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { turnWordsAfter } from "../../model/turns.js";
+import { accountAfter } from "../../model/devhubEscalation.js";
 
 /** The most forks running at once; the rest wait, in order. */
 export const FORK_CAP = 3;
@@ -433,6 +443,14 @@ export interface ForkPorts {
 	 */
 	readonly offHeld?: (events: readonly OrchestratorEvent[]) => boolean;
 	/**
+	 * When the Orchestrator's mode last turned on; undefined while it is
+	 * off. The router's turns are watched only while on (`#watchRouter`):
+	 * off, nothing it leaves untaken is a failure, and on again its silence
+	 * counts from the later of its words and the turn-on. Absent: on since
+	 * always.
+	 */
+	readonly onSince?: () => number | undefined;
+	/**
 	 * Start a fork of orchestrator `orchestratorId`'s session, labelled
 	 * `label`, with `text` as its first message: the fork agent's id. Refused
 	 * (no session yet, its file gone, the launch failed): the delivery goes
@@ -625,6 +643,11 @@ export interface ForkAgentNow {
 	readonly written?: number;
 	/** Since when DevHub's words have waited for it, untaken and silent. */
 	readonly silentSince?: number;
+	/**
+	 * When a response of its conversation last wrote or read its prompt
+	 * cache (`LiveAgent.cacheWrittenAt`); absent while none has.
+	 */
+	readonly cacheWrittenAt?: number;
 }
 
 /** Whether an agent's status is a turn at it: at work, or asking the person. */
@@ -655,6 +678,8 @@ export interface ForkTurn {
 	readonly over: boolean;
 	/** Its last words after its message so far (undefined: none). */
 	readonly text: string | undefined;
+	/** What it did after its message so far (`accountAfter`; undefined: nothing). */
+	readonly did?: string;
 }
 
 /**
@@ -674,7 +699,8 @@ export function forkTurnOf(entries: readonly TranscriptEntry[]): ForkTurn {
 	);
 	if (asked < 0) return { over: false, text: undefined };
 	const { over, text } = turnWordsAfter(entries, asked);
-	return { over, text };
+	const did = accountAfter(entries, asked);
+	return { over, text, ...(did === undefined ? {} : { did }) };
 }
 
 /**
@@ -723,6 +749,12 @@ interface Running extends Waiting {
 	readonly startedAt: number;
 	/** Seen at work: an idle after this is its turn over. */
 	worked: boolean;
+	/**
+	 * A response of its own has written its conversation's prompt cache
+	 * (`cacheWrittenAt` since it started): forks of the same conversation
+	 * may start (`#warming`).
+	 */
+	cached?: true;
 	/** Its summary is being read. */
 	reading: boolean;
 	/**
@@ -1115,6 +1147,8 @@ export class ForkPool {
 		}
 		if (blocked.some((subjects) => overlaps(subjects, next.subjects)))
 			return "a delivery about the same subject is ahead of it";
+		if (fork && this.#warming(next))
+			return "the first leader of the same conversation is writing its prompt cache: it starts once that leader's first response is in";
 		// A gate check or a screening forks nothing: it waits for no router session.
 		if (
 			fork &&
@@ -1123,6 +1157,27 @@ export class ForkPool {
 		)
 			return "the main leader's init turn is on its way: its session is forked once that turn is over";
 		return undefined;
+	}
+
+	/**
+	 * Whether the conversation `next` forks — its router's, on the same
+	 * purpose (the same model) — has forks running and none of them has had
+	 * a first response of its own yet: `next` would write the same prompt
+	 * cache again, in parallel. Once one has, the cache is there and every
+	 * fork that waited goes. A fresh session forks nothing.
+	 */
+	#warming(next: Waiting): boolean {
+		if (isFreshSession(next.purpose)) return false;
+		const same = this.#running.filter(
+			(one) =>
+				one.carrier === "fork" &&
+				one.orchestratorId === next.orchestratorId &&
+				one.purpose === next.purpose,
+		);
+		return (
+			same.some((one) => one.cached !== true) &&
+			!same.some((one) => one.cached === true)
+		);
 	}
 
 	/** Why each waiting delivery waits, by key, as the pump reads them now. */
@@ -1298,7 +1353,8 @@ export class ForkPool {
 	 * the router's facts reached the last receipt and it is neither at a
 	 * turn nor still sending (done); when DevHub's words have waited for it
 	 * silent `SILENT_TURN_MS` — or, never listed, since the turn began
-	 * (`router_turn_unseen`).
+	 * (`router_turn_unseen`). The two failures are watched only while the
+	 * mode is on (`onSince`).
 	 */
 	#watchRouter(
 		running: Running,
@@ -1328,15 +1384,6 @@ export class ForkPool {
 			this.#endRouter(running, taken ? "done" : undefined);
 			return;
 		}
-		if (lost !== undefined) {
-			this.#endRouter(running, "failed");
-			this.ports.routerFailed?.(
-				"router_turn_lost",
-				running.delivery.events,
-				`メインリーダーに渡した語が届かなかった (${lost.why ?? "?"})`,
-			);
-			return;
-		}
 		const receipt = Math.max(0, ...sends.map((one) => one.written ?? 0));
 		if (
 			agent !== undefined &&
@@ -1346,6 +1393,22 @@ export class ForkPool {
 			agent.sending !== true
 		) {
 			this.#endRouter(running, "done");
+			return;
+		}
+		// The watch runs only while the mode is on: off, the router's
+		// silence is nobody's failure.
+		const onSince =
+			this.ports.onSince === undefined
+				? Number.NEGATIVE_INFINITY
+				: this.ports.onSince();
+		if (onSince === undefined) return;
+		if (lost !== undefined) {
+			this.#endRouter(running, "failed");
+			this.ports.routerFailed?.(
+				"router_turn_lost",
+				running.delivery.events,
+				`メインリーダーに渡した語が届かなかった (${lost.why ?? "?"})`,
+			);
 			return;
 		}
 		// Words not taken (their receipt not back, or the router's facts not
@@ -1358,13 +1421,16 @@ export class ForkPool {
 					one.taken !== true || (agent?.written ?? 0) < (one.written ?? 0),
 			)
 			.map((one) => one.at);
-		const since = Math.min(
-			...untaken,
-			...(agent === undefined
-				? [running.startedAt]
-				: agent.silentSince === undefined
-					? []
-					: [agent.silentSince]),
+		const since = Math.max(
+			onSince,
+			Math.min(
+				...untaken,
+				...(agent === undefined
+					? [running.startedAt]
+					: agent.silentSince === undefined
+						? []
+						: [agent.silentSince]),
+			),
 		);
 		if (Number.isFinite(since) && now - since >= SILENT_TURN_MS) {
 			this.#endRouter(running, "failed");
@@ -1761,6 +1827,17 @@ export class ForkPool {
 				this.#fail(running, "its agent failed", false);
 				continue;
 			}
+			// Its first response wrote the cache: the forks of its conversation
+			// waiting for it start (the pump below). The fork's copy of the
+			// router's past was written before it started.
+			if (
+				running.cached !== true &&
+				agent.cacheWrittenAt !== undefined &&
+				agent.cacheWrittenAt >= running.startedAt
+			) {
+				running.cached = true;
+				this.ports.changed?.();
+			}
 			if (
 				agent.status === "working" ||
 				agent.status === "background" ||
@@ -1834,6 +1911,9 @@ export class ForkPool {
 				this.ports.over?.(running.delivery.events, "done", {
 					agentId: id,
 					...(turn.over ? { said: text ?? "" } : {}),
+					// Its account is kept whether or not its turn ended (forced):
+					// its conversation closes here either way.
+					...(turn.did === undefined ? {} : { did: turn.did }),
 				});
 				this.#drop(running);
 				this.ports.close(id);

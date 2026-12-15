@@ -21,7 +21,7 @@ describe("what a refusal about one Agent reads as", () => {
 
   it("still says something when there is nothing tmux told it", () => {
     expect(agentFailureLabel({ code: "tmux_command_failed" })).toBe(
-      "エージェントのランタイムが要求を拒否しました。",
+      "このエージェントのターミナルが操作を受け付けませんでした。",
     );
   });
 
@@ -32,7 +32,7 @@ describe("what a refusal about one Agent reads as", () => {
         detail: "DevHub could not find 'tmux' on PATH.",
       }),
     ).toBe(
-      "エージェントのランタイムに接続できませんでした。 DevHub could not find 'tmux' on PATH.",
+      "このエージェントのターミナルに接続できませんでした。 DevHub could not find 'tmux' on PATH.",
     );
   });
 });

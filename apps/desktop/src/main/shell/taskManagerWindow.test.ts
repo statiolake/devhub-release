@@ -219,12 +219,12 @@ describe("opening the Task Manager", () => {
 
 	it("wears a new theme, its ground and its page", () => {
 		openTaskManagerWindow();
-		applyTaskManagerPalette({ canvas: "#123456" } as never);
+		applyTaskManagerPalette({ chrome: "#123456" } as never);
 		const [window] = FakeWindow.made;
 		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
 		expect(window!.webContents.send).toHaveBeenCalledWith(
 			"devhub:theme-changed",
-			{ canvas: "#123456" },
+			{ chrome: "#123456" },
 		);
 	});
 });

@@ -13,7 +13,7 @@
  *     when its element leaves the document, and a reparented webview is a
  *     page loaded again from nothing (measured: the guest id changes, the
  *     page's state is gone). The document keeps them in one layer of their
- *     own and places them by CSS (`shell/side/webviewLayer.ts`).
+ *     own and places them by CSS (`shell/pageHost/webviewLayer.ts`).
  * (b) A webview is never `display: none`: a guest not laid out stops
  *     painting, and a screenshot of it never comes back (measured:
  *     `capturePage` and CDP's both time out). Nor is it transparent: a

@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import {
+  edgeDropRect,
+  paneDropAt,
+  paneDropRect,
+  paneDropWords,
+  tabDropWords,
+} from "./paneDrop";
+
+const boxes = new Map([
+  ["a", { x: 0, y: 0, width: 300, height: 300 }],
+  ["b", { x: 308, y: 0, width: 300, height: 300 }],
+]);
+
+describe("where a dragged pane lands", () => {
+  it("is the nearest half of the pane under the pointer, or all of it in the middle third each way", () => {
+    const at = (x: number, y: number) =>
+      paneDropAt({ x, y }, boxes, new Set(["a"]), undefined);
+    expect(at(308 + 150, 150)).toEqual({ pane: "b", where: "swap" });
+    expect(at(308 + 20, 150)).toEqual({ pane: "b", where: "left" });
+    expect(at(308 + 250, 150)).toEqual({ pane: "b", where: "right" });
+    expect(at(308 + 150, 40)).toEqual({ pane: "b", where: "up" });
+    expect(at(308 + 150, 260)).toEqual({ pane: "b", where: "down" });
+  });
+
+  it("is never the dragged pane itself, nor the gap", () => {
+    expect(
+      paneDropAt({ x: 150, y: 150 }, boxes, new Set(["a"]), undefined),
+    ).toBeUndefined();
+    expect(
+      paneDropAt({ x: 304, y: 150 }, boxes, new Set(["a"]), undefined),
+    ).toBeUndefined();
+  });
+
+  it("is a whole side of the tab within 24 of its outer edge, even over the dragged pane", () => {
+    const at = (x: number, y: number) =>
+      paneDropAt({ x, y }, boxes, new Set(["a"]), undefined);
+    expect(at(10, 150)).toEqual({ edge: "left" });
+    expect(at(600, 150)).toEqual({ edge: "right" });
+    expect(at(400, 5)).toEqual({ edge: "up" });
+    expect(at(150, 295)).toEqual({ edge: "down" });
+    // A tab that holds nothing but what is dragged has no side to go to.
+    expect(
+      paneDropAt({ x: 10, y: 150 }, boxes, new Set(["a", "b"]), undefined),
+    ).toBeUndefined();
+    expect(paneDropWords("a", { edge: "left" })).toEqual(["move", "a", "left"]);
+    // The tab on screen is another: that tab's edge.
+    expect(
+      paneDropWords("a", { edge: "left" }, { tab: 2, own: false }),
+    ).toEqual(["move", "a", "left", "--tab", "3"]);
+    expect(
+      edgeDropRect({ x: 0, y: 0, width: 600, height: 300 }, "right"),
+    ).toEqual({ x: 400, y: 0, width: 200, height: 300 });
+  });
+
+  it("a whole tab never swaps: the middle of a pane is its nearest half", () => {
+    const at = (x: number, y: number) =>
+      paneDropAt({ x, y }, boxes, new Set(["x"]), undefined, false);
+    expect(at(140, 150)).toEqual({ pane: "a", where: "left" });
+    expect(tabDropWords(1, { pane: "a", where: "left" })).toEqual([
+      "tab",
+      "join",
+      "2",
+      "left",
+      "--of",
+      "a",
+    ]);
+    expect(tabDropWords(1, { edge: "down" })).toEqual([
+      "tab",
+      "join",
+      "2",
+      "down",
+    ]);
+    // The strip is the reorder's.
+    expect(tabDropWords(1, { tab: 0 })).toBeUndefined();
+    expect(tabDropWords(1, "new-tab")).toBeUndefined();
+  });
+
+  it("is the strip's tab or its end while the pointer is on the strip", () => {
+    expect(
+      paneDropAt({ x: 400, y: 100 }, boxes, new Set(["a"]), { tab: 1 }),
+    ).toEqual({ tab: 1 });
+    expect(
+      paneDropAt({ x: 400, y: 100 }, boxes, new Set(["a"]), "new-tab"),
+    ).toBe("new-tab");
+  });
+
+  it("is one pane command", () => {
+    expect(paneDropWords("a", { pane: "b", where: "swap" })).toEqual([
+      "swap",
+      "a",
+      "--with",
+      "b",
+    ]);
+    expect(paneDropWords("a", { pane: "b", where: "down" })).toEqual([
+      "move",
+      "a",
+      "down",
+      "--of",
+      "b",
+    ]);
+    expect(paneDropWords("a", { tab: 1 })).toEqual(["move", "a", "tab", "2"]);
+    expect(paneDropWords("a", "new-tab")).toEqual(["move", "a", "new-tab"]);
+  });
+
+  it("marks the half it would split, or the whole pane for a swap", () => {
+    const box = { x: 308, y: 0, width: 300, height: 300 };
+    expect(paneDropRect(box, "right")).toEqual({
+      x: 458,
+      y: 0,
+      width: 150,
+      height: 300,
+    });
+    expect(paneDropRect(box, "swap")).toEqual(box);
+  });
+});

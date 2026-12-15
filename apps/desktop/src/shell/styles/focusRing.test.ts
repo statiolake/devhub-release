@@ -31,13 +31,13 @@ function offsets(css: string): readonly string[] {
 }
 
 describe("the focus ring", () => {
-  it("is drawn by tokens.css on the control's edge, with no gap", () => {
+  it("is drawn by tokens.css on the control's own edge, 2px inward", () => {
     const css = readFileSync(join(SRC, "shell/styles/tokens.css"), "utf8");
     const rule = /(?:^|\})\s*:focus-visible\s*\{([^}]*)\}/.exec(
       css.replace(/\/\*[\s\S]*?\*\//g, ""),
     )?.[1];
     expect(rule).toMatch(/outline:\s*2px solid var\(--focus-ring\)/);
-    expect(offsets(rule ?? "")).toEqual(["0"]);
+    expect(offsets(rule ?? "")).toEqual(["-2px"]);
   });
 
   it("never stands off a control, on any page", () => {

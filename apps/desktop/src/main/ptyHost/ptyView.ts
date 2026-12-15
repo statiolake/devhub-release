@@ -2,8 +2,7 @@
  * One page's view of one PTY, in the pty host: the PTY's engine
  * (libghostty-vt), fed from the machine's stream (`pty/ptyServer.ts`,
  * `PtyStream`) — a snapshot first, then its output — and drawn to the page
- * as one pane filling the view, in the messages a page already draws
- * (`ipc/terminalControl.ts`). The page's keys, text, pastes and size go
+ * as one terminal filling the view (`ipc/terminalControl.ts`). The page's keys, text, pastes and size go
  * back on the same stream, never through main.
  *
  * Nothing of tmux's is here: no key table, no copy mode, no status line.
@@ -18,23 +17,24 @@ import type {
 	PaneModes,
 } from "../../ipc/terminalControl.js";
 import type { KeyStroke } from "../pane/ports.js";
-import type { PtyEvent, PtySnapshot, PtyStream } from "../pty/ptyServer.js";
+import type {
+	PtyEvent,
+	PtyInput,
+	PtySnapshot,
+	PtyStream,
+} from "../pty/ptyServer.js";
 import { hostKeyTrace } from "./keyTrace.js";
 import type { LibGhosttyVt, VtPane } from "./vt/libghosttyVt.js";
-
-/** What the host drives a view by, whichever kind it is. */
-export interface ViewClient {
-	receive(message: PageToControl): void;
-	/** Handed to a page: the whole picture is sent again. */
-	adopt(): void;
-	/** Its page is gone; it stays, fed, drawn nowhere. */
-	orphan(): void;
-	stop(): void;
-}
 
 export interface PtyViewOptions {
 	readonly stream: PtyStream;
 	readonly id: string;
+	/**
+	 * Where what the person types here is written: this PTY, and with it
+	 * every other its tab broadcasts to (`PtyHost`, `broadcast`). Absent:
+	 * this PTY alone.
+	 */
+	readonly typed?: (input: PtyInput) => void;
 	readonly vt: LibGhosttyVt;
 	readonly cols: number;
 	readonly rows: number;
@@ -52,14 +52,12 @@ export interface PtyViewOptions {
 const MAX_UNACKED = 4;
 /** As the control client's (`ACK_STALL_MS`): a page that lost count. */
 const ACK_STALL_MS = 1000;
-/** The view's one pane, as the page names it. */
-const PANE = 0;
 const NODE_TIMERS = {
 	set: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
 	clear: (handle: unknown) => clearTimeout(handle as NodeJS.Timeout),
 };
 
-export class PtyView implements ViewClient {
+export class PtyView {
 	readonly #o: PtyViewOptions;
 	#engine: VtPane | undefined;
 	#watch: { dispose(): void } | undefined;
@@ -68,7 +66,6 @@ export class PtyView implements ViewClient {
 	#generation = 0;
 	#cols: number;
 	#rows: number;
-	#title = "";
 	#visible = true;
 	#seq = 0;
 	#acked = 0;
@@ -77,8 +74,8 @@ export class PtyView implements ViewClient {
 	#dirty = false;
 	#all = true;
 	#lastCursor = "";
-	/** Scrolled up into the history, by this many lines. */
-	#scrolled = 0;
+	/** Rows the view moved through the history since the last frame (`VtFrame.scrolled`). */
+	#moved = 0;
 	#colors:
 		| { foreground: number; background: number; palette?: readonly number[] }
 		| undefined;
@@ -133,7 +130,8 @@ export class PtyView implements ViewClient {
 		engine.resize(snapshot.cols, snapshot.rows);
 		engine.reset();
 		engine.write(snapshot.vt);
-		this.#scrolled = 0;
+		// A fresh picture: no move of the view to glide from.
+		this.#moved = 0;
 		this.#all = true;
 		this.#dirty = true;
 		this.#postLayout();
@@ -160,13 +158,11 @@ export class PtyView implements ViewClient {
 			case "resync":
 				void this.#resync();
 				return;
-			case "changed":
-				this.#title = event.title;
-				this.#postLayout();
-				return;
 			case "exited":
 				this.#end("exited");
 				return;
+			// What it is called is main's to publish (`pane/treeLayout.ts`).
+			case "changed":
 			case "bell":
 			case "clipboard":
 				return;
@@ -187,17 +183,25 @@ export class PtyView implements ViewClient {
 					if (stroke === undefined) {
 						this.#o.post({
 							kind: "failure",
-							summary: `The key ${name} cannot be sent to a terminal`,
+							summary: `キー ${name} はターミナルに送れません。`,
 						});
 						continue;
 					}
 					keys.push(stroke);
 				}
 				this.#bottom();
-				if (keys.length > 0)
-					this.#o.stream.input(this.#o.id, { kind: "keys", keys });
+				if (keys.length > 0) this.#typed({ kind: "keys", keys });
 				return;
 			}
+			case "text":
+				if (message.text.length === 0) return;
+				this.#typed({
+					kind: "bytes",
+					bytes: new TextEncoder().encode(message.text),
+				});
+				return;
+			// A mouse report: where the pointer is in this view, so this
+			// program's alone.
 			case "bytes":
 				if (message.bytes.length === 0) return;
 				this.#o.stream.input(this.#o.id, {
@@ -207,7 +211,7 @@ export class PtyView implements ViewClient {
 				return;
 			case "paste":
 				this.#bottom();
-				this.#o.stream.input(this.#o.id, { kind: "paste", text: message.text });
+				this.#typed({ kind: "paste", text: message.text });
 				return;
 			case "resize":
 				if (
@@ -220,15 +224,15 @@ export class PtyView implements ViewClient {
 				this.#rows = message.rows;
 				void this.#sized();
 				return;
-			case "mouse": {
-				// The wheel over a program that takes no mouse: the engine's own
-				// history. Nothing else of the mouse is tmux's to take now.
-				const up = /WheelUpPane$/u.test(message.key);
-				const down = /WheelDownPane$/u.test(message.key);
-				if (!up && !down) return;
-				this.#scroll((up ? -1 : 1) * (message.lines ?? 1));
+			case "wheel":
+				// The wheel over a program that takes no mouse: the engine's
+				// own history.
+				hostKeyTrace.add(
+					"pty-host",
+					`pty ${this.#o.id}: wheel ${String(message.lines)} lines`,
+				);
+				this.#scroll(message.lines);
 				return;
-			}
 			case "visible":
 				this.#visible = message.visible;
 				if (message.visible) {
@@ -248,12 +252,19 @@ export class PtyView implements ViewClient {
 				this.#all = true;
 				this.#schedule();
 				return;
-			default:
-				// A pane, a window, a menu, a picker: a single PTY has none.
-				return;
 		}
 	}
 
+	/**
+	 * What the person typed here (a key, text, a paste): the one place it
+	 * is written to a PTY, so the one place a broadcast fans it out.
+	 */
+	#typed(input: PtyInput): void {
+		if (this.#o.typed !== undefined) this.#o.typed(input);
+		else this.#o.stream.input(this.#o.id, input);
+	}
+
+	/** Handed to a page: the whole picture is sent again. */
 	adopt(): void {
 		if (this.#ended) return;
 		this.#acked = this.#seq;
@@ -261,6 +272,7 @@ export class PtyView implements ViewClient {
 		this.receive({ kind: "visible", visible: true });
 	}
 
+	/** Its page is gone; it stays, fed, drawn nowhere. */
 	orphan(): void {
 		if (this.#ended) return;
 		this.receive({ kind: "visible", visible: false });
@@ -277,64 +289,40 @@ export class PtyView implements ViewClient {
 		this.#end(reason);
 	}
 
-	#scroll(lines: number): void {
+	/** The view moved by `lines` (down positive), as far as the history goes. */
+	#scroll(lines: number | "bottom"): void {
 		const engine = this.#engine;
 		if (engine === undefined || engine.alternateScreen) return;
-		const target = Math.min(
-			engine.scrollbackRows,
-			Math.max(0, this.#scrolled - lines),
-		);
-		if (target === this.#scrolled) return;
-		engine.scroll(this.#scrolled - target);
-		this.#scrolled = target;
+		const before = engine.viewport.top;
+		engine.scroll(lines);
+		const moved = engine.viewport.top - before;
+		if (moved === 0) return;
+		this.#moved += moved;
 		this.#all = true;
-		this.#schedule();
+		// The person's own motion, not output to gather: drawn now, not
+		// after the frame timer (which a loaded machine also runs late).
+		this.#flushNow();
+	}
+
+	/** The frame now, the timer's with it: a frame the page waits on. */
+	#flushNow(): void {
+		if (this.#flushTimer !== undefined) {
+			this.#timers().clear(this.#flushTimer);
+			this.#flushTimer = undefined;
+		}
+		this.#flush();
 	}
 
 	#bottom(): void {
-		if (this.#scrolled === 0) return;
-		this.#engine?.scroll("bottom");
-		this.#scrolled = 0;
-		this.#all = true;
-		this.#schedule();
+		if (this.#engine === undefined || this.#engine.viewport.back === 0) return;
+		this.#scroll("bottom");
 	}
 
 	#postLayout(): void {
 		if (!this.#visible || this.#ended) return;
 		const cols = this.#engine?.cols ?? this.#cols;
 		const rows = this.#engine?.rows ?? this.#rows;
-		this.#o.post({
-			kind: "layout",
-			cols,
-			rows,
-			session: "",
-			windows: [
-				{ id: 0, index: 0, name: this.#title, active: true, zoomed: false },
-			],
-			window: 0,
-			panes: [
-				{
-					pane: PANE,
-					x: 0,
-					y: 0,
-					width: cols,
-					height: rows,
-					active: true,
-					synchronized: false,
-				},
-			],
-			sessionPanes: [{ pane: PANE, window: 0, inMode: false }],
-			client: "",
-			prefixes: [],
-			status: {
-				shown: false,
-				position: "bottom",
-				justify: "left",
-				left: [],
-				right: [],
-			},
-			mouse: { on: false, root: [], copy: [] },
-		});
+		this.#o.post({ kind: "layout", cols, rows });
 	}
 
 	#timers(): NonNullable<PtyViewOptions["timers"]> {
@@ -354,10 +342,17 @@ export class PtyView implements ViewClient {
 		if (!this.#visible || this.#ended || engine === undefined) return;
 		if (!(this.#dirty || this.#all)) return;
 		if (this.#seq - this.#acked >= MAX_UNACKED) {
+			if (this.#moved !== 0)
+				hostKeyTrace.add(
+					"pty-host",
+					`pty ${this.#o.id}: a scroll waits for the page: frames to ${String(this.#acked)} of ${String(this.#seq)} acknowledged`,
+				);
 			this.#awaitAck();
 			return;
 		}
-		const frame = engine.read(this.#all);
+		const read = engine.read(this.#all);
+		const frame = this.#moved === 0 ? read : { ...read, scrolled: this.#moved };
+		this.#moved = 0;
 		this.#dirty = false;
 		this.#all = false;
 		const cursor = JSON.stringify(frame.cursor);
@@ -371,10 +366,14 @@ export class PtyView implements ViewClient {
 		this.#o.post({
 			kind: "pane",
 			seq: ++this.#seq,
-			pane: PANE,
 			frame,
 			modes: modesOf(engine),
 		});
+		if (frame.scrolled !== undefined)
+			hostKeyTrace.add(
+				"pty-host",
+				`pty ${this.#o.id}: frame ${String(this.#seq)} scrolled ${String(frame.scrolled)} posted (${String(frame.dirty.length)} rows)`,
+			);
 	}
 
 	#awaitAck(): void {

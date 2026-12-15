@@ -154,15 +154,15 @@ describe(":lsp", () => {
     const { v, host } = lspVim();
     v.keys(":lsp restart rust-analyzer<CR>");
     await flush();
-    expect(v.engine.message?.text).toBe("rust-analyzer を再起動しました");
+    // Done: the status bar shows it, nothing is said.
+    expect(v.engine.message).toBeUndefined();
     v.keys(":lsp stop<CR>");
     await flush();
-    expect(v.engine.message?.text).toBe("rust-analyzer を停止しました");
+    expect(v.engine.message).toBeUndefined();
+    // Nothing to act on is not on screen: it is said.
     v.keys(":lsp stop none<CR>");
     await flush();
-    expect(v.engine.message?.text).toBe(
-      "stop する言語サーバーが動いていません",
-    );
+    expect(v.engine.message?.text).toBe("停止する言語サーバーが動いていません");
     expect(host.asked).toEqual([
       "restart rust-analyzer",
       "stop undefined",

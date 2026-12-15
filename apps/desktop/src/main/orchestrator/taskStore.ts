@@ -67,6 +67,7 @@ import {
 	withdrawEscalation,
 	type EscalationCondition,
 	type Escalation,
+	type EscalationScreener,
 	type EscalationAnsweredBy,
 	type NewEscalation,
 } from "../../model/escalations.js";
@@ -78,6 +79,7 @@ import {
 	createTask,
 	editTask,
 	linkPull,
+	unlinkPull,
 	syncPulls,
 	observedAgent,
 	recordTakes,
@@ -248,7 +250,7 @@ function refuseSelfHeld(
 /**
  * The gate rule (`Plan.gateRefusal`), for gates in `ids` being added or
  * put before more work: each task a gate holds is blocked by its cards, or
- * has none; `changed:` only outside its own cards. Gates already there are
+ * has none. Gates already there are
  * held to it too (`OrchestratorService.#keepGatesConsistent`).
  */
 export function refuseGates(
@@ -265,7 +267,7 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 export function gateRuleWords(id: number, why: string): string {
-	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (its Issue's Project workflow state is work = "waiting" or "deferred") or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or have the member raise an escalation saying what it needs (the leader's screening releases to the person what is theirs). Nothing was changed.`;
+	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (its Issue's Project workflow state is work = "waiting" or "deferred") or that has no card at all. It takes cmd:, external:, time: and changed:, and --expect. Otherwise do not wait: keep working on the task, or have the member raise an escalation saying what it needs (the leader's screening releases to the person what is theirs). Nothing was changed.`;
 }
 
 /** A dry run reached its first write: every check passed (`TaskStore.dryRun`). */
@@ -1484,11 +1486,16 @@ export class TaskStore {
 		});
 	}
 
-	/** `task link T <pr>`: a pull request related to T's Issue (`linkPull`). */
+	/** `task link T <pr>`: a pull request of T's work, on its record (`linkPull`). */
 	linkPull(id: number, pull: string, now: number): Task {
 		const task = this.requireTask(id);
 		const next = linkPull(task, pull, now);
 		return next === task ? task : this.#replace(next);
+	}
+
+	/** `task unlink T <pr>`: taken off its record (`unlinkPull`). */
+	unlinkPull(id: number, pull: string, now: number): Task {
+		return this.#replace(unlinkPull(this.requireTask(id), pull, now));
 	}
 
 	/**
@@ -1742,6 +1749,18 @@ export class TaskStore {
 		}
 		this.#commit(file);
 		return { escalation, outcome: result.outcome };
+	}
+
+	/** The screener's verdict on escalation `id`, recorded (`Escalation.screener`). */
+	setScreener(id: number, screener: EscalationScreener): Escalation {
+		const next = { ...this.requireEscalation(id), screener };
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+		return next;
 	}
 
 	setEscalationAgent(id: number, agentId: string): Escalation {

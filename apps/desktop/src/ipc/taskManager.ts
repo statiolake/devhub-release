@@ -26,7 +26,7 @@ export type TaskRowKind =
 	| "group"
 	| "process"
 	| "devhub"
-	| "tmux"
+	| "pty-server"
 	| "other";
 
 /** What a row offers. Main decides; the page only draws what it is given. */

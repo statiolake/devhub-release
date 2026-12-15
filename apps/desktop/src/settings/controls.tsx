@@ -1,8 +1,8 @@
 /**
  * The form pieces every Settings section is built from.
  *
- * One shape, used everywhere: a group is a titled box, a row is a right-aligned
- * label and a control, and a control that is not whole until it is committed
+ * One shape, used everywhere: a group is rows under a heading, a row is a
+ * name and its control at the line's end, and a control that is not whole until it is committed
  * says so under itself rather than beside it. Sections choose words and values;
  * they never choose a layout.
  *
@@ -13,7 +13,7 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { Picker } from "../shell/components/shell/Picker";
+import { Dialog } from "../shell/components/shell/Dialog";
 
 // ------------------------------------------------------------------ groups
 
@@ -73,12 +73,8 @@ export function Group({
 }
 
 /**
- * A label and its control.
- *
- * The label column is shared by every row in the window and right-aligned
- * against it, which is what makes a stack of unrelated controls read as one
- * form. A row with no label keeps the column, so its control still starts on
- * the same vertical line as every other control.
+ * A setting: its name, a sentence under it where the name cannot say it,
+ * and its control at the line's end. A row with no name is its control alone.
  */
 export function Row({
   label,
@@ -91,13 +87,17 @@ export function Row({
 }) {
   return (
     <div className="sf-row">
-      <span className="sf-label">{label}</span>
-      <div className="sf-value">{children}</div>
-      {help ? (
-        <p className="sf-help mac-caption">
-          {withCode(typeof help === "string" ? keepCommands(help) : help)}
-        </p>
+      {label || help ? (
+        <div className="sf-name">
+          {label ? <span className="sf-label">{label}</span> : null}
+          {help ? (
+            <p className="sf-help">
+              {withCode(typeof help === "string" ? keepCommands(help) : help)}
+            </p>
+          ) : null}
+        </div>
       ) : null}
+      <div className="sf-value">{children}</div>
     </div>
   );
 }
@@ -125,6 +125,7 @@ export function SwitchRow({
       <input
         type="checkbox"
         className="mac-switch"
+        role="switch"
         aria-label={label}
         checked={checked}
         onChange={(event) => {
@@ -271,11 +272,11 @@ export function TextField({
         {trailing}
       </div>
       {problem !== undefined ? (
-        <p className="sf-note mac-caption" role="alert">
+        <p className="mac-field-note" data-tone="error" role="alert">
           {problem}
         </p>
       ) : uncommitted ? (
-        <p className="sf-note mac-caption" role="status">
+        <p className="mac-field-note" role="status">
           未反映 — Return を押してください。
         </p>
       ) : null}
@@ -478,7 +479,8 @@ export function TokenList({
       ) : (
         <button
           type="button"
-          className="mac-button plain sf-token-add"
+          className="mac-button sf-token-add"
+          data-kind="quiet"
           onClick={() => {
             setAdding(true);
           }}
@@ -585,20 +587,13 @@ export function ResetLink({
         デフォルトに戻す
       </button>
       {asking ? (
-        <Picker
+        <Dialog
           title={`${what} をデフォルトに戻しますか？`}
-          question={undefined}
-          cancelRow={{
-            label: "この設定のままにする",
-            detail: undefined,
+          question={`設定した${what}は元に戻せません。`}
+          cancel={{ label: "この設定のままにする" }}
+          answers={{
+            destructive: { id: RESET_SETTINGS, label: `${what} をリセット` },
           }}
-          items={[
-            {
-              id: RESET_SETTINGS,
-              label: `${what} をリセット`,
-              detail: `設定した${what}は元に戻せません。`,
-            },
-          ]}
           onChoose={() => {
             setAsking(false);
             onReset();

@@ -114,9 +114,8 @@ function snapshot(): AppSnapshot {
     readiness: "ready",
     editorHost: { status: "ready" },
     layout: { kind: "unavailable" },
-    selection: { context: ON_SCRATCH, presentation: "full" },
+    selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [

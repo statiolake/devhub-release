@@ -61,6 +61,7 @@ import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
 import {
   said,
+  lostRow,
   sessionDetail,
   SessionPreview,
   sessionTitle,
@@ -71,8 +72,6 @@ import { searchText } from "../../../model/fuzzy";
 /** What was chosen: the profile, how it is shown, and the session it goes on with. */
 export interface AgentChoice {
   readonly profileId: string;
-  /** Beside the editor — Command. */
-  readonly split: boolean;
   readonly presentation: AgentPresentationWire;
   /** The earlier session the Agent resumes; absent starts afresh. */
   readonly resume?: string;
@@ -152,6 +151,7 @@ export function AgentProfilePicker({
     listAgentSessions,
     previewAgentSession,
     resumeSessionElsewhere,
+    reportFailure,
   } = usePicker();
   const elsewhere = onResumedElsewhere !== undefined;
   const profiles = agentProfiles.profiles;
@@ -166,12 +166,13 @@ export function AgentProfilePicker({
       return {
         id,
         label: `新規 ${profile.displayName} セッション`,
+        english: `New ${profile.displayName} Session`,
         // A profile usually *is* its kind, and "Codex" under "New Codex
         // Session" says nothing twice. The line is for the profiles that
         // differ — a second Claude with its own arguments, or a custom one
         // whose status will never be known.
         detail: kind === profile.displayName ? undefined : kind,
-        searchText: searchText(["new", profile.displayName, profile.kind]),
+        searchText: searchText([profile.displayName, profile.kind]),
         accessory: presentationAccessory(profile),
       };
     });
@@ -179,8 +180,8 @@ export function AgentProfilePicker({
       items.push({
         id: OPEN_EDITOR_ROW,
         label: "エディタだけを開く",
+        english: "Open Editor Only, Without an Agent",
         detail: "エージェントは起動しない",
-        searchText: "editor open no agent without just",
       });
     }
     const now = Date.now();
@@ -204,6 +205,7 @@ export function AgentProfilePicker({
           item: {
             id,
             label: `${profile.displayName} セッション: ${sessionTitle(session)}`,
+            english: `${profile.displayName} Session`,
             ...(detail === undefined ? {} : { detail }),
             searchText: searchText([
               profile.displayName,
@@ -212,6 +214,7 @@ export function AgentProfilePicker({
               session.title,
             ]),
             accessory: presentationAccessory(profile),
+            ...lostRow(session),
           },
         });
       }
@@ -224,6 +227,7 @@ export function AgentProfilePicker({
       items.push({
         id: READING_ROW,
         label: "以前のセッション",
+        english: "Earlier Sessions",
         // Matched by nothing typed: it is not an answer to any search.
         searchText: "",
         unavailable: "読み込み中…",
@@ -314,9 +318,11 @@ export function AgentProfilePicker({
           sessionsIn !== undefined &&
           onResumedElsewhere !== undefined
         ) {
-          // Another worktree's session goes on there; the sheet goes, and a
-          // refusal (a folder in the way, a branch that is gone) is a notice.
-          void resumeSessionElsewhere({
+          // Another worktree's session goes on there; the sheet goes. A
+          // refusal for what the resume needs (a branch that went since the
+          // list was drawn) is main's notice, with its answer; any other
+          // failure is reported here, never dropped.
+          resumeSessionElsewhere({
             place: sessionsIn,
             profileId: target.profile.id,
             session: target.session.id,
@@ -325,14 +331,12 @@ export function AgentProfilePicker({
               ? {}
               : { cwd: target.session.cwd }),
             presentation: launchPresentation(target.profile, choice.alternate),
-            split: choice.split,
-          });
+          }).catch(reportFailure);
           onResumedElsewhere();
           return;
         }
         onChoose({
           profileId: target.profile.id,
-          split: choice.split,
           presentation: launchPresentation(target.profile, choice.alternate),
           ...(target.session === undefined
             ? {}

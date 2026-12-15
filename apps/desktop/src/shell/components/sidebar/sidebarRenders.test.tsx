@@ -112,9 +112,8 @@ function snapshot(working?: number, revision = 1): AppSnapshot {
     readiness: "ready",
     editorHost: { status: "ready" },
     layout: { kind: "unavailable" },
-    selection: { context: ON_SCRATCH, presentation: "full" },
+    selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -187,7 +186,6 @@ describe("a snapshot", () => {
     const selected = snapshot(undefined, 2);
     (selected as { selection: unknown }).selection = {
       context: { kind: "workspace", workspaceId: "w-3" },
-      presentation: "full",
     };
     next(selected);
     expect(new Set(drawn.workspaces)).toEqual(new Set([SCRATCH_ID, "w-3"]));

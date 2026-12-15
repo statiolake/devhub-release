@@ -16,7 +16,7 @@ may ask (below).
 
 ## The panes
 
-The window shows the Sidebar, the conversation and the right area side by
+The window shows the Sidebar and the selected Workspace's panes side by
 side. A phone shows **one pane at a time**, each filling the screen:
 
 - **Sidebar** (`/agents`): the Workspaces and their Agents as the window's
@@ -31,10 +31,11 @@ side. A phone shows **one pane at a time**, each filling the screen:
 The Orchestrator (`/orchestrator`, a task `/task/<id>`) is the window's
 Orchestrator board in the place of the conversation.
 
-**The right area has no pane on the phone** — no Review, Browser, Terminal
-or Editor tab. Of it the phone keeps only the browser's mode and its stop.
-What the phone asks that the right area would show (a file opened in the
-Editor, say) is shown there, on the desktop ("What a phone may do").
+**A Workspace's other panes are not on the phone** — no Review, browser
+tab, terminal or Editor. Of them the phone keeps only the browser's mode
+and its stop. What the phone asks that such a pane would show (a file
+opened in the Editor, say) is shown there, on the desktop ("What a phone
+may do").
 
 Below a width of 900 CSS pixels one pane is shown at a time. At or above it
 (a tablet, a desktop browser) the Sidebar stays beside the other pane.
@@ -177,22 +178,22 @@ Not on it — answered by the page itself, or with no way to the phone yet:
 ## The browser
 
 **Browser** in the conversation's bar names the Workspace's mode (Full,
-Secret, OFF) and opens a panel under the bar:
+Secret Only, Off) and opens a panel under the bar:
 
-- what the Workspace's Agents may do with it, **Full Access**, **Secret
-  Containers Only** or **OFF** — the right area's dropdown, `[browser]
-  mode` (`docs/browser.md`, "On and off");
+- what the Workspace's Agents may do with it, **Full**, **Secret Only** or
+  **Off** — the desktop status bar's choices, `[browser] mode`
+  (`docs/browser.md`, "On and off");
 - who is using it now;
-- **Stop browser use now**: the mode to OFF, the browser's kill switch — a
+- **Stop browser use now**: the mode to Off, the browser's kill switch — a
   command or `browser run` script in flight stops at its next step, held
   commands are refused, an ask is answered, the Workspace's Agents' CDP
   connections close; the tabs stay as they are. There is no stop apart from
-  OFF in DevHub, and none was added: OFF is it.
+  Off in DevHub, and none was added: Off is it.
 
 Its calls name the Workspace (`browser.get`, `browser.setMode`): the
-window's right-area handlers find the Workspace from the page that asked,
-and the phone is no right area's page. Its pushes reach the phone as the
-window's right area is told them (`BrowserHost.onChanged`).
+window's handlers find the Workspace from the region that asked, and the
+phone is no region of the window. Its pushes reach the phone as the
+window's browser panes are told them (`BrowserHost.onChanged`).
 
 ## When the page cannot start, or stops
 

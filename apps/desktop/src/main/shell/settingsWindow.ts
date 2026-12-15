@@ -27,6 +27,8 @@ import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
 import { pageIpc, PageWordedFailure } from "../pageIpc.js";
 import { describeFailure } from "../../model/describeFailure.js";
+import { namedFailureAt } from "../../model/wire.js";
+import { InstallRefused } from "../extensions/install.js";
 import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./lifecycle.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
@@ -215,7 +217,7 @@ export function openSettingsWindow(section?: SettingsSectionWire): void {
 		// a resize the page has not caught up with shows the theme's colour
 		// rather than Electron's white. Kept in step by
 		// `applySettingsWindowPalette`.
-		backgroundColor: shellThemeIfInstalled()?.palette().canvas,
+		backgroundColor: shellThemeIfInstalled()?.palette().chrome,
 		show: false,
 		webPreferences: {
 			preload: settings.preloadPath,
@@ -247,7 +249,7 @@ export function openSettingsWindow(section?: SettingsSectionWire): void {
  */
 export function applySettingsWindowPalette(palette: ShellPalette): void {
 	if (!window || window.isDestroyed()) return;
-	window.setBackgroundColor(palette.canvas);
+	window.setBackgroundColor(palette.chrome);
 	window.webContents.send(CHANNELS.themeChanged, palette);
 }
 
@@ -336,6 +338,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			root: config.orchestrator.root,
 			model: config.orchestrator.model,
 			effort: config.orchestrator.effort,
+			screenerModel: config.orchestrator.screener_model,
 			env: { ...config.orchestrator.env },
 			purposes: { ...config.orchestrator.purposes },
 			usageLimitPercent: config.orchestrator.usage_limit_percent,
@@ -521,6 +524,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			root: wire.orchestrator.root ?? DEFAULT_ORCHESTRATOR_ROOT,
 			model: wire.orchestrator.model,
 			effort: wire.orchestrator.effort,
+			screener_model: wire.orchestrator.screenerModel,
 			env: { ...wire.orchestrator.env },
 			purposes: { ...wire.orchestrator.purposes },
 			usage_limit_percent: wire.orchestrator.usageLimitPercent,
@@ -821,7 +825,7 @@ function registerIpc(): void {
 				throw new Error(
 					"installing an extension takes its repository and a tag",
 				);
-			return requireExtensions().install(repository, tag);
+			return refusalNamed(() => requireExtensions().install(repository, tag));
 		},
 	);
 	handle(
@@ -829,7 +833,7 @@ function registerIpc(): void {
 		(_event, repository: unknown, tag: unknown) => {
 			if (typeof repository !== "string" || typeof tag !== "string")
 				throw new Error("allowing an extension takes its repository and a tag");
-			return requireExtensions().allow(repository, tag);
+			return refusalNamed(() => requireExtensions().allow(repository, tag));
 		},
 	);
 	handle(EXTENSION_CHANNELS.retry, (_event, repository: unknown) => {
@@ -870,4 +874,18 @@ function registerIpc(): void {
 	handle(SETTINGS_CHANNELS.previewThemes, () => {
 		requireThemes().preview();
 	});
+}
+
+/**
+ * An extension's install or allow, its refusal said as itself (the
+ * version's own sentence), not as a request that failed.
+ */
+async function refusalNamed<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (error: unknown) {
+		if (error instanceof InstallRefused)
+			throw namedFailureAt("extension_refused", error.message);
+		throw error;
+	}
 }

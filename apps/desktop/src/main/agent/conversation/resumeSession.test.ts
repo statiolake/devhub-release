@@ -5,7 +5,11 @@
  * second DevHub attaching to what the first left.
  */
 
-import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	reapHostGroups,
+	spawnHostGroup,
+	noHostInPlace,
+} from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,7 +105,11 @@ describe("/resume through a real host", () => {
 			guiAgentCli(profile, { env: {} }),
 		);
 		const hosted = (link: HostLink) =>
-			hostOn(link, (session) => guiAgentCli(profile, { env: {} }, session));
+			hostOn(
+				link,
+				(session) => guiAgentCli(profile, { env: {} }, session),
+				noHostInPlace,
+			);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,

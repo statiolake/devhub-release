@@ -12,7 +12,7 @@
  */
 
 import { useMemo, type ReactNode } from "react";
-import { IssueLink } from "./issueLinks";
+import { IssueLink, useIssueTargets } from "./issueLinks";
 import { PathLink } from "./pathLinks";
 import { RefLink } from "./RefLink";
 import { linkSpans } from "./textLinks";
@@ -29,6 +29,10 @@ export function LinkedText({
   readonly sigils?: boolean;
 }) {
   const spans = useMemo(() => linkSpans(text, { sigils }), [text, sigils]);
+  const targets = useIssueTargets(
+    text,
+    spans.some((span) => span.kind === "issue"),
+  );
   if (spans.length === 0) return <>{text}</>;
   const parts: ReactNode[] = [];
   let at = 0;
@@ -45,7 +49,7 @@ export function LinkedText({
           {shown}
         </RefLink>
       ) : (
-        <IssueLink key={span.start} reference={span}>
+        <IssueLink key={span.start} target={targets.get(span.start)}>
           {shown}
         </IssueLink>
       ),

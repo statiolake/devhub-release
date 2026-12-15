@@ -946,23 +946,25 @@ function hostFor(
 				isDestroyed: () => false,
 				send: () => undefined,
 			} as unknown as Electron.WebContents,
-			// A right area's instance: what is sent to it, by its Workspace.
-			side: (id: string) =>
+			// A page host's instance: what is sent to it, by its Workspace.
+			pageHost: (id: string) =>
 				pages.get(id) as unknown as RegionInstance | undefined,
-			sideInstance: () => {
+			pageHostInstance: () => {
 				throw new Error("not in this test");
 			},
-			sideWorkspaces: () => [...pages.keys()],
+			pageHostWorkspaces: () => [...pages.keys()],
 			browserOnScreen: () => false,
 		}),
-		sideTab: () => "terminal",
-		sidePages: () => [],
-		showSide: () => undefined,
-		closePage: () => undefined,
-		keysTo: () => undefined,
+		showTab: () => undefined,
+		showBeside: () => undefined,
+		tabsChanged: () => undefined,
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
 		workspaceOfAgent: (agentId) => agents[agentId],
+		workspaceFolder: () => undefined,
+		askPerson: () => Promise.resolve(undefined),
+		touched: () => undefined,
+		handedOver: () => undefined,
 		failed: (error) => {
 			throw error;
 		},
@@ -980,7 +982,6 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 			control,
 			tabs: () => [],
 			activeTab: () => undefined,
-			pageShown: () => undefined,
 			guests: () => [],
 			downloads: () => [],
 			onTabClosed: () => () => undefined,
@@ -992,11 +993,11 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 }
 
 describe("the mode for Agents", () => {
-	it("says on to the right area at once, though the Workspace has no browser yet", async () => {
+	it("says on to the page host at once, though the Workspace has no browser yet", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const told: unknown[] = [];
 		const host = hostFor(userData, { told });
-		expect(host.side("w1").browser).toMatchObject({
+		expect(host.pageHost("w1").browser).toMatchObject({
 			mode: "off",
 			tabs: [],
 		});
@@ -1004,7 +1005,7 @@ describe("the mode for Agents", () => {
 		expect(host.agentsOn("w1")).toBe(true);
 		expect(told).toEqual([
 			[
-				"devhub:side:changed",
+				"devhub:page-host:changed",
 				expect.objectContaining({
 					workspaceId: "w1",
 					browser: expect.objectContaining({ mode: "secret", tabs: [] }),
@@ -1012,14 +1013,14 @@ describe("the mode for Agents", () => {
 			],
 		]);
 		// The other Workspace's switch is its own, and nothing is kept.
-		expect(host.side("w2").browser.mode).toBe("off");
+		expect(host.pageHost("w2").browser.mode).toBe("off");
 		expect(host.agentsOn("w2")).toBe(false);
 		expect(() =>
 			readFileSync(join(userData, "browser.json"), "utf8"),
 		).toThrow();
 		await host.act("w1", { kind: "browser-mode", mode: "off" });
 		expect(told.at(-1)).toEqual([
-			"devhub:side:changed",
+			"devhub:page-host:changed",
 			expect.objectContaining({
 				browser: expect.objectContaining({ mode: "off" }),
 			}),
@@ -1053,7 +1054,7 @@ describe("the mode for Agents", () => {
 		const host = hostFor(userData);
 		fakeBrowser(host, "w1");
 		expect(host.agentsOn("w1")).toBe(false);
-		expect(host.side("w1").browser.mode).toBe("off");
+		expect(host.pageHost("w1").browser.mode).toBe("off");
 		await expect(
 			host.run("a1", { verb: "cdp-endpoint" } as never, {
 				local: true,
@@ -1340,10 +1341,22 @@ describe("a link clicked in DevHub", () => {
 describe("a URL handed outside DevHub", () => {
 	type Prompts = { prompts: Map<string, { kind: string; url?: string }[]> };
 
-	it("asks the person for another app's scheme, and refuses a local file, a document made of text and DevHub's own", () => {
+	it("asks the person for another app's scheme, and refuses a local file, a document made of text and DevHub's own", async () => {
 		const host = hostFor(makeTempDir("devhub-outside-"));
 		vi.spyOn(host as never, "publish").mockImplementation(() => undefined);
-		host.askExternal("w1", "zoommtg://zoom.us/join?confno=1");
+		// A browser with no tab: the question is asked in a blank one it opens.
+		const opened: string[] = [];
+		let front: { id: number } | undefined;
+		(host as unknown as { browsers: Map<string, unknown> }).browsers.set("w1", {
+			activeTab: () => front,
+			openTab: async (url: string) => {
+				opened.push(url);
+				front = { id: 1 };
+				return front;
+			},
+		});
+		await host.askExternal("w1", "zoommtg://zoom.us/join?confno=1");
+		expect(opened).toEqual(["about:blank"]);
 		const asked = (host as unknown as Prompts).prompts.get("w1") ?? [];
 		expect(asked.map((one) => [one.kind, one.url])).toEqual([
 			["external", "zoommtg://zoom.us/join?confno=1"],
@@ -1354,9 +1367,119 @@ describe("a URL handed outside DevHub", () => {
 			"javascript:alert(1)",
 			"devhub-app://shell/index.html",
 		])
-			expect(() => host.askExternal("w1", url), url).toThrow();
+			await expect(host.askExternal("w1", url), url).rejects.toThrow();
 		expect((host as unknown as Prompts).prompts.get("w1")).toHaveLength(1);
 		expect(handedOut).toEqual([]);
+	});
+
+	describe("the question and the act are one path (#229)", () => {
+		const ZOOM = "zoommtg://zoom.us/join?confno=1";
+		type Asked = { id: number; kind: string; url?: string };
+		type Inside = {
+			prompts: Map<string, Asked[]>;
+			browsers: Map<string, unknown>;
+			outside: { personActed(): void };
+		};
+		const asking = () => {
+			handedOut.length = 0;
+			const host = hostFor(makeTempDir("devhub-outside-"));
+			const inside = host as unknown as Inside;
+			vi.spyOn(host as never, "publish").mockImplementation(() => undefined);
+			const shown: string[] = [];
+			vi.spyOn(host as never, "showFront").mockImplementation(((id: string) => {
+				shown.push(id);
+			}) as never);
+			const opened: string[] = [];
+			for (const id of ["w1", "w2"]) {
+				let front: { id: number } | undefined;
+				inside.browsers.set(id, {
+					activeTab: () => front,
+					openTab: async (url: string) => {
+						opened.push(`${id} ${url}`);
+						front = { id: 1 };
+						return front;
+					},
+				});
+			}
+			const waiting = (id: string) => inside.prompts.get(id) ?? [];
+			const answer = (id: string, allow: boolean) =>
+				host.act(id, {
+					kind: "answer-prompt",
+					id: waiting(id)[0]!.id,
+					allow,
+					remember: false,
+				});
+			return { host, inside, shown, opened, waiting, answer };
+		};
+
+		it("opens nothing before a yes, exactly once on it, and nothing on a cancel", async () => {
+			const { host, waiting, answer } = asking();
+			await host.askExternal("w1", ZOOM);
+			expect(handedOut).toEqual([]);
+			await answer("w1", true);
+			expect(handedOut).toEqual([ZOOM]);
+			expect(waiting("w1")).toEqual([]);
+			await host.askExternal("w1", ZOOM);
+			await answer("w1", false);
+			expect(handedOut).toEqual([ZOOM]);
+			expect(waiting("w1")).toEqual([]);
+		});
+
+		it("is one question however it is asked again before the answer: twice at once with no tab yet, by the page too, from another Workspace", async () => {
+			const { host, shown, opened, waiting, answer } = asking();
+			await Promise.all([
+				host.askExternal("w1", ZOOM),
+				host.askExternal("w1", ZOOM, "page"),
+			]);
+			await host.askExternal("w2", ZOOM);
+			expect(opened).toEqual(["w1 about:blank"]);
+			expect(waiting("w1")).toHaveLength(1);
+			expect(waiting("w2")).toEqual([]);
+			// Asked again from the other Workspace: shown where it waits.
+			expect(shown.at(-1)).toBe("w1");
+			await answer("w1", true);
+			expect(handedOut).toEqual([ZOOM]);
+			expect(waiting("w1")).toEqual([]);
+		});
+
+		it("does not ask when a page asks by itself about what the person answered, until the person acts; their own click in DevHub is asked", async () => {
+			const { host, inside, waiting, answer } = asking();
+			await host.askExternal("w1", ZOOM, "page");
+			await answer("w1", true);
+			// The launcher page tries again by itself: it is open already.
+			await host.askExternal("w1", ZOOM, "page");
+			await host.askExternal("w2", ZOOM, "page");
+			expect(waiting("w1")).toEqual([]);
+			expect(waiting("w2")).toEqual([]);
+			expect(handedOut).toEqual([ZOOM]);
+			// The person presses in the page: the link they follow is asked.
+			inside.outside.personActed();
+			await host.askExternal("w1", ZOOM, "page");
+			expect(waiting("w1")).toHaveLength(1);
+			await answer("w1", false);
+			// Declined, and the page tries again by itself: not asked either.
+			await host.askExternal("w1", ZOOM, "page");
+			expect(waiting("w1")).toEqual([]);
+			// The same link clicked in DevHub is the person's: asked, never
+			// opened without the yes.
+			await host.askExternal("w1", ZOOM);
+			expect(waiting("w1")).toHaveLength(1);
+			expect(handedOut).toEqual([ZOOM]);
+		});
+
+		it("is never asked when the question cannot be shown, and can be asked again", async () => {
+			const { host, inside, waiting } = asking();
+			inside.browsers.set("w1", {
+				activeTab: () => undefined,
+				openTab: async () => {
+					throw new Error("no tab");
+				},
+			});
+			await expect(host.askExternal("w1", ZOOM)).rejects.toThrow("no tab");
+			await host.askExternal("w2", ZOOM);
+			expect(waiting("w2")).toHaveLength(1);
+			expect(handedOut).toEqual([]);
+		});
 	});
 
 	describe("システムブラウザで開く on a tab", () => {
@@ -1433,24 +1556,28 @@ describe("a URL handed outside DevHub", () => {
 });
 
 describe("the tabs kept across a restart", () => {
-	it("are the full-session pages in the strip's order, the one in front by its place", () => {
+	it("are the full-session pages in the strip's order with their ids, the one in front by its place", () => {
 		expect(
 			keptTabs([
-				{ container: 0, url: "https://a.test/", front: false },
-				{ container: 1, url: "https://secret.test/", front: false },
-				{ container: 0, url: "about:blank", front: false },
-				{ container: 0, url: "https://b.test/", front: true },
+				{ id: 1, container: 0, url: "https://a.test/", front: false },
+				{ id: 2, container: 1, url: "https://secret.test/", front: false },
+				{ id: 3, container: 0, url: "about:blank", front: false },
+				{ id: 7, container: 0, url: "https://b.test/", front: true },
 			]),
-		).toEqual({ urls: ["https://a.test/", "https://b.test/"], front: 1 });
+		).toEqual({
+			urls: ["https://a.test/", "https://b.test/"],
+			ids: [1, 7],
+			front: 1,
+		});
 	});
 
 	it("keep no secret container's page, and no front when a secret tab was in front", () => {
 		expect(
 			keptTabs([
-				{ container: 0, url: "https://a.test/", front: false },
-				{ container: 2, url: "https://secret.test/", front: true },
+				{ id: 1, container: 0, url: "https://a.test/", front: false },
+				{ id: 2, container: 2, url: "https://secret.test/", front: true },
 			]),
-		).toEqual({ urls: ["https://a.test/"], front: -1 });
+		).toEqual({ urls: ["https://a.test/"], ids: [1], front: -1 });
 	});
 
 	it("are read back per Workspace, and anything else in the file is dropped", () => {
@@ -1468,8 +1595,33 @@ describe("the tabs kept across a restart", () => {
 		const host = hostFor(userData);
 		const stored = (host as unknown as { stored: { tabs: unknown } }).stored;
 		expect(stored.tabs).toEqual({
-			w1: { urls: ["https://a.test/"], front: 0 },
-			w3: { urls: ["https://c.test/"], front: -1 },
+			w1: { urls: ["https://a.test/"], ids: [1], front: 0 },
+			w3: { urls: ["https://c.test/"], ids: [1], front: -1 },
+		});
+	});
+
+	it("keep each page's id, so the panes showing them find them again; a missing or taken id is given the next free one", () => {
+		const userData = makeTempDir("devhub-kept-");
+		writeFileSync(
+			join(userData, "browser.json"),
+			JSON.stringify({
+				tabs: {
+					w1: {
+						urls: ["https://a.test/", "https://b.test/", "https://c.test/"],
+						ids: [4, 4, "x"],
+						front: 1,
+					},
+				},
+			}),
+		);
+		const host = hostFor(userData);
+		const stored = (host as unknown as { stored: { tabs: unknown } }).stored;
+		expect(stored.tabs).toEqual({
+			w1: {
+				urls: ["https://a.test/", "https://b.test/", "https://c.test/"],
+				ids: [4, 5, 6],
+				front: 1,
+			},
 		});
 	});
 
@@ -1490,6 +1642,6 @@ describe("the tabs kept across a restart", () => {
 		expect(Object.keys(stored())).toEqual(["w3"]);
 		expect(
 			JSON.parse(readFileSync(join(userData, "browser.json"), "utf8")).tabs,
-		).toEqual({ w3: kept });
+		).toEqual({ w3: { ...kept, ids: [1] } });
 	});
 });

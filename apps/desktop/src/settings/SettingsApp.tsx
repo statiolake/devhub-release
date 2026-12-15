@@ -60,7 +60,7 @@ import { applyMonoFont } from "../shell/appearance";
 import { useAlertLifetime } from "../shell/alertLifetime";
 import { subscribeToUnhandled } from "../shell/failure";
 import type { AppError } from "../ipc/appShell";
-import { Picker } from "../shell/components/shell/Picker";
+import { Dialog } from "../shell/components/shell/Dialog";
 import {
   createSettingsClient,
   parseSettingsTransportError,
@@ -283,7 +283,7 @@ function Toolbar({
             aria-controls="settings-panel"
             aria-selected={section === item}
             tabIndex={section === item ? 0 : -1}
-            className={`settings-tab${section === item ? " is-selected" : ""}`}
+            className="mac-hit settings-tab"
             onClick={() => {
               onSelect(item);
             }}
@@ -897,20 +897,13 @@ function SocketChangeSheet({
 }) {
   const question = socketQuestion(preflight);
   return (
-    <Picker
+    <Dialog
       title={question.title}
-      question={question.message}
-      cancelRow={{
-        label: "現在のソケットのままにする",
-        detail: "DevHub はいまのソケットのまま。何も閉じません。",
+      question={`${question.message}${question.consequence}`}
+      cancel={{ label: "現在のソケットのままにする" }}
+      answers={{
+        destructive: { id: CHANGE_SOCKET, label: question.confirm },
       }}
-      items={[
-        {
-          id: CHANGE_SOCKET,
-          label: question.confirm,
-          detail: question.consequence,
-        },
-      ]}
       note={
         <ul className="mac-detail-list">
           <li>

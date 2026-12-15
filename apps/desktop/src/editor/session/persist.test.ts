@@ -2,31 +2,35 @@
 
 import { describe, expect, it } from "vitest";
 import { addList, deleteBuffers, noteCursors, setModified } from "./buffers";
-import {
-  bufferName,
-  bufferOf,
-  currentWindow,
-  emptySession,
-  type Session,
-  type Step,
-} from "./model";
-import { openPage, openPath } from "./open";
-import { windowsOf } from "./layout";
+import { oneWindow } from "../core/testing/tree";
+import { bufferName, bufferOf, type Session, type Step } from "./model";
+import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
-import { goToWindow, splitWindow } from "./windows";
+import { goToWindow, openWindow } from "./windows";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
+/** A window the tree made (on `buffer`, else `from`'s), with the keyboard. */
+function made(
+  s: Session,
+  args: { buffer?: number; from?: number } = {},
+): Session {
+  const one = openWindow(s, args);
+  return must(goToWindow(must(one.step), one.window, { place: false }));
+}
+
 function sample(): Session {
-  let s = emptySession("/work").session;
+  let s = oneWindow();
   s = must(openPath(s, { path: "a" }));
-  s = must(openPath(s, { path: "b", split: "right" }));
+  s = made(s, { from: 1 });
+  s = must(openPath(s, { path: "b" }));
   const at = { lineNumber: 7, column: 2 };
   s = noteCursors(s, 2, { cursors: [{ head: at, anchor: at }], primary: 0 });
-  s = must(openPath(s, { path: "c", tab: true }));
+  s = made(s, { from: 2 });
+  s = must(openPath(s, { path: "c" }));
   s = must(openPath(s, { path: "d" }));
   s = must(openPath(s, { path: "c" })); // window 3 back on c
   s = must(deleteBuffers(s, { buffers: [4] })); // unlisted, kept
@@ -35,14 +39,13 @@ function sample(): Session {
 }
 
 describe("session persistence", () => {
-  it("round trip: numbers, the next ones, layouts, alternates and cursors survive; every buffer comes back unmodified, the shown ones loaded", () => {
+  it("round trip: numbers, the next ones, windows, alternates and cursors survive; every buffer comes back unmodified, the shown ones loaded; which has the keyboard is the tree's", () => {
     const s = sample();
     const step = parseSession(serializeSession(s), "/work");
     const r = step.session;
     expect(r.next).toEqual(s.next);
-    expect(r.tabPages).toEqual(s.tabPages);
-    expect(r.currentTab).toBe(1);
     expect(r.windows).toEqual(s.windows);
+    expect(r.current).toBeUndefined();
     expect(
       [...r.buffers.values()].map((b) => [
         b.number,
@@ -69,15 +72,35 @@ describe("session persistence", () => {
   });
 
   it("junk is dropped: no file, nonsense, a bad version give the empty editor", () => {
-    for (const raw of [undefined, "nonsense", "[]", '{"version": 3}']) {
+    for (const raw of [
+      undefined,
+      "nonsense",
+      "[]",
+      '{"version": 3}',
+      '{"version": 4}',
+    ]) {
       const step = parseSession(raw, "/work");
-      expect(step.session.tabPages).toHaveLength(1);
-      expect(step.session.next).toEqual({ buffer: 2, window: 2, tab: 2 });
-      expect(step.effects).toEqual([
-        { type: "loadBuffer", buffer: 1 },
-        { type: "openWindow", window: 1 },
-      ]);
+      expect(step.session.buffers.size).toBe(0);
+      expect(step.session.windows.size).toBe(0);
+      expect(step.session.next).toEqual({ buffer: 1, window: 1 });
+      expect(step.effects).toEqual([]);
     }
+  });
+
+  it("an older DevHub's session (version 2) keeps its buffers and windows; its tab pages are not read", () => {
+    const stored = JSON.parse(serializeSession(sample())) as Record<
+      string,
+      unknown
+    >;
+    const old = {
+      ...stored,
+      version: 2,
+      tabs: [{ layout: { kind: "window", window: 1 }, current: 1 }],
+      currentTab: 0,
+    };
+    const r = parseSession(JSON.stringify(old), "/work").session;
+    expect([...r.windows.keys()]).toEqual([1, 2, 3]);
+    expect(r.buffers.size).toBe(4);
   });
 
   it("what is unsound goes and the rest stays; numbers never go back", () => {
@@ -85,7 +108,6 @@ describe("session persistence", () => {
       next: { buffer: number };
       buffers: unknown[];
       windows: { id: number; buffer: number }[];
-      tabs: { layout: unknown }[];
     };
     stored.next.buffer = 2; // lower than a number in the list
     stored.buffers.push({ number: "x" }, { number: 9, kind: "file" }); // no path
@@ -93,32 +115,19 @@ describe("session persistence", () => {
     const r = parseSession(JSON.stringify(stored), "/work").session;
     expect(r.next.buffer).toBe(5);
     expect(r.buffers.has(9)).toBe(false);
-    // the second tab page lost its window, so it goes; the first is left
-    expect(r.tabPages).toHaveLength(1);
-    expect(r.currentTab).toBe(0);
     expect(r.windows.has(3)).toBe(false);
-    // a layout naming one window twice goes too: then nothing is left
-    stored.tabs[0].layout = {
-      kind: "row",
-      children: [
-        { node: { kind: "window", window: 1 }, size: 1 },
-        { node: { kind: "window", window: 1 }, size: 1 },
-      ],
-    };
-    const empty = parseSession(JSON.stringify(stored), "/work").session;
-    expect(empty.tabPages).toHaveLength(1);
-    expect([...empty.buffers.values()].map((b) => b.kind)).toEqual([
-      "untitled",
-    ]);
-    expect(empty.buffers.has(5)).toBe(true); // the next number, not 1 again
+    expect([...r.windows.keys()]).toEqual([1, 2]);
+    // The window's number is not given again either.
+    expect(r.next.window).toBe(4);
   });
 });
 
 describe("a container file's buffer (CW6)", () => {
   it("keeps its side across a round trip, apart from the machine's file of its path; version 1 still reads", () => {
-    let s = emptySession("/work").session;
+    let s = oneWindow();
     s = must(openPath(s, { path: "/usr/lib/x.rs", on: "toolchain" }));
-    s = must(openPath(s, { path: "/usr/lib/x.rs", split: "right" }));
+    s = made(s, { from: 1 });
+    s = must(openPath(s, { path: "/usr/lib/x.rs" }));
     const raw = serializeSession(s);
     const r = parseSession(raw, "/work").session;
     expect(
@@ -131,7 +140,7 @@ describe("a container file's buffer (CW6)", () => {
       version: number;
       buffers: { on?: string }[];
     };
-    expect(stored.version).toBe(2);
+    expect(stored.version).toBe(3);
     // A version-1 session (before container files) is read as it was.
     const { on: _on, ...machine } = stored.buffers[0];
     const one = parseSession(
@@ -154,16 +163,14 @@ describe("a container file's buffer (CW6)", () => {
 
 describe("a list buffer (P2's result list)", () => {
   function withList(): { s: Session; buffer: number } {
-    const s = emptySession("/work").session;
+    const s = oneWindow();
     const added = addList(must(openPath(s, { path: "a" })), {
       title: "Grep: foo",
       text: "a.ts:1:2: foo\nb.ts:3:1: foo",
       from: 1,
     });
     return {
-      s: must(
-        splitWindow(added.session, { side: "below", buffer: added.buffer }),
-      ),
+      s: made(added.session, { buffer: added.buffer, from: 1 }),
       buffer: added.buffer,
     };
   }
@@ -207,59 +214,20 @@ describe("a list buffer (P2's result list)", () => {
   });
 });
 
-describe("an extension's page buffer (XT6)", () => {
-  it("is opened right of the current window once, the keys staying there, and kept across a restart with its extension and title", () => {
-    let s = must(openPath(emptySession("/work").session, { path: "a" }));
-    s = must(splitWindow(s, { side: "right" }));
-    // From the left window of two: beside it, between the two.
-    s = must(goToWindow(s, 1));
-    const from = currentWindow(s).id;
-    const step = openPage(s, { extension: "me/pager", title: "Pager" });
-    s = must(step);
-    expect(currentWindow(s).id).toBe(from);
-    const tab = s.tabPages[s.currentTab]!;
-    const windows = windowsOf(tab.layout);
-    expect(windows).toHaveLength(3);
-    expect(windows[0]).toBe(from);
-    const shownIn = windows[1]!;
-    const page = bufferOf(s, s.windows.get(shownIn)!.buffer);
-    expect(page.kind).toBe("page");
-    expect(page.readOnly).toBe(true);
-    expect(bufferName(s, page)).toBe("Pager");
-    expect(step.effects).toContainEqual({
-      type: "loadBuffer",
-      buffer: page.number,
-    });
-    // Again, from any window: the window showing it is used, no other
-    // split, the keys where they were.
-    const elsewhere = must(goToWindow(s, windows[2]!));
-    const again = must(
-      openPage(elsewhere, { extension: "me/pager", title: "Pager" }),
-    );
-    expect(again.windows.size).toBe(s.windows.size);
-    expect(currentWindow(again).id).toBe(windows[2]);
-    expect(again.windows.get(shownIn)!.buffer).toBe(page.number);
-
-    const r = parseSession(serializeSession(s), "/work").session;
-    expect(bufferOf(r, page.number)).toMatchObject({
-      kind: "page",
-      page: { extension: "me/pager", title: "Pager" },
-      readOnly: true,
-    });
-  });
-
-  it("drops a stored page buffer that does not say whose it is", () => {
-    const s = must(
-      openPage(emptySession("/work").session, {
-        extension: "me/pager",
-        title: "Pager",
-      }),
-    );
+describe("a stored page buffer", () => {
+  it("is dropped, with its windows: a page is a pane of its own now", () => {
+    const s = must(openPath(oneWindow(), { path: "a" }));
     const stored = JSON.parse(serializeSession(s)) as {
-      buffers: { kind: string; page?: unknown }[];
+      buffers: Record<string, unknown>[];
     };
-    for (const b of stored.buffers) if (b.kind === "page") delete b.page;
+    stored.buffers.push({
+      number: 99,
+      kind: "page",
+      listed: true,
+      page: { extension: "me/pager", title: "Pager" },
+    });
     const r = parseSession(JSON.stringify(stored), "/work").session;
-    expect([...r.buffers.values()].some((b) => b.kind === "page")).toBe(false);
+    expect(r.buffers.has(99)).toBe(false);
+    expect(r.buffers.size).toBe(s.buffers.size);
   });
 });

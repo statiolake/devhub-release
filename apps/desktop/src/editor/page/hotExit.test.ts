@@ -1,12 +1,13 @@
 /** Hot exit's page half: placing the kept buffers in the session, and how a kept file comes back. */
 
+import { oneWindow } from "../core/testing/tree";
 import { describe, expect, it } from "vitest";
 import type {
   EditorFileReadWire,
   EditorHotExitBufferWire,
 } from "../../ipc/contract";
 import { addUntitled } from "../session/buffers";
-import { emptySession, type Session, type Step } from "../session/model";
+import { type Session, type Step } from "../session/model";
 import { openPath } from "../session/open";
 import { parseSession, serializeSession } from "../session/persist";
 import {
@@ -41,7 +42,7 @@ const file = (
 
 /** a (shown), b (hidden, not loaded after a restart), and an untitled buffer 3 (hidden). */
 function restarted(): Session {
-  let s = emptySession("/work").session;
+  let s = oneWindow();
   s = must(openPath(s, { path: "a" }));
   s = must(openPath(s, { path: "b" }));
   s = addUntitled(s).session;
@@ -103,7 +104,7 @@ describe("placing the kept buffers", () => {
   });
 
   it("a kept container file is that file again, never the machine's of its path (CW6)", () => {
-    let s = emptySession("/work").session;
+    let s = oneWindow();
     s = must(openPath(s, { path: "/etc/hosts" }));
     s = must(parseSession(serializeSession(s), "/work"));
     const kept = file(1, "/etc/hosts", { on: "toolchain" });
@@ -125,7 +126,7 @@ describe("placing the kept buffers", () => {
   });
 
   it("an empty session (its file lost) takes every kept buffer as new", () => {
-    const s = emptySession("/work").session;
+    const s = oneWindow();
     const { step, placed } = placeHotExit(s, [file(7, "/work/a")]);
     expect(placed.size).toBe(1);
     const [number] = placed.keys();
@@ -181,7 +182,7 @@ describe("restoring a kept file", () => {
 
 describe("the backup kept", () => {
   it("holds the buffer, its text's chunks, base, BOM and cursor; an untitled one no path", () => {
-    let s = emptySession("/work").session;
+    let s = oneWindow();
     s = must(openPath(s, { path: "a" }));
     const a = s.buffers.get(1);
     if (!a) throw new Error("no buffer 1");

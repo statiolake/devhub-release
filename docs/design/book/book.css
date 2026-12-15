@@ -1,0 +1,691 @@
+/*
+ * The book's own pages: the contents, the prose, the figures. Drawn from
+ * the same tokens as the product it describes. The only colours written
+ * here are content that is not the design language's: a terminal's ANSI
+ * palette, the Editor's syntax and a stand-in web page (the theme's and
+ * the site's), and the do/don't marks.
+ */
+
+:root {
+  --t-green: light-dark(#116329, #7ee787);
+  --t-red: light-dark(#cf222e, #ff7b72);
+  --t-yellow: light-dark(#9a6700, #e5ba7d);
+  --t-blue: light-dark(#0550ae, #79c0ff);
+  --s-kw: light-dark(#8250df, #d2a8ff);
+  --s-fn: light-dark(#0550ae, #79c0ff);
+  --s-ty: light-dark(#116329, #7ee787);
+  --s-st: light-dark(#0a3069, #a5d6ff);
+  --s-nu: light-dark(#953800, #ffa657);
+  --do: light-dark(#1d7f36, #30d158);
+  --dont: light-dark(#c0392f, #ff7b72);
+}
+
+.t-green {
+  color: var(--t-green);
+}
+.t-red {
+  color: var(--t-red);
+}
+.t-yellow {
+  color: var(--t-yellow);
+}
+.t-blue {
+  color: var(--t-blue);
+}
+.t-dim {
+  color: var(--secondary);
+}
+.s-kw {
+  color: var(--s-kw);
+}
+.s-fn {
+  color: var(--s-fn);
+}
+.s-ty {
+  color: var(--s-ty);
+}
+.s-st {
+  color: var(--s-st);
+}
+.s-nu {
+  color: var(--s-nu);
+}
+.s-cm {
+  color: var(--secondary);
+  font-style: italic;
+}
+
+/* A stand-in for a site's page: its colours are the site's, not DevHub's. */
+.page-mock {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #f6f3ee;
+}
+.page-mock-inner {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 32px 24px;
+}
+.page-mock-h {
+  width: 46%;
+  height: 22px;
+  margin-bottom: 20px;
+  border-radius: 4px;
+  background: #2b2a28;
+}
+.page-mock-p {
+  height: 10px;
+  margin-bottom: 10px;
+  border-radius: 3px;
+  background: #d9d3c8;
+}
+.page-mock-card {
+  height: 96px;
+  margin: 20px 0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #e4ded3;
+}
+
+/* ------------------------------------------------------------ the page */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--surface);
+}
+
+body {
+  margin: 0;
+  padding: 0 0 96px 248px;
+  background: var(--surface);
+  color: var(--primary);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.book-nav {
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  width: 248px;
+  padding: 20px 8px 16px;
+  overflow-y: auto;
+  background: var(--chrome);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.book-brand {
+  padding: 0 8px 8px;
+  color: var(--primary) !important;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.book-brand span {
+  color: var(--secondary);
+  font-weight: 400;
+}
+
+.book-nav h2 {
+  margin: 16px 0 2px;
+  padding: 0 8px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.book-nav a {
+  display: block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.book-nav a:hover {
+  background: var(--wash);
+}
+.book-nav a[aria-current="page"] {
+  background: var(--selection);
+  font-weight: 500;
+}
+
+.book-theme {
+  display: flex;
+  gap: 2px;
+  margin: auto 8px 0;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--wash);
+}
+
+.book-theme button {
+  flex: 1;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.book-theme button[aria-pressed="true"] {
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--primary);
+}
+
+main {
+  max-width: 1040px;
+  padding: 48px 48px 0;
+}
+main.wide {
+  max-width: none;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 36px;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.lead {
+  max-width: 720px;
+  margin: 0 0 32px;
+  color: var(--secondary);
+  font-size: 16px;
+  line-height: 26px;
+}
+main > h2 {
+  margin: 56px 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+main > h3 {
+  margin: 32px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+main > p,
+main > ul,
+main > ol {
+  max-width: 720px;
+  margin: 0 0 16px;
+}
+main li {
+  margin-bottom: 6px;
+}
+main > p code,
+main > ul code,
+main > ol code,
+.spec code,
+.rule code,
+.caption code,
+figcaption code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--wash);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+main a {
+  color: var(--accent);
+}
+
+/* A rule: the sentence the reader must take away, with its reason. */
+.rule {
+  max-width: 720px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+.rule b {
+  display: block;
+  margin-bottom: 2px;
+}
+.rule span {
+  color: var(--secondary);
+}
+
+/* ------------------------------------------------------------- figures */
+
+.stage {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin: 16px 0 8px;
+  padding: 32px;
+  border-radius: 10px;
+  background: var(--chrome);
+  overflow: hidden;
+}
+.stage[data-ground="surface"] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.stage[data-align="start"] {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.stage[data-pad="none"] {
+  padding: 0;
+}
+.stage[data-direction="column"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+.caption {
+  max-width: 720px;
+  margin: 0 0 24px;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* A piece of the window cut out to show a join. */
+.cut {
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* A ruler under a part: its segments are the part's real lengths. */
+.ruler {
+  display: flex;
+  height: 22px;
+  margin-top: 6px;
+  font: 10px/14px var(--font-mono);
+  color: var(--secondary);
+}
+.ruler > span {
+  position: relative;
+  flex: none;
+  padding-top: 8px;
+  overflow: visible;
+  text-align: center;
+  white-space: nowrap;
+}
+.ruler > span::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 5px;
+  border: solid var(--line-strong);
+  border-width: 0 1px 1px;
+}
+.ruler > span[data-fill] {
+  flex: 1;
+}
+.ruler > span[data-pad]::before {
+  background: var(--selection-focused);
+  border-color: var(--accent);
+}
+.measured {
+  display: inline-flex;
+  flex-direction: column;
+  zoom: 2;
+}
+.measured .ruler {
+  height: 12px;
+  margin-top: 3px;
+  font-size: 5.5px;
+  line-height: 7px;
+}
+.measured .ruler > span {
+  padding-top: 5px;
+}
+.measured .ruler > span::before {
+  height: 3px;
+  border-width: 0 0.5px 0.5px;
+}
+.measured[data-height]::after {
+  content: attr(data-height);
+  position: absolute;
+  font: 10px/14px var(--font-mono);
+  color: var(--secondary);
+}
+
+.grid {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0 24px;
+}
+.grid[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.grid[data-cols="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.grid[data-cols="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.grid > figure {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-width: 0;
+}
+.grid .stage {
+  flex: 1;
+  margin: 0;
+  min-height: 72px;
+  padding: 20px;
+}
+.grid figcaption {
+  margin-top: 6px;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.grid figcaption b {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* Do and don't. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0 24px;
+}
+.pair > figure {
+  margin: 0;
+  min-width: 0;
+}
+.pair .stage {
+  margin: 0;
+  padding: 20px;
+  min-height: 120px;
+}
+.pair .stage[data-pad="none"] {
+  padding: 0;
+}
+.pair figcaption {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 2px solid var(--do);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--secondary);
+}
+.pair figcaption b {
+  display: block;
+  color: var(--do);
+}
+.pair > figure[data-dont] figcaption {
+  border-top-color: var(--dont);
+}
+.pair > figure[data-dont] figcaption b {
+  color: var(--dont);
+}
+.pair img,
+.before img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.before {
+  margin: 16px 0 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* Spec tables. */
+.spec {
+  width: 100%;
+  max-width: 880px;
+  margin: 8px 0 24px;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 20px;
+}
+.spec th,
+.spec td {
+  padding: 7px 16px 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+.spec th {
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+/* No column collapses: every cell keeps room for a few words, and the
+   first column stops taking what the others need. */
+.spec th,
+.spec td {
+  min-width: 96px;
+}
+.spec td:first-child {
+  max-width: 240px;
+}
+.spec td.num {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.swatch {
+  display: inline-block;
+  width: 28px;
+  height: 20px;
+  margin-right: 8px;
+  border-radius: 4px;
+  vertical-align: middle;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.onchrome {
+  padding: 2px;
+  background: var(--chrome);
+}
+
+/* The contents page. */
+.toc {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 8px;
+}
+.toc a {
+  display: block;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--sunken);
+  color: var(--primary);
+  text-decoration: none;
+}
+.toc a:hover {
+  background: var(--wash-strong);
+}
+.toc a b {
+  display: block;
+  font-weight: 600;
+}
+.toc a span {
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* A whole window at its real size. */
+.window-frame {
+  display: inline-block;
+  margin: 16px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--elevation-modal);
+}
+.window-frame img {
+  display: block;
+}
+.window-scroll {
+  overflow-x: auto;
+  padding: 8px 40px 48px 8px;
+  margin-left: -8px;
+}
+.notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 32px;
+  max-width: 1040px;
+  margin: 0 0 24px;
+  padding-left: 20px;
+}
+.notes li {
+  margin: 0 0 6px;
+}
+
+@media (max-width: 900px) {
+  body {
+    padding-left: 0;
+  }
+  .book-nav {
+    position: static;
+    width: auto;
+  }
+  main {
+    padding: 24px 16px 0;
+  }
+  .grid[data-cols],
+  .pair,
+  .toc,
+  .notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A composition page: the window needs the whole width, so the contents
+   are a bar across the top. */
+body[data-full] {
+  padding-left: 0;
+}
+.book-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 16px;
+  background: var(--chrome);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.book-top .book-brand {
+  padding: 0 16px 0 0;
+}
+.book-top h2 {
+  display: none;
+}
+.book-top a {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--primary);
+  text-decoration: none;
+}
+.book-top a:hover {
+  background: var(--wash);
+}
+.book-top a[aria-current="page"] {
+  background: var(--selection);
+  font-weight: 500;
+}
+.book-top .book-theme {
+  width: 180px;
+  margin: 0 0 0 auto;
+}
+body[data-full] main {
+  max-width: none;
+  padding: 32px 40px 0;
+}
+
+/* Alignment guides drawn over a figure. */
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--dont);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.guide[data-soft] {
+  border-left-style: dotted;
+}
+
+/* The states matrix: each cell a live component on the chrome. */
+.spec.states {
+  max-width: none;
+}
+.spec.states td {
+  vertical-align: middle;
+}
+.spec.states td:nth-child(2) {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 18px;
+  min-width: 200px;
+}
+.onstage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 132px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--chrome);
+}
+.onstage .dh-row {
+  width: 132px;
+}
+.onstage .dh-tab {
+  min-width: 0;
+}
+
+/* A "don't": the lines the language removes, drawn back in. */
+.dont-lines .dh-strip {
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.dont-lines .dh-tab {
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+}
+
+/* A figure that is a piece of the window is cut square, as the window is. */
+.stage[data-pad="none"] {
+  border-radius: 0;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+main kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+}

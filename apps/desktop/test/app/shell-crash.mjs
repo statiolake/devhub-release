@@ -142,10 +142,11 @@ async function whereNow() {
   const seen = await inDocument(`JSON.stringify({
     focused: (() => {
       const el = document.activeElement;
-      return el === null ? null : [el.tagName, el.className, el.closest("[data-region]")?.dataset.region ?? null];
+      return el === null ? null : [el.tagName, el.className, el.closest("[data-region]")?.dataset.of ?? el.closest("[data-region]")?.dataset.region ?? null];
     })(),
-    composer: document.querySelector(${JSON.stringify("[data-region='conversations'] textarea")})?.value ?? null,
-    conversations: (document.querySelector("[data-region='conversations']")?.textContent ?? "").slice(-300),
+    composer: document.querySelector(${JSON.stringify(".region[data-of='agent'] textarea.conversation-composer-input")})?.value ?? null,
+    conversations: (document.querySelector(".region[data-of='agent']")?.textContent ?? "").slice(-300),
+    regions: [...document.querySelectorAll(".region")].map((one) => (one.dataset.of ?? one.dataset.region) + (one.dataset.hidden === undefined ? "" : " (hidden)")),
   })`);
   return seen === undefined ? "the document cannot say" : seen;
 }
@@ -216,9 +217,10 @@ async function pageLoaded() {
   );
 }
 
-const COMPOSER = "[data-region='conversations'] textarea";
+const COMPOSER =
+  ".region[data-of='agent'] textarea.conversation-composer-input";
 const ANSWER_END = "Nothing else needs doing.";
-const EDITOR_TEXT = `[...document.querySelectorAll(".region[data-region='editor'] .view-lines")].map((el) => el.textContent).join("\\n")`;
+const EDITOR_TEXT = `[...document.querySelectorAll(".region[data-of='editor'] .view-lines")].map((el) => el.textContent).join("\\n")`;
 
 const failures = [];
 const check = async (name, fn) => {
@@ -242,7 +244,7 @@ try {
   app.cli(["src/core/core0.ts"], paths.workspaceA);
   await until("the Editor showing core0.ts", () =>
     inDocument(
-      "[...document.querySelectorAll(\".region[data-region='editor']:not([data-hidden]) .view-lines\")].some((el) => el.getBoundingClientRect().width > 0)",
+      "[...document.querySelectorAll(\".region[data-of='editor']:not([data-hidden]) .view-lines\")].some((el) => el.getBoundingClientRect().width > 0)",
     ),
   );
   await sleep(1500);
@@ -288,7 +290,7 @@ try {
     async () =>
       (
         await inDocument(
-          `document.querySelector("[data-region='conversations']").textContent`,
+          `document.querySelector(".region[data-of='agent']").textContent`,
         )
       )?.includes(ANSWER_END),
     60_000,
@@ -350,12 +352,12 @@ try {
       async () =>
         (
           await inDocument(
-            `document.querySelector("[data-region='conversations']")?.textContent`,
+            `document.querySelector(".region[data-of='agent']")?.textContent`,
           )
         )?.includes(ANSWER_END) &&
         (
           await inDocument(
-            `document.querySelector("[data-region='conversations']")?.textContent`,
+            `document.querySelector(".region[data-of='agent']")?.textContent`,
           )
         )?.includes("ZZHELLO"),
     ),
@@ -389,13 +391,13 @@ try {
     },
   );
   await check(
-    "the browser's tab is in its strip again, its page loaded",
+    "the browser's tab has its place again, its page loaded",
     async () => {
       await until("the tab's page loaded again", () => pageLoaded());
-      await until("the tab in the strip", () =>
-        inDocument(
-          `[...document.querySelectorAll(".region:not([data-hidden]) .browser-tab")].some((el) => el.textContent.includes("Kept page"))`,
-        ),
+      // The tab is a page of the Workspace's tree (its own tab row is
+      // gone): its place's region is in the document again.
+      await until("the tab's place", () =>
+        inDocument(`!!document.querySelector(".region[data-of='browser']")`),
       );
     },
   );

@@ -144,7 +144,7 @@ describe("a stop at a usage limit", () => {
 					parent: null,
 					level: "info",
 					text: "Session restarted",
-					raw: undefined,
+					detail: undefined,
 				},
 			},
 		);

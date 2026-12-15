@@ -38,7 +38,7 @@
 
 import { taskSubject } from "./subject.js";
 
-/** Who raised it: the ladder's master rung, an agent (`devhub --tell bug`), or DevHub on a failure it saw. */
+/** Who raised it: the ladder's master rung, an agent (`devhub --tell bug new`), or DevHub on a failure it saw. */
 export type BugReportOrigin = "rule" | "agent" | "devhub";
 
 /**

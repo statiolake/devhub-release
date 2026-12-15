@@ -204,8 +204,11 @@ export interface ActionSpec extends Keyed {
 }
 
 export interface InsertActionSpec extends Keyed {
-  /** Default: insert and replace mode. */
-  readonly modes?: readonly ("insert" | "replace")[];
+  /**
+   * Default: insert and replace mode. `completion` is insert mode while
+   * the completion menu shows, looked up before `insert`.
+   */
+  readonly modes?: readonly ("insert" | "replace" | "completion")[];
   readonly chars?: CharCount;
   run(ctx: InsertContext): void;
 }
@@ -225,6 +228,8 @@ export interface ExSpec {
    * (`行を並べ替える`): its help and the completion menu's details.
    */
   readonly title: string;
+  /** The same in English (`Sort lines`): shown under it and matched as it is. */
+  readonly english: string;
   /** The shortest abbreviation (`"s"`); default: the full name. */
   readonly abbrev?: string;
   /**
@@ -570,7 +575,7 @@ function keymapModeOf(place: EditorMode): KeymapMode {
 }
 
 /** A keymap mode as the person's places name it. */
-function placeOf(mode: string): string {
+function paneOf(mode: string): string {
   return mode === "operatorPending" ? "operator" : mode;
 }
 
@@ -1000,7 +1005,7 @@ export class Registry {
     for (const t of taken)
       if (!takenFirst.has(t.keys[0])) takenFirst.set(t.keys[0], t);
     const named: [string, Table][] = [
-      ...[...modes].map(([m, t]) => [placeOf(m), t] as [string, Table]),
+      ...[...modes].map(([m, t]) => [paneOf(m), t] as [string, Table]),
       ...[...extras].map(
         ([id, t]) => [`operator (after ${id})`, t] as [string, Table],
       ),
@@ -1161,7 +1166,7 @@ export class Registry {
       modes.includes(mode) ||
       (mode === "completion" && modes.includes("insert"))
         ? undefined
-        : `${b.command} is bound in ${modes.map(placeOf).join(", ")} mode, not ${b.place}`;
+        : `${b.command} is bound in ${modes.map(paneOf).join(", ")} mode, not ${b.place}`;
     switch (entry.kind) {
       case "motion": {
         const no = misplaced(
@@ -1214,7 +1219,11 @@ export class Registry {
         };
       }
       case "insert": {
-        const no = misplaced(entry.modes ?? ["insert", "replace"]);
+        // One of the menu's own is an insert mode command too.
+        const no = misplaced([
+          ...(entry.modes ?? ["insert", "replace"]),
+          ...(entry.modes?.includes("completion") === true ? ["insert"] : []),
+        ]);
         if (no !== undefined) return no;
         return {
           kind: "add",

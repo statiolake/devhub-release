@@ -80,10 +80,8 @@ function snapshotWith(row: Row): AppSnapshot {
     layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: WORKSPACE_ID },
-      presentation: "full",
     },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [

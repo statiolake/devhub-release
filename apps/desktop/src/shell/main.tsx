@@ -16,6 +16,8 @@ import { installMonoFont, installPalette } from "./appearance";
 import { installRootFailureHandler, subscribeToUnhandled } from "./failure";
 import { raiseUnlessReported } from "./model/pageModel";
 import { installSelectionGuard } from "./selection";
+import { installLinkHint } from "./statusBar/linkHint";
+import { installDisabledControlGuard } from "./disabledControls";
 import { installHistoryButtons } from "./historyButtons";
 import { reportLightboxes } from "./conversation/lightboxLayer";
 import { installZoomIndicator } from "./zoomIndicator";
@@ -41,7 +43,7 @@ import "./sidebar/sidebarPage.css";
 import "./agents/agentsPage.css";
 import "./pane/panePage.css";
 import "./picker/picker.css";
-import "./side/side.css";
+import "./pageHost/pageHost.css";
 import "./tooltip/tooltipPage.css";
 
 const container = document.getElementById("root");
@@ -58,6 +60,7 @@ subscribeToUnhandled((error) => {
   raiseUnlessReported(shellBridge(), error);
 });
 installSelectionGuard(document);
+installLinkHint(document);
 installPalette(document);
 installMonoFont(document);
 // The mouse's side buttons walk the app's history (`historyButtons.ts`);
@@ -65,6 +68,8 @@ installMonoFont(document);
 installHistoryButtons(document, (direction) => {
   void shellBridge().dispatch({ type: "navigate_history", direction });
 });
+// A disabled control takes no focus from what has the keys.
+installDisabledControlGuard(document);
 // A lightbox open is closed by Back and Forward, not walked under: main is
 // told while one is (`lightboxLayer.ts`).
 reportLightboxes(shellBridge());

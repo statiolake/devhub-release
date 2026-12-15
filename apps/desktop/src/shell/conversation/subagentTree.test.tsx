@@ -72,7 +72,7 @@ function subagentOf(id: string): HTMLDetailsElement {
 
 /** The status glyph of a call's own row (the first in its entry; its subagent's rows come after). */
 function markOf(id: string): HTMLElement {
-  const found = entry(id).querySelector<HTMLElement>(".conversation-tool-mark");
+  const found = entry(id).querySelector<HTMLElement>(".mac-status");
   if (!found) throw new Error(`entry ${id} draws no status mark`);
   return found;
 }
@@ -128,7 +128,7 @@ describe("a Claude subagent (Task)", () => {
   it("is open while its task runs, and folds itself when it finishes", () => {
     const { redraw } = draw(claudeTranscript(claudeUntil("task_progress")));
     expect(subagentOf(TASK).open).toBe(true);
-    expect(markOf(TASK)).toHaveAccessibleName("実行中");
+    expect(markOf(TASK)).toHaveAccessibleName("処理中");
     redraw(claudeTranscript(CLAUDE));
     expect(subagentOf(TASK).open).toBe(false);
   });
@@ -320,7 +320,7 @@ describe("a Codex subagent (spawnAgent)", () => {
     draw(codexTranscript(HANDSHAKE, "delegate", CODEX.slice(0, upToDelta)));
     const subagent = subagentOf(SPAWN);
     expect(subagent.open).toBe(true);
-    expect(markOf(SPAWN)).toHaveAccessibleName("実行中");
+    expect(markOf(SPAWN)).toHaveAccessibleName("処理中");
     const answer = entry(`${CHILD}/child-say`).querySelector(
       ".conversation-assistant",
     )!;

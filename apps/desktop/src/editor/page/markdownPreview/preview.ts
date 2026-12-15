@@ -4,26 +4,22 @@
  * session's `preview` buffer (`session/preview.ts`); what is drawn in it is
  * `PreviewWindows.tsx`'s.
  *
- * It follows the file being edited: the Markdown buffer of the window that
- * was last current (a buffer whose model's language is `markdown`: a `.md`
- * file, or any buffer after `:set editor.language markdown`). Until there is one, or once
- * that buffer is gone, it draws the first Markdown buffer the current tab
- * page shows, else nothing.
+ * A preview draws the Markdown buffer it was opened for (a buffer whose
+ * model's language is `markdown`: a `.md` file, or any buffer after
+ * `:set editor.language markdown`), whichever window is current; it ends
+ * when that buffer does (`session/preview.ts`).
  */
 
 import type { Key, Pos } from "../../core/types";
 import type { monaco } from "../../monaco/load";
 import {
+  currentWindowIfAny,
   andThen,
   bufferName,
   bufferOf,
-  currentTabPage,
-  currentWindow,
   currentWindowId,
   failed,
   ok,
-  tabWindows,
-  windowOf,
   type BufferNumber,
   type Session,
   type Step,
@@ -31,11 +27,7 @@ import {
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import { goToWindow } from "../../session/windows";
-import {
-  previewBuffer,
-  previewWindow,
-  togglePreview,
-} from "../../session/preview";
+import { previewOf, previewWindow, togglePreview } from "../../session/preview";
 import type { Mounted } from "../controller";
 import {
   FLOAT_KEYS_START,
@@ -66,7 +58,7 @@ export interface PreviewSource {
    * read (it is not on the machine).
    */
   readonly folder: string | undefined;
-  /** The line its window's cursor is on, while a window of this tab page shows it. */
+  /** The line its window's cursor is on, while a window drawn shows it. */
   readonly line: number | undefined;
 }
 
@@ -74,42 +66,38 @@ export const NOT_MARKDOWN =
   "E: Markdown バッファではありません: プレビューは Markdown ファイルを描画します";
 
 export class MarkdownPreview {
-  private following:
-    | { readonly window: WindowId; readonly buffer: BufferNumber }
-    | undefined;
   private keyState: FloatKeyState = FLOAT_KEYS_START;
-  /** The drawn preview's scrolling element, while it is on screen. */
-  scroller: HTMLElement | undefined;
+  /** The scrolling element of each preview drawn, by its window. */
+  readonly scrollers = new Map<WindowId, HTMLElement>();
+  /**
+   * The Markdown buffer each preview drew last: kept on screen while its
+   * window shows a buffer it cannot draw.
+   */
+  private readonly last = new Map<BufferNumber, BufferNumber>();
 
-  constructor(private readonly controller: PreviewController) {
-    controller.subscribe(() => {
-      this.follow();
-    });
-    this.follow();
-  }
+  constructor(private readonly controller: PreviewController) {}
 
   private isMarkdown(buffer: BufferNumber): boolean {
     return this.controller.modelOf(buffer)?.getLanguageId() === "markdown";
   }
 
-  /** The current window's buffer, when it is Markdown, is the one drawn. */
-  private follow(): void {
-    const s = this.controller.session;
-    const window = currentWindowId(s);
-    const buffer = windowOf(s, window).buffer;
-    if (this.isMarkdown(buffer)) this.following = { window, buffer };
+  private isPreview(buffer: BufferNumber): boolean {
+    return this.controller.session.buffers.get(buffer)?.kind === "preview";
   }
 
   /**
-   * The command line's and the chord's toggle: close the current tab page's
-   * preview window, or open one beside the current window, which must show
-   * Markdown.
+   * The command line's and the chord's toggle (`togglePreview`): the
+   * current window must show Markdown, or be a preview's own, or have its
+   * preview on screen to close.
    */
   toggle(): void {
     const s = this.controller.session;
+    const win = currentWindowIfAny(s);
     if (
-      previewWindow(s) === undefined &&
-      !this.isMarkdown(currentWindow(s).buffer)
+      win === undefined ||
+      (!this.isPreview(win.buffer) &&
+        previewWindow(s, win.id) === undefined &&
+        !this.isMarkdown(win.buffer))
     ) {
       this.controller.runStep(failed(s, NOT_MARKDOWN));
       return;
@@ -118,17 +106,16 @@ export class MarkdownPreview {
   }
 
   /**
-   * A file a link in the preview names (relative to its file's folder, found
-   * on the machine), opened in the window of the buffer it draws, which
-   * takes the keys; with that window gone, in the current one.
+   * A file a link in a preview names (relative to its file's folder, found
+   * on the machine), opened in the Editor window the preview is bound to,
+   * which takes the keys (the pair's own ordinary open); that window gone,
+   * in the current one.
    */
-  open(path: string, at: Pos | undefined): void {
+  open(preview: BufferNumber, path: string, at: Pos | undefined): void {
     const s = this.controller.session;
-    const followed = this.following?.window;
+    const bound = previewOf(s, preview);
     const window =
-      followed !== undefined && tabWindows(currentTabPage(s)).includes(followed)
-        ? followed
-        : currentWindowId(s);
+      bound !== undefined && s.windows.has(bound) ? bound : currentWindowId(s);
     this.controller.runStep(
       andThen(
         openPath(s, { path, window, ...(at === undefined ? {} : { at }) }),
@@ -137,43 +124,43 @@ export class MarkdownPreview {
     );
   }
 
-  /** Whether the current window is the preview's: its keys are `key`'s first. */
+  /** Whether the current window is a preview's: its keys are `key`'s first. */
   get current(): boolean {
     const s = this.controller.session;
-    const buffer = previewBuffer(s);
-    return buffer !== undefined && currentWindow(s).buffer === buffer;
+    const win = currentWindowIfAny(s);
+    return win !== undefined && this.isPreview(win.buffer);
   }
 
-  /** What the preview draws now. */
-  source(): PreviewSource | undefined {
+  /**
+   * What the preview buffer `preview` draws now: the buffer its bound
+   * window shows, when that is Markdown; else the one it drew last.
+   */
+  source(preview: BufferNumber): PreviewSource | undefined {
     const s = this.controller.session;
-    const mounted = this.controller.mountedWindows();
-    let at = this.following;
-    if (
-      at === undefined ||
-      s.buffers.get(at.buffer)?.loaded !== true ||
-      !this.isMarkdown(at.buffer)
-    ) {
-      at = undefined;
-      for (const m of mounted.values()) {
-        if (this.isMarkdown(m.buffer)) {
-          at = { window: m.window, buffer: m.buffer };
-          break;
-        }
-      }
-    }
-    if (at === undefined) return undefined;
-    const model = this.controller.modelOf(at.buffer);
+    const bound = previewOf(s, preview);
+    const drawable = (buffer: BufferNumber | undefined) =>
+      buffer !== undefined &&
+      s.buffers.get(buffer)?.loaded === true &&
+      this.isMarkdown(buffer);
+    const shown =
+      bound === undefined ? undefined : s.windows.get(bound)?.buffer;
+    const of = drawable(shown) ? shown : this.last.get(preview);
+    if (of === undefined || !drawable(of)) return undefined;
+    this.last.set(preview, of);
+    const model = this.controller.modelOf(of);
     if (model === undefined) return undefined;
-    const entry = bufferOf(s, at.buffer);
-    const m = mounted.get(at.window);
-    const cursors = m?.buffer === at.buffer ? m.engine.cursors : undefined;
+    const entry = bufferOf(s, of);
+    // The cursor of its bound window, while that shows what is drawn.
+    const m = [...this.controller.mountedWindows().values()].find(
+      (one) => one.window === bound && one.buffer === of,
+    );
+    const cursors = m?.engine.cursors;
     const line =
       cursors === undefined
         ? undefined
         : cursors.cursors[cursors.primary]?.head.lineNumber;
     return {
-      buffer: at.buffer,
+      buffer: of,
       model,
       name: bufferName(s, entry),
       folder:
@@ -196,7 +183,8 @@ export class MarkdownPreview {
     this.keyState = state;
     if (state.pendingG) return true;
     if (action.kind !== "scroll") return false;
-    const el = this.scroller;
+    const at = this.controller.session.current;
+    const el = at === undefined ? undefined : this.scrollers.get(at);
     if (el !== undefined) {
       el.scrollTop = scrolled(action, {
         top: el.scrollTop,

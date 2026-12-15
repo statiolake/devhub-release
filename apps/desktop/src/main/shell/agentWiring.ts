@@ -12,6 +12,10 @@
  * that is converted here, once.
  */
 
+import {
+	HOST_NOT_REPLACED_ADVICE,
+	hostNotReplacedSummary,
+} from "../../model/agentFailureWords.js";
 import { claudeStarted } from "../../model/cliDefaults.js";
 import type { BillingAgent } from "../agent/claudeBilling.js";
 import {
@@ -25,6 +29,7 @@ import type {
 	PermissionAsk,
 	PromptCache,
 	QuestionAsk,
+	SessionRuns,
 } from "../../model/conversation.js";
 
 import { AgentActivityReader } from "../agent/activity.js";
@@ -46,6 +51,7 @@ import {
 	AgentConversation,
 	hostOn,
 	openedLater,
+	type ReplaceHost,
 } from "../agent/conversation/conversation.js";
 import {
 	agentStateDirectory,
@@ -54,7 +60,11 @@ import {
 	hostSessionCommand,
 	seedJournal,
 } from "../agent/conversation/hostCommand.js";
-import { HostLink, HostLinkFailure } from "../agent/conversation/hostLink.js";
+import {
+	HostLink,
+	HostLinkFailure,
+	type RestartedCli,
+} from "../agent/conversation/hostLink.js";
 import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
 import {
 	ConversationRefused,
@@ -149,6 +159,18 @@ import {
 	readPersonPicture,
 } from "../orchestrator/personPictures.js";
 
+/** What is said app-wide about an Agent (`AgentWiringOptions.report`). */
+export interface AgentSaid {
+	/** What happened, naming the Agent, in the person's terms. */
+	readonly summary: string;
+	/** What happens next, or what the person can do. */
+	readonly detail?: string;
+	/** The program's own words about it: never drawn, copied. */
+	readonly technical?: string;
+	/** `info` where nothing failed; a failure when absent. */
+	readonly level?: "info";
+}
+
 export interface AgentWiringOptions {
 	/** Each machine's PTY server: where an Agent's CLI runs. */
 	readonly ptys: (machine: RuntimeId) => Promise<PtyServer>;
@@ -160,13 +182,11 @@ export interface AgentWiringOptions {
 	readonly machineRuntime: (machine: RuntimeId) => Runtime;
 	/**
 	 * Say something app-wide about an Agent that is no longer there to say it
-	 * on: how a GUI Agent's CLI ended, once its row is gone.
+	 * on: how a GUI Agent's CLI ended, once its row is gone. The sentence
+	 * names the Agent, in the person's terms; what the program said (an exit
+	 * code, a tool's last words) is `technical`, the copyable detail.
 	 */
-	readonly report: (
-		message: string,
-		/** DevHub's own failure, said as one, not as the Agent's ending. */
-		code?: "unexpected_failure",
-	) => void;
+	readonly report: (said: AgentSaid) => void;
 	/** DevHub's version, which a protocol that asks who the client is is told. */
 	readonly clientVersion: string;
 	/** This DevHub profile's tag, which keeps its host files apart from another profile's. */
@@ -474,9 +494,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			})
 			.then((outcome) => {
 				if (outcome.leftOut.length > 0) {
-					options.report(
-						`“${name}” starts without ${outcome.leftOut.length === 1 ? "the MCP server" : "the MCP servers"} ${outcome.leftOut.map(describeServer).join(", ")}: not trusted. Open it again to be asked about ${outcome.leftOut.length === 1 ? "it" : "them"}.`,
-					);
+					options.report({
+						level: "info",
+						summary: `「${name}」は、信頼されていない MCP サーバーを使わずに起動します。`,
+						detail: `${outcome.leftOut.map(describeServer).join("、")}\n開き直すと、もう一度確認します。`,
+					});
 				}
 				return outcome;
 			});
@@ -552,6 +574,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					: [codexOrchestratorInstructions(orchestrator)],
 			);
 		};
+		const replace: ReplaceHost = (cli, mark, why) =>
+			replaceHost(machine, agentId, profile, root, cli, mark, why);
 		/** The host as main opens it: for a conversation run here, or the engine's on another machine. */
 		const mainsHost = () =>
 			openedLater(async () => {
@@ -579,6 +603,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 								session,
 							),
 						),
+					replace,
 				);
 			});
 		const existing = registry.get(agentId);
@@ -628,6 +653,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 									kind === "codex" ? developerInstructions() : undefined,
 							};
 						},
+						replaceHost: replace,
 						processEnv: async () =>
 							(
 								await profileProcess(profile, () =>
@@ -911,10 +937,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					// DevHub's own bug, not the Agent's ending.
 					const bug = `DevHub started the ${kind} of “${name}” without a terminal, on its interactive path, which needs one. This is a bug in DevHub, not in the Agent${said(ending.stderrTail)}`;
 					console.error(`[devhub] ${agentId}: ${bug}`);
-					options.report(bug, "unexpected_failure");
+					options.report({
+						summary: `「${name}」を正しく起動できませんでした。`,
+						technical: bug,
+					});
 				} else {
-					const sentence = endingSentence(name, kind, ending);
-					if (sentence !== undefined) options.report(sentence);
+					const ended = endingSaid(name, kind, ending);
+					if (ended !== undefined) options.report(ended);
 				}
 			} catch (failure: unknown) {
 				// The machine not answering the read, or refusing it while its
@@ -937,20 +966,127 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					console.info(
 						`[devhub] the host files of GUI Agent ${agentId} were already gone when it ended: ${failure.message}`,
 					);
+				} else if (failure.code === "host_running") {
+					// Its host runs on: whatever read the Agent as ended was
+					// wrong, and the files are the running host's, never removed
+					// under it.
+					options.report({
+						summary: `「${name}」は終了したと判定されましたが、まだ動いているため、そのままにしました。`,
+						technical: failure.message,
+					});
+					return;
 				} else {
-					options.report(
-						`DevHub could not read how “${name}” ended: ${failure.message}`,
-					);
+					options.report({
+						summary: `「${name}」が終了した理由を読み取れませんでした。`,
+						technical: failure.message,
+					});
 				}
 			}
 		}
 		try {
 			await runtime.removeTree(directory);
 		} catch (failure: unknown) {
-			options.report(
-				`DevHub could not remove the files of “${name}” at ${directory}${runtime.where}: ${failureText(failure)}`,
-			);
+			options.report({
+				summary: `終了した「${name}」の作業ファイルを削除できませんでした。`,
+				technical: `${directory}${runtime.where}: ${failureText(failure)}`,
+			});
 		}
+	};
+
+	/**
+	 * Start a host in the place of a GUI Agent's, which cannot start its CLI
+	 * again itself (`ReplaceHost`; "Replacing a host" in `hostScript.ts`): in
+	 * the same pane, state directory and journal, under the launch's own
+	 * composition of the session command, running `cli`. tmux closes the old
+	 * pane's terminal as it starts the new host, so the old host and its CLI
+	 * are stopped by the handle DevHub has on the pane; a pid is signalled
+	 * only where the system names the process as that host's (`identified`).
+	 * Said in the log, with what was found and done: the person asked for a
+	 * CLI started again and gets one, so there is nothing for them to do.
+	 */
+	const replaceHost = async (
+		machine: RuntimeId,
+		agentId: AgentId,
+		profile: AgentProfile,
+		root: string,
+		cli: RestartedCli,
+		mark: readonly string[],
+		why: string,
+	): Promise<void> => {
+		const workspace = options.model().workspaceForAgent(agentId);
+		if (workspace === undefined)
+			throw new Error(`there is no running Agent ${agentId}`);
+		const runtime = options.machineRuntime(machine);
+		const directory = await stateDirectory(machine, agentId);
+		// Composed before anything is touched: a profile that is refused now
+		// (a key given as plain text) leaves the running host as it is.
+		const started = await profileProcess(profile, () => runtime);
+		const shell = await agentShellEnvironment(profile.kind, () => runtime);
+		const command = withContext(
+			hostSessionCommand(
+				directory,
+				underShell(
+					{ file: cli.file, args: cli.args, env: cli.env ?? started.env },
+					shell,
+				),
+				started.secrets,
+			),
+			options.sessionContext?.(agentId),
+		);
+		const link = new HostLink(runtime, directory);
+		/**
+		 * No host in its place: said to the person here, once, for whoever
+		 * needed the CLI started, and thrown on as that sentence.
+		 */
+		const notReplaced = (failure: unknown): HostLinkFailure => {
+			const summary = hostNotReplacedSummary(agentName(agentId));
+			const technical = `the Agent host in ${directory}${runtime.where} cannot start its CLI again (${why}), and DevHub could not start a host in its place: ${failureText(failure)}`;
+			console.warn(`[devhub] agent ${agentId}: ${withoutLinks(technical)}`);
+			options.report({ summary, detail: HOST_NOT_REPLACED_ADVICE, technical });
+			return new HostLinkFailure(
+				"not_replaced",
+				`${summary}${HOST_NOT_REPLACED_ADVICE}`,
+				undefined,
+				{ cause: failure },
+			);
+		};
+		let found: Awaited<ReturnType<HostLink["beginReplacement"]>>;
+		try {
+			found = await link.beginReplacement(mark);
+		} catch (failure: unknown) {
+			// A host that ended meanwhile is the Agent's ending, as it is for
+			// a restart in place.
+			if (failure instanceof HostLinkFailure && failure.code === "host_gone")
+				throw failure;
+			throw notReplaced(failure);
+		}
+		console.warn(
+			`[devhub] agent ${agentId}: its host cannot start its CLI again (${withoutLinks(why)}). ${
+				found === "identified"
+					? "The process at its recorded pid is this Agent's host: the host started in its place stops it and what it started before it starts the CLI."
+					: "The process at its recorded pid is not this Agent's host, so no process is signalled."
+			} DevHub closes its pane, drops its records and starts a host in its place on the same session.`,
+		);
+		try {
+			await sessions.respawn({
+				machine,
+				agentId,
+				workspaceId: workspace.id,
+				root,
+				command,
+				runs: "host",
+			});
+		} catch (failure: unknown) {
+			await link.abandonReplacement().catch((left: unknown) => {
+				console.warn(
+					`[devhub] agent ${agentId}: the replacement of its host could not be taken back: ${withoutLinks(failureText(left))}`,
+				);
+			});
+			throw notReplaced(failure);
+		}
+		console.info(
+			`[devhub] agent ${agentId}: a host was started in the place of the one that could not start its CLI again`,
+		);
 	};
 
 	/** Stop an Agent's session; a GUI Agent's conversation and host files go with it. */
@@ -1022,9 +1158,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					void sessions
 						.terminate(entry.machine, agentId)
 						.catch((failure: unknown) => {
-							options.report(
-								`DevHub could not stop the session of an Agent closed while it started: ${failureText(failure)}`,
-							);
+							options.report({
+								summary:
+									"起動中に閉じたエージェントのセッションを停止できませんでした。",
+								technical: failureText(failure),
+							});
 						});
 					return;
 				}
@@ -1462,6 +1600,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				groupTurn?: true;
 				asleep?: true;
 				contextKey?: string;
+				runs?: SessionRuns;
 				permission?: PermissionAsk;
 				question?: QuestionAsk;
 				injection: AgentInjection;
@@ -1509,6 +1648,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly groupTurn?: true;
 					readonly asleep?: true;
 					readonly contextKey?: string;
+					readonly runs?: SessionRuns;
 					readonly permission?: PermissionAsk;
 					readonly question?: QuestionAsk;
 					readonly limitStop?: AgentLimitStop;
@@ -1616,6 +1756,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					...(reading.contextKey === undefined
 						? {}
 						: { contextKey: reading.contextKey }),
+					...(reading.runs === undefined ? {} : { runs: reading.runs }),
 					...(reading.permission === undefined
 						? {}
 						: { permission: reading.permission }),
@@ -1896,23 +2037,35 @@ export function wantedTerminal(
 }
 
 /**
- * How a GUI Agent's CLI ended, in a sentence — or nothing, when it ended the
- * way a conversation is meant to.
+ * How a GUI Agent's CLI ended, as what is said of it — or nothing, when it
+ * ended the way a conversation is meant to. The exit code and the CLI's
+ * last words are the program's: the copyable detail.
  */
-function endingSentence(
+function endingSaid(
 	name: string,
 	kind: string,
 	ending: Awaited<ReturnType<HostLink["ending"]>>,
-): string | undefined {
+): AgentSaid | undefined {
 	switch (ending.kind) {
 		case "exited":
 			return ending.code === 0
 				? undefined
-				: `The ${kind} of “${name}” exited with code ${ending.code}${said(ending.stderrTail)}`;
+				: {
+						summary: `「${name}」が異常終了しました。`,
+						technical: `${kind} exited with code ${String(ending.code)}${said(ending.stderrTail)}`,
+					};
 		case "host_failed":
-			return `The ${kind} of “${name}” could not be started${said(ending.stderrTail)}`;
+			return {
+				summary: `「${name}」を起動できませんでした。`,
+				technical: `${kind} could not be started${said(ending.stderrTail)}`,
+			};
 		case "vanished":
-			return `The session of “${name}” was ended outside DevHub${said(ending.stderrTail)}`;
+			return {
+				summary: `「${name}」のセッションが DevHub の外で終了されました。`,
+				...(ending.stderrTail.trim() === ""
+					? {}
+					: { technical: ending.stderrTail.trim() }),
+			};
 	}
 }
 

@@ -517,6 +517,36 @@ export function describeRuntimeContract(
 		const firesWithinMs = () =>
 			5000 + 2 * (runtime.cadence.headWatchPollMs ?? 0);
 
+		/**
+		 * Write with `write` until `fired` says the watch has; a watch that
+		 * never does is said with what the machine was asked meanwhile, which
+		 * tells a poll that never ran from one that saw nothing new.
+		 */
+		async function writtenUntilFired(
+			write: () => Promise<void>,
+			fired: () => boolean,
+		): Promise<void> {
+			const before = runtime.reading().execsLastMinute;
+			const started = Date.now();
+			let writes = 0;
+			try {
+				await vi.waitUntil(
+					async () => {
+						await write();
+						writes += 1;
+						return fired();
+					},
+					{ timeout: firesWithinMs(), interval: 50 },
+				);
+			} catch (failure) {
+				const now = runtime.reading();
+				throw new Error(
+					`the watch did not fire in ${String(Date.now() - started)} ms of ${String(writes)} writes: ${String(now.execsLastMinute - before)} commands ran on the machine meanwhile (a poll every ${String(runtime.cadence.headWatchPollMs)} ms); its reading: ${JSON.stringify(now)}`,
+					{ cause: failure },
+				);
+			}
+		}
+
 		describe("watchGitDirectory", { timeout: 30_000 }, () => {
 			it("fires when the git directory is written to", async () => {
 				await runtime.makeDirectory(join(scratch, "repo", ".git", "refs"));
@@ -530,15 +560,13 @@ export function describeRuntimeContract(
 				// Kept writing until it is seen: arming a watch is not
 				// instantaneous on every platform, and a single write racing the
 				// arm would make this a test of the scheduler.
-				await vi.waitUntil(
-					async () => {
-						await writeFile(
+				await writtenUntilFired(
+					() =>
+						writeFile(
 							join(scratch, "repo", ".git", "HEAD"),
 							`ref: x${String(fired)}\n`,
-						);
-						return fired > 0;
-					},
-					{ timeout: firesWithinMs(), interval: 50 },
+						),
+					() => fired > 0,
 				);
 				watcher.close();
 			});
@@ -559,15 +587,13 @@ export function describeRuntimeContract(
 						fired += 1;
 					},
 				);
-				await vi.waitUntil(
-					async () => {
-						await writeFile(
+				await writtenUntilFired(
+					() =>
+						writeFile(
 							join(scratch, "main", ".git", "worktrees", "w", "HEAD"),
 							`ref: y${String(fired)}\n`,
-						);
-						return fired > 0;
-					},
-					{ timeout: firesWithinMs(), interval: 50 },
+						),
+					() => fired > 0,
 				);
 				watcher.close();
 			});
@@ -577,76 +603,6 @@ export function describeRuntimeContract(
 				await expect(
 					runtime.watchGitDirectory(join(scratch, "plain"), () => {}),
 				).rejects.toThrow();
-			});
-		});
-
-		/**
-		 * One tmux config, in DevHub's own config directory, on both machines.
-		 *
-		 * This is the case that says the rule is one rule: the caller hands the
-		 * path on *this* Mac — `<configDirectory>/tmux.conf`, beside
-		 * `settings.toml` and profile-aware with it — and gets back a path on
-		 * the runtime's machine with the same bytes at it. Locally that is the
-		 * same path; remotely it is a copy, and the difference is the transport
-		 * and nothing else.
-		 */
-		describe("the user tmux config", () => {
-			it("is a path on that machine with the config's own bytes at it", async () => {
-				const local = join(scratch, "tmux.conf");
-				await writeFile(local, "set -g mouse on\n");
-				const answer = await runtime.userTmuxConfig(local);
-				expect(answer.path).not.toBe("/dev/null");
-				expect(await runtime.readTextFile(answer.path, 4096)).toBe(
-					"set -g mouse on\n",
-				);
-			});
-
-			// Copied on every connection rather than cached, because the rule for
-			// when a copy has gone stale is a rule that is wrong the first time
-			// somebody edits their config and reconnects to find nothing changed.
-			it("carries an edit across rather than an older copy", async () => {
-				const local = join(scratch, "tmux.conf");
-				await writeFile(local, "set -g mouse on\n");
-				await runtime.userTmuxConfig(local);
-				await writeFile(local, "set -g mouse off\n");
-				const answer = await runtime.userTmuxConfig(local);
-				expect(await runtime.readTextFile(answer.path, 4096)).toBe(
-					"set -g mouse off\n",
-				);
-			});
-
-			/**
-			 * The digest is what lets a running server say which config it has.
-			 *
-			 * `-f` is read once, while a tmux server starts, and the server
-			 * outlives DevHub — so the only way to know whether the server is
-			 * running the file the person is editing is to compare something.
-			 * Same bytes, same answer, on either machine; an edit changes it.
-			 */
-			it("names which config it is, and says so again when it changes", async () => {
-				const local = join(scratch, "tmux.conf");
-				await writeFile(local, "set -g mouse on\n");
-				const first = await runtime.userTmuxConfig(local);
-				expect(first.digest).not.toBe("none");
-				expect((await runtime.userTmuxConfig(local)).digest).toBe(first.digest);
-				await writeFile(local, "set -g mouse off\n");
-				expect((await runtime.userTmuxConfig(local)).digest).not.toBe(
-					first.digest,
-				);
-			});
-
-			// Not a failure: most people have no tmux config, and the bootstrap's
-			// `source-file` needs a real path either way.
-			it("is /dev/null when there is none, and stops being one when there is", async () => {
-				const local = join(scratch, "tmux.conf");
-				expect(await runtime.userTmuxConfig(local)).toEqual({
-					path: "/dev/null",
-					digest: "none",
-				});
-				await writeFile(local, "set -g mouse on\n");
-				expect((await runtime.userTmuxConfig(local)).path).not.toBe(
-					"/dev/null",
-				);
 			});
 		});
 

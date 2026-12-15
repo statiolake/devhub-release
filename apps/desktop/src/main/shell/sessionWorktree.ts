@@ -14,8 +14,11 @@
  *   `preferredDirectory`) — which is where the CLIs look for it — and at
  *   DevHub's usual name for a branch's worktree otherwise. A branch that is
  *   checked out somewhere already is gone on with in that worktree instead,
- *   because git gives a branch one folder. A session that recorded no branch
- *   has nothing to make again, and says so.
+ *   because git gives a branch one folder. A session that recorded no branch,
+ *   or whose branch is gone too, has nothing to make again: its row says so
+ *   and is not offered, and choosing it all the same (the branch went after
+ *   the list was drawn) is refused before anything is opened
+ *   (`ResumeRefused`).
  *
  * Where the CLI then finds the session is the CLI's own question, answered by
  * the caller: Claude keeps a session under the directory it ran in, so one
@@ -28,7 +31,13 @@ import { failureText } from "../../model/wire.js";
 import { worktreeSiblingPrefix } from "../../model/worktrees.js";
 import type { RepositoryWorktrees } from "../agent/conversation/resume.js";
 import {
+	lostWorktree,
+	ResumeRefused,
+	worktreeLost,
+} from "../../model/resumeObstacle.js";
+import {
 	ensureWorktree,
+	visibleBranches,
 	parseWorktrees,
 	runGit,
 	saysNoRepository,
@@ -46,6 +55,16 @@ import {
 export async function repositoryWorktrees(
 	command: GitCommand,
 	root: string,
+	/**
+	 * The worktrees DevHub removed from the clone whose main worktree is
+	 * given (`model/removedWorktrees.ts`); none when nobody remembers.
+	 */
+	removedOf: (
+		mainWorktree: string,
+	) => readonly {
+		readonly path: string;
+		readonly branch?: string;
+	}[] = () => [],
 ): Promise<RepositoryWorktrees | undefined> {
 	let output: string;
 	try {
@@ -72,6 +91,11 @@ export async function repositoryWorktrees(
 	return {
 		worktrees,
 		siblingPrefix: worktreeSiblingPrefix(worktrees[0]!.path),
+		// One that is a worktree again is git's to say, not the record's.
+		removed: removedOf(worktrees[0]!.path).filter(
+			(gone) => !worktrees.some((worktree) => worktree.path === gone.path),
+		),
+		branches: await visibleBranches(command, root),
 	};
 }
 
@@ -86,6 +110,10 @@ export interface SessionWorktreeTarget {
  * it is still there, or its worktree made again (see the top of this file).
  * `repository` is a folder of the repository git is run in — the Workspace
  * the list was asked for.
+ *
+ * What the making needs is asked first, of the repository as it is now (the
+ * list the row came from may be old): a worktree that cannot be made again
+ * is a `ResumeRefused`, and nothing has been touched.
  */
 export async function resumeFolder(
 	command: GitCommand,
@@ -95,16 +123,16 @@ export async function resumeFolder(
 	if ((await command.runtime.stat(worktree.root)) === "directory") {
 		return worktree.root;
 	}
-	if (worktree.branch === undefined) {
-		throw workspaceFailure(
-			`${worktree.root} はなくなっており、セッションはどのブランチにいたかを記録していないため、作り直すワークツリーがありません。`,
+	const branch = worktree.branch;
+	const lost =
+		branch === undefined
+			? "branch_unrecorded"
+			: worktreeLost(branch, await visibleBranches(command, repository));
+	if (branch === undefined || lost !== undefined)
+		throw new ResumeRefused(
+			lostWorktree(lost ?? "branch_unrecorded", worktree),
 		);
-	}
-	return ensureWorktree(
-		command,
-		repository,
-		{ kind: "branch" },
-		worktree.branch,
-		{ preferredDirectory: worktree.root },
-	);
+	return ensureWorktree(command, repository, { kind: "branch" }, branch, {
+		preferredDirectory: worktree.root,
+	});
 }

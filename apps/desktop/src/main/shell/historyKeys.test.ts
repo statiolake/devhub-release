@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	historyOwner,
 	isAppHistorySurface,
 	isDestinationSurface,
 	swipeDirection,
@@ -86,8 +87,8 @@ describe("Back and Forward's keys", () => {
 		}
 	});
 
-	it("are nothing in the Editor or a right area's chrome, whose keys are their own, nor on a page", () => {
-		for (const surface of [region("editor"), region("side"), PAGE]) {
+	it("are nothing in the Editor or a page host's chrome, whose keys are their own, nor on a page", () => {
+		for (const surface of [region("editor"), region("pageHost"), PAGE]) {
 			expect(historyDirectionFor(surface, stroke("["))).toBeUndefined();
 			expect(isAppHistorySurface(surface)).toBe(false);
 		}
@@ -131,8 +132,14 @@ describe("where input makes a place for Back and Forward", () => {
 			expect(isDestinationSurface(region(name))).toBe(true);
 	});
 
-	it("is not the Sidebar (choosing where to go), the window's ground, the questions, a right area's chrome, the Editor, or DevHub's other windows", () => {
-		for (const name of ["sidebar", "shell", "modal", "side", "editor"] as const)
+	it("is not the Sidebar (choosing where to go), the window's ground, the questions, a page host's chrome, the Editor, or DevHub's other windows", () => {
+		for (const name of [
+			"sidebar",
+			"shell",
+			"modal",
+			"pageHost",
+			"editor",
+		] as const)
 			expect(isDestinationSurface(region(name))).toBe(false);
 		for (const page of [
 			"settings.html",
@@ -210,5 +217,43 @@ describe("Alt+Left and Alt+Right off the Mac", () => {
 		expect(historyDirectionFor(region("sidebar"), stroke("["), "linux")).toBe(
 			"back",
 		);
+	});
+});
+
+describe("whose history Back and Forward walk", () => {
+	it("a browser tab's page and its pane's chrome: the page's; the app's regions: the window's; the rest: no one's", () => {
+		expect(historyOwner({ url: "https://example.com/a" })).toBe("page");
+		expect(historyOwner({ region: "pageHost" })).toBe("page");
+		for (const region of [
+			"shell",
+			"sidebar",
+			"agents",
+			"conversations",
+			"terminal",
+		] as const)
+			expect(historyOwner({ region })).toBe("window");
+		expect(historyOwner({ region: "editor" })).toBe(undefined);
+		expect(historyOwner({ region: "modal" })).toBe(undefined);
+		// DevHub's own windows and a Web Inspector are no browser's page.
+		expect(historyOwner({ url: `${SHELL_ORIGIN}/settings.html` })).toBe(
+			undefined,
+		);
+		expect(historyOwner({ url: "devtools://devtools/x" })).toBe(undefined);
+		expect(historyOwner({ url: "about:blank" })).toBe(undefined);
+	});
+
+	it("the table's Back in a browser pane's chrome is not the window's: the bracket is left to the page's history", () => {
+		const bracket = {
+			key: "[",
+			code: "BracketLeft",
+			command: true,
+			control: false,
+			option: false,
+			shift: false,
+		} as KeyStroke;
+		expect(historyDirectionFor({ region: "pageHost" }, bracket)).toBe(
+			undefined,
+		);
+		expect(historyDirectionFor({ region: "shell" }, bracket)).toBe("back");
 	});
 });

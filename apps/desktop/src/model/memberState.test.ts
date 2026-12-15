@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TRANSCRIPT, type Transcript } from "./conversation.js";
 import {
+  agentHoldsBackground,
+  agentWatched,
   agentWorks,
   memberStateOf,
   SILENT_TURN_MS,
@@ -49,6 +51,29 @@ describe("one agent at work (agentWorks)", () => {
     ],
   ] as const)("%s: %s", (_, agent, expected) => {
     expect(agentWorks(agent)).toBe(expected);
+  });
+});
+
+describe("background work behind an ended turn (agentHoldsBackground, #261)", () => {
+  const background = { status: "background", stopping: false };
+  it.each([
+    ["its turn ended, something it started still listed", background, true],
+    ["a turn running", working, false],
+    ["at rest", idle, false],
+    ["stopping", { ...background, stopping: true }, false],
+    ["on its CLI's prompt", { ...background, permission: {} }, false],
+    ["stopped at a usage limit", { ...background, limitStop: {} }, false],
+  ] as const)("%s: %s", (_, agent, expected) => {
+    expect(agentHoldsBackground(agent)).toBe(expected);
+    expect(agentWatched(agent)).toBe(expected || agentWorks(agent));
+  });
+
+  it("is not work, and is said on the member's state whatever its kind", () => {
+    expect(agentWorks(background)).toBe(false);
+    const state = memberStateOf(facts({ agents: [background] }));
+    expect(state.kind).toBe("idle");
+    expect(state.background).toBe(true);
+    expect(memberStateOf(facts({ agents: [idle] })).background).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The Settings window's text baselines, measured in DevHub's own Electron
-# (layout needs a real page): every label and the first line of its value,
-# and text beside smaller text in one control, share a baseline.
+# The Settings window's rows, measured in DevHub's own Electron (layout
+# needs a real page): every row is the row the design language states
+# (test/settings/rows.mjs).
 # On an Xvfb display of its own on Linux when there is none
 # (scripts/with-xvfb.sh).
 set -euo pipefail

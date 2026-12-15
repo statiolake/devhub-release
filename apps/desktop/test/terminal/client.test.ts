@@ -38,8 +38,7 @@ function transportHarness(refuse?: TerminalFailure) {
           ? {
               schemaVersion: TERMINAL_PROTOCOL_VERSION,
               attachmentId: "0123456789abcdef0123456789abcdef",
-              surfaceKey:
-                "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+              surfaceKey: "page:00000000-0000-4000-8000-00000000005c:rpane0001",
               targetGeneration: 42,
             }
           : undefined,
@@ -64,7 +63,7 @@ describe("terminal client transport", () => {
     const receipt = await harness.client.attach(
       {
         schemaVersion: TERMINAL_PROTOCOL_VERSION,
-        surfaceKey: "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+        surfaceKey: "page:00000000-0000-4000-8000-00000000005c:rpane0001",
         targetGeneration: 0,
         cols: 80,
         rows: 24,
@@ -74,14 +73,14 @@ describe("terminal client transport", () => {
       onMessage,
     );
     await harness.client.control({
-      surfaceKey: "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+      surfaceKey: "page:00000000-0000-4000-8000-00000000005c:rpane0001",
       attachmentId: receipt.attachmentId,
       targetGeneration: receipt.targetGeneration,
       message: { kind: "resize", cols: 100, rows: 40 },
     });
     await harness.client.detach({
       schemaVersion: TERMINAL_PROTOCOL_VERSION,
-      surfaceKey: "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+      surfaceKey: "page:00000000-0000-4000-8000-00000000005c:rpane0001",
       attachmentId: receipt.attachmentId,
       targetGeneration: receipt.targetGeneration,
     });
@@ -106,7 +105,7 @@ describe("terminal client transport", () => {
       harness.client.attach(
         {
           schemaVersion: TERMINAL_PROTOCOL_VERSION,
-          surfaceKey: "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+          surfaceKey: "page:00000000-0000-4000-8000-00000000005c:rpane0001",
           targetGeneration: 0,
           cols: 80,
           rows: 24,
@@ -151,7 +150,7 @@ describe("terminal client transport", () => {
       harness.client.attach(
         {
           schemaVersion: TERMINAL_PROTOCOL_VERSION,
-          surfaceKey: "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+          surfaceKey: "page:00000000-0000-4000-8000-00000000005c:rpane0001",
           targetGeneration: 0,
           cols: 80,
           rows: 24,

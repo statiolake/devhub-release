@@ -61,6 +61,7 @@ import { isStandingKind, readStandings, type Standing } from "./standing.js";
 import { bugReportFrom, type BugReport } from "./bugReports.js";
 import { taskSubject } from "./subject.js";
 import { FOLLOWED_KINDS } from "./sessionNames.js";
+import type { SessionRuns } from "./conversation.js";
 import {
   ESTIMATES,
   Plan,
@@ -95,6 +96,11 @@ export interface TaskAgent {
   readonly kind?: string;
   /** The model it ran on over its profile's own (`agentModel.ts`). */
   readonly model?: string;
+  /**
+   * The model and effort its session last said it runs on
+   * (`sessionRuns`): what its pill says of it, kept once it has stopped.
+   */
+  readonly runs?: SessionRuns;
   readonly presentation?: "gui" | "tui";
   /** `local`, or `ssh:<host>`. */
   readonly machine?: string;
@@ -172,10 +178,10 @@ export interface Task {
    */
   readonly issue?: string;
   /**
-   * The pull requests GitHub relates to its Issue (closing references,
-   * Development connections), by URL: attached by DevHub as it reads the
-   * Issue (`syncPulls`), or by `task link T <pr>` for one already related.
-   * Empty on a task with no Issue.
+   * Its pull requests, by URL: the task's own record, and the one fact for
+   * "this pull request is this task's". Attached by `task link T <pr>`, or
+   * by DevHub for one GitHub relates to the Issue (a closing reference, a
+   * Development connection: `#syncPulls`); taken off by `task unlink`.
    */
   readonly pulls: readonly string[];
   /** Oldest first; the last is the one `agent resume <task>` brings back. */
@@ -364,7 +370,7 @@ export function waitVerdictWords(
 export interface TaskWords {
   /**
    * The person's (the task popover's composer), the leader's (`agent send`, its answers), or
-   * DevHub's own notice (an escalation withdrawn at the hour, direct talk
+   * DevHub's own notice (an escalation withdrawn at the re-check, direct talk
    * over, waiting stopped).
    */
   readonly from: "person" | "leader" | "devhub";
@@ -796,7 +802,7 @@ export function checkIssueUrl(url: string): string {
     );
   if (item.kind === "pull")
     refuse(
-      `${url} is a pull request, not an Issue: a task is made for an Issue (task new --issue <Issue>), and its pull requests are the ones GitHub relates to that Issue — DevHub attaches them. A pull request with no Issue: file the Issue first (gh issue create), and have the pull request close it (Fixes #n).`,
+      `${url} is a pull request, not an Issue: a task is made for an Issue (task new --issue <Issue>), and its pull requests are attached to it with task link (DevHub also attaches the ones GitHub relates to the Issue). A pull request with no Issue: file the Issue first (gh issue create), and have the pull request close it (Fixes #n).`,
     );
   return gitHubItemUrl(item);
 }
@@ -806,7 +812,7 @@ export function checkPullUrl(url: string): string {
   const item = parseGitHubItemUrl(url);
   if (item === undefined || item.kind !== "pull")
     refuse(
-      `${JSON.stringify(url)} is not a GitHub pull request's URL: task link takes a pull request (https://github.com/<owner>/<repo>/pull/<n>) that GitHub relates to the task's Issue.`,
+      `${JSON.stringify(url)} is not a GitHub pull request's URL: a task's pull request is https://github.com/<owner>/<repo>/pull/<n>.`,
     );
   return gitHubItemUrl(item);
 }
@@ -938,19 +944,35 @@ export function syncPulls(
 }
 
 /**
- * `task link T <pr>`: a pull request GitHub relates to T's Issue
- * (`related`: as read, checked by the caller), attached now rather than at
- * DevHub's next reading. Anything else is refused by name.
+ * `task link T <pr>`: a pull request of T's work, attached to its record.
+ * The record is the fact: nothing asks whether GitHub relates the pull
+ * request to the Issue (GitHub has no API to make that relation,
+ * statiolake/project-items#252).
  */
 export function linkPull(task: Task, pull: string, now: number): Task {
   openOnly(task);
   const url = checkPullUrl(pull);
   if (task.issue === undefined)
     refuse(
-      `%${String(task.id)} has no Issue, so it has no pull requests: a task's pull requests are the ones GitHub relates to its Issue, which is given when the task is made (task new --issue <Issue>). Make a task for the Issue this pull request closes, or file one (gh issue create) and have the pull request close it.`,
+      `%${String(task.id)} has no Issue, so it has no pull requests: a task's pull requests are the ones of its Issue's work, and the Issue is given when the task is made (task new --issue <Issue>). Make a task for the Issue this pull request works on, or file one first (gh issue create).`,
     );
   if (task.pulls.some((one) => sameCard(one, url))) return task;
   return syncPulls(task, [...task.pulls, url], now);
+}
+
+/** `task unlink T <pr>`: a pull request taken off T's record; refused for one not on it. */
+export function unlinkPull(task: Task, pull: string, now: number): Task {
+  openOnly(task);
+  const url = checkPullUrl(pull);
+  if (!task.pulls.some((one) => sameCard(one, url)))
+    refuse(
+      `${url} is not one of %${String(task.id)}'s pull requests. Nothing was changed.`,
+    );
+  return syncPulls(
+    task,
+    task.pulls.filter((one) => !sameCard(one, url)),
+    now,
+  );
 }
 
 /** An agent bound (or bound again: its entry is brought to the end). */
@@ -1148,6 +1170,8 @@ export interface LiveTaskAgent {
   readonly kind: string;
   /** The model it was given over its profile's own (`agentModel.ts`). */
   readonly model?: string;
+  /** What its session says it runs on now (`sessionRuns`); GUI only. */
+  readonly runs?: SessionRuns;
   readonly presentation: "gui" | "tui";
   readonly machine: string;
   readonly folder: string;
@@ -1438,6 +1462,10 @@ export function observedAgent(
     profileId: live.profileId,
     kind: live.kind,
     ...(live.model === undefined ? {} : { model: live.model }),
+    // A session that has not said yet (just resumed) keeps what it last said.
+    ...((live.runs ?? entry.runs) === undefined
+      ? {}
+      : { runs: live.runs ?? entry.runs }),
     presentation: live.presentation,
     machine: live.machine,
     folder: live.folder,
@@ -1546,6 +1574,19 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     ...text("profileId"),
     ...text("kind"),
     ...text("model"),
+    ...(() => {
+      const runs = value["runs"];
+      if (!isRecord(runs)) return {};
+      const model = runs["model"];
+      const effort = runs["effort"];
+      if (typeof model !== "string" && typeof effort !== "string") return {};
+      return {
+        runs: {
+          ...(typeof model === "string" ? { model } : {}),
+          ...(typeof effort === "string" ? { effort } : {}),
+        },
+      };
+    })(),
     ...(presentation === "gui" || presentation === "tui"
       ? { presentation }
       : {}),

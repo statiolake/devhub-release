@@ -33,7 +33,7 @@ vi.mock("../electron.js", () => ({ electron: {} }));
 /**
  * The window's document, stood in for: it makes the guest of every tab
  * main asks for (`guests`) and says when it is there (`attachGuest`), in the
- * session of the partition main decided, as `shell/side/webviewLayer.ts`
+ * session of the partition main decided, as `shell/pageHost/webviewLayer.ts`
  * does.
  */
 const madeGuests = new WeakMap<object, Set<number>>();
@@ -60,7 +60,14 @@ import {
 	AgentBrowser,
 	linkMenuTemplate,
 	WorkspaceBrowserImpl,
+	type BrowserFilePorts,
 } from "./workspaceBrowser.js";
+
+/** No file reaches a page in these tests. */
+const NO_FILES: BrowserFilePorts = {
+	approve: () => Promise.reject(new Error("not in this test")),
+	personChooses: () => undefined,
+};
 
 function browser() {
 	const state = { full: false };
@@ -100,9 +107,12 @@ function browser() {
 			popupParent: () => undefined,
 			external: () => undefined,
 			keys: () => undefined,
+			history: () => undefined,
 			personInput: () => undefined,
+			touched: () => undefined,
 			zoomFor: () => 1,
 			zoomStep: () => undefined,
+			files: NO_FILES,
 		});
 	return { impl, state, cleared, made };
 }
@@ -156,17 +166,24 @@ describe("containers", () => {
 	});
 
 	describe("as an Agent sees it", () => {
-		it("in Secret Containers Only: the full session is out of reach, and a new tab is a secret one", async () => {
+		const ONE = { id: "agent-1", label: "Claude" };
+		const TWO = { id: "agent-2", label: "Codex" };
+
+		it("in Secret Only: the full session is out of reach, and a new tab goes in a container of its own", async () => {
 			const { impl, state } = browser();
-			const view = new AgentBrowser(impl, () => state.full);
+			const view = new AgentBrowser(impl, () => state.full, ONE);
 			const mine = await impl.openTab("about:blank"); // the person's, full session
 			expect(view.tabs()).toEqual([]);
 			expect(view.activeTab()).toBeUndefined();
 			await expect(
-				view.openTab("about:blank", { container: 0 }),
-			).rejects.toThrow(/needs Full Access/);
+				view.openTab("about:blank", { named: "full" }),
+			).rejects.toThrow(/needs the mode Full/);
 			const opened = await view.openTab("about:blank");
-			expect(opened.container).toBe(1);
+			expect(opened).toMatchObject({
+				container: 1,
+				owner: "Claude",
+				containerName: "1",
+			});
 			expect(view.tabs().map((tab) => tab.id)).toEqual([opened.id]);
 			// It cannot select or close what it cannot see.
 			view.closeTab(mine.id);
@@ -174,25 +191,84 @@ describe("containers", () => {
 			expect(await view.cookies()).toEqual([]);
 		});
 
-		it("in Full Access: nothing is held back", async () => {
+		it("in Full: the full session is in reach, by its name", async () => {
 			const { impl, state } = browser();
 			state.full = true;
-			const view = new AgentBrowser(impl, () => state.full);
+			const view = new AgentBrowser(impl, () => state.full, ONE);
 			const mine = await impl.openTab("about:blank");
 			expect(view.tabs().map((tab) => tab.id)).toEqual([mine.id]);
 			expect(
-				(await view.openTab("about:blank", { container: 0 })).container,
+				(await view.openTab("about:blank", { named: "full" })).container,
 			).toBe(0);
 		});
 
 		it("follows the mode as it changes", async () => {
 			const { impl, state } = browser();
-			const view = new AgentBrowser(impl, () => state.full);
+			const view = new AgentBrowser(impl, () => state.full, ONE);
 			await impl.openTab("about:blank");
 			state.full = true;
 			expect(view.tabs()).toHaveLength(1);
 			state.full = false;
 			expect(view.tabs()).toHaveLength(0);
+		});
+
+		it("names several containers of its own: one name is one container, `--incognito` a fresh one, and its own name before the colon is the same", async () => {
+			const { impl, state } = browser();
+			const view = new AgentBrowser(impl, () => state.full, ONE);
+			const admin = await view.openTab("about:blank", { named: "admin" });
+			const again = await view.openTab("about:blank", {
+				named: "Claude:admin",
+			});
+			const guest = await view.openTab("about:blank", { named: "guest" });
+			expect(again.container).toBe(admin.container);
+			expect(guest.container).not.toBe(admin.container);
+			const fresh = await view.openTab("about:blank", { incognito: true });
+			expect(fresh.containerName).toBe("1");
+			expect(
+				new Set([admin, guest, fresh].map((tab) => tab.container)).size,
+			).toBe(3);
+			await expect(
+				view.openTab("about:blank", { named: "Codex:admin" }),
+			).rejects.toThrow(/not a container of yours/);
+			await expect(
+				view.openTab("about:blank", { named: "a b" }),
+			).rejects.toThrow(/name is letters/);
+		});
+
+		it("never sees another Agent's containers nor the person's secret ones, even in Full; the person sees every tab, each saying whose it is", async () => {
+			const { impl, state } = browser();
+			state.full = true;
+			const one = new AgentBrowser(impl, () => state.full, ONE);
+			const two = new AgentBrowser(impl, () => state.full, TWO);
+			const a = await one.openTab("about:blank", { named: "x" });
+			const b = await two.openTab("about:blank", { named: "x" });
+			const secret = await impl.openTab("about:blank", { incognito: true });
+			expect(a.container).not.toBe(b.container);
+			expect(one.tabs().map((tab) => tab.id)).toEqual([a.id]);
+			expect(two.tabs().map((tab) => tab.id)).toEqual([b.id]);
+			two.closeTab(a.id);
+			two.activate(a.id);
+			expect(impl.tabs().map((tab) => [tab.id, tab.owner])).toEqual([
+				[a.id, "Claude"],
+				[b.id, "Codex"],
+				[secret.id, undefined],
+			]);
+			// The person's next secret container is none of theirs.
+			expect(new Set([a, b, secret].map((tab) => tab.container)).size).toBe(3);
+		});
+
+		it("an Agent ended: its containers' tabs close and what they held is wiped; the others stay", async () => {
+			const { impl, state, cleared } = browser();
+			const one = new AgentBrowser(impl, () => state.full, ONE);
+			const two = new AgentBrowser(impl, () => state.full, TWO);
+			const a = await one.openTab("about:blank", { named: "x" });
+			await one.openTab("about:blank", { named: "y" });
+			const b = await two.openTab("about:blank");
+			impl.closeOwned("agent-1");
+			expect(impl.tabs().map((tab) => tab.id)).toEqual([b.id]);
+			expect(cleared).toContain(a.container);
+			// The name is free again, and a new container.
+			expect(impl.ownerOf(a.container)).toBeUndefined();
 		});
 	});
 });
@@ -266,9 +342,12 @@ describe("a tab's first page", () => {
 				popupParent: () => undefined,
 				external: () => undefined,
 				keys: () => undefined,
+				history: () => undefined,
 				personInput: () => undefined,
+				touched: () => undefined,
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
+				files: NO_FILES,
 			});
 		let opened = false;
 		const tab = impl.openTab("https://example.com/").then((one) => {
@@ -321,9 +400,12 @@ describe("a tab's first page", () => {
 				popupParent: () => undefined,
 				external: () => undefined,
 				keys: () => undefined,
+				history: () => undefined,
 				personInput: () => undefined,
+				touched: () => undefined,
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
+				files: NO_FILES,
 			});
 		/** The document: a guest for every tab still to be made that has none. */
 		function document() {

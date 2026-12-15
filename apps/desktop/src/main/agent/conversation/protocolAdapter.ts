@@ -124,9 +124,6 @@ export type RewindPlan =
 /** The line the host puts in the journal between the CLI a restart stopped and the one it started. */
 export const RESTART_MARK = JSON.stringify({ type: "devhub_restart" });
 
-/** What the transcript says where the CLI was started again. */
-export const RESTARTED = "Session restarted";
-
 export interface AdapterStep {
 	readonly events: readonly ConversationEvent[];
 	/** Lines the protocol requires DevHub to write back at once. */
@@ -182,14 +179,22 @@ export interface ProtocolAdapter {
 	 * that the new CLI connects afresh to what it is configured with (its MCP
 	 * servers, its plugins, its own new version). Changes nothing, like
 	 * `encode`. Taken whatever the conversation is doing: once the mark is
-	 * read the adapter emits `restarted` and the `RESTARTED` notice, and holds
+	 * read the adapter emits `restarted` and the restart's notice (`NOTICE_WORDS.restarted`), and holds
 	 * the turn `rewinding` until the new CLI is ready.
 	 */
 	restart(): RewindPlan & { readonly kind: "restart" };
-	/** A line DevHub wrote to the CLI's stdin — live, or read back from `in.log`. */
-	sent(line: string): AdapterStep;
+	/**
+	 * A line DevHub wrote to the CLI's stdin — live, or read back from `in.log`.
+	 *
+	 * `at`, here and on `received`: when DevHub wrote or read the line, in ms
+	 * since the epoch, for a line handled as it happens; absent for a line
+	 * read back later (a replay), whose time nothing recorded. It is the
+	 * adapter's only clock: an instant it puts in the transcript is the CLI's
+	 * own time for the line if it gave one, else this, else none.
+	 */
+	sent(line: string, at?: number): AdapterStep;
 	/** A line the CLI printed on stdout. */
-	received(line: string): AdapterStep;
+	received(line: string, at?: number): AdapterStep;
 }
 
 /**

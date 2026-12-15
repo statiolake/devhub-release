@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { defineOperator } from "../registry";
 import { targetText } from "../targets";
-import { vim as harness } from "../testing/vim";
+import { vimWithVimKeys as harness } from "../testing/vimKeys";
 
 const yank = defineOperator({
   id: "yank",

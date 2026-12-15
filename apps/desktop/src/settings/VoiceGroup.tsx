@@ -164,7 +164,7 @@ export function VoiceGroup({
         </Row>
       ) : null}
       {downloaded.length > 0 ? (
-        <Row label="保存先" help={`保存先: ${setup.directory}`}>
+        <Row label="保存先" help={setup.directory}>
           <ul className="sf-voice-models">
             {downloaded.map((each) => (
               <li key={each.id}>

@@ -5,7 +5,7 @@
  * per Workspace ever shown was a renderer per Workspace for the life of the
  * process. Now the pages live for the Workspaces whose エディタ was shown
  * most recently, `LIVE_EDITOR_PAGES` of them, and every one on screen (the
- * right area's tab, the Orchestrator's Editor tab) whatever the count.
+ * page host's tab, the Orchestrator's Editor tab) whatever the count.
  *
  * An older one is discarded only once it has sent everything (its session,
  * every modified buffer as hot exit's backup, each window's view:

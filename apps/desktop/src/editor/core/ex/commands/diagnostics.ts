@@ -20,6 +20,7 @@ import {
 import { showLocationList } from "../../locations";
 import { DEADLINE_MS } from "../../pending";
 import { defineEx } from "../../registry";
+import { diagnosticFloat } from "../../actions/diagnostic";
 
 /** A diagnostic as a result list line's text: one line, its severity first. */
 export function diagnosticListText(d: Diagnostic): string {
@@ -27,9 +28,26 @@ export function diagnosticListText(d: Diagnostic): string {
   return `${SEVERITY_WORDS[d.severity]}: ${d.message.replace(/\s*\n\s*/gu, " ")}${who === "" ? "" : ` (${who})`}`;
 }
 
+/**
+ * `:diagnostic`: the diagnostics at the cursor, in a float (the action
+ * `diagnosticFloat`, on `gd` and `g;`); this is how the Editor's menu
+ * reaches it.
+ */
+export const diagnostic = defineEx({
+  name: "diagnostic",
+  title: "カーソル位置の診断を表示する",
+  english: "Show the diagnostic at the cursor",
+  bar: true,
+  args: "none",
+  run(ctx) {
+    diagnosticFloat.run(ctx, 1);
+  },
+});
+
 export const diagnostics = defineEx({
   name: "diagnostics",
   title: "ワークスペースの診断を結果リストで一覧する",
+  english: "List the workspace's diagnostics in the result list",
   bar: true,
   args: "none",
   run(ctx) {

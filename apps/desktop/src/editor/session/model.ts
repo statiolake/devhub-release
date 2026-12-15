@@ -1,11 +1,16 @@
 /**
  * The session: the pure model of the whole editor of one Workspace
- * (`docs/editor.md` "Buffers, windows, tab pages"). Frozen by F8.
+ * (`docs/editor.md` "Buffers and windows"). Frozen by F8.
  *
  * Buffers are numbered from 1 and a number is never given again (not after
- * `:bw`, not after `:qa`). Windows live in `windows`; each tab page's
- * layout tree places some of them, and every window is in exactly one tab
- * page's layout. The current window is the current tab page's `current`.
+ * `:bw`, not after `:qa`). Windows live in `windows`. Where a window is,
+ * and which one has the keyboard, is the Workspace's layout tree's
+ * (`docs/decisions/layout.md`, step 4): each window is the subject of one
+ * place of the tree, owned by it, and the session's `current` is the
+ * window of the focused place, as the tree last said. A step that wants a
+ * window made, closed or moved says so with a `pane` effect, a pane
+ * command the page sends; the tree makes the window through the Editor's
+ * port (`openWindow`) and ends it through it (`closeWindows`).
  *
  * Every operation is a function `(session, args) → Step`: the session
  * after, the effects the page carries out, and an error (the command fails,
@@ -25,12 +30,11 @@
  * or read again (`reloadBuffer`), which F10 adds.
  */
 
-import { windowsOf as windowsInOrder, type LayoutNode } from "./layout";
 import type { BufferId, CursorPlaces, Pos } from "../core/types";
+import { bufferTitle } from "../../model/editorSession";
 
 export type BufferNumber = BufferId;
 export type WindowId = number;
-export type TabId = number;
 
 /** A buffer modified in DevHub whose file changed on disk too (F10's W12). */
 export interface Conflict {
@@ -61,28 +65,23 @@ export interface ListContent {
   readonly about?: BufferNumber;
 }
 
-/**
- * An extension's page shown as a buffer (`kind: "page"`): the extension
- * by its repository and the page's title (the manifest's, kept so `:ls` and
- * a restart name it before the part answers). Its `ui` part draws it.
- */
-export interface PageContent {
-  readonly extension: string;
-  readonly title: string;
-}
-
 export interface BufferEntry {
   readonly number: BufferNumber;
   /**
    * `list`: a buffer of no file whose text is made with it (`ListContent`),
-   * read-only, shown by its title. `page`: an extension's page
-   * (`PageContent`), read-only, drawn by its `ui` part, not by Monaco.
-   * `preview`: the Markdown preview (`docs/editor.md` "Markdown preview"),
-   * read-only, drawn by the page from the Markdown buffer it follows.
+   * read-only, shown by its title. `preview`: the Markdown preview (`docs/editor.md` "Markdown preview"),
+   * read-only, drawn by the page from the window it is bound to (`previewOf`).
    * `lspTrace`: the LSP trace (`docs/editor-extensions.md` "The LSP
    * trace"), read-only, drawn by the page from the hosts' records.
+   * `files`: the file tree (`fileTree.ts`), drawn by the page.
    */
-  readonly kind: "file" | "untitled" | "page" | "list" | "preview" | "lspTrace";
+  readonly kind:
+    | "file"
+    | "untitled"
+    | "list"
+    | "preview"
+    | "lspTrace"
+    | "files";
   /**
    * A file's absolute path, normalised (`normalisePath`): on the
    * Workspace's machine, or in its container with `on`.
@@ -94,6 +93,11 @@ export interface BufferEntry {
    * `FileRef.on`. Absent: the machine's, as every other file is.
    */
   readonly on?: "toolchain";
+  /**
+   * A `preview`: the Editor window it is bound to, whose Markdown buffer
+   * it draws (`session/preview.ts`). It belongs to no buffer.
+   */
+  readonly previewOf?: WindowId;
   /** In the buffer list (`:ls`); `:bd` unlists. */
   readonly listed: boolean;
   /** It has a text model. Every buffer some window shows is loaded. */
@@ -112,16 +116,6 @@ export interface BufferEntry {
   readonly lastCursor?: Pos;
   /** A list's title, text and window (`kind: "list"` alone). */
   readonly list?: ListContent;
-  /** The extension and title of a page (`kind: "page"` alone). */
-  readonly page?: PageContent;
-}
-
-export interface TabPage {
-  readonly id: TabId;
-  readonly layout: LayoutNode;
-  readonly current: WindowId;
-  /** `CTRL-W p`'s window. */
-  readonly previous?: WindowId;
 }
 
 export interface Win {
@@ -141,15 +135,14 @@ export interface Session {
   /** The Workspace's folder: Vim's cwd, which `:ls` names files relative to. */
   readonly root: string;
   readonly buffers: ReadonlyMap<BufferNumber, BufferEntry>;
+  /** Every window, each the subject of one place of the layout tree. */
   readonly windows: ReadonlyMap<WindowId, Win>;
-  readonly tabPages: readonly TabPage[];
-  /** The index of the current tab page. */
-  readonly currentTab: number;
+  /** The window of the tree's focused place; none while no window is. */
+  readonly current?: WindowId;
   /** The next numbers to give: never lowered. */
   readonly next: {
     readonly buffer: BufferNumber;
     readonly window: WindowId;
-    readonly tab: TabId;
   };
 }
 
@@ -172,6 +165,13 @@ export type Effect =
     }
   /** The window is gone: dispose its engine and editor. */
   | { readonly type: "closeWindow"; readonly window: WindowId }
+  /**
+   * A pane command for the Workspace's layout tree (`pane …`'s words), for
+   * what a window's place does: a window made beside the current one, a
+   * place closed, the keyboard moved. The page sends it and holds the keys
+   * that follow until the tree's reading carries its result.
+   */
+  | { readonly type: "pane"; readonly words: readonly string[] }
   /**
    * Write the buffer to its file (F10, `:w`): main checks the hash the
    * buffer was read at first (`E949`), unless `force` (`:w!`). The page
@@ -293,12 +293,21 @@ export function isFailed(step: Step): boolean {
 
 // ---- reading ----------------------------------------------------------------------
 
-export function currentTabPage(session: Session): TabPage {
-  return session.tabPages[session.currentTab];
+export function currentWindowId(session: Session): WindowId {
+  const current = session.current;
+  if (current === undefined || !session.windows.has(current))
+    throw new Error("session: no window has the keyboard");
+  return current;
 }
 
-export function currentWindowId(session: Session): WindowId {
-  return currentTabPage(session).current;
+/** The selector of `window`'s place, for a `pane` effect's words. */
+export function paneOf(window: WindowId): string {
+  return `editor:${String(window)}`;
+}
+
+/** A `pane` effect. */
+export function pane(...words: string[]): Effect {
+  return { type: "pane", words };
 }
 
 export function windowOf(session: Session, window: WindowId): Win {
@@ -309,6 +318,13 @@ export function windowOf(session: Session, window: WindowId): Win {
 
 export function currentWindow(session: Session): Win {
   return windowOf(session, currentWindowId(session));
+}
+
+/** The window with the keyboard, if any has it (none before the page reads the tree, or with no Editor place). */
+export function currentWindowIfAny(session: Session): Win | undefined {
+  return session.current === undefined
+    ? undefined
+    : session.windows.get(session.current);
 }
 
 export function bufferOf(session: Session, buffer: BufferNumber): BufferEntry {
@@ -322,41 +338,21 @@ export function currentBuffer(session: Session): BufferEntry {
   return bufferOf(session, currentWindow(session).buffer);
 }
 
-/** The windows of one tab page, in Vim's order. */
-export function tabWindows(tab: TabPage): WindowId[] {
-  return windowsInOrder(tab.layout);
-}
-
-/** The index of the tab page `window` is in. */
-export function tabIndexOf(session: Session, window: WindowId): number {
-  const index = session.tabPages.findIndex((t) =>
-    windowsInOrder(t.layout).includes(window),
-  );
-  if (index < 0) {
-    throw new Error(`session: window ${String(window)} is in no tab page`);
-  }
-  return index;
-}
-
-/** The windows that show `buffer`, in every tab page: the current tab page's first, each in Vim's order. */
+/** The windows that show `buffer`: the current one first, then the others as they were made. */
 export function windowsShowing(
   session: Session,
   buffer: BufferNumber,
 ): WindowId[] {
-  const order = [
-    session.currentTab,
-    ...session.tabPages
-      .map((_, i) => i)
-      .filter((i) => i !== session.currentTab),
-  ];
-  return order.flatMap((i) =>
-    windowsInOrder(session.tabPages[i].layout).filter(
-      (w) => windowOf(session, w).buffer === buffer,
-    ),
-  );
+  const shows = [...session.windows.values()]
+    .filter((win) => win.buffer === buffer)
+    .map((win) => win.id);
+  const current = session.current;
+  return current !== undefined && shows.includes(current)
+    ? [current, ...shows.filter((one) => one !== current)]
+    : shows;
 }
 
-/** Some window of some tab page shows it (`a` in `:ls`). */
+/** Some window shows it (`a` in `:ls`). */
 export function isShown(session: Session, buffer: BufferNumber): boolean {
   for (const win of session.windows.values()) {
     if (win.buffer === buffer) return true;
@@ -382,13 +378,6 @@ export function cursorsFor(
 
 // ---- names --------------------------------------------------------------------------
 
-/** The name Vim gives a buffer without a file. */
-export const NO_NAME = "[無名]";
-
-/** The Markdown preview's name (`:ls`, its tab and window title). */
-export const PREVIEW_NAME = "Markdown プレビュー";
-export const LSP_TRACE_NAME = "LSP トレース";
-
 /** `path` absolute (relative ones are from `root`), with `.` `..` and doubled `/` gone. */
 export function normalisePath(root: string, path: string): string {
   const full = path.startsWith("/") ? path : `${root}/${path}`;
@@ -400,9 +389,6 @@ export function normalisePath(root: string, path: string): string {
   }
   return `/${parts.join("/")}`;
 }
-
-/** How a container file is named: `:e container:/etc/hosts`, and its buffer's name. */
-export const CONTAINER_PREFIX = "container:";
 
 /** A file buffer's `FileRef`: its side and its path. */
 export function fileRefOf(
@@ -419,23 +405,9 @@ export function machinePath(
   return entry?.on === undefined ? entry?.path : undefined;
 }
 
-/**
- * The name `:ls` shows and `:b {name}` matches: a file relative to the root
- * when it is under it; a container file as `:e` takes it,
- * `container:/etc/hosts`.
- */
+/** A buffer's name (`bufferTitle`, the one rule main reads kept windows by). */
 export function bufferName(session: Session, entry: BufferEntry): string {
-  if (entry.list !== undefined) return entry.list.title;
-  if (entry.page !== undefined) return entry.page.title;
-  if (entry.kind === "preview") return PREVIEW_NAME;
-  if (entry.kind === "lspTrace") return LSP_TRACE_NAME;
-  if (entry.path === undefined) return NO_NAME;
-  if (entry.on === "toolchain") return `${CONTAINER_PREFIX}${entry.path}`;
-  const root = normalisePath("/", session.root);
-  const prefix = root === "/" ? "/" : `${root}/`;
-  return entry.path.startsWith(prefix)
-    ? entry.path.slice(prefix.length)
-    : entry.path;
+  return bufferTitle(entry, normalisePath("/", session.root));
 }
 
 // ---- changing (for the operations of this folder) -----------------------------------
@@ -450,15 +422,6 @@ export function withWindow(session: Session, win: Win): Session {
   const windows = new Map(session.windows);
   windows.set(win.id, win);
   return { ...session, windows };
-}
-
-export function withTab(
-  session: Session,
-  index: number,
-  tab: TabPage,
-): Session {
-  const tabPages = session.tabPages.map((t, i) => (i === index ? tab : t));
-  return { ...session, tabPages };
 }
 
 /** `buffer` loaded, with the effect that loads it when it was not. */
@@ -493,7 +456,7 @@ export function addEntry(
   };
 }
 
-/** A new window entry showing `buffer` (not yet in any layout). */
+/** A new window entry showing `buffer` (not yet any place's). */
 export function addWindow(
   session: Session,
   win: Omit<Win, "id">,
@@ -509,39 +472,16 @@ export function addWindow(
 // ---- the empty editor ---------------------------------------------------------------
 
 /**
- * A session with one tab page and one window on an empty untitled buffer:
- * the start, and what `:qa` returns to (`quitAll`). `next` carries on from
- * `after`, so no number is given twice.
+ * A session with no buffer and no window: the start, and what `:qa` leaves
+ * (`quitAll`). A window comes with the first place the tree makes for one
+ * (`openWindow`). `next` carries on from `after`, so no number is given
+ * twice.
  */
 export function emptySession(root: string, after?: Session["next"]): Step {
-  const next = after ?? { buffer: 1, window: 1, tab: 1 };
-  const buffer = next.buffer;
-  const window = next.window;
-  const session: Session = {
+  return ok({
     root,
-    buffers: new Map([
-      [
-        buffer,
-        {
-          number: buffer,
-          kind: "untitled",
-          listed: true,
-          loaded: true,
-          modified: false,
-        },
-      ],
-    ]),
-    windows: new Map([
-      [window, { id: window, buffer, cursorsByBuffer: new Map() }],
-    ]),
-    tabPages: [
-      { id: next.tab, layout: { kind: "window", window }, current: window },
-    ],
-    currentTab: 0,
-    next: { buffer: buffer + 1, window: window + 1, tab: next.tab + 1 },
-  };
-  return ok(session, [
-    { type: "loadBuffer", buffer },
-    { type: "openWindow", window },
-  ]);
+    buffers: new Map(),
+    windows: new Map(),
+    next: after ?? { buffer: 1, window: 1 },
+  });
 }

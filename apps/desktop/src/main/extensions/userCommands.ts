@@ -39,7 +39,7 @@ export const USER_COMMANDS_FILE = "commands.ts";
 /**
  * What the person's commands may do: read and edit the Workspace's
  * buffers, ask and tell the person, write the clipboard, open a URL, run
- * in the Workspace's terminal. Never this Mac's files, programs or network
+ * in the Workspace's terminal, lay out its panes (`pane …`). Never this Mac's files, programs or network
  * (`host.*`), its secrets, its clipboard's contents, other Workspaces or
  * the Agents.
  */
@@ -50,6 +50,7 @@ export const USER_CAPABILITIES: readonly Capability[] = [
 	"editor.read",
 	"editor.write",
 	"terminal",
+	"layout",
 	"clipboard.write",
 	"browser.open",
 	"settings.read",

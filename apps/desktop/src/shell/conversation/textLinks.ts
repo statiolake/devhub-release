@@ -13,10 +13,9 @@
  * link, so this side leans towards asking — a word that is not a file costs
  * one line of a batched `test -f` — and never towards guessing a link itself.
  *
- * **References.** `#12` and `owner/repo#12`, which GitHub itself links. A
- * reference needs no second gate: `owner/repo#12` names its repository, and a
- * bare `#12` is a link only when the Agent's Workspace has a GitHub repository
- * to number it in (`issueLinks.tsx`).
+ * **References.** `#12`, `repo#12` and `owner/repo#12`, by the one grammar
+ * of `model/issueReferences.ts`, which also says which repository each means
+ * (or none: then it is drawn as the text it is).
  *
  * The rule, which `docs/agent-gui.md` states for the person:
  *
@@ -29,11 +28,13 @@
  *   (`docs/設計.md`) is whole.
  * - A word with `://` in it is a URL, and nothing in it is either kind: a
  *   `#12` in a URL is the URL's.
- * - A reference is `#` and a number, with `owner/repo` before it or not, not
- *   run on from a letter, digit, `/`, `.`, `#`, `&` or `@` before it
- *   (`PR#12`, `a.ts#12`, `&#12;`) nor into one after it (`#12a`). Anything
- *   else, CJK included, may stand either side: `#12を` is `#12`. A word with a
- *   reference in it is not also looked through for a path.
+ * - A reference is `#` and a number, with `repo` or `owner/repo` before it or
+ *   not, not run on from `/`, `.`, `#`, `&`, `@` or `-` before it
+ *   (`a/b/c#12`, `&#12;`) nor into a letter or digit after it (`#12a`).
+ *   Anything else, CJK included, may stand either side: `#12を` is `#12`.
+ *   `PR#12` and `a.ts#12` are spelled as `repo#12` and are links only when a
+ *   clone of that name is known. A word with a reference in it is not also
+ *   looked through for a path.
  * - A path has no `:` in it: the first colon starts its position. `:12`,
  *   `:12:5` and `:12-20` are a line, a line and column, and a range of lines;
  *   GitHub's `#L12` and `#L12-L20` are the same line and range. Whatever
@@ -45,6 +46,11 @@
  */
 
 import type { FileRange } from "../../ipc/conversation";
+import {
+  issueReferencesInWord,
+  LINK_WORD,
+  type WrittenRepository,
+} from "../../model/issueReferences";
 
 /** A path as the text spells it, and where it points in the file. */
 export interface PathCandidate {
@@ -62,10 +68,8 @@ export interface PathSpan extends PathCandidate {
 
 /** An Issue or pull request, as the text names it. */
 export interface IssueReference {
-  /** `owner/repo` as written, or `undefined` for a bare `#12`. */
-  readonly repository:
-    | { readonly owner: string; readonly repository: string }
-    | undefined;
+  /** `owner/repo` or `repo` as written, or `undefined` for a bare `#12`. */
+  readonly repository: WrittenRepository;
   readonly number: number;
 }
 
@@ -120,14 +124,6 @@ export function sigilSpans(text: string): readonly SigilSpan[] {
   }));
 }
 
-/**
- * Everything that ends a word, a path's included: what ends a URL too
- * (`model/urlText.ts`) — CJK punctuation and full-width forms, and the
- * other punctuation and symbols (`’ “” … → │`) — beside ASCII's own.
- */
-const WORD =
-  /[^\s"'`<>()[\]{},;|=*?\u2010-\u2bff\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gu;
-
 /** A letter of a script a sentence runs on in with no space: Japanese, Chinese, Korean. */
 const CJK_LETTER =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -149,14 +145,6 @@ const POSITION =
 const FILE_NAME = /^\.?[\w@+.-]*[A-Za-z][\w@+.-]*\.[A-Za-z0-9]{1,12}$/u;
 
 /**
- * `#12` or `owner/repo#12`, inside a word. The owner is GitHub's spelling of a
- * login (letters, digits, single hyphens); the repository is GitHub's of a
- * name.
- */
-const ISSUE =
-  /(?<![\w./#&@-])(?:(?<owner>[A-Za-z0-9](?:-?[A-Za-z0-9])*)\/(?<repository>[\w.-]+))?#(?<number>[1-9]\d{0,9})(?!\w)/gu;
-
-/**
  * Every link candidate in `text`, in order, none overlapping. `sigils`: also
  * `%N` and `!N` — in an Agent's prose, not in code or a command's output,
  * where `%12` is as likely tmux's pane and `!12` the shell's history.
@@ -166,7 +154,7 @@ export function linkSpans(
   options: { readonly sigils?: boolean } = {},
 ): readonly LinkSpan[] {
   const spans: LinkSpan[] = [];
-  for (const match of text.matchAll(WORD)) {
+  for (const match of text.matchAll(LINK_WORD)) {
     const word = match[0];
     if (word.includes("://")) continue;
     const refs: LinkSpan[] = [
@@ -190,19 +178,13 @@ export function linkSpans(
 }
 
 function issueSpans(word: string, start: number): readonly IssueSpan[] {
-  return [...word.matchAll(ISSUE)].map((match) => {
-    const { owner, repository, number } = match.groups ?? {};
-    return {
-      kind: "issue",
-      repository:
-        owner !== undefined && repository !== undefined
-          ? { owner, repository }
-          : undefined,
-      number: Number(number),
-      start: start + match.index,
-      end: start + match.index + match[0].length,
-    };
-  });
+  return issueReferencesInWord(word, start).map((one) => ({
+    kind: "issue",
+    repository: one.repository,
+    number: one.number,
+    start: one.start,
+    end: one.end,
+  }));
 }
 
 function pathSpanOf(word: string, start: number): PathSpan | undefined {

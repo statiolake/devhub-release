@@ -1,0 +1,1053 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Status bar — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+    <style>
+      .sb-pair {
+        display: grid;
+        grid-template-columns: repeat(2, max-content);
+        gap: 0 32px;
+      }
+      .sb-pair > figure {
+        margin: 0;
+      }
+      .sb-pair figcaption,
+      .sb-one figcaption {
+        max-width: 720px;
+        color: var(--secondary);
+        font-size: 13px;
+        line-height: 20px;
+      }
+      .sb-one {
+        margin: 0;
+      }
+      .sb-states {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 24px;
+        align-items: flex-end;
+        padding: 16px;
+        background: var(--chrome);
+      }
+      .sb-states > div {
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+        color: var(--secondary);
+        font-size: 11px;
+        line-height: 16px;
+      }
+      .sb-states .dh-statusbar {
+        padding: 0;
+      }
+    </style>
+  </head>
+  <body data-full>
+    <main>
+      <h1>Status bar</h1>
+      <p class="lead">
+        One status bar for the window. Each page registers its items, and the
+        bar shows the items of the page that has the keys. No pane has a status
+        line of its own, and no page has a bar at its top.
+      </p>
+      <ul class="notes">
+        <li>
+          <b>Why one.</b> A status line inside a split pane is short, sits at a
+          different height in every pane and is read against whatever that pane
+          shows. One bar is always in the same place and is as wide as the panes
+          together.
+        </li>
+        <li>
+          <b>One mechanism for every kind of page</b>: DevHub’s own (the Editor,
+          a conversation, the Orchestrator’s plan) and, with extension API 5, an
+          extension’s page. A page describes its items; DevHub draws them.
+        </li>
+        <li>
+          <b>The bar is the frame’s</b>: what it shows is the page’s, where and
+          how it is drawn is DevHub’s. A page never draws a status line, a
+          counts bar or a floating status of its own.
+        </li>
+        <li>
+          <b>An item is a state, not a sentence</b>: an icon and a word or a
+          count. The detail is its tooltip; pressing it runs a command.
+        </li>
+      </ul>
+
+      <h2>Place</h2>
+      <p>
+        On the chrome, at the window’s bottom edge, across the pane area: a line
+        of the frame, as the tab strip is over the cards. No ground of its own,
+        no line, no corners. It is not a card: only pages are cards.
+      </p>
+      <table class="spec">
+        <tr>
+          <th>Part</th>
+          <th>Spec</th>
+        </tr>
+        <tr>
+          <td>Height</td>
+          <td>
+            <code>--statusline-height</code> (24): a 16 line and 4 above and
+            below.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            From the lowest card’s bottom edge to the window’s bottom edge
+          </td>
+          <td class="num">
+            <b>32</b> = the gap (8) + the bar (24). Never 8 + 24 + 8.
+          </td>
+        </tr>
+        <tr>
+          <td>An item’s box (20 high)</td>
+          <td>
+            2 inside the bar: 10 under the card, 2 over the window’s edge. Its
+            text line (16): 12 under the card, 4 over the edge.
+          </td>
+        </tr>
+        <tr>
+          <td>Left and right</td>
+          <td>
+            Padded by the inset: the first item’s box starts on the cards’ left
+            edge and the last ends on their right edge; ink starts on the gutter
+            (16), as in every region. The Sidebar keeps its own foot beside it.
+          </td>
+        </tr>
+        <tr>
+          <td><b>Always there, at one height</b></td>
+          <td>
+            The bar is present whatever has the keys, so
+            <b
+              >no pane ever changes size when the keys go from one kind of page
+              to another</b
+            >. With no items it is empty chrome.
+          </td>
+        </tr>
+      </table>
+      <div class="window-scroll">
+        <div class="sb-pair">
+          <figure>
+            <div class="window-frame" id="a-editor"></div>
+            <figcaption>
+              The Editor has the keys: its mode and branch from the left;
+              problems, position, language and its language server from the
+              right. The other Editor pane shows only its hollow caret.
+            </figcaption>
+          </figure>
+          <figure>
+            <div class="window-frame" id="a-plan"></div>
+            <figcaption>
+              The plan has the keys: the counts from the left, the run mode and
+              GitHub from the right. The plan has no bar at its top; its first
+              node is at the card’s inset, on the handle’s line.
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+      <p>
+        Two other placements were drawn and not taken: one card across the pane
+        area, and two small cards. Both cost 40 where this costs 32, put ink 2
+        off the gutter, and made a card of something that is not a page.
+      </p>
+
+      <h2>Which page</h2>
+      <table class="spec">
+        <tr>
+          <th>Where the keys are</th>
+          <th>What the bar shows</th>
+        </tr>
+        <tr>
+          <td>A pane</td>
+          <td>
+            The items of that pane’s top page. A page under it in the stack
+            shows nothing.
+          </td>
+        </tr>
+        <tr>
+          <td>The Sidebar, a picker, a dialog, a menu, the bar itself</td>
+          <td>
+            Still the items of the pane that had the keys: it is the pane that
+            gets them back.
+          </td>
+        </tr>
+        <tr>
+          <td>Another window (this one is not key)</td>
+          <td>The same items; nothing dims.</td>
+        </tr>
+        <tr>
+          <td>A window with no pane</td>
+          <td>Nothing. The bar keeps its height.</td>
+        </tr>
+        <tr>
+          <td>A zoomed pane, a narrow window, a locked tab</td>
+          <td>No difference: the bar is there, at its height.</td>
+        </tr>
+        <tr>
+          <td>Settings (a window of its own), the phone’s page</td>
+          <td>No bar: neither has panes.</td>
+        </tr>
+      </table>
+      <p>
+        The bar is always present, so no pane moves or changes size when the
+        keys go from a page with items to one without.
+      </p>
+
+      <h2>What a page registers</h2>
+      <table class="spec">
+        <tr>
+          <th>Field</th>
+          <th>What it is</th>
+        </tr>
+        <tr>
+          <td><code>id</code></td>
+          <td>
+            Stable for the page. An item whose <code>id</code> stays is changed
+            in place, not replaced.
+          </td>
+        </tr>
+        <tr>
+          <td><code>side</code></td>
+          <td>
+            <code>left</code>: what the page is and its state (its mode, its
+            title, its branch, the counts that call the person).
+            <code>right</code>: where the caret is and what the content is
+            (problems, position, language, a connection), and every switch and
+            option of the page (a toggle, a choice of mode), quiet at rest.
+          </td>
+        </tr>
+        <tr>
+          <td><code>order</code></td>
+          <td>
+            Within its side, counted from the outer edge: the lowest is first on
+            the left and last on the right.
+          </td>
+        </tr>
+        <tr>
+          <td><code>icon</code></td>
+          <td>
+            Optional. One glyph (12), a status mark from the one vocabulary, or
+            a disc (8) for a mode or a connection.
+          </td>
+        </tr>
+        <tr>
+          <td><code>text</code> or <code>count</code></td>
+          <td>
+            A word, a count, or both. Never a sentence. A count is in tabular
+            figures.
+          </td>
+        </tr>
+        <tr>
+          <td><code>tone</code></td>
+          <td>Optional: a severity or a status. It colours the icon only.</td>
+        </tr>
+        <tr>
+          <td><code>tooltip</code></td>
+          <td>
+            The detail, in words. Required: it is also the item’s name for a
+            screen reader.
+          </td>
+        </tr>
+        <tr>
+          <td><code>press</code></td>
+          <td>
+            Optional: a command. Typically it opens the picker. An item with a
+            state that is on or off is a toggle and says which.
+          </td>
+        </tr>
+      </table>
+      <p>
+        A page registers when it is made and updates its items as its state
+        changes; it does not know whether they are shown. DevHub draws no item
+        of its own in the bar: what is true of the window is in the title bar.
+      </p>
+
+      <h2>The item</h2>
+      <div class="stage" data-pad="none">
+        <div class="dh sb-states">
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [{ icon: "branch", text: "design-spec" }],
+                }),
+              );
+            </script>
+            Rest
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "branch", text: "design-spec", state: "hover" },
+                  ],
+                }),
+              );
+            </script>
+            Under the pointer
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "branch", text: "design-spec", state: "pressed" },
+                  ],
+                }),
+              );
+            </script>
+            Pressed
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "branch", text: "design-spec", state: "focus" },
+                  ],
+                }),
+              );
+            </script>
+            With the keys
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "eye", text: "リーダーの報告を隠す", on: false },
+                  ],
+                }),
+              );
+            </script>
+            A toggle, off
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "eye", text: "リーダーの報告を隠す", on: true },
+                  ],
+                }),
+              );
+            </script>
+            A toggle, on
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({ left: [{ text: "ノーマル", mode: true }] }),
+              );
+            </script>
+            A mode
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { text: "スクロールバック", mode: true },
+                    { text: "スクロールバック · ビジュアル", mode: true },
+                    { text: "スクロールバック · ビジュアル 行", mode: true },
+                  ],
+                }),
+              );
+            </script>
+            A terminal’s scrollback mode: one of these is shown
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "terminal", text: "zsh · devhub" },
+                    { icon: "terminal", text: "zsh · api-gateway · build-01" },
+                  ],
+                }),
+              );
+            </script>
+            A terminal’s title; on a remote Workspace
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    {
+                      icon: "broadcast",
+                      tone: "warning",
+                      text: "ブロードキャスト",
+                    },
+                  ],
+                }),
+              );
+            </script>
+            Broadcasting
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { icon: "error", tone: "error", count: 3 },
+                    { icon: "warning", tone: "warning", count: 12 },
+                  ],
+                }),
+              );
+            </script>
+            A tone: a severity
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [{ mark: "waiting", text: "回答待ち", count: 2 }],
+                }),
+              );
+            </script>
+            A tone: a status, with a count
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [{ mark: "working", text: "メンバー", count: "4/4" }],
+                }),
+              );
+            </script>
+            Working
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { dot: "full", text: "Full" },
+                    { dot: "saving", text: "Saving" },
+                    { dot: "off", text: "Off" },
+                  ],
+                }),
+              );
+            </script>
+            The run mode: one of these is shown
+          </div>
+          <div>
+            <script>
+              DH.put(
+                DH.statusbar({
+                  left: [
+                    { dot: "active", text: "GitHub" },
+                    { dot: "backing-off", text: "GitHub" },
+                    { dot: "idle", text: "GitHub" },
+                  ],
+                }),
+              );
+            </script>
+            A connection: active, backing off, idle
+          </div>
+        </div>
+      </div>
+      <table class="spec">
+        <tr>
+          <th>Part</th>
+          <th>Spec</th>
+        </tr>
+        <tr>
+          <td>Box</td>
+          <td>
+            <code>--control-height-small</code> (20) high, padded
+            <code>--space-2</code>, <code>--radius-small</code>; items
+            <code>--space-1</code> apart, as controls in any bar. The icon is
+            <code>--space-1</code> from the word.
+          </td>
+        </tr>
+        <tr>
+          <td>Text</td>
+          <td>
+            <code>--text-small</code> on a 16 leading, <code>--secondary</code>.
+            A count’s figures are <code>--primary</code> semibold. The Editor’s
+            mode is <code>--primary</code> medium.
+          </td>
+        </tr>
+        <tr>
+          <td>States</td>
+          <td>
+            The hit target’s, restated nowhere: the wash under the pointer, the
+            strong wash pressed, the focus edge (2, inward) with the keys. An
+            item without <code>press</code> has none of them.
+          </td>
+        </tr>
+        <tr>
+          <td>A toggle that is on</td>
+          <td>
+            Lit, as every control that is on:
+            <code>--selection-focused</code> under the accent. Off, it is an
+            item at rest.
+          </td>
+        </tr>
+        <tr>
+          <td>Tone</td>
+          <td>
+            On the icon alone. Words and figures stay in the two inks that carry
+            text: a status colour as text on the wash falls under 4.5:1 in
+            DevHub Light (see Contrast).
+          </td>
+        </tr>
+        <tr>
+          <td>What it opens</td>
+          <td>
+            The picker opens where the picker opens. A tooltip, or a card of the
+            item’s own (GitHub’s), hangs over the item,
+            <code>--space-2</code> above the bar, ending on the item’s outer
+            edge.
+          </td>
+        </tr>
+        <tr>
+          <td>Short of room</td>
+          <td>
+            An item leaves whole, never cut in a word: first the last of the
+            left, then the first of the right, alternately inward to outward.
+            The first item of the left never leaves.
+          </td>
+        </tr>
+      </table>
+
+      <h2>Each kind of page</h2>
+      <table class="spec">
+        <tr>
+          <th>Page</th>
+          <th>From the left</th>
+          <th>From the right</th>
+        </tr>
+        <tr>
+          <td>Editor window</td>
+          <td>The mode; the branch.</td>
+          <td>
+            Problems (only when there are any); the position; the language; one
+            item a language server (its name and state icon), or one
+            <code>言語サーバー N</code> item for more than two without a command
+            of their own. A status item an extension’s server contributes is one
+            of these.
+          </td>
+        </tr>
+        <tr>
+          <td>Terminal</td>
+          <td>
+            Its mode: <code>ノーマル</code> while the keys go to the program; in
+            scrollback mode <code>スクロールバック</code>, and with a selection
+            begun <code>スクロールバック · ビジュアル</code> (by characters) or
+            <code>スクロールバック · ビジュアル 行</code> (by lines). Then its
+            title, as its tab says it: the terminal glyph, the shell and the
+            folder, and on a remote Workspace the host. While its tab
+            broadcasts: the broadcast glyph in the warning tone and
+            <code>ブロードキャスト</code>, which turns it off when pressed.
+          </td>
+          <td>Nothing.</td>
+        </tr>
+        <tr>
+          <td>Agent conversation</td>
+          <td>Nothing.</td>
+          <td>
+            Its switches as toggles, quiet at rest:
+            <code>リーダーの報告を隠す</code>, and direct talk on an Agent the
+            Orchestrator runs. Nothing lies over the conversation’s text.
+          </td>
+        </tr>
+        <tr>
+          <td>Orchestrator plan</td>
+          <td>
+            <code>回答待ち N</code> with the asking mark (at 0: no tone, the
+            figure in <code>--secondary</code>); <code>メンバー a/b</code>;
+            <code>リーダー a/b</code>. A count pressed goes to the next node in
+            that state. How many are queued is in the tooltip.
+          </td>
+          <td>
+            The run mode: one item showing the current mode (its disc and
+            <code>Full</code>, <code>Saving</code> or <code>Off</code>), which
+            opens the picker on the three modes. GitHub: its disc and the word,
+            which opens its card.
+          </td>
+        </tr>
+        <tr>
+          <td>Browser</td>
+          <td colspan="2">
+            Nothing. Load state, zoom and the container are said in its toolbar
+            and its tab groups, beside the address they are about.
+          </td>
+        </tr>
+        <tr>
+          <td>An extension’s page (API 5)</td>
+          <td colspan="2">What it registers, through the same contract.</td>
+        </tr>
+      </table>
+      <p>
+        <b>The plan’s “+” (a new request) is an action, not a state.</b> It
+        leaves the page: it is a command in the palette, with its key shown on
+        its row. So the plan has no bar at all, and the graph starts at the
+        card’s inset.
+      </p>
+      <p>
+        <b>The mode is first on the left, on every page that has modes.</b> It
+        is one slot with one look (<code>--primary</code> medium, no ground of
+        its own): the Editor’s mode and the terminal’s are the same item, and a
+        page of an extension that has modes puts its mode there. A page without
+        modes (a conversation, the plan) starts with its next item. The words
+        are the app’s names for the modes.
+      </p>
+      <div class="window-scroll">
+        <div class="sb-pair">
+          <figure>
+            <div class="window-frame" id="p-conv"></div>
+            <figcaption>
+              A conversation has the keys. Its switch is an item on the right,
+              as every switch and option is; here it is on.
+            </figcaption>
+          </figure>
+          <figure>
+            <div class="window-frame" id="p-term"></div>
+            <figcaption>
+              A terminal has the keys: its mode, then its title as its tab says
+              it. The bar is never empty under a terminal.
+            </figcaption>
+          </figure>
+          <figure>
+            <div class="window-frame" id="p-copy"></div>
+            <figcaption>
+              The same terminal in scrollback mode with lines selected: only the
+              mode item changes.
+            </figcaption>
+          </figure>
+          <figure>
+            <div class="window-frame" id="p-cast"></div>
+            <figcaption>
+              The tab broadcasts: what is typed in one terminal goes to every
+              terminal of the tab. The focused terminal’s items say so; each
+              other terminal that receives has the warning’s edge and the
+              broadcast mark at its handle’s place. Pressing the item turns
+              broadcasting off.
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <h2>Motion</h2>
+      <table class="spec">
+        <tr>
+          <th>Change</th>
+          <th>What moves</th>
+          <th>Time</th>
+          <th>Reduced motion</th>
+        </tr>
+        <tr>
+          <td>The keys go to a pane of another page</td>
+          <td>
+            The old page’s items fade out as the new page’s fade in, in place.
+            Nothing travels. An item with the same <code>id</code> on the same
+            page is not touched.
+          </td>
+          <td><code>--motion-fast</code></td>
+          <td>At once</td>
+        </tr>
+        <tr>
+          <td>A count changes</td>
+          <td>
+            The old number fades out and the new fades in, in the same box (the
+            <code>Count</code> roll); the box takes its new width at once.
+          </td>
+          <td><code>--motion-fast</code></td>
+          <td>At once</td>
+        </tr>
+        <tr>
+          <td>A toggle turns on or off; a tone changes</td>
+          <td>The ground and the ink turn in place.</td>
+          <td><code>--motion-fast</code></td>
+          <td>Stays (a colour)</td>
+        </tr>
+        <tr>
+          <td>An item is added to or removed from a shown page</td>
+          <td>It fades; its neighbours take their places at once.</td>
+          <td><code>--motion-fast</code></td>
+          <td>At once</td>
+        </tr>
+      </table>
+      <p>
+        Keys act at once: the new page’s items take a press or a command from
+        the first frame, while the old ones are still fading.
+      </p>
+
+      <h2>Accessibility</h2>
+      <ul>
+        <li>
+          The bar is a toolbar (<code>role="toolbar"</code>) named for the page
+          it shows. It is not a live region (<code>role="status"</code>): a
+          caret’s position must not be read out as it moves. A change the person
+          must hear is a notice.
+        </li>
+        <li>
+          The command <code>ステータスバーへ移動</code> (Focus the Status Bar)
+          puts the keys on its first item. Left and Right move between items;
+          Return or Space presses; Escape gives the keys back to the pane. It is
+          one stop for Tab.
+        </li>
+        <li>
+          An item’s name is its word and its tooltip; a count is read with its
+          word; a toggle is a switch and says on or off. A tone is never the
+          only sign: the mark has a shape of its own and the item a word.
+        </li>
+      </ul>
+      <h3>Contrast, measured</h3>
+      <table class="spec">
+        <tr>
+          <th>What</th>
+          <th>DevHub Light</th>
+          <th>DevHub Dark</th>
+          <th>Needs</th>
+        </tr>
+        <tr>
+          <td>Item text (<code>--secondary</code>) on the chrome</td>
+          <td class="num">5.01</td>
+          <td class="num">4.97</td>
+          <td class="num">4.5</td>
+        </tr>
+        <tr>
+          <td>… under the pointer (<code>--wash</code>)</td>
+          <td class="num">4.73</td>
+          <td class="num">4.85</td>
+          <td class="num">4.5</td>
+        </tr>
+        <tr>
+          <td>… pressed (<code>--wash-strong</code>)</td>
+          <td class="num">4.50</td>
+          <td class="num">4.57</td>
+          <td class="num">4.5</td>
+        </tr>
+        <tr>
+          <td>A count, the mode (<code>--primary</code>) on the chrome</td>
+          <td class="num">14.43</td>
+          <td class="num">10.53</td>
+          <td class="num">4.5</td>
+        </tr>
+        <tr>
+          <td>
+            A toggle that is on (the accent on <code>--selection-focused</code>)
+          </td>
+          <td class="num">5.01</td>
+          <td class="num">7.34</td>
+          <td class="num">4.5</td>
+        </tr>
+        <tr>
+          <td>
+            The asking mark (<code>--status-waiting</code>) on the chrome;
+            pressed
+          </td>
+          <td class="num">4.86; 3.82</td>
+          <td class="num">5.40; 4.47</td>
+          <td class="num">3 (a mark)</td>
+        </tr>
+        <tr>
+          <td>The weakest mark (<code>--status-done</code>), pressed</td>
+          <td class="num">3.51</td>
+          <td class="num">4.87</td>
+          <td class="num">3 (a mark)</td>
+        </tr>
+        <tr>
+          <td>
+            A status colour as text, under the pointer (why a tone is not on
+            words)
+          </td>
+          <td class="num">3.97 to 4.36</td>
+          <td class="num">5.01 to 10.14</td>
+          <td class="num">4.5</td>
+        </tr>
+        <tr>
+          <td>The focus edge on the chrome</td>
+          <td class="num">6.73</td>
+          <td class="num">10.13</td>
+          <td class="num">3</td>
+        </tr>
+      </table>
+      <p>
+        The disc of <code>Off</code> and of an idle connection is
+        <code>--tertiary</code> (2.3:1): it says “nothing here”, as a disabled
+        thing does, and the word beside it says the same.
+      </p>
+
+      <h2>What goes</h2>
+      <table class="spec">
+        <tr>
+          <th>Was</th>
+          <th>Now</th>
+        </tr>
+        <tr>
+          <td>
+            The Editor window’s status line: its last line, with a soft divider
+            over it
+          </td>
+          <td>
+            Gone. Its items are the Editor’s items in the bar. The Editor’s card
+            is code down to its inset.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            The mode dimmed to <code>--tertiary</code> in an Editor pane without
+            the keys
+          </td>
+          <td>
+            Gone with the line. A pane without the keys shows it by its hollow
+            caret and by having no focus edge.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            A page’s status bar: a bar floating at the card’s top left, the pair
+            of the handle
+          </td>
+          <td>
+            Gone, with the rule for where the two meet. The handle is alone on
+            its line.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            The plan’s header: the request button, the mode control and the
+            GitHub pill at the card’s top
+          </td>
+          <td>Gone. A command; an item; an item.</td>
+        </tr>
+        <tr>
+          <td>The conversation’s switches over its text</td>
+          <td>Gone. Toggles in the bar.</td>
+        </tr>
+      </table>
+      <div class="pair">
+        <figure data-dont>
+          <div class="stage" data-pad="none">
+            <div
+              class="dh"
+              style="
+                display: flex;
+                width: 100%;
+                height: 130px;
+                padding: 8px;
+                gap: 8px;
+                background: var(--chrome);
+              "
+            >
+              <div class="dh-pane">
+                <div class="dh-page">
+                  <script>
+                    DH.put(DH.editor({ lines: 2, current: 1 }));
+                  </script>
+                  <div
+                    class="dh-statusbar"
+                    style="border-top: 1px solid var(--line-soft)"
+                  >
+                    <script>
+                      DH.put(
+                        DH.statusItem({ text: "ノーマル", mode: true }) +
+                          '<span class="dh-grow"></span>' +
+                          DH.statusItem({ text: "42:14" }),
+                      );
+                    </script>
+                  </div>
+                </div>
+              </div>
+              <div class="dh-pane">
+                <div class="dh-page">
+                  <script>
+                    DH.put(DH.editor({ lines: 2, current: 0 }));
+                  </script>
+                  <div
+                    class="dh-statusbar"
+                    style="border-top: 1px solid var(--line-soft)"
+                  >
+                    <script>
+                      DH.put(
+                        DH.statusItem({ text: "挿入", mode: true }) +
+                          '<span class="dh-grow"></span>' +
+                          DH.statusItem({ text: "41:9" }),
+                      );
+                    </script>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            <b>Don’t</b>Give a pane a status line of its own: one per pane, each
+            at its own height and width.
+          </figcaption>
+        </figure>
+        <figure>
+          <div class="stage" data-pad="none">
+            <div
+              class="dh"
+              style="
+                display: flex;
+                flex-direction: column;
+                width: 100%;
+                height: 130px;
+                background: var(--chrome);
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  flex: 1;
+                  min-height: 0;
+                  gap: 8px;
+                  padding: 8px;
+                "
+              >
+                <div class="dh-pane" data-focused>
+                  <div class="dh-page">
+                    <script>
+                      DH.put(DH.editor({ lines: 2, current: 1 }));
+                    </script>
+                  </div>
+                </div>
+                <div class="dh-pane">
+                  <div class="dh-page">
+                    <script>
+                      DH.put(DH.editor({ lines: 2, current: 0 }));
+                    </script>
+                  </div>
+                </div>
+              </div>
+              <script>
+                DH.put(
+                  DH.statusbar({
+                    left: [{ text: "ノーマル", mode: true }],
+                    right: [{ text: "42:14" }],
+                  }),
+                );
+              </script>
+            </div>
+          </div>
+          <figcaption>
+            <b>Do</b>One bar under the panes, for the pane that has the keys.
+          </figcaption>
+        </figure>
+      </div>
+    </main>
+    <script>
+      const {
+        win,
+        tabsWith,
+        split,
+        pane,
+        term,
+        editor,
+        conversation,
+        graph,
+        items,
+      } = DH;
+      const W = 1120;
+      const H = 600;
+      const editorBody = () =>
+        split("row", [
+          pane(editor({ diagnostic: 9, current: 6 }), {
+            focused: true,
+            grow: 1.3,
+          }),
+          split("column", [
+            pane(term("git")),
+            pane(editor({ lines: 8, current: 2, from: 12 })),
+          ]),
+        ]);
+      const planBody = () =>
+        split("row", [
+          pane(graph({ pinned: 38, still: true }), {
+            focused: true,
+            grow: 1.3,
+            handle: { at: "rest", locked: true },
+          }),
+          pane(conversation({ done: true })),
+        ]);
+      const editorWin = () =>
+        win({
+          width: W,
+          height: H,
+          tabs: tabsWith(1),
+          body: editorBody(),
+          status: items.editor({ problems: 1 }),
+        });
+      const planWin = () =>
+        win({
+          width: W,
+          height: H,
+          title: "Orchestrator — DevHub",
+          sidebarOptions: { selected: "orch", lanes: true },
+          tabs: [
+            {
+              icon: "orchestrator",
+              label: "Orchestrator",
+              current: true,
+              locked: true,
+            },
+            { icon: "terminal", label: "zsh", detail: "devhub" },
+          ],
+          body: planBody(),
+          status: items.plan(),
+        });
+      const put = (id, html) => (document.getElementById(id).innerHTML = html);
+      put("a-editor", editorWin());
+      put("a-plan", planWin());
+      put(
+        "p-conv",
+        win({
+          width: W,
+          height: H,
+          tabs: tabsWith(2),
+          body: split("row", [
+            pane(conversation({ done: true, focused: true }), {
+              focused: true,
+              grow: 1.4,
+            }),
+            pane(term("test")),
+          ]),
+          status: items.conversation({ hiding: true }),
+        }),
+      );
+      const termWin = (status, cast) =>
+        win({
+          width: W,
+          height: H,
+          tabs: tabsWith(0),
+          body: split("row", [
+            pane(term("test"), { focused: true, grow: 1.4, broadcast: cast }),
+            split("column", [
+              pane(
+                term("git"),
+                cast
+                  ? { broadcast: true, handle: { at: "rest", broadcast: true } }
+                  : {},
+              ),
+              pane(
+                cast ? term("logs") : editor({ lines: 8, current: 2 }),
+                cast
+                  ? { broadcast: true, handle: { at: "rest", broadcast: true } }
+                  : {},
+              ),
+            ]),
+          ]),
+          status,
+        });
+      put("p-term", termWin(items.terminal()));
+      put(
+        "p-copy",
+        termWin(items.terminal({ mode: "スクロールバック · ビジュアル 行" })),
+      );
+      put("p-cast", termWin(items.terminal({ broadcast: true }), true));
+    </script>
+  </body>
+</html>

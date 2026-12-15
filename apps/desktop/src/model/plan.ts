@@ -91,7 +91,7 @@ import {
   type GateCondition,
   type Satisfier,
 } from "./gateConditions.js";
-import { heldWords, type CardsState } from "./cardTree.js";
+import type { CardsState } from "./cardTree.js";
 
 // --- the pieces ------------------------------------------------------------------
 
@@ -549,9 +549,9 @@ export class Plan {
    * `docs/orchestrator.md`, "Gates"). Each task it holds must be
    * **blocked** by its cards (every one blocked or closed, one blocked) or
    * have **no card** (a plain task); a card not read yet refuses. It takes
-   * `cmd:`, `time:`, `external:` and `changed:`, the last only on an Issue
-   * or pull request outside the held tasks' own cards (waiting on our
-   * own change is not waiting). A `--by %X` whose waits (X's gates and
+   * `cmd:`, `time:`, `external:` and `changed:` (on any Issue or pull
+   * request, the task's own cards included: statiolake/project-items#254).
+   * A `--by %X` whose waits (X's gates and
    * predecessors, and their satisfiers, transitively) lead back to a held
    * task is refused: nobody would ever satisfy it. Checked when a gate is
    * added or put before more work, and kept after: a gate that no longer
@@ -570,30 +570,23 @@ export class Plan {
     for (const condition of gate.conditions)
       if (condition.kind.startsWith("checks"))
         return `${condition.kind}: is gone: a pull request's checks are notified as they settle, not waited on. ${GATE_LANE_KINDS}`;
-    const own = new Set<string>();
     for (const task of held) {
       const cards = this.input.cards(task);
       if (cards === undefined) continue;
-      for (const key of cards.cardKeys) own.add(key);
       if (cards.unread.length > 0)
         return `%${String(task)}'s card ${cards.unread[0]!} has not been read from GitHub yet: whether the task is blocked is not known`;
       if (cards.state.kind === "workable")
-        return `%${String(task)} has a workable card (open, assigned to the person, and no workflow state holds it): it is driven, not waited on`;
+        return `%${String(task)} has a workable card (open, and no workflow state holds it): it is driven, not waited on`;
       if (cards.state.kind === "closed")
         return `%${String(task)}'s cards are all closed, or its workflow state has done = "auto" (the completion evaluator closes it there): it is not blocked`;
       if (cards.state.kind === "undecided")
         return `%${String(task)}'s workflow step is not decided (ステップ未確定): nothing says it is blocked — settle its step first (task workflow enter)`;
       if (cards.state.kind === "held")
-        return `%${String(task)} is not blocked: its cards are ${heldWords(cards.state.why)} (waiting by itself, with no gate)`;
+        return `%${String(task)} is not blocked: its workflow state 「${cards.state.state}」 is paused (waiting by itself, with no gate)`;
     }
     for (const condition of gate.conditions) {
-      if (condition.kind === "changed") {
-        const key = itemKey(condition.item);
-        if (key !== undefined && own.has(key))
-          return `changed:${condition.item} is the task's own card: waiting on our own change is not waiting. Wait on what is outside it (cmd:, external:, time:, or changed: on someone else's Issue or pull request)`;
-        continue;
-      }
       if (
+        condition.kind !== "changed" &&
         condition.kind !== "cmd" &&
         condition.kind !== "time" &&
         condition.kind !== "external"

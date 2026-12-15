@@ -32,6 +32,38 @@ describe("devhub --tell's arguments", () => {
 		expect(TELL_USAGE).not.toMatch(/review (done|verdict)/u);
 	});
 
+	// statiolake/devhub#255: bug is written like every noun with records.
+	it("reads bug new, list and show; a bare title is refused with what to write", () => {
+		expect(told("bug", "new", "Wrong pane", "--blocking")).toMatchObject({
+			verb: "bug-new",
+			title: "Wrong pane",
+			blocking: true,
+		});
+		expect(told("bug", "list")).toEqual({ verb: "bug-list" });
+		expect(told("bug", "list", "--task", "%2")).toEqual({
+			verb: "bug-list",
+			task: 2,
+		});
+		expect(told("bug", "show", "3")).toEqual({ verb: "bug-show", id: 3 });
+		expect(refusal("bug", "show", "x")).toContain("bug list");
+		for (const words of [["bug", "Wrong pane"], ["bug"]]) {
+			const said = refusal(...words);
+			expect(said).toContain('devhub --tell bug new "');
+			expect(said).toContain("bug list");
+			expect(said).toContain("escalation list");
+		}
+		// Each list's help names the other.
+		const line = (start: string) =>
+			TELL_USAGE.split("\n").findIndex((l) => l.trimStart().startsWith(start));
+		const after = (start: string) =>
+			TELL_USAGE.split("\n")
+				.slice(line(start), line(start) + 6)
+				.join(" ");
+		expect(line("bug list")).toBeGreaterThan(-1);
+		expect(after("bug list")).toContain("escalation list");
+		expect(after("escalation list")).toContain("bug list");
+	});
+
 	it("reads debug keys", () => {
 		expect(told("debug", "keys")).toEqual({ verb: "debug-keys" });
 		expect(refusal("debug", "mouse")).toContain("debug takes keys");
@@ -557,7 +589,7 @@ describe("devhub --tell's orchestration commands", () => {
 			"agent wait --all [<a>...]",
 			"agent stop <a>",
 			"agent restart <a>",
-			"sessions [--workspace <w> | --folder <path> | --all] [--profile <p>]",
+			"sessions [--workspace <w> | --all] [--profile <p>]",
 			"agent resume <session>",
 		])
 			expect(TELL_USAGE).toContain(line);
@@ -905,9 +937,12 @@ describe("devhub --tell task", () => {
 		expect(
 			refusal("task", "new", "--title", "t", "--link", "https://x.test/"),
 		).toMatch(/^task new --link is gone: .*--issue <Issue URL>/u);
-		expect(refusal("task", "unlink", "3", "https://x.test/")).toMatch(
-			/^task unlink is gone/u,
-		);
+		expect(refusal("task", "unlink", "3")).toMatch(/<task> <pull request>/u);
+		expect(told("task", "unlink", "3", "https://x.test/pull/1")).toEqual({
+			verb: "task-unlink",
+			id: 3,
+			url: "https://x.test/pull/1",
+		});
 		expect(
 			refusal(
 				"task",
@@ -949,7 +984,7 @@ describe("devhub --tell task", () => {
 
 	it("refuses escalation recheck, return and release by name, with what replaced them", () => {
 		expect(refusal("escalation", "recheck", "4", "--still")).toMatch(
-			/escalation recheck is gone: DevHub withdraws a report when its premise moves .* or once it is an hour old/u,
+			/escalation recheck is gone: DevHub withdraws an escalation when its member runs, when its task closes, or when the person re-checks them all \(orchestrator recheck\)/u,
 		);
 		expect(refusal("escalation", "return", "4", "--reason", "x")).toMatch(
 			/escalation return is gone: .*escalation screen ID send-back/u,
@@ -1399,7 +1434,7 @@ describe("the help, the parser and the refusals agree", () => {
 				}
 		expect(taken).toEqual([]);
 		// After --, the words are text, whatever they look like.
-		expect(told("bug", "--", "--help")).toMatchObject({
+		expect(told("bug", "new", "--", "--help")).toMatchObject({
 			verb: "bug-new",
 			title: "--help",
 		});
@@ -1429,5 +1464,29 @@ describe("the help, the parser and the refusals agree", () => {
 			).toMatchObject({ agent: "a1" });
 			expect(synopsis(words), words).toContain("--agent");
 		}
+	});
+});
+
+describe("where sessions are looked up", () => {
+	it("is --workspace, as everywhere: --folder is not an option", () => {
+		for (const words of [
+			["sessions", "--folder", "/src/tools"],
+			["agent", "resume", "c1", "--folder", "/src/tools"],
+		])
+			expect(
+				JSON.stringify(parseTellArguments(words)),
+				words.join(" "),
+			).toContain("--folder is not an option here.");
+		expect(
+			parseTellArguments([
+				"agent",
+				"resume",
+				"c1",
+				"--workspace",
+				"/src/tools",
+			]),
+		).toMatchObject({
+			command: { verb: "agent-resume", workspace: "/src/tools" },
+		});
 	});
 });

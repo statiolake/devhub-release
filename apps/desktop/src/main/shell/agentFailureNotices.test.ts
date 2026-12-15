@@ -41,11 +41,13 @@ function wired() {
 	const board = new NoticeBoard({
 		changed: () => undefined,
 		journal: new NoticeJournal({ write: () => undefined }),
+		copy: () => undefined,
 	});
 	const buttons = {
 		followAgain: vi.fn(() => Promise.resolve()),
 		startAgain: vi.fn(() => Promise.resolve()),
 		restart: vi.fn(() => Promise.resolve()),
+		show: vi.fn(),
 		openTerminal: vi.fn(() => Promise.resolve()),
 		continueInTerminal: vi.fn(() => Promise.resolve()),
 	};
@@ -71,8 +73,8 @@ function wired() {
 }
 
 describe("a failure about one Agent", () => {
-	it("is a toast that names the Agent and says what DevHub was allowed to say", () => {
-		const { notices, toast } = wired();
+	it("is a toast that says what DevHub was allowed to say, the Agent a place to go to", () => {
+		const { notices, toast, press, buttons } = wired();
 		notices.observe([
 			agent({
 				code: "agent_runtime_unavailable",
@@ -80,10 +82,14 @@ describe("a failure about one Agent", () => {
 			}),
 		]);
 		expect(toast()).toMatchObject({
-			summary: "「Codex 1」: エージェントのランタイムに接続できませんでした。",
+			summary: "このエージェントのターミナルに接続できませんでした。",
 			detail: "DevHub could not find 'tmux' on PATH.",
 			level: "error",
 		});
+		// Which Agent is the first button, never a prefix on the sentence.
+		expect(toast().actions[0]).toBe("Codex 1 を表示");
+		press("Codex 1 を表示");
+		expect(buttons.show).toHaveBeenCalledWith("agent-1");
 	});
 
 	it("is one toast while it stands, and goes when the readings stop saying it", () => {
@@ -126,7 +132,11 @@ describe("what a failure's toast offers", () => {
 	it("restarts the session of a GUI Agent its CLI stopped, as the Sidebar does", () => {
 		const { notices, toast, press, buttons } = wired();
 		notices.observe([agent({ code: "conversation_not_signed_in" })]);
-		expect(toast().actions).toEqual(["再試行", "ターミナルを開いてサインイン"]);
+		expect(toast().actions).toEqual([
+			"Codex 1 を表示",
+			"再試行",
+			"ターミナルを開いてサインイン",
+		]);
 		press("再試行");
 		expect(buttons.restart).toHaveBeenCalledWith("agent-1");
 		press("ターミナルを開いてサインイン");
@@ -143,14 +153,14 @@ describe("what a failure's toast offers", () => {
 				{ profileId: "antigravity", profileKind: "acp" },
 			),
 		]);
-		expect(toast().actions).toEqual(["再試行"]);
+		expect(toast().actions).toEqual(["Codex 1 を表示", "再試行"]);
 		expect(buttons.openTerminal).not.toHaveBeenCalled();
 	});
 
 	it("carries a conversation DevHub cannot follow on in a terminal, and no Restart", () => {
 		const { notices, toast, press, buttons } = wired();
 		notices.observe([agent({ code: "conversation_protocol_mismatch" })]);
-		expect(toast().actions).toEqual(["ターミナルで続ける"]);
+		expect(toast().actions).toEqual(["Codex 1 を表示", "ターミナルで続ける"]);
 		press("ターミナルで続ける");
 		expect(buttons.continueInTerminal).toHaveBeenCalledWith("agent-1");
 	});
@@ -168,7 +178,11 @@ describe("what a failure's toast offers", () => {
 	it("follows a conversation its machine stopped again", () => {
 		const { notices, toast, press, buttons } = wired();
 		notices.observe([agent({ code: "conversation_failed", retryable: true })]);
-		expect(toast().actions).toEqual(["再試行", "ターミナルで続ける"]);
+		expect(toast().actions).toEqual([
+			"Codex 1 を表示",
+			"再試行",
+			"ターミナルで続ける",
+		]);
 		press("再試行");
 		expect(buttons.followAgain).toHaveBeenCalledWith("agent-1");
 		expect(buttons.restart).not.toHaveBeenCalled();
@@ -179,7 +193,7 @@ describe("what a failure's toast offers", () => {
 		notices.observe([
 			agent({ code: "tmux_session_conflict" }, { presentation: "tui" }),
 		]);
-		expect(toast().actions).toEqual([]);
+		expect(toast().actions).toEqual(["Codex 1 を表示"]);
 	});
 
 	it("starts again an Agent whose start failed", () => {
@@ -190,7 +204,7 @@ describe("what a failure's toast offers", () => {
 				{ presentation: "tui" },
 			),
 		]);
-		expect(toast().actions).toEqual(["再試行"]);
+		expect(toast().actions).toEqual(["Codex 1 を表示", "再試行"]);
 		press("再試行");
 		expect(buttons.startAgain).toHaveBeenCalledWith("agent-1");
 	});
@@ -222,7 +236,11 @@ describe("what a failure's toast offers", () => {
 		press("ターミナルで続ける");
 		await Promise.resolve();
 		await Promise.resolve();
-		expect(board.toasts().map((toast) => toast.detail)).toContain("no session");
+		// Its own notice; the exception's words are copied, not drawn.
+		expect(board.toasts().map((toast) => toast.summary)).toContain(
+			"ターミナルで続けるを実行できませんでした。",
+		);
+		expect(board.toasts().at(-1)?.actions).toEqual(["詳細をコピー"]);
 	});
 });
 
@@ -239,11 +257,11 @@ describe("a message DevHub could not send to an Agent", () => {
 			queued({ kind: "failed", reason: "tmux send-keys failed" }),
 		]);
 		expect(toast()).toMatchObject({
-			summary: expect.stringContaining(
-				"「Codex 1」へのメッセージを送信できませんでした",
-			),
-			detail: "tmux send-keys failed",
+			summary: "Codex 1 へのメッセージを送信できませんでした。",
+			detail: "キューに残っています。エージェントの準備ができたら送信します。",
 			level: "error",
+			// tmux's words are copied, not drawn.
+			actions: ["詳細をコピー"],
 		});
 		notices.observe([queued({ kind: "sent" })]);
 		expect(board.toasts()).toEqual([]);

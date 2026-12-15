@@ -137,8 +137,12 @@ export function activePalette(
   return dark ? theme.dark : theme.light;
 }
 
-/** The margin the pane keeps around the grid, in CSS pixels. */
-export const DEFAULT_TERMINAL_MARGIN = 4;
+/**
+ * The margin the pane keeps around the grid, in CSS pixels: the inset
+ * (`--inset`), so the grid starts on the card's box line and clears its
+ * corners.
+ */
+export const DEFAULT_TERMINAL_MARGIN = 8;
 
 /**
  * The custom properties the pane needs to paint itself.

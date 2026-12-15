@@ -112,33 +112,5 @@ export function checkExtensionConfig(
 	return [
 		...checkSecretSlots(manifest, config.secrets),
 		...checkHostGrants(manifest, parseHostGrants(config.hosts).grants),
-		...checkPagePresence(manifest, config),
 	];
-}
-
-/**
- * `page` says whether a right-area tab is always there: an extension whose
- * page is placed in the Editor (a buffer, shown by its command and closed
- * as a window) or that has none has no such tab, so saying it is refused.
- */
-export function checkPagePresence(
-	manifest: ExtensionManifest,
-	config: Pick<ExtensionConfig, "page">,
-): readonly ManifestProblem[] {
-	if (config.page === undefined) return [];
-	if (manifest.page === undefined)
-		return [
-			{
-				path: "page",
-				message: `"${manifest.name}" にはページがありません。page を削除してください`,
-			},
-		];
-	if (manifest.page.placement === "editor")
-		return [
-			{
-				path: "page",
-				message: `"${manifest.name}" はページをエディタに置きます（コマンドで表示し、ウインドウを閉じると消えるバッファです）。page は右エリアのタブを常に置くかどうかの指定なので、削除してください`,
-			},
-		];
-	return [];
 }

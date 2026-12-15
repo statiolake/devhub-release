@@ -504,7 +504,14 @@ def patch_tmux(tree: Path, env: dict[str, str]) -> None:
 	the fact the rest of DevHub checks rather than the release it started from.
 	"""
 	for name in TMUX_PATCHES:
-		run(["patch", "-p1", "--forward", "--batch", "-i", str(TMUX_PATCH_DIR / name)], tree, env)
+		# `--fuzz=0`: the lines around the change are the release's, exactly, or
+		# the build stops here (`run` raises). A patch that found its place by
+		# fuzz in a source that has moved is a change nobody read.
+		run(
+			["patch", "-p1", "--forward", "--batch", "--fuzz=0", "-i", str(TMUX_PATCH_DIR / name)],
+			tree,
+			env,
+		)
 	configure = tree / "configure"
 	text = configure.read_text()
 	line = f"\n VERSION='{TMUX.version}'\n"

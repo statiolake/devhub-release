@@ -11,7 +11,7 @@
  *   against the exact operation generation that asked for it.
  */
 
-import type { WorkspaceLayout } from "./layoutTree.js";
+import type { PageKind, WorkspaceLayout } from "./layoutTree.js";
 import type {
   AgentId,
   AgentProfile,
@@ -27,7 +27,6 @@ import type {
   DiagnosticCode,
   DisplayPath,
   NavigationContext,
-  SurfacePresentation,
   RuntimeHealth,
   RequestedLocation,
   RuntimeId,
@@ -42,8 +41,7 @@ import {
   sshHost,
 } from "./domain.js";
 import type { AppErrorWire } from "../ipc/appShell.js";
-import type { AppSnapshot, PaneFocusTarget } from "./appModel.js";
-import type { SideTab } from "./sideArea.js";
+import type { AppSnapshot } from "./appModel.js";
 import type { StartModel } from "./agentModel.js";
 import type { OrchestratorView } from "./orchestratorView.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
@@ -240,19 +238,9 @@ export type UserIntent =
   | {
       readonly type: "select_context";
       readonly context: NavigationContext;
-      /** How much of the content area it should take. Only Agents have two. */
-      readonly presentation: SurfacePresentation;
       /** `"explicit"`: a place for Back and Forward now (`NavigationReason`). */
       readonly reason?: NavigationReason;
     }
-  /**
-   * Side by side: put the keyboard in the other half.
-   *
-   * Raised by the shell, never by the page — `Cmd+Q O` and `Cmd+Q Cmd+J` in a
-   * split — and it carries nothing, because which two halves are on screen is
-   * something the model already knows. Outside a split it does nothing.
-   */
-  | { readonly type: "swap_split_focus" }
   /**
    * Back, or Forward: the selection before (or after) this one.
    *
@@ -361,9 +349,6 @@ export type UserIntent =
       readonly type: "terminal_zoom";
       readonly direction: TerminalZoomDirection;
     }
-  | { readonly type: "resize_split"; readonly ratio: number }
-  /** The Orchestrator's board against its conversation, dragged to `share`. */
-  | { readonly type: "resize_orchestrator_board"; readonly share: number }
   /**
    * Where one presentation's Smart Buttons were dragged to — anchored to the
    * composer or free — or back to their default spot (`spot` absent). See
@@ -439,20 +424,10 @@ export type UserIntent =
        */
       readonly extraArgs?: readonly string[];
       /**
-       * How the new Agent should be shown once it is running.
-       *
-       * Creating an Agent selects it, so the same choice applies as when one is
-       * selected from a row — and it is made here, with the request, rather
-       * than by a second command afterwards that could arrive late enough to be
-       * seen as a jump.
-       */
-      readonly presentation: SurfacePresentation;
-      /**
        * Whether the Agent is a terminal or DevHub's conversation view.
        *
        * Absent means the profile's own default, which is every way of asking
-       * for an Agent except the picker's Command gesture. Not to be confused
-       * with `presentation` above, which is where the pane sits.
+       * for an Agent except the picker's Command gesture.
        */
       readonly agentPresentation?: AgentPresentation;
       /**
@@ -476,6 +451,12 @@ export type UserIntent =
       readonly name?: string;
       /** `"none"`: start it without selecting it (`IntentFocus`). */
       readonly focus?: IntentFocus;
+      /**
+       * Its place is being made in its Workspace's tree by whoever asked
+       * (`pane split --kind agent`, `main/pane/agentPages.ts`), so the
+       * model gives it none of its own.
+       */
+      readonly placed?: true;
     }
   /**
    * Carry an Agent's session on in the other presentation: a GUI Agent's in a
@@ -565,7 +546,15 @@ export type UserIntent =
       readonly actionId: string;
       readonly automatic: boolean;
     }
-  | { readonly type: "stop_agent"; readonly agentId: AgentId }
+  | {
+      readonly type: "stop_agent";
+      readonly agentId: AgentId;
+      /**
+       * Stopped without the question: its place was closed, and the
+       * place's close is what asked (`pane close`, `docs/decisions/layout.md`).
+       */
+      readonly force?: true;
+    }
   | {
       readonly type: "confirm_stop_agent";
       readonly confirmationId: ConfirmationId;
@@ -648,17 +637,6 @@ export type UserIntent =
       readonly workspaces: readonly WorkspaceTerminalObservation[];
     }
   /**
-   * The right area shown or hidden (`model/sideArea.ts`) — one switch, as
-   * the Sidebar's — and a Workspace's area turned to `tab`.
-   */
-  | {
-      readonly type: "side_area_shown";
-      readonly shown: boolean;
-      readonly workspaceId?: WorkspaceId;
-      readonly tab?: SideTab;
-      readonly focus: boolean;
-    }
-  /**
    * A Workspace's terminal layout changed (`layoutTree.ts`): raised by
    * main's pane layer (`main/pane/treeLayout.ts`) and by nothing else.
    */
@@ -666,15 +644,39 @@ export type UserIntent =
       readonly type: "terminal_layout_set";
       readonly workspaceId: WorkspaceId;
       readonly layout: WorkspaceLayout | undefined;
+      /** With no layout: it went without its programs seen to end, why. */
+      readonly ended?: string;
     }
-  /** The divider between a full Agent and the right area, dragged to `share`. */
-  | { readonly type: "resize_side_area"; readonly share: number }
+  /**
+   * What each of a Workspace's terminal panes is called, by its id
+   * (`model/pageLabel.ts`, from the PTY server's facts): main's pane
+   * layer is the one writer. Not persisted: the facts are read again.
+   */
+  | {
+      readonly type: "terminal_labels_set";
+      readonly workspaceId: WorkspaceId;
+      readonly labels: ReadonlyMap<string, string>;
+    }
+  /**
+   * An Agent acts on a page of its Workspace (`AppModel.touchPage`): a pane
+   * named or opened by `pane`/`term`, a browser tab by its verbs. Not
+   * persisted, as the turn it lasts is not.
+   */
+  | {
+      readonly type: "page_touched";
+      readonly workspaceId: WorkspaceId;
+      readonly of: PageKind;
+      readonly page: string;
+      readonly agentId: AgentId;
+    }
+  /** The person has a Workspace's pages of a kind (`AppModel.handOverPages`). */
+  | {
+      readonly type: "pages_handed_over";
+      readonly workspaceId: WorkspaceId;
+      readonly of: PageKind;
+    }
   /** The title bar's Keep awake switch: keep the Mac from idle sleep, or not. */
   | { readonly type: "keep_awake"; readonly on: boolean }
-  /** The keyboard into one pane on screen — a click into it, or a chord. */
-  | { readonly type: "focus_pane"; readonly target: PaneFocusTarget }
-  /** `Cmd+Q O`: the next pane on screen. */
-  | { readonly type: "cycle_pane_focus"; readonly direction: 1 | -1 }
   | { readonly type: "window_closed" }
   | { readonly type: "quit" };
 

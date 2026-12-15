@@ -1,0 +1,923 @@
+/*
+ * A Workspace's pages as panes: a browser tab's pane — its toolbar and what
+ * the browser says (`BrowserPage.tsx`) — the group chat
+ * (`GroupPage.tsx`) and an extension's page (`PageHostPages.tsx`). A tab's page
+ * is a webview under the whole document, seen through the page slot its
+ * pane leaves transparent (`.browser-page-slot`); so the chrome is the top
+ * of the pane and the rest is only ever an empty state.
+ *
+ * Drawn from the tokens alone. While an Agent drives, the toolbar takes the
+ * accent; while it waits for the person, the waiting colour. Nothing is drawn
+ * round the page itself.
+ */
+
+/* A browser tab's pane. Its page is seen here: nothing is painted over its
+   webview, the pane's own ground included (`webviewLayer.ts`). What the
+   slot holds instead of a page — a page that shows nothing — is drawn on
+   the ground, over the webview. The pins' amber marks a comment as over the
+   page, and is not the Agent's accent. */
+.browser-pane {
+  --comment-pin: #d97706;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  box-sizing: border-box;
+  color: var(--primary);
+  font-size: var(--text-body);
+}
+
+/* Its tab opening again, or closing: the ground, nothing over a page. */
+.browser-pane[data-state="off"]:empty {
+  background: var(--surface);
+}
+
+.browser-page-slot {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.browser-page-slot > .side-empty {
+  background: var(--surface);
+}
+
+/* The region takes no pointer (`window/document.css`) so the page under the
+   slot does; everything the pane draws takes it back. */
+.browser-pane > :not(.browser-page-slot),
+.browser-pane:empty,
+.browser-page-slot > .side-empty {
+  pointer-events: auto;
+}
+
+/* What is drawn over the browser's page (`BrowserOverlay.tsx`): plain DOM
+   over the webview the slot places, taking no input, so every press reaches
+   the page. The colours are the cursor's own, not the theme's: it reads on
+   any page. */
+.browser-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  font:
+    600 11px/1.3 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+.browser-overlay > * {
+  position: absolute;
+  pointer-events: none;
+}
+
+.browser-agent-cursor {
+  left: 0;
+  top: 0;
+  /* The drawing states its own size (`BrowserOverlay.tsx`). */
+  line-height: 0;
+  transition-property: transform;
+  transition-timing-function: var(--ease-standard);
+  will-change: transform;
+}
+
+.browser-agent-cursor svg {
+  filter: drop-shadow(0 1px 2px var(--over-page-shadow));
+}
+
+.browser-agent-cursor path {
+  fill: var(--over-page-agent-deep);
+  stroke: var(--over-page-ink);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.browser-agent-typing {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-medium);
+  background: var(--over-page-agent);
+  color: var(--over-page-ink);
+  font-size: var(--text-caption);
+  animation: browser-agent-blink calc(2 * var(--motion-slower)) steps(2)
+    infinite;
+}
+
+@keyframes browser-agent-blink {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.browser-agent-ripple {
+  width: var(--space-6);
+  height: var(--space-6);
+  margin: calc(-1 * var(--space-3)) 0 0 calc(-1 * var(--space-3));
+  border: 2px solid var(--over-page-agent);
+  border-radius: var(--radius-pill);
+  animation: browser-agent-ripple var(--motion-slower) var(--ease-enter)
+    forwards;
+}
+
+@keyframes browser-agent-ripple {
+  from {
+    opacity: 0.9;
+    transform: scale(0.3);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+.browser-agent-box {
+  border-radius: var(--radius-medium);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--over-page-agent) 70%, transparent),
+    0 0 0 var(--space-1)
+      color-mix(in srgb, var(--over-page-agent) 18%, transparent);
+}
+
+.browser-agent-box-label {
+  position: absolute;
+  left: -2px;
+  bottom: calc(100% + 6px);
+  max-width: 320px;
+  overflow: hidden;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--over-page-label);
+  color: var(--over-page-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-agent-box-label[data-below] {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+
+.browser-agent-look {
+  inset: 0;
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--over-page-agent) 55%, transparent);
+  opacity: 0;
+  animation: browser-agent-look calc(2 * var(--motion-slower)) var(--ease-enter);
+}
+
+@keyframes browser-agent-look {
+  0% {
+    opacity: 0;
+  }
+
+  25% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+.browser-pin-outline {
+  border-radius: var(--radius-small);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--over-page-pin) 85%, transparent);
+}
+
+.browser-pin-mark {
+  display: flex;
+  min-width: var(--control-height-small);
+  height: var(--control-height-small);
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  margin: calc(-1 * var(--space-2)) 0 0 calc(-1 * var(--space-2));
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--over-page-pin);
+  box-shadow:
+    0 0 0 2px var(--over-page-ink),
+    0 1px 2px var(--over-page-shadow);
+  color: var(--over-page-ink);
+  font:
+    700 11px/1 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-agent-cursor {
+    transition: none;
+  }
+
+  .browser-agent-typing {
+    animation: none;
+  }
+
+  .browser-agent-ripple {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .browser-agent-look {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* The pane's chrome: its toolbar, the browser's notes and the comments,
+   above the page. */
+.browser-chrome {
+  --browser-ground: var(--surface);
+
+  flex: none;
+  background: var(--browser-ground);
+}
+
+/* ---------------------------------------------------------- the buttons */
+
+/* The toolbar's buttons are the one icon button (`.mac-icon-button`). */
+.browser-action svg,
+.browser-incognito svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+}
+
+/* New tab: one split button, [+] and the chevron for the other kinds,
+   drawn as one control — the halves touch, and only the outer corners are
+   round. */
+.browser-new-split {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+}
+
+.browser-new-split .browser-new:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.browser-new-split .browser-new-more {
+  width: var(--space-4);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.browser-new-more svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* ---------------------------------------------------------- the toolbar */
+
+/* The strip's height on the card's ground, padded by the inset. */
+.browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--strip-height);
+  box-sizing: border-box;
+  padding: 0 var(--inset);
+}
+
+/* The chrome's foot: one hairline where the page begins (what is under it
+   is foreign content). Its width is what the toolbar fits itself to
+   (below). */
+.browser-chrome {
+  border-bottom: 1px solid var(--line);
+  container-type: inline-size;
+}
+
+/* A narrow pane (under 640px): the address keeps room to read, and what
+   says the same thing twice goes — the tinted chrome and the button already
+   say who has the browser, and the chord is in the button's title. */
+@container (max-width: 640px) {
+  .browser-toolbar .browser-who {
+    display: none;
+  }
+}
+
+/* The address is the one field (`.mac-field`), filling the room, 8 from
+   its neighbours. */
+.browser-address {
+  display: flex;
+  min-width: 140px;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-1);
+}
+
+.browser-address input {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  outline: none;
+}
+
+.browser-address:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.browser-incognito {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.browser-who {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.browser-who-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.browser-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: var(--wash-strong);
+  color: var(--primary);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.browser-action[data-tone="accent"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.browser-action[data-tone="waiting"] {
+  background: var(--status-working);
+  color: var(--ink-on-strong);
+}
+
+.browser-action:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+/* The buttons at the toolbar's end: a new tab, close. */
+.browser-toolbar-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* An Agent driving: the whole header takes the accent — tabs and toolbar,
+   one ground still — and the toolbar names it. */
+.browser-pane[data-state="driving"] .browser-chrome {
+  --browser-ground: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.browser-pane[data-state="driving"] .browser-who {
+  color: var(--accent);
+}
+
+/* Waiting for the person, or the person holding it: the waiting colour. */
+.browser-pane[data-state="asked"] .browser-chrome,
+.browser-pane[data-state="person"] .browser-chrome {
+  --browser-ground: color-mix(
+    in srgb,
+    var(--status-working) 14%,
+    var(--chrome)
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--status-working) 45%,
+    transparent
+  );
+}
+
+.browser-pane[data-state="asked"] .browser-who,
+.browser-pane[data-state="person"] .browser-who {
+  color: var(--status-working);
+}
+
+/* ----------------------------------------------------------- the notes */
+
+.browser-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* A question (`Question`): a float over the top of the page, which stays
+   where it is under it. */
+.browser-question {
+  position: absolute;
+  z-index: var(--z-raised);
+  top: var(--space-2);
+  right: var(--space-2);
+  left: var(--space-2);
+  border-bottom: 0;
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-float);
+  pointer-events: auto;
+}
+
+.browser-note[data-tone="waiting"] {
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--status-working) 35%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--status-working) 9%, var(--surface));
+}
+
+.browser-note-text {
+  min-width: 0;
+  flex: 1;
+  line-height: var(--leading);
+}
+
+.browser-note-text small {
+  display: block;
+  color: var(--secondary);
+}
+
+.browser-note-form {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.browser-note-form input {
+  height: var(--control-height);
+  box-sizing: border-box;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  color: var(--primary);
+  font: inherit;
+}
+
+/* ------------------------------------------------- comments on the page */
+
+/* The element picker's button, while picking: on. */
+.browser-icon[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--comment-pin) 22%, transparent);
+  color: var(--primary);
+}
+
+/* Under the toolbar, in DevHub's chrome (the page is seen below it): what
+   picking says, the comments, Send (`--comment-pin`, `.browser-pane`). */
+.browser-comments {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.browser-comments-picking,
+.browser-comments-note,
+.browser-comments-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  line-height: var(--leading);
+}
+
+.browser-comments-picking {
+  background: color-mix(in srgb, var(--comment-pin) 10%, var(--surface));
+}
+
+.browser-comments-picking > svg {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--comment-pin);
+}
+
+.browser-comments-picking > span,
+.browser-comments-to {
+  min-width: 0;
+  flex: 1;
+}
+
+.browser-comments-note {
+  color: var(--secondary);
+}
+
+.browser-comments-note[data-tone="error"] {
+  color: var(--severity-error);
+}
+
+.browser-comments-list {
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.browser-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.browser-comment-pin {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-height-small);
+  height: var(--control-height-small);
+  margin-top: 1px;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  background: var(--comment-pin);
+  color: var(--ink-on-strong);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.browser-comment[data-where="elsewhere"] .browser-comment-pin,
+.browser-comment[data-where="detached"] .browser-comment-pin {
+  background: var(--wash-strong);
+  color: var(--secondary);
+}
+
+.browser-comment-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.browser-comment-element {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.browser-comment-element code {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.browser-comment-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-comment-where {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-comment-where[data-where="detached"] {
+  background: color-mix(in srgb, var(--severity-error) 14%, transparent);
+  color: var(--severity-error);
+}
+
+.browser-comment textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--row-height-double);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  color: var(--primary);
+  font: inherit;
+  line-height: var(--leading);
+  resize: vertical;
+}
+
+.browser-comment textarea:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.browser-comments-to {
+  color: var(--secondary);
+}
+
+.browser-comment-remove svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.browser-action:disabled {
+  opacity: 0.5;
+}
+
+/* ---------------------------------------------------------- empty states */
+
+.side-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--secondary);
+}
+
+.side-empty p {
+  margin: 0;
+}
+
+.side-empty-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* ------------------------------------------------- a page that shows nothing */
+
+/* In the page's place (its webview is not shown): what happened,
+   and Reload. The empty state's layout, with the address and the error
+   allowed to wrap rather than run out of the area. */
+.browser-problem {
+  padding: 0 var(--space-4);
+  text-align: center;
+}
+
+.browser-problem-title {
+  color: var(--primary);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+.browser-problem-url {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.browser-problem code {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+/* An extension's page in its pane (XT6, `editor/page/extensionPage/page.css`):
+   drawn from the tokens. */
+.page-host-page {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------ the group */
+
+/* The group chat's pane (`GroupPage.tsx`): drawn here whole. */
+.group {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--primary);
+  font-size: var(--text-body);
+}
+
+.group-members {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--wash-strong);
+}
+
+.group-member {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px 2px 1px var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--wash);
+}
+
+.group-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--secondary);
+}
+
+.group-dot[data-status="working"],
+.group-dot[data-status="background"] {
+  background: var(--accent);
+}
+
+.group-dot[data-status="waiting"] {
+  background: var(--status-working);
+}
+
+.group-dot[data-status="error"] {
+  background: var(--severity-error);
+}
+
+.group-member-remove {
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+}
+
+.group-member-remove:hover {
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
+.group-rename,
+.group-join {
+  max-width: 100%;
+  font: inherit;
+}
+
+.group-log {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.group-empty {
+  margin: 0;
+  color: var(--secondary);
+}
+
+.group-entry {
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.group-entry[data-kind="note"] {
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.group-entry-head {
+  color: var(--secondary);
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+}
+
+.group-entry-text {
+  white-space: pre-wrap;
+}
+
+.group-entry-markdown p {
+  margin: var(--space-1) 0;
+}
+
+.group-entry-markdown pre {
+  overflow-x: auto;
+  font-family: var(--font-mono);
+}
+
+.group-speaker {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+}
+
+.group-speaker:hover {
+  text-decoration: underline;
+}
+
+.group-none {
+  color: var(--secondary);
+}
+
+.group-link {
+  text-decoration: underline;
+}
+
+.group-floor,
+.group-held {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--wash-strong);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.group-held {
+  color: var(--status-working);
+}
+
+.group-input {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-top: 1px solid var(--wash-strong);
+}
+
+.group-text {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.group-input-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.group-to {
+  min-width: 0;
+  flex: 1;
+  color: var(--secondary);
+}
+
+.group-budget input {
+  width: 3.5em;
+  margin: 0 var(--space-1);
+  font: inherit;
+}
+
+.group-offers {
+  position: absolute;
+  bottom: 100%;
+  left: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) 0;
+  border-radius: var(--radius-medium);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  list-style: none;
+}
+
+.group-offers li {
+  padding: 2px var(--space-2);
+}
+
+.group-offers li[aria-selected="true"] {
+  background: var(--wash-strong);
+}

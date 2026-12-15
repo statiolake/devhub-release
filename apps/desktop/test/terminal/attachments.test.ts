@@ -2,9 +2,9 @@
  * The attachment ledger, on a fake pty host.
  *
  * Ported from the Rust `terminal/pty.rs` tests. What is checked is who owns
- * which control client: the receipt, the generation, a surface replacing its
- * own client, an older attach losing to a newer one, and the releases of a
- * page, a target and the app. The client's data path is the pty host's
+ * which view: the receipt, the generation, a surface replacing its own
+ * view, an older attach losing to a newer one, and the releases of a page,
+ * a target and the app. The view's data path is the pty host's
  * (`src/main/ptyHost/ptyHost.test.ts`).
  */
 
@@ -17,31 +17,37 @@ import {
 } from "../../src/main/terminal/attachments";
 import {
   CancellationToken,
-  SCRATCH_TARGET,
-  workspaceTarget,
+  pageTarget,
   type TerminalTarget,
 } from "../../src/main/terminal/ports";
 import type { ExitReason } from "../../src/ipc/terminal";
 
-const SCRATCH_SURFACE =
-  "workspace-terminal:00000000-0000-4000-8000-00000000005c";
-const WORKSPACE_SURFACE =
-  "workspace-terminal:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const SCRATCH_SURFACE = "page:00000000-0000-4000-8000-00000000005c:rpane0001";
+const WORKSPACE_SURFACE = "page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:rpane0001";
 const OTHER_WORKSPACE_SURFACE =
-  "workspace-terminal:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  "page:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:rpane0001";
+
+const SCRATCH_TARGET = pageTarget(
+  "local",
+  "00000000-0000-4000-8000-00000000005c",
+  "r0000000s",
+  "/scratch",
+);
 
 function targetFor(surfaceKey: string): TerminalTarget {
   if (surfaceKey === SCRATCH_SURFACE) return SCRATCH_TARGET;
   if (surfaceKey === OTHER_WORKSPACE_SURFACE) {
-    return workspaceTarget(
+    return pageTarget(
       "local",
       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "r0000000b",
       "/other",
     );
   }
-  return workspaceTarget(
+  return pageTarget(
     "local",
     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "r0000000a",
     "/ws",
   );
 }
@@ -83,12 +89,14 @@ function harness(
       viewLabel: "shell:1",
       target: targetFor(surfaceKey),
       file: "/usr/bin/tmux",
-      args: ["-L", "devhub", "attach-session", "-t", "scratch"],
+      args: ["-L", "devhub", "attach-session", "-t", "=devhub-pty"],
       cwd: ".",
       environment: { TERM: "xterm-256color" },
       size: { cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 },
       plan: (launch) => ({ launch, ended }),
       route: { page: {}, channelId: "c" },
+      pool: `local\u0000devhub-pty:${surfaceKey}`,
+      pty: { id: "r0000000a", stream: "local" },
       ...overrides,
     };
   };
@@ -118,7 +126,11 @@ function harness(
 }
 
 const identityOf = (
-  receipt: { surfaceKey: string; attachmentId: string; targetGeneration: number },
+  receipt: {
+    surfaceKey: string;
+    attachmentId: string;
+    targetGeneration: number;
+  },
   viewLabel: string,
 ) => ({
   surfaceKey: receipt.surfaceKey,
@@ -128,7 +140,7 @@ const identityOf = (
 });
 
 describe("attach", () => {
-  it("starts a control client in the pty host and hands back its receipt", async () => {
+  it("starts a view in the pty host and hands back its receipt", async () => {
     const test = harness();
     const { receipt, spec } = await test.attach();
     expect(receipt.surfaceKey).toBe(SCRATCH_SURFACE);
@@ -140,8 +152,8 @@ describe("attach", () => {
       targetGeneration: receipt.targetGeneration,
       route: { channelId: "c" },
     });
-    // The client is tmux -C on pipes, never a shell: the shell lives in the
-    // session.
+    // Its machine's stream is tmux -C on pipes, never a shell: the shell
+    // lives in the PTY.
     expect(spec.launch.file).toBe("/usr/bin/tmux");
     expect(spec.launch.args).toEqual([
       "-L",
@@ -149,11 +161,10 @@ describe("attach", () => {
       "-C",
       "attach-session",
       "-t",
-      "scratch",
+      "=devhub-pty",
     ]);
     expect(spec.launch.pipes).toBe(true);
-    // Its popups are a shell on the same machine, in a PTY.
-    expect(spec.popupLaunch?.file).toBe("/bin/sh");
+    expect(spec.pty).toEqual({ id: "r0000000a", stream: "local" });
     expect(test.manager.hostedGeneration(receipt.attachmentId)).toBe(1);
   });
 
@@ -201,9 +212,9 @@ describe("attach", () => {
     // Releasing the stale permit must not unregister the replacement: that is
     // the publication barrier the receipt depends on.
     first.release();
-    expect(
-      (await test.manager.attach(second, test.context())).surfaceKey,
-    ).toBe(SCRATCH_SURFACE);
+    expect((await test.manager.attach(second, test.context())).surfaceKey).toBe(
+      SCRATCH_SURFACE,
+    );
     second.release();
   });
 

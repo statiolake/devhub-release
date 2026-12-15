@@ -1,16 +1,20 @@
 /**
  * Windows and quitting (`:help :split`, `:help :quit`, `docs/editor.md`
- * "Buffers, windows, tab pages"): `:sp :vs :new :vne`, `:q :q!
- * :clo :on`, `:wq :x :exit`, `:qa :qa! :wqa :xa`, and `:restart`. They are the session's
- * operations (`editor/session/`), run once however many cursors there are;
- * a step that fails fails the command (E37 / E162).
+ * "Buffers and windows"): `:sp :vs :new :vne`, `:q :q! :clo :on`, `:wq :x
+ * :exit`, `:qa :qa! :wqa :xa`, and `:restart`. Where windows are is the
+ * Workspace's layout tree's, so each is a pane command about the current
+ * window's place (`session/windows.ts`): `pane split`, and `pane close`
+ * with its scope — the window (`:q`), the others of its tab (`:on`), every
+ * Editor window of the Workspace (`:qa`) — all or none, refused for the
+ * last window on a modified buffer (E37 / E162) unless `!` forces it. Each
+ * runs once however many cursors there are and waits for the tree.
  *
  * `:wq` `:x` `:wqa` `:xa` write through the ex commands `w` and `wa`
  * (E3's), so a write that fails (E32, E212, a conflict) stops them before
  * anything closes.
  *
- * A number before the name is the new window's height (`:3sp`, `:3new`) or
- * width (`:20vs`, `:20vne`), in lines or columns of text. A file argument
+ * A number before the name is the new place's height (`:3sp`, `:3new`) or
+ * width (`:20vs`, `:20vne`), in the tree's cells. A file argument
  * has `%`, `#` and `~` expanded (`core/fileNames.ts`); `:wq {file}` and
  * `:x {file}` hand theirs to `:w`, which expands it. `:x` writes only a
  * modified buffer, as its text is when `:x` runs (`:s/a/b/ | x`).
@@ -18,16 +22,10 @@
  * Not here: `:resize`, `+cmd` and `++opt` arguments.
  */
 
-import { splitWithSize } from "../../actions/windows";
 import { bufferOf, currentWindow, ok, type Step } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { quitAll } from "../../../session/quit";
-import {
-  closeWindow,
-  onlyWindow,
-  splitWindow,
-  type Side,
-} from "../../../session/windows";
+import { closeWindow, splitWindow, type Side } from "../../../session/windows";
 import type { ExContext } from "../../context";
 import { defineEx } from "../../registry";
 import { fileArgument } from "./files";
@@ -44,61 +42,68 @@ function split(
 ): void {
   const { state } = ctx.session;
   const arg = file.trim();
+  const size = ctx.command.spans?.[0].end;
+  const sized = size === undefined ? {} : { size };
   let step: Step;
   if (arg !== "") {
     const file = fileArgument(ctx, arg);
     if (file === undefined) return;
-    step = openPath(state, { ...file, split: side });
+    step = openPath(state, { ...file, split: side, ...sized });
   } else {
     step = splitWindow(state, {
       side,
-      buffer: empty === "new" ? "new" : undefined,
+      ...(empty === "new" ? { buffer: "new" as const } : {}),
+      ...sized,
     });
   }
-  splitWithSize(ctx, step, side, ctx.command.spans?.[0].end);
+  ctx.session.apply(step);
 }
 
 export const splitWindowEx = defineEx({
   name: "split",
   title: "ウィンドウを上下に分割する",
+  english: "Split the window, one above the other",
   range: "number",
   abbrev: "sp",
   bar: true,
   args: "raw",
   complete: "file",
-  run: (ctx, command) => split(ctx, "above", command.args, "same"),
+  run: (ctx, command) => split(ctx, "below", command.args, "same"),
 });
 
 export const vsplitWindowEx = defineEx({
   name: "vsplit",
   title: "ウィンドウを左右に分割する",
+  english: "Split the window, side by side",
   range: "number",
   abbrev: "vs",
   bar: true,
   args: "raw",
   complete: "file",
-  run: (ctx, command) => split(ctx, "left", command.args, "same"),
+  run: (ctx, command) => split(ctx, "right", command.args, "same"),
 });
 
 export const newWindowEx = defineEx({
   name: "new",
   title: "上下に分割し、新しい空のバッファを開く",
+  english: "Split above and below and open a new empty buffer",
   range: "number",
   bar: true,
   args: "raw",
   complete: "file",
-  run: (ctx, command) => split(ctx, "above", command.args, "new"),
+  run: (ctx, command) => split(ctx, "below", command.args, "new"),
 });
 
 export const vnewWindowEx = defineEx({
   name: "vnew",
   title: "左右に分割し、新しい空のバッファを開く",
+  english: "Split side by side and open a new empty buffer",
   range: "number",
   abbrev: "vne",
   bar: true,
   args: "raw",
   complete: "file",
-  run: (ctx, command) => split(ctx, "left", command.args, "new"),
+  run: (ctx, command) => split(ctx, "right", command.args, "new"),
 });
 
 function close(ctx: ExContext, force: boolean): void {
@@ -108,6 +113,7 @@ function close(ctx: ExContext, force: boolean): void {
 export const quit = defineEx({
   name: "quit",
   title: "このウィンドウを閉じる",
+  english: "Close this window",
   abbrev: "q",
   bang: true,
   bar: true,
@@ -118,21 +124,12 @@ export const quit = defineEx({
 export const closeEx = defineEx({
   name: "close",
   title: "このウィンドウを閉じる（:quit と同じ）",
+  english: "Close this window (same as :quit)",
   abbrev: "clo",
   bang: true,
   bar: true,
   args: "none",
   run: (ctx, command) => close(ctx, command.bang),
-});
-
-export const only = defineEx({
-  name: "only",
-  title: "ほかのウィンドウをすべて閉じる",
-  abbrev: "on",
-  bang: true,
-  bar: true,
-  args: "none",
-  run: (ctx) => void ctx.session.apply(onlyWindow(ctx.session.state)),
 });
 
 /** The write command line for `:wq [file]`: `:w[!] [file]`. */
@@ -158,6 +155,7 @@ function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
 export const writeQuit = defineEx({
   name: "wq",
   title: "書き込んでからウィンドウを閉じる",
+  english: "Write, then close the window",
   bang: true,
   bar: true,
   args: "raw",
@@ -168,6 +166,7 @@ export const writeQuit = defineEx({
 export const xit = defineEx({
   name: "xit",
   title: "変更があれば書き込んでからウィンドウを閉じる",
+  english: "Write if changed, then close the window",
   abbrev: "x",
   bang: true,
   bar: true,
@@ -179,6 +178,7 @@ export const xit = defineEx({
 export const exit = defineEx({
   name: "exit",
   title: "変更があれば書き込んでからウィンドウを閉じる（:xit と同じ）",
+  english: "Write if changed, then close the window (same as :xit)",
   abbrev: "exi",
   bang: true,
   bar: true,
@@ -194,6 +194,7 @@ function quitEverything(ctx: ExContext, force: boolean): void {
 export const qall = defineEx({
   name: "qall",
   title: "すべてのウィンドウを閉じる",
+  english: "Close every window",
   abbrev: "qa",
   bang: true,
   bar: true,
@@ -204,6 +205,7 @@ export const qall = defineEx({
 export const quitall = defineEx({
   name: "quitall",
   title: "すべてのウィンドウを閉じる（:qall と同じ）",
+  english: "Close every window (same as :qall)",
   abbrev: "quita",
   bang: true,
   bar: true,
@@ -223,6 +225,7 @@ function writeAllAndQuit(ctx: ExContext, force: boolean): void {
 export const wqall = defineEx({
   name: "wqall",
   title: "変更のあるバッファをすべて書き込み、すべてのウィンドウを閉じる",
+  english: "Write every changed buffer and close every window",
   abbrev: "wqa",
   bang: true,
   bar: true,
@@ -234,6 +237,7 @@ export const xall = defineEx({
   name: "xall",
   title:
     "変更のあるバッファをすべて書き込み、すべてのウィンドウを閉じる（:wqall と同じ）",
+  english: "Write every changed buffer and close every window (same as :wqall)",
   abbrev: "xa",
   bang: true,
   bar: true,
@@ -248,6 +252,7 @@ export const xall = defineEx({
 export const restart = defineEx({
   name: "restart",
   title: "エディタを読み込み直す（セッションと未保存の変更は残る）",
+  english: "Reload the Editor (the session and unsaved changes stay)",
   bar: true,
   args: "none",
   run: (ctx) =>

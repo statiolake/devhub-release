@@ -203,7 +203,9 @@ export function featuresProbe(c: EditorController) {
           .map(label),
         focused: label(focused),
         background: el ? getComputedStyle(el).backgroundColor : null,
-        border: el ? getComputedStyle(el).borderTopColor : null,
+        /** The float's edge is its elevation: no line, the shadow. */
+        edge: el ? getComputedStyle(el).borderTopWidth : null,
+        shadow: el ? getComputedStyle(el).boxShadow : null,
         selected: focused ? getComputedStyle(focused).backgroundColor : null,
         cursor: focused ? getComputedStyle(focused).cursor : null,
         /** The focused row's detail, when it is drawn. */

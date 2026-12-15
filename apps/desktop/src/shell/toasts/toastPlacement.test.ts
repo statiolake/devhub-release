@@ -3,8 +3,7 @@
  *
  * jsdom computes no layout, so what is pinned here is the decision rather than
  * the result: the stack is **out of the flow and sized by its content**, at
- * the window's trailing bottom corner a margin in (where main once placed its
- * view, `toastsRect`), over every region (`--z-toast`); and it is anchored
+ * the top right of the window's body, the gutter in, over every region (`--z-toast`); and it is anchored
  * to nothing else — no rule here mentions the Sidebar.
  */
 
@@ -34,15 +33,27 @@ describe("the notice stack's placement", () => {
     expect(stack).toContain("position: fixed");
   });
 
-  it("is at the window's trailing bottom corner, a margin in, over every region", () => {
+  it("is at the top right of the window's body, the gutter in, over every region", () => {
     const stack = rule(toast, ".toast-stack");
-    expect(stack).toContain("right: 12px");
-    expect(stack).toContain("bottom: 12px");
+    expect(stack).toContain(
+      "top: calc(var(--titlebar-height) + var(--strip-height) + var(--gutter))",
+    );
+    expect(stack).toContain("right: var(--gutter)");
+    expect(stack).not.toContain("bottom:");
     expect(stack).toContain("z-index: var(--z-toast)");
   });
 
-  it("is sized by what it says, so the measurement is of the notices", () => {
-    expect(rule(toast, ".toast-stack")).toContain("width: max-content");
+  it("is the float's width, and never wider than the window", () => {
+    const stack = rule(toast, ".toast-stack");
+    expect(stack).toContain("width: 360px");
+    expect(stack).toContain("max-width: calc(100vw - 2 * var(--gutter))");
+  });
+
+  it("is the float, with no edge of its own and none by severity", () => {
+    const notice = rule(toast, ".toast");
+    expect(notice).toContain("box-shadow: var(--elevation-float)");
+    expect(notice).not.toContain("border:");
+    expect(toast).not.toContain("border-color");
   });
 
   it("is anchored to nothing in the window but its corner", () => {
@@ -64,15 +75,17 @@ describe("a notice's layout", () => {
   const toast = read("../styles/toast.css");
 
   it("gives the summary the whole width, the detail under it, and the actions a row at the foot", () => {
-    const notice = rule(toast, ".toast");
+    // The parts' grid is the notice's, on screen and in the history alike.
+    const notice = rule(toast, ".notice");
     expect(notice).toContain("display: grid");
-    expect(notice).toContain('"mark summary close"');
+    expect(notice).toContain('"mark summary end"');
     expect(notice).toContain('". detail ."');
     expect(notice).toContain('". actions actions"');
     expect(rule(toast, ".toast-detail")).toContain("grid-area: detail");
     const actions = rule(toast, ".toast-actions");
-    expect(actions).toContain("flex-wrap: wrap");
-    expect(actions).toContain("justify-content: flex-end");
+    // The row itself is the answers' one row (`Answers`, `.mac-answers`).
+    expect(actions).toContain("grid-area: actions");
+    expect(actions).not.toContain("display: flex");
   });
 
   it("lets the words be selected and shows the I-beam over them", () => {

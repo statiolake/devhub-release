@@ -17,4 +17,7 @@ contextBridge.exposeInMainWorld("devhub", {
   contentFocused(focus) {
     ipcRenderer.send("devhub:content-focused", focus);
   },
+  keyboardLanded(sequence) {
+    ipcRenderer.send("devhub:keyboard-landed", sequence);
+  },
 });

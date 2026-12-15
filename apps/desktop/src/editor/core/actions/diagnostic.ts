@@ -20,9 +20,18 @@ export function diagnosticMarkdown(d: Diagnostic): string {
   return `**${SEVERITY_WORDS[d.severity]}**${who === "" ? "" : ` · ${who}`}\n\n${d.message}`;
 }
 
+/** The Workspace's diagnostics in a result list: what `:diagnostics` runs. */
+export const diagnosticsList = defineAction({
+  id: "diagnosticsList",
+  keys: ["gp"],
+  run(ctx) {
+    ctx.runEx("diagnostics");
+  },
+});
+
 export const diagnosticFloat = defineAction({
   id: "diagnosticFloat",
-  keys: ["<C-w>d", "<C-w><C-d>"],
+  keys: ["gd", "g;"],
   run(ctx) {
     if (ctx.floats.focus()) return;
     if (!ctx.features.provides("diagnostics")) {

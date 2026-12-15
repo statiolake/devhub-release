@@ -1,8 +1,8 @@
 /**
- * What a tmux control client in the pty host (`main/ptyHost/control/`) and
- * the page that draws its panes say to each other (`docs/terminal-mode.md`):
- * the session's windows, the shown window's pane rectangles, each shown
- * pane's dirty rows as libghostty-vt read them, and the page's input.
+ * What a view of one PTY in the pty host (`main/ptyHost/ptyView.ts`) and the
+ * page that draws it say to each other (`docs/terminal-mode.md`): the
+ * terminal's size and name, its dirty rows as libghostty-vt read them, and
+ * the page's input.
  */
 
 import { TerminalFailure, validateIdentity } from "./terminal.js";
@@ -69,211 +69,20 @@ export interface VtFrame {
 	 * mode's, so a frame names each link it carries.
 	 */
 	readonly links?: readonly (readonly [number, string])[];
-}
-
-export interface WindowInfo {
-	readonly id: number;
-	readonly index: number;
-	readonly name: string;
-	readonly active: boolean;
-	/** Its panes' rectangles, as shown (a zoomed pane alone), in cells. */
-	readonly zoomed: boolean;
-	/** Its tab, as the person's status line formats it; absent until read. */
-	readonly tab?: WindowTab;
-}
-
-/** A colour tmux names: one of the 256 (the theme's 16 first), or 24-bit RGB. */
-export type StatusColor = { readonly index: number } | { readonly rgb: number };
-
-/** What a tmux style says that DevHub draws: its attributes and its ink. */
-export interface StatusStyle {
-	readonly bold?: boolean;
-	readonly dim?: boolean;
-	readonly italic?: boolean;
-	readonly underline?: boolean;
-	readonly strikethrough?: boolean;
-	readonly fg?: StatusColor;
-}
-
-/** Text tmux expanded, in the style its `#[...]` gave it. */
-export interface StatusRun extends StatusStyle {
-	readonly text: string;
-}
-
-/**
- * A window's tab (`ptyHost/control/statusLine.ts`): its
- * `window-status-format` (`-current-format` for the active one) expanded by
- * tmux, the leading `#I` cut out as the keycap and the padding trimmed.
- */
-export interface WindowTab {
-	/** The format led with `#I`: the index is drawn as a keycap. */
-	readonly key: boolean;
-	readonly label: readonly StatusRun[];
-	/** `window-status-style`, or `window-status-current-style` for the active one. */
-	readonly style: StatusStyle;
-	readonly bell: boolean;
-	readonly activity: boolean;
-	/** The colour `window-status-bell-style` / `-activity-style` names, if any. */
-	readonly alert?: StatusColor;
-}
-
-/** The session's status line as DevHub draws it: around the tabs. */
-export interface StatusLine {
-	/** `status` is not `off`. */
-	readonly shown: boolean;
-	readonly position: "top" | "bottom";
-	readonly justify: "left" | "centre" | "right" | "absolute-centre";
-	/** `status-left` / `status-right`, expanded by tmux and trimmed. */
-	readonly left: readonly StatusRun[];
-	readonly right: readonly StatusRun[];
 	/**
-	 * The colour `pane-active-border-style` gives the active pane's border,
-	 * expanded there: tmux's default turns it yellow in a mode and red while
-	 * the panes are synchronized. Left out at tmux's resting default (its
-	 * green): the page outlines the active pane in the theme's accent.
+	 * Rows the view moved through the history since the last frame (down
+	 * positive): the wheel, or a key bringing it back to the bottom. The
+	 * page glides the new picture in from where the old one was
+	 * (`scrollGlide.ts`); output moving the screen is not a scroll.
 	 */
-	readonly activeBorder?: StatusColor;
+	readonly scrolled?: number;
 }
 
-export interface PaneBox {
-	readonly pane: number;
-	readonly x: number;
-	readonly y: number;
-	readonly width: number;
-	readonly height: number;
-	readonly active: boolean;
-	/** `synchronize-panes`: what is typed in the window's active pane goes to it too. */
-	readonly synchronized: boolean;
-}
-
-/** A pane of the session, shown or not. */
-export interface SessionPane {
-	readonly pane: number;
-	readonly window: number;
-	/** In a mode (copy mode, a chooser): tmux shows the mode, not the program. */
-	readonly inMode: boolean;
-}
-
-/** Cells `x0`…`x1` (inclusive) of row `y` of a pane. */
+/** Cells `x0`…`x1` (inclusive) of row `y` of the terminal. */
 export interface CopySpan {
 	readonly y: number;
 	readonly x0: number;
 	readonly x1: number;
-}
-
-/**
- * Copy mode's selection as tmux keeps it (`selection_start_*`,
- * `selection_end_*`): its ends' `y` are lines of the mode's history (0 its
- * oldest; the view's top row is line `history - scroll`), so it is on its
- * text whatever view it is drawn on.
- */
-export interface CopySelection {
-	readonly start: { readonly x: number; readonly y: number };
-	readonly end: { readonly x: number; readonly y: number };
-	readonly rectangle: boolean;
-	/** A line selection: whole lines. */
-	readonly line: boolean;
-}
-
-/**
- * The selection as spans of the rows of a picture `width` by `height`
- * whose top row is history line `top`, as tmux's `screen_check_selection`
- * takes it: inclusive at both ends, whole rows between; a rectangle the
- * same columns on every row; a line selection whole lines.
- */
-export function copySelectionSpans(
-	sel: CopySelection,
-	top: number,
-	height: number,
-	width: number,
-): CopySpan[] {
-	let [a, b] = [sel.start, sel.end];
-	if (b.y < a.y || (b.y === a.y && b.x < a.x)) [a, b] = [b, a];
-	const spans: CopySpan[] = [];
-	const last = width - 1;
-	for (let line = Math.max(a.y, top); line <= b.y; line++) {
-		const y = line - top;
-		if (y >= height) break;
-		let x0: number;
-		let x1: number;
-		if (sel.line) {
-			x0 = 0;
-			x1 = last;
-		} else if (sel.rectangle) {
-			x0 = Math.min(sel.start.x, sel.end.x);
-			x1 = Math.max(sel.start.x, sel.end.x);
-		} else {
-			x0 = line === a.y ? a.x : 0;
-			x1 = line === b.y ? b.x : last;
-		}
-		if (x1 >= x0)
-			spans.push({ y, x0: Math.max(0, x0), x1: Math.min(last, x1) });
-	}
-	return spans;
-}
-
-/**
- * The rows of a chooser's frame above its tree and the chosen item's pane:
- * the quick pick's header band (what is asked), one row tall as every
- * floating surface's title band is, and its search field (the filter), two
- * rows, so the pane's grid, which the painter draws on cells, starts on a
- * row of its own under them (`docs/native-picker.md`).
- */
-export const CHOOSER_HEAD_ROWS = 3;
-
-/** A row of the picker's tree. */
-export interface ChooserRow {
-	readonly depth: number;
-	readonly text: string;
-	readonly kind: "session" | "window" | "pane";
-	/** Absent: nothing under it. */
-	readonly expanded?: boolean;
-	/** The client's own session, window or pane. */
-	readonly current: boolean;
-}
-
-/** A menu's item as the page draws it; no name is a separator. */
-export interface MenuItem {
-	readonly name?: string;
-	/** tmux's name of the key that chooses it. */
-	readonly key?: string;
-	/** Shown, not chosen (a name tmux was given beginning `-`). */
-	readonly disabled?: boolean;
-}
-
-/**
- * tmux's `mouse` option, and which of the left button's keys
- * (`MouseDown1Pane`, `MouseDrag1Pane`, `MouseDragEnd1Pane`,
- * `DoubleClick1Pane`, `TripleClick1Pane`) the root table and the copy
- * mode's (`mode-keys`) bind: what the page leaves to tmux, and what it
- * selects itself.
- */
-export interface MouseBindings {
-	readonly on: boolean;
-	readonly root: readonly string[];
-	readonly copy: readonly string[];
-	/**
-	 * What the wheel's bindings do, where the page can draw it before tmux
-	 * has (`copyAhead.ts`): `up` and `down`, the lines a wheel line scrolls
-	 * when the copy mode's binding is a plain scroll (`scaledWheel`);
-	 * `enter`, the root table's WheelUpPane is tmux's own, which puts a pane
-	 * whose program takes no mouse, off the alternate screen, into copy mode.
-	 */
-	readonly wheel?: {
-		readonly up?: number;
-		readonly down?: number;
-		readonly enter: boolean;
-	};
-}
-
-/**
- * Lines of a pane's history, as tmux has them (`capture-pane`): line
- * `first + y` is the frame's row `y`, counted as copy mode counts them —
- * line `history + y` is the screen's row `y`, 0 the oldest.
- */
-export interface HistoryLines {
-	readonly first: number;
-	readonly frame: VtFrame;
 }
 
 /** The modes of a pane the page encodes input by. */
@@ -291,230 +100,19 @@ export type ControlToPage =
 			readonly kind: "layout";
 			readonly cols: number;
 			readonly rows: number;
-			readonly session: string;
-			readonly windows: readonly WindowInfo[];
-			/** The shown window, and its panes as shown. */
-			readonly window: number | undefined;
-			readonly panes: readonly PaneBox[];
-			/** Every pane of the session, every window's. */
-			readonly sessionPanes: readonly SessionPane[];
-			/** The control client's name, as tmux has it. */
-			readonly client: string;
-			/** `prefix` and `prefix2` as tmux names keys, `None` left out. */
-			readonly prefixes: readonly string[];
-			/** The status line around the tabs; absent until read. */
-			readonly status?: StatusLine;
-			/** How tmux takes the left button (`selection.ts`'s `routeMouse`); absent until read. */
-			readonly mouse?: MouseBindings;
 	  }
 	| {
 			readonly kind: "pane";
 			readonly seq: number;
-			readonly pane: number;
 			readonly frame: VtFrame;
 			readonly modes: PaneModes;
-			/**
-			 * The frame is a copy mode's picture: the line of the mode's history
-			 * (`copy-mode`'s `history - scroll` when it was read) its top row
-			 * shows. Absent, it is the pane's live screen. What copy mode's
-			 * selection and a selection kept on its text are drawn by: the
-			 * picture the grid shows, not the newest state.
-			 */
-			readonly copyTop?: number;
 	  }
-	/**
-	 * A `display-popup` DevHub runs (`ptyHost/control/popup.ts`): where it
-	 * is in cells of the window, its border included, and its rows since the
-	 * last. While one is open the keys are its.
-	 */
-	| {
-			readonly kind: "popup";
-			readonly id: number;
-			readonly x: number;
-			readonly y: number;
-			readonly width: number;
-			readonly height: number;
-			readonly border: boolean;
-			readonly title: string;
-			readonly frame: VtFrame;
-			/** Its program's modes: the mouse is reported to it as a pane's. */
-			readonly modes: PaneModes;
-	  }
-	| { readonly kind: "popup-closed"; readonly id: number }
-	/**
-	 * A `command-prompt` or `confirm-before` DevHub asks
-	 * (`ptyHost/control/prompt.ts`), drawn as one line at the terminal's
-	 * foot, where tmux draws its prompt. While one is open the keys are its.
-	 */
-	| {
-			readonly kind: "prompt";
-			/** Expanded by tmux. */
-			readonly prompt: string;
-			readonly input: string;
-			/** In characters of `input`. */
-			readonly cursor: number;
-			/** `status-keys vi`, and in command (normal) mode. */
-			readonly vi: boolean;
-			readonly command: boolean;
-			readonly confirm: boolean;
-			/** A `-T search` prompt: asked at its pane's foot in copy mode. */
-			readonly search: boolean;
-			/** Tab's menu of completions, while open (`PromptCompletion`). */
-			readonly completion?: {
-				readonly items: readonly {
-					readonly word: string;
-					readonly kind: "command" | "option" | "layout" | "session" | "window";
-					readonly extra?: string;
-				}[];
-				readonly choice: number;
-				/** Where the completed word starts, in characters of `input`. */
-				readonly column: number;
-			};
-	  }
-	| { readonly kind: "prompt-closed" }
-	/**
-	 * A `display-menu` DevHub asks (`ptyHost/control/menu.ts`): its items
-	 * expanded by tmux, and where tmux would put it, in cells of the window
-	 * (`x` `"W"`: over `window`'s tab, or the shown window's). While one is
-	 * open the keys are its.
-	 */
-	| {
-			readonly kind: "menu";
-			readonly id: number;
-			readonly title: string;
-			readonly items: readonly MenuItem[];
-			/** The item the keys are on; -1 none. */
-			readonly choice: number;
-			readonly x: number | "W";
-			readonly y: number;
-			/** In cells, as tmux sizes it: its widest line, and four. */
-			readonly width: number;
-			readonly height: number;
-			readonly window?: number;
-	  }
-	| { readonly kind: "menu-closed"; readonly id: number }
-	/**
-	 * A `choose-tree` or `find-window` DevHub draws
-	 * (`ptyHost/control/chooser.ts`): its frame in cells of the window, the
-	 * tree's rows as shown, and where the chosen item's pane is drawn
-	 * (`chooser-preview` frames). While one is open the keys are its.
-	 */
-	| {
-			readonly kind: "chooser";
-			readonly id: number;
-			readonly x: number;
-			readonly y: number;
-			readonly width: number;
-			readonly height: number;
-			readonly preview: {
-				readonly x: number;
-				readonly y: number;
-				readonly width: number;
-				readonly height: number;
-			};
-			readonly filter: string;
-			readonly rows: readonly ChooserRow[];
-			readonly choice: number;
-	  }
-	| {
-			readonly kind: "chooser-preview";
-			readonly id: number;
-			readonly frame: VtFrame;
-	  }
-	| { readonly kind: "chooser-closed"; readonly id: number }
-	/** `display-panes`: each shown pane's index, drawn over it. */
-	| {
-			readonly kind: "display-panes";
-			readonly id: number;
-			readonly panes: readonly {
-				readonly pane: number;
-				readonly index: number;
-			}[];
-	  }
-	| { readonly kind: "display-panes-closed"; readonly id: number }
-	/**
-	 * A pane in copy mode (`ptyHost/control/copyMode.ts`): its rows come as
-	 * its frames; this is what is drawn over them.
-	 */
-	| {
-			readonly kind: "copy-mode";
-			readonly pane: number;
-			/** tmux's position indicator (`copy-mode-position-format`). */
-			readonly badge: string;
-			/** Lines back from the bottom, of `history`. */
-			readonly scroll: number;
-			readonly history: number;
-			/**
-			 * tmux's selection, on the history's lines: drawn on whichever of
-			 * the mode's pictures the grid shows (`copyTop`), not only the one
-			 * this state goes with, which may not have come yet.
-			 */
-			readonly selection?: CopySelection;
-			/** The search's matches, as rows of this state's view. */
-			readonly matches: readonly CopySpan[];
-			/**
-			 * The last wheel turn (`mouse`'s `wheel`) tmux had done when this
-			 * state was read: one the page drew ahead of tmux and is newer is
-			 * not in it (`copyAhead.ts`).
-			 */
-			readonly wheel?: number;
-			/** The mode's lines just above and below its view, read with it. */
-			readonly lines?: HistoryLines;
-	  }
-	/**
-	 * The lines above a pane's live screen, read from tmux (its history,
-	 * `history` lines long): what a wheel's first turn into copy mode shows
-	 * before tmux has drawn it (`copyAhead.ts`). Without `lines`, those sent
-	 * before are not above the screen any more: the screen scrolled.
-	 */
-	| {
-			readonly kind: "history";
-			readonly pane: number;
-			readonly history?: number;
-			readonly lines?: HistoryLines;
-	  }
-	/**
-	 * A wheel turn (`mouse`'s `wheel`) is done and its pane is not in copy
-	 * mode: no copy-mode state will say so.
-	 */
-	| {
-			readonly kind: "wheel-done";
-			readonly pane: number;
-			readonly wheel: number;
-	  }
-	| {
-			readonly kind: "copy-mode-closed";
-			readonly pane: number;
-			/**
-			 * The pane's live history's size as the mode closed: its live screen
-			 * starts that many lines down, past what output added while the
-			 * mode's copy stood still.
-			 */
-			readonly history?: number;
-	  }
-	/**
-	 * The OSC 8 link under a pane's copy cursor, as tmux has it
-	 * (`copy_cursor_hyperlink`; `""` none): copy mode's rows are read with
-	 * `capture-pane -M`, which leaves the links out.
-	 */
-	| {
-			readonly kind: "cursor-link";
-			readonly pane: number;
-			readonly uri: string;
-	  }
-	/** Text for the system clipboard: a copy tmux made (`set-clipboard`). */
+	/** Text for the system clipboard: a copy the program made (OSC 52). */
 	| { readonly kind: "clipboard"; readonly text: string }
 	/**
-	 * What tmux itself said (`%message`, a command it refused): drawn where
-	 * tmux draws it, along the bottom of the terminal, and faded.
-	 */
-	| { readonly kind: "notice"; readonly text: string }
-	/**
-	 * Something DevHub was asked to do in the terminal and did not: a binding
-	 * whose command it does not draw for a control client (`keyGuard.ts`), a
-	 * popup it could not start, a binding it ran that threw. DevHub's own
-	 * failure, so the page hands it to main's notices (`raiseFailure`) rather
-	 * than drawing it as tmux's.
+	 * Something DevHub was asked to do in the terminal and did not (a key it
+	 * cannot send). DevHub's own failure, so the page hands it to main's
+	 * notices (`raiseFailure`).
 	 */
 	| {
 			readonly kind: "failure";
@@ -524,87 +122,24 @@ export type ControlToPage =
 	| { readonly kind: "ended"; readonly reason: string };
 
 export type PageToControl =
-	/** tmux key names, through the client's key tables (prefix, bindings). */
+	/** Key names (`controlKeys.ts`), each sent as the terminal sends it. */
 	| { readonly kind: "keys"; readonly keys: readonly string[] }
-	/** Bytes straight to a pane (text, a paste, a mouse report); the active pane if none. */
-	| {
-			readonly kind: "bytes";
-			readonly pane?: number;
-			readonly bytes: Uint8Array;
-	  }
 	/**
-	 * A paste (Cmd+V, the Edit menu's Paste): the client pastes it as a
-	 * terminal does, through a tmux buffer (`ControlClient.#paste`).
+	 * Text the person typed that no key carried (an IME's commit, a dead
+	 * key's character): written as it reads, and broadcast as a key is.
 	 */
+	| { readonly kind: "text"; readonly text: string }
+	/** Bytes straight to this program alone (a mouse report). */
+	| { readonly kind: "bytes"; readonly bytes: Uint8Array }
+	/** A paste (Cmd+V, the Edit menu's Paste), bracketed if the program asked. */
 	| { readonly kind: "paste"; readonly text: string }
 	| { readonly kind: "resize"; readonly cols: number; readonly rows: number }
-	| { readonly kind: "select-pane"; readonly pane: number }
-	/** A boundary dragged: the pane before it, to this many cells across or down. */
-	| {
-			readonly kind: "resize-pane";
-			readonly pane: number;
-			readonly vertical: boolean;
-			readonly cells: number;
-	  }
-	/** The open menu: an item clicked, or a click outside it. */
-	| {
-			readonly kind: "menu";
-			readonly action: "choose" | "close";
-			readonly index?: number;
-	  }
-	/** The open picker: a row clicked, or a click outside it. */
-	| {
-			readonly kind: "chooser";
-			readonly action: "choose" | "close";
-			readonly index?: number;
-	  }
 	/**
-	 * A mouse event the pane's program did not take (a right-click, the
-	 * wheel), or one on a window's tab: tmux's binding for it runs.
+	 * The wheel over a program that takes no mouse: the view's own history
+	 * scrolled by this many lines, up when negative — one event's lines in
+	 * one message, so they scroll, and glide, as one.
 	 */
-	| {
-			readonly kind: "mouse";
-			/** tmux's name: `MouseDown3Pane`, `WheelUpPane`, `MouseDown3Status`… */
-			readonly key: string;
-			readonly pane?: number;
-			readonly window?: number;
-			/** The cell, in the window. */
-			readonly x: number;
-			readonly y: number;
-			/**
-			 * A left-button drag: where it was before (tmux's last position,
-			 * where a drag starts), and the pane's edge it is past, at which a
-			 * drag in copy mode scrolls a line.
-			 */
-			readonly from?: { readonly x: number; readonly y: number };
-			readonly edge?: "up" | "down";
-			/**
-			 * DevHub's selection dragged past the pane's top: the pane goes into
-			 * copy mode and the drag goes on as tmux's, from `from`.
-			 */
-			readonly enter?: boolean;
-			/**
-			 * The wheel's lines in this one event (`WheelLines`), run as one
-			 * turn of the binding (`scaledWheel`): one scroll, one picture, one
-			 * glide. Sent a message a line, a notch's first line was scrolled
-			 * on its own and the rest after it — the pane glided, all but
-			 * stopped, and glided again. 1 when absent.
-			 */
-			readonly lines?: number;
-			/**
-			 * The wheel's turn, numbered from 1 by the page for this client:
-			 * the page draws a plain scroll before tmux has, and tmux's states
-			 * say which turns they have (`copy-mode`'s `wheel`).
-			 */
-			readonly wheel?: number;
-	  }
-	/** Cmd+C in copy mode: tmux's selection to the system clipboard. */
-	| { readonly kind: "copy-selection"; readonly pane: number }
-	/** The link under a pane's copy cursor, asked (`cursor-link`). */
-	| { readonly kind: "cursor-link"; readonly pane: number }
-	| { readonly kind: "select-window"; readonly window: number }
-	/** An item of the prompt's completion menu, clicked. */
-	| { readonly kind: "prompt-complete"; readonly index: number }
+	| { readonly kind: "wheel"; readonly lines: number }
 	| { readonly kind: "visible"; readonly visible: boolean }
 	| { readonly kind: "ack"; readonly seq: number }
 	| {
@@ -614,7 +149,7 @@ export type PageToControl =
 			readonly palette?: readonly number[];
 	  };
 
-/** A page's request about a control client, checked like every other request. */
+/** A page's request about its view, checked like every other request. */
 export interface ControlRequest {
 	readonly surfaceKey: string;
 	readonly attachmentId: string;
@@ -680,14 +215,16 @@ export function validateControlRequest(value: unknown): ControlRequest {
 			message = { kind: "keys", keys: keys as string[] };
 			break;
 		}
+		case "text": {
+			if (typeof m.text !== "string" || m.text.length > MAX_BYTES)
+				throw new TerminalFailure("invalid_request");
+			message = { kind: "text", text: m.text };
+			break;
+		}
 		case "bytes": {
 			if (!(m.bytes instanceof Uint8Array) || m.bytes.length > MAX_BYTES)
 				throw new TerminalFailure("invalid_request");
-			message = {
-				kind: "bytes",
-				bytes: m.bytes,
-				...(m.pane === undefined ? {} : { pane: count(m.pane) }),
-			};
+			message = { kind: "bytes", bytes: m.bytes };
 			break;
 		}
 		case "paste": {
@@ -703,92 +240,18 @@ export function validateControlRequest(value: unknown): ControlRequest {
 				rows: count(m.rows, 10_000),
 			};
 			break;
-		case "select-pane":
-			message = { kind: "select-pane", pane: count(m.pane) };
-			break;
-		case "resize-pane":
-			if (typeof m.vertical !== "boolean")
-				throw new TerminalFailure("invalid_request");
-			message = {
-				kind: "resize-pane",
-				pane: count(m.pane),
-				vertical: m.vertical,
-				cells: Math.max(1, count(m.cells, 10_000)),
-			};
-			break;
-		case "menu":
-			if (m.action !== "choose" && m.action !== "close")
-				throw new TerminalFailure("invalid_request");
-			message = {
-				kind: "menu",
-				action: m.action,
-				...(m.index === undefined ? {} : { index: count(m.index, 10_000) }),
-			};
-			break;
-		case "chooser":
-			if (m.action !== "choose" && m.action !== "close")
-				throw new TerminalFailure("invalid_request");
-			message = {
-				kind: "chooser",
-				action: m.action,
-				...(m.index === undefined ? {} : { index: count(m.index) }),
-			};
-			break;
-		case "mouse":
+		case "wheel": {
+			const lines = m.lines;
 			if (
-				typeof m.key !== "string" ||
-				!(
-					/^(M-)?(MouseDown3Pane|MouseDown3Status|WheelUpPane|WheelDownPane)$/.test(
-						m.key,
-					) ||
-					/^(MouseDown1Pane|MouseDrag1Pane|MouseDragEnd1Pane|DoubleClick1Pane|TripleClick1Pane)$/.test(
-						m.key,
-					)
-				) ||
-				(m.edge !== undefined && m.edge !== "up" && m.edge !== "down") ||
-				(m.enter !== undefined && m.enter !== true) ||
-				((m.lines !== undefined || m.wheel !== undefined) &&
-					!/^(M-)?Wheel(Up|Down)Pane$/.test(m.key)) ||
-				(m.pane === undefined) === (m.window === undefined)
+				typeof lines !== "number" ||
+				!Number.isInteger(lines) ||
+				lines === 0 ||
+				Math.abs(lines) > 1000
 			)
 				throw new TerminalFailure("invalid_request");
-			message = {
-				kind: "mouse",
-				key: m.key,
-				x: count(m.x, 10_000),
-				y: count(m.y, 10_000),
-				...(m.pane === undefined ? {} : { pane: count(m.pane) }),
-				...(m.window === undefined ? {} : { window: count(m.window) }),
-				...(m.from === undefined
-					? {}
-					: {
-							from: {
-								x: count(record(m.from).x, 10_000),
-								y: count(record(m.from).y, 10_000),
-							},
-						}),
-				...(m.edge === undefined ? {} : { edge: m.edge }),
-				...(m.enter === true ? { enter: true } : {}),
-				...(m.lines === undefined
-					? {}
-					: { lines: Math.max(1, count(m.lines, 1000)) }),
-				...(m.wheel === undefined
-					? {}
-					: { wheel: Math.max(1, count(m.wheel, Number.MAX_SAFE_INTEGER)) }),
-			};
+			message = { kind: "wheel", lines };
 			break;
-		case "copy-selection":
-			message = { kind: "copy-selection", pane: count(m.pane) };
-			break;
-		case "cursor-link":
-			message = { kind: "cursor-link", pane: count(m.pane) };
-			break;
-		case "select-window":
-			message = { kind: "select-window", window: count(m.window) };
-			break;
-		case "prompt-complete":
-			message = { kind: "prompt-complete", index: count(m.index, 100) };
-			break;
+		}
 		case "visible":
 			if (typeof m.visible !== "boolean")
 				throw new TerminalFailure("invalid_request");

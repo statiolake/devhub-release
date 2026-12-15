@@ -14,32 +14,110 @@
 
 import { PickerProvider } from "./PickerContext";
 import { shellBridge } from "../window/bridge";
-import type { OpenModal } from "../../ipc/contract";
+import type { ModalRequest, OpenModal } from "../../ipc/contract";
+import { useMemo, useState } from "react";
+import {
+  PickerResume,
+  awaitResumed,
+  pickerClosed,
+  takeResumed,
+  type PickerStood,
+} from "./resume";
 import { bellAnchor } from "../components/shell/TitleBar";
 import { WorkspacePicker } from "../components/shell/WorkspacePicker";
-import { AgentPickerSheet } from "./AgentPickerSheet";
-import { IssueAssignmentSheet } from "./IssueAssignmentSheet";
-import { AgentRenameSheet } from "./AgentRenameSheet";
-import { InjectionReviewSheet } from "./InjectionReviewSheet";
-import { CloseConfirmationSheet } from "./CloseConfirmationSheet";
-import { WorktreeCloseSheet } from "./WorktreeCloseSheet";
-import { TabPickerSheet } from "./TabPickerSheet";
-import { AgentActionsSheet } from "./AgentActionsSheet";
-import { ChordHelpSheet } from "./ChordHelpSheet";
-import { QuickPickSheet } from "./QuickPickSheet";
-import { RecentlyClosedSheet } from "./RecentlyClosedSheet";
-import { NotificationHistorySheet } from "./NotificationHistorySheet";
-import { ThemePreviewSheet } from "./ThemePreviewSheet";
+import { AgentPicker } from "./AgentPicker";
+import { IssueAssignmentPicker } from "./IssueAssignmentPicker";
+import { AgentRename } from "./AgentRename";
+import { InjectionReview } from "./InjectionReview";
+import { CloseConfirmation } from "./CloseConfirmation";
+import { WorktreeClose } from "./WorktreeClose";
+import { TabPicker } from "./TabPicker";
+import { AgentActions } from "./AgentActions";
+import { ChordHelp } from "./ChordHelp";
+import { QuickPick } from "./QuickPick";
+import { RecentlyClosed } from "./RecentlyClosed";
+import { NotificationHistory } from "./NotificationHistory";
+import { ThemePicker } from "./ThemePicker";
 import { VoiceConsentPicker } from "../voice/VoiceConsent";
-import { TrustReviewSheet } from "./TrustReviewSheet";
+import { TrustReview } from "./TrustReview";
+
+/**
+ * The pickers the resume key reopens, and how each is opened: the lists a
+ * person opens to go somewhere. The choice of the first kind is taken here
+ * in the window, so the same request opens it; the others are answered in
+ * main, so their command is run again. A question (a quick pick, a
+ * dialog) is not one: closed, its asker was answered.
+ */
+function reopener(request: ModalRequest): (() => void) | undefined {
+  switch (request.kind) {
+    case "tab-picker":
+    case "workspace-picker":
+    case "agent-picker":
+    case "agent-actions":
+      return () => {
+        void shellBridge().openModal(request);
+      };
+    case "recently-closed":
+      return () => {
+        void shellBridge().runCommandLine("open_recently_closed");
+      };
+    case "notification-history":
+      return () => {
+        void shellBridge().runCommandLine("open_notification_history");
+      };
+    case "theme-preview":
+      return () => {
+        void shellBridge().runCommandLine("preview_color_theme");
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** How each open picker stands: what the resume key reopens it with. */
+const standing = new Map<string, PickerStood>();
 
 /** Take one modal off screen, with the answer if it asked for one. */
-function close(id: string, response?: number | string): void {
+function closeModal(modal: OpenModal, response?: number | string): void {
+  const { id, request } = modal;
+  const reopen = reopener(request);
+  const stood = standing.get(id);
+  standing.delete(id);
+  if (reopen !== undefined)
+    pickerClosed(() => {
+      if (stood !== undefined) awaitResumed(request.kind, stood);
+      reopen();
+    });
   void shellBridge().closeModal(id, response);
 }
 
 function Modal({ modal }: { readonly modal: OpenModal }) {
   const { id, request } = modal;
+  // Its first draw takes what a reopening left for it.
+  const [initial] = useState(() =>
+    reopener(request) === undefined ? undefined : takeResumed(request.kind),
+  );
+  const resume = useMemo(
+    () => ({
+      initial,
+      report: (stood: PickerStood) => {
+        standing.set(id, stood);
+      },
+    }),
+    [id, initial],
+  );
+  return (
+    <PickerResume.Provider value={resume}>
+      <Opened modal={modal} />
+    </PickerResume.Provider>
+  );
+}
+
+function Opened({ modal }: { readonly modal: OpenModal }) {
+  const { id, request } = modal;
+  const close = (_id: string, response?: number | string) => {
+    closeModal(modal, response);
+  };
   switch (request.kind) {
     case "workspace-picker":
       return (
@@ -51,7 +129,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "agent-picker":
       return (
-        <AgentPickerSheet
+        <AgentPicker
           workspaceId={request.workspaceId}
           onDismiss={() => {
             close(id);
@@ -60,7 +138,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "issue-assignment":
       return (
-        <IssueAssignmentSheet
+        <IssueAssignmentPicker
           onDismiss={() => {
             close(id);
           }}
@@ -68,7 +146,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "agent-rename":
       return (
-        <AgentRenameSheet
+        <AgentRename
           agentId={request.agentId}
           onDismiss={() => {
             close(id);
@@ -77,7 +155,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "injection-review":
       return (
-        <InjectionReviewSheet
+        <InjectionReview
           agentId={request.agentId}
           injectionId={request.injectionId}
           actionName={request.actionName}
@@ -89,7 +167,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "tab-picker":
       return (
-        <TabPickerSheet
+        <TabPicker
           onDismiss={() => {
             close(id);
           }}
@@ -97,7 +175,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "agent-actions":
       return (
-        <AgentActionsSheet
+        <AgentActions
           agentId={request.agentId}
           onDismiss={() => {
             close(id);
@@ -106,7 +184,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "worktree-close":
       return (
-        <WorktreeCloseSheet
+        <WorktreeClose
           workspaceId={request.workspaceId}
           label={request.label}
           root={request.root}
@@ -119,7 +197,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "chord-help":
       return (
-        <ChordHelpSheet
+        <ChordHelp
           rows={request.rows}
           onDismiss={() => {
             close(id);
@@ -128,7 +206,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "quick-pick":
       return (
-        <QuickPickSheet
+        <QuickPick
           request={request}
           onDismiss={(answer) => {
             close(id, answer);
@@ -149,7 +227,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "theme-preview":
       return (
-        <ThemePreviewSheet
+        <ThemePicker
           rows={request.rows}
           current={request.current}
           onDismiss={(chosen) => {
@@ -159,7 +237,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "recently-closed":
       return (
-        <RecentlyClosedSheet
+        <RecentlyClosed
           rows={request.rows}
           onDismiss={(chosen) => {
             close(id, chosen);
@@ -168,8 +246,11 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "notification-history":
       return (
-        <NotificationHistorySheet
+        <NotificationHistory
           rows={request.rows}
+          {...(request.confirmed === undefined
+            ? {}
+            : { confirmed: request.confirmed })}
           {...(request.atBell === true ? bellAnchor() : {})}
           onDismiss={(chosen) => {
             close(id, chosen);
@@ -178,7 +259,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "trust-review":
       return (
-        <TrustReviewSheet
+        <TrustReview
           review={request.review}
           onTrust={(checked) => {
             // Main closes the sheet once it has the answer.
@@ -191,7 +272,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "close-confirmation":
       return (
-        <CloseConfirmationSheet
+        <CloseConfirmation
           request={request}
           onDismiss={() => {
             close(id);

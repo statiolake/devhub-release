@@ -85,9 +85,13 @@ describe("the keyboard screen", () => {
   it("shows the keys that are actually in effect, not the shipped ones", async () => {
     // `g` moved to `next_tab`, so the tab picker has nothing left and says so.
     await open([bind("<D-q>g", "next_tab")]);
-    await screen.findByText("サイドバーの次の行");
-    expect(recorder("サイドバーの次の行")).toHaveTextContent(displayKeys("⌘N"));
-    expect(recorder("サイドバーの次の行")).toHaveTextContent("g");
+    await screen.findByText("次のタブ、またはサイドバーの次の行");
+    expect(recorder("次のタブ、またはサイドバーの次の行")).toHaveTextContent(
+      displayKeys("⌘N"),
+    );
+    expect(recorder("次のタブ、またはサイドバーの次の行")).toHaveTextContent(
+      "g",
+    );
     expect(
       recorder("ワークスペースまたはエージェントに移動…"),
     ).toHaveTextContent("未割り当て");
@@ -138,8 +142,8 @@ describe("the keyboard screen", () => {
     "records the character a keypress produced, not where the key sits (%s)",
     async (code) => {
       const harness = await open();
-      await screen.findByText("サイドバーの次の行");
-      recordAfterPrefix(recorder("サイドバーの次の行"), {
+      await screen.findByText("次のタブ、またはサイドバーの次の行");
+      recordAfterPrefix(recorder("次のタブ、またはサイドバーの次の行"), {
         key: "}",
         code,
         shiftKey: true,
@@ -154,10 +158,10 @@ describe("the keyboard screen", () => {
 
   it("says which command a recorded key is being taken from", async () => {
     const harness = await open();
-    await screen.findByText("サイドバーの次の行");
+    await screen.findByText("次のタブ、またはサイドバーの次の行");
     // `f` is the workspace picker's. Taking it is allowed; being told is the
     // point, and being told *before* the save is what makes it useful.
-    recordAfterPrefix(recorder("サイドバーの次の行"), {
+    recordAfterPrefix(recorder("次のタブ、またはサイドバーの次の行"), {
       key: "f",
       code: "KeyF",
     });
@@ -172,8 +176,8 @@ describe("the keyboard screen", () => {
   it("ignores a modifier pressed on its own while recording", async () => {
     // The same rule main's layer follows: `Shift` is not a key.
     const harness = await open();
-    await screen.findByText("サイドバーの次の行");
-    const button = recorder("サイドバーの次の行");
+    await screen.findByText("次のタブ、またはサイドバーの次の行");
+    const button = recorder("次のタブ、またはサイドバーの次の行");
     fireEvent.click(button);
     fireEvent.keyDown(button, {
       key: "Shift",
@@ -186,8 +190,8 @@ describe("the keyboard screen", () => {
 
   it("abandons a recording on Escape, saving nothing", async () => {
     const harness = await open();
-    await screen.findByText("サイドバーの次の行");
-    const button = recorder("サイドバーの次の行");
+    await screen.findByText("次のタブ、またはサイドバーの次の行");
+    const button = recorder("次のタブ、またはサイドバーの次の行");
     fireEvent.click(button);
     fireEvent.keyDown(button, { key: "x", code: "KeyX" });
     fireEvent.keyDown(button, { key: "Escape", code: "Escape" });

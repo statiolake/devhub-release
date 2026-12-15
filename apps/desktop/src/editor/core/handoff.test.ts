@@ -6,17 +6,16 @@
  * fed or not as it was where it started.
  */
 
+import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
 import { describe, expect, it } from "vitest";
-import { SessionStore } from "../session/host";
 import {
   currentWindowId,
-  emptySession,
   type Session,
   type Step,
   type WindowId,
 } from "../session/model";
 import { openPath } from "../session/open";
-import { goToWindow, splitWindow } from "../session/windows";
+import { goToWindow, openWindow } from "../session/windows";
 import { builtinRegistry } from "./builtins";
 import type { Engine } from "./engine";
 import {
@@ -31,9 +30,11 @@ import { OptionStore } from "./optionStore";
 import { RegisterStore } from "./registers";
 import { StringBuffer } from "./stringBuffer";
 import { FakeView } from "./testing/fakeView";
+import { FakeTree, oneWindow } from "./testing/tree";
 import type { Pos } from "./types";
 
-const registry = builtinRegistry();
+// `<C-w>w` as Vim has it: the Editor binds no window key by default.
+const registry = builtinRegistry().with(VIM_WINDOW_ENTRIES);
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -50,7 +51,8 @@ function editor(
   texts: Readonly<Record<number, string>>,
   at: Readonly<Record<number, Pos>> = {},
 ) {
-  const store = new SessionStore({ session, effects: [] });
+  const tree = new FakeTree(session);
+  const store = tree.store;
   const hub = new EditorHub();
   const shared: SharedServices = {
     hub,
@@ -104,6 +106,10 @@ function editor(
   const current = () => engineOf(currentWindowId(store.state)).engine;
   return {
     store,
+    tree,
+    /** The tree answers the oldest pane command: the keyboard went to `window`. */
+    went: (window: WindowId) =>
+      tree.answer((now) => goToWindow(now, window, { place: false })),
     shared,
     text: (n: number) => bufferOf(n).getValue(),
     engineOf: (w: WindowId) => engineOf(w).engine,
@@ -118,15 +124,14 @@ function editor(
   };
 }
 
-/** Windows 1 (above) and 2 (below) on buffer 1, window 1 current. */
+/** Windows 1 and 2 on buffer 1, window 1 current. */
 function twoWindows(): Session {
-  let s = must(openPath(must(emptySession("/work")), { path: "a" }));
-  s = must(splitWindow(s, { side: "below" }));
-  return must(goToWindow(s, 1));
+  const s = must(openPath(oneWindow(), { path: "a" }));
+  return must(openWindow(s, { from: 1 }).step);
 }
 
 describe("fed keys after a window change", () => {
-  it("a macro's keys after <C-w>w run in the window it went to", () => {
+  it("a macro's keys after <C-w>w run in the window it went to", async () => {
     const e = editor(
       twoWindows(),
       { 1: "abc\nxyz\nmno" },
@@ -134,16 +139,22 @@ describe("fed keys after a window change", () => {
     );
     // Recorded as typed: <C-w>w goes to window 2, x deletes there.
     e.keys("qa<C-w>wxq");
+    expect(e.tree.sent).toEqual([["focus", "next"]]);
+    // Held until the tree has answered.
+    expect(e.text(1)).toBe("abc\nxyz\nmno");
+    await e.went(2);
     expect(e.text(1)).toBe("abc\nxyz\nno");
     e.keys("<C-w>w");
+    await e.went(1);
     expect(currentWindowId(e.store.state)).toBe(1);
     expect(e.shared.registers.get("a")?.values).toEqual([["<C-w>wx"]]);
     e.keys("@a");
+    await e.went(2);
     expect(e.text(1)).toBe("abc\nxyz\no");
     expect(currentWindowId(e.store.state)).toBe(2);
   });
 
-  it(":normal's keys after a window change run there, at N cursors", () => {
+  it(":normal's keys after a window change run there, at N cursors", async () => {
     const e = editor(twoWindows(), { 1: "abc\nxyz\nmno" });
     e.engineOf(2).handleViewCursors({
       cursors: [2, 3].map((line) => {
@@ -153,12 +164,13 @@ describe("fed keys after a window change", () => {
       primary: 0,
     });
     e.line("normal <C-w>wx");
+    await e.went(2);
     expect(e.text(1)).toBe("abc\nyz\nno");
     expect(e.text(1)).not.toBe("bc\nxyz\nmno");
   });
 
   it("the rest of an ex line runs in the buffer the window came to show", () => {
-    let s = must(openPath(must(emptySession("/work")), { path: "b" }));
+    let s = must(openPath(oneWindow(), { path: "b" }));
     s = must(openPath(s, { path: "a" }));
     const e = editor(s, { 1: "one", 2: "foo" });
     expect(currentWindowId(e.store.state)).toBe(1);
@@ -168,7 +180,7 @@ describe("fed keys after a window change", () => {
   });
 
   it("fed there as it was fed here: a macro's ex line cannot ask after the change", () => {
-    let s = must(openPath(must(emptySession("/work")), { path: "b" }));
+    let s = must(openPath(oneWindow(), { path: "b" }));
     s = must(openPath(s, { path: "a" }));
     const e = editor(s, { 1: "one", 2: "foo" });
     e.shared.registers.yank("c", {

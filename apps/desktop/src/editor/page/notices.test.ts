@@ -13,6 +13,12 @@ function board() {
 }
 
 describe("the Editor's notices", () => {
+  it("an answer asked for is said at the info level, an event with no buttons", () => {
+    const { notices, reported } = board();
+    notices.report({ summary: "全 3 行", level: "info" });
+    expect(reported).toEqual([{ summary: "全 3 行", level: "info" }]);
+  });
+
   it("a fact is said under its key with its buttons' words; a press runs its closure; resolve closes it once", () => {
     const { notices, reported, resolved } = board();
     const ran: string[] = [];
@@ -30,8 +36,6 @@ describe("the Editor's notices", () => {
         summary: "a.txt がディスク上で変更されました",
         actions: ["再読み込み", "上書き保存"],
         handle: "conflict:1",
-        // it waits on the person: no timing out
-        stays: true,
       },
     ]);
     expect(notices.holds("conflict:1")).toBe(true);

@@ -74,6 +74,7 @@ describe("an open the person asked for, that failed", () => {
 		const board = new NoticeBoard({
 			changed: () => undefined,
 			journal: new NoticeJournal({ write: () => undefined }),
+			copy: () => undefined,
 		});
 		const app = Object.assign(Object.create(AppController.prototype), {
 			board,
@@ -130,9 +131,10 @@ describe("an open the person asked for, that failed", () => {
 		);
 		board.act(board.toasts()[0]?.id ?? -1, 0);
 		await vi.waitFor(() => {
-			expect(board.toasts().map((toast) => toast.detail)).toEqual([
-				"the host is gone",
-			]);
+			// The cause is the program's own words: copied, not drawn.
+			expect(
+				board.toasts().map((toast) => [toast.summary, toast.actions]),
+			).toEqual([["開く操作の再試行に失敗しました。", ["詳細をコピー"]]]);
 		});
 	});
 

@@ -1,5 +1,5 @@
 /**
- * `gra` through the fake ports.
+ * `g.` through the fake ports.
  */
 
 import { describe, expect, it } from "vitest";
@@ -51,10 +51,10 @@ function choose(prompts: FakePrompts, index: number | undefined) {
   q.answer(index);
 }
 
-describe("gra", () => {
+describe("g.", () => {
   it("asks at the cursor, lists the actions (preferred first, kind, disabled) and applies the chosen edit in one undo step", async () => {
     const { v, features, prompts, edits } = setup("fo|o bar");
-    v.keys("gra");
+    v.keys("g.");
     expect(features.requests[0].at).toEqual({
       range: {
         startLineNumber: 1,
@@ -85,7 +85,7 @@ describe("gra", () => {
 
   it("a command goes to the server that offered it, and its wait ignores the buffer changing", async () => {
     const { v, features, prompts } = setup("fo|o");
-    v.keys("gra");
+    v.keys("g.");
     features.requests[0].resolve([
       {
         title: "Run",
@@ -127,7 +127,7 @@ describe("gra", () => {
 
   it("an edit and a command: the edit first, then the command", async () => {
     const { v, features, prompts, edits } = setup("fo|o");
-    v.keys("gra");
+    v.keys("g.");
     features.requests[0].resolve([
       {
         title: "Both",
@@ -146,7 +146,7 @@ describe("gra", () => {
   it("visual mode asks at the selection and returns to normal mode", async () => {
     const { v, features } = setup("a|bc de\nxyz", ["codeAction"]);
     v.keys("vjl");
-    v.keys("gra");
+    v.keys("g.");
     expect(features.requests[0].at).toEqual({
       range: {
         startLineNumber: 1,
@@ -160,7 +160,7 @@ describe("gra", () => {
 
   it("a cancel, a disabled choice and no actions do nothing", async () => {
     const a = setup("fo|o");
-    a.v.keys("gra");
+    a.v.keys("g.");
     a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
     await flush();
     choose(a.prompts, undefined);
@@ -168,7 +168,7 @@ describe("gra", () => {
     expect(a.edits.applied).toHaveLength(0);
     expect(a.v.engine.lastFailed).toBe(false);
     const b = setup("fo|o");
-    b.v.keys("gra");
+    b.v.keys("g.");
     b.features.requests[0].resolve([]);
     await flush();
     expect(b.v.engine.message?.text).toBe("コードアクションはありません");
@@ -177,7 +177,7 @@ describe("gra", () => {
 
   it("the applier's refusal and a server's error are the command's", async () => {
     const a = setup("fo|o");
-    a.v.keys("gra");
+    a.v.keys("g.");
     a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
     await flush();
     a.edits.refuse = "E: version moved";
@@ -185,7 +185,7 @@ describe("gra", () => {
     await flush();
     expect(a.v.engine.message?.text).toBe("E: version moved");
     const b = setup("fo|o");
-    b.v.keys("gra");
+    b.v.keys("g.");
     b.features.requests[0].reject(new Error("boom"));
     await flush();
     expect(b.v.engine.message?.text).toBe("E: fake-ls: boom");
@@ -193,7 +193,7 @@ describe("gra", () => {
 
   it("without a provider says so", () => {
     const { v } = setup("fo|o", []);
-    v.keys("gra");
+    v.keys("g.");
     expect(v.engine.message?.text).toBe(
       "E: rust の言語サーバーはどれもコードアクションを提供していません",
     );

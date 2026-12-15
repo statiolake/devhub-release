@@ -1,6 +1,6 @@
 /**
  * A surface's extension pages: the Editor page's `page` buffers or a
- * right area's side tabs, on the surface's port to the UI host's broker
+ * page host's side tabs, on the surface's port to the UI host's broker
  * (`extensionHost/broker/pages.ts`). Each page is opened with `page/open`
  * (a long wait: the part may wait on the person's approval), drawn from
  * `page/render`, and tells the broker what happens on it (`page/event`).
@@ -16,6 +16,7 @@ import type {
   RevealTarget,
 } from "../../../../../../packages/extension-api/devhub";
 import type {
+  PageSaidWire,
   QuickPickRequestWire,
   WebFrameReadWire,
   WebFramesBridge,
@@ -23,7 +24,6 @@ import type {
 import type {
   ExtensionCommandWire,
   ExtensionInfoWire,
-  PagePlacementWire,
 } from "../../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../../ipc/extensionHost";
 import type { BoundCommands } from "../../core/execute";
@@ -64,19 +64,12 @@ export type PageStatus =
   /** It could not be opened (no UI host, refused, not approved): why. */
   | { readonly kind: "failed"; readonly message: string };
 
-export interface SurfaceOptions {
-  readonly placement: PagePlacementWire;
-}
-
 /** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
   /** The selection's text, in the view's lines alone (no number, no mark). */
   selectedText(): string;
-  /**
-   * A key for the view's read-only Vim (`viewKeys.ts`): taken, a beep,
-   * or the Editor's around the page (`CTRL-W`, `:` with nothing pending).
-   */
-  key(key: PageKey): "done" | "beep" | "editor";
+  /** A key for the view's read-only Vim (`viewKeys.ts`): taken, or a beep. */
+  key(key: PageKey): "done" | "beep";
 }
 
 /** What a drawn web frame gives its page. */
@@ -105,13 +98,17 @@ export class ExtensionPage {
     private readonly surface: PageSurface,
     readonly id: string,
     readonly extension: string,
-    placement: PagePlacementWire,
   ) {
-    this.#state = initialPage(placement);
+    this.#state = initialPage();
   }
 
   get state(): PageState {
     return this.#state;
+  }
+
+  /** What a view tells the person (`PageSurface.say`). */
+  say(said: PageSaidWire): void {
+    this.surface.say(said);
   }
 
   /** DevHub's commands for its views' bindings (`PageSurface.boundCommands`). */
@@ -141,20 +138,14 @@ export class ExtensionPage {
     return () => this.#listeners.delete(listener);
   }
 
-  /**
-   * A key, the page having the keys: the Editor's keys come back
-   * (`engine`) for the caller to give it; whether it beeped.
-   */
-  key(key: PageKey): { readonly engine: PageKey[]; readonly beep: boolean } {
+  /** A key, the page having the keys: whether it beeped. */
+  key(key: PageKey): boolean {
     // The quick pick has the keys while it asks.
-    if (this.#asking) return { engine: [], beep: false };
+    if (this.#asking) return false;
     const step = pageKey(this.#state, key);
     this.#set(step.state);
-    const carried = this.#carry(step.effects);
-    return {
-      engine: carried.engine,
-      beep: step.beep === true || carried.beep,
-    };
+    const beeped = this.#carry(step.effects);
+    return step.beep === true || beeped;
   }
 
   /** The filter's text (`/`), live. */
@@ -268,10 +259,10 @@ export class ExtensionPage {
     }
   }
 
-  /** The frame gave the keys back (`<Esc><Esc>`, or `<C-w>` for the page). */
-  leaveFrame(region: string, key: PageKey | undefined): void {
+  /** The frame gave the keys back (`<Esc><Esc>`). */
+  leaveFrame(region: string): void {
     this.clickView(region);
-    this.surface.onLeaveFrame(this, key);
+    this.surface.onLeaveFrame(this);
   }
 
   /** Text to the clipboard: a view's yank. */
@@ -329,17 +320,12 @@ export class ExtensionPage {
     }
   }
 
-  #carry(effects: readonly PageEffect[]): {
-    readonly engine: PageKey[];
-    readonly beep: boolean;
-  } {
-    const engine: PageKey[] = [];
+  /** The effects done; whether one beeped. */
+  #carry(effects: readonly PageEffect[]): boolean {
     let beep = false;
     for (const effect of effects) {
       if (effect.type === "action") {
         this.act(effect.name, effect.item);
-      } else if (effect.type === "engine") {
-        engine.push(effect.key);
       } else if (effect.type === "ask") {
         void this.#ask(effect.question);
       } else if (effect.type === "copy") {
@@ -349,15 +335,13 @@ export class ExtensionPage {
       } else if (effect.type === "view") {
         // A view not drawn yet (Monaco still loading) has no keys.
         const view = this.#views.get(effect.region);
-        const out = view === undefined ? "beep" : view.key(effect.key);
-        if (out === "editor") engine.push(effect.key);
-        else if (out === "beep") beep = true;
+        if ((view?.key(effect.key) ?? "beep") === "beep") beep = true;
       } else if (effect.type === "frame") {
         this.#frames.get(effect.region)?.enter();
       }
       // `filter`: the view gives its field the keys, seeing `filtering`.
     }
-    return { engine, beep };
+    return beep;
   }
 
   /** A row's menu, `g?` or a select's options in DevHub's quick pick; the choice's effect is then done. */
@@ -409,21 +393,28 @@ function fromBase64(text: string): Uint8Array {
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
 
 export class PageSurface {
-  readonly #options: SurfaceOptions;
   readonly #pages = new Map<string, ExtensionPage>();
   #rpc: RpcPeer | undefined;
   /** Something wanted the UI host (a page, an Editor extension's command) before its port came. */
   #waiting: (() => void)[] = [];
   /**
    * DevHub's quick pick (a row's menu, `g?`): the Editor page's `askEditor`
-   * and the right area's `askPage`. Set by the surface's owner.
+   * and the page host's `askPage`. Set by the surface's owner.
    */
   ask: (request: QuickPickRequestWire) => Promise<number | string> = () =>
     Promise.reject(new Error("this surface cannot ask the quick pick"));
   /**
+   * What a view tells the person (a search that went round, a change a
+   * read-only view refuses): DevHub's notice, the one way it says
+   * anything. Set by the surface's owner.
+   */
+  say: (said: PageSaidWire) => void = () => {
+    throw new Error("this surface cannot tell the person anything");
+  };
+  /**
    * DevHub's commands for the bindings of its views' keys, run for the
    * Workspace the surface is in: the Editor page's `runBoundCommand`, or
-   * the right area's. Set by the surface's owner.
+   * the page host's. Set by the surface's owner.
    */
   boundCommands: BoundCommands = {
     run: (command) => ({
@@ -437,28 +428,20 @@ export class PageSurface {
   };
   /**
    * The system clipboard (a view's `<D-c>`): the Editor page's, as `"+y`
-   * writes it, or the right area's bridge. Set by the surface's owner.
+   * writes it, or the page host's bridge. Set by the surface's owner.
    */
   writeClipboard: (text: string) => Promise<void> = () =>
     Promise.reject(new Error("this surface cannot write the clipboard"));
   /** Revealed: the surface shows the page (the Editor its window, the area its tab). */
   onReveal: (page: ExtensionPage) => void = () => undefined;
-  /**
-   * A web frame gave the keys back: the surface takes them, and
-   * `key` (`<C-w>`) is given as if typed there. Set by the surface's owner.
-   */
-  onLeaveFrame: (page: ExtensionPage, key: PageKey | undefined) => void = () =>
-    undefined;
+  /** A web frame gave the keys back: the surface takes them. Set by the surface's owner. */
+  onLeaveFrame: (page: ExtensionPage) => void = () => undefined;
   #frameBridge: WebFramesBridge | undefined;
   /** Each frame's token: its page and source. */
   readonly #frameTokens = new Map<
     string,
     { readonly page: ExtensionPage; readonly source: FrameSource }
   >();
-
-  constructor(options: SurfaceOptions) {
-    this.#options = options;
-  }
 
   /** A new port to the UI host: every page is opened on it again. */
   connect(rpc: RpcPeer): void {
@@ -547,12 +530,7 @@ export class PageSurface {
     const there = this.#pages.get(id);
     if (there !== undefined && there.extension === extension) return there;
     if (there !== undefined) this.close(id);
-    const page = new ExtensionPage(
-      this,
-      id,
-      extension,
-      this.#options.placement,
-    );
+    const page = new ExtensionPage(this, id, extension);
     this.#pages.set(id, page);
     this.#open(page);
     return page;
@@ -638,7 +616,6 @@ export class PageSurface {
         {
           extension: page.extension,
           pageId: page.id,
-          placement: this.#options.placement,
         },
         PAGE_OPEN_TIMEOUT_MS,
       )

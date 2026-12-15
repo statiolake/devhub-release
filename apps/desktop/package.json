@@ -20,8 +20,8 @@
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint/ --concurrency auto .",
     "test": "pnpm run build:devhub-cli && pnpm run build:binaries && vitest run && pnpm run test:pty",
     "test:pty": "test/terminal/run-under-electron.sh && test/browser/run-under-electron.sh && test/editor/run-under-electron.sh && test/settings/run-under-electron.sh && test/titleBar/run-under-electron.sh && test/shellFocus/run-under-electron.sh && test/extensionHost/run-under-electron.sh && test/latency/run-under-electron.sh",
-    "fmt": "prettier --write src ../../packages/extension-api scripts test/harness test/fakeGitHub test/sim test/perf test/app index.html settings.html task-manager.html token-manager.html web.html test/editor/page.html package.json vite.config.ts eslint.config.js",
-    "fmt:check": "prettier --check --cache src ../../packages/extension-api scripts test/harness test/fakeGitHub test/sim test/perf test/app index.html settings.html task-manager.html token-manager.html web.html test/editor/page.html package.json vite.config.ts eslint.config.js",
+    "fmt": "prettier --write src ../../packages/extension-api ../../docs ../../README.md ../../CONTRIBUTING.md ../../CLAUDE.md scripts test/harness test/fakeGitHub test/sim test/perf test/app index.html settings.html task-manager.html token-manager.html web.html test/editor/page.html package.json vite.config.ts eslint.config.js",
+    "fmt:check": "prettier --check --cache src ../../packages/extension-api ../../docs ../../README.md ../../CONTRIBUTING.md ../../CLAUDE.md scripts test/harness test/fakeGitHub test/sim test/perf test/app index.html settings.html task-manager.html token-manager.html web.html test/editor/page.html package.json vite.config.ts eslint.config.js",
     "build:preload": "node scripts/build-preloads.mjs"
   },
   "dependencies": {

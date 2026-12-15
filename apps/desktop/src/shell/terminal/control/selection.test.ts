@@ -4,6 +4,7 @@ import {
   gridRows,
   lineAt,
   routeMouse,
+  scrolledBy,
   selectedText,
   selectionSpans,
   wordAt,
@@ -11,8 +12,14 @@ import {
   type Rows,
   type Selection,
 } from "./selection";
-import { linkSpan, openableLink, plainUrlAt } from "./links";
-import { applyControl, gridOf, newControlView, setMarks } from "./paneGrids";
+import {
+  linkSpan,
+  openableLink,
+  plainIssueAt,
+  plainPathAt,
+  plainUrlAt,
+} from "./links";
+import { applyView, GRID, newTerminalView, setMarks } from "./terminalView";
 
 /** Rows from lines of text, a wide character followed by its `""` half. */
 function rows(lines: string[], width: number, wrapped: number[] = []): Rows {
@@ -34,7 +41,6 @@ const sel = (
   head: [number, number],
   unit: Selection["unit"] = "cell",
 ): Selection => ({
-  pane: 1,
   anchor: { x: anchor[0], y: anchor[1] },
   head: { x: head[0], y: head[1] },
   unit,
@@ -101,6 +107,19 @@ describe("selection geometry", () => {
     expect(selectedText(sel([4, 0], [4, 0], "word"), cjk)).toBe("a日本語b");
   });
 
+  it("stays on its text as the view scrolls, and is gone once that leaves the screen", () => {
+    const text = rows(["one", "two", "three", "four"], 6);
+    const before = sel([0, 2], [2, 2]);
+    expect(selectedText(before, text)).toBe("thr");
+    // The view moved one row up into the history: the text moved down.
+    const after = scrolledBy(before, -1, 4)!;
+    expect(after.anchor.y).toBe(3);
+    expect(selectedText(after, rows(["zero", "one", "two", "three"], 6))).toBe(
+      "thr",
+    );
+    expect(scrolledBy(before, -2, 4)).toBeUndefined();
+  });
+
   it("a shift-click moves the end nearer the click", () => {
     const s = sel([5, 0], [10, 0]);
     expect(extendTo(s, { x: 2, y: 0 })).toMatchObject({
@@ -115,55 +134,19 @@ describe("selection geometry", () => {
 });
 
 describe("routeMouse", () => {
-  // The person's tmux.conf: root MouseDrag1Pane unbound, the double and
-  // triple clicks bound; copy-mode-vi's drag tmux's own.
-  const tmux = {
-    on: true,
-    root: ["MouseDown1Pane", "DoubleClick1Pane", "TripleClick1Pane"],
-    copy: [
-      "MouseDown1Pane",
-      "MouseDrag1Pane",
-      "DoubleClick1Pane",
-      "TripleClick1Pane",
-    ],
-  };
   const facts = (over: Partial<MouseFacts>): MouseFacts => ({
     forced: false,
     reports: false,
-    copyMode: false,
-    tmux,
     ...over,
   });
 
-  it("a shell's drag is DevHub's when tmux binds none; its double-click tmux's", () => {
-    expect(routeMouse("drag", facts({}))).toBe("devhub");
-    expect(routeMouse("double", facts({}))).toBe("tmux");
-    expect(routeMouse("triple", facts({}))).toBe("tmux");
-  });
-
-  it("in copy mode the mouse drives tmux's own selection", () => {
-    expect(routeMouse("drag", facts({ copyMode: true }))).toBe("tmux");
-    expect(routeMouse("double", facts({ copyMode: true }))).toBe("tmux");
-    // MouseDragEnd1Pane unbound (the person's): the release is nobody's.
-    expect(routeMouse("end", facts({ copyMode: true }))).toBe("devhub");
+  it("a shell's gestures are DevHub's selection", () => {
+    expect(routeMouse(facts({}))).toBe("devhub");
   });
 
   it("a program that grabs the mouse gets it; Shift or Option forces DevHub's selection", () => {
-    expect(routeMouse("drag", facts({ reports: true }))).toBe("program");
-    expect(routeMouse("double", facts({ reports: true }))).toBe("program");
-    expect(routeMouse("drag", facts({ reports: true, forced: true }))).toBe(
-      "devhub",
-    );
-    expect(routeMouse("drag", facts({ copyMode: true, forced: true }))).toBe(
-      "devhub",
-    );
-  });
-
-  it("with tmux's mouse off, or its bindings unknown, the selection is DevHub's", () => {
-    expect(routeMouse("double", facts({ tmux: { ...tmux, on: false } }))).toBe(
-      "devhub",
-    );
-    expect(routeMouse("double", facts({ tmux: undefined }))).toBe("devhub");
+    expect(routeMouse(facts({ reports: true }))).toBe("program");
+    expect(routeMouse(facts({ reports: true, forced: true }))).toBe("devhub");
   });
 });
 
@@ -202,6 +185,78 @@ describe("links", () => {
     ).toBe("https://x.example/y");
   });
 
+  it("finds an Issue reference under the pointer, read by the rows above it and then by those under it", () => {
+    const context = {
+      current: { owner: "example", repository: "devhub" },
+      known: [{ owner: "acme", repository: "tracker" }],
+    };
+    const screen = rows(
+      [
+        "#41 and #7",
+        "tracker#41 open",
+        "fix (#41) (#42) C#7",
+        "acme/tracker#6",
+      ],
+      24,
+    );
+    const at = (x: number, y: number) =>
+      plainIssueAt(screen, { x, y }, context);
+    // Nothing above the first row: the rows under it say.
+    expect(at(1, 0)?.names).toBe("acme/tracker#41");
+    expect(at(9, 0)?.names).toBe("acme/tracker#7");
+    expect(at(3, 1)).toEqual({
+      uri: "https://github.com/acme/tracker/issues/41",
+      names: "acme/tracker#41",
+      start: { x: 0, y: 1 },
+      end: { x: 9, y: 1 },
+    });
+    expect(at(6, 2)?.names).toBe("acme/tracker#41");
+    expect(at(12, 2)?.names).toBe("acme/tracker#42");
+    // No clone is named C, and no cell beside a reference is one.
+    expect(at(17, 2)).toBeUndefined();
+    expect(at(1, 2)).toBeUndefined();
+    // With no repository and nothing said, a bare number names nothing.
+    expect(
+      plainIssueAt(
+        rows(["see #9"], 10),
+        { x: 5, y: 0 },
+        {
+          current: undefined,
+          known: [],
+        },
+      ),
+    ).toBeUndefined();
+  });
+
+  it("finds a file path under the pointer by the conversation's rule: its position with it, whole across a soft wrap, and never a URL", () => {
+    const screen = rows(["src/main/a.ts:12:5: error TS1005"], 40);
+    expect(plainPathAt(screen, { x: 4, y: 0 })).toEqual({
+      path: "src/main/a.ts",
+      range: { kind: "line", line: 12, column: 5 },
+      start: { x: 0, y: 0 },
+      end: { x: 17, y: 0 },
+    });
+    // The message after the position is not the link's.
+    expect(plainPathAt(screen, { x: 22, y: 0 })).toBeUndefined();
+    const wrapped = rows(["see this: docs/deci", "sions/layout.md now"], 19, [
+      0,
+    ]);
+    expect(plainPathAt(wrapped, { x: 2, y: 1 })).toMatchObject({
+      path: "docs/decisions/layout.md",
+      start: { x: 10, y: 0 },
+      end: { x: 14, y: 1 },
+    });
+    expect(
+      plainPathAt(rows(["go to https://example.com/a.html"], 40), {
+        x: 20,
+        y: 0,
+      }),
+    ).toBeUndefined();
+    expect(
+      plainPathAt(rows(["just words here"], 20), { x: 6, y: 0 }),
+    ).toBeUndefined();
+  });
+
   it("ends a plain URL before Japanese and full-width brackets, across a soft wrap too", () => {
     // Each wide character takes two cells.
     const screen = rows(["（https://x.co", "/a/12）を参照"], 14, [0]);
@@ -232,14 +287,13 @@ describe("links", () => {
   });
 });
 
-describe("a pane's frames carry its links into the view", () => {
+describe("the frames carry their links into the view", () => {
   const frame = (
     rows: { y: number; text: string; links?: number[]; wrapped?: boolean }[],
     links?: [number, string][],
   ) => ({
     kind: "pane" as const,
     seq: 1,
-    pane: 3,
     modes: {
       mouse: 0,
       sgrMouse: false,
@@ -265,34 +319,29 @@ describe("a pane's frames carry its links into the view", () => {
   });
 
   it("keeps each cell's link id and the URI the frame names, and the wrapped rows", () => {
-    const view = newControlView({ foreground: 0, background: 0xffffff });
-    applyControl(
+    const view = newTerminalView({ foreground: 0, background: 0xffffff });
+    applyView(
       view,
       frame(
         [{ y: 0, text: "go now", links: [0, 0, 0, 2, 2, 2], wrapped: true }],
         [[2, "https://a.example/"]],
       ),
     );
-    const grid = gridOf(3);
-    expect([...(view.linkIds.get(grid) ?? [])].slice(0, 6)).toEqual([
-      0, 0, 0, 2, 2, 2,
-    ]);
-    expect(view.linkUris.get(grid)?.get(2)).toBe("https://a.example/");
-    expect(view.wrapped.get(grid)?.has(0)).toBe(true);
+    expect([...(view.linkIds ?? [])].slice(0, 6)).toEqual([0, 0, 0, 2, 2, 2]);
+    expect(view.linkUris.get(2)).toBe("https://a.example/");
+    expect(view.wrapped.has(0)).toBe(true);
     // The row redrawn without links (or a wrap): none any more.
-    applyControl(view, frame([{ y: 0, text: "plain" }]));
-    expect([...(view.linkIds.get(grid) ?? [])].slice(0, 6)).toEqual([
-      0, 0, 0, 0, 0, 0,
-    ]);
-    expect(view.wrapped.get(grid)?.has(0)).toBe(false);
+    applyView(view, frame([{ y: 0, text: "plain" }]));
+    expect([...(view.linkIds ?? [])].slice(0, 6)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(view.wrapped.has(0)).toBe(false);
   });
 
   it("draws DevHub's selection and the hovered link over the cells, and takes them away", () => {
-    const view = newControlView({ foreground: 0, background: 0xffffff });
-    applyControl(view, frame([{ y: 0, text: "abcdef" }]));
-    const grid = view.state.grids.get(gridOf(3));
+    const view = newTerminalView({ foreground: 0, background: 0xffffff });
+    applyView(view, frame([{ y: 0, text: "abcdef" }]));
+    const grid = view.state.grids.get(GRID);
     const own = grid?.hls[1];
-    setMarks(view, 3, {
+    setMarks(view, {
       selection: [{ y: 0, x0: 1, x1: 2 }],
       underline: [{ y: 0, x0: 2, x1: 3 }],
     });
@@ -304,8 +353,8 @@ describe("a pane's frames carry its links into the view", () => {
     });
     expect(hl(3).underline).toBe(true);
     expect(hl(3).background).toBeUndefined();
-    setMarks(view, 3, { selection: [], underline: [] });
+    setMarks(view, { selection: [], underline: [] });
     expect(grid?.hls[1]).toBe(own);
-    expect(view.marks.has(3)).toBe(false);
+    expect(view.marks).toBeUndefined();
   });
 });

@@ -6,15 +6,14 @@
  * The whole terminal, end to end, on the real native module and a real tmux.
  *
  * This is the one terminal test that cannot run under plain Node: `node-pty` is
- * a native module built for VS Code's Electron, so the test runs under that
+ * a native module built for DevHub's Electron, so the test runs under that
  * binary as Node (`run-under-electron.sh`). Everything else about the terminal
- * — the ledger, the control client against a real tmux, the marker protocol,
- * the socket transitions — is tested under vitest.
+ * — the ledger, the machine's stream against a real tmux, the PTY server —
+ * is tested under vitest.
  *
- * Ported from the Rust `real_tmux_pty_roundtrip_resize_detach_and_replacement_preserve_session`.
- * What it proves is the property the tmux runtime exists for: the shell lives in
- * the session, so detaching the client leaves it running, and the next attach
- * finds the same session.
+ * What it proves is the property the PTY server exists for: the shell lives
+ * in its PTY, so ending a pane's view leaves it running, and the next view
+ * finds the same PTY.
  */
 
 import assert from "node:assert/strict";
@@ -24,6 +23,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -39,17 +39,14 @@ import {
   terminalEnvironment,
 } from "../../out/test-terminal/main/terminal/pty.js";
 import { AttachmentManager } from "../../out/test-terminal/main/terminal/attachments.js";
-import {
-  TerminalSurfaces,
-  poolKey,
-} from "../../out/test-terminal/main/terminal/surfaces.js";
+import { TerminalSurfaces } from "../../out/test-terminal/main/terminal/surfaces.js";
 import { TmuxTerminalRuntime } from "../../out/test-terminal/main/terminal/tmux.js";
-import {
-  CancellationToken,
-  SCRATCH_TARGET,
-} from "../../out/test-terminal/main/terminal/ports.js";
-import { OperationDeadline } from "../../out/test-terminal/main/terminal/command.js";
+import { pageTarget } from "../../out/test-terminal/main/terminal/ports.js";
+import { pageSurfaceKey } from "../../out/test-terminal/ipc/terminal.js";
+import { TmuxPtyServer } from "../../out/test-terminal/main/pty/tmux/tmuxPtyServer.js";
+import { TmuxMachineStream } from "../../out/test-terminal/main/pty/tmux/machineStream.js";
 import { PtyHost } from "../../out/test-terminal/main/ptyHost/host.js";
+import { machineStreamKey } from "../../out/test-terminal/main/terminal/machineWatch.js";
 import { LibGhosttyVt } from "../../out/test-terminal/main/ptyHost/vt/libghosttyVt.js";
 
 /** Scratch lives inside the repository, never in the OS temp directory. */
@@ -128,7 +125,7 @@ const sleep = (milliseconds) =>
 /** Whether the server this test started is still there. */
 function serverIsAlive(socket) {
   try {
-    execFileSync(TMUX, ["-L", socket, "has-session", "-t", "scratch"], {
+    execFileSync(TMUX, ["-L", socket, "list-sessions"], {
       stdio: "ignore",
     });
     return true;
@@ -226,7 +223,7 @@ function portPair() {
   return [a, b];
 }
 
-/** A tmux control client on pipes, as the pty host's entry starts one. */
+/** The machine's stream on pipes, as the pty host's entry starts it. */
 function spawnPipes(launch) {
   const child = spawn(launch.file, [...launch.args], {
     cwd: launch.cwd,
@@ -250,10 +247,10 @@ const VT_WASM = new URL(
 );
 
 test(
-  "a terminal surface is a control client in the pty host, and detaching it keeps the session",
+  "a pane's view is a view in the pty host on the machine's stream, and detaching it keeps the PTY",
   { skip: TMUX === undefined ? "tmux is not installed" : false },
   async (t) => {
-    const home = scratchDirectory("tmux-pty");
+    const home = realpathSync(scratchDirectory("tmux-pty"));
     const socket = `dhpty${process.pid}`;
     t.after(() => {
       killTmuxServer(socket);
@@ -263,6 +260,8 @@ test(
     await withSocketGuard(socket, async () => {
       const runtime = new TmuxTerminalRuntime({
         owner: "0123456789abcdef0123456789abcdef",
+        // Nothing of an earlier build's to take in here.
+        named: () => ({ workspaces: new Set(), agents: new Set() }),
         context: { home, environment: { ...process.env } },
         tmux: { kind: "resolved", value: { path: TMUX, basename: "tmux" } },
         shell: { path: "/bin/sh", basename: "sh" },
@@ -271,15 +270,33 @@ test(
         timeoutMs: 15_000,
         scratchDirectory: home,
       });
-      // The pty host, in this process, with its real children: the control
-      // client on pipes, its popups on node-pty, its panes' engine.
+      // The pane's PTY, on the machine's PTY server, as `pane split` starts one.
+      const server = new TmuxPtyServer(runtime);
+      const WORKSPACE = "00000000-0000-4000-8000-00000000005c";
+      const PANE = "rptytest1";
+      await server.spawn({
+        id: PANE,
+        owner: { kind: "terminal" },
+        workspaceId: WORKSPACE,
+        root: home,
+        keepAfterExit: false,
+      });
+      // The pty host, in this process, with its real children: the machine's
+      // stream on pipes, the views' engine.
       const fromHost = [];
       const host = new PtyHost({
         post: (message) => fromHost.push(message),
-        spawn: openPty,
-        spawnPipes,
         loadVt: async () => LibGhosttyVt.load(readFileSync(VT_WASM)),
+        openStream: (launch, ended) =>
+          new TmuxMachineStream({
+            process: spawnPipes(launch),
+            ended,
+            anomaly: (text) => {
+              throw new Error(`the PTY stream said: ${text}`);
+            },
+          }),
       });
+      t.after(() => host.stopAll());
       const [hostEnd, pageEnd] = portPair();
       host.receive({ type: "page", page: 1, viewLabel: "real-pty-window" }, [
         hostEnd,
@@ -347,10 +364,11 @@ test(
           hosted,
         }),
       });
-      const SURFACE = "workspace-terminal:00000000-0000-4000-8000-00000000005c";
+      const SURFACE = pageSurfaceKey(WORKSPACE, PANE);
+      const target = pageTarget("local", WORKSPACE, PANE, home);
       const attach = () =>
         surfaces.attach({
-          target: SCRATCH_TARGET,
+          target,
           surfaceKey: SURFACE,
           viewLabel: "real-pty-window",
           size: { cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 },
@@ -376,14 +394,14 @@ test(
       const waitFor = async (check, what) => {
         const end = Date.now() + 20_000;
         while (Date.now() < end) {
-          if (check()) return;
+          if (await check()) return;
           await sleep(20);
         }
         assert.fail(`timed out waiting for ${what}\n${screen()}`);
       };
       await waitFor(
         () => news.some((message) => message.kind === "layout"),
-        "the session's layout",
+        "the pane's layout",
       );
 
       // The quotes split the marker in the command the shell echoes back, so
@@ -391,10 +409,8 @@ test(
       const typed = await toHost({
         ...identity,
         message: {
-          kind: "bytes",
-          bytes: new TextEncoder().encode(
-            "printf 'DEVHUB_PTY_''ROUNDTRIP\\n'\r",
-          ),
+          kind: "text",
+          text: "printf 'DEVHUB_PTY_''ROUNDTRIP\\n'\r",
         },
       });
       assert.deepEqual(typed, { ok: true, value: undefined });
@@ -403,26 +419,80 @@ test(
         "the pane to echo the marker",
       );
 
+      // Broadcast (`pane broadcast`): what is typed in this view goes to
+      // every PTY of its set, here a second real terminal with no view at
+      // all. Each shell names a file by its own pid, so two shells that ran
+      // the line leave two files.
+      const OTHER = "rptytest2";
+      await server.spawn({
+        id: OTHER,
+        owner: { kind: "terminal" },
+        workspaceId: WORKSPACE,
+        root: home,
+        keepAfterExit: false,
+      });
+      const stream = machineStreamKey("local");
+      const ran = (prefix) =>
+        readdirSync(home).filter((name) => name.startsWith(prefix));
+      host.receive({
+        type: "broadcast",
+        sets: [
+          [
+            { id: PANE, stream },
+            { id: OTHER, stream },
+          ],
+        ],
+      });
+      await toHost({
+        ...identity,
+        message: { kind: "text", text: `: > ${home}/both-$$` },
+      });
+      await toHost({ ...identity, message: { kind: "keys", keys: ["Enter"] } });
+      await waitFor(() => ran("both-").length === 2, "both shells to run it");
+      // A paste goes to both as well.
+      await toHost({
+        ...identity,
+        message: { kind: "paste", text: `: > ${home}/pasted-$$` },
+      });
+      // A bracketed paste is text in the line, not a run: Enter runs it.
+      await toHost({ ...identity, message: { kind: "keys", keys: ["Enter"] } });
+      await waitFor(
+        () => ran("pasted-").length === 2,
+        "both to take the paste",
+      );
+      // Off: this view's own PTY alone again.
+      host.receive({ type: "broadcast", sets: [] });
+      await toHost({
+        ...identity,
+        message: { kind: "text", text: `: > ${home}/alone-$$\r` },
+      });
+      await waitFor(
+        () => ran("alone-").length === 1,
+        "its own shell to run it",
+      );
+      await sleep(300);
+      assert.deepEqual(
+        [ran("both-").length, ran("pasted-").length, ran("alone-").length],
+        [2, 2, 1],
+      );
+      await server.kill(OTHER);
+
       surfaces.detach({ ...identity, viewLabel: "real-pty-window" });
       assert.equal(surfaces.attachmentCount, 0);
       await waitFor(
         () => news.some((message) => message.kind === "ended"),
-        "the client's end",
+        "the view's end",
       );
       assert.deepEqual(news.at(-1), { kind: "ended", reason: "detached" });
-      const survivors = await runtime.listSessions(
-        socket,
-        new CancellationToken(),
-        OperationDeadline.in(15_000),
-      );
-      // The whole point: the client is gone and the session is not.
+      // The whole point: the view is gone and the PTY is not.
+      const listed = await server.list();
       assert.ok(
-        survivors.some((session) => session.name === "scratch"),
-        "the tmux session must survive its client",
+        listed.ptys.some((pty) => pty.id === PANE && pty.exited === undefined),
+        "the PTY must survive its view",
       );
 
-      // Attaching again replaces the view's client only. The stale handle is
-      // refused by identity, and the session underneath is untouched.
+      // Attaching again replaces the page's view only. The stale handle is
+      // refused by identity, and the PTY underneath is untouched.
       const replacement = await attach();
       const latest = await attach();
       assert.notEqual(replacement.attachmentId, latest.attachmentId);
@@ -443,11 +513,11 @@ test(
       assert.equal(surfaces.attachmentCount, 0);
       hostEnd.close();
       await sleep(50);
-      // The page is gone and its session's client is kept, for the next page
-      // that shows it (`ptyHost/host.ts`'s pool); cooling it is what ends it.
+      // The page is gone and the PTY's view is kept, for the next page that
+      // shows it (`ptyHost/host.ts`'s pool); the PTY ending is what ends it.
       assert.equal(host.clientCount, 1);
-      host.receive({ type: "cool", pool: poolKey(SCRATCH_TARGET, "scratch") });
-      await waitFor(() => host.clientCount === 0, "the pooled client's end");
+      await server.kill(PANE);
+      await waitFor(() => host.clientCount === 0, "the pooled view's end");
     });
   },
 );

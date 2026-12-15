@@ -1,7 +1,7 @@
 /**
  * The command line where nothing that has the keys runs one
  * (`editor/page/lineLayer.ts` `setDocumentLine`): `<D-q>:` on the Sidebar,
- * an Agent, a terminal, a right area. The one component in the one place
+ * an Agent, a terminal, a page host. The one component in the one place
  * (`CommandLine.tsx`), with no Editor to run in: DevHub's command goes to
  * main, an Editor's is refused with why under the line. What a line DevHub
  * ran says back is under the line, opened again with it: here there is no
@@ -11,7 +11,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { CommandLineNowWire } from "../../ipc/contract";
-import { extensionCommandTitle } from "../../model/commandLineEntries";
+import {
+  extensionCommandEnglish,
+  extensionCommandTitle,
+} from "../../model/commandLineEntries";
 import type { LineNote } from "../../editor/page/controller";
 import { builtinRegistry } from "../../editor/core/builtins";
 import { CommandLine, type LineContext } from "../../editor/page/CommandLine";
@@ -74,25 +77,25 @@ export function DocumentCommandLine() {
         ...extensionEditorCommands.map((one) => ({
           name: one.ex,
           title: extensionCommandTitle(one.name),
+          english: extensionCommandEnglish(one.name),
           range: false,
         })),
       ],
       history: commandHistory(),
-      runDevHub: (line) => {
+      runDevHub: (line, typed) => {
         setOpen(undefined);
         back();
         shellBridge()
-          .runCommandLine(line)
+          // No Editor here to show output in: main says a `--help` as a
+          // notice. What comes back is why the line was refused.
+          .runCommandLine(line, true)
           .then((answer) => {
-            if (answer === null) return;
-            // Said under the line, opened again with it.
+            if (answer?.kind !== "refused") return;
+            // Said under the line, opened again with it: where it was typed.
             setOpen({
               serial: open.serial + 1,
-              start: line,
-              note: {
-                text: answer.kind === "refused" ? answer.why : answer.text,
-                error: answer.kind === "refused",
-              },
+              start: typed,
+              note: { text: answer.why, error: true },
               had: open.had,
             });
           })

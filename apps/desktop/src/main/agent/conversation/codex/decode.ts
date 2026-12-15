@@ -49,6 +49,8 @@ import type { FileChangePatchUpdatedNotification } from "./protocol/v2/FileChang
 import type { FileChangeRequestApprovalParams } from "./protocol/v2/FileChangeRequestApprovalParams.js";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.js";
 import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.js";
+import type { GuardianApprovalReview } from "./protocol/v2/GuardianApprovalReview.js";
+import type { ItemGuardianApprovalReviewCompletedNotification } from "./protocol/v2/ItemGuardianApprovalReviewCompletedNotification.js";
 import type { ConfigWarningNotification } from "./protocol/v2/ConfigWarningNotification.js";
 import type { DeprecationNoticeNotification } from "./protocol/v2/DeprecationNoticeNotification.js";
 import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotification.js";
@@ -646,7 +648,10 @@ export function threadRevertResponse(r: Reader, value: unknown): void {
 // ---------------------------------------------------------------------------
 // Turns and items.
 
-export type TurnFacts = Pick<Turn, "id" | "status" | "durationMs"> & {
+export type TurnFacts = Pick<
+	Turn,
+	"id" | "status" | "durationMs" | "startedAt"
+> & {
 	readonly items: readonly Item[];
 	readonly error: string | null;
 	/**
@@ -741,6 +746,10 @@ function turn(r: Reader, value: unknown, path: string): TurnFacts {
 		),
 		durationMs: r.tolerant(
 			() => r.nullableNumber(o, "durationMs", path),
+			() => null,
+		),
+		startedAt: r.tolerant(
+			() => r.nullableNumber(o, "startedAt", path),
 			() => null,
 		),
 		items:
@@ -1467,6 +1476,42 @@ export function warning(r: Reader, params: unknown): Warning {
 	return {
 		threadId: r.nullableString(o, "threadId", "params"),
 		message: r.string(o, "message", "params"),
+	};
+}
+
+export type ReviewStarted = Pick<
+	ItemGuardianApprovalReviewCompletedNotification,
+	"threadId" | "reviewId"
+>;
+
+/** `item/autoApprovalReview/started`: which review, on which thread. */
+export function reviewStarted(r: Reader, params: unknown): ReviewStarted {
+	const o = r.fields(params, "params");
+	return {
+		threadId: r.string(o, "threadId", "params"),
+		reviewId: r.string(o, "reviewId", "params"),
+	};
+}
+
+export type ReviewCompleted = ReviewStarted & {
+	/** A finished review's outcome: it is never still in progress. */
+	readonly status: Exclude<GuardianApprovalReview["status"], "inProgress">;
+	readonly rationale: string | null;
+};
+
+/** `item/autoApprovalReview/completed`: the review's outcome and its reason. */
+export function reviewCompleted(r: Reader, params: unknown): ReviewCompleted {
+	const o = r.fields(params, "params");
+	const review = r.fields(o["review"], "params.review");
+	return {
+		...reviewStarted(r, params),
+		status: r.oneOf(review, "status", "params.review", [
+			"approved",
+			"denied",
+			"timedOut",
+			"aborted",
+		]),
+		rationale: r.nullableString(review, "rationale", "params.review"),
 	};
 }
 

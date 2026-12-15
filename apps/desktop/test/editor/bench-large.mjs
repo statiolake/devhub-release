@@ -40,6 +40,9 @@ const { EditorFiles } = await mod("main/editorHost/files.js");
 const hotExitModule = await mod("main/editorHost/hotExit.js");
 const { LocalRuntime } = await mod("main/runtime/local.js");
 const { SshRuntime } = await mod("main/runtime/ssh.js");
+const { answerTheTree } = await import(
+  new URL("tree.mjs", import.meta.url).href
+);
 
 const scratch = process.env.BENCH_SCRATCH;
 if (!scratch) throw new Error("run this through run-bench-large.sh");
@@ -72,7 +75,10 @@ const abort = (error) => {
 };
 process.on("unhandledRejection", abort);
 process.on("uncaughtException", abort);
-setTimeout(() => abort(new Error("the bench took over 30 minutes")), 1_800_000).unref();
+setTimeout(
+  () => abort(new Error("the bench took over 30 minutes")),
+  1_800_000,
+).unref();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(what, check, ms = 120_000) {
@@ -113,7 +119,8 @@ function typescript(bytes) {
 function shortLines(count) {
   const out = new Array(count);
   for (let i = 0; i < count; i++)
-    out[i] = `${i % 4 === 0 ? "" : "  "}${i % 1000 === 500 ? "needle" : "a"} ${String(i)}`;
+    out[i] =
+      `${i % 4 === 0 ? "" : "  "}${i % 1000 === 500 ? "needle" : "a"} ${String(i)}`;
   return `${out.join("\n")}\n`;
 }
 
@@ -135,8 +142,16 @@ function longLines(lines, each) {
 const FILES = [
   { name: "1mb.ts", label: "1 MB (TS)", make: () => typescript(1 << 20) },
   { name: "50mb.ts", label: "50 MB (TS)", make: () => typescript(50 << 20) },
-  { name: "1m-lines.ts", label: "1M short lines", make: () => shortLines(1_000_000) },
-  { name: "long-lines.json", label: "4 lines × 3 MB", make: () => longLines(4, 3 << 20) },
+  {
+    name: "1m-lines.ts",
+    label: "1M short lines",
+    make: () => shortLines(1_000_000),
+  },
+  {
+    name: "long-lines.json",
+    label: "4 lines × 3 MB",
+    make: () => longLines(4, 3 << 20),
+  },
 ];
 
 // ---- main ---------------------------------------------------------------------
@@ -198,10 +213,11 @@ const runtimes = {
         });
     },
   }),
-  ssh: new EditorFiles(
-    () => Promise.resolve(ssh),
-    { local: false, pollMs: 60_000, onChange: () => undefined },
-  ),
+  ssh: new EditorFiles(() => Promise.resolve(ssh), {
+    local: false,
+    pollMs: 60_000,
+    onChange: () => undefined,
+  }),
 };
 /** Which runtime the page's files are on now. */
 let on = "local";
@@ -273,7 +289,6 @@ function answerTheEditorPage() {
   }));
   ipcMain.on(CHANNELS.watchEditorDirectories, () => undefined);
   ipcMain.handle(CHANNELS.askEditor, () => 0);
-  ipcMain.on(CHANNELS.saveEditorTree, () => undefined);
 }
 
 // ---- the page's side ------------------------------------------------------------
@@ -299,7 +314,8 @@ function benchPreload() {
   const source = readFileSync(new URL("preload.cjs", import.meta.url), "utf8");
   const read =
     /readEditorFile: \([^)]*\) =>\s*ipcRenderer\.invoke\(channels\.readEditorFile[^)]*\),/u;
-  if (!read.test(source)) throw new Error("preload.cjs: no readEditorFile to time");
+  if (!read.test(source))
+    throw new Error("preload.cjs: no readEditorFile to time");
   const timed = source
     .replace(
       read,
@@ -323,18 +339,20 @@ function benchPreload() {
 async function main() {
   registerShellPageProtocol(PAGE.pathname, () => undefined);
   answerTheEditorPage();
+  await answerTheTree(ipcMain, new URL("main-out/", OUT));
   const preload = benchPreload();
   let win;
-  const newWindow = () => new BrowserWindow({
-    width: 1000,
-    height: 700,
-    show: true,
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      preload,
-    },
-  });
+  const newWindow = () =>
+    new BrowserWindow({
+      width: 1000,
+      height: 700,
+      show: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        preload,
+      },
+    });
   const inPage = (body) => {
     let timer;
     return Promise.race([
@@ -364,7 +382,8 @@ async function main() {
     win.webContents.focus();
     await sleep(200);
   };
-  const key = (k) => inPage(`return timed(() => probe.key(${JSON.stringify(k)}));`);
+  const key = (k) =>
+    inPage(`return timed(() => probe.key(${JSON.stringify(k)}));`);
   const keys = async (ks) => {
     let total = 0;
     for (const k of ks) total += await key(k);
@@ -400,7 +419,10 @@ async function main() {
     } finally {
       const { profile } = await dbg.sendCommand("Profiler.stop");
       const self = new Map();
-      const dt = profile.timeDeltas.reduce((a, b) => a + b, 0) / profile.samples.length / 1000;
+      const dt =
+        profile.timeDeltas.reduce((a, b) => a + b, 0) /
+        profile.samples.length /
+        1000;
       const byId = new Map(profile.nodes.map((n) => [n.id, n]));
       for (const id of profile.samples) {
         const n = byId.get(id);
@@ -474,7 +496,8 @@ async function main() {
           const ms = await inPage(`
             return timed(() => probe.ex("w"), () => /written/u.test(probe.message() ?? "") || /^E/u.test(probe.message() ?? ""));
           `);
-          if (!/written/u.test(await message())) throw new Error(await message());
+          if (!/written/u.test(await message()))
+            throw new Error(await message());
           return { ms, note: `main ${mainTime.write.toFixed(0)} ms` };
         });
         continue;
@@ -490,7 +513,9 @@ async function main() {
         const t0 = performance.now();
         writeFileSync(path, all.join("\n"));
         await until("the reload", () =>
-          inPage(`return probe.line(${String(middle)}).endsWith(" // changed");`),
+          inPage(
+            `return probe.line(${String(middle)}).endsWith(" // changed");`,
+          ),
         );
         return { ms: performance.now() - t0, note: "incl. 100 ms settle" };
       });
@@ -558,8 +583,13 @@ async function main() {
 
   win?.destroy();
   if (process.env.BENCH_JSON)
-    writeFileSync(process.env.BENCH_JSON, `${JSON.stringify(results, null, 2)}\n`);
-  log("\n| file | runtime | step | ms | note |\n| --- | --- | --- | ---: | --- |");
+    writeFileSync(
+      process.env.BENCH_JSON,
+      `${JSON.stringify(results, null, 2)}\n`,
+    );
+  log(
+    "\n| file | runtime | step | ms | note |\n| --- | --- | --- | ---: | --- |",
+  );
   for (const r of results)
     log(
       `| ${r.file} | ${r.runtime} | ${r.step} | ${typeof r.ms === "number" ? r.ms.toFixed(0) : r.ms} | ${r.note} |`,

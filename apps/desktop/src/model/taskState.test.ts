@@ -55,7 +55,7 @@ describe("a task's state", () => {
           ...none,
           waitReason: {
             kind: "cards",
-            cards: { kind: "held", why: ["parked"] },
+            cards: { kind: "held", state: "寝かせ中" },
           },
         }),
       ),
@@ -139,8 +139,8 @@ describe("what the screen says of waiting and of the workflow step", () => {
     const held = [
       { kind: "blocked" },
       { kind: "unknown" },
-      { kind: "held", why: ["parked"] },
-      { kind: "held", why: ["parked", "not_mine"] },
+      { kind: "held", state: "寝かせ中" },
+      { kind: "held", state: "担当が他の人" },
     ] as const;
     for (const cards of held)
       expect(

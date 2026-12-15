@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { startApp } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
@@ -131,7 +131,7 @@ try {
     doc.evaluate(`(async () => {
       const ask = async (id) => {
         const side = await Promise.race([
-          window.devhub.side(id).getSide(),
+          window.devhub.pageHost(id).getPageHost(),
           new Promise((done) => setTimeout(() => done(undefined), 1500)),
         ]).catch(() => undefined);
         return side === undefined ? undefined : [id, side.workspaceId ?? "?"];
@@ -143,11 +143,22 @@ try {
   await check(
     "a link opened in the built-in browser, in two Workspaces, and frames put in the document leave every right area answering",
     async () => {
+      /** A Workspace's id, from its Sidebar row. */
+      const idOf = (folder) =>
+        until(`${basename(folder)}'s row`, () =>
+          doc.evaluate(`[...document.querySelectorAll(".sidebar-context-button[data-workspace-id]")]
+            .find((b) => b.textContent.trim() === ${JSON.stringify(basename(folder))})?.dataset.workspaceId`),
+        );
+      // A link opened as a page of the Workspace named: a browser tab is
+      // a page of that Workspace's tree, which gives it its port.
+      const openIn = (url, workspaceId) =>
+        doc.evaluate(
+          `window.devhub.openLink(${JSON.stringify(url)}, ${JSON.stringify({ page: workspaceId })}).then(() => true)`,
+        );
       app.cli([paths.workspaceA], paths.workspaceA);
       await sleep(1500);
-      await doc.evaluate(
-        `window.devhub.openLink(${JSON.stringify(`${site}/a`)}).then(() => true)`,
-      );
+      const workspaceA = await idOf(paths.workspaceA);
+      await openIn(`${site}/a`, workspaceA);
       await until("the browser's page", async () =>
         (await targets()).some((t) => t.url === `${site}/a`),
       );
@@ -156,9 +167,8 @@ try {
 
       app.cli([paths.workspaceB], paths.workspaceB);
       await sleep(1500);
-      await doc.evaluate(
-        `window.devhub.openLink(${JSON.stringify(`${site}/b`)}).then(() => true)`,
-      );
+      const workspaceB = await idOf(paths.workspaceB);
+      await openIn(`${site}/b`, workspaceB);
       await until("the second browser's page", async () =>
         (await targets()).some((t) => t.url === `${site}/b`),
       );
@@ -174,9 +184,7 @@ try {
           t.url.startsWith("devhub-app://diagrams/"),
         ),
       );
-      await doc.evaluate(
-        `window.devhub.openLink(${JSON.stringify(`${site}/c`)}).then(() => true)`,
-      );
+      await openIn(`${site}/c`, workspaceB);
       await until("the third page", async () =>
         (await targets()).some((t) => t.url === `${site}/c`),
       );
@@ -199,7 +207,7 @@ try {
       // Still works: a request of the right area on screen is answered.
       const shown = await doc.evaluate(`(async () => {
         const ids = ${JSON.stringify(after.map(([id]) => id))};
-        for (const id of ids) await window.devhub.side(id).getGroup().catch((e) => { throw new Error(id + ": " + e.message); });
+        for (const id of ids) await window.devhub.pageHost(id).getGroup().catch((e) => { throw new Error(id + ": " + e.message); });
         return true;
       })()`);
       assert.equal(shown, true);
@@ -208,7 +216,7 @@ try {
       // document had: the app is still there, and still answers.
       await doc.evaluate(`(() => {
         for (const id of ${JSON.stringify([...before, ...after].map(([id]) => id))})
-          window.devhub.side(id).startSidePages();
+          window.devhub.pageHost(id).startPageHostPages();
         return true;
       })()`);
       await sleep(1500);

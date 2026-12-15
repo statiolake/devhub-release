@@ -6,16 +6,15 @@
 
    Not a box. What to say next belongs to the composer, not to the
    transcript, so it is one row standing on the composer's top edge — the
-   automatic actions' bolt, then a pill per button — and nothing else: no
-   card round it, no ground of its own between the pills. And it is at full
+   automatic actions' bolt, then a chip per button — and nothing else: no
+   card round it, no ground of its own between the chips. And it is at full
    strength whenever it is there: a suggestion seen is seen plainly, and one
-   not wanted is not offered. There used to be a box at 40% that solidified
-   when reached for, and the transcript scrolling under it showed through it
-   — a ghost that read as UI half gone.
+   not wanted is not offered.
 
-   Each pill and the bolt carry an opaque ground, the conversation's own, so
-   a line of the transcript scrolled under the row is covered where a pill
-   is, not read through it; on the transcript's ground they read as outlines.
+   Each chip and the bolt are the button a size down (`.mac-button`,
+   `data-size="small"`), and each stands on an opaque ground of its own, the
+   conversation's, so a line of the transcript scrolled under the row is
+   covered where a chip is, not read through its tonal fill.
 
    Motion is the shared tokens' (`tokens.css`), with the playful end of them:
    a line pops into being on the pop spring, scaled up from small, and pills
@@ -40,19 +39,17 @@
   cursor: grabbing;
 }
 
-/* Carried: every pill lifted together, the row is one thing in the hand. */
-.smart-buttons[data-dragging] :is(.smart-button, .smart-buttons-auto) {
-  box-shadow:
-    inset 0 0 0 1px var(--line),
-    var(--elevation-2);
+/* Carried: every chip lifted together, the row is one thing in the hand.
+   The elevation is the float's, its ring part of it. */
+.smart-buttons[data-dragging]
+  :is(.smart-button-line, .smart-buttons-automatic) {
+  box-shadow: var(--elevation-float);
 }
 
 /* Snapped to the input box mid-drag: the edges say so before the drop. */
 .smart-buttons[data-dragging][data-anchored]
   :is(.smart-button, .smart-buttons-auto) {
-  box-shadow:
-    inset 0 0 0 1px var(--accent),
-    var(--elevation-2);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* Position glides only just after a snap, dock or undock (set by the
@@ -128,8 +125,7 @@
   }
 
   .smart-button,
-  .smart-buttons-auto,
-  .smart-buttons-switch::after {
+  .smart-buttons-auto {
     transition: none;
   }
 
@@ -153,41 +149,39 @@
   fill: currentcolor;
 }
 
-/* One line: the pill. */
-.smart-button-line {
+/* One line: the chip, on the opaque ground that covers what scrolls
+   under it. The bolt's box is the same. */
+.smart-button-line,
+.smart-buttons-automatic {
   display: flex;
   min-width: 0;
+  border-radius: var(--radius-small);
+  background: var(--surface);
 }
 
-/* A button is a pill: a hairline edge on the conversation's ground, its words
-   in the secondary ink — a suggestion beside the composer, a step quieter
-   than what is typed in it. Under the pointer its words come up to the
-   primary ink and it lifts a pixel towards the hand; pressed it gives,
-   quickly, and springs back on release. The pointer over it stays the arrow
-   — it is a button first — and becomes the closed hand once a press has
-   turned into a drag. */
+/* A button is a chip, a suggestion beside the composer. Under the pointer
+   it lifts a pixel towards the hand; pressed it gives, quickly, and springs
+   back on release (the fill's change is the button's own). The pointer over
+   it stays the arrow — it is a button first — and becomes the closed hand
+   once a press has turned into a drag. */
 .smart-button {
-  overflow: hidden;
   min-width: 0;
   max-width: 24em;
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--secondary);
-  font-size: var(--text-small);
-  font-weight: 510;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: transform var(--motion-base) var(--ease-spring);
 }
 
-.smart-button:hover:not([data-waiting]),
-.smart-buttons-auto:hover {
-  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
-  color: var(--primary);
+/* Its words, cut at their end. */
+.smart-button-words {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.smart-button,
+.smart-buttons-auto {
+  transition:
+    transform var(--motion-base) var(--ease-spring),
+    background var(--motion-fast) var(--ease-standard);
 }
 
 .smart-button:hover:not([data-waiting]) {
@@ -196,7 +190,6 @@
 
 .smart-button:active:not([data-waiting]),
 .smart-buttons-auto:active {
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
   transform: scale(0.94);
   transition-duration: var(--motion-instant);
 }
@@ -206,13 +199,7 @@
   transform: none;
 }
 
-.smart-button:focus-visible,
-.smart-buttons-auto:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* Automatic: the pill edged in the accent, so an Agent that will act on its
+/* Automatic: the chip edged in the accent, so an Agent that will act on its
    own is never a surprise. One whose condition does not hold is drawn but
    cannot be pressed — its words in the tertiary ink, the ink of what is not
    to hand — and fires by itself when the condition arises. */
@@ -233,27 +220,11 @@
 
 .smart-buttons-automatic {
   position: relative;
-  display: flex;
 }
 
-/* The bolt: on the same ground as the pills, with no edge — it is the row's
-   switch, not one of the things to say. Armed, it takes the accent edge the
-   automatic pills wear. */
-.smart-buttons-auto {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--secondary);
-  font-size: var(--text-small);
-  font-weight: 510;
-  line-height: 18px;
-  transition: transform var(--motion-base) var(--ease-spring);
-}
-
+/* The bolt: a chip like the others — it is the row's switch, not one of
+   the things to say. Armed, it takes the accent edge the automatic chips
+   wear. */
 .smart-buttons-auto[data-armed] {
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--accent);
@@ -264,13 +235,7 @@
   z-index: var(--z-menu);
   right: 0;
   bottom: calc(100% + var(--space-1));
-  display: flex;
   width: 260px;
-  flex-direction: column;
-  padding: var(--space-1);
-  border-radius: var(--radius-panel);
-  background: var(--material-float);
-  box-shadow: var(--elevation-3);
   transform-origin: 100% 100%;
   animation: smart-buttons-menu-in var(--motion-base) var(--ease-enter);
 }
@@ -289,69 +254,10 @@
   transform-origin: 0 100%;
 }
 
+/* The menu's heading: on the float's left line, as its rows' glyph boxes. */
 .smart-buttons-menu-intro {
-  padding: 2px var(--space-2) var(--space-1);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-  line-height: 15px;
-}
-
-.smart-buttons-menu-item {
-  display: flex;
-  align-items: start;
-  gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-row);
-  background: transparent;
-  color: var(--primary);
-  font-size: var(--text-small);
-  text-align: left;
-}
-
-.smart-buttons-menu-item:hover {
-  background: var(--wash-strong);
-}
-
-.smart-buttons-menu-text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.smart-buttons-menu-when {
   color: var(--secondary);
   font-size: var(--text-caption);
-}
-
-/* A switch, not a tick: on is the accent, the knob to the right. */
-.smart-buttons-switch {
-  position: relative;
-  flex: none;
-  width: 22px;
-  height: 12px;
-  margin-top: 2px;
-  border-radius: var(--radius-control);
-  background: var(--line-strong);
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.smart-buttons-switch::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--chrome);
-  content: "";
-  transition: transform var(--motion-base) var(--ease-spring);
-}
-
-.smart-buttons-menu-item[aria-checked="true"] .smart-buttons-switch {
-  background: var(--accent);
-}
-
-.smart-buttons-menu-item[aria-checked="true"] .smart-buttons-switch::after {
-  transform: translateX(10px);
+  line-height: var(--leading-tight);
 }

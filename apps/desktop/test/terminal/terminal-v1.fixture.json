@@ -3,7 +3,7 @@
   "requests": {
     "attach": {
       "schemaVersion": 1,
-      "surfaceKey": "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+      "surfaceKey": "page:00000000-0000-4000-8000-00000000005c:rpane0001",
       "targetGeneration": 0,
       "cols": 80,
       "rows": 24,
@@ -12,7 +12,7 @@
     },
     "detach": {
       "schemaVersion": 1,
-      "surfaceKey": "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+      "surfaceKey": "page:00000000-0000-4000-8000-00000000005c:rpane0001",
       "attachmentId": "0123456789abcdef0123456789abcdef",
       "targetGeneration": 1
     }
@@ -20,7 +20,7 @@
   "receipt": {
     "schemaVersion": 1,
     "attachmentId": "0123456789abcdef0123456789abcdef",
-    "surfaceKey": "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+    "surfaceKey": "page:00000000-0000-4000-8000-00000000005c:rpane0001",
     "targetGeneration": 1
   }
 }

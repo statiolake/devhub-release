@@ -225,7 +225,7 @@ describe("sending", () => {
     draw(withSession());
     expect(COMPOSER_PLACEHOLDER).toBe("エージェントにメッセージ…");
     expect(
-      document.querySelector(".conversation-empty-hint"),
+      document.querySelector(".conversation-empty .mac-empty-message"),
     ).toHaveTextContent(
       `${displayKeys("⌘↩")} で送信、${displayKeys("↩")} で改行`,
     );

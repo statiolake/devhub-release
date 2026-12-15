@@ -20,8 +20,8 @@ export type DocumentRegion =
 	| "conversations"
 	/** A terminal of DevHub's own: a Workspace's, the board's, a pane's. */
 	| "terminal"
-	/** A right area's own chrome: its strip, its browser's toolbar. */
-	| "side"
+	/** A page host's own chrome: its strip, its browser's toolbar. */
+	| "pageHost"
 	/** A Workspace's Editor (`docs/editor.md`). */
 	| "editor"
 	/** A modal standing over everything. */

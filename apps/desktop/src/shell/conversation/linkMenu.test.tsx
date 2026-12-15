@@ -88,7 +88,7 @@ function labels(show: unknown): readonly string[] {
 describe("a link's menu", () => {
   it("on a devhub: chip: Open, Copy Link, Copy Markdown Link — copied by main", async () => {
     const { links } = drawn("[t](devhub:task/3)", "copy-markdown-link");
-    const chip = document.querySelector<HTMLElement>("button.devhub-link")!;
+    const chip = document.querySelector<HTMLElement>("button.mac-place-chip")!;
     fireEvent.contextMenu(chip, { clientX: 5, clientY: 6 });
     await waitFor(() => {
       expect(links.copyLink).toHaveBeenCalledWith("devhub:task/3", true);
@@ -187,7 +187,7 @@ describe("from the keyboard", () => {
 
   it("copies the focused link's link with ⌘C when nothing is selected", async () => {
     const { links } = drawn("[t](devhub:task/3)");
-    const chip = document.querySelector<HTMLElement>("button.devhub-link")!;
+    const chip = document.querySelector<HTMLElement>("button.mac-place-chip")!;
     fireEvent.keyDown(chip, { key: "c", metaKey: true });
     await waitFor(() => {
       expect(links.copyLink).toHaveBeenCalledWith("devhub:task/3", false);
@@ -410,7 +410,7 @@ describe("a link to an HTML file", () => {
       { here: true, choose: "open-in-builtin-browser" },
     );
     fireEvent.contextMenu(
-      document.querySelector<HTMLElement>("button.devhub-link")!,
+      document.querySelector<HTMLElement>("button.mac-place-chip")!,
       { clientX: 1, clientY: 1 },
     );
     await waitFor(() => {
@@ -431,7 +431,7 @@ describe("a link to an HTML file", () => {
       local: false,
     });
     fireEvent.contextMenu(
-      document.querySelector<HTMLElement>("button.devhub-link")!,
+      document.querySelector<HTMLElement>("button.mac-place-chip")!,
       { clientX: 1, clientY: 1 },
     );
     await waitFor(() => {

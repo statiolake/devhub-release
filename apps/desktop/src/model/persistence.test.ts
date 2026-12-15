@@ -1,7 +1,7 @@
 import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AppModel, SPLIT_DEFAULT_RATIO } from "./appModel.js";
+import { AppModel } from "./appModel.js";
 import {
   AgentProfile,
   agentId,
@@ -31,6 +31,7 @@ import {
   movedKeysNotice,
   droppedHeldAgents,
   droppedHeldNotice,
+  LAYOUT_RESET_NOTICE,
   snapshotSecretsToSweep,
   unreadKeyNotice,
   snapshotSecretName,
@@ -304,13 +305,13 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     ).toHaveLength(1);
 
     const notice = heldKeyNotice(report.held[0]!, {
-      session: `ag-${AG_B}`,
+      session: `devhub-pty:${AG_B}`,
       where: "workstation",
     });
     expect(notice).toContain("the Keychain refused to keep it");
     expect(notice).toContain("did not bring the Agent back");
     expect(notice).toContain(
-      `ag-${AG_B} on workstation, is not closed by DevHub's sweep, but a change of the terminal socket ends it`,
+      `devhub-pty:${AG_B} on workstation, is not closed by DevHub's sweep, but a change of the terminal socket ends it`,
     );
     expect(notice).toContain(
       "Closing its Workspace discards this Agent and the record of its key.",
@@ -1342,7 +1343,7 @@ describe("store", () => {
     // and nothing else — and the new one defaults rather than making an old
     // file unloadable.
     expect(load.state.navigation).toEqual({});
-    expect(load.state.split.ratio).toBe(SPLIT_DEFAULT_RATIO);
+    expect(load.state.split).toEqual({});
   });
 
   it("reads the retired `expanded` as nothing, and writes the field there is", async () => {
@@ -1694,28 +1695,15 @@ describe("store", () => {
   it("carries every field the model owns, not only the ones it used to", () => {
     // `applySnapshot` merges the live model over the stored document, and a
     // field it forgets is a setting that changes on screen and is gone at the
-    // next launch — which is what happened to the split's ratio.
+    // next launch — which is what happened to a divider's place once.
     const model = populatedModel();
     model.setSidebarWidth(321);
-    model.setSplitRatio(0.7);
     const merged = applySnapshot(freshState(), model.snapshot());
     expect(merged.sidebar.width).toBe(321);
-    expect(merged.split.ratio).toBe(0.7);
   });
 
-  it("keeps the Orchestrator board's share once moved, and leaves the default unwritten", () => {
-    const model = populatedModel();
-    expect(stateFromSnapshot(model.snapshot()).split).not.toHaveProperty(
-      "board_share",
-    );
-    model.setBoardShare(0.6);
-    const state = stateFromSnapshot(model.snapshot());
-    expect(state.split.board_share).toBe(0.6);
-    const back = hydrateModel(state, [], today());
-    expect(back.snapshot().boardShare).toBe(0.6);
-    expect(() =>
-      validateState({ ...state, split: { ratio: 0.55, board_share: 0.95 } }),
-    ).toThrow(StateError);
+  it("writes no divider of the window: the Orchestrator's board is a pane, its share its tab's", () => {
+    expect(stateFromSnapshot(populatedModel().snapshot()).split).toEqual({});
   });
 });
 
@@ -2579,13 +2567,6 @@ describe("what validation checks and hydration may then assume", () => {
       },
     ],
     [
-      "a split ratio written as a string",
-      "split.ratio",
-      (state) => {
-        state.split.ratio = "0.5" as never;
-      },
-    ],
-    [
       "a selection of a kind there is none of",
       "navigation.context.kind",
       (state) => {
@@ -2702,6 +2683,88 @@ describe("what was closed, across a restart", () => {
     const load = await new JsonStateStore(path).loadState();
     expect(load.metadata.origin).toBe("primary");
     expect(load.state.recently_closed).toEqual([]);
+    removeScratchDir(directory);
+  });
+
+  it("keeps the worktrees DevHub removed across a save, a load and a snapshot; a file from before has none", async () => {
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    const state = freshState();
+    state.removed_worktrees = [
+      {
+        machine: "local",
+        repository: "/work/app",
+        path: "/work/named",
+        branch: "feat/x",
+      },
+    ];
+    const store = new JsonStateStore(path);
+    await store.saveState(state);
+    const load = await store.loadState();
+    expect(load.state.removed_worktrees).toEqual(state.removed_worktrees);
+    expect(
+      applySnapshot(load.state, populatedModel().snapshot()).removed_worktrees,
+    ).toEqual(state.removed_worktrees);
+
+    const document = JSON.parse(JSON.stringify(freshState())) as Record<
+      string,
+      unknown
+    >;
+    delete document["removed_worktrees"];
+    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    const before = await new JsonStateStore(path).loadState();
+    expect(before.metadata.origin).toBe("primary");
+    expect(before.state.removed_worktrees).toEqual([]);
+    removeScratchDir(directory);
+  });
+
+  it("leaves out an arrangement written in the old words, and tells the person once", async () => {
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    const document = JSON.parse(
+      JSON.stringify(stateFromSnapshot(populatedModel().snapshot())),
+    ) as { workspaces: Record<string, unknown>[] };
+    // As it was written before panes and pages had these names.
+    document.workspaces[0]!["terminal_layout"] = {
+      tabs: [
+        {
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [
+              {
+                node: { kind: "resident", id: "rterm0001", of: "terminal" },
+                weight: 1,
+              },
+              {
+                node: {
+                  kind: "resident",
+                  id: "ragent001",
+                  of: "agent",
+                  subject: "a-1",
+                },
+                weight: 1,
+              },
+            ],
+          },
+          focused: "rterm0001",
+        },
+      ],
+      active: 0,
+    };
+    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    const load = await new JsonStateStore(path).loadState();
+    // The same path as any arrangement that does not read: the file loads,
+    // the arrangement is left out (what runs comes back as tabs, `takeIn`).
+    expect(load.metadata.origin).toBe("primary");
+    expect(load.state.workspaces[0]).not.toHaveProperty("terminal_layout");
+    expect(load.metadata.migrationNotes).toEqual([LAYOUT_RESET_NOTICE]);
+    expect(LAYOUT_RESET_NOTICE).toMatch(/^[^A-Za-z]+。$/u);
+    // Said once: the file as it is written again says nothing.
+    await new JsonStateStore(path).saveState(load.state);
+    expect(
+      (await new JsonStateStore(path).loadState()).metadata.migrationNotes,
+    ).toEqual([]);
     removeScratchDir(directory);
   });
 
@@ -2948,18 +3011,35 @@ describe("a pinned Workspace across a restart", () => {
   });
 });
 
-describe("the Review tab, the Review extension's side page now (RV4)", () => {
-  it("reads a Workspace's レビュー tab as the extension's page", async () => {
+describe("what the right area left in a state file: its pages are panes of their own now", () => {
+  it.each(["review", "page:statiolake/review-relay", "browser"])(
+    "reads a Workspace's %s tab as nothing",
+    async (tab) => {
+      const directory = makeScratchDir("state");
+      const path = join(directory, "state.json");
+      const state = stateFromSnapshot(populatedModel().snapshot());
+      (state.workspaces[1] as unknown as Record<string, unknown>)["side_tab"] =
+        tab;
+      await writeFile(path, JSON.stringify(state), { mode: 0o600 });
+      const load = await new JsonStateStore(path).loadState();
+      removeScratchDir(directory);
+      expect(load.state.workspaces[1]).not.toHaveProperty("side_tab");
+    },
+  );
+
+  it("reads the window's dividers without the area's, and the Orchestrator board's share back", async () => {
     const directory = makeScratchDir("state");
     const path = join(directory, "state.json");
     const state = stateFromSnapshot(populatedModel().snapshot());
-    (state.workspaces[1] as unknown as Record<string, unknown>)["side_tab"] =
-      "review";
+    (state as unknown as Record<string, unknown>)["split"] = {
+      side_shown: true,
+      side_share: 0.3,
+      board_share: 0.6,
+    };
     await writeFile(path, JSON.stringify(state), { mode: 0o600 });
     const load = await new JsonStateStore(path).loadState();
     removeScratchDir(directory);
-    expect(load.state.workspaces[1]?.side_tab).toBe(
-      "page:statiolake/review-relay",
-    );
+    // Every divider an older file has is left unread.
+    expect(load.state.split).toEqual({});
   });
 });

@@ -15,19 +15,19 @@
 
 ## 1. 概要 — 優先順の指摘
 
-| # | 指摘 | 性質 | 影響 |
-|---|---|---|---|
-| 1 | **「ターン」が一級概念でない。** ターンの開始/終了は、ポーリングした `status` 文字列から「働いているのを見た後に idle を見た」で推定され、その推定器が少なくとも 6 個、タイムアウト定数が 5 個ある。会話モデルには `TurnEndEntry` が既にあるのに、使っているのは fork だけ。 | 仕様+実装 | 今日のスクリーニング洪水の第一原因そのもの。同型のバグが router / member / init に残っている |
-| 2 | **「条件が成り立つ → 誰かに一度だけ告げる → 有限回やり直す → 昇格する」という一つの規則が、少なくとも 9 通りの機構で実装されている。** 永続・マーク付き・回数付きなのは `Task.notices` だけで、残りはメモリ上の `Set`/`Map`。 | 知識の非 DRY | `SCREENING_TRIES` が書き換えで消えた (a975e9a0) のはこの構造の帰結。`#questionTries` は今も同じ形で残っている |
-| 3 | **リーダーターンの「運び手」が 3 つ (fork / router 自身へのフォールバック / gate checker) あり、さらにレベルトリガのループの隣に旧来のエッジトリガ配信 (`EventDispatcher` + `InvariantWatch` の edge) が丸ごと残っている。** 仕様は「キューはない」と言うが、実装には pending・waiting・held・failed の 4 つの待ち行列がある。 | 設計の二重化 | `is_working()` の leader 側が 5 つの情報源の OR になり、context (`screen=` 等) の導出も二系統 |
-| 4 | **「エスカレーション」は 3 つの別物の合成。** (a) メンバーの報告、(b) CLI プロンプトの代理、(c) DevHub 自身の警報。寿命・一意性・回答の行き先・取り下げ規則が全部違い、その差が `kind × origin` の述語 6 個と仕様の「〜を除く」で表現されている。「タスクごとに高々 1 つ」は不変条件として成立していない。 | **仕様が醜い** | `no_profile` が無関係なタスク (`planOrder[0]`) に付く、等の実害を誘発 |
-| 5 | **「すべての状態はタスクの上にある」が主語 ≠ タスクのケースで破れ、その都度別機構が生える。** エージェント (`agent.untasked`)、ゲート、DevHub 全体 (`no_profile`, `github-unread`)、未追跡 Issue。 | 仕様の抽象不足 | #2 #4 の根 |
-| 6 | **仕様書が「現在の仕様」ではなく差分ログになっている。** `docs/editor-extensions.md` は "As built (XT3…XT15)"・"decision 24 supersedes decision 23 where they differ" の積み重ね (該当表現 70 箇所)。`docs/orchestrator.md` は仕様本文にインシデントの経緯と移行 TODO 表を含む。 | プロセス | 読者が頭の中でパッチを当てる必要がある。古い記述の残留 (README「One file」) |
-| 7 | **エージェントに読ませる規則の文面が 6〜8 箇所に手書き。** エスカレーションの種類の定義だけで: charter (日)、devhub skill (英)、CLI help ×3、注入文、decoy の返答、拒否メッセージ、docs。 | 知識の非 DRY | 仕様変更のたびに「文面の追従」コミットが出る (acbe1a9c, 1f3e1936) |
-| 8 | **設定の層が「原理」ではなく経緯で決まっている。** 2 ファイル → 1 ファイル (README が理由付きで宣言) → 再び 2 ファイル (決定 24)。言語サーバー 1 つの設定が 3 箇所に割れる。読めないファイルの扱いが 3 種類。 | 仕様の不整合 | 「一つの事実は一箇所」の自己違反 |
-| 9 | **`EXTENSION_HOST_PROTOCOL` は 2 日で 4→7 に上がったが、main 側でこの数を読むコードが見つからない。** 版 7 は「メッセージの形は変わらず意味だけ変わる」。 | 儀式化 | 変更コストだけがあり保護がない |
-| 10 | **用語が 3〜4 系統並走し、同じ語が別の物を指す。** `event` (リーダー宛の配信 / メンバー宛の観測 / 設定のフィルタ)、`notice` (リーダー宛通知 / 画面のトースト)、待機 = suppressed = gated = held = waiting = paused。 | 認知負荷 | レビューで矛盾に気づけない |
-| 11 | **巨大ファイルが「一箇所」を名乗ることで肥大している。** `appController.ts` 15,479 行、`svc` 9,931 行 (private フィールド約 70、メソッド約 264)、`tell/service.ts` 8,375 行。 | 構造 | #1〜#3 の重複が見えなくなる原因 |
+| #   | 指摘                                                                                                                                                                                                                                                                                                                           | 性質           | 影響                                                                                                          |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| 1   | **「ターン」が一級概念でない。** ターンの開始/終了は、ポーリングした `status` 文字列から「働いているのを見た後に idle を見た」で推定され、その推定器が少なくとも 6 個、タイムアウト定数が 5 個ある。会話モデルには `TurnEndEntry` が既にあるのに、使っているのは fork だけ。                                                   | 仕様+実装      | 今日のスクリーニング洪水の第一原因そのもの。同型のバグが router / member / init に残っている                  |
+| 2   | **「条件が成り立つ → 誰かに一度だけ告げる → 有限回やり直す → 昇格する」という一つの規則が、少なくとも 9 通りの機構で実装されている。** 永続・マーク付き・回数付きなのは `Task.notices` だけで、残りはメモリ上の `Set`/`Map`。                                                                                                  | 知識の非 DRY   | `SCREENING_TRIES` が書き換えで消えた (a975e9a0) のはこの構造の帰結。`#questionTries` は今も同じ形で残っている |
+| 3   | **リーダーターンの「運び手」が 3 つ (fork / router 自身へのフォールバック / gate checker) あり、さらにレベルトリガのループの隣に旧来のエッジトリガ配信 (`EventDispatcher` + `InvariantWatch` の edge) が丸ごと残っている。** 仕様は「キューはない」と言うが、実装には pending・waiting・held・failed の 4 つの待ち行列がある。 | 設計の二重化   | `is_working()` の leader 側が 5 つの情報源の OR になり、context (`screen=` 等) の導出も二系統                 |
+| 4   | **「エスカレーション」は 3 つの別物の合成。** (a) メンバーの報告、(b) CLI プロンプトの代理、(c) DevHub 自身の警報。寿命・一意性・回答の行き先・取り下げ規則が全部違い、その差が `kind × origin` の述語 6 個と仕様の「〜を除く」で表現されている。「タスクごとに高々 1 つ」は不変条件として成立していない。                     | **仕様が醜い** | `no_profile` が無関係なタスク (`planOrder[0]`) に付く、等の実害を誘発                                         |
+| 5   | **「すべての状態はタスクの上にある」が主語 ≠ タスクのケースで破れ、その都度別機構が生える。** エージェント (`agent.untasked`)、ゲート、DevHub 全体 (`no_profile`, `github-unread`)、未追跡 Issue。                                                                                                                             | 仕様の抽象不足 | #2 #4 の根                                                                                                    |
+| 6   | **仕様書が「現在の仕様」ではなく差分ログになっている。** `docs/editor-extensions.md` は "As built (XT3…XT15)"・"decision 24 supersedes decision 23 where they differ" の積み重ね (該当表現 70 箇所)。`docs/orchestrator.md` は仕様本文にインシデントの経緯と移行 TODO 表を含む。                                               | プロセス       | 読者が頭の中でパッチを当てる必要がある。古い記述の残留 (README「One file」)                                   |
+| 7   | **エージェントに読ませる規則の文面が 6〜8 箇所に手書き。** エスカレーションの種類の定義だけで: charter (日)、devhub skill (英)、CLI help ×3、注入文、decoy の返答、拒否メッセージ、docs。                                                                                                                                      | 知識の非 DRY   | 仕様変更のたびに「文面の追従」コミットが出る (acbe1a9c, 1f3e1936)                                             |
+| 8   | **設定の層が「原理」ではなく経緯で決まっている。** 2 ファイル → 1 ファイル (README が理由付きで宣言) → 再び 2 ファイル (決定 24)。言語サーバー 1 つの設定が 3 箇所に割れる。読めないファイルの扱いが 3 種類。                                                                                                                  | 仕様の不整合   | 「一つの事実は一箇所」の自己違反                                                                              |
+| 9   | **`EXTENSION_HOST_PROTOCOL` は 2 日で 4→7 に上がったが、main 側でこの数を読むコードが見つからない。** 版 7 は「メッセージの形は変わらず意味だけ変わる」。                                                                                                                                                                      | 儀式化         | 変更コストだけがあり保護がない                                                                                |
+| 10  | **用語が 3〜4 系統並走し、同じ語が別の物を指す。** `event` (リーダー宛の配信 / メンバー宛の観測 / 設定のフィルタ)、`notice` (リーダー宛通知 / 画面のトースト)、待機 = suppressed = gated = held = waiting = paused。                                                                                                           | 認知負荷       | レビューで矛盾に気づけない                                                                                    |
+| 11  | **巨大ファイルが「一箇所」を名乗ることで肥大している。** `appController.ts` 15,479 行、`svc` 9,931 行 (private フィールド約 70、メソッド約 264)、`tell/service.ts` 8,375 行。                                                                                                                                                  | 構造           | #1〜#3 の重複が見えなくなる原因                                                                               |
 
 良い点も明記しておく (基準として使える):
 `model/loop.ts` (165 行、純粋、判断木が 1 関数)、`model/taskState.ts` の `taskStateOf`、`model/notices.ts` は、この監査が他の場所に求めている形そのもの。z-index は `shell/styles/tokens.css:291-300` の 10 トークンに揃い、数値リテラルの z-index は 0 件 (grep)。`docs/rendering-layers.md` は「多数のバグが同じ形をしていた → 規則を 1 つ立てた → ガードテストで守る」という手順の模範。`configReference.test.ts` がパーサとリファレンスを突き合わせているのも正しい。**問題は「原理を立てられない」ことではなく、原理を立てる前に 7 フェーズ進んでしまう速度**にある (後述 4.1)。
@@ -40,18 +40,18 @@
 
 **事実。** ループの中心述語 `is_working()` は「ターンが走っているか」だが、ターンという対象はどこにも存在しない。代わりに:
 
-| 推定器 | 場所 | 方式 | 逃げ道のタイムアウト |
-|---|---|---|---|
-| member の busy | `svc:5974-5988` `#busyTasks` → `agentWorks` (`svc:9822`) | `status==="working" \|\| sending` かつ stopping/maintenance/waitsOnPerson でない | — |
-| member の「渡したがまだ見ていない」 | `runBackground.ts:20-27,179-189` | handedAt 以降に「働いているのを見た」か `workedAt` | `HANDOVER_MS` 2 分 (`:34`) |
-| member の送信中 | `svc:5971` `#sending` | 注入キューが取ったが CLI は未取得 | — |
-| member のターン直後 | `svc:5629` `#headReads` | git HEAD 読み取り中は working 扱い | — |
-| router のターン | `svc:4026` `#routerTurn {sawWorking}` / `svc:4080-4110` | 「working を見た後 not working」 | なし (見逃すと永久に開いたまま — sim F7) |
-| router の handle | `svc:4072` `#routerHandles {sawWorking}` | 同上、タスクごと | なし |
-| fork のターン | `forks.ts:528` `forkTurnOf` | **会話の `turn-end` エントリ** | `FORK_TURN_WAIT_MS` 5 分 (`:561`) |
-| fork/router の init | `forks.ts:500,1262-1282` `seenWorking` | 「working を見た後 idle」 | `INIT_WAIT_MS` 3 分 (`:493`) |
-| 人の直接入力 | `svc:910` `#direct {armed}` | 「not working を一度見たら armed」 | `DIRECT_QUIET_MS`/`DIRECT_BURST_MS` |
-| リーダーの background 待ち | `backgroundWait.ts` | `background` が 60 秒 | `BACKGROUND_WAIT_MS` |
+| 推定器                              | 場所                                                     | 方式                                                                             | 逃げ道のタイムアウト                     |
+| ----------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------- |
+| member の busy                      | `svc:5974-5988` `#busyTasks` → `agentWorks` (`svc:9822`) | `status==="working" \|\| sending` かつ stopping/maintenance/waitsOnPerson でない | —                                        |
+| member の「渡したがまだ見ていない」 | `runBackground.ts:20-27,179-189`                         | handedAt 以降に「働いているのを見た」か `workedAt`                               | `HANDOVER_MS` 2 分 (`:34`)               |
+| member の送信中                     | `svc:5971` `#sending`                                    | 注入キューが取ったが CLI は未取得                                                | —                                        |
+| member のターン直後                 | `svc:5629` `#headReads`                                  | git HEAD 読み取り中は working 扱い                                               | —                                        |
+| router のターン                     | `svc:4026` `#routerTurn {sawWorking}` / `svc:4080-4110`  | 「working を見た後 not working」                                                 | なし (見逃すと永久に開いたまま — sim F7) |
+| router の handle                    | `svc:4072` `#routerHandles {sawWorking}`                 | 同上、タスクごと                                                                 | なし                                     |
+| fork のターン                       | `forks.ts:528` `forkTurnOf`                              | **会話の `turn-end` エントリ**                                                   | `FORK_TURN_WAIT_MS` 5 分 (`:561`)        |
+| fork/router の init                 | `forks.ts:500,1262-1282` `seenWorking`                   | 「working を見た後 idle」                                                        | `INIT_WAIT_MS` 3 分 (`:493`)             |
+| 人の直接入力                        | `svc:910` `#direct {armed}`                              | 「not working を一度見たら armed」                                               | `DIRECT_QUIET_MS`/`DIRECT_BURST_MS`      |
+| リーダーの background 待ち          | `backgroundWait.ts`                                      | `background` が 60 秒                                                            | `BACKGROUND_WAIT_MS`                     |
 
 さらに「働いているか」の述語自体が 3 つあり、**それぞれが「これが唯一」と名乗っている**:
 
@@ -82,22 +82,22 @@ Turn { id, agentId, about: Subject, askedEntry: EntryId, state: accepted | hande
 
 ### 2.2 「告げる・数える・昇格する」の 9 通り
 
-同じ規則 — *条件 C が主語 S について成り立つ間、宛先 A に、マーク m ごとに高々 n 回告げ、なお成り立てば昇格する* — の実装一覧:
+同じ規則 — _条件 C が主語 S について成り立つ間、宛先 A に、マーク m ごとに高々 n 回告げ、なお成り立てば昇格する_ — の実装一覧:
 
-| 機構 | 場所 | 永続 | マーク | 回数上限 | 昇格先 |
-|---|---|---|---|---|---|
-| `Task.notices` (10 種) | `model/notices.ts` | する | あり | `noticeTurns` 1 or 2 | `devhub_bug` |
-| `Task.events` (メンバー宛、8 種) | `svc:6126-6170` `#recordEvents` | する | key+count | `delivered` 1 回 | (nag → stalled) |
-| `Task.nag` | `svc:6360-6385` | するが再起動で捨てる | fingerprint | 1 | notice `stalled` |
-| member_question の審査 | `svc:4653` `#questionTries`, `QUESTION_TRIES` (`:706`) | **しない** | rule 文字列 | 2 | ボードへ転送 (devhub_bug ではない) |
-| STATE_TYPES (`gate.check`, `agent.untasked`) | `events.ts:361`, `InvariantWatch.edge` | しない | edgeKey | onset 1 回 (+`gate.check` は 30 分ごと) | なし |
-| illegal_wait | `svc:6822` `#waitTold` | しない | transcript 抜粋 | 「1 件未決」 | なし |
-| 依存同期の報告 | `svc:7524` `#syncSaid` | しない | 文字列 | 1 | なし |
-| GitHub 未読 | `svc:7754` `#unreadSaid` | しない | 状態文字列 | 状態ごと 1 | (最初から `devhub_bug`) |
-| タスクのない DevHub bug | `svc:7942` `#bugNoted` | しない | rule | 1 | board note |
-| 未追跡 Issue | `svc:7945` `#untrackedIssues` | しない | 集合差分 | 1 | なし |
-| ワークフロー選択の質問 | `svc:2193` `#workflowAsked` | しない | signature | 1 | なし |
-| fork の init | `forks.ts:487` `SESSION_INIT_TRIES` | しない | — | 2 | router 自身へ |
+| 機構                                         | 場所                                                   | 永続                 | マーク          | 回数上限                                | 昇格先                             |
+| -------------------------------------------- | ------------------------------------------------------ | -------------------- | --------------- | --------------------------------------- | ---------------------------------- |
+| `Task.notices` (10 種)                       | `model/notices.ts`                                     | する                 | あり            | `noticeTurns` 1 or 2                    | `devhub_bug`                       |
+| `Task.events` (メンバー宛、8 種)             | `svc:6126-6170` `#recordEvents`                        | する                 | key+count       | `delivered` 1 回                        | (nag → stalled)                    |
+| `Task.nag`                                   | `svc:6360-6385`                                        | するが再起動で捨てる | fingerprint     | 1                                       | notice `stalled`                   |
+| member_question の審査                       | `svc:4653` `#questionTries`, `QUESTION_TRIES` (`:706`) | **しない**           | rule 文字列     | 2                                       | ボードへ転送 (devhub_bug ではない) |
+| STATE_TYPES (`gate.check`, `agent.untasked`) | `events.ts:361`, `InvariantWatch.edge`                 | しない               | edgeKey         | onset 1 回 (+`gate.check` は 30 分ごと) | なし                               |
+| illegal_wait                                 | `svc:6822` `#waitTold`                                 | しない               | transcript 抜粋 | 「1 件未決」                            | なし                               |
+| 依存同期の報告                               | `svc:7524` `#syncSaid`                                 | しない               | 文字列          | 1                                       | なし                               |
+| GitHub 未読                                  | `svc:7754` `#unreadSaid`                               | しない               | 状態文字列      | 状態ごと 1                              | (最初から `devhub_bug`)            |
+| タスクのない DevHub bug                      | `svc:7942` `#bugNoted`                                 | しない               | rule            | 1                                       | board note                         |
+| 未追跡 Issue                                 | `svc:7945` `#untrackedIssues`                          | しない               | 集合差分        | 1                                       | なし                               |
+| ワークフロー選択の質問                       | `svc:2193` `#workflowAsked`                            | しない               | signature       | 1                                       | なし                               |
+| fork の init                                 | `forks.ts:487` `SESSION_INIT_TRIES`                    | しない               | —               | 2                                       | router 自身へ                      |
 
 **なぜ問題か。** 仕様 ("The loop") は「冪等: 何かを始めればタスクは `is_working()` になるか、そのフィールドが消える」ことで有界性を保証すると言う。これは**行為が必ずレベルを変える場合にしか成り立たない**。行為が空振りしうる (リーダーが判断せずにターンを終える) ものには、レベルとは別に「試行の台帳」が要る。移行表はまさにここで誤った:
 
@@ -138,6 +138,7 @@ Standing { subject: Subject, kind, marks, to: member | leader | person, text, si
 DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`, `custom.member_question`, `custom.gate_removed`, `custom.workflow_reset`, `custom.dependency_sync`, `custom.untracked_issues` は、**利用者スクリプト用の開いた名前空間 `custom.*`** に同居し (`events.ts:471-487`)、`subjectOf` の `default:` 節で `isScreening` を特別扱いする (`events.ts:985-988`)。コミット `71ac8871`「DevHub's own custom lines are read whole」はこの同居の後始末。
 
 **提案。**
+
 1. `LeaderTurn { about: Subject, kind, payload }` を 1 つの型にし、運び手 (`fork | router | fresh-session`) は `run_background` の内側の**実行戦略**に落とす。ループと `is_working()` は Turn (2.1) だけを見る。router フォールバックは「fork と同じ Turn を別の agentId で走らせる」だけになり、影の機構が消える。
 2. DevHub 自身の行は `devhub.*` の閉じた判別共用体に移し、`custom.*` は利用者のものだけにする。
 3. `EventDispatcher` に残る責務 (人の言葉の即時送達、設定タイマー、custom) は「主語がタスクでない条件」として 2.2 の台帳に載せ、pending/merge/edge を削除する。削除できない理由があるなら、それを仕様の「キューはない」の但し書きとして書く。
@@ -155,20 +156,21 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 
 これは 1 つの概念に 7 つの kind があるのではなく、**3 つの概念が 1 つの型に入っている**:
 
-| | (a) 報告 | (b) プロンプトの代理 | (c) DevHub の警報 |
-|---|---|---|---|
-| kind | `proceed`, `blocked_by_mechanism`, `done`, メンバー/リーダーの `devhub_bug` | `permission`, `member_question` | DevHub の `devhub_bug`, `no_profile` |
-| 主語 | タスク | エージェントの 1 リクエスト | 条件 (タスクとは限らない) |
-| 寿命 | 回答 or タスクが動く | プロンプトが在る間 | 条件が成り立つ間 |
-| 一意性 | タスクに 1 | リクエストに 1 | 条件キーに 1 |
-| 回答の行き先 | リーダーターン | CLI のプロンプト | DevHub の再実行 |
-| 生成 | 辺 (誰かが上げる) | **レベル** (プロンプトから導出) | **レベル** (条件から導出) |
+|              | (a) 報告                                                                    | (b) プロンプトの代理            | (c) DevHub の警報                    |
+| ------------ | --------------------------------------------------------------------------- | ------------------------------- | ------------------------------------ |
+| kind         | `proceed`, `blocked_by_mechanism`, `done`, メンバー/リーダーの `devhub_bug` | `permission`, `member_question` | DevHub の `devhub_bug`, `no_profile` |
+| 主語         | タスク                                                                      | エージェントの 1 リクエスト     | 条件 (タスクとは限らない)            |
+| 寿命         | 回答 or タスクが動く                                                        | プロンプトが在る間              | 条件が成り立つ間                     |
+| 一意性       | タスクに 1                                                                  | リクエストに 1                  | 条件キーに 1                         |
+| 回答の行き先 | リーダーターン                                                              | CLI のプロンプト                | DevHub の再実行                      |
+| 生成         | 辺 (誰かが上げる)                                                           | **レベル** (プロンプトから導出) | **レベル** (条件から導出)            |
 
 (b)(c) はレベルから導出できるのに「上げる/取り下げる/1 時間で落として上げ直す」という辺の操作で管理されている。レベルトリガを原則とするシステムで、ここだけ辺で持っているのが例外群の源。「1 時間」は「状況が他所で変わったかもしれない」(`:1141`) という理由で全種類に掛かるが、これは**導出していない状態が腐ることへの一律の保険**であり、(b)(c) を導出にすれば不要、(a) についても「前提 (`premiseRev`, head, workflowState) が変わったら取り下げ」という既存のレベル規則 (`svc:6315-6340` `#applyReading`) で足りるはずで、時計は要らない。1 時間ごとに id が変わると、人の側の下書き・通知・リンクが切れる — `#typing` の除外 (`svc:938`, `4343`) はその対症療法。(通知が再発火するかは**未確認**。)
 
 **実害の例。** `no_profile` は「タスクなし」と仕様にあるが (`:965`)、型は `taskId` 必須なので、実装は配信イベントのタスク、なければ **`planOrder[0]` (最優先タスク)** に付ける (`svc:7911-7915`)。タスクが 1 つもなければ別機構の「board note」(`#bugNoted`)。GitHub 未読の bug は「それをリンクする**最小番号のタスク**」に付ける (`svc:7761-7762`)。DevHub 起票の bug のキーは `kindKey({ taskId: 0, … })` (`svc:659, 681, 7848`) と 0 番を番兵に使う。無関係なタスクが 回答待ち を表示し、`escalatedOn` により nag の対象外になりうる (`standsOnTask` は kind を見ない: `escalations.ts:352-359`) — **コードを読んだ限りの推論で、再現はしていない**。
 
 **提案 (仕様変更)。**
+
 - (a) だけを Escalation と呼ぶ。不変条件「**開いているエスカレーションはタスクに高々 1 つ、例外なし**」が真になる。`kind` は `proceed | blocked | done | bug` の 4 つ、origin は member/leader のみ。
 - (b) は `Prompt` — エージェントの会話から毎パス導出するビュー。保存しない。ボードは Escalation と Prompt と Alarm を並べて描く (「ボードに出るのはエスカレーションだけ」を「ボードは人の判断待ちの一覧」に改める)。
 - (c) は 2.2 の台帳の `to: person` 行。主語はタスクでなくてよい。
@@ -193,7 +195,7 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 
 `model/loop.ts:142-151` の最後の if 連鎖 (deliver / screen / 何もしない / nag) と、`svc:1476-1500` `#noticeConditions` の `start_member` / `stalled` の条件は**同じ判断木の別の葉**を別ファイルで計算している。前者のコメントが "no member: nothing here — the notice `start_member` asks" と後者を参照して整合を保っている。条件は似ているが同一ではない (`start_member` は `!pending || needsMember`、ループ側は `escalated` で無条件に黙る)。両者がずれると「ループは何もしない、notice も立たない」= 誰にも告げられない 放置 が生まれるが、それを検査する性質テストは見当たらなかった (**テスト全体は読んでいない**)。
 
-**提案。** `loopStep` が「行為」だけでなく「成り立つ条件」も返す (`{ actions, conditions }`)。そして性質テスト 1 本: *開いていて、direct でも off でもないタスクは、(working) ∨ (行為が 1 つ以上) ∨ (台帳に未消化の条件がある) ∨ (人の回答待ち) ∨ (gated) のいずれか* — 仕様の「放置: what a pass finds before it acts, never what it leaves」を機械的に検査する。
+**提案。** `loopStep` が「行為」だけでなく「成り立つ条件」も返す (`{ actions, conditions }`)。そして性質テスト 1 本: _開いていて、direct でも off でもないタスクは、(working) ∨ (行為が 1 つ以上) ∨ (台帳に未消化の条件がある) ∨ (人の回答待ち) ∨ (gated) のいずれか_ — 仕様の「放置: what a pass finds before it acts, never what it leaves」を機械的に検査する。
 
 ### 2.7 メモリ上の状態
 
@@ -218,6 +220,7 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 **例外。** 「`ui` パートのサーバーには木を与えない: **Left as it was**」(`:5063-5065`)。決定 23 の「あらゆる深さでドット付きキーはパス」を決定 24 が「最上位だけ」に**上書き** (`:5034-5043`) — 1 日経たずに意味論が変わった。
 
 **読めないファイルの扱いが 3 種類。**
+
 - `settings.toml`: 拒否 + 診断 (`settings check`、retired キーは通知)。
 - ストア類: `35389cdb`「an unreadable file is set aside and said, never replaced by a default」。
 - Workspace/エディタ設定の 3 ファイル: 「main のログに言い、**空として数える**ので、サーバーは起動する」(`:4902-4904, 5059-5062`)。
@@ -256,14 +259,14 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 
 ### 2.12 用語
 
-| 概念 | 仕様/UI (日) | 仕様 (英) | コード | イベント型/設定 |
-|---|---|---|---|---|
-| 人 | マスター | the person | `person`, `human` | `human.*`, `by_person` |
-| 主セッション | メインリーダー | the main leader, the router | `router`, `orchestrator`, `orchestratorAgentId` | `devhub.init` |
-| 1 件の処理 | — | a leader turn, a fork | `handler` (role), `delivery`, `fork` | `role=handler delivery=fork-2` |
-| 作業者 | メンバー | member, managed agent | `worker` (role), `TaskAgent`, `member` | `role=worker` |
-| 止まっている | 待機 | gated, held, waiting, off | `Suppression {off, plan, cards}`, `CardsHold {blocked, held, unknown}` | workflow `work = paused \| waiting \| deferred` |
-| GitHub の物 | — | Issue, pull request, card, item, link | `ItemFacts`, `cards`, `links` | — |
+| 概念         | 仕様/UI (日)   | 仕様 (英)                             | コード                                                                 | イベント型/設定                                 |
+| ------------ | -------------- | ------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------- |
+| 人           | マスター       | the person                            | `person`, `human`                                                      | `human.*`, `by_person`                          |
+| 主セッション | メインリーダー | the main leader, the router           | `router`, `orchestrator`, `orchestratorAgentId`                        | `devhub.init`                                   |
+| 1 件の処理   | —              | a leader turn, a fork                 | `handler` (role), `delivery`, `fork`                                   | `role=handler delivery=fork-2`                  |
+| 作業者       | メンバー       | member, managed agent                 | `worker` (role), `TaskAgent`, `member`                                 | `role=worker`                                   |
+| 止まっている | 待機           | gated, held, waiting, off             | `Suppression {off, plan, cards}`, `CardsHold {blocked, held, unknown}` | workflow `work = paused \| waiting \| deferred` |
+| GitHub の物  | —              | Issue, pull request, card, item, link | `ItemFacts`, `cards`, `links`                                          | —                                               |
 
 `event` は 3 義: (1) `OrchestratorEvent` = リーダー宛配信 (`events.ts`)、(2) 仕様 "## Events" と `Task.events` = メンバー宛の観測、(3) `[orchestrator] events` = (1) のフィルタ。`notice` は 4 義: `Task.notices` (リーダー宛)、`task.notice` (その配信の型)、`model/noticeCenter.ts`/`noticeEpisodes.ts` (画面のトースト、設定 `notice_seconds`)、`#noticeUntrackedIssues` (notice ではなく `custom.*`)。
 
@@ -300,42 +303,43 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 各提案に、それが真にする不変条件を付す。
 
 **S1. Turn を仕様の対象にする。**
-不変条件: *`is_working(subject)` ⇔ その主語についての Turn で `over` でないものが存在する。Turn の終了は会話の turn-end のみで決まる。*
+不変条件: _`is_working(subject)` ⇔ その主語についての Turn で `over` でないものが存在する。Turn の終了は会話の turn-end のみで決まる。_
 消えるもの: `statusAfterSend`、`HANDOVER_MS` 以外のタイムアウト、sawWorking 系 6 箇所、「working を偽って報告」の段落 (`docs/orchestrator.md:2019-2023`)。
 
 **S2. 条件台帳を 1 つにする。**
-不変条件: *DevHub が誰かに告げることはすべて、主語の上に永続する Standing の行であり、行は (kind, marks) ごとに `given ≤ limit`。`given == limit` でなお成り立つ行は、表に書かれた `then` に昇格するか、表に「昇格なし」と書かれている。*
+不変条件: _DevHub が誰かに告げることはすべて、主語の上に永続する Standing の行であり、行は (kind, marks) ごとに `given ≤ limit`。`given == limit` でなお成り立つ行は、表に書かれた `then` に昇格するか、表に「昇格なし」と書かれている。_
 消えるもの: `#questionTries` ほかメモリの「言った」集合 9 個、`STATE_TYPES` の edge、events/notices の二分。
 
 **S3. Subject を導入し、「タスクの上」を「主語の上」に。**
-不変条件: *すべての Standing・Turn・Escalation・Prompt は Subject を 1 つ持ち、Subject の型は 1 箇所で定義される。タスク id 0 や `planOrder[0]` を番兵に使わない。*
+不変条件: _すべての Standing・Turn・Escalation・Prompt は Subject を 1 つ持ち、Subject の型は 1 箇所で定義される。タスク id 0 や `planOrder[0]` を番兵に使わない。_
 
 **S4. エスカレーションを 3 つに分ける (2.4 の表)。**
-不変条件: *開いている Escalation はタスクに高々 1 つ (例外なし)。Prompt は保存されず、ライブのプロンプトと 1 対 1。Alarm は条件と 1 対 1。*
-併せて「1 時間」を廃止: *Escalation は、回答されるか、それが立脚する前提 (premiseRev / head / workflowState / メンバーへの配信) が変わるまで有効。*
+不変条件: _開いている Escalation はタスクに高々 1 つ (例外なし)。Prompt は保存されず、ライブのプロンプトと 1 対 1。Alarm は条件と 1 対 1。_
+併せて「1 時間」を廃止: _Escalation は、回答されるか、それが立脚する前提 (premiseRev / head / workflowState / メンバーへの配信) が変わるまで有効。_
 これで "One escalation per task" 節の優先順位 4 項目と取り下げ 4 項目が、前提の定義 1 つに畳める。
 
 **S5. リーダーターンは 1 つの型、運び手は実行戦略。**
-不変条件: *ループは運び手を知らない。fork でも router でも gate checker でも、Turn の形・文脈 (`DEVHUB_CONTEXT`)・終了判定は同じ。*
+不変条件: _ループは運び手を知らない。fork でも router でも gate checker でも、Turn の形・文脈 (`DEVHUB_CONTEXT`)・終了判定は同じ。_
 「Not forked」の 5 条件は `run_background` 内の fallback 表になり、仕様からは「fork できないとき router で走らせる」の 1 行になる。
 
 **S6. ループが条件も返し、放置の不在を検査する。**
-不変条件: *パスの後、開いているタスクは working / 行為あり / 未消化の Standing あり / 人待ち / gated / direct / off のいずれか。* (性質テストで機械検査。)
+不変条件: _パスの後、開いているタスクは working / 行為あり / 未消化の Standing あり / 人待ち / gated / direct / off のいずれか。_ (性質テストで機械検査。)
 
 **S7. 設定の層の原理を 1 文で (2.8)。**
-不変条件: *あるキーが書ける場所は、(誰のものか, 何の語彙か) から一意に決まる。読めないファイルは 1 つの規則で扱われ、同じ場所に表示される。*
+不変条件: _あるキーが書ける場所は、(誰のものか, 何の語彙か) から一意に決まる。読めないファイルは 1 つの規則で扱われ、同じ場所に表示される。_
 
 **S8. プロトコル版を、検査するか消すか (2.9)。**
-不変条件: *ワイヤの互換性は機械が検査する。人が上げる整数に依存しない。*
+不変条件: _ワイヤの互換性は機械が検査する。人が上げる整数に依存しない。_
 
 **S9. 規則カードから文面を生成 (2.10)。**
-不変条件: *エージェントに与える規則の意味は 1 箇所に書かれ、charter・skill・help・拒否文・docs はその射影。*
+不変条件: _エージェントに与える規則の意味は 1 箇所に書かれ、charter・skill・help・拒否文・docs はその射影。_
 
 **S10. 語彙を 1 表に固定 (2.12)。**
 `event` はリーダー宛配信をやめて `LeaderTurn`、メンバー宛は Standing。`notice` は画面のトーストだけ。`handler`→`leader-turn`、`worker`→`member`、`human`→`person` をコード・イベント型・`DEVHUB_CONTEXT` で揃える (シムなし原則に従い一括で)。
 
 **問い直す価値のある仕様判断 (確信は中程度)。**
-- 「gate は nag を止めるだけ」(`docs/orchestrator.md:120-127`)。その結果、gated タスクに events は届き、届けると「タスクが動いた」ので保留中のエスカレーションが取り下げられ、メンバーには「まだ番ではない」と前置きする。*届けるが番ではない* は、gate が「待つ」を意味していないことの現れ。gate を「メンバーへの配信も保留する (人の言葉を除く)」にすれば、前置き文・取り下げ・`wait_unrecorded` との相互作用が単純になる。却下理由 (PR のコメントに早く反応させたい等) があるなら、それを書く。
+
+- 「gate は nag を止めるだけ」(`docs/orchestrator.md:120-127`)。その結果、gated タスクに events は届き、届けると「タスクが動いた」ので保留中のエスカレーションが取り下げられ、メンバーには「まだ番ではない」と前置きする。_届けるが番ではない_ は、gate が「待つ」を意味していないことの現れ。gate を「メンバーへの配信も保留する (人の言葉を除く)」にすれば、前置き文・取り下げ・`wait_unrecorded` との相互作用が単純になる。却下理由 (PR のコメントに早く反応させたい等) があるなら、それを書く。
 - `instruction` と `escalation_answer` は「メンバーが働いていても、gated でも、off でも送る」。ループ疑似コードの 4 行のうち 3 行にこの但し書きが付く (`docs/orchestrator.md:53-55`)。「**人の行為は常に即時、DevHub 起点の行為だけが mode と gate に従う**」という 1 規則 (`by_person`) として最上位に書けば、行ごとの但し書きは不要。現在はリーダーの `agent send` も `instruction` として同じ扱いを受けるので、この規則は実は「人の」ではない — どちらなのかを決めるべき。
 - 状態の優先順位 `処理中 > 直接対話中 > 確認中 > 回答待ち > 待機 > 放置` は 6 つの独立した事実を 1 語に潰す。ボードが 1 語しか出せないのは表示の都合で、CLI/JSON は事実の組 (`{member, leader, direct, awaitingPerson, held}`) を返す方が、エージェントが「処理中だが回答待ちでもある」を誤読しない。
 
@@ -346,12 +350,14 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 各ステップは main を緑に保つ。順序は「次の事故を防ぐ効果が大きく、変更が局所的」なものから。
 
 **Step 0 — 止血と可視化 (半日)。** 仕様変更なし。
+
 - S6 の性質テストを現行コードに対して書く (落ちたらそれが次の F 番)。
 - `#questionTries` を `Task.notices` に載せる (移行表 `:4005` の未了行)。screening と同じ道具で 1 コミット。
 - `#routerTurn`/`#routerHandles` に `HANDOVER_MS` 相当の逃げ道とログを付ける (S1 までの暫定、暫定と明記)。
 - 存在しない物を指すコメント (2.11 の 4 件) を消す。
 
 **Step 1 — Turn (S1)。** 2〜3 コミット。
+
 1. `turnOf(entries, askedEntry)` を `model/` に置き、`forkTurnOf` をその別名にする (挙動不変)。
 2. member の送信で `askedEntry` を記録し、`MemberRuns` の `seen` を `turnOf(...).over || running` に替える。`#sending`・`handed` を Turn の状態に吸収。
 3. router フォールバックを同じ Turn に載せ、`#routerTurn`/`#routerHandles`/`#routedQuestions` を削除。`statusAfterSend` を削除し、回帰テスト (sim F3/F7/F10 相当) が通ることを確認。
@@ -359,6 +365,7 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 (追記: 3 の router の Turn と `statusAfterSend` の削除は Step 4 に回した。プロセスをまたぐ revision (R7) の問いがあるので、router/Turn の仕事と一緒にする。)
 
 **Step 2 — Subject と台帳 (S2, S3)。** 4〜5 コミット。
+
 1. `Subject` 型を定義し、`subjectOf`・`SessionContext`・`kindKey` をそれに寄せる (挙動不変のリファクタ)。
 2. `Task.notices` を `Standing` に一般化 (保存形式の版を 1 つ上げ、移行関数 1 段)。種類の性質を表 1 枚に。
 3. メモリの「言った」集合を 1 つずつ台帳へ: `#unreadSaid` → `#bugNoted` → `#untrackedIssues` → `#syncSaid` → `#waitTold` → `#workflowAsked`。各 1 コミット、各々テストで「再起動後に二度言わない」を足す。
@@ -366,26 +373,31 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 5. `Task.events` を `to: member` の Standing に。
 
 **Step 3 — エスカレーションの分割 (S4)。** 仕様を先に書き直してから。
+
 1. kind の性質表を導入し、6 述語をそこから引く (挙動不変)。
 2. (c) Alarm を台帳へ移す (`no_profile`, DevHub の `devhub_bug`)。`planOrder[0]` への付与と `taskId: 0` を削除。
 3. (b) Prompt を導出ビューにする。`#watchPermissions`/`#watchQuestions` の raise/withdraw を削除。
 4. 「1 時間」を前提ベースの失効に置換。`#watchHour`・`#typing` 除外を削除。
 
 **Step 4 — LeaderTurn と EventDispatcher の縮小 (S5)。**
+
 1. DevHub 自身の行を `custom.*` から `devhub.*` の判別共用体へ。
 2. 運び手を `run_background` の戦略に。gate checker も同じ口から。
 3. `EventDispatcher` の pending/merge/relevant を削除し、人の言葉とタイマーの即時送達だけを残す。仕様の「キューはない」を実装と一致させる。
 
 **Step 5 — 文面・語彙・文書 (S9, S10, 2.11)。** 並行可。
+
 - 規則カード + 生成 (kind → verdict → decoy → verb の順)。
 - 語彙の一括改名 (1 語 1 コミット、機械的)。
 - `docs/orchestrator.md` から移行表とインシデント記述を `docs/decisions/` へ。`docs/editor-extensions.md` の "As built" を本文に統合し、決定 23/24 を 1 つの「設定の木」節に書き直す。
 
 **Step 6 — 設定とプロトコル (S7, S8)。** 独立。
+
 - 層の原理を仕様に 1 文で書き、README の「One file」を直す。`[extensions.x] settings` と `init_options` の所属を原理に合わせて決める。読めないファイルの扱いを 1 つに。
 - プロトコル版: 検査を入れるか、削除してビルド id に。
 
 **プロセスへの提案 (Step 0 と同時に)。**
+
 - シミュレーション所見を塞ぐ PR には「破れた不変条件」を 1 行書く。既存の不変条件で言えないなら、それは仕様の穴で、先に仕様を直す。
 - フェーズを切るなら、各フェーズの終わりに「削除した機構の一覧」と「残した例外の一覧」を出し、例外が増えたフェーズは次に進まない。
 - 所見の識別子は `sim-2026-12-04/F7` のように run で名前空間を切る。コードコメントには書かない。
@@ -394,14 +406,14 @@ DevHub 内部のリーダー宛行も型が弱い: `custom.escalation_screening`
 
 ## 付: 確信度
 
-| 指摘 | 確信 | 根拠の種類 |
-|---|---|---|
-| 2.1 ターン推定の多重化 | 高 | コード + コミット本文が同じ診断 |
-| 2.2 9 通りの機構 | 高 | コード (各フィールドを確認) |
-| 2.3 router 影機構・キューの残存 | 高 (存在) / 中 (`events.turn` の落とし得るか) | コード、後者は未追跡 |
-| 2.4 3 概念の合成、`planOrder[0]` | 高 (構造) / 中 (無関係タスクが nag 免除になる実害) | コード読解、未再現 |
-| 2.6 判断木の二重 | 中 | 条件の差は確認、ずれた実例は未発見 |
-| 2.8 設定層 | 高 (経緯と分割) / 中 (README の古さは grep のみ) | docs + git |
-| 2.9 版番号が読まれない | 中〜高 | `src` 非テストの grep。配送側の別検査は未確認 |
-| 2.13 巨大ファイル | 高 (事実) | 行数 |
-| place/machine、エディタ、ターミナル、web、Go CLI | 評価なし | 未監査 |
+| 指摘                                             | 確信                                               | 根拠の種類                                    |
+| ------------------------------------------------ | -------------------------------------------------- | --------------------------------------------- |
+| 2.1 ターン推定の多重化                           | 高                                                 | コード + コミット本文が同じ診断               |
+| 2.2 9 通りの機構                                 | 高                                                 | コード (各フィールドを確認)                   |
+| 2.3 router 影機構・キューの残存                  | 高 (存在) / 中 (`events.turn` の落とし得るか)      | コード、後者は未追跡                          |
+| 2.4 3 概念の合成、`planOrder[0]`                 | 高 (構造) / 中 (無関係タスクが nag 免除になる実害) | コード読解、未再現                            |
+| 2.6 判断木の二重                                 | 中                                                 | 条件の差は確認、ずれた実例は未発見            |
+| 2.8 設定層                                       | 高 (経緯と分割) / 中 (README の古さは grep のみ)   | docs + git                                    |
+| 2.9 版番号が読まれない                           | 中〜高                                             | `src` 非テストの grep。配送側の別検査は未確認 |
+| 2.13 巨大ファイル                                | 高 (事実)                                          | 行数                                          |
+| place/machine、エディタ、ターミナル、web、Go CLI | 評価なし                                           | 未監査                                        |

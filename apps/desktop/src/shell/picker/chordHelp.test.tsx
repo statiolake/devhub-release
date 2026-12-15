@@ -14,16 +14,17 @@ import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { COMMANDS } from "../../model/commands";
+import { COMMANDS, isCommandId } from "../../model/commands";
 import {
   describeKeys,
+  boundLines,
   keysForCommand,
   MainKeymap,
   type KeybindingSpec,
 } from "../../model/keybindings";
 import { parseKeys } from "../../model/vimKeys";
 import type { ChordHelpRowWire } from "../../ipc/contract";
-import { ChordHelpSheet } from "./ChordHelpSheet";
+import { ChordHelp } from "./ChordHelp";
 
 afterEach(cleanup);
 
@@ -38,7 +39,7 @@ function rowsFor(
   specs: readonly KeybindingSpec[],
 ): readonly ChordHelpRowWire[] {
   const bindings = new MainKeymap(specs, "mac").bindings;
-  return COMMANDS.map((command) => ({
+  const commands = COMMANDS.map((command) => ({
     commandId: command.id,
     label: command.label,
     chords: keysForCommand(bindings, command.id),
@@ -51,12 +52,18 @@ function rowsFor(
               : "ワークスペースを選択しているとき",
         }),
   })).filter((row) => row.chords.length > 0);
+  const lines = boundLines(bindings, isCommandId).map((row) => ({
+    commandId: row.line,
+    label: `:${row.line}`,
+    chords: row.keys,
+  }));
+  return [...commands, ...lines];
 }
 
 describe("the chord help", () => {
   it("draws a row for every command that has a key", () => {
     const rows = rowsFor([]);
-    render(<ChordHelpSheet rows={rows} onDismiss={vi.fn()} />);
+    render(<ChordHelp rows={rows} onDismiss={vi.fn()} />);
     for (const row of rows) {
       // `getAllByText`, because one command is called what the sheet is
       // called: the help has a chord of its own.
@@ -75,10 +82,9 @@ describe("the chord help", () => {
     expect(
       screen.getByText("Scratch と直前の場所を切り替える"),
     ).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q J"))).toBeInTheDocument();
+    expect(screen.getByText(displayKeys("⌘Q ⇧⌘J"))).toBeInTheDocument();
     expect(screen.getByText("Orchestrator")).toBeInTheDocument();
     expect(screen.getByText(displayKeys("⌘Q O"))).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q z"))).toBeInTheDocument();
   });
 
   it("shows the keyboard the person has, not the one DevHub ships", () => {
@@ -93,7 +99,7 @@ describe("the chord help", () => {
     });
     const rows = rowsFor([bind("<D-q>f", "next_tab"), bind("<D-q>g", "")]);
     render(
-      <ChordHelpSheet
+      <ChordHelp
         rows={rows.map((row) =>
           row.commandId === "next_tab"
             ? { ...row, chords: row.chords.map((chord) => chord) }
@@ -110,7 +116,7 @@ describe("the chord help", () => {
   });
 
   it("says what a command needs, so a dead key has a reason on the page", () => {
-    render(<ChordHelpSheet rows={rowsFor([])} onDismiss={vi.fn()} />);
+    render(<ChordHelp rows={rowsFor([])} onDismiss={vi.fn()} />);
     expect(
       screen.getAllByText("エージェントを選択しているとき").length,
     ).toBeGreaterThan(0);
@@ -120,20 +126,25 @@ describe("the chord help", () => {
   });
 
   it("shows the character the key produces", () => {
-    render(<ChordHelpSheet rows={rowsFor([])} onDismiss={vi.fn()} />);
+    render(<ChordHelp rows={rowsFor([])} onDismiss={vi.fn()} />);
     // The stroke *is* `<`, and `{`. Naming a US keyboard's way of making them
     // would be wrong for the person reading this on a JIS one.
     expect(screen.getByText(displayKeys("⌘Q <"))).toBeInTheDocument();
     expect(screen.getByText(displayKeys("⌘Q {"))).toBeInTheDocument();
     // Two keys onto one command, both spelled out on the row.
-    expect(screen.getByText(displayKeys("⌘Q ]"))).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q ⌘]"))).toBeInTheDocument();
+    expect(screen.getByText(displayKeys("⌘Q n"))).toBeInTheDocument();
+    expect(screen.getByText(displayKeys("⌘Q ⌘N"))).toBeInTheDocument();
+    // The pane keys are rows too, each named by the line it runs.
+    expect(
+      screen.getByText(":pane split right --same --focus"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(displayKeys("⌘Q v"))).toBeInTheDocument();
     expect(describeKeys(parseKeys("<D-q>{"))).toBe(displayKeys("⌘Q {", "mac"));
   });
 
   it("closes on Escape and on Done", () => {
     const onDismiss = vi.fn();
-    render(<ChordHelpSheet rows={rowsFor([])} onDismiss={onDismiss} />);
+    render(<ChordHelp rows={rowsFor([])} onDismiss={onDismiss} />);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "完了" }));

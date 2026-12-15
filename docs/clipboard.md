@@ -11,19 +11,19 @@ uses this Mac's clipboard directly. The Neovim DevHub used to host had a
 provider of its own, `g:clipboard` over its UI channel; it went with that
 Neovim.)
 
-| route | who uses it | how it reaches the Mac |
-| --- | --- | --- |
-| `devhub clipboard copy` / `paste`, and the pane's `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy`, `wl-paste` | scripts, TUIs, a Neovim's own provider detection (`xclip`, `pbcopy` found on the PATH) | DevHub's control socket — on a host, the one forwarded onto it — as the `devhub` command always has |
-| tmux buffers (`set-clipboard`, `refresh-client -l`) | Neovim's own `tmux` provider (a `nvim` in a host's pane), copy mode, `copy-pipe`, `load-buffer -w` | `%paste-buffer-changed` → main's `writeClipboard`; a paste through the pane's `tmux` |
-| OSC 52 | programs that write it to their terminal: `vim.ui.clipboard.osc52`, a TUI, a program in a container on the host | tmux makes a buffer of it (`set-clipboard on`, DevHub's default), then as above |
+| route                                                                                                         | who uses it                                                                                                     | how it reaches the Mac                                                                              |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `devhub clipboard copy` / `paste`, and the pane's `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy`, `wl-paste` | scripts, TUIs, a Neovim's own provider detection (`xclip`, `pbcopy` found on the PATH)                          | DevHub's control socket — on a host, the one forwarded onto it — as the `devhub` command always has |
+| tmux buffers (`set-clipboard`, `refresh-client -l`)                                                           | Neovim's own `tmux` provider (a `nvim` in a host's pane), copy mode, `copy-pipe`, `load-buffer -w`              | `%paste-buffer-changed` → main's `writeClipboard`; a paste through the pane's `tmux`                |
+| OSC 52                                                                                                        | programs that write it to their terminal: `vim.ui.clipboard.osc52`, a TUI, a program in a container on the host | tmux makes a buffer of it (`set-clipboard on`, DevHub's default), then as above                     |
 
 Measured with the person's own Neovim config, run in a pane on this machine
 and on a host over a real `sshd`, before the routes below were added:
 
-| Neovim in a pane | `"+y` / `"+p` before | after |
-| --- | --- | --- |
-| on a host, its `tmux` provider | copy reached the Mac only with `set-clipboard` not off; paste read the last tmux buffer | copy reaches the Mac; paste is the Mac's (`refresh-client -l`) |
-| outside tmux on a host, in a container | nothing | `vim.g.clipboard = 'osc52'` (or Neovim's own detection) reaches the Mac through the pane's tmux; copy only |
+| Neovim in a pane                       | `"+y` / `"+p` before                                                                    | after                                                                                                      |
+| -------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| on a host, its `tmux` provider         | copy reached the Mac only with `set-clipboard` not off; paste read the last tmux buffer | copy reaches the Mac; paste is the Mac's (`refresh-client -l`)                                             |
+| outside tmux on a host, in a container | nothing                                                                                 | `vim.g.clipboard = 'osc52'` (or Neovim's own detection) reaches the Mac through the pane's tmux; copy only |
 
 ## (b) `devhub clipboard`, and the tools on a pane's PATH
 
@@ -77,23 +77,18 @@ provider detection reach the Mac from a host's pane. Neovim itself picks
 `pbcopy` only on a Mac and `xclip`/`xsel`/`wl-copy` only with a display, so on
 a Linux host a `nvim` takes its `tmux` provider, below.
 
-**The pane's `tmux`** answers `refresh-client -l` (Neovim's tmux provider
-pastes with `tmux refresh-client -l && sleep 0.05 && tmux save-buffer -`):
-tmux would ask the outside terminal for its clipboard, DevHub's control client
-has none to ask, and DevHub is that terminal — so the pane's `tmux` loads
-`pbpaste`'s text into a new buffer instead (`paneTmuxScript`). The buffer is a
-change tmux reports (`%paste-buffer-changed`) and DevHub would write it back;
-main leaves the clipboard alone when it already holds that text
-(`writeClipboardText`), so its HTML or a picture beside it are not lost.
+A terminal is not in tmux as far as its program knows (`TMUX` is removed,
+`docs/terminal-mode.md`), so an editor does not pick its tmux clipboard
+provider there: it takes the clipboard tools above.
 
 ## (c) OSC 52, through tmux
 
 tmux turns a program's OSC 52 into a buffer only with `set-clipboard on`; its
 own default, `external`, makes none, and a control client — DevHub's — has
 no terminal for tmux to forward it to, so it was lost unless the person's
-tmux.conf said `on` (theirs does). DevHub's server now starts with `set -s
-set-clipboard on` before the person's config (`bootstrapConfig`), which can
-still say `external` or `off`. Then `vim.g.clipboard = 'osc52'`, a TUI's copy,
+tmux.conf said `on`. DevHub's server starts with `set -s set-clipboard on`
+in its own fixed config (`pty/tmux/serverConfig.ts`), and reads no config of
+the person's. Then `vim.g.clipboard = 'osc52'`, a TUI's copy,
 or a program in a container (whose tty is the pane) reaches the Mac.
 
 **Reads are not given.** A program's OSC 52 query gets tmux's answer, and
@@ -145,9 +140,7 @@ change.
 - `controlServer.test.ts`: the request both ways over the socket, 16 MiB, a
   refusal; `config.test.ts`: `remote_clipboard_read`.
 - `test/terminal/tmux.real.test.ts`: the server starts with `set-clipboard on`
-  and the person's config still sets it; the six scripts beside the pane's
-  `tmux` here and on a host. `controlClient.real.test.ts`: a printf's OSC 52
-  reaches the clipboard; the pane's `tmux`
-  answers `refresh-client -l` with the Mac's clipboard.
+  and the person's config still sets it; the six scripts among the pane
+  tools here and on a host.
 - By hand, over a real `sshd` with the person's full Neovim config on the host:
   the table above.

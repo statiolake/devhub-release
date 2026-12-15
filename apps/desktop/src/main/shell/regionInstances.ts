@@ -1,6 +1,6 @@
 /**
  * The regions of the window's document main keeps state for per Workspace —
- * a right area (`side`) and an Editor — each as an instance with an id of
+ * a page host (`pageHost`) and an Editor — each as an instance with an id of
  * its own (`RegionInstanceWire`).
  *
  * The window is one document, so the page that asks is the same web
@@ -21,7 +21,7 @@
 
 import { CHANNELS } from "../../ipc/contract.js";
 
-export type RegionKind = "side" | "editor";
+export type RegionKind = "pageHost" | "editor";
 
 /**
  * A request or message of a region main has ended (its Workspace closed, or
@@ -130,7 +130,7 @@ export class RegionInstances {
 	restart(): void {
 		const kept = [...this.all.values()];
 		for (const one of kept) this.retire(one);
-		for (const kind of ["side", "editor"] as const) {
+		for (const kind of ["pageHost", "editor"] as const) {
 			this.sync(
 				kind,
 				kept.filter((one) => one.kind === kind).map((one) => one.workspaceId),

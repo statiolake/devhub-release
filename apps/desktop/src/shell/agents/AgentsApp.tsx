@@ -50,16 +50,12 @@
  *   Agent's pane because that is where its subject is.
  */
 
-import { useCallback, useEffect, useState } from "react";
 import type { AgentPresentationWire } from "../../ipc/appShell";
 import { AgentsProvider } from "./AgentsContext";
 import { useAgents } from "./AgentsContext";
 import { AgentPane } from "./AgentPane";
 import { AgentsDevhubLinks } from "./devhubLinks";
 import { OrchestratorBoard, OrchestratorStart } from "./OrchestratorScreen";
-import { onConversationsPage, useOrchestratorFocus } from "./orchestratorFocus";
-import { ForkGroup, ForkPaneHeader } from "./OrchestratorForks";
-import { shellBridge } from "../window/bridge";
 import "./orchestrator.css";
 
 export function AgentsApp() {
@@ -72,7 +68,7 @@ export function AgentsApp() {
   );
 }
 
-/** The GUI Agents' page: their conversations, and nothing of the Orchestrator's board. */
+/** The GUI Agents' page: their conversations. */
 export function ConversationsApp() {
   return (
     <AgentsProvider>
@@ -86,66 +82,20 @@ export function ConversationsApp() {
 /**
  * The panes, once there is a projection to say which Agents there are.
  *
- * Nothing is drawn before that — not a spinner. This view is only ever on
- * screen when an Agent is selected, and an Agent cannot be selected before the
- * projection that names it has arrived, so "loading" here is a state nobody
- * can see.
+ * Every Agent is held by its pane in its Workspace's tree (`PageApp`), the
+ * leader by the second pane of the Orchestrator row's locked tab
+ * (`LeaderPage`); this region holds none. What it draws is the Orchestrator
+ * row before a Workspace is open at its folder: the board, and Start.
  */
 function Panes({
   presentation,
 }: {
   readonly presentation: AgentPresentationWire;
 }) {
-  const { state, appearance, board, reportFailure } = useAgents();
-  /**
-   * The fork of the orchestrator whose transcript fills the Orchestrator's
-   * pane (`OrchestratorForks`): this page's own, as a maximized subagent is
-   * its pane's. Undefined: the orchestrator's conversation.
-   */
-  const [openFork, setOpenFork] = useState<string | undefined>(undefined);
-  const back = useCallback(() => setOpenFork(undefined), []);
-  const layoutKind =
-    state.status === "ready" ? state.snapshot.layout.kind : undefined;
-  // Away from the Orchestrator row and back is its conversation again.
-  useEffect(() => {
-    if (layoutKind !== "orchestrator") setOpenFork(undefined);
-  }, [layoutKind]);
-  // `Cmd+Q O` to a GUI orchestrator's conversation, which is this page's
-  // when it is the Conversations page; the Agents page's board answers it
-  // there (`OrchestratorBoard`).
-  useOrchestratorFocus(
-    presentation === "gui" ? onConversationsPage : undefined,
-  );
+  const { state, appearance, board } = useAgents();
   if (state.status !== "ready") return null;
   const layout = state.snapshot.layout;
-  // Which Agent is on screen is the projection's answer, read the one way it
-  // is read everywhere: off `layout`, which is already the single answer to
-  // "what is in the content area". Asking the selection separately would be a
-  // second reading of the same fact, free to disagree with the first.
-  const activeKey =
-    layout.kind === "agent" ||
-    layout.kind === "split" ||
-    layout.kind === "orchestrator"
-      ? layout.agentKey
-      : undefined;
-  // The Orchestrator row: the board on the left, the orchestrator agent's own
-  // pane (from the same pool) on the right. The pane stays the second child
-  // either way, so selecting the row moves no pane out of the pool. The board
-  // is this region's; a GUI orchestrator agent's pane is the Conversations
-  // region's, laid right of the board.
   const orchestrator = layout.kind === "orchestrator" && presentation === "tui";
-  // The Conversations page's half of the Orchestrator row: the orchestrator's
-  // conversation, and its forks under its composer.
-  const forkPane =
-    layout.kind === "orchestrator" &&
-    presentation === "gui" &&
-    openFork !== undefined &&
-    state.snapshot.workspaces.some((workspace) =>
-      workspace.agents.some((agent) => agent.id === openFork),
-    )
-      ? openFork
-      : undefined;
-  const forks = board.forks ?? [];
   return (
     <div
       className="app-shell agents-page"
@@ -153,41 +103,14 @@ function Panes({
     >
       {orchestrator ? <OrchestratorBoard snapshot={state.snapshot} /> : null}
       <div className="agents-main">
-        {forkPane === undefined ? null : (
-          <ForkPaneHeader
-            fork={forks.find((one) => one.agentId === forkPane)}
-            back={back}
-          />
-        )}
         <AgentPane
           snapshot={state.snapshot}
           appearance={appearance}
-          activeKey={forkPane === undefined ? activeKey : `agent:${forkPane}`}
+          activeKey={undefined}
           presentation={presentation}
-          footerExtra={(agentId) =>
-            presentation === "gui" &&
-            agentId === board.orchestratorAgentId &&
-            forks.length > 0 ? (
-              <ForkGroup
-                forks={forks}
-                openFork={setOpenFork}
-                routeFork={(key) => {
-                  void shellBridge()
-                    .routeOrchestratorFork(key)
-                    .catch(reportFailure);
-                }}
-                dropFork={(key) => {
-                  void shellBridge()
-                    .dropOrchestratorFork(key)
-                    .catch(reportFailure);
-                }}
-              />
-            ) : undefined
-          }
+          holds={() => false}
         />
-        {orchestrator && activeKey === undefined ? (
-          <OrchestratorStart board={board} />
-        ) : null}
+        {orchestrator ? <OrchestratorStart board={board} /> : null}
       </div>
     </div>
   );

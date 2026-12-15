@@ -564,8 +564,8 @@ class ScriptHost implements ScriptPort {
 				const tab = await this.browser.openTab(url, {
 					activate: true,
 					incognito: args["incognito"] === true,
-					...(typeof args["container"] === "number"
-						? { container: args["container"] }
+					...(typeof args["container"] === "string"
+						? { named: args["container"] }
 						: {}),
 					actor: this.caller.agentName,
 				});

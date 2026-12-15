@@ -1,0 +1,2560 @@
+/*
+ * DevHub's components as the design language draws them
+ * (docs/design-language.md). Tokens only: no colour, size, spacing, radius
+ * or duration of its own; 1px (a line) and 2px (a focus mark) are the only
+ * lengths written out. Each block is one primitive; what looks alike is
+ * the same class.
+ */
+
+.dh,
+.dh * {
+  box-sizing: border-box;
+}
+
+.dh {
+  /* The colour of what a control stands on; each surface sets it. */
+  --ground: var(--surface);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+  color: var(--primary);
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+}
+
+.dh svg {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+/* ================================================================ states
+   Written once; every component below takes them from here. */
+
+.dh-hit {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+.dh-hit:hover,
+.dh-hit[data-state~="hover"] {
+  background: var(--wash);
+}
+
+.dh-hit:active,
+.dh-hit[data-state~="pressed"] {
+  background: var(--wash-strong);
+}
+
+.dh-hit[aria-selected="true"],
+.dh-hit[data-state~="selected"] {
+  background: var(--selection);
+}
+
+.dh-hit[data-state~="current"] {
+  background: var(--selection-focused);
+}
+
+.dh-hit:focus-visible,
+.dh-hit[data-state~="focus"] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* On a fill of the accent (or the error colour) the same edge would not show, so a 1px gap of
+   the ground's colour is cut inside it. `--ground` is set by each surface
+   (the chrome, a card, a float) and read here. */
+.dh-btn[data-kind="default"][data-state~="focus"],
+.dh-btn[data-kind="default"]:focus-visible,
+.dh-btn[data-kind="destructive"][data-state~="focus"],
+.dh-btn[data-kind="destructive"]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ground);
+}
+
+.dh-hit:disabled,
+.dh-hit[data-state~="disabled"] {
+  color: var(--tertiary);
+  background: none;
+}
+
+/* ================================================================ window */
+
+.dh-window {
+  --ground: var(--chrome);
+  display: grid;
+  grid-template: var(--titlebar-height) minmax(0, 1fr) / auto minmax(0, 1fr);
+  position: relative;
+  overflow: hidden;
+  background: var(--chrome);
+}
+
+.dh-window[data-sidebar="hidden"] > .dh-sidebar {
+  display: none;
+}
+
+/* ============================================================= title bar */
+
+.dh-titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--inset);
+  background: var(--chrome);
+}
+
+.dh-lights {
+  display: flex;
+  gap: var(--space-2);
+  padding: 0 var(--space-5) 0 var(--space-2);
+}
+
+.dh-lights i {
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+}
+
+.dh-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-semibold);
+}
+
+/* ============================================================ icon button */
+
+.dh-iconbtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border-radius: var(--radius-medium);
+  color: var(--secondary);
+}
+
+.dh-iconbtn[data-size="small"] {
+  min-width: var(--control-height-small);
+  height: var(--control-height-small);
+  border-radius: var(--radius-small);
+}
+
+.dh-iconbtn[data-size="small"] svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* A control that is on: lit with the focused selection, its word beside it. */
+.dh-iconbtn[data-on] {
+  padding: 0 var(--space-2);
+  color: var(--accent);
+  background: var(--selection-focused);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.dh-iconbtn[data-word] {
+  padding: 0 var(--space-2);
+  font-size: var(--text-caption);
+}
+
+/* ================================================================== row
+   One row for every list: the Sidebar, a picker, a menu, the notice
+   history, Settings' sections. */
+
+.dh-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--row-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  text-align: left;
+}
+
+.dh-row[data-lines="2"] {
+  min-height: var(--row-height-double);
+}
+
+.dh-row[data-level="1"] {
+  padding-left: calc(var(--space-2) + var(--icon-size) + var(--space-2));
+}
+
+.dh-row[data-level="2"] {
+  padding-left: calc(var(--space-2) + 2 * (var(--icon-size) + var(--space-2)));
+}
+
+.dh-row-glyph {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--secondary);
+}
+
+.dh-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dh-row-label,
+.dh-row-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-row-detail {
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-row-accessory {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-small);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row's actions: there, but seen only under the pointer or with the keys. */
+.dh-row-actions {
+  display: none;
+  flex: none;
+  gap: 2px;
+}
+
+.dh-row:hover .dh-row-actions,
+.dh-row[data-state~="hover"] .dh-row-actions,
+.dh-row[data-state~="focus"] .dh-row-actions {
+  display: flex;
+}
+
+.dh-match {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}
+
+/* ============================================================== sidebar */
+
+.dh-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: var(--sidebar-width);
+  min-height: 0;
+  padding: var(--space-1) 0 var(--inset) var(--inset);
+  background: var(--chrome);
+}
+
+/* The rows scroll; what is at the foot (usage) stays. */
+.dh-sidebar-scroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+/* Usage against each CLI's limit: name, a 3px track, the share used. */
+.dh-usage {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto minmax(16px, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-2) 0;
+  /* Parted from the rows only while they scroll under it. */
+  color: var(--tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-usage-track {
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+}
+
+.dh-usage-track > span {
+  display: block;
+  height: 100%;
+  background: var(--secondary);
+}
+
+.dh-usage-value {
+  text-align: right;
+}
+
+.dh-section {
+  display: flex;
+  align-items: center;
+  height: var(--row-height);
+  margin-top: var(--space-3);
+  padding: 0 var(--space-2);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--secondary);
+}
+
+.dh-section > span:first-child {
+  flex: 1;
+}
+
+/* ====================================================== marks and badges */
+
+.dh-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-4);
+  height: var(--space-4);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-badge[data-tone="attention"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* What a subject is doing: one 8px mark in the status's colour. */
+/* The status vocabulary: a 12 mark in a 16 box. Each state has a shape of
+   its own and a colour; where there is room its word stands beside it
+   (`.dh-state`). */
+.dh-status {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--tertiary);
+}
+
+.dh .dh-status svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-status[data-is="waiting"] {
+  color: var(--status-waiting);
+}
+
+.dh-status[data-is="idle"] {
+  color: var(--status-idle);
+}
+
+.dh-status[data-is="done"] {
+  color: var(--status-done);
+}
+
+.dh-status[data-is="error"],
+.dh-status[data-is="neglected"] {
+  color: var(--status-error);
+}
+
+.dh-status[data-is="unread"] {
+  color: var(--accent);
+}
+
+.dh-status[data-is="gate"] {
+  color: var(--secondary);
+}
+
+.dh-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.dh-state[data-is="waiting"] {
+  color: var(--status-waiting);
+  font-weight: var(--weight-medium);
+}
+
+.dh-state[data-is="error"],
+.dh-state[data-is="neglected"] {
+  color: var(--status-error);
+}
+
+/* A flag: a fact beside a state. A pill, 16 high. */
+.dh-flag {
+  flex: none;
+  height: var(--space-4);
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--space-4);
+  white-space: nowrap;
+}
+
+.dh-flag[data-tone="warning"] {
+  background: var(--severity-warning-wash);
+  color: var(--severity-warning);
+}
+
+.dh-flag[data-tone="danger"] {
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
+}
+
+/* Busy: the one spinner, in place of the mark or the glyph it stands for. */
+.dh-spinner {
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  margin: 2px;
+  border: 2px solid color-mix(in srgb, var(--status-working) 30%, transparent);
+  border-top-color: var(--status-working);
+  border-radius: var(--radius-pill);
+}
+
+.dh-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-5);
+  height: var(--space-5);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
+  color: var(--secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.dh-severity {
+  display: inline-flex;
+  flex: none;
+}
+
+.dh-severity[data-is="error"] {
+  color: var(--severity-error);
+}
+
+.dh-severity[data-is="warning"] {
+  color: var(--severity-warning);
+}
+
+.dh-severity[data-is="info"] {
+  color: var(--severity-info);
+}
+
+.dh-severity[data-is="hint"] {
+  color: var(--severity-hint);
+}
+
+/* A mark on its wash: a notice's, a completion's kind. */
+.dh-markbox {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, currentcolor 14%, transparent);
+}
+
+/* ============================================================ tab strip */
+
+.dh-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dh-strip {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 2px;
+  height: var(--strip-height);
+  padding: 0 var(--inset);
+  overflow: hidden;
+}
+
+/* A tab is the one row laid sideways: its height, its radius, its states.
+   The strip is a switcher on the chrome; the current tab is marked on the
+   strip itself and joins nothing below it. */
+.dh-tab {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 96px;
+  max-width: 220px;
+  height: var(--row-height);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.dh-tab[aria-selected="true"],
+.dh-tab[aria-selected="true"]:hover {
+  background: var(--selection);
+  color: var(--primary);
+}
+
+.dh-tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dh-tab-detail {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--secondary);
+}
+
+.dh-tab .dh-iconbtn {
+  visibility: hidden;
+}
+
+.dh-tab:hover .dh-iconbtn,
+.dh-tab[data-state~="hover"] .dh-iconbtn,
+.dh-tab[aria-selected="true"] .dh-iconbtn,
+.dh-tab[data-modified] .dh-iconbtn {
+  visibility: visible;
+}
+
+.dh-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+.dh-tab[data-drop="before"] {
+  position: relative;
+}
+
+.dh-tab[data-drop="before"]::before {
+  content: "";
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  left: -2px;
+  width: 2px;
+  background: var(--accent);
+}
+
+/* The tab being dragged along the strip: lifted from its place. */
+.dh-tab[data-dragged] {
+  opacity: 0.4;
+}
+
+.dh-tab[data-drop="onto"] {
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 var(--hairline) var(--accent);
+  color: var(--primary);
+}
+
+.dh-strip-end {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  height: var(--row-height);
+  gap: var(--space-1);
+  padding-left: var(--space-1);
+}
+
+.dh-strip-end > .dh-grow {
+  flex: 1;
+}
+
+/* ================================================================ panes */
+
+/* The body is the chrome's ground. Each pane is a card on it; the gap
+   between cards is the inset, and it is the separator and the resize
+   handle both. No line is drawn anywhere. */
+.dh-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--inset) var(--inset);
+}
+
+.dh-split {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dh-split[data-axis="column"] {
+  flex-direction: column;
+}
+
+.dh-pane {
+  position: relative;
+  --ground: var(--surface);
+  /* Its marks and handle stack inside the card, under any float. */
+  isolation: isolate;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  box-shadow: 0 0 0 var(--hairline) var(--level-edge);
+}
+
+/* What a pane shows is clipped to the card; the handle is not. */
+.dh-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+/* The gap between two panes. Empty at rest; under the pointer and while
+   dragged it shows a grip. */
+.dh-seam {
+  position: relative;
+  flex: none;
+  width: var(--inset);
+  height: var(--inset);
+}
+
+.dh-split[data-axis="row"] > .dh-seam {
+  height: auto;
+  cursor: col-resize;
+}
+
+.dh-split[data-axis="column"] > .dh-seam {
+  width: auto;
+  cursor: row-resize;
+}
+
+.dh-seam[data-state~="hover"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: var(--space-1);
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.dh-split[data-axis="row"] > .dh-seam[data-state~="hover"]::after {
+  height: var(--space-8);
+  max-height: 50%;
+}
+
+.dh-split[data-axis="column"] > .dh-seam[data-state~="hover"]::after {
+  width: var(--space-8);
+  max-width: 50%;
+}
+
+/* Two panes bound into one unit: a tie across the gap between them, in
+   the middle, touching both cards. The gap is still the resize handle; its
+   grip is drawn over the tie. */
+.dh-seam[data-bound]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--bond);
+}
+
+.dh-split[data-axis="row"] > .dh-seam[data-bound]::before {
+  height: var(--space-6);
+}
+
+.dh-split[data-axis="column"] > .dh-seam[data-bound]::before {
+  width: var(--space-6);
+}
+
+/* Candidates on the decisions page only. */
+.dh-seam[data-bound="ink"]::before {
+  background: var(--secondary);
+}
+
+.dh-seam[data-bound="fused"]::before {
+  background: var(--surface);
+}
+
+/* What the pointer carries while a pane (or a bound pair) is dragged. */
+.dh-ghost {
+  position: absolute;
+  top: 50%;
+  left: var(--space-4);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-medium);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.dh-ghost svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  color: var(--secondary);
+}
+
+.dh-ghost-bond {
+  width: var(--space-2);
+  height: var(--space-1);
+  background: var(--bond);
+}
+
+/* A locked tab: the lock stands where the close would. */
+.dh-tab-lock {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  color: var(--secondary);
+}
+
+/* A key the lock refused: the lock is pointed at for a moment. */
+.dh-tab-lock[data-refused] {
+  border-radius: var(--radius-small);
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
+.dh-tab-lock svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* A Markdown preview: prose at the measure, on the card. */
+.dh-preview {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow: hidden;
+  font-size: var(--text-body);
+  line-height: var(--leading);
+}
+
+.dh-preview h1 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-heading);
+}
+
+.dh-preview h2 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading);
+}
+
+.dh-preview p {
+  margin: 0 0 var(--space-2);
+}
+
+.dh-preview code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+.dh-preview a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* The Orchestrator's graph page: its structure is the app's
+   (`planGraph.ts`); only the drawing is the design language's. */
+.dh-graph {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dh-graph-scroll {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dh-graph-canvas {
+  position: relative;
+}
+
+.dh svg.dh-graph-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.dh-graph-edges > path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.25;
+}
+
+.dh-graph-edges > path[data-lit="true"] {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.dh-graph-edges > path[data-lit="false"] {
+  opacity: 0.35;
+}
+
+.dh-graph-edges marker path {
+  fill: var(--secondary);
+}
+
+.dh-node {
+  --node-ink: var(--secondary);
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 260px;
+  height: 60px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+
+.dh-node[data-state="answer"] {
+  --node-ink: var(--accent);
+  box-shadow:
+    inset 0 0 0 var(--hairline) var(--accent),
+    0 0 0 3px var(--selection-focused);
+}
+
+.dh-node[data-state="processing"],
+.dh-node[data-state="direct"],
+.dh-node[data-state="checking"] {
+  --node-ink: var(--status-working);
+}
+
+.dh-node[data-state="waiting"],
+.dh-node[data-state="unread"] {
+  --node-ink: var(--tertiary);
+}
+
+.dh-node[data-state="unread"] {
+  box-shadow: none;
+  outline: var(--hairline) dashed var(--line-strong);
+  outline-offset: calc(-1 * var(--hairline));
+}
+
+.dh-node[data-state="neglected"] {
+  --node-ink: var(--severity-error);
+}
+
+.dh-node[data-state="gate"] {
+  --node-ink: var(--status-waiting);
+  background: transparent;
+}
+
+/* The ripple of a node that asks: a 2px ring that leaves the node's outline
+   and fades 8px out, every 2.4s, all asking nodes in step. It only scales
+   and fades. Under reduced motion it does not run; the ring stays. */
+.dh-node[data-state="answer"]::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px var(--accent);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  animation: dh-node-ripple 2400ms var(--ease-standard) infinite;
+}
+
+@keyframes dh-node-ripple {
+  0% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.0615, 1.2667);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-node[data-state="answer"]::after {
+    animation: none;
+  }
+}
+
+/* For a still figure: the ripple held part of the way out. */
+.dh-node[data-state="answer"][data-ripple-still]::after {
+  opacity: 0.3;
+  transform: scale(1.03, 1.13);
+  animation: none;
+}
+
+/* Pinned: it runs even while the Orchestrator is off, so its edge is always
+   drawn, over every other edge. */
+.dh-node[data-pinned],
+.dh-node[data-pinned][aria-expanded="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--pinned);
+}
+
+.dh-node[data-state-hover="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.dh-node-pin {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-small);
+  color: var(--tertiary);
+}
+
+.dh-node-pin svg {
+  width: 12px;
+  height: 12px;
+}
+
+.dh-node-pin[aria-pressed="true"],
+.dh-iconbtn[data-pinned] {
+  color: var(--pinned);
+}
+
+.dh-node:has(.dh-node-pin) .dh-node-head {
+  margin-right: var(--space-4);
+}
+
+/* A float that holds the composer is a panel. */
+.dh-float.dh-node-pop {
+  border-radius: var(--radius-large);
+}
+
+.dh-node-pop-head .dh-iconbtn {
+  flex: none;
+  margin-left: auto;
+}
+
+.dh-node[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.dh-node-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.dh-node-head > * {
+  flex: none;
+}
+
+.dh-node-id {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-node-head > .dh-flag {
+  flex: 0 1 auto;
+  min-width: 2.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dh-node-title {
+  overflow: hidden;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-node-meta {
+  display: flex;
+  min-height: 14px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.dh-place[data-size="small"] {
+  height: 14px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.dh-place[data-size="small"] > svg,
+.dh-place[data-size="small"] > .dh-spinner,
+.dh-place[data-size="small"] > .dh-status {
+  transform: scale(0.75);
+}
+
+/* A node's popover: beside it, over the diagram. */
+.dh-node-pop {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(600px, calc(100cqw - 16px));
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  font-size: var(--text-small);
+}
+
+.dh-node-pop-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.dh-place {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  height: var(--control-height-small);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--primary);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.dh-place > svg {
+  flex: none;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  color: var(--secondary);
+}
+
+.dh-place > span:last-child,
+.dh-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dh-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  height: var(--control-height-small);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  color: var(--primary);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.dh-item > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--secondary);
+}
+
+.dh-item[data-state="open"] > svg {
+  color: var(--status-idle);
+}
+
+.dh-item[data-state="done"] > svg {
+  color: var(--status-done);
+}
+
+.dh-item[data-state="closed"] > svg {
+  color: var(--severity-error);
+}
+
+.dh-item[data-state="quiet"] > svg {
+  color: var(--tertiary);
+}
+
+.dh-item-ref {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-node-sub {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.dh-node-pop-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.dh-node-pop-head b {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.dh-node-pop-question {
+  margin: 0;
+}
+
+.dh-node-pop .dh-composer {
+  margin-top: var(--space-1);
+}
+
+/* The pane with the keys, while its tab has more than one (a zoomed pane
+   is one of several, so it wears it too; a lone pane does not): the card's
+   own edge turns to the accent, 1px, drawn on the edge outside the card.
+   Nothing else: no glow, nothing inside the card. */
+.dh-pane[data-focused]:not([data-alone]),
+.dh-pane[data-zoomed] {
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+/* A terminal of a tab that broadcasts: what is typed in one goes to it
+   too. The warning's edge; the focused one keeps the focus edge. */
+.dh-pane[data-broadcast]:not([data-focused]) {
+  box-shadow: 0 0 0 1px var(--severity-warning);
+}
+
+.dh-handle .dh-handle-mark[data-tone="warning"] {
+  color: var(--severity-warning);
+}
+
+/* A second pane of a shared page in the same tab, not the live one: an
+   empty slot, not a card. The whole slot takes the press. */
+.dh-pane[data-placeholder] {
+  background: none;
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+
+/* Where a dragged pane would land: half of the target, or all of it. */
+.dh-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: var(--radius-large);
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 var(--hairline) var(--accent);
+  pointer-events: none;
+}
+
+.dh-drop[data-at="left"] {
+  right: 50%;
+}
+
+.dh-drop[data-at="right"] {
+  left: 50%;
+}
+
+.dh-drop[data-at="top"] {
+  bottom: 50%;
+}
+
+.dh-drop[data-at="bottom"] {
+  top: 50%;
+}
+
+.dh-pane[data-dragged] > .dh-page {
+  opacity: 0.4;
+}
+
+/* The pane's handle: what the pointer drags, with zoom and close, and what
+   there is to know about a stack, a shared page or a zoom. Icons only: it
+   is a handle, not a title bar. One element in two sizes, at the inset from
+   the card's top and right edges, taking no height:
+   - at rest, a translucent mark holding only the pane's state (absent when
+     there is none);
+   - while the pointer is near that corner, the same box widened leftward
+     to take every icon, opaque and raised. */
+.dh-handle {
+  position: absolute;
+  top: var(--inset);
+  right: var(--inset);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  height: var(--control-height-small);
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  --ground: var(--raised);
+  color: var(--secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.dh-handle > * {
+  flex: none;
+  transition:
+    width var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+.dh-handle svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-handle-grip {
+  display: grid;
+  place-items: center;
+  width: var(--control-height-small);
+  height: 100%;
+  cursor: grab;
+}
+
+/* Not pressed: what is beneath the page shown, or that it is shared. */
+.dh-handle-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: var(--control-height-small);
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
+}
+
+.dh-handle .dh-iconbtn[data-on] {
+  padding: 0;
+}
+
+/* At rest: the mark. The ground at 70%, no elevation, the state's glyphs
+   in the ink (a zoom in the accent). */
+.dh-handle[data-at="rest"] {
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+  box-shadow: none;
+  color: var(--primary);
+}
+
+.dh-handle[data-at="rest"] > :not([data-says]),
+.dh-handle[data-at="rest"] > .dh-handle-mark > svg + svg {
+  display: none;
+}
+
+.dh-handle[data-at="rest"] > .dh-iconbtn[data-on] {
+  background: none;
+}
+
+.dh-handle[data-at="rest"] > [data-says] + [data-says] {
+  margin-left: calc(-1 * var(--space-1));
+}
+
+/* A frame of the way between the two (drawn for the book; in the product
+   it is the transition). */
+.dh-handle[data-at="mid"] {
+  background: color-mix(in srgb, var(--raised) 85%, transparent);
+  box-shadow: 0 0 0 var(--hairline) var(--line);
+}
+
+.dh-handle[data-at="mid"] > :not([data-says]) {
+  width: 10px;
+  overflow: hidden;
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-handle,
+  .dh-handle > * {
+    transition: none;
+  }
+}
+
+/* A browser's own tabs: web pages live inside the browser page, as
+   buffers live inside the Editor. The tab is the strip's, a size down. */
+/* Tabs inside a page (a browser's web tabs): the lesser level of tab.
+   One rule for any page that has them: a row at the page's inset, tabs a
+   size down from the strip's in every dimension (20 high, the small
+   radius, the small text, the small icon), the current one on the wash
+   and not the selection, all tabs one width. */
+.dh-innertabs {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  height: var(--row-height);
+  /* The right end stays clear for the pane's handle at its widest. */
+  padding: 0 168px 0 var(--inset);
+}
+
+.dh-innertabs > * {
+  flex: none;
+}
+
+.dh-innertabs .dh-tab {
+  flex: 1 1 0;
+  gap: var(--space-1);
+  min-width: 64px;
+  max-width: 160px;
+  height: var(--control-height-small);
+  padding: 0 0 0 var(--space-2);
+  border-radius: var(--radius-small);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.dh-innertabs .dh-tab > svg {
+  flex: none;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-innertabs .dh-tab-label {
+  padding-right: var(--space-2);
+}
+
+.dh-innertabs .dh-tab[aria-selected="true"],
+.dh-innertabs .dh-tab[aria-selected="true"]:hover {
+  background: var(--wash);
+}
+
+/* The close takes room only where it is seen. */
+.dh-innertabs .dh-tab .dh-iconbtn {
+  display: none;
+}
+
+.dh-innertabs .dh-tab[aria-selected="true"] .dh-iconbtn,
+.dh-innertabs .dh-tab:hover .dh-iconbtn {
+  display: inline-flex;
+}
+
+.dh-innertabs .dh-tab[aria-selected="true"] .dh-tab-label,
+.dh-innertabs .dh-tab:hover .dh-tab-label {
+  padding-right: 0;
+}
+
+/* A tab group: one container. A chip in the group's colour, then its
+   tabs over a line of the same colour. The chip pressed folds the group
+   to the chip alone. */
+.dh-innertabs > .dh-innertabs-group {
+  display: flex;
+  flex: 1 1 0;
+  gap: 2px;
+  min-width: 0;
+  max-width: max-content;
+  height: var(--control-height-small);
+  margin-left: 6px;
+  /* One shape with the chip: the line runs from the chip's left edge,
+     at the chip's bottom, under every tab of the group. */
+  min-width: min-content;
+  box-shadow: 0 2px 0 var(--group);
+}
+
+.dh-innertabs > .dh-innertabs-group[data-folded] {
+  flex: none;
+}
+
+.dh-innertabs-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height-small);
+  padding: 0 6px;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  background: var(--group);
+  color: var(--surface);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.dh-innertabs-chip svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-innertabs-group > .dh-tab {
+  min-width: 64px;
+}
+
+.dh-innertabs .dh-iconbtn[data-word] {
+  padding: 0 var(--space-1);
+  font-size: var(--text-caption);
+}
+
+.dh-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-6);
+  color: var(--secondary);
+  text-align: center;
+}
+
+.dh-empty > svg {
+  width: var(--space-6);
+  height: var(--space-6);
+  margin-bottom: var(--space-2);
+  color: var(--tertiary);
+}
+
+.dh-empty-title {
+  color: var(--primary);
+  font-weight: var(--weight-medium);
+}
+
+.dh-empty-detail {
+  max-width: 320px;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.dh-empty .dh-btn {
+  margin-top: var(--space-3);
+}
+
+/* A pane's own toolbar (a browser's): on the pane's ground, the strip's
+   height; a line only against content that is not DevHub's. */
+.dh-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--strip-height);
+  padding: 0 var(--inset);
+  border-bottom: var(--hairline) solid var(--line);
+}
+
+.dh-toolbar .dh-btn[data-kind="quiet"] {
+  padding: 0 var(--space-2);
+}
+
+.dh-toolbar-owner {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 40%;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-toolbar-owner svg {
+  flex: none;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-toolbar .dh-field {
+  flex: 1;
+  margin: 0 var(--space-1);
+}
+
+/* ============================================================== terminal */
+
+.dh-term {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--inset);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  line-height: 18px;
+  white-space: pre;
+}
+
+.dh-caret {
+  display: inline-block;
+  width: 1ch;
+  height: 1.25em;
+  vertical-align: text-bottom;
+  background: var(--primary);
+}
+
+.dh-pane:not([data-focused]) .dh-caret[data-auto] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--secondary);
+}
+
+/* ================================================================ editor */
+
+.dh-winbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--row-height);
+  padding: 0 var(--gutter);
+  font-size: var(--text-small);
+  color: var(--secondary);
+}
+
+.dh-winbar b {
+  color: var(--primary);
+  font-weight: var(--weight-regular);
+}
+
+.dh-winbar svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  color: var(--tertiary);
+}
+
+.dh-code {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+  white-space: pre;
+}
+
+.dh-code > div {
+  display: flex;
+}
+
+.dh-code > div > i {
+  flex: none;
+  width: calc(var(--gutter) + 3ch + var(--space-4));
+  padding-right: var(--space-4);
+  color: var(--tertiary);
+  font-style: normal;
+  text-align: right;
+}
+
+.dh-code > div[data-current] {
+  background: var(--wash);
+}
+
+.dh-code > div[data-current] > i {
+  color: var(--primary);
+}
+
+.dh-inline-diagnostic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--leading-tight);
+  margin: 2px 0 0 var(--space-8);
+  vertical-align: top;
+  line-height: var(--leading-tight);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+}
+
+.dh-inline-diagnostic svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* ============================================================= status bar
+   One for the window: on the chrome at the window's bottom edge, under the
+   panes' gap, from the cards' left edge to their right. It shows the items
+   of the page that has the keys; with none it is empty chrome. No ground,
+   no line: it is the frame. */
+
+.dh-statusbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--statusline-height);
+  padding: 0 var(--inset);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-statusbar > .dh-grow {
+  flex: 1;
+}
+
+.dh-status-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* An item: an icon and a word or a count. Its states are the hit
+   target's; a tone is on its icon alone, so its words stay in the inks. */
+.dh-status-item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height-small);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  white-space: nowrap;
+}
+
+.dh-status-item svg,
+.dh-status-item .dh-status {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-status-item .dh-spinner {
+  margin: 0;
+}
+
+.dh-status-item b {
+  color: var(--primary);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-status-item[data-mode] {
+  color: var(--primary);
+  font-weight: var(--weight-medium);
+}
+
+.dh-status-item[data-tone="error"] > svg {
+  color: var(--severity-error);
+}
+
+.dh-status-item[data-tone="warning"] > svg {
+  color: var(--severity-warning);
+}
+
+/* A toggle that is on is lit, as any control that is on. */
+.dh-status-item[aria-checked="true"],
+.dh-status-item[aria-checked="true"] b {
+  color: var(--accent);
+}
+
+.dh-status-item[aria-checked="true"] {
+  background: var(--selection-focused);
+}
+
+/* A disc in a state's colour (the run mode, a connection). */
+.dh-status-dot {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin: 0 calc(var(--space-1) / 2);
+  border-radius: var(--radius-pill);
+  background: var(--tertiary);
+}
+
+.dh-status-dot[data-is="full"] {
+  background: var(--accent);
+}
+
+.dh-status-dot[data-is="saving"],
+.dh-status-dot[data-is="backing-off"] {
+  background: var(--status-working);
+}
+
+.dh-status-dot[data-is="active"] {
+  background: var(--status-idle);
+}
+
+.dh-status-dot[data-is="idle"] {
+  background: none;
+  box-shadow: inset 0 0 0 var(--hairline) var(--tertiary);
+}
+
+/* =============================================================== floats
+   Everything that sits over something else. Two heights. */
+
+.dh-float {
+  --ground: var(--raised);
+  border-radius: var(--radius-medium);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+}
+
+.dh-float[data-shape="panel"] {
+  border-radius: var(--radius-large);
+}
+
+.dh-float[data-height="modal"] {
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-modal);
+}
+
+.dh-float-section + .dh-float-section,
+.dh-float-divider {
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.dh-tooltip {
+  display: inline-block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.dh-tooltip b {
+  display: block;
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+}
+
+.dh-menu {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: var(--space-1);
+}
+
+.dh-menu hr {
+  width: 100%;
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+/* ---------------------------------------------- picker and command line */
+
+.dh-picker {
+  display: flex;
+  flex-direction: column;
+  width: 640px;
+  max-width: calc(100% - 2 * var(--gutter));
+  overflow: hidden;
+}
+
+/* With a preview: the list keeps 400 and the preview has the rest; the
+   body's height is fixed so the preview does not jump as the list narrows. */
+.dh-picker[data-preview] {
+  width: 960px;
+}
+
+.dh-picker-body {
+  display: flex;
+  min-height: 0;
+  height: 400px;
+  box-shadow: inset 0 var(--hairline) var(--line-soft);
+}
+
+.dh-picker-body > .dh-list {
+  flex: none;
+  width: 400px;
+  box-sizing: border-box;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.dh-picker-preview {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: inset var(--hairline) 0 var(--line-soft);
+  /* A still: it takes no keys and no pointer. */
+  pointer-events: none;
+}
+
+.dh-picker-preview > .dh-conv {
+  min-width: 0;
+}
+
+.dh-picker-preview .dh-conv-column {
+  box-sizing: border-box;
+}
+
+.dh-picker-preview .dh-composer {
+  display: none;
+}
+
+/* A float's inset: every part's content starts 12 (--space-3) from the
+   float's left edge and ends 12 from its right: the list's padding (4)
+   plus a row's own (8). The input's glyph, a heading's text, a row's glyph
+   box and the foot's first keycap are on one line. */
+.dh-picker-head {
+  padding: var(--space-3) var(--space-3) 0;
+}
+
+.dh-picker-head b {
+  display: block;
+  font-weight: var(--weight-semibold);
+}
+
+.dh-picker-head span {
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-picker-input {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--row-height-double);
+  padding: 0 var(--space-3);
+  font-size: var(--text-title);
+}
+
+.dh-picker-input > svg {
+  color: var(--tertiary);
+}
+
+.dh-picker-input > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dh-picker-input[data-code] > span {
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+}
+
+.dh-picker-input > em {
+  font-size: var(--text-small);
+  font-style: normal;
+  color: var(--tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-placeholder-text {
+  color: var(--tertiary);
+}
+
+.dh-text-caret {
+  display: inline-block;
+  width: 1px;
+  height: 1.2em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+}
+
+.dh-list {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1);
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.dh-list-heading {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-picker-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  border-top: var(--hairline) solid var(--line-soft);
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+.dh-picker-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* ------------------------------------------------------------ completion */
+
+.dh-complete {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.dh-complete-list {
+  width: 320px;
+  padding: var(--space-1);
+  font-family: var(--font-mono);
+}
+
+.dh-complete-list .dh-row {
+  border-radius: var(--radius-small);
+}
+
+.dh-complete-list .dh-row-accessory {
+  font-family: var(--font-ui);
+}
+
+.dh-kind {
+  color: var(--status-done);
+}
+
+.dh-kind[data-kind="variable"] {
+  color: var(--severity-info);
+}
+
+.dh-kind[data-kind="keyword"] {
+  color: var(--severity-warning);
+}
+
+.dh-kind svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.dh-details {
+  width: 340px;
+}
+
+.dh-details > * {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.dh-details code,
+.dh-details pre {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+/* ============================================================== controls */
+
+/* A button has no visible border: default is a tonal fill, primary the
+   accent's, quiet none until the pointer is on it. Its 1px border is always
+   reserved (transparent; the edge under Increase Contrast) so that focus,
+   which turns it to the accent, moves nothing. */
+.dh-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--level-edge);
+  border-radius: var(--radius-medium);
+  background: var(--fill);
+  color: var(--primary);
+  font: inherit;
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.dh-btn:hover,
+.dh-btn[data-state~="hover"] {
+  background: var(--fill-hover);
+}
+
+.dh-btn:active,
+.dh-btn[data-state~="pressed"] {
+  background: var(--fill-pressed);
+}
+
+.dh-btn[data-kind="default"] {
+  background: var(--accent);
+  font-weight: var(--weight-medium);
+  color: var(--accent-ink);
+}
+
+.dh-btn[data-kind="default"][data-state~="hover"],
+.dh-btn[data-kind="default"]:hover {
+  background: color-mix(in srgb, var(--primary) 12%, var(--accent));
+}
+
+.dh-btn[data-kind="destructive"] {
+  background: var(--severity-error);
+  color: var(--surface);
+}
+
+.dh-btn[data-kind="quiet"] {
+  background: none;
+  color: var(--secondary);
+}
+
+.dh-btn[data-kind="quiet"]:hover,
+.dh-btn[data-kind="quiet"][data-state~="hover"] {
+  background: var(--fill);
+}
+
+.dh-btn[data-state~="focus"],
+.dh-btn:focus-visible,
+.dh-field[data-state~="focus"],
+.dh-composer[data-state~="focus"] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.dh-btn[data-state~="disabled"],
+.dh-btn:disabled {
+  background: var(--wash);
+  color: var(--tertiary);
+}
+
+/* A chip: the button, a size down. */
+.dh-btn[data-size="small"] {
+  height: var(--control-height-small);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  font-size: var(--text-small);
+}
+
+/* A segmented control: quiet buttons side by side, the chosen one filled,
+   as a tab in the strip. */
+.dh-segmented {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.dh-segmented > .dh-btn {
+  background: none;
+  color: var(--secondary);
+}
+
+.dh-segmented > .dh-btn[aria-pressed="true"] {
+  background: var(--fill);
+  color: var(--primary);
+}
+
+.dh-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.dh-field > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dh-field svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  color: var(--tertiary);
+}
+
+.dh-field[data-state~="hover"] {
+  background: var(--field-hover);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.dh-field[data-state~="error"] {
+  box-shadow: inset 0 0 0 1px var(--severity-error);
+}
+
+.dh-field[data-state~="disabled"] {
+  background: var(--field-disabled);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--tertiary);
+}
+
+.dh-field-note {
+  margin-top: var(--space-1);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-field-note[data-is="error"] {
+  color: var(--severity-error);
+}
+
+.dh-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: var(--space-8);
+  height: var(--space-5);
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-pressed);
+}
+
+.dh-switch::after {
+  content: "";
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+}
+
+.dh-switch[aria-checked="true"] {
+  justify-content: flex-end;
+  background: var(--accent);
+}
+
+/* ====================================================== notice and dialog */
+
+.dh-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  width: 360px;
+  padding: var(--space-3);
+}
+
+/* An info notice: one line, no mark box, as narrow as it is. */
+.dh-notice[data-quiet] {
+  width: auto;
+  max-width: 360px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.dh-notice[data-quiet] > .dh-severity {
+  display: flex;
+}
+
+.dh-notice[data-quiet] .dh-notice-summary {
+  font-weight: var(--weight-regular);
+}
+
+.dh-notice-summary {
+  font-weight: var(--weight-medium);
+}
+
+.dh-notice-detail {
+  grid-column: 2;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-notice-actions,
+.dh-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* The answers that do not fit side by side: a column at the surface's
+   width. */
+.dh-dialog-actions[data-column] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.dh-notice-actions {
+  grid-column: 1 / -1;
+  margin-top: var(--space-2);
+}
+
+/* At the body's top right: the foot of a pane is where the person types. */
+.dh-notices {
+  position: absolute;
+  top: calc(var(--titlebar-height) + var(--strip-height) + var(--gutter));
+  right: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dh-scrim {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: var(--scrim);
+}
+
+.dh-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: calc(var(--titlebar-height) + var(--space-2));
+  pointer-events: none;
+}
+
+.dh-dialog {
+  width: 440px;
+  margin-top: calc(4 * var(--space-8));
+  padding: var(--space-5);
+}
+
+.dh-dialog-title {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+.dh-dialog-body {
+  margin-bottom: var(--space-5);
+  color: var(--secondary);
+}
+
+/* ========================================================== conversation */
+
+.dh-conv {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dh-conv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dh-conv-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: var(--gutter);
+}
+
+.dh-turn-user {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--sunken);
+}
+
+.dh-conv-column > .dh-turn-user:first-child {
+  margin-top: 0;
+}
+
+.dh-prose {
+  margin: 0;
+}
+
+.dh-prose code,
+.dh-tool code {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+.dh-prose code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
+}
+
+.dh-tools {
+  display: flex;
+  flex-direction: column;
+  margin: 0 calc(-1 * var(--space-2));
+}
+
+.dh-tool .dh-row-glyph:first-child svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  color: var(--tertiary);
+}
+
+.dh-tool-output {
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  white-space: pre;
+  overflow: hidden;
+}
+
+.dh-working {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--secondary);
+}
+
+.dh-card {
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.dh-card-title {
+  margin-bottom: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+
+.dh-card .dh-dialog-actions {
+  margin-top: var(--space-3);
+}
+
+.dh-composer-wrap {
+  flex: none;
+  width: 100%;
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 0 var(--gutter) var(--gutter);
+}
+
+.dh-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-radius: var(--radius-large);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.dh-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 calc(-1 * var(--space-1));
+}
+
+.dh-composer-bar > .dh-grow {
+  flex: 1;
+}
+
+.dh-composer-bar .dh-btn[data-kind="quiet"] {
+  padding: 0 var(--space-1);
+  font-size: var(--text-small);
+  font-weight: var(--weight-regular);
+}
+
+/* Send: a default button; primary only while there is something to send. */
+.dh-iconbtn[data-kind="send"] {
+  background: var(--fill);
+}
+
+.dh-iconbtn[data-kind="send"][data-ready] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ============================================================== settings */
+
+/* The settings window's toolbar: its sections as a row of tabs. */
+.dh-settings-toolbar {
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: var(--space-2) var(--space-4);
+  background: var(--chrome);
+}
+
+.dh-settings-toolbar .dh-lights {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+}
+
+.dh-settings-tabs {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.dh-settings-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 64px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-medium);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.dh-settings-tab[aria-selected="true"] {
+  background: var(--selection);
+  color: var(--primary);
+}
+
+.dh-settings-tab[aria-selected="true"] svg {
+  color: var(--accent);
+}
+
+.dh-settings {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  margin: 0 var(--inset) var(--inset);
+  overflow: hidden;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+}
+
+.dh-settings-column {
+  width: 100%;
+  max-width: var(--measure);
+  padding: var(--space-6) var(--gutter);
+}
+
+.dh-settings h2 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-heading);
+}
+
+.dh-settings h3 {
+  margin: var(--space-6) 0 var(--space-1);
+}
+
+.dh-settings h3:first-child {
+  margin-top: 0;
+}
+
+.dh-settings h3 {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-setting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-3) 0;
+}
+
+.dh-setting + .dh-setting {
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.dh-setting > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.dh-setting code {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  color: var(--secondary);
+}
+
+.dh-setting p {
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.dh-setting .dh-field {
+  width: 180px;
+}
+
+/* The picker is a panel, not a menu: it keeps the frame's two lines (boxes
+   at the inset, ink at the gutter), so its question, its field, its rows,
+   its preview and its foot share one left edge and one right edge. */
+.dh-picker .dh-list {
+  padding: var(--inset);
+}
+
+.dh-picker .dh-picker-head {
+  padding: var(--space-3) var(--gutter) 0;
+}
+
+.dh-picker .dh-picker-input {
+  padding: 0 var(--gutter);
+}
+
+.dh-picker .dh-picker-foot {
+  padding: var(--space-2) var(--gutter);
+}
+
+.dh-picker .dh-preview {
+  padding: var(--gutter);
+}

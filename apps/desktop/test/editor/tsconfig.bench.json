@@ -2,7 +2,8 @@
   // The large-files bench's build of main's modules (`bench-large.mjs`):
   // the page is served as in the editor test, and its files are main's own
   // `EditorFiles` on the local runtime and on a fake ssh, its hot exit main's
-  // `EditorHotExit`, compiled as they ship.
+  // `EditorHotExit`, its layout tree main's own (`tree.mjs`), compiled as
+  // they ship.
   "extends": "../../tsconfig.main.json",
   "compilerOptions": {
     "outDir": "../../out/test-editor-bench/main-out",
@@ -16,6 +17,11 @@
     "../../src/main/editorHost/files.ts",
     "../../src/main/editorHost/hotExit.ts",
     "../../src/main/runtime/local.ts",
-    "../../src/main/runtime/ssh.ts"
+    "../../src/main/runtime/ssh.ts",
+    "../../src/main/pane/paneService.ts",
+    "../../src/main/pane/treeLayout.ts",
+    "../../src/main/pane/editorPages.ts",
+    "../../src/main/pane/owners.ts",
+    "../../src/main/editorHost/panes.ts"
   ]
 }

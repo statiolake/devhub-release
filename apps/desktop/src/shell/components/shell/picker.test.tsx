@@ -3,7 +3,7 @@
 /**
  * The one picker, at the three points it used to go wrong.
  *
- * 1. **Return and Option-Return are different answers.** The modifier is what
+ * 1. **Return and Command-Return are different answers.** The modifier is what
  *    a caller reads to know whether the person asked for the thing beside its
  *    editor or on its own, so a picker that dropped it would silently make one
  *    of the two impossible.
@@ -63,20 +63,6 @@ describe("the picker", () => {
     });
   });
 
-  it("reports Option-Return as the split choice", () => {
-    const { onChoose } = renderPicker({});
-    fireEvent.keyDown(screen.getByRole("dialog"), {
-      key: "Enter",
-      altKey: true,
-    });
-    expect(onChoose).toHaveBeenCalledWith({
-      id: "claude",
-      split: true,
-      alternate: false,
-      query: "",
-    });
-  });
-
   it("reports Command-Return as the alternate choice", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), {
@@ -91,38 +77,34 @@ describe("the picker", () => {
     });
   });
 
-  it("reports Command-Option-Return as both choices at once", () => {
+  it("reports Command-Shift-Return as the split choice", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
       metaKey: true,
-      altKey: true,
+      shiftKey: true,
     });
     expect(onChoose).toHaveBeenCalledWith({
       id: "claude",
-      split: true,
-      alternate: true,
-      query: "",
-    });
-  });
-
-  it("carries the modifiers from a click too", () => {
-    const row = () => screen.getByRole("option", { name: /Codex/ });
-    const { onChoose } = renderPicker({});
-    fireEvent.click(row(), { altKey: true });
-    expect(onChoose).toHaveBeenLastCalledWith({
-      id: "codex",
       split: true,
       alternate: false,
       query: "",
     });
   });
 
-  it("carries Command and Command-Option from a click", () => {
+  it("chooses nothing on Option-Return, Control-V or Control-X: they are no keys of the list", () => {
     const { onChoose } = renderPicker({});
-    fireEvent.click(screen.getByRole("option", { name: /Codex/ }), {
-      metaKey: true,
-    });
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Enter", altKey: true });
+    fireEvent.keyDown(dialog, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(dialog, { key: "x", ctrlKey: true });
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it("carries Command from a click too", () => {
+    const row = () => screen.getByRole("option", { name: /Codex/ });
+    const { onChoose } = renderPicker({});
+    fireEvent.click(row(), { metaKey: true });
     expect(onChoose).toHaveBeenLastCalledWith({
       id: "codex",
       split: false,
@@ -131,16 +113,29 @@ describe("the picker", () => {
     });
   });
 
-  it("carries Command-Option from a click as both", () => {
+  it("carries Command-Shift from a click", () => {
     const { onChoose } = renderPicker({});
     fireEvent.click(screen.getByRole("option", { name: /Codex/ }), {
       metaKey: true,
-      altKey: true,
+      shiftKey: true,
     });
     expect(onChoose).toHaveBeenLastCalledWith({
       id: "codex",
       split: true,
-      alternate: true,
+      alternate: false,
+      query: "",
+    });
+  });
+
+  it("reads nothing from Option on a click", () => {
+    const { onChoose } = renderPicker({});
+    fireEvent.click(screen.getByRole("option", { name: /Codex/ }), {
+      altKey: true,
+    });
+    expect(onChoose).toHaveBeenLastCalledWith({
+      id: "codex",
+      split: false,
+      alternate: false,
       query: "",
     });
   });
@@ -546,69 +541,10 @@ describe("the picker", () => {
 });
 
 /**
- * A confirmation's safe answer is a row, and the footer does not repeat it.
- * The stop, continue and close sheets drew "Cancel — Leave the Agent
- * running." and a Cancel button under it: one answer, twice.
+ * A picker is a choice among things, where cancelling is not one of the
+ * answers. (A confirmation is a dialog: `dialog.test.tsx`.)
  */
-describe("a confirmation's Cancel", () => {
-  const confirm = (
-    overrides: Partial<React.ComponentProps<typeof Picker>> = {},
-  ) =>
-    renderPicker({
-      title: "Stop “api”?",
-      question: "This stops the Agent runtime.",
-      items: [{ id: "stop", label: "エージェントを停止" }],
-      cancelRow: { detail: "エージェントを実行したままにする。" },
-      ...overrides,
-    });
-
-  it("is drawn once, as the first row, with no button beside it", () => {
-    confirm();
-    const options = screen.getAllByRole("option");
-    expect(options[0]).toHaveTextContent("キャンセル");
-    expect(options[0]).toHaveTextContent("エージェントを実行したままにする。");
-    expect(screen.getAllByText("キャンセル")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
-  });
-
-  it("is what Return takes, and it cancels rather than choosing", () => {
-    const { onChoose, onCancel } = confirm();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(onChoose).not.toHaveBeenCalled();
-  });
-
-  it("cancels when clicked, as Escape does", () => {
-    const { onChoose, onCancel } = confirm();
-    fireEvent.click(screen.getByRole("option", { name: /キャンセル/ }));
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(onCancel).toHaveBeenCalledTimes(2);
-    expect(onChoose).not.toHaveBeenCalled();
-  });
-
-  it("leaves the other answer to onChoose", () => {
-    const { onChoose, onCancel } = confirm();
-    fireEvent.click(screen.getByRole("option", { name: /エージェントを停止/ }));
-    expect(onChoose).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "stop" }),
-    );
-    expect(onCancel).not.toHaveBeenCalled();
-  });
-
-  it("goes by the question's own name for doing nothing when it has one", () => {
-    confirm({
-      cancelRow: {
-        label: "この設定のままにする",
-        detail: "Nothing is written.",
-      },
-    });
-    expect(screen.getAllByRole("option")[0]).toHaveTextContent(
-      "この設定のままにする",
-    );
-    expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
-    expect(screen.queryByText("キャンセル")).toBeNull();
-  });
-
+describe("a picker's Cancel", () => {
   it("is Escape or the scrim in a picker that is a choice among things, never a button", () => {
     const { onCancel } = renderPicker({});
     expect(screen.queryByRole("option", { name: /キャンセル/ })).toBeNull();
@@ -616,7 +552,7 @@ describe("a confirmation's Cancel", () => {
     // With nothing to note, there is no footer band at all.
     expect(document.querySelector(".picker-footer")).toBeNull();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    fireEvent.mouseDown(document.querySelector(".mac-scrim")!);
+    fireEvent.mouseDown(document.querySelector(".picker-layer")!);
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 });

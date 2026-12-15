@@ -366,7 +366,7 @@ export class ExtensionHosts {
 	readonly #workspaces = new Map<string, WorkspaceRecord>();
 	#ui: UiHost | undefined;
 	#disposed = false;
-	/** Each Workspace's right area, by the Workspace: its port to the UI host for its extension tabs. */
+	/** Each Workspace's page host, by the Workspace: its port to the UI host for its extension tabs. */
 	readonly #sides = new Map<string, { ends: PageEnds; generation: number }>();
 
 	constructor(ports: ExtensionHostsPorts) {
@@ -521,7 +521,7 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * A Workspace's right area (`side.html`) wants its port to the UI host,
+	 * A Workspace's page host (`side.html`) wants its port to the UI host,
 	 * for its extension tabs: a new one replaces the one it had.
 	 */
 	attachSide(workspace: string, ends: PageEnds): void {
@@ -532,11 +532,11 @@ export class ExtensionHosts {
 		};
 		this.#sides.set(workspace, side);
 		const ui = this.#ensureUi();
-		if (ui.process !== undefined) this.#connectSideToUi(workspace);
+		if (ui.process !== undefined) this.#connectPageHostToUi(workspace);
 		else ends.state(stateOf(ui));
 	}
 
-	/** The right area went; with `ends`, only if they are still its. */
+	/** The page host went; with `ends`, only if they are still its. */
 	detachSide(workspace: string, ends?: PageEnds): void {
 		const side = this.#sides.get(workspace);
 		if (side === undefined || (ends !== undefined && side.ends !== ends))
@@ -738,7 +738,7 @@ export class ExtensionHosts {
 			// Its ports to every page and every host went with it, and a
 			// link's ports are fixed when it starts: all of it is made again.
 			for (const workspace of this.#sides.keys()) {
-				this.#connectSideToUi(workspace);
+				this.#connectPageHostToUi(workspace);
 			}
 			for (const record of this.#workspaces.values()) {
 				this.#connectPageToUi(record);
@@ -1389,13 +1389,13 @@ export class ExtensionHosts {
 		);
 	}
 
-	#connectSideToUi(workspace: string): void {
+	#connectPageHostToUi(workspace: string): void {
 		const ui = this.#ui;
 		const side = this.#sides.get(workspace);
 		if (ui?.process === undefined || side === undefined) return;
 		const channel = this.#ports.channel();
 		ui.process.connect(
-			{ type: "connect", peer: { kind: "side", workspace } },
+			{ type: "connect", peer: { kind: "pageHost", workspace } },
 			channel.port1,
 		);
 		side.ends.deliver(

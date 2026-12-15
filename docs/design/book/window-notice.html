@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A notice and a question — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>A notice and a question</h1>
+      <p class="lead">A notice floats at the body’s top-right corner and never moves the layout: the foot of a pane is where the person types. Its severity is its mark; nothing else about it is coloured.</p>
+      <ul class="notes">
+        <li><b>A notice is a float</b>: <code>--raised</code>, the ring and shadow of <code>--elevation-float</code>, 10px corners, 16px from the body’s edges, 8px from the next.</li>
+        <li><b>Severity is the mark only.</b> No coloured border, no tinted ground: one error is one red, said once.</li>
+        <li><b>Actions are on a row of their own</b>, ending at the right, the notice’s own answer last. They are default buttons: a notice never has the keys, so it has no primary. The one accent fill in the window is the answer Return gives, in the question.</li>
+        <li><b>A question inside a conversation is in the flow</b>: a card with a ring and no shadow, because it is not over anything.</li>
+        <li><b>The composer is a field</b>: the control edge, and the accent edge while it has the caret.</li>
+        <li><b>The conversation’s column</b> is 720px at most; tool rows are the one row, hanging 8px into the gutter so their ink stays on the column’s line.</li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        tabs: tabsWith(2),
+        status: DH.items.conversation(),
+        body: pane(conversation({ done: true, question: true, focused: true }), { alone: true }),
+        over: `<div class="dh-notices">
+          <div class="dh dh-float dh-notice" data-shape="panel"><span class="dh-severity dh-markbox" data-is="info">${icon("info")}</span><span class="dh-notice-summary">Language server restarted</span><span class="dh-hit dh-iconbtn" data-size="small">${icon("close")}</span><span class="dh-notice-detail">tsserver picked up the change to tsconfig.json.</span></div>
+          <div class="dh dh-float dh-notice" data-shape="panel"><span class="dh-severity dh-markbox" data-is="error">${icon("error")}</span><span class="dh-notice-summary">The terminal could not start</span><span class="dh-hit dh-iconbtn" data-size="small">${icon("close")}</span><span class="dh-notice-detail">zsh: permission denied: /opt/tools/bin/zsh. The Workspace’s shell is set in its settings.</span><span class="dh-notice-actions"><button class="dh-btn">Copy</button><button class="dh-btn">Open Settings</button></span></div>
+        </div>`,
+      });
+    </script>
+  </body>
+</html>

@@ -89,6 +89,7 @@ export interface ConversationIpcOptions {
 		agentId: AgentId,
 		path: string,
 		selection: FileSelection | undefined,
+		over: boolean,
 	) => Promise<void>;
 	/** The defaults of the Agent's CLI's new sessions (`ConversationApi.cliDefaults`). */
 	readonly cliDefaults: (agentId: AgentId) => CliDefaults | undefined;
@@ -353,10 +354,10 @@ export function registerConversationIpc(
 		options.embedSignature(agentId, path),
 	);
 
-	handle(CONVERSATION_CHANNELS.openFile, (agentId, path, range) => {
+	handle(CONVERSATION_CHANNELS.openFile, (agentId, path, range, over) => {
 		if (typeof path !== "string" || !path.startsWith("/"))
 			throw new Error(`${JSON.stringify(path)} is not a file to open`);
-		return options.openFile(agentId, path, fileSelection(range));
+		return options.openFile(agentId, path, fileSelection(range), over === true);
 	});
 
 	handle(CONVERSATION_CHANNELS.cliDefaults, (agentId) =>

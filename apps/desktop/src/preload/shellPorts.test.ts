@@ -1,9 +1,9 @@
 /*
- * An Editor's or a right area's end of the extension hosts' mesh, as main
+ * An Editor's or a page host's end of the extension hosts' mesh, as main
  * posts it (`RegionInstance.postPort`: the instance and the end as one
  * message, the port transferred with it), reaches the document's own world
  * marked with that instance — which is how each region takes its own port
- * and leaves every other region's (`SidePages.tsx`, `editor/page/hosts.ts`).
+ * and leaves every other region's (`PageHostPages.tsx`, `editor/page/hosts.ts`).
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ describe("an instance's port to the extension hosts", () => {
 		} as unknown as Electron.WebContents;
 		const end = { generation: 2, peer: { kind: "ui" } };
 		const port = { close: () => undefined };
-		new RegionInstance(7, "side", "w1", () => contents).postPort(
+		new RegionInstance(7, "pageHost", "w1", () => contents).postPort(
 			end,
 			port as unknown as Electron.MessagePortMain,
 		);

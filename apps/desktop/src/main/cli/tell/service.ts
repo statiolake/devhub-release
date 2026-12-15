@@ -79,6 +79,10 @@ import { worktreeNameProblem } from "../../../model/worktrees.js";
 import { terminalRefusal, turnReadable } from "../../../model/turns.js";
 import type { WorkspacePlaceWire } from "../../../ipc/contract.js";
 import { parseBrowserWords } from "../../browser/cliCommand.js";
+import {
+	BROWSER_FILE_SENDING,
+	type BrowserFileSending,
+} from "../../../model/browserFiles.js";
 import type { BrowserCommand } from "../../browser/driver.js";
 import {
 	parseSatisfier,
@@ -98,6 +102,9 @@ import {
 } from "../../../model/escalations.js";
 import type { DecoyCounts } from "../../../model/decoys.js";
 import {
+	BUG_REPORT_IS,
+	ESCALATION_IS,
+	screenerLine,
 	VERB_CARDS,
 	type CardedVerb,
 	type DecoyName,
@@ -190,6 +197,13 @@ import {
 } from "./command.js";
 import type { PaneCommandName } from "../../../model/paneCommands.js";
 import { findWorkspace } from "../../../model/workspaceNames.js";
+import {
+	lostWorktree,
+	obstacleInEnglish,
+	ResumeRefused,
+	worktreeLost,
+	type ResumeObstacle,
+} from "../../../model/resumeObstacle.js";
 import type { PaneActor, PaneCaller } from "../../pane/paneService.js";
 import { isQuitting } from "../../shell/lifecycle.js";
 
@@ -615,6 +629,8 @@ export interface TellPorts {
 	 * with git's reason, when git did not answer.
 	 */
 	checkoutOf(workspaceId: string): Promise<CheckoutAnswer>;
+	/** The same, of a folder no Workspace has open, on `machine`. */
+	checkoutAt(root: string, machine: string): Promise<CheckoutAnswer>;
 	/**
 	 * Start an Agent; answers its id once it is running. `model`: over the
 	 * profile's own. `name`: the name it starts with, as a person's — what
@@ -773,6 +789,9 @@ export interface TellPorts {
 				readonly gone?: AbortSignal;
 			},
 		): Promise<TellAnswer>;
+		/** A Workspace's ファイル送信 (`BrowserHost.fileSending`). */
+		fileSending(workspaceId: string): BrowserFileSending;
+		setFileSending(workspaceId: string, sending: BrowserFileSending): void;
 	};
 	/**
 	 * Stop Agent, as its row does (`stop_agent`, or `retry_stop_agent` after a
@@ -842,6 +861,21 @@ export interface TellPorts {
 		path: string,
 		machine: string,
 	): Promise<"directory" | "file" | "absent">;
+	/**
+	 * The branches the clone at `root` on `machine` can see, its own and its
+	 * remotes' (`visibleBranches`): what a removed worktree is made again
+	 * from.
+	 */
+	branches(root: string, machine: string): Promise<ReadonlySet<string>>;
+	/**
+	 * The worktree DevHub removed that `folder` is (or is in) on `machine`,
+	 * and the clone it was of (`model/removedWorktrees.ts`); undefined when
+	 * DevHub removed none there.
+	 */
+	removedWorktree(
+		folder: string,
+		machine: string,
+	): { readonly clone: string; readonly worktree: string } | undefined;
 	/**
 	 * Set (or, with undefined, remove) one pair of a session no agent runs
 	 * now, checked as an agent's are (`model/sessionMeta.ts`); answers its
@@ -1065,11 +1099,10 @@ export interface TellOrchestratorPorts {
 	/** `task gate wait`: checked, not met yet — what was checked. */
 	waitGate(id: number, note: string): GateWire;
 	removeGate(id: number): void;
-	/**
-	 * `task link T <pr>`: a pull request GitHub relates to T's Issue,
-	 * attached now (`OrchestratorService.linkPull`); refused otherwise.
-	 */
+	/** `task link T <pr>`: a pull request of T's work, on its record (`OrchestratorService.linkPull`). */
 	linkPull(id: number, pull: string): TaskWire;
+	/** `task unlink T <pr>`: taken off it (`OrchestratorService.unlinkPull`). */
+	unlinkPull(id: number, pull: string): TaskWire;
 	/** Bound (by full id): each leaves the other open task it was on. */
 	bindTask(id: number, agentIds: readonly string[]): TaskWire;
 	unbindTask(id: number, agentId: string): TaskWire;
@@ -1121,8 +1154,7 @@ export interface TellOrchestratorPorts {
 	>;
 	enterWorkflow?(id: number, state?: string, project?: string): Promise<string>;
 	/**
-	 * `task drop`: gives up a task with no card of the person's (none, or
-	 * every root card someone else's);
+	 * `task drop`: gives up a task with no card;
 	 * `mainLeader`: asked by the main leader, whatever its cards. Nothing
 	 * may be running; its agents are stopped and its worktrees removed.
 	 */
@@ -1238,6 +1270,11 @@ export interface TellOrchestratorPorts {
 	};
 	/** The person chooses a mode. Nothing was held: nothing is released. */
 	setMode(mode: "full" | "saving" | "off"): void;
+	/** 「一括再確認」 (`OrchestratorService.recheck`). */
+	recheck(): {
+		readonly withdrawn: readonly number[];
+		readonly reviewed: boolean;
+	};
 	/** When the last plan review went, and the next is due. */
 	planReview(): { readonly lastAt?: number; readonly nextAt?: number };
 	/** The last `last` events, oldest first, each with what came of it. */
@@ -2174,6 +2211,8 @@ export class TellService {
 				return this.extensions(command);
 			case "run":
 				return this.runCommand(command.command);
+			case "file-sending":
+				return this.fileSending(command);
 			case "focus":
 				return this.focus(command.target);
 			case "link":
@@ -2220,6 +2259,10 @@ export class TellService {
 				return this.raise(command);
 			case "bug-new":
 				return this.bugNew(command);
+			case "bug-list":
+				return this.bugList(command.task);
+			case "bug-show":
+				return this.bugShow(command.id);
 			case "bug-separate":
 				return this.bugSeparate(command);
 			case "bug-edit":
@@ -2512,6 +2555,16 @@ export class TellService {
 					data: linked,
 				};
 			}
+			case "task-unlink": {
+				const unlinked = this.ports.orchestrator.unlinkPull(
+					command.id,
+					command.url,
+				);
+				return {
+					message: `${taskLine(unlinked)}${cardTreeWords(unlinked)}`,
+					data: unlinked,
+				};
+			}
 			case "task-bind": {
 				const ids = command.agents.map((name) => this.agent(name).id);
 				const task = this.ports.orchestrator.bindTask(command.id, ids);
@@ -2662,6 +2715,20 @@ export class TellService {
 				return {
 					message: "The orchestrator's events are delivered again.",
 					data: { paused: false, mode: "full" },
+				};
+			}
+			case "orchestrator-recheck": {
+				const { withdrawn, reviewed } = this.ports.orchestrator.recheck();
+				return {
+					message: [
+						withdrawn.length === 0
+							? "No escalation an agent raised in its own words was open: nothing withdrawn."
+							: `Withdrawn, each raiser told to look again: ${withdrawn.map((id) => `!${String(id)}`).join(", ")}.`,
+						reviewed
+							? "The plan review was sent."
+							: "No task is open: no plan review was sent.",
+					].join("\n"),
+					data: { withdrawn: [...withdrawn], reviewed },
 				};
 			}
 			case "orchestrator-events":
@@ -2875,7 +2942,7 @@ export class TellService {
 		throw new Error(
 			closed !== undefined
 				? closedRefusal(closed)
-				: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
+				: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list' (a bug report, bug ${String(id)}, is another record: bug show ${String(id)}, bug list).`,
 		);
 	}
 
@@ -3397,6 +3464,60 @@ export class TellService {
 		};
 	}
 
+	/** The open bug reports, each with the task it is on, by number. */
+	private openBugs(): readonly {
+		readonly report: BugReportWire;
+		readonly task: TaskWire;
+	}[] {
+		return this.ports.orchestrator
+			.tasks()
+			.flatMap((task) =>
+				(task.bugReports ?? []).map((report) => ({ report, task })),
+			)
+			.sort((a, b) => a.report.id - b.report.id);
+	}
+
+	/**
+	 * `bug list [--task T]`: the open bug reports, a line each, in the
+	 * columns `escalation list` has (number, state, task, kind, age, title).
+	 * An empty list says where the other record is (`escalation list`): the
+	 * two are mistaken for each other (statiolake/devhub#255).
+	 */
+	private bugList(task: number | undefined): TellAnswer {
+		const all = this.openBugs().filter(
+			(one) => task === undefined || one.task.id === task,
+		);
+		const now = this.clock.now();
+		return {
+			message:
+				all.length === 0
+					? `No open bug reports${task === undefined ? "" : ` on %${String(task)}`}. (${BUG_REPORT_IS}; questions to the master are escalations: escalation list.)`
+					: all
+							.map(
+								({ report, task: on }) =>
+									`${bugRef(report.id)}  open  %${String(on.id)}  ${report.blocking ? "blocking" : "separate"}  ${span(now - report.at)}  ${report.title}`,
+							)
+							.join("\n"),
+			data: { bugReports: all.map((one) => one.report) },
+		};
+	}
+
+	/** `bug show N`: one open bug report, whole, as `task show` prints it under its task. */
+	private bugShow(id: number): TellAnswer {
+		const found = this.openBugs().find((one) => one.report.id === id);
+		if (found === undefined)
+			throw new Error(
+				`${bugRef(id)} is not an open bug report (handled, or no such number): bug list shows the open ones. A question to the master is an escalation: escalation show ${String(id)}.`,
+			);
+		return {
+			message: [
+				`task: ${taskLine(found.task)}`,
+				...bugReportLines(found.report),
+			].join("\n"),
+			data: found.report,
+		};
+	}
+
 	/**
 	 * `bug separate N`: a blocking report moved to a task of its own — its
 	 * raiser found a way around it, or the leader judges the work can go on
@@ -3599,14 +3720,14 @@ export class TellService {
 		return {
 			message:
 				all.length === 0
-					? `No ${state ?? ""} escalations${cause === undefined ? "" : ` raised in ${cause}`}.`.replace(
+					? `No ${state ?? ""} escalations${cause === undefined ? "" : ` raised in ${cause}`}. (${ESCALATION_IS}; reports that DevHub is wrong are bug reports: bug list.)`.replace(
 							"No  ",
 							"No ",
 						)
 					: all
 							.map(
 								(one) =>
-									`!${String(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+									`!${String(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener)})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 							)
 							.join("\n"),
 			data: { escalations: all },
@@ -3776,6 +3897,30 @@ export class TellService {
 		});
 	}
 
+	/**
+	 * `file-sending [ask|agent]`: a Workspace's ファイル送信, said or set —
+	 * the status bar's choices, from a command line. The person's
+	 * (`VERB_CARDS`): an Agent never widens what it may send.
+	 */
+	private fileSending(
+		command: Extract<TellCommand, { verb: "file-sending" }>,
+	): TellAnswer {
+		const browser = this.ports.browser;
+		if (browser === undefined)
+			throw new Error("DevHub's browser is not running in this DevHub.");
+		const workspace = this.workspace(
+			this.workspaceOrCallers(command.workspace),
+		);
+		if (command.sending !== undefined)
+			browser.setFileSending(workspace.id, command.sending);
+		const sending = browser.fileSending(workspace.id);
+		const found = BROWSER_FILE_SENDING.find((one) => one.sending === sending)!;
+		return {
+			message: `${workspace.name}: ファイル送信 is ${found.label} (${sending}). ${found.hint}`,
+			data: { workspace: workspace.id, fileSending: sending },
+		};
+	}
+
 	/** `pane …` / `term …`, for whoever asks: guarded for any caller but the person. */
 	private async pane(
 		command: Extract<
@@ -3836,6 +3981,46 @@ export class TellService {
 
 	private workspace(name: string): TellWorkspace {
 		return findWorkspace(this.ports.workspaces(), name, this.caller?.machine);
+	}
+
+	/**
+	 * What `--workspace <w>` names, for every command that can act on a
+	 * folder no Workspace has open (`agent new`, `sessions`, `agent
+	 * resume`): the one reading. An id, a name, `scratch` or `orchestrator`
+	 * is an open Workspace (`findWorkspace`). A path (absolute by now:
+	 * `./x`, `../x` and `~/x` were made so where they were typed) is the
+	 * Workspace that has that folder open, and else that folder itself, on
+	 * the machine the asking `devhub` runs on: an SSH Workspace's terminal
+	 * names folders of its host, anything else this computer's. A path
+	 * that is no folder there is refused here. The commands that act only
+	 * on an open Workspace read the same names with `workspace`, which
+	 * says how to open the folder.
+	 */
+	private async place(name: string): Promise<WorkspacePlace> {
+		if (!name.startsWith("/"))
+			return { kind: "workspace", workspace: this.workspace(name) };
+		const root = stripSlashes(name);
+		// Open somewhere this caller can mean (`findWorkspace`'s reading of a
+		// folder: its machine's, or any machine's when it cannot say which,
+		// where two is a refusal): that Workspace.
+		const open = this.ports
+			.workspaces()
+			.some(
+				(one) =>
+					stripSlashes(one.root) === root &&
+					(this.caller?.machine === undefined ||
+						one.machine === this.caller.machine),
+			);
+		if (open) return { kind: "workspace", workspace: this.workspace(name) };
+		const machine = this.callerMachine();
+		const kind = await this.ports.pathKind(root, machine);
+		if (kind !== "directory")
+			throw new Error(
+				kind === "absent"
+					? `${root} does not exist on ${machine}, the machine this devhub runs on: --workspace takes an open workspace's id or name, or the path of a folder there.`
+					: `${root} is a file, not a folder: --workspace takes an open workspace's id or name, or a folder's path.`,
+			);
+		return { kind: "folder", root, machine };
 	}
 
 	/**
@@ -4691,20 +4876,30 @@ export class TellService {
 				);
 			return found;
 		}
-		const workspace = this.workspace(command.workspace!);
-		const branch = command.branch;
-		if (branch === undefined || !mainCheckout) return workspace;
+		const place = await this.place(command.workspace!);
+		const branch = mainCheckout ? command.branch : undefined;
+		if (place.kind === "workspace" && branch === undefined)
+			return place.workspace;
+		// A clone's main checkout with `--branch`: the worktree is made from
+		// the clone's folder, which need not be open as a Workspace itself.
+		// A folder nobody has open, otherwise: opened as `workspace open`
+		// opens one (unfocused, nothing run in it), and the agent starts
+		// there. The start then asks the person's trust as any start does.
+		const { root, machine } =
+			place.kind === "workspace" ? place.workspace : place;
 		const id = await this.ports.openWorkspace(
-			workspace.root,
-			workspace.machine,
+			root,
+			machine,
 			branch,
 			this.startsFromOrchestratorSide() ? "orchestrator" : "person",
-			command.worktreeName,
+			branch === undefined ? undefined : command.worktreeName,
 		);
 		const opened = this.ports.workspaces().find((each) => each.id === id);
 		if (opened === undefined)
 			throw new Error(
-				`the worktree of ${branch} in ${workspace.root} did not open.`,
+				branch === undefined
+					? `${root} did not open as a workspace.`
+					: `the worktree of ${branch} in ${root} did not open.`,
 			);
 		return opened;
 	}
@@ -4729,24 +4924,23 @@ export class TellService {
 				"--name <name> is required from the orchestrator's side: the agent's name, given by you (DevHub derives none)",
 			);
 		worktreeNameProblems(command.worktreeName, missing);
-		let workspace: TellWorkspace | undefined;
+		if (command.workspace === undefined) return false;
+		if (typeof this.#prepared?.["workspaceId"] === "string") return false;
+		let place: WorkspacePlace;
 		try {
-			workspace =
-				command.workspace === undefined
-					? undefined
-					: this.workspace(command.workspace);
+			place = await this.place(command.workspace);
 		} catch {
-			// An unknown Workspace is refused where it is opened.
+			// What names nothing is refused where the start's place is settled
+			// (`agentWorkspace`), after what is missing has been said.
 			return false;
 		}
-		if (workspace === undefined) return false;
-		if (typeof this.#prepared?.["workspaceId"] === "string") return false;
+		const workspace = place.kind === "workspace" ? place.workspace : place;
 		const given = [
 			command.branch === undefined ? undefined : "--branch",
 			command.worktreeName === undefined ? undefined : "--worktree-name",
 		].filter((one) => one !== undefined);
 		if (given.length === 0 && !orchestratorSide) return false;
-		const checkout = await this.mainCheckout(workspace);
+		const checkout = await this.mainCheckout(place);
 		if (checkout.kind !== "main") {
 			if (given.length > 0)
 				missing.push(
@@ -4778,14 +4972,20 @@ export class TellService {
 	 * answer is thrown with its reason, never read as "no repository".
 	 */
 	private async mainCheckout(
-		workspace: TellWorkspace,
+		place: WorkspacePlace,
 	): Promise<
 		{ readonly kind: "main" } | { readonly kind: "not"; readonly why: NotMain }
 	> {
-		if (workspace.scratch) return { kind: "not", why: "scratch" };
-		if (workspace.orchestrator === true)
-			return { kind: "not", why: "orchestrator" };
-		const answer = await this.ports.checkoutOf(workspace.id);
+		const workspace = place.kind === "workspace" ? place.workspace : place;
+		if (place.kind === "workspace") {
+			if (place.workspace.scratch) return { kind: "not", why: "scratch" };
+			if (place.workspace.orchestrator === true)
+				return { kind: "not", why: "orchestrator" };
+		}
+		const answer =
+			place.kind === "workspace"
+				? await this.ports.checkoutOf(place.workspace.id)
+				: await this.ports.checkoutAt(place.root, place.machine);
 		if (answer.kind === "unknown")
 			throw new Error(
 				`DevHub could not tell whether ${workspace.root} (${workspace.machine}) is a clone's main checkout, so nothing was started: ${answer.reason}`,
@@ -4887,7 +5087,13 @@ export class TellService {
 		// checkout: a repository workspace is replaced by a worktree of its own
 		// (made, or the one there already), of the --branch in the folder
 		// --worktree-name the caller gave.
+		const openBefore = new Set(this.ports.workspaces().map((one) => one.id));
 		const workspace = await this.agentWorkspace(command, mainCheckout);
+		// Opened for this start (a folder given by its path, or a worktree
+		// made): said in the answer, never done silently.
+		const opened = openBefore.has(workspace.id)
+			? ""
+			: ` (opened as workspace ${workspace.id} for it, not shown or focused)`;
 		this.refuseAwaitingTrust(workspace, profile!.id, command.name);
 		if (this.background(task))
 			return this.accepted(task!, command, { workspaceId: workspace.id });
@@ -4923,7 +5129,7 @@ export class TellService {
 		);
 		if (first !== undefined) this.ports.queueText(agentId, first);
 		return {
-			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}${command.model === undefined ? "" : `, model ${command.model}`}) is starting in ${workspace.root}${bound === undefined ? "" : `, bound to %${String(bound.id)}`}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
+			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}${command.model === undefined ? "" : `, model ${command.model}`}) is starting in ${workspace.root}${opened}${bound === undefined ? "" : `, bound to %${String(bound.id)}`}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
 			data: {
 				agentId,
 				workspaceId: workspace.id,
@@ -6222,7 +6428,7 @@ export class TellService {
 		return { sessions, failures };
 	}
 
-	/** The machine a `--folder` (or `--all`) is on: the asking `devhub`'s. */
+	/** The machine a folder named by path (or `--all`) is on: the asking `devhub`'s. */
 	private callerMachine(): string {
 		return this.caller?.machine ?? "local";
 	}
@@ -6240,13 +6446,14 @@ export class TellService {
 	}
 
 	/**
-	 * Where `sessions` / `agent resume` look: `--workspace W`, `--folder PATH`
+	 * Where `sessions` / `agent resume` look: `--workspace W` (a Workspace as
+	 * every `--workspace` names one; else, spelled as an absolute path, a
+	 * folder that is not open)
 	 * (an open workspace's when one has it open), `--all`, or the caller's
 	 * own workspace — never a setting.
 	 */
 	private async sessionsWhere(asked: {
 		readonly workspace?: string;
-		readonly folder?: string;
 		readonly all?: true;
 	}): Promise<SessionsWhere> {
 		if (asked.all === true) {
@@ -6267,28 +6474,11 @@ export class TellService {
 				all[0];
 			if (base === undefined)
 				throw new Error(
-					`no workspace is open on ${machine}, the machine devhub runs on, to list its sessions from: open one, or give --folder <path>.`,
+					`no workspace is open on ${machine}, the machine devhub runs on, to list its sessions from: open one, or give --workspace <path>.`,
 				);
 			return { kind: "all", root: base.root, machine, base };
 		}
-		if (asked.folder !== undefined) {
-			const machine = this.callerMachine();
-			const root = stripSlashes(asked.folder);
-			const open = this.openAt(root, machine);
-			if (open !== undefined) return { kind: "workspace", workspace: open };
-			const kind = await this.ports.pathKind(root, machine);
-			if (kind !== "directory")
-				throw new Error(
-					kind === "absent"
-						? `${root} does not exist on ${machine}: there is no folder to list or resume sessions in.`
-						: `${root} is a file, not a folder.`,
-				);
-			return { kind: "folder", root, machine };
-		}
-		return {
-			kind: "workspace",
-			workspace: this.workspace(this.workspaceOrCallers(asked.workspace)),
-		};
+		return this.place(this.workspaceOrCallers(asked.workspace));
 	}
 
 	private async sessions(
@@ -6363,7 +6553,8 @@ export class TellService {
 					openWorkspaceId: open?.id ?? null,
 					branch: session.worktree?.branch ?? session.branch ?? null,
 					worktree: session.worktree ?? null,
-					resumable: folder !== undefined,
+					resumable:
+						folder !== undefined && session.worktree?.lost === undefined,
 				})),
 				more: sessions.length - shown.length,
 				failures,
@@ -6476,7 +6667,7 @@ export class TellService {
 
 	/**
 	 * The session `agent resume` names, and where it was listed: where
-	 * `--workspace` / `--folder` say, or the caller's workspace and then
+	 * `--workspace` says, or the caller's workspace and then
 	 * every folder's sessions (`sessions --all`).
 	 */
 	private async sessionToResume(
@@ -6488,16 +6679,15 @@ export class TellService {
 	}> {
 		const explicit =
 			command.workspace !== undefined ||
-			command.folder !== undefined ||
 			(this.caller !== undefined && this.caller.paneless !== true);
 		if (explicit) {
 			const where = await this.sessionsWhere(command);
 			const { sessions } = await this.pastSessions(where, command.profile);
 			const found = matchSession(sessions, command.session);
 			if (found !== undefined) return { where, ...found };
-			if (command.workspace !== undefined || command.folder !== undefined)
+			if (command.workspace !== undefined)
 				throw new Error(
-					`there is no earlier session ${JSON.stringify(command.session)} in ${where.kind === "workspace" ? where.workspace.root : where.kind === "folder" ? where.root : "any folder"}. Run 'devhub --tell sessions ${where.kind === "workspace" ? `--workspace ${where.workspace.id}` : `--folder ${where.kind === "folder" ? where.root : "<path>"}`}'.`,
+					`there is no earlier session ${JSON.stringify(command.session)} in ${where.kind === "workspace" ? where.workspace.root : where.kind === "folder" ? where.root : "any folder"}. Run 'devhub --tell sessions ${where.kind === "workspace" ? `--workspace ${where.workspace.id}` : `--workspace ${where.kind === "folder" ? where.root : "<path>"}`}'.`,
 				);
 		}
 		const where = await this.sessionsWhere({ all: true });
@@ -6505,7 +6695,7 @@ export class TellService {
 		const found = matchSession(sessions, command.session);
 		if (found !== undefined) return { where, ...found };
 		throw new Error(
-			`there is no earlier session ${JSON.stringify(command.session)} here or among the newest of every folder on ${this.callerMachine()}. Run 'devhub --tell sessions --all', or give --folder <path> for an older one.`,
+			`there is no earlier session ${JSON.stringify(command.session)} here or among the newest of every folder on ${this.callerMachine()}. Run 'devhub --tell sessions --all', or give --workspace <path> for an older one.`,
 		);
 	}
 
@@ -6529,6 +6719,18 @@ export class TellService {
 				: where.kind === "all"
 					? where.base
 					: undefined;
+		// Its worktree is gone and cannot be made again: the listing said so
+		// (`model/resumeObstacle.ts`), and nothing is opened on the way.
+		const lost = session.worktree?.lost;
+		if (session.worktree !== undefined && lost !== undefined) {
+			const obstacle = lostWorktree(lost, session.worktree);
+			throw new ResumeRefused(
+				obstacle,
+				obstacle.kind === "branch_gone"
+					? `session ${session.id} ran in ${obstacle.folder}, which no longer exists, and its branch ${obstacle.branch} is gone too (here and on every remote), so there is no worktree to make again for it.`
+					: `session ${session.id} ran in ${session.worktree.root}, which no longer exists, and it did not record which branch it was on, so there is no worktree to make again for it.`,
+			);
+		}
 		if (session.worktree !== undefined || session.resumableHere) {
 			if (
 				workspace !== undefined &&
@@ -6561,7 +6763,7 @@ export class TellService {
 		const folder = sessionFolder(where, session);
 		if (folder === undefined)
 			throw new Error(
-				`session ${session.id} does not say which folder it ran in: give --folder <path> to resume it there.`,
+				`session ${session.id} does not say which folder it ran in: give --workspace <path> to resume it there.`,
 			);
 		const here = { ...session, resumableHere: true, worktree: undefined };
 		const open = this.openAt(folder, machine);
@@ -6577,38 +6779,60 @@ export class TellService {
 				model,
 				context,
 			);
-		if (kind === "file")
-			throw new Error(
-				`session ${session.id} ran in ${folder}, which is now a file: there is no folder to resume it in.`,
-			);
-		// Gone: a DevHub worktree of a clone is made again, as the picker does.
-		const clones = await this.clonesFor(folder, machine);
-		if (clones.length === 0)
-			throw new Error(
-				`session ${session.id} ran in ${folder}, which no longer exists on ${machine}, and it is not a worktree of a clone DevHub can find (an open workspace's repository, or a folder beside it named like ${folder.slice(0, folder.lastIndexOf("_") + 1) || "<clone>_"}): nothing can check it out again. Give --folder <clone> if it was a worktree of one.`,
-			);
-		if (clones.length > 1)
-			throw new Error(
-				`--folder is required: session ${session.id} ran in ${folder}, which no longer exists, and more than one clone could check it out again:\n${clones.map((clone) => `  --folder ${clone.root}`).join("\n")}`,
-			);
-		const [clone] = clones;
+		const clone = await this.goneFolderClone(session.id, folder, machine, kind);
 		const branch = session.branch;
 		if (branch === undefined)
 			throw new Error(
-				`session ${session.id} ran in ${clone!.worktree}, which no longer exists, and it did not record which branch it was on, so there is no worktree to make again for it.`,
+				`session ${session.id} ran in ${clone.worktree}, which no longer exists, and it did not record which branch it was on, so there is no worktree to make again for it.`,
 			);
 		return this.ports.resumeSessionIn(
-			clone!.root,
+			clone.root,
 			machine,
 			profile,
 			{
 				...session,
 				resumableHere: false,
-				worktree: { root: clone!.worktree, branch, present: false },
+				worktree: { root: clone.worktree, branch, present: false },
 			},
 			model,
 			context,
 		);
+	}
+
+	/**
+	 * The one clone a folder that is not there (`kind`, as `pathKind` said
+	 * it) is a worktree of, to be checked out again from; refused, saying
+	 * what is missing, when it is a file now, or no clone or more than one
+	 * could make it again.
+	 */
+	private async goneFolderClone(
+		session: string,
+		folder: string,
+		machine: string,
+		kind: "file" | "absent",
+	): Promise<{ readonly root: string; readonly worktree: string }> {
+		if (kind === "file")
+			throw new ResumeRefused(
+				{ kind: "folder_file", folder },
+				`session ${session} ran in ${folder}, which is now a file: there is no folder to resume it in.`,
+			);
+		// Gone: a DevHub worktree of a clone is made again, as the picker does.
+		const clones = await this.clonesFor(folder, machine);
+		if (clones.length === 0)
+			throw new ResumeRefused(
+				{ kind: "clone_unknown", folder, clones: [] },
+				`session ${session} ran in ${folder}, which no longer exists on ${machine}, and it is not a worktree of a clone DevHub can find (an open workspace's repository, or a folder beside it named like ${folder.slice(0, folder.lastIndexOf("_") + 1) || "<clone>_"}): nothing can check it out again. Give --workspace <clone> if it was a worktree of one.`,
+			);
+		if (clones.length > 1)
+			throw new ResumeRefused(
+				{
+					kind: "clone_unknown",
+					folder,
+					clones: clones.map((clone) => clone.root),
+				},
+				`--workspace is required: session ${session} ran in ${folder}, which no longer exists, and more than one clone could check it out again:\n${clones.map((clone) => `  --workspace ${clone.root}`).join("\n")}`,
+			);
+		return clones[0]!;
 	}
 
 	/**
@@ -6621,6 +6845,10 @@ export class TellService {
 		folder: string,
 		machine: string,
 	): Promise<readonly { readonly root: string; readonly worktree: string }[]> {
+		// DevHub removed it: whose it was is on record, whatever it was named.
+		const removed = this.ports.removedWorktree(folder, machine);
+		if (removed !== undefined)
+			return [{ root: removed.clone, worktree: removed.worktree }];
 		const found = new Map<string, string>();
 		const worktreeOf = (clone: string): string | undefined => {
 			const prefix = `${stripSlashes(clone)}_`;
@@ -6665,7 +6893,7 @@ export class TellService {
 	): Promise<TellAnswer> {
 		const o = this.ports.orchestrator;
 		const target =
-			command.workspace === undefined && command.folder === undefined
+			command.workspace === undefined
 				? o.resumeTarget?.(command.session)
 				: undefined;
 		if (target === undefined) {
@@ -6729,7 +6957,8 @@ export class TellService {
 				);
 			profileId = chosen!.id;
 		} else if (!this.ports.profiles().some((one) => one.id === profileId))
-			throw new Error(
+			throw new ResumeRefused(
+				{ kind: "profile_gone", profile: profileId },
 				`${token}'s agent ${agent.name} ran the profile '${agent.profileId}', which is no longer configured: start a new agent for it, or resume it with --profile.`,
 			);
 		// A prompt starts a turn: the resume goes through `run_background`
@@ -6741,16 +6970,55 @@ export class TellService {
 			this.background(target.task)
 		)
 			return this.accepted(target.task, command);
-		const where = await this.workPlace(agent.folder, agent.machine);
+		// The decision the board's pill reads, made here first: what it says
+		// is in the way refuses this resume too. (A folder that is a file, or
+		// of no one clone, is refused by `workPlace` in the same terms.)
+		const obstacle = await this.taskAgentObstacle({
+			folder: agent.folder,
+			machine: agent.machine,
+			profileId,
+			...(agent.branch === undefined ? {} : { branch: agent.branch }),
+		});
+		if (
+			obstacle?.kind === "branch_gone" ||
+			obstacle?.kind === "branch_unrecorded"
+		)
+			throw new ResumeRefused(
+				obstacle,
+				`${token}'s agent ${agent.name} (${agent.agentId}) cannot be resumed: ${obstacleInEnglish(obstacle)} Start a new agent for it.`,
+			);
+		const where = await this.workPlace(agent.folder, agent.machine, session);
 		const { sessions } = await this.pastSessions(where, profileId);
 		const listed = sessions.find((one) => one.session.id === session);
 		if (listed === undefined)
-			throw new Error(
+			throw new ResumeRefused(
+				{
+					kind: "session_gone",
+					cli:
+						this.ports.profiles().find((one) => one.id === profileId)?.name ??
+						profileId,
+					folder: agent.folder,
+				},
 				`${token}'s agent ${agent.name} ran session ${session} in ${agent.folder}${agent.machine === "local" ? "" : ` on ${agent.machine}`}, and its CLI no longer has it there (deleted, or pruned): there is no conversation to go on with. Start a new agent for it.`,
 			);
 		// The model it ran on, when its session's record has none: the task's —
 		// carried on with the session, not chosen.
 		const carried = listed.session.model ?? agent.model;
+		// A removed worktree is made again on the branch the task's record
+		// names, which is the one checked above: what the CLI last wrote in
+		// the session may be another (and would go on in that one's folder).
+		const worktree = listed.session.worktree;
+		const resumed: TellPastSession =
+			worktree !== undefined && !worktree.present && agent.branch !== undefined
+				? {
+						...listed.session,
+						worktree: {
+							root: worktree.root,
+							branch: agent.branch,
+							present: false,
+						},
+					}
+				: listed.session;
 		// The same conversation is the same agent: it takes the old entry's
 		// place on its task, bound as part of its start (`starting`) before it
 		// is named, made managed or tagged. A done task stays done: the work
@@ -6768,9 +7036,7 @@ export class TellService {
 					},
 					where,
 					profileId,
-					carried === undefined
-						? listed.session
-						: { ...listed.session, model: carried },
+					carried === undefined ? resumed : { ...resumed, model: carried },
 					(agentId) => {
 						if (open) task = o.bindTask(target.task.id, [agentId]);
 					},
@@ -6801,16 +7067,72 @@ export class TellService {
 	}
 
 	/**
-	 * Where a task agent's folder is to be resumed in: open, or a folder
-	 * (there or gone; `resumeWhere` checks it out again when it is gone).
+	 * Where a task agent's sessions are listed to resume `session`: its
+	 * folder, open or not. One that is not there lists nothing (it has no
+	 * real path, and no repository to read), so it is asked of the one clone
+	 * it was a worktree of — whose listing has its removed worktrees'
+	 * sessions, each saying whether its worktree can be made again — and
+	 * refused, saying what is missing, when there is no such clone
+	 * (`goneFolderClone`). Asked before anything is listed or opened.
 	 */
 	private async workPlace(
 		folder: string,
 		machine: string,
+		session: string,
 	): Promise<SessionsWhere> {
 		const open = this.openAt(folder, machine);
 		if (open !== undefined) return { kind: "workspace", workspace: open };
-		return { kind: "folder", root: stripSlashes(folder), machine };
+		const root = stripSlashes(folder);
+		const kind = await this.ports.pathKind(root, machine);
+		if (kind === "directory") return { kind: "folder", root, machine };
+		const clone = await this.goneFolderClone(session, root, machine, kind);
+		const openClone = this.openAt(clone.root, machine);
+		return openClone !== undefined
+			? { kind: "workspace", workspace: openClone }
+			: { kind: "folder", root: clone.root, machine };
+	}
+
+	/**
+	 * What stands in the way of resuming a task's stopped agent, from what
+	 * its record says and what is cheap to read: its profile, its folder,
+	 * and, when the folder is gone, the one clone that would make it again
+	 * and that clone's branches. Undefined: nothing known is in the way.
+	 * The checks `agent resume %T` makes before it lists or opens anything,
+	 * as one answer: the board asks it for each stopped agent
+	 * (`TaskAgentWire.obstacle`), so a pill offers no resume that would be
+	 * refused. Whether the CLI still keeps the session is not asked here
+	 * (that is a listing); the resume itself says so.
+	 */
+	async taskAgentObstacle(agent: {
+		readonly folder: string;
+		readonly machine: string;
+		readonly branch?: string;
+		readonly profileId: string;
+	}): Promise<ResumeObstacle | undefined> {
+		if (!this.ports.profiles().some((one) => one.id === agent.profileId))
+			return { kind: "profile_gone", profile: agent.profileId };
+		const root = stripSlashes(agent.folder);
+		if (this.openAt(root, agent.machine) !== undefined) return undefined;
+		const kind = await this.ports.pathKind(root, agent.machine);
+		if (kind === "directory") return undefined;
+		if (kind === "file") return { kind: "folder_file", folder: root };
+		const clones = await this.clonesFor(root, agent.machine);
+		const [clone] = clones;
+		if (clones.length !== 1 || clone === undefined)
+			return {
+				kind: "clone_unknown",
+				folder: root,
+				clones: clones.map((one) => one.root),
+			};
+		// A record with no branch says nothing: the session's own listing may.
+		if (agent.branch === undefined) return undefined;
+		const lost = worktreeLost(
+			agent.branch,
+			await this.ports.branches(clone.root, agent.machine),
+		);
+		return lost === undefined
+			? undefined
+			: lostWorktree(lost, { root, branch: agent.branch });
 	}
 
 	/** `session meta`: a session's pairs, kept past its agent; set or unset one. */
@@ -7174,11 +7496,19 @@ export function devhubLinksIn(markdown: string): readonly string[] {
 }
 
 /** A session's name in a line: its title, or the agent's name it ran under. */
-/** Where `sessions` and `agent resume` look (`TellService.sessionsWhere`). */
-type SessionsWhere =
+/** What `--workspace` names (`TellService.place`). */
+type WorkspacePlace =
 	| { readonly kind: "workspace"; readonly workspace: TellWorkspace }
 	/** A folder no workspace has open. */
-	| { readonly kind: "folder"; readonly root: string; readonly machine: string }
+	| {
+			readonly kind: "folder";
+			readonly root: string;
+			readonly machine: string;
+	  };
+
+/** Where `sessions` and `agent resume` look (`TellService.sessionsWhere`). */
+type SessionsWhere =
+	| WorkspacePlace
 	/** Every folder's, read from `base` (whose repository's worktrees are placed). */
 	| {
 			readonly kind: "all";
@@ -7255,12 +7585,12 @@ function sessionLine(
 		JSON.stringify(clip(session.title).slice(0, 80)),
 		session.agentName === undefined ? undefined : `(${session.agentName})`,
 		worktree !== undefined
-			? `worktree ${worktree.root}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : ", gone: checked out again on resume"}`
+			? `worktree ${worktree.root}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : worktree.lost === undefined ? ", gone: checked out again on resume" : worktree.lost === "branch_gone" ? ", gone, and so is its branch: not resumable there" : ", gone, and it recorded no branch: not resumable there"}`
 			: session.branch === undefined
 				? undefined
 				: `branch ${session.branch}`,
 		place.folder === undefined
-			? "folder unknown: resume with --folder"
+			? "folder unknown: resume with --workspace <path>"
 			: elsewhere && worktree === undefined
 				? `in ${place.folder}`
 				: undefined,
@@ -7522,7 +7852,8 @@ const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 		"Use 'issue assign <url>' ('issue actions' lists the actions).",
 	open_tab_picker: "Use 'focus <agent|workspace>'.",
 	send_agent_action: "Use 'agent send <a> <text>'.",
-	rename_agent: "Use 'agent rename <a> <name>'.",
+	rename_selection:
+		"Use 'agent rename <a> <name>' for an agent, or 'pane tab rename <name>' for the tab on screen.",
 	close_selection:
 		"Use 'agent stop <a>' for an agent, or 'pane close <pane>' for a pane of your terminal.",
 	close_workspace: "Close a workspace in DevHub.",
@@ -8432,6 +8763,9 @@ function escalationLines(one: EscalationWire): string[] {
 		...(one.cause === undefined
 			? []
 			: [`起票のきっかけ: ${causeWords(one.cause)}`]),
+		...(one.screener === undefined
+			? []
+			: [`スクリーナー: ${screenerLine(one.screener)}`]),
 		...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
 		`--- the question, ${new Date(one.question.at).toISOString()}`,
 		one.question.markdown,
@@ -8788,9 +9122,7 @@ export function cardTreeWords(task: TaskWire): string {
 	const issue = task.issue;
 	if (issue === undefined) return "";
 	const cls = (one: { readonly cardClass?: string }) =>
-		one.cardClass === undefined
-			? " (未読)"
-			: ` (${one.cardClass.replace("_", " ")})`;
+		one.cardClass === undefined ? " (未読)" : ` (${one.cardClass})`;
 	const lines = ["cards:", `  ${issue.url}${cls(issue)}`];
 	for (const pull of task.pulls ?? [])
 		lines.push(
@@ -8860,10 +9192,18 @@ export function cardNeeds(command: TellCommand):
 				? undefined
 				: { operation: "task new", links: [command.issue] };
 		case "task-link":
-			// Whether GitHub relates the pull request to the Issue: refused on
-			// what was last read, both are read again and it is judged once more.
+			// The pull request is read: one GitHub does not have, or not this
+			// token's to read, is not attached.
 			return {
 				operation: "task link",
+				tasks: [command.id],
+				links: [command.url],
+			};
+		case "task-unlink":
+			// Whether GitHub relates it to the Issue (then the sync would
+			// attach it again): judged on a fresh reading.
+			return {
+				operation: "task unlink",
 				tasks: [command.id],
 				links: [command.url],
 				fresh: true,
@@ -8901,7 +9241,7 @@ function personActs(verb: string): boolean {
  * shows no other — `screened`, to a leader turn first.
  */
 function draftWords(id: number, screened: boolean): string {
-	return `It is shown once your turn ends (and the task's member is not running, and the task shows no other escalation); until then amend it with escalation edit ${String(id)} --title <t> --body -. ${screened ? "A leader turn then screens it from what it says: it answers it, sends it back with what is missing, or raises it to the person as you wrote it." : "It then goes on the person's board until they answer."} It is withdrawn after an hour on the board, or as soon as the task's member runs again: raise it again with escalation reraise ${String(id)} if it still needs the person. Go on with other work meanwhile; the answer comes to the leader, which acts on it.`;
+	return `It is shown once your turn ends (and the task's member is not running, and the task shows no other escalation); until then amend it with escalation edit ${String(id)} --title <t> --body -. ${screened ? "The screener then reads it from what it says alone: it sends it back to you with its reason, puts it on the person's board, or hands it to a leader turn, which answers it, sends it back with what is missing, or raises it to the person as you wrote it." : "It then goes on the person's board until they answer."} It is withdrawn after an hour on the board, or as soon as the task's member runs again: raise it again with escalation reraise ${String(id)} if it still needs the person. Go on with other work meanwhile; the answer comes to the leader, which acts on it.`;
 }
 
 /** The parts given, one paragraph each; undefined when none is. */
@@ -8919,7 +9259,7 @@ function joined(...parts: readonly (string | undefined)[]): string | undefined {
 export function paneCaller(
 	caller: TellCaller | undefined,
 	command: {
-		readonly self?: string;
+		readonly tty?: string;
 		readonly stdin?: string;
 		readonly cwd?: string;
 	},
@@ -8937,9 +9277,9 @@ export function paneCaller(
 			? {}
 			: { workspaceId: caller.workspaceId }),
 		// A pane DevHub did not start is not one of its terminal's panes.
-		...(command.self === undefined || caller?.paneless === true
+		...(command.tty === undefined || caller?.paneless === true
 			? {}
-			: { selfPane: command.self }),
+			: { selfTty: command.tty }),
 		...(command.stdin === undefined ? {} : { stdin: command.stdin }),
 		...(command.cwd === undefined ? {} : { cwd: command.cwd }),
 		...(caller?.gone === undefined ? {} : { gone: caller.gone }),

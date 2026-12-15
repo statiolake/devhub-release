@@ -6,7 +6,7 @@
  * a `form` in `Form.tsx`, a `table` in `Table.tsx`, the display components in
  * `Display.tsx`, a `split` here, a `codeView` and a `diffView` in
  * `CodeView.tsx` and `DiffView.tsx` (the Editor's Monaco, loaded with
- * them, so a right area loads Monaco only once it draws one), a `frame` in
+ * them, so a page host loads Monaco only once it draws one), a `frame` in
  * `Frame.tsx` (a sandboxed iframe): every component.
  *
  * The keys are not this view's: the surface's listener routes them to the

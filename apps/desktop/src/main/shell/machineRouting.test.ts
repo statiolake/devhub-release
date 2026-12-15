@@ -39,12 +39,11 @@ import { LOCAL_CADENCE } from "../runtime/local.js";
 import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
 import { remoteCliBinDirectory } from "../terminal/launcher.js";
 import { TerminalSurfaces } from "../terminal/surfaces.js";
-import { portFailure, workspaceTarget } from "../terminal/ports.js";
+import { portFailure, pageTarget, sameTarget } from "../terminal/ports.js";
 import type { AttachmentManager } from "../terminal/attachments.js";
 import { FakePtyServer } from "../pty/fakePtyServer.js";
 import type { PtyLaunch, PtyPlan } from "../terminal/pty.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
-import { NO_USER_TMUX_CONFIG } from "../runtime/runtime.js";
 import type {
 	ExecRequest,
 	ExecResult,
@@ -56,7 +55,6 @@ import type {
 	ToolProgram,
 	NodeProgram,
 	TmuxProgram,
-	UserTmuxConfig,
 	Watcher,
 } from "../runtime/runtime.js";
 
@@ -131,9 +129,6 @@ class FakeMachine implements Runtime {
 	 * asked to run starts with the word `tmux`, so "which machine was asked" is
 	 * a question the recorded requests answer on their own.
 	 */
-	userTmuxConfig(): Promise<UserTmuxConfig> {
-		return Promise.resolve(NO_USER_TMUX_CONFIG);
-	}
 
 	claudeShell(): Promise<Readonly<Record<string, string>>> {
 		return Promise.resolve({});
@@ -248,9 +243,9 @@ function machines(): {
 		runtimes: new TerminalRuntimes({
 			settings: { config: defaultConfig() },
 			effectiveSocketName: "devhub",
-			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
 			owner: "0123456789abcdef0123456789abcdef",
+			named: () => ({ workspaces: new Set(), agents: new Set() }),
 			installDevhubCommand: async (host) => {
 				installs.push(host.id);
 			},
@@ -343,9 +338,9 @@ describe("one tmux adapter per machine", () => {
 		const runtimes = new TerminalRuntimes({
 			settings: { config: defaultConfig() },
 			effectiveSocketName: "devhub",
-			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
 			owner: "0123456789abcdef0123456789abcdef",
+			named: () => ({ workspaces: new Set(), agents: new Set() }),
 			installDevhubCommand: async (host) => {
 				installs.push(host.id);
 				await gate;
@@ -469,10 +464,10 @@ describe("the Agent pane's client", () => {
 		});
 		await surfaces
 			.sessionExists({
-				kind: "resident",
+				kind: "page",
 				machine: b.id,
 				workspaceId: "00000000-0000-4000-8000-0000000000w1",
-				residentId: "rabcd1234",
+				pageId: "rabcd1234",
 				root: "/srv/api",
 			})
 			.catch(() => undefined);
@@ -482,17 +477,19 @@ describe("the Agent pane's client", () => {
 
 describe("targets carry their machine", () => {
 	it("keeps two hosts' identical paths apart", () => {
-		const here = workspaceTarget(
+		const here = pageTarget(
 			"local",
 			"00000000-0000-4000-8000-0000000000w1",
+			"r0000000a",
 			"/srv/api",
 		);
-		const there = workspaceTarget(
+		const there = pageTarget(
 			"ssh:build.example.com",
 			"00000000-0000-4000-8000-0000000000w1",
+			"r0000000a",
 			"/srv/api",
 		);
-		expect(here).not.toEqual(there);
+		expect(sameTarget(here, there)).toBe(false);
 	});
 });
 
@@ -511,9 +508,9 @@ describe("an adapter for a machine with no tmux", () => {
 		const runtimes = new TerminalRuntimes({
 			settings: { config: defaultConfig() },
 			effectiveSocketName: "devhub",
-			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
 			owner: "0123456789abcdef0123456789abcdef",
+			named: () => ({ workspaces: new Set(), agents: new Set() }),
 			installDevhubCommand: async () => {},
 		});
 		const adapter = await runtimes.for(b);
@@ -538,22 +535,10 @@ describe("what a close confirmation is told about a Workspace's terminals", () =
 		const { a, b, runtimes } = machines();
 		const here = await runtimes.for(a);
 		const there = await runtimes.for(b);
-		const inspection = await there.inspect(
-			workspaceTarget(
-				"ssh:build.example.com",
-				"00000000-0000-4000-8000-0000000000w1",
-				"/srv/api",
-			),
-		);
-		// The fake refuses every tmux command, so this is the fail-closed path:
-		// unknown, never clean. What is asserted is the part that was missing —
-		// that the sentence names the machine that did not answer.
-		expect(inspection.process.kind).toBe("unknown");
-		const reason =
-			inspection.process.kind === "unknown"
-				? inspection.process.reason
-				: undefined;
-		expect(reason).toContain("build.example.com");
+		// The close confirmation reads the machine's PTYs (`terminalWiring`'s
+		// `inspect`). The fake refuses every tmux command, so this is the
+		// fail-closed path: a refusal, never an empty answer.
+		await expect(there.ptyList([])).rejects.toBeDefined();
 		// Only that machine was asked. A Workspace on the host must not be
 		// answered for by the tmux on this Mac.
 		expect(b.execs.length).toBeGreaterThan(0);

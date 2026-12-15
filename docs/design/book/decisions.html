@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Decided — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+    <style>
+      .field-board { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; width: 100%; padding: 8px; background: var(--chrome); }
+      .field-board .on-card { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; border-radius: var(--radius-large); background: var(--surface); --ground: var(--surface); }
+      .field-board .on-card:first-child, .field-board .on-card:nth-child(2) { flex: 1 1 100%; }
+      .field-board .on-chrome { display: flex; gap: 12px; align-items: flex-start; padding: 12px; }
+      .field-board .cap { margin-top: 4px; font-size: var(--text-caption); color: var(--secondary); }
+      .field-board .dh-setting { padding: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Decided</h1>
+      <p class="lead">A record, not part of the guideline: the choices the owner made, each with what was chosen and why. The book and <code>docs/design-language.md</code> are drawn and written with them.</p>
+      <table class="spec">
+        <tr><th>Question</th><th>Chosen</th><th>Why</th><th>Where</th></tr>
+        <tr><td><b>1. The pane’s handle</b></td><td>Icons only, on demand: a small translucent mark at the card’s top right when the pane has state (stack, shared, zoom), nothing otherwise, widening into the handle while the pointer is near that corner.</td><td>It takes no height, and a handle is not a title bar; state stays visible without the pointer.</td><td><a href="panes.html">Panes, gaps, handle</a></td></tr>
+        <tr><td><b>2. The strip with one tab</b></td><td>Always shown.</td><td>One geometry: a second tab does not move every pane by 36px.</td><td><a href="tabs.html">Tab strip and tab</a></td></tr>
+        <tr><td><b>3. A zoomed pane</b></td><td>Stays a rounded card with the gap. Zoom is said by the card’s focus edge (a lone pane has none), by the mark and by the handle’s zoom button. No control in the strip.</td><td>It reads as the focused pane grown to the whole tab, with no second geometry and no second place to look.</td><td><a href="window-zoomed.html">A zoomed pane</a></td></tr>
+        <tr><td><b>4. The default button</b></td><td>A tonal fill (ink 10%), regular weight, no visible border; one accent primary only where the keys are.</td><td>A button reads as part of its surface until it matters, and is never mistaken for a field.</td><td><a href="controls.html">Controls</a></td></tr>
+        <tr><td><b>5. Focus on the primary button</b></td><td>The same 2px accent edge as everywhere, with a 1px gap of the ground’s colour cut inside it.</td><td>One focus edge, one colour, on every control; the gap only makes it visible on an accent fill.</td><td><a href="controls.html">Controls</a></td></tr>
+      </table>
+      <h2>Open: the mark of two bound panes</h2>
+      <p>Two panes bound into one unit (an Editor window and its Markdown preview) show it by a tie across the gap between them; see <a href="panes.html">Panes, gaps, handle</a>. The shape is the same in all three candidates: the gap’s 8px across, 24 long, in the middle, touching both cards. They differ in colour.</p>
+      <div class="grid" data-cols="3"><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:150px;padding:8px;background:var(--chrome)"><script>DH.put(DH.split("row",[DH.pane(DH.editor({lines:4}),{focused:true}),DH.pane(DH.preview())],{bound:true}))</script></div></div><figcaption><b>A. Yellow, a token of its own (recommended).</b> <code>--bond</code>. Seen at a glance in both themes (3.4:1 on the chrome in light, 12.2:1 in dark). One more colour with one meaning.</figcaption></figure><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:150px;padding:8px;background:var(--chrome)"><script>DH.put(DH.split("row",[DH.pane(DH.editor({lines:4}),{focused:true}),DH.pane(DH.preview())],{bound:"ink"}))</script></div></div><figcaption><b>B. The ink.</b> <code>--secondary</code>. No new colour and the strongest contrast in the light theme, but it reads as a scroll thumb or a resize grip: structure, not a bond.</figcaption></figure><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:150px;padding:8px;background:var(--chrome)"><script>DH.put(DH.split("row",[DH.pane(DH.editor({lines:4}),{focused:true}),DH.pane(DH.preview())],{bound:"fused"}))</script></div></div><figcaption><b>C. Fused.</b> The cards’ own ground, so the two cards are one shape. No new colour, but 1.13:1 on the chrome in light and 1.06:1 in dark: it is not seen.</figcaption></figure></div>
+      <p><b>Recommended: A.</b> It is the only one that is both seen and read as a bond. Its cost is a colour near the warning’s in the light theme (<code>--severity-warning</code> is a darker amber); they are kept apart by where they appear: a warning is an icon on its wash on a surface, the tie is a bare shape in a gap. If no new colour is wanted, B.</p>
+
+      <h2>Decided: the Orchestrator’s plan stays the graph the app has</h2>
+      <p>A dense list with a dependency rail and a redesigned node view were both drawn and both rejected. Dependencies are a graph, not a tree, and a nested list cannot say that; the view has to show at a glance what is worked on now, what waits behind it and what each task depends on, which is what the app’s graph does. <b>The plan is restyled, not restructured</b>: same layout, same node contents, same lines, same counts, drawn with the language’s tokens and primitives. See <a href="residents.html">Residents</a> and <a href="window-locked.html">A locked tab</a>.</p>
+      <h2>Decided: the plan shows no deadlines, and its details show less</h2>
+      <p>A deadline, an estimate, a latest finish and every flag derived from them (期限超過, 間に合わない, 遅れ気味, a gate’s 予定) are shown nowhere: not in a node, the details, the counts or the Sidebar. They stay data the leader plans priority with. A task’s details hold only its Workspace, its Agent, its Issue, the pull requests tied to it, the question when it asks, and the composer; an absent value is not listed. See <a href="residents.html">Residents</a>, “Orchestrator plan”.</p>
+      <h2>Decided: the critical path, the pin, the ripple, the flags</h2>
+      <table class="spec">
+        <tr><th>What</th><th>Decision</th></tr>
+        <tr><td><b>The critical path</b></td><td>Not drawn. The graph shows it by its shape; nothing is added.</td></tr>
+        <tr><td><b>A pinned task</b></td><td>As the app has it. The pin at the node’s corner shows when the task is pinned or while the pointer is over the node; the details’ head keeps the toggle; it is not one of the details’ chips. A pinned node always has the yellow edge, because a pinned task runs even while the Orchestrator is off. The colour is its own token, <code>--pinned</code>, not <code>--bond</code>: the bond’s yellow means a tie between two panes.</td></tr>
+        <tr><td><b>The ripple on a node that asks</b></td><td>Stays, animated: 2.4s, a 2px ring that fades 8px out, all nodes in step; none under reduced motion.</td></tr>
+        <tr><td><b>Flags on a node</b></td><td>Only キュー待ち. 後片付け保留, 範囲の衝突, the void-gate flag and the “+N” overflow go.</td></tr>
+        <tr><td><b>The details’ composer</b></td><td>The conversation’s composer without the model, effort and permission pickers.</td></tr>
+        <tr><td><b>A gate</b></td><td>As drawn, with its check line (last checked → next) when DevHub cannot check it itself.</td></tr>
+      </table>
+      <h2>Decided: no attribute rows in the details, and the counts are status items</h2>
+      <p>The label and value list is gone from the system; nothing else used it. A task’s details say its Workspace and Agent with place chips (the app’s <code>DevhubLink</code> chip, one primitive) and its Issue and pull requests with item links (the app’s item row set in a line). The counts lose their second row (待機, 未読込, ゲート, 放置) and are the plan’s items in the window’s status bar. See <a href="statusbar.html">Status bar</a> and <a href="residents.html">Residents</a>.</p>
+      <p>Left as the app has it, not decided: other Agents’ status marks in a node’s head.</p>
+
+      <h2>Decided: one status bar for the window</h2>
+      <p>A status line inside a split pane is hard to read, so there is one bar. Each page registers its items and the bar shows those of the page that has the keys: the Editor’s line, the plan’s counts, mode and GitHub, a conversation’s switches. No pane has a status line and no page a bar at its top; the bar that floated at a pane’s top left as the handle’s pair is gone. It is drawn on the chrome at the window’s bottom edge, 24 high, 32 from the lowest card’s bottom edge to the window’s; a card (one, or two small ones) was drawn and not taken. It is always there at one height, so no pane changes size when the keys go from one kind of page to another. A page that has modes puts its mode first on the left: the Editor’s, and a terminal’s (its scrollback mode), which then says its title. See <a href="statusbar.html">Status bar</a>.</p>
+
+      <h2>Decided: the focused pane’s edge turns to the accent, 1px</h2>
+      <p>Of five forms (an edge with a glow, a lift, the others receding, a bar on one edge, the 2px line inside the card) the owner chose the plainest: the card’s own edge turns to <code>--focus-ring</code> at 1px, drawn on the edge outside the card, and nothing else. No glow, nothing inside the card. A zoomed pane wears the same; a lone unzoomed pane has no focus edge. See <a href="panes.html">Panes</a>.</p>
+      <style>
+        .focus-board { display: flex; flex-direction: column; gap: 8px; }
+        .focus-board .dh { display: flex; width: 100%; padding: 8px; background: var(--chrome); }
+      </style>
+      <div id="focus"></div>
+      <script>
+        {
+          const { split, pane, term, editor, conversation, browser } = DH;
+          const four = split("row", [
+            split("column", [pane(term("logs")), pane(conversation({ done: true }))]),
+            split("column", [pane(editor({ lines: 6, current: 2 }), { focused: true }), pane(browser({}))]),
+          ]);
+          const two = split("row", [pane(browser({})), pane(term("git"), { focused: true })]);
+          const lone = pane(editor({ lines: 3, current: 1 }), { zoomed: true });
+          document.getElementById("focus").innerHTML =
+            `<figure><div class="stage focus-board" data-pad="none"><div class="dh" style="height:380px">${four}</div><div class="dh" style="height:150px">${two}</div><div class="dh" style="height:110px">${lone}</div></div><figcaption>Four panes with the Editor focused; a white web page beside the focused terminal; a zoomed pane alone.</figcaption></figure>`;
+        }
+      </script>
+      <table class="spec">
+        <tr><th>Measured</th><th>Light</th><th>Dark</th></tr>
+        <tr><td>The edge against the chrome (its outer side, always)</td><td class="num">6.7:1</td><td class="num">10.1:1</td></tr>
+        <tr><td>The edge against the card’s surface (its inner side)</td><td class="num">7.6:1</td><td class="num">9.6:1</td></tr>
+        <tr><td>The edge against a white web page (its inner side, where the page runs to the card’s edge)</td><td class="num">7.6:1</td><td class="num">2.0:1</td></tr>
+        <tr><td>Pixels inside the card</td><td class="num">0</td><td class="num">0</td></tr>
+      </table>
+
+      <h2>Decided: one picker, with a preview; the sheet from the top goes</h2>
+      <p>The list control is already one in the app; its two hosts are not. The Editor’s panel with its preview becomes the shell’s one picker for everything chosen from a list, extensions’ quick picks included, and the sheet that drops from the window’s top is deleted, not aligned. The preview is general: what the current row is, by its kind. Sheets that are not lists (close confirmation, worktree close, trust review, injection review, rename) are dialogs; the chord help is the keys float. See <a href="pickers.html">Pickers</a>; the language’s picker section maps every sheet, and the plan’s step 7 lists what the person would notice.</p>
+      <table class="spec">
+        <tr><th>Open with this decision</th><th>Default</th></tr>
+        <tr><td><b>Return in a dialog that destroys something.</b> Today a confirmation is a list whose first row is the safe answer, so Return is safe.</td><td>Kept: in such a dialog Return takes the safe button; the destroying one is pressed or reached by Tab.</td></tr>
+        <tr><td><b>The theme picker.</b> The window itself is its preview.</td><td>The list alone; the window takes the theme under the current row, as today.</td></tr>
+        <tr><td><b>A page that is expensive to show still</b> (a browser pane’s web page, a terminal).</td><td>The page’s last picture, where DevHub holds one; otherwise no preview for that row.</td></tr>
+      </table>
+      <h2>Open: where smooth motion meets another rule</h2>
+      <p>Every change is shown changing (<a href="motion.html">Motion, played</a>; the language’s section 11 lists each one). These are the places where that meets a rule that already stands. Each has a default, which the implementation follows until it is answered.</p>
+      <table class="spec">
+        <tr><th>Question</th><th>The conflict</th><th>Default</th></tr>
+        <tr><td><b>A selection moved by a key</b></td><td><code>docs/motion.md</code> rule 5 draws a selection in the frame it happens; “no cut” wants it shown changing.</td><td>Both: the new row has its ground in the first frame, and the old row’s ground fades out over <code>--motion-fast</code>.</td></tr>
+        <tr><td><b>A terminal’s content</b></td><td>Cells are never animated, but a pane that is split, closed or zoomed must not cut.</td><td>As <code>docs/pane-motion.md</code>: the card’s clip and the whole grid travel; no cell is ever tweened, and output that arrives during the motion is drawn at once.</td></tr>
+        <tr><td><b>Typing</b></td><td>A composer that grows by a line, a filtered list and a field’s text change with each key.</td><td>Nothing a typed character causes is animated except what follows it (the transcript above the composer, 167ms). The composer’s own height, the list’s rows and the text land at once.</td></tr>
+        <tr><td><b>A browser pane in a pane motion</b></td><td>Its page is a native view (<code>WebContentsView</code>) that the page’s CSS cannot move; setting its bounds every frame resizes the web page every frame.</td><td>For the motion’s length the view is replaced by a still of itself that travels with the card; the live view is put at its final bounds on the last frame. If the still is not ready within 50ms, that pane moves at once and the others still animate.</td></tr>
+        <tr><td><b>A float over a browser pane</b></td><td>The same native view lies over DevHub’s own drawing.</td><td>Unchanged from today’s handling; a float’s arrival and leaving are DevHub’s drawing and animate as anywhere.</td></tr>
+        <tr><td><b>A theme change</b></td><td><code>docs/motion.md</code>: the new colours land in one frame.</td><td>Kept as the one stated cut: fading every colour at once makes every surface move together, and it is rare.</td></tr>
+        <tr><td><b>The pane handle’s width</b></td><td>The language animates its width; rule 4 allows only transform and opacity.</td><td>A fourth listed exception: the handle is absolutely placed and moves nothing else.</td></tr>
+        <tr><td><b>The plan’s lines</b></td><td>A line is inside an SVG, which must not be transformed.</td><td>Two drawings cross-fade over the nodes’ glide; no line bends from one shape to another.</td></tr>
+        <tr><td><b>Motions off the tokens today</b></td><td>A dialog arrives in 140 / 160ms ease-out and a Sidebar row leaves in 180ms ease-in.</td><td>They move onto <code>--motion-base</code> with <code>--ease-enter</code> / <code>--ease-exit</code>.</td></tr>
+      </table>
+      <h2>Proposed: calmer tab group colours</h2>
+      <p>The six group colours were far more saturated than anything else in the language. The proposed values keep each hue and about halve its chroma; they are applied in the book. The former values are the alternative.</p>
+      <table class="spec">
+        <tr><th>Token</th><th>Proposed (light, dark)</th><th>On the strip’s ground</th><th>Former (light, dark)</th><th>On the strip’s ground</th></tr>
+        <tr><td><code>--group-1</code> violet</td><td class="num">#6a5988, #beaedf</td><td class="num">6.2, 9.1</td><td class="num">#6f42c1, #b392f0</td><td class="num">6.5, 7.3</td></tr>
+        <tr><td><code>--group-2</code> teal</td><td class="num">#356d73, #8cc2c9</td><td class="num">5.9, 9.5</td><td class="num">#0b7285, #56c8d8</td><td class="num">5.6, 9.4</td></tr>
+        <tr><td><code>--group-3</code> rose</td><td class="num">#845169, #dba5be</td><td class="num">6.2, 9.0</td><td class="num">#a8327a, #f08cc4</td><td class="num">6.2, 8.2</td></tr>
+        <tr><td><code>--group-4</code> olive</td><td class="num">#5b6a40, #aebf94</td><td class="num">5.9, 9.5</td><td class="num">#5c6b00, #b5c240</td><td class="num">5.9, 9.5</td></tr>
+        <tr><td><code>--group-5</code> brown</td><td class="num">#7f5a3c, #d6af90</td><td class="num">6.1, 9.2</td><td class="num">#8a4b1f, #d9a066</td><td class="num">6.8, 8.1</td></tr>
+        <tr><td><code>--group-6</code> slate</td><td class="num">#5b646f, #afb9c3</td><td class="num">6.0, 9.3</td><td class="num">#4a5a6a, #a9b8c6</td><td class="num">7.1, 9.2</td></tr>
+      </table>
+      <p>Chroma (OKLCH) goes from 0.03–0.19 to 0.02–0.08 in light and from 0.03–0.15 to 0.02–0.07 in dark. The cost is distance between neighbours: the smallest difference between two of the six (OKLab) falls from 0.079 to 0.048 in light and from 0.086 to 0.045 in dark, so two groups are closer than before, and a group is still named by its chip.</p>
+      <h2>Decided: a field is a well with a quiet edge</h2>
+      <p>A default button is a tonal fill with no border; a field beside it as a strong hairline box looked out of place. Of three forms (a well alone, a well with a quiet edge, the hairline box) the owner chose the second, and it is now the one field form everywhere: fields, selects, search, the browser’s address, the composer. See <a href="controls.html">Controls</a>.</p>
+      <div id="fields"></div>
+      <table class="spec">
+        <tr><th>Measured</th><th>Light: card / chrome / float</th><th>Dark: card / chrome / float</th></tr>
+        <tr><td>The well (<code>--field</code>, ink 5%) against its ground</td><td class="num">1.10 / 1.10 / 1.10</td><td class="num">1.09 / 1.07 / 1.11</td></tr>
+        <tr><td>The well against a tonal button (ink 10%)</td><td class="num">1.10 / 1.11 / 1.10</td><td class="num">1.10 / 1.09 / 1.11</td></tr>
+        <tr><td>The edge (<code>--line</code>) against the ground</td><td class="num">1.45 / 1.44 / 1.45</td><td class="num">1.46 / 1.41 / 1.50</td></tr>
+      </table>
+      <p>The edge is what makes an empty field read as a place to type and what tells it from a button (a button never has one); the chevron tells a select from both. Hover strengthens the edge to <code>--line-strong</code>; focus is the one focus edge; invalid is the edge in the error’s colour with a note under it; disabled is the well at 3% with a <code>--line-soft</code> edge and tertiary ink.</p>
+
+      <h2>Settled earlier</h2>
+      <ul>
+        <li><b>The gap is 8px</b>, the inset, so that a card’s edge is on the same line as a tab’s and a row’s box.</li>
+        <li><b>Corners are 10px</b> (<code>--radius-large</code>), the radius of every panel. They need 3px of inset to clear text; pages have 8.</li>
+        <li><b>The Sidebar is the chrome, not a card.</b> Only pages are cards.</li>
+        <li><b>Rounded web content</b> depends on the native view taking a border radius: to verify on the Electron version in use.</li>
+      </ul>
+    </main>
+    <script>
+      {
+        const { icon, iconButton } = DH;
+        const f = (text, state, o = {}) =>
+          `<div><div class="dh-field"${state ? ` data-state="${state}"` : ""} style="width:${o.w || 124}px">${o.lead ? icon(o.lead) : ""}<span>${text}</span>${o.select ? icon("down") : ""}</div>${o.note ? `<div class="dh-field-note" data-is="error">${o.note}</div>` : ""}<div class="cap">${o.cap || ""}</div></div>`;
+        const board = (variant, title) =>
+          `<h3>${title}</h3><div class="stage" data-pad="none"><div class="dh field-board">` +
+          `<div class="on-card">` +
+          f("", "", { cap: "Empty" }) + f("~/src/devhub", "", { cap: "Filled" }) + f("~/src/devhub", "hover", { cap: "Hover" }) + f("~/src/devhub", "focus", { cap: "Focus" }) + f("~/src/devhub", "disabled", { cap: "Disabled" }) + f("", "disabled", { cap: "Disabled, empty" }) + f("/opt/bin/zsh", "error", { cap: "Invalid", note: "Not executable." }) +
+          `</div>` +
+          `<div class="on-card" style="display:block"><div class="dh-setting"><div>等幅フォント</div><div class="dh-field" style="width:180px"><span>SF Mono</span></div></div><div class="dh-setting"><div>テーマ</div><div class="dh-field" style="width:180px"><span>システムに合わせる</span>${icon("down")}</div></div><div class="dh-setting"><div>シェル</div><div class="dh-field" style="width:180px"><span></span></div><button class="dh-btn">選ぶ…</button></div></div>` +
+          `<div class="on-chrome">${f("", "", { lead: "search", w: 160, cap: "On the chrome, empty" })}${f("tabStrip", "", { lead: "search", w: 160, cap: "Filled" })}<button class="dh-btn">Open Settings</button></div>` +
+          `<div class="dh dh-float" data-shape="panel" style="padding:20px;width:300px"><div class="dh-dialog-title">タブの名前</div><div class="dh-field" data-state="focus" style="margin-bottom:20px"><span>design-spec</span></div><div class="dh-dialog-actions"><button class="dh-btn">キャンセル</button><button class="dh-btn" data-kind="default">変更する</button></div></div>` +
+          `<div class="on-card" style="display:block;width:360px"><div class="dh-composer"><span>Keep the strip’s line out, and update the guard.<br />Then run the suite again.</span><div class="dh-composer-bar"><button class="dh-btn" data-kind="quiet">${icon("agent")}Fable 5.2</button><span class="dh-grow"></span><button class="dh-hit dh-iconbtn" data-kind="send" data-ready>${icon("send")}</button></div></div></div>` +
+          `<div class="on-card" style="display:block;width:360px;padding:0"><div class="dh-toolbar" style="border:0">${iconButton("back")}${iconButton("reload")}<div class="dh-field">${icon("lock")}<span>localhost:5173/settings.html</span></div>${iconButton("more")}</div></div>` +
+          `</div></div>`;
+        document.getElementById("fields").innerHTML =
+          board("", "The field, in its places");
+      }
+    </script>
+  </body>
+</html>

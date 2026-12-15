@@ -260,6 +260,7 @@ function run(
 export const global = defineEx({
   name: "global",
   title: "パターンに一致する行ごとにコマンドを実行する",
+  english: "Run a command on each line matching a pattern",
   abbrev: "g",
   range: true,
   bang: true,
@@ -272,6 +273,7 @@ export const global = defineEx({
 export const vglobal = defineEx({
   name: "vglobal",
   title: "パターンに一致しない行ごとにコマンドを実行する",
+  english: "Run a command on each line not matching a pattern",
   abbrev: "v",
   range: true,
   args: "raw",

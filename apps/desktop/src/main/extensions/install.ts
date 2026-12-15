@@ -29,7 +29,7 @@ import {
 import { join } from "node:path";
 import { EXTENSION_NAME } from "../../model/config.js";
 import {
-	describeProblems,
+	manifestRefusal,
 	parseManifest,
 	type ExtensionManifest,
 	type ManifestResult,
@@ -171,7 +171,7 @@ export function validateAsset(
 	const parsed = parseManifest(new TextDecoder().decode(manifestFile.bytes));
 	if (!parsed.ok) {
 		throw new InstallRefused(
-			`${repository} ${tag}: ${describeProblems(parsed.problems)}`,
+			manifestRefusal(parsed.problems, `${repository} ${tag}`),
 			"invalid",
 		);
 	}

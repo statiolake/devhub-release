@@ -247,11 +247,21 @@ export function PathLink({
   const cwd = useAgentCwd();
   const asked = useFileOf(candidate.path);
   const file = resolved ?? asked;
-  const { openFile, openFileIn, reportFailure, showContextMenu, copyText } =
-    useConversationActions();
+  const {
+    openFile,
+    glanceFile,
+    openFileIn,
+    reportFailure,
+    showContextMenu,
+    copyText,
+  } = useConversationActions();
   if (typeof file !== "string") return <>{children}</>;
-  const open = () =>
-    openFile(file, candidate.range).catch((error: unknown) => {
+  // Alt held: over this pane, to glance at it (`glanceFile`).
+  const open = (over = false) =>
+    (over && glanceFile !== undefined
+      ? glanceFile(file, candidate.range)
+      : openFile(file, candidate.range)
+    ).catch((error: unknown) => {
       // The file has gone since the link was drawn: ask again, so the
       // word goes back to plain text rather than staying a link that
       // fails the same way every time it is followed.
@@ -261,7 +271,7 @@ export function PathLink({
   const menu = linkMenuHandlers(
     () =>
       fileMenu(file, candidate.range, {
-        open,
+        open: () => open(),
         copyText,
         ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
       }),
@@ -275,13 +285,15 @@ export function PathLink({
       // where this file opens.
       href="#"
       className="conversation-path-link"
+      // Where it leads, for the status bar's hint (`statusBar/linkHint.ts`).
+      data-destination={`${file}${rangeSuffix(candidate.range)}`}
       title={`${file}${rangeSuffix(candidate.range)} をエディタで開く`}
       onClick={(event) => {
         // In a tool call's row too: the link is followed, the row stays as
         // it was.
         event.preventDefault();
         event.stopPropagation();
-        void open();
+        void open(event.altKey);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}
@@ -355,6 +367,7 @@ function UngatedFileLink({
   const {
     resolvePaths,
     openFile,
+    glanceFile,
     openFileIn,
     reportFailure,
     showContextMenu,
@@ -374,14 +387,17 @@ function UngatedFileLink({
     );
     return undefined;
   };
-  const open = async () => {
+  const open = async (over = false) => {
     const path = await found();
-    if (path !== undefined) await openFile(path, candidate.range);
+    if (path === undefined) return;
+    if (over && glanceFile !== undefined)
+      await glanceFile(path, candidate.range);
+    else await openFile(path, candidate.range);
   };
   const menu = linkMenuHandlers(
     () =>
       fileMenu(found, candidate.range, {
-        open,
+        open: () => open(),
         copyText,
         named: candidate.path,
         ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
@@ -393,11 +409,12 @@ function UngatedFileLink({
     <a
       href="#"
       className="conversation-path-link"
+      data-destination={`${candidate.path}${rangeSuffix(candidate.range)}`}
       title={`${candidate.path}${rangeSuffix(candidate.range)} をエディタで開く`}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        void open().catch(reportFailure);
+        void open(event.altKey).catch(reportFailure);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}

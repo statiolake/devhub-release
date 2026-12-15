@@ -83,9 +83,9 @@ export interface CommentsPorts {
 	browser(workspaceId: string): WorkspaceBrowserImpl;
 	/** A Workspace's browser, only if it is made. */
 	existing(workspaceId: string): WorkspaceBrowserImpl | undefined;
-	/** Tell the Workspace's right area what it draws. */
+	/** Tell the Workspace's page host what it draws. */
 	publish(workspaceId: string): void;
-	/** Show the Workspace's right area on ブラウザ, the keys in its chrome. */
+	/** Show the Workspace's page host on ブラウザ, the keys in its chrome. */
 	showChrome(workspaceId: string): void;
 	/** The Agent comments go to: the one last selected in the Workspace, else its only one. */
 	target(

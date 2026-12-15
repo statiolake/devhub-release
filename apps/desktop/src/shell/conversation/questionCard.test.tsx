@@ -140,12 +140,16 @@ describe("a question whose options carry previews", () => {
     expect(row(/Sidebar/)).toHaveAttribute("data-picked");
     expect(row(/Tabs/)).toHaveAttribute("data-picked");
     expect(row(/Neither/)).not.toHaveAttribute("data-picked");
+    // A chosen row is the current one, with a check at its end.
+    expect(row(/Tabs/)).toHaveClass("mac-list-row");
+    expect(row(/Tabs/)).toHaveAttribute("data-current");
     expect(
-      row(/Tabs/).querySelector(".conversation-question-mark"),
-    ).toHaveTextContent("✓");
+      row(/Tabs/).querySelector(".conversation-question-mark svg"),
+    ).not.toBeNull();
+    expect(row(/Neither/)).not.toHaveAttribute("data-current");
     expect(
-      row(/Neither/).querySelector(".conversation-question-mark"),
-    ).toHaveTextContent("");
+      row(/Neither/).querySelector(".conversation-question-mark svg"),
+    ).toBeNull();
     // Its description is one quiet line under the label.
     expect(
       row(/Sidebar/).querySelector(".conversation-question-description"),
@@ -183,9 +187,7 @@ describe("a question whose options carry previews", () => {
     expect(row).not.toHaveAttribute("data-filled");
     fireEvent.change(field, { target: { value: "Grid" } });
     expect(row).toHaveAttribute("data-filled");
-    expect(row.querySelector(".conversation-question-mark")).toHaveTextContent(
-      "✓",
-    );
+    expect(row.querySelector(".conversation-question-mark svg")).not.toBeNull();
   });
 
   it("answers with what was written in Other", async () => {

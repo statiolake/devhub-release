@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { currentWindow, emptySession, type Session } from "../../session/model";
+import { currentWindow, type Session } from "../../session/model";
 import { openPath } from "../../session/open";
-import { tabWindows, currentTabPage } from "../../session/model";
+import { oneWindow } from "../../core/testing/tree";
 import { splitPath, type PickerItem } from "./model";
 import { bufferItems, openIn, openItem } from "./pickers";
 
@@ -13,10 +13,10 @@ describe("the Editor's candidates", () => {
     expect(splitPath("c.ts")).toEqual(["c.ts", ""]);
   });
 
-  it("opens to the side in a split to the left, the other way in one above", () => {
+  it("opens with Command in a split to the right, with Command and Shift in one below", () => {
     expect(openIn({ split: false, alternate: false })).toBe("window");
-    expect(openIn({ split: true, alternate: false })).toBe("left");
-    expect(openIn({ split: false, alternate: true })).toBe("above");
+    expect(openIn({ split: false, alternate: true })).toBe("right");
+    expect(openIn({ split: true, alternate: false })).toBe("below");
   });
 });
 
@@ -25,7 +25,7 @@ const open = (s: Session, path: string): Session =>
 
 describe("the buffers source", () => {
   it("lists the alternate buffer first and the current one last", () => {
-    let s = emptySession("/work").session;
+    let s = oneWindow();
     s = open(s, "a.ts");
     s = open(s, "b.ts");
     s = open(s, "c.ts");
@@ -39,22 +39,36 @@ describe("the buffers source", () => {
 });
 
 describe("opening an item", () => {
-  it("opens a file in the current window, or in a split to the left or above", () => {
-    const s = emptySession("/work").session;
+  it("opens a file in the current window, or in a split to the right or below", () => {
+    const s = oneWindow();
     const here = openItem(s, file("src/x.ts"), "window").session;
     expect(here.buffers.get(currentWindow(here).buffer)?.path).toBe(
       "/work/src/x.ts",
     );
-    expect(tabWindows(currentTabPage(here))).toHaveLength(1);
-    const split = openItem(s, file("src/x.ts"), "left").session;
-    expect(tabWindows(currentTabPage(split))).toHaveLength(2);
-    expect(split.buffers.get(currentWindow(split).buffer)?.path).toBe(
-      "/work/src/x.ts",
-    );
+    expect(here.windows.size).toBe(1);
+    const split = openItem(s, file("src/x.ts"), "right");
+    // The tree makes the new place's window on the file's buffer.
+    const buffer = [...split.session.buffers.values()].find(
+      (one) => one.path === "/work/src/x.ts",
+    )?.number;
+    expect(split.effects).toContainEqual({
+      type: "pane",
+      words: [
+        "split",
+        "right",
+        "--of",
+        "editor:1",
+        "--kind",
+        "editor",
+        "--buffer",
+        String(buffer),
+        "--focus",
+      ],
+    });
   });
 
   it("shows a buffer by its number; one that went is E86", () => {
-    let s = emptySession("/work").session;
+    let s = oneWindow();
     s = open(s, "a.ts");
     s = open(s, "b.ts");
     const [first] = bufferItems(s);

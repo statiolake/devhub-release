@@ -74,13 +74,17 @@ import {
 import { OPENCODE_FORK_ARG } from "../resume.js";
 import {
 	RESTART_MARK,
-	RESTARTED,
 	type AdapterStep,
 	type ConversationCommand,
 	type ProtocolAdapter,
 	type RewindPlan,
 	type SettingName,
 } from "../protocolAdapter.js";
+import {
+	NOTICE_WORDS,
+	noticeDetail,
+	type NoticeWords,
+} from "../../../../model/noticeWords.js";
 
 /** The ACP version DevHub speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -543,7 +547,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			throw new Error(`${this.name} has no session open yet`);
 		}
 		const session = this.session;
-		return this.step(() => {
+		return this.step(undefined, () => {
 			if (which === "mode") {
 				this.call("session/set_mode", { sessionId: session, modeId: id });
 			} else {
@@ -625,12 +629,12 @@ export class AcpAdapter implements ProtocolAdapter {
 		return { kind: "restart", session: [], mark: [RESTART_MARK] };
 	}
 
-	sent(line: string): AdapterStep {
-		return this.step(() => this.noteSent(line));
+	sent(line: string, at?: number): AdapterStep {
+		return this.step(at, () => this.noteSent(line));
 	}
 
-	received(line: string): AdapterStep {
-		return this.step(() => {
+	received(line: string, at?: number): AdapterStep {
+		return this.step(at, () => {
 			try {
 				this.dispatch(line);
 			} catch (error: unknown) {
@@ -677,11 +681,15 @@ export class AcpAdapter implements ProtocolAdapter {
 			`[devhub] ${this.name}: a "${kind}" line does not fold into the transcript, skipped; the conversation goes on: ${error.message}`,
 		);
 		const key = `invariant/${kind}`;
-		const words = `${this.name} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`;
-		if (!this.noticed.has(key)) {
-			this.noticed.add(key);
-			this.notice("warning", words, raw);
-		}
+		if (this.noticed.has(key)) return;
+		this.noticed.add(key);
+		this.notice(
+			"warning",
+			NOTICE_WORDS.skipped(this.agent),
+			`${this.name} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`,
+			raw,
+			true,
+		);
 	}
 
 	private refuseIfSpent(): void {
@@ -700,11 +708,20 @@ export class AcpAdapter implements ProtocolAdapter {
 		}
 	}
 
-	private step(work: () => void): AdapterStep {
+	/**
+	 * The instant of the line being folded, in ms since the epoch: the CLI's
+	 * own time for it if it gave one, else when DevHub read or wrote it;
+	 * undefined for a line read back that carries no time. What an instant in
+	 * the transcript is taken from, and nothing else is.
+	 */
+	private lineAt: number | undefined;
+
+	private step(at: number | undefined, work: () => void): AdapterStep {
 		this.refuseIfSpent();
 		this.spent = true;
 		this.events = [];
 		this.writes = [];
+		this.lineAt = at;
 		work();
 		this.spent = false;
 		return { events: this.events, replies: this.writes };
@@ -730,14 +747,19 @@ export class AcpAdapter implements ProtocolAdapter {
 			console.warn(`[devhub] ${this.name}: ${broke}`);
 			this.notice(
 				"error",
-				`${this.name} に書き込んだメッセージの DevHub 側の記録が壊れました: ${broke}`,
+				NOTICE_WORDS.ledgerBroke(this.agent),
+				`${this.name}: ${broke}`,
 				undefined,
 			);
 		}
 	}
 
 	private setState(state: ConversationState): void {
-		this.emit({ type: "state", state });
+		this.emit({
+			type: "state",
+			state,
+			...(this.lineAt === undefined ? {} : { at: this.lineAt }),
+		});
 	}
 
 	private call(method: ClientMethod, params: unknown): void {
@@ -755,11 +777,21 @@ export class AcpAdapter implements ProtocolAdapter {
 		return entryId(`${prefix}/${String(this.entries)}`);
 	}
 
+	/**
+	 * Says `words` in the transcript. `said` is the program's account of it
+	 * (DevHub's own, or the agent's text) and `raw` the event: the notice's
+	 * detail, never drawn; `said` is logged unless it is only information.
+	 */
 	private notice(
 		level: "info" | "warning" | "error",
-		words: string,
-		raw: JsonValue | undefined,
+		words: NoticeWords,
+		said: string | undefined,
+		raw?: JsonValue,
+		/** The caller logged it already, in its own words. */
+		logged = false,
 	): void {
+		if (said !== undefined && level !== "info" && !logged)
+			console.warn(`[devhub] ${said}`);
 		this.endStreaming();
 		this.emit({
 			type: "entry",
@@ -768,21 +800,35 @@ export class AcpAdapter implements ProtocolAdapter {
 				id: this.nextId("notice"),
 				parent: null,
 				level,
-				text: words,
-				raw,
+				text: words.text,
+				...(words.quoted === undefined ? {} : { quoted: words.quoted }),
+				detail: noticeDetail(said, raw),
 			},
 		});
 	}
 
 	private noticeOnce(
 		key: string,
-		words: string,
+		words: NoticeWords,
+		said: string | undefined,
 		raw: JsonValue | undefined,
 		level: "info" | "warning" = "info",
 	) {
 		if (this.noticed.has(key)) return;
 		this.noticed.add(key);
-		this.notice(level, words, raw);
+		this.notice(level, words, said, raw);
+	}
+
+	/** The agent, as the transcript's sentences name it. */
+	private get agent(): string {
+		switch (this.options.kind) {
+			case "cursor":
+				return "Cursor";
+			case "opencode":
+				return "OpenCode";
+			default:
+				return this.agentName ?? "エージェント";
+		}
 	}
 
 	private get cursor(): boolean {
@@ -892,7 +938,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			const send = String(id);
 			this.prompt = send;
 			this.prompts += 1;
-			this.turnStarted = Date.now();
+			this.turnStarted = this.lineAt;
 			this.endStreaming();
 			const prompt = field(params, "prompt");
 			const blocks = Array.isArray(prompt) ? prompt : [];
@@ -956,6 +1002,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		} catch {
 			return this.noticeOnce(
 				"line",
+				NOTICE_WORDS.unread(this.agent),
 				`${this.name} printed a line that is not JSON; DevHub read past it.`,
 				line.slice(0, 2000),
 			);
@@ -987,6 +1034,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			if (!(error instanceof Unreadable)) throw error;
 			this.noticeOnce(
 				`shape/${error.message}`,
+				NOTICE_WORDS.unread(this.agent),
 				`${this.name} sent something DevHub does not read at \`${error.message}\`; DevHub read past it.`,
 				message,
 			);
@@ -1025,7 +1073,8 @@ export class AcpAdapter implements ProtocolAdapter {
 		this.endStreaming();
 		this.dropPrompt("restart");
 		this.emit({ type: "restarted" });
-		if (session === undefined) this.notice("info", RESTARTED, undefined);
+		if (session === undefined)
+			this.notice("info", NOTICE_WORDS.restarted(), undefined, undefined);
 		this.cli = newCliScope();
 		if (session !== undefined) {
 			this.reopen = { how: "load", session };
@@ -1076,7 +1125,8 @@ export class AcpAdapter implements ProtocolAdapter {
 		this.rewinding = undefined;
 		this.notice(
 			"warning",
-			`OpenCode を巻き戻せませんでした: ${reason || "セッションのフォークに失敗しました"}。何も取り消していません。`,
+			NOTICE_WORDS.rewindFailed(this.agent),
+			`${this.name} could not rewind: ${reason || "the session fork failed"}`,
 			undefined,
 		);
 	}
@@ -1216,6 +1266,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			// new session is begun, and said so.
 			this.notice(
 				"warning",
+				NOTICE_WORDS.sessionNotCarried(this.agent),
 				`${this.name} cannot go on with session ${session}: it did not advertise \`${how === "resume" ? "session/resume" : "session/load"}\`. A new session was begun; the conversation above is not in it.`,
 				undefined,
 			);
@@ -1263,7 +1314,14 @@ export class AcpAdapter implements ProtocolAdapter {
 				});
 				return;
 			case "session/prompt":
-				this.notice("error", auth ? `${words}. ${this.signIn}` : words, error);
+				this.notice(
+					"error",
+					auth
+						? NOTICE_WORDS.signedOut(this.agent, words)
+						: NOTICE_WORDS.agentError(this.agent, words),
+					auth ? `${words}. ${this.signIn}` : words,
+					error,
+				);
 				this.endTurn(key, "failed", undefined, words);
 				// The provider refused the turn for want of a sign-in: the same
 				// stop as one at the session's opening, which Retry gets past
@@ -1284,7 +1342,8 @@ export class AcpAdapter implements ProtocolAdapter {
 				this.cli.asked.delete(key);
 				this.notice(
 					"warning",
-					`${this.name} が設定を拒否しました: ${words}`,
+					NOTICE_WORDS.operationRefused(this.agent, words),
+					`${this.name} refused the setting: ${words}`,
 					error,
 				);
 				return;
@@ -1344,9 +1403,9 @@ export class AcpAdapter implements ProtocolAdapter {
 								: undefined),
 				usage: turnUsage,
 				durationMs:
-					this.turnStarted === undefined
+					this.turnStarted === undefined || this.lineAt === undefined
 						? undefined
-						: Math.max(0, Date.now() - this.turnStarted),
+						: Math.max(0, this.lineAt - this.turnStarted),
 				limit: undefined,
 				// One prompt, one turn: it answers the prompt that started it.
 				answers: [send],
@@ -1449,6 +1508,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		);
 		this.noticeOnce(
 			`request/${method}`,
+			NOTICE_WORDS.requestRefused(this.agent),
 			`${this.name} asked DevHub for \`${method}\`, which DevHub does not offer; it was refused.`,
 			message,
 			"warning",
@@ -1497,6 +1557,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			);
 			this.noticeOnce(
 				"cursor/ask_question",
+				NOTICE_WORDS.unread(this.agent),
 				`${this.name} asked a question DevHub could not read; it was skipped.`,
 				params,
 			);
@@ -1647,6 +1708,7 @@ export class AcpAdapter implements ProtocolAdapter {
 				return;
 			return this.noticeOnce(
 				`method/${method}`,
+				NOTICE_WORDS.undrawn(this.agent),
 				`${this.name} reported \`${method}\``,
 				params,
 			);
@@ -1706,6 +1768,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			default:
 				return this.noticeOnce(
 					`update/${kind}`,
+					NOTICE_WORDS.undrawn(this.agent),
 					`${this.name} reported \`${kind}\``,
 					update,
 				);

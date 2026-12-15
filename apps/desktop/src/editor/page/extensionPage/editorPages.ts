@@ -1,10 +1,5 @@
 /**
- * The Editor's extension pages (`editor` placement): each `page`
- * buffer of the session is a page of the Editor page's surface
- * (`surface.ts`), by the buffer's number. A loaded page buffer is open (a
- * restart draws it again: "Starting…" until its part answers); one gone or
- * unloaded is closed; one in a window of the current tab page is shown
- * (`onDidShow`), the rest hidden.
+ * An Editor's word on its extensions.
  *
  * The command line's `Extension: Show Info of …` and `Show Log of …` rows
  * come here as `EditorController.showExtension`: each its command's
@@ -16,53 +11,23 @@
  * (`command.ex`): one `defineEx` made from the manifests main gave the
  * page at start (`extensionCommandEntries`): `:Docker stop api` runs its
  * subcommand, the broker starting the command's part if need be; `:Docker`
- * alone opens its page; Tab completes the subcommands and then the part's
+ * alone opens its page as `show_page:<owner/repo>` does, a pane right of
+ * the focused one (`docs/decisions/layout.md`); Tab completes the subcommands and then the part's
  * own answers. No other extension has an ex command.
  */
 
 import { DEADLINE_MS, type Pending } from "../../core/pending";
 import { defineEx, type ExEntry } from "../../core/registry";
-import { extensionCommandTitle } from "../../../model/commandLineEntries";
-import type { BufferNumber, Session } from "../../session/model";
-import { openPage } from "../../session/open";
-import type { ExContext } from "../../core/context";
+import {
+  extensionCommandEnglish,
+  extensionCommandTitle,
+} from "../../../model/commandLineEntries";
 import { columns } from "../../core/columns";
 import type {
   EditorCommandWire,
   ExtensionInfoWire,
 } from "../../../ipc/extensionBroker";
-import { PageSurface, type ExtensionPage } from "./surface";
-
-/** A page buffer's page id on the surface. */
-export function pageIdOf(buffer: BufferNumber): string {
-  return `b${String(buffer)}`;
-}
-
-export class EditorPages {
-  readonly surface = new PageSurface({ placement: "editor" });
-
-  /** The session changed: pages opened, closed, shown or hidden to match it. */
-  sync(session: Session, shown: ReadonlySet<BufferNumber>): void {
-    const wanted = new Set<string>();
-    for (const entry of session.buffers.values()) {
-      if (entry.kind !== "page" || entry.page === undefined || !entry.loaded)
-        continue;
-      const id = pageIdOf(entry.number);
-      wanted.add(id);
-      this.surface
-        .open(id, entry.page.extension)
-        .setShown(shown.has(entry.number));
-    }
-    for (const id of [...this.surface.pages.keys()]) {
-      if (!wanted.has(id)) this.surface.close(id);
-    }
-  }
-
-  /** The page a buffer shows, while it is open. */
-  pageOf(buffer: BufferNumber): ExtensionPage | undefined {
-    return this.surface.pages.get(pageIdOf(buffer));
-  }
-}
+import type { PageSurface } from "./surface";
 
 /** The broker's word, as something the engine waits for. */
 function asking<T>(what: string, ask: () => Promise<T>): Pending<T> {
@@ -76,26 +41,6 @@ function asking<T>(what: string, ask: () => Promise<T>): Pending<T> {
     },
     cancel: () => undefined,
   };
-}
-
-/** An Editor extension's page, in the Editor (its `:Name` alone). */
-function showPage(after: ExContext, info: ExtensionInfoWire): void {
-  if (info.page === null) {
-    after.error(`${info.name} にはページがありません`);
-    return;
-  }
-  if (info.page.placement !== "editor") {
-    after.error(
-      `${info.name} のページは右エリアのタブです（Cmd+Q とそのコード）。エディタのページではありません`,
-    );
-    return;
-  }
-  after.session.apply(
-    openPage(after.session.state, {
-      extension: info.repository,
-      title: info.page.title,
-    }),
-  );
 }
 
 /** An extension's parts, where each runs and what it may do: the text of its info output. */
@@ -148,15 +93,20 @@ export function extensionLogText(
   return lines.length === 0 ? `(${name} のログはありません)` : lines.join("\n");
 }
 
-/** One `defineEx` per extension that has a command: `:Name sub args…`. */
+/**
+ * One `defineEx` per extension that has a command: `:Name sub args…`.
+ * `showPage` is `show_page:<owner/repo>`, run by main.
+ */
 export function extensionCommandEntries(
-  pages: EditorPages,
+  surface: PageSurface,
   commands: readonly EditorCommandWire[],
+  showPage: (repository: string) => Promise<void>,
 ): ExEntry[] {
   return commands.map((one) =>
     defineEx({
       name: one.ex,
       title: extensionCommandTitle(one.name),
+      english: extensionCommandEnglish(one.name),
       args: "raw",
       complete: "extension",
       run(ctx, command) {
@@ -168,19 +118,22 @@ export function extensionCommandEntries(
           // No subcommand: its page, if it has one; else the part says what it has.
           ctx.awaitResult(
             asking(one.name, async () => {
-              const info = await pages.surface.info(one.repository);
-              if (info.page === null)
-                await pages.surface.run(one.repository, []);
+              const info = await surface.info(one.repository);
+              if (info.page === null) await surface.run(one.repository, []);
+              else await showPage(one.repository);
               return info;
             }),
-            showPage,
+            (after, info) => {
+              if (info.page === null)
+                after.error(`${info.name} にはページがありません`);
+            },
             { deadlineMs: DEADLINE_MS.long },
           );
           return;
         }
         ctx.awaitResult(
           asking(`${one.ex} ${words[0] ?? ""}`, () =>
-            pages.surface.run(one.repository, words),
+            surface.run(one.repository, words),
           ),
           () => undefined,
           // The part may start, and its approval wait on the person.

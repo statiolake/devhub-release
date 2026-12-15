@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Content — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Content</h1>
+      <p class="lead">Every surface says what the person needs in order to act: necessary and sufficient. Nothing is there to fill space, and nothing is there to document the system.</p>
+      <h2>The rules</h2>
+      <ul>
+        <li><b>Say what the person needs to act, and stop.</b> What happened, what it means for them, what they can do. If a line can go without changing what they would do, it goes.</li>
+        <li><b>One audience: the person at the screen.</b> No instructions for another reader: no CLI form of the same answer, no ids, no internal codes (<code>retired_key</code>, <code>unknown_command</code>, <code>keybindings[4].command</code>), no transport prefixes, no key paths. Agents and scripts have their own way in; it is not printed on the person’s screen.</li>
+        <li><b>Do not restate what the screen shows.</b> A second line that repeats the label, a hint that repeats the field’s name, a title that repeats the button: cut.</li>
+        <li><b>One sentence per fact.</b> A fact is said once, in one place.</li>
+        <li><b>The action’s words are on the button.</b> “Close and stop it”, not “OK”. The text above does not explain the buttons.</li>
+        <li><b>A second line earns its place</b> by telling two things apart or adding a fact the first line cannot hold. Otherwise the row has one line.</li>
+        <li><b>The same thing has the same words everywhere</b>: Workspace, tab, pane, page; owned (固有) and shared (共有).</li>
+      </ul>
+
+      <h2>A question</h2>
+      <div class="pair">
+        <figure><div class="stage"><div class="dh dh-float" data-height="modal" style="width:100%;max-width:440px;padding:20px"><div class="dh-dialog-title">「pnpm dev」を閉じますか？</div><div class="dh-dialog-body">vite がまだ動いています。閉じると終了します。</div><div class="dh-dialog-actions"><button class="dh-btn" data-kind="destructive">閉じて終了する</button><button class="dh-btn" data-kind="default">キャンセル</button></div></div></div><figcaption><b>Do</b>The question is the title; the one consequence is the body; the button says what it does.</figcaption></figure>
+        <figure data-dont><div class="stage"><div class="dh dh-float" data-height="modal" style="width:100%;max-width:440px;padding:20px"><div class="dh-dialog-title">確認</div><div class="dh-dialog-body">ペイン %12 (q3) を閉じようとしています。実行中のプロセスがあります。よろしければ OK を押してください。<br />CLI からは: <code style="font-family:var(--font-mono);font-size:var(--text-small)">devhub --tell pane answer q3 yes</code></div><div class="dh-dialog-actions"><button class="dh-btn">キャンセル</button><button class="dh-btn" data-kind="default">OK</button></div></div></div><figcaption><b>Don’t</b>A title that asks nothing, ids, a sentence explaining the buttons, and a command line for a reader who is not there.</figcaption></figure>
+      </div>
+      <h2>A notice</h2>
+      <div class="pair">
+        <figure><div class="stage"><div class="dh dh-float dh-notice" data-shape="panel"><span class="dh-severity dh-markbox" data-is="error"><i data-i="error"></i></span><span class="dh-notice-summary">The terminal could not start</span><span class="dh-hit dh-iconbtn" data-size="small"><i data-i="close"></i></span><span class="dh-notice-detail">zsh was not found at /opt/tools/bin/zsh.</span><span class="dh-notice-actions"><button class="dh-btn">Choose a shell</button></span></div></div><figcaption><b>Do</b>What failed, why in the person’s terms, and the one thing to do about it.</figcaption></figure>
+        <figure data-dont><div class="stage"><div class="dh dh-float dh-notice" data-shape="panel"><span class="dh-severity dh-markbox" data-is="error"><i data-i="error"></i></span><span class="dh-notice-summary">Error: failed to start terminal (spawn_failed)</span><span class="dh-hit dh-iconbtn" data-size="small"><i data-i="close"></i></span><span class="dh-notice-detail">[pty] ENOENT: no such file or directory, posix_spawn /opt/tools/bin/zsh. The terminal could not be started because the shell was not found. Please check your settings.</span><span class="dh-notice-actions"><button class="dh-btn">Dismiss</button><button class="dh-btn">OK</button></span></div></div><figcaption><b>Don’t</b>An internal code, a transport prefix, the same fact three times, and two buttons that both do nothing.</figcaption></figure>
+      </div>
+      <h2>An empty state</h2>
+      <div class="pair">
+        <figure><div class="stage"><div class="dh" style="display:flex;width:100%;background:var(--surface);border-radius:var(--radius-large)"><div class="dh-empty"><i data-i="terminal"></i><div class="dh-empty-title">The terminal ended</div><div class="dh-empty-detail">zsh exited with status 0.</div><button class="dh-btn">Start it again</button></div></div></div><figcaption><b>Do</b>What happened, the one fact worth knowing, the action.</figcaption></figure>
+        <figure data-dont><div class="stage"><div class="dh" style="display:flex;width:100%;background:var(--surface);border-radius:var(--radius-large)"><div class="dh-empty"><i data-i="terminal"></i><div class="dh-empty-title">No terminal</div><div class="dh-empty-detail">There is no terminal here. This pane is empty because the terminal that was running in it has ended. You can start a new terminal by pressing the button below.</div><button class="dh-btn">Start</button></div></div></div><figcaption><b>Don’t</b>A paragraph that restates the title and then describes the button.</figcaption></figure>
+      </div>
+      <h2>A picker row’s second line</h2>
+      <div class="pair">
+        <figure><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%"><div class="dh-list"><script>DH.put(DH.row({glyph:"terminal",label:"zsh",detail:"~/src/devhub",state:"current"}))</script><script>DH.put(DH.row({glyph:"terminal",label:"zsh",detail:"~/src/dotfiles"}))</script><script>DH.put(DH.row({glyph:"code",label:"windowLayout.ts",detail:"src/model"}))</script></div></div></div><figcaption><b>Do</b>The second line is what tells equal titles apart.</figcaption></figure>
+        <figure data-dont><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%"><div class="dh-list"><script>DH.put(DH.row({glyph:"terminal",label:"zsh",detail:"Terminal · zsh · page p_81f2 · owned",state:"current"}))</script><script>DH.put(DH.row({glyph:"terminal",label:"zsh",detail:"Terminal · zsh · page p_90aa · owned"}))</script><script>DH.put(DH.row({glyph:"code",label:"windowLayout.ts",detail:"Editor window showing windowLayout.ts"}))</script></div></div></div><figcaption><b>Don’t</b>A second line that repeats the icon and the title, and carries an id.</figcaption></figure>
+      </div>
+      <h2>A settings row</h2>
+      <div class="pair">
+        <figure><div class="stage"><div class="dh" style="width:100%;background:var(--surface);border-radius:var(--radius-large);padding:0 16px"><div class="dh-setting"><div>コントラストを上げる<p>文字を濃くし、ペインに縁取りを付けます。</p></div><span class="dh-switch" aria-checked="false"></span></div></div></div><figcaption><b>Do</b>The label, and one sentence only where it adds what the label cannot say.</figcaption></figure>
+        <figure data-dont><div class="stage"><div class="dh" style="width:100%;background:var(--surface);border-radius:var(--radius-large);padding:0 16px"><div class="dh-setting"><div>コントラストを上げる <code style="font-family:var(--font-mono);font-size:var(--text-small);color:var(--secondary)">appearance.contrast</code><p>コントラストを上げるかどうかを設定します。(boolean, default: false) settings.json でも変更できます。</p></div><span class="dh-switch" aria-checked="false"></span></div></div></div><figcaption><b>Don’t</b>A description that repeats the label, the type and default the control already shows, the key path, and where else it can be set.</figcaption></figure>
+      </div>
+    </main>
+  </body>
+</html>

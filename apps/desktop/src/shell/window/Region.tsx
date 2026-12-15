@@ -27,6 +27,7 @@ import {
 } from "react";
 import type { LayoutChild, LayoutRect } from "../../model/windowLayout";
 import { PageBoundary } from "../PageBoundary";
+import { useLeave } from "../motion";
 import { regionKey, regionShown, registerRegion } from "./keyboard";
 
 function placed(rect: LayoutRect): CSSProperties {
@@ -47,12 +48,18 @@ export function Region({
   child,
   zoom,
   lifted = false,
+  leaving = false,
   children,
 }: {
   readonly child: LayoutChild;
   readonly zoom?: number;
   /** The floating Sidebar, over the content (`--z-sidebar`). */
   readonly lifted?: boolean;
+  /**
+   * No longer in the layout and drawn for its leaving only (a glance's
+   * page): over the page that was under it, fading, taking no input.
+   */
+  readonly leaving?: boolean;
   readonly children: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
@@ -68,17 +75,22 @@ export function Region({
     const own = element.current;
     if (visible && own !== null) regionShown(own);
   }, [visible]);
+  useLeave(element, leaving);
   const rect = child.rect;
   return (
     <div
       ref={element}
       className="region"
       data-region={child.identity.kind}
+      // A page's kind: a browser's region is over its page
+      // (`document.css`).
+      data-of={child.identity.kind === "page" ? child.identity.of : undefined}
       data-hidden={child.visible ? undefined : ""}
       // A region kept but not shown is not there for the person: content
       // hidden still hit-tests its own box, and one later in the document
       // took the clicks meant for what is shown under it.
-      inert={!child.visible}
+      inert={!child.visible || leaving}
+      data-leaving={leaving ? "" : undefined}
       data-lifted={lifted ? "" : undefined}
       style={placed(rect)}
     >

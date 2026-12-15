@@ -2,7 +2,8 @@
  * Every process DevHub has, attributed to the thing a person thinks in.
  *
  * `ps` knows each process's parent and its memory; Electron knows which of
- * them are its own and what each is for; tmux knows which pane is whose. None of them
+ * them are its own and what each is for; the PTY server knows which PTY is
+ * whose. None of them
  * alone can say "this Workspace costs 2 GB" — joining them is this file, and
  * the join is a pure function of one reading of each, so it is tested on a
  * fixture rather than on a machine.
@@ -12,11 +13,13 @@
  * A process is attributed by the nearest pid DevHub *knows* — an **anchor** —
  * and then by the process tree under it:
  *
- * - every pane of a session DevHub marked: a Workspace's `ws-` session (its
- *   shells, a managed Neovim), an Agent's own session (its CLI, or a GUI
- *   Agent's host and app-server) and an Agent's terminal (`tm-`);
- * - every tmux client, by the session it shows;
- * - the tmux server itself, with whatever else runs on it;
+ * - every PTY of this DevHub's (`PtyServer.processes`): a Workspace's
+ *   terminal (a resident of its layout: its shell and what runs in it) and
+ *   an Agent's (its CLI, or a GUI Agent's host and app-server), by the
+ *   Agent's id;
+ * - the PTY server itself and its clients (DevHub's machine stream), with
+ *   whatever else runs on it — another DevHub's PTYs, a session of an
+ *   older build's not taken in yet;
  * - Electron's own processes — main, GPU, utilities, DevHub's pages — as
  *   DevHub, each **without** what it started: main starts everything, so its
  *   subtree is the whole app.
@@ -29,7 +32,7 @@
  * # Aggregation
  *
  * A row's memory, CPU and process count are its own plus everything under
- * it, so a Workspace's total is its terminal and its Agents.
+ * it, so a Workspace's total is its terminals and its Agents.
  * Memory is two figures: the **footprint**, what a process costs wherever
  * its pages are (macOS's physical footprint, Activity Monitor's "Memory":
  * compressed and swapped pages included, shared frameworks not; Linux's
@@ -39,7 +42,7 @@
  *
  * Left out: zombies (they hold no memory, and a `(name)` row is a process
  * already gone) and the processes this reading itself started (`ignore`: the
- * `ps`, the `tmux` client, `vm_stat`).
+ * `ps`, the server's client, `vm_stat`).
  */
 
 import {
@@ -50,7 +53,7 @@ import {
 	type TaskRowWire,
 	type TaskSnapshotWire,
 } from "../../ipc/taskManager.js";
-import type { ProcessPanes } from "../terminal/tmux.js";
+import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { HOST_NAME, STREAM_NAME } from "../agent/conversation/hostScript.js";
 import {
 	processName,
@@ -89,7 +92,8 @@ export interface TaskTreeInput {
 	readonly pages: readonly { readonly pid: number; readonly name: string }[];
 	/** In the Sidebar's order. */
 	readonly workspaces: readonly TaskWorkspace[];
-	readonly tmux: ProcessPanes;
+	/** This Mac's PTY server (`PtyServer.processes`). */
+	readonly pty: PtyProcesses;
 	/** Each process's footprint and in-RAM memory, where they were read. */
 	readonly memory?: ReadonlyMap<number, ProcessMemory>;
 	/** Where `memory` came from; `rss` when it is absent. */
@@ -189,20 +193,12 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	}
 	const pages = new Map(input.pages.map((page) => [page.pid, page.name]));
 	const electron = new Map(input.electron.map((one) => [one.pid, one]));
-	const { tmux } = input;
+	const { pty } = input;
+	const server = pty.server === undefined ? [] : [pty.server];
 
-	const anchors = new Set<number>([
-		...electron.keys(),
-		...tmux.panes.map((pane) => pane.pid),
-		...tmux.clients.map((client) => client.pid),
-		...(tmux.serverPid === undefined ? [] : [tmux.serverPid]),
-	]);
 	/** Pids no row may offer to kill: DevHub's own core processes. */
-	const core = new Set<number>([
-		...electron.keys(),
-		...tmux.clients.map((client) => client.pid),
-		...(tmux.serverPid === undefined ? [] : [tmux.serverPid]),
-	]);
+	const core = new Set<number>([...electron.keys(), ...pty.clients, ...server]);
+	const anchors = new Set<number>([...core, ...pty.ptys.map((one) => one.pid)]);
 
 	const memoryOf = (row: ProcessRow): ProcessMemory =>
 		input.memory?.get(row.pid) ?? {
@@ -250,23 +246,10 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 			return node ? [node] : [];
 		});
 
-	const sessionsOf = (match: (pane: (typeof tmux.panes)[number]) => boolean) =>
-		new Set(tmux.panes.filter(match).map((pane) => pane.sessionName));
-	const clientsOf = (sessions: ReadonlySet<string>) =>
-		tmux.clients.filter((client) => sessions.has(client.session));
-	const panePids = (match: (pane: (typeof tmux.panes)[number]) => boolean) =>
-		tmux.panes.filter(match);
-	const paneRows = (panes: typeof tmux.panes): TaskRowWire[] =>
-		panes.flatMap((pane) =>
-			rowsOf([pane.pid], {
-				detail: `${pane.sessionName} ${pane.paneId} · ${byPid.get(pane.pid)?.args ?? ""}`,
-			}),
-		);
-	const clientRows = (clients: readonly { pid: number; session: string }[]) =>
-		clients.flatMap((client) =>
-			rowsOf([client.pid], {
-				label: "tmux クライアント",
-				detail: `shows ${client.session}`,
+	const ptyRows = (ptys: readonly PtyInfo[]): TaskRowWire[] =>
+		ptys.flatMap((one) =>
+			rowsOf([one.pid], {
+				detail: `${one.id} · ${byPid.get(one.pid)?.args ?? ""}`,
 			}),
 		);
 
@@ -305,26 +288,23 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	};
 
 	const workspaceRows = input.workspaces.map((workspace) => {
-		const ownPanes = (pane: (typeof tmux.panes)[number]) =>
-			pane.context === "workspace" && pane.workspaceId === workspace.id;
-		const sessions = sessionsOf(ownPanes);
-		const clients = clientsOf(sessions);
 		const children: TaskRowWire[] = [];
-		const terminal = [...paneRows(panePids(ownPanes)), ...clientRows(clients)];
+		const terminal = ptyRows(
+			pty.ptys.filter(
+				(one) => one.kind === "terminal" && one.workspaceId === workspace.id,
+			),
+		);
 		if (terminal.length > 0) {
 			children.push(
-				group(`terminal:${workspace.id}`, "group", "ターミナル", terminal, {
-					detail: [...sessions].join(", "),
-				}),
+				group(`terminal:${workspace.id}`, "group", "ターミナル", terminal),
 			);
 		}
 		for (const agent of workspace.agents) {
-			const own = (pane: (typeof tmux.panes)[number]) =>
-				pane.agentId === agent.id && pane.context === "agent";
-			const agentChildren = [
-				...paneRows(panePids(own)),
-				...clientRows(clientsOf(sessionsOf(own))),
-			];
+			const agentChildren = ptyRows(
+				pty.ptys.filter(
+					(one) => one.kind !== "terminal" && one.id === agent.id,
+				),
+			);
 			agentChildren.push(...journalStreamRows(agentChildren));
 
 			children.push(
@@ -349,14 +329,15 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 		);
 	});
 
-	// tmux: the server, and whatever on it is nobody's above — the anchor
-	// session, a pane of a session whose Workspace or Agent has gone.
-	const tmuxChildren = [
-		...(tmux.serverPid === undefined
-			? []
-			: rowsOf([tmux.serverPid], { label: "tmux サーバー" })),
-		...paneRows(tmux.panes.filter((pane) => !claimed.has(pane.pid))),
-		...clientRows(tmux.clients.filter((client) => !claimed.has(client.pid))),
+	// The PTY server: itself, its clients, and the PTYs nobody above has —
+	// one whose Workspace or Agent has gone.
+	const serverChildren = [
+		...rowsOf(server, { label: "PTY サーバー (tmux)" }),
+		...ptyRows(pty.ptys.filter((one) => !claimed.has(one.pid))),
+		...rowsOf(
+			pty.clients.filter((pid) => !claimed.has(pid)),
+			{ label: "PTY サーバーのクライアント" },
+		),
 	];
 
 	// DevHub itself: Electron's processes, without what they started.
@@ -396,8 +377,8 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	const rows = [
 		...workspaceRows,
 		group("devhub", "devhub", "DevHub", devhubChildren),
-		...(tmuxChildren.length > 0
-			? [group("tmux", "tmux", "tmux", tmuxChildren)]
+		...(serverChildren.length > 0
+			? [group("pty-server", "pty-server", "PTY サーバー", serverChildren)]
 			: []),
 		...(other.length > 0 ? [group("other", "other", "その他", other)] : []),
 	];

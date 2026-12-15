@@ -19,6 +19,7 @@ interface StandInBridge {
     listener: (placement: KeyboardPlacementWire) => void,
   ): () => void;
   contentFocused(focus: ContentFocusWire): void;
+  keyboardLanded(sequence: number): void;
 }
 
 function region(left: number, width: number): HTMLDivElement {

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { devhubSkillText, memberSkillText } from "../agent/devhubSkill.js";
 import { CHARTER_ROLES, charterFor } from "./orchestratorCharter.js";
@@ -18,6 +20,7 @@ import {
 	spoken,
 	MASTER,
 	VAGUE_FRAMINGS,
+	HEARSAY_FORMS,
 	MEMBER_SPEAKERS,
 } from "./memberMessages.js";
 import { injected } from "../../model/injectedTexts.js";
@@ -193,5 +196,66 @@ describe('a member\'s notification is the fact alone (docs/orchestrator.md, "Who
 			"**DevHub の不具合・足りない機能は不具合報告で上げる**",
 		])
 			expect(skill.split(words)).toHaveLength(2);
+	});
+});
+
+describe("DevHub states what it knows as a fact, never as hearsay", () => {
+	const SRC = join(__dirname, "..", "..");
+	const CLI = join(SRC, "..", "..", "..", "cli");
+	/** DevHub's own sources: not tests, not what it vendors. */
+	const authored = (path: string) =>
+		/\.(ts|tsx|go)$/u.test(path) &&
+		!/(\.test\.|_test\.go$|\.testKit\.|[\\/]protocol[\\/]|[\\/]fixtures[\\/])/u.test(
+			path,
+		) &&
+		// The list itself.
+		!path.endsWith("memberMessages.ts");
+	const files = [SRC, CLI].flatMap((root) =>
+		readdirSync(root, { recursive: true, encoding: "utf8" })
+			.map((path) => join(root, path))
+			.filter(authored),
+	);
+	/** A line of code: a comment says what it likes. */
+	const code = (line: string) => !/^\s*(\*|\/\/|\/\*)/u.test(line);
+
+	it("in every source DevHub's texts are written in", () => {
+		expect(files.length).toBeGreaterThan(500);
+		const found = files.flatMap((path) =>
+			readFileSync(path, "utf8")
+				.split("\n")
+				.flatMap((line, index) =>
+					code(line) && HEARSAY_FORMS.some((form) => form.test(line))
+						? [`${path}:${String(index + 1)}: ${line.trim().slice(0, 160)}`]
+						: [],
+				),
+		);
+		expect(found).toEqual([]);
+	});
+
+	it("the guard catches the forms that were removed", () => {
+		for (const old of [
+			"【マスターからの許可 (DevHub が代わりに伝えています)】",
+			"DevHub が私の代わりにこの文面を添えています",
+			"マスターは進めてよいとのことです",
+			"CI は直ったそうです",
+			"メンバーは終わったと言っています",
+			"プロバイダがサインインしていないと応答した",
+			"GitHub が見つからない・読めないと答えた (404)",
+			"DevHub is asking on the person's behalf",
+			"GitHub answered that it is not there",
+		])
+			expect(
+				HEARSAY_FORMS.some((form) => form.test(old)),
+				old,
+			).toBe(true);
+		// A quotation attributed plainly, and a condition, are not hearsay.
+		for (const kept of [
+			"マスターが答えた (中継は要らない): 「B で」",
+			"マスターが済ませたと答えたら、担当が確かめて続ける。",
+		])
+			expect(
+				HEARSAY_FORMS.some((form) => form.test(kept)),
+				kept,
+			).toBe(false);
 	});
 });

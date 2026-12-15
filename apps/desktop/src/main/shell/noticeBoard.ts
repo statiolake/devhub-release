@@ -2,39 +2,51 @@
  * Every notice DevHub raises, owned by main: the one entry, and the one list.
  *
  * `report` says something to the person; `resolve` says it no longer holds.
- * There is nothing else to learn:
+ * Everything about how a notice behaves is decided here, never where it is
+ * raised:
  *
- * 1. A report with a `key` that is open raises no new toast. It updates the
+ * 1. A report with a `key` that is open raises no new notice. It updates the
  *    words and the actions of the entry in place. That is the level trigger:
- *    a sweep that fails on every pass is one toast while it fails.
+ *    a sweep that fails on every pass is one notice while it fails.
  * 2. `resolve(key)` closes the entry. The next report under that key is a new
- *    toast: it recurred.
- * 3. A report with no `key` is an event: always a new toast, and it closes
- *    when it leaves the screen.
- * 4. A toast leaves the screen when its time is up (`general.notice_seconds`;
- *    never for one that `stays`), when the person puts it away (×, Escape,
- *    `Cmd+Q D`), or when it closes. Leaving the screen never closes a keyed
- *    entry: it stays open in the notification history with its actions, so
- *    its 再試行 still works after the toast faded.
- * 5. An action is a closure held here, in main. Pressing it runs it. One that
+ *    notice: it recurred.
+ * 3. A report with no `key` is an event: always a new notice.
+ * 4. A notice leaves the screen when its time is up (`general.notice_seconds`),
+ *    an error as an info; only one that shows progress (`stays`) waits,
+ *    until what it shows ends and it is resolved. It also leaves when the
+ *    person puts it away (×, Escape, `Cmd+Q Shift+D`), when a newer one needs
+ *    its place (at most `NOTICE_STACK_LIMIT` on screen; a one-line info
+ *    replaces the one before it), or when it closes.
+ * 5. Leaving the screen closes nothing: the entry is in the notification
+ *    history with the same words and the same buttons, pressable there for
+ *    as long as the fact holds. An event closes once one of its actions was
+ *    pressed (the person acted on it); a fact when it is resolved.
+ * 6. An action is a closure held here, in main. Pressing it runs it. One that
  *    fails is reported in its turn (an action's own failure is never
  *    swallowed); a caller whose retry fails again reports under the same key,
- *    which is still open, so nothing flickers. An event's toast closes once
- *    its action was pressed: the person acted on it.
+ *    which is still open, so nothing flickers.
+ * 7. What the program itself said about a failure (`technical`) is not a
+ *    sentence for the person: it goes to the journal, and the notice offers
+ *    「詳細をコピー」 for a bug report (a one-line info has no buttons).
  *
- * The page that draws the toasts (`toasts.html`) is told the toasts on screen,
- * whole, whenever they change, and when it (re)starts listening: a toast
- * raised while it reloads is drawn once it is back. The notification history
- * (the title bar's bell, `Cmd+Q M`) is this list too, newest first.
+ * The page that draws the notices (`toasts.html`) is told the ones on screen,
+ * whole, whenever they change, and when it (re)starts listening. The
+ * notification history (the title bar's bell, `Cmd+Q M`) is this list too,
+ * newest first: every notice raised, an info as an error.
  */
 
-import type { ToastWire } from "../../ipc/contract.js";
+import type { NoticeLevel, ToastWire } from "../../ipc/contract.js";
+
+export type { NoticeLevel };
 import type { NoticeJournal } from "../diagnostics/notices.js";
+import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
 
 /** A button on a notice: its words, and what pressing it does, in main. */
 export interface NoticeAction {
 	readonly label: string;
 	readonly run: () => unknown;
+	/** Pressing it leaves an event open: it did not answer the notice. */
+	readonly keeps?: true;
 }
 
 /** The one label of an action that runs the failed operation again. */
@@ -50,40 +62,64 @@ export function retryAction(run: () => unknown): NoticeAction {
 	return { label: RETRY_LABEL, run };
 }
 
-/** What `report` takes. */
-export interface Notice {
-	/**
-	 * The fact it is about, for as long as it holds: present, one toast while
-	 * it stands (rules 1 and 2); absent, an event (rule 3). A failure raised
-	 * in a loop has one.
-	 */
-	readonly key?: string;
-	/** What happened, in a sentence. */
+/**
+ * The levels, said once. `error`: something failed. `info`: what DevHub has
+ * to say that is not already on screen (an answer the person asked for, a
+ * result elsewhere, something under way). A level is the notice's mark and
+ * nothing else: both arrive, leave and are kept alike.
+ */
+export const NOTICE_LEVELS = [
+	"error",
+	"info",
+] as const satisfies readonly NoticeLevel[];
+
+/** How many notices are on screen at once; the older ones are in the history. */
+export const NOTICE_STACK_LIMIT = 3;
+
+interface NoticeWords {
+	/** What happened, in a sentence, in the person's terms. */
 	readonly summary: string;
-	/** Why, in the cause's own words. */
+	/** Why, and the one thing to do, in the person's terms. */
 	readonly detail?: string;
-	/** The buttons; the first is the primary one (a 再試行 is just an action). */
-	readonly actions?: readonly NoticeAction[];
 	/**
-	 * `info` is not a failure — a link copied, a build under way — and is
-	 * drawn as a status rather than an alert. `error` when absent.
+	 * The program's own words about it (an exception's message, a tool's
+	 * output): never drawn, journaled, and offered as 「詳細をコピー」.
 	 */
-	readonly level?: "error" | "info";
-	/** Never hides by itself: a sign-in waiting on the person. */
-	readonly stays?: boolean;
+	readonly technical?: string;
+	/** The buttons, in reading order: the notice's own answer is the last. */
+	readonly actions?: readonly NoticeAction[];
+	/** `error` when absent. */
+	readonly level?: NoticeLevel;
 }
 
-/** One line of the notification history, newest first. */
+/** An event (no `key`), or a fact for as long as it holds (rules 1 to 3). */
+export interface PassingNotice extends NoticeWords {
+	readonly key?: string;
+	readonly stays?: never;
+}
+
+/**
+ * A notice that shows progress (a build under way, a sign-in waiting on the
+ * person): it stays on screen until what it shows ends, so it always has
+ * the key it is resolved by.
+ */
+export interface StayingNotice extends NoticeWords {
+	readonly key: string;
+	readonly stays: true;
+}
+
+/** What `report` takes. */
+export type Notice = PassingNotice | StayingNotice;
+
+/** One line of the notification history, newest first: what the notice was. */
 export interface NoticeHistoryEntry {
 	readonly id: number;
 	readonly at: number;
 	readonly summary: string;
 	readonly detail?: string;
-	readonly level: "error" | "info";
-	/** Still holds: its first action can be pressed from the history. */
-	readonly open: boolean;
-	/** The first action's label, while it is open. */
-	readonly action?: string;
+	readonly level: NoticeLevel;
+	/** Its buttons' labels, as on the notice; none once it closed. */
+	readonly actions: readonly string[];
 	readonly unread: boolean;
 }
 
@@ -94,11 +130,22 @@ interface Entry {
 	summary: string;
 	detail: string | undefined;
 	actions: readonly NoticeAction[];
-	level: "error" | "info";
+	technical: string | undefined;
+	level: NoticeLevel;
 	stays: boolean;
 	open: boolean;
 	shown: boolean;
 	unread: boolean;
+}
+
+/** An info with nothing but its summary: drawn in one line. */
+function oneLine(entry: Entry): boolean {
+	return (
+		entry.level === "info" &&
+		!entry.stays &&
+		entry.detail === undefined &&
+		entry.actions.length === 0
+	);
 }
 
 /** What kind of notice, for the journal: the key's first part. */
@@ -113,6 +160,8 @@ export interface NoticeBoardOptions {
 	/** The toasts or the history changed: tell the page, and the bell. */
 	readonly changed: () => void;
 	readonly journal: NoticeJournal;
+	/** Put text on the clipboard: 「詳細をコピー」. */
+	readonly copy: (text: string) => unknown;
 	readonly clock?: () => number;
 }
 
@@ -129,12 +178,14 @@ export class NoticeBoard {
 	/** Say it (see the rules above). Returns the entry's id. */
 	report(notice: Notice): number {
 		const key = notice.key;
+		const level = notice.level ?? "error";
 		const open = key === undefined ? undefined : this.#open.get(key);
 		if (open !== undefined) {
 			open.summary = notice.summary;
 			open.detail = notice.detail;
+			open.technical = notice.technical;
 			open.actions = notice.actions ?? [];
-			open.level = notice.level ?? "error";
+			open.level = level;
 			open.stays = notice.stays === true;
 			this.#o.changed();
 			return open.id;
@@ -145,11 +196,12 @@ export class NoticeBoard {
 			at: (this.#o.clock ?? Date.now)(),
 			summary: notice.summary,
 			detail: notice.detail,
+			technical: notice.technical,
 			actions: notice.actions ?? [],
-			level: notice.level ?? "error",
+			level,
 			stays: notice.stays === true,
 			open: true,
-			shown: true,
+			shown: false,
 			unread: true,
 		};
 		this.#entries.unshift(entry);
@@ -159,8 +211,9 @@ export class NoticeBoard {
 			subject: "app",
 			source: "main",
 			identity: key ?? `#${String(entry.id)}`,
-			reason: notice.detail ?? notice.summary,
+			reason: notice.technical ?? notice.detail ?? notice.summary,
 		});
+		this.#show(entry);
 		this.#trim();
 		this.#o.changed();
 		return entry.id;
@@ -175,14 +228,29 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * Put the toast of a standing fact back on screen: the person arrived
+	 * Put the notice of a standing fact back on screen: the person arrived
 	 * where it is the answer (a Tailscale sign-in, on going to its machine).
 	 * One still on screen, or nothing standing, is left as it is.
 	 */
 	again(key: string): void {
 		const entry = this.#open.get(key);
 		if (entry === undefined || entry.shown) return;
-		entry.shown = true;
+		entry.unread = false;
+		this.#show(entry);
+		this.#o.changed();
+	}
+
+	/**
+	 * Clear the history: every entry that is not on screen goes, and a fact
+	 * among them is closed, so that it is said anew if it is reported again.
+	 */
+	clear(): void {
+		const gone = this.#entries.filter((entry) => !entry.shown);
+		if (gone.length === 0) return;
+		for (const entry of gone) {
+			if (entry.open) this.#close(entry, "cleared");
+			this.#entries.splice(this.#entries.indexOf(entry), 1);
+		}
 		this.#o.changed();
 	}
 
@@ -207,24 +275,28 @@ export class NoticeBoard {
 	 * history. What the action meets is said by whoever it calls; a rejection
 	 * nobody caught is said here, as an event.
 	 */
-	act(id: number, index: number): void {
+	act(id: number, index: number): "kept" | undefined {
 		const entry = this.#entries.find((each) => each.id === id);
-		const action = entry?.open === true ? entry.actions[index] : undefined;
-		if (entry === undefined || action === undefined) return;
+		const action =
+			entry?.open === true ? this.#actions(entry)[index] : undefined;
+		if (entry === undefined || action === undefined) return undefined;
+		const kept = action.keeps === true ? ("kept" as const) : undefined;
 		entry.unread = false;
-		if (entry.key === undefined) this.#close(entry, "acted");
+		if (entry.key === undefined && action.keeps !== true)
+			this.#close(entry, "acted");
 		this.#o.changed();
 		let ran: unknown;
 		try {
 			ran = action.run();
 		} catch (error: unknown) {
 			this.#actionFailed(action, error);
-			return;
+			return undefined;
 		}
 		if (ran instanceof Promise)
 			ran.catch((error: unknown) => {
 				this.#actionFailed(action, error);
 			});
+		return kept;
 	}
 
 	/** Its time ran out, or the person put it away: off the screen. */
@@ -232,12 +304,11 @@ export class NoticeBoard {
 		const entry = this.#entries.find((each) => each.id === id);
 		if (entry === undefined || !entry.shown) return;
 		if (reason === "person") entry.unread = false;
-		if (entry.key === undefined) this.#close(entry, reason);
-		else entry.shown = false;
+		entry.shown = false;
 		this.#o.changed();
 	}
 
-	/** `Cmd+Q D`: the newest toast on screen, put away. */
+	/** `Cmd+Q Shift+D`: the newest toast on screen, put away. */
 	dismissNewest(): void {
 		const newest = this.#entries.find((each) => each.shown);
 		if (newest !== undefined) this.hide(newest.id, "person");
@@ -251,18 +322,23 @@ export class NoticeBoard {
 		this.#o.changed();
 	}
 
-	/** The history was opened: everything in it seen. */
+	/**
+	 * The history was opened: everything in it is seen, and what was on
+	 * screen leaves it, since the history shows the same notice with the same
+	 * buttons and the two would lie one over the other.
+	 */
 	readAll(): void {
 		let changed = false;
 		for (const entry of this.#entries) {
-			if (!entry.unread) continue;
+			if (!entry.unread && !entry.shown) continue;
 			entry.unread = false;
+			entry.shown = false;
 			changed = true;
 		}
 		if (changed) this.#o.changed();
 	}
 
-	/** The toasts on screen, oldest first (the newest is drawn last). */
+	/** The notices on screen, oldest first (the newest is drawn last). */
 	toasts(): ToastWire[] {
 		return this.#entries
 			.filter((entry) => entry.shown)
@@ -272,31 +348,75 @@ export class NoticeBoard {
 				summary: entry.summary,
 				...(entry.detail === undefined ? {} : { detail: entry.detail }),
 				level: entry.level,
-				actions: entry.actions.map((action) => action.label),
-				stays: entry.stays,
+				actions: this.#actions(entry).map((action) => action.label),
+				leaves: !entry.stays,
 			}));
 	}
 
 	/** The notification history, newest first. */
 	history(): NoticeHistoryEntry[] {
-		return this.#entries.map((entry) => {
-			const action = entry.open ? entry.actions[0]?.label : undefined;
-			return {
-				id: entry.id,
-				at: entry.at,
-				summary: entry.summary,
-				...(entry.detail === undefined ? {} : { detail: entry.detail }),
-				level: entry.level,
-				open: entry.open,
-				...(action === undefined ? {} : { action }),
-				unread: entry.unread,
-			};
-		});
+		return this.#entries.map((entry) => ({
+			id: entry.id,
+			at: entry.at,
+			summary: entry.summary,
+			...(entry.detail === undefined ? {} : { detail: entry.detail }),
+			level: entry.level,
+			actions: this.#actions(entry).map((action) => action.label),
+			unread: entry.unread,
+		}));
 	}
 
 	/** How many entries the person has not seen: the bell's count. */
 	unread(): number {
 		return this.#entries.filter((entry) => entry.unread).length;
+	}
+
+	/**
+	 * An entry's buttons while it is open: 「詳細をコピー」 for one that has
+	 * the program's own words (but a one-line info, which has no buttons),
+	 * then its own, the notice's answer last.
+	 */
+	#actions(entry: Entry): readonly NoticeAction[] {
+		if (!entry.open) return [];
+		const technical = entry.technical;
+		if (technical === undefined || oneLine(entry)) return entry.actions;
+		return [
+			{
+				label: COPY_DETAIL_LABEL,
+				keeps: true,
+				run: () =>
+					this.#o.copy(
+						[entry.summary, entry.detail, technical]
+							.filter((part) => part !== undefined && part !== "")
+							.join("\n"),
+					),
+			},
+			...entry.actions,
+		];
+	}
+
+	/**
+	 * On screen, making room: a one-line info takes the place of the one
+	 * before it (answers do not pile up), and past the stack's limit the
+	 * oldest that the time would take anyway goes to the history.
+	 */
+	#show(entry: Entry): void {
+		entry.shown = true;
+		if (oneLine(entry))
+			for (const other of this.#entries)
+				if (other !== entry && other.shown && oneLine(other))
+					other.shown = false;
+		const shown = this.#entries.filter((each) => each.shown);
+		for (
+			let index = shown.length - 1;
+			index >= 0 &&
+			this.#entries.filter((each) => each.shown).length > NOTICE_STACK_LIMIT;
+			index -= 1
+		) {
+			const oldest = shown[index];
+			if (oldest !== undefined && oldest !== entry && !oldest.stays)
+				oldest.shown = false;
+		}
 	}
 
 	#close(entry: Entry, reason: string): void {
@@ -315,18 +435,27 @@ export class NoticeBoard {
 
 	#actionFailed(action: NoticeAction, error: unknown): void {
 		this.report({
-			summary: `「${action.label}」を完了できませんでした。`,
-			detail: error instanceof Error ? error.message : String(error),
+			summary: `${action.label}を実行できませんでした。`,
+			technical: error instanceof Error ? error.message : String(error),
 		});
 	}
 
 	#trim(): void {
-		// The oldest closed entry first; one that still stands is kept.
-		for (
-			let index = this.#entries.length - 1;
-			index >= 0 && this.#entries.length > NOTICE_HISTORY_LIMIT;
-			index -= 1
-		)
-			if (!this.#entries[index]?.open) this.#entries.splice(index, 1);
+		// The oldest closed entry first, then the oldest event off the screen;
+		// a fact that still stands and what is on screen are kept.
+		for (const spared of [
+			(entry: Entry) => entry.open,
+			(entry: Entry) => entry.shown || (entry.open && entry.key !== undefined),
+		])
+			for (
+				let index = this.#entries.length - 1;
+				index >= 0 && this.#entries.length > NOTICE_HISTORY_LIMIT;
+				index -= 1
+			) {
+				const entry = this.#entries[index];
+				if (entry === undefined || spared(entry)) continue;
+				if (entry.open) this.#close(entry, "trimmed");
+				this.#entries.splice(index, 1);
+			}
 	}
 }

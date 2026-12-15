@@ -1,9 +1,10 @@
 /**
- * One right area alone in a document, for
+ * One extension's page alone in a document, for
  * `extension-host-under-electron.mjs`: drawn as the window's document draws
- * a side region (`SideApp`, instance 1), on the test preload's stand-in for
- * the window's bridge (`side-preload.cjs`), in the Editor's theme the
- * window's document wears.
+ * a page page (`ExtensionPageFrame` on its Workspace's region instance, 1),
+ * on the test preload's stand-in for the window's bridge
+ * (`page-host-preload.cjs`), in the Editor's theme the window's document wears.
+ * The page is the query's `page` (its repository) and `title`.
  */
 
 import { StrictMode } from "react";
@@ -16,12 +17,17 @@ import {
 } from "../../src/shell/failure";
 import { PageBoundary } from "../../src/shell/PageBoundary";
 import { shellBridge } from "../../src/shell/window/bridge";
-import { SideApp } from "../../src/shell/side/SideApp";
+import { ExtensionPageFrame } from "../../src/shell/pageHost/PageHostPages";
+import { PageHostProvider } from "../../src/shell/pageHost/pageHostBridge";
 import "../../src/shell/styles/tokens.css";
-import "../../src/shell/side/side.css";
+import "../../src/shell/pageHost/pageHost.css";
+import "../../src/shell/pane/panePage.css";
 
 const root = document.getElementById("root");
-if (root === null) throw new Error("the right area's test page has no #root");
+if (root === null) throw new Error("the page's test document has no #root");
+const query = new URLSearchParams(location.search);
+const repository = query.get("page");
+if (repository === null) throw new Error("the test document names no page");
 installRootFailureHandler();
 subscribeToUnhandled((error) => {
   if (error.reported !== true) shellBridge().raiseFailure(error);
@@ -36,7 +42,15 @@ shellBridge().onEditorTheme((wire) => {
 createRoot(root).render(
   <StrictMode>
     <PageBoundary>
-      <SideApp instance={1} slot={() => undefined} />
+      <div className="pane-page">
+        <PageHostProvider instance={1}>
+          <ExtensionPageFrame
+            repository={repository}
+            title={query.get("title") ?? repository}
+            visible
+          />
+        </PageHostProvider>
+      </div>
     </PageBoundary>
   </StrictMode>,
 );

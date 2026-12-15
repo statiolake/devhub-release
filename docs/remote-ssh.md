@@ -3,7 +3,7 @@
 Open a folder on another machine and work in it as if it were local. DevHub
 already holds a connection to the host — a ControlMaster, for git, terminals
 and Agents — and runs everything a Workspace there needs over it: the
-Workspace's terminal (its `ws-` tmux session, on the host), its Agents, and its
+Workspace's terminal (its panes, PTYs of DevHub's PTY server on the host), its Agents, and its
 Editor, which reads and writes the files on the host over that connection
 (`docs/editor.md`).
 Nothing on the host has to be installed by hand.
@@ -413,10 +413,17 @@ fields, because they answer two questions:
   opens in the Workspace on that machine whose root contains it, `devhub
 --tell workspace open .` opens the host's folder on the host (`workspace
 open <an SSH Workspace's id> --worktree <branch>` makes the worktree on
-that Workspace's host, wherever it is typed), and a `<w>`
+  that Workspace's host, wherever it is typed), and a `<w>`
   given as a folder (`--workspace /srv/app`, or `.`, made absolute where it was
   typed) matches only Workspaces on that machine — the host's `/srv/app` is
-  never this Mac's. `--tell` carries it too, so a `devhub` run outside a
+  never this Mac's. A path no Workspace on that machine has open is that
+  folder on that machine for `agent new`, `sessions` and `agent resume`
+  (`TellService.place`, the one reading of `--workspace`): `agent new`
+  opens it there, unselected and unfocused, or makes the worktree of
+  `--branch` from it when it is a clone's main checkout, the clone itself
+  not opened; the start then asks the person's trust as every start does.
+  Every other command acts on an open Workspace and says to open the folder
+  first. `--tell` carries it too, so a `devhub` run outside a
   DevHub pane (an Agent's subshell, a script on the host) still says where it is.
 - `origin` — the pane's `DEVHUB_ORIGIN` (`<machine>\t<workspace>\t<agent>`):
   which Workspace and Agent is **asking**. `devhub --tell agent new` with no
@@ -517,7 +524,7 @@ one it is holding.
   machines, and the stray-session sweep runs once per machine, side by side.
   A machine a Workspace is on is opened as for anything else. A host only
   the persisted set names (`session_machines`: its last Workspace closed,
-  its sessions possibly left behind) is opened *quietly* — swept when its
+  its sessions possibly left behind) is opened _quietly_ — swept when its
   master is up, or when a connection gets through without asking; one that
   would put a Tailscale sign-in in front of the person is let go of at once,
   with no notice and nothing latched, and stays pending until something
@@ -632,7 +639,7 @@ and one on disk fails, saying ssh cannot run that helper.
   the macOS Keychain. A key that is only in the Keychain — the state after a
   login, before any Terminal ssh has added it — is refused; on a Mac the
   "without a password" failure says so first: `/usr/bin/ssh-add
-  --apple-use-keychain ~/.ssh/<key>` (or `--apple-load-keychain` after each
+--apple-use-keychain ~/.ssh/<key>` (or `--apple-load-keychain` after each
   login) puts it in the agent, which DevHub's ssh reads. DevHub never runs
   `ssh-add` itself.
 - **GSSAPI** is the OS's on both platforms: macOS's Kerberos framework, and
@@ -892,73 +899,37 @@ Two things have to be true on the tmux side, and both already are:
   terminal is a tmux pane; give such a pane `set -g default-terminal
 "tmux-256color"` and the inner one can copy too.
 
-What a copy-mode binding should then be depends on the host. `pbcopy` exists
-only on a Mac, so a binding that pipes to it copies nothing on a Linux host and
-says nothing about it. Piping to tmux itself works everywhere, because tmux
-≥ 3.2 writes a buffer loaded with `-w` out to the clipboard as OSC 52:
+A tmux of your own, run inside a DevHub terminal, is a program like any
+other: its copy-mode binding reaches the Mac when it ends in OSC 52, and piping
+to tmux itself does that on every host, because tmux ≥ 3.2 writes a buffer
+loaded with `-w` out to the clipboard as OSC 52:
 
 ```tmux
 bind -T copy-mode-vi y send -X copy-pipe-and-cancel "tmux load-buffer -w -"
 ```
 
-These lines belong in the `tmux.conf` DevHub's own tmux server reads — the one
-in DevHub's config directory, beside `settings.toml`, not `~/.tmux.conf`,
-which belongs to the tmux you run yourself. DevHub's server starts with `set -s
-set-clipboard on` before that config (`docs/clipboard.md`, OSC 52), so the line
-is only needed to say it again; a config that sets `external` or `off` is
-obeyed. On a host's pane `pbcopy` and `xclip` are DevHub's too, so a binding
-that pipes to either reaches the Mac.
+That line belongs in your own `~/.tmux.conf`. DevHub's own tmux server is a
+PTY server and reads no config of the person's (below). On a host's pane
+`pbcopy` and `xclip` are DevHub's too, so a binding that pipes to either
+reaches the Mac.
 
 ## What DevHub does on a host, from the app's side
 
 Three things the app itself decides, all of them the same on every host and
 none of them configurable per machine.
 
-### One tmux config, and DevHub owns where it is
+### DevHub's tmux reads no config of yours
 
-```
-~/.config/devhub/tmux.conf          the default profile
-~/.config/devhub-dev/tmux.conf      DEVHUB_PROFILE=dev
-```
-
-Beside `settings.toml`, profile-aware with it, and the only user config DevHub
-sources. `~/.tmux.conf` and `~/.config/tmux/tmux.conf` are **not** read. They
-are the config of the tmux a person runs themselves, and DevHub's server is not
-that tmux: it has DevHub's own session names, DevHub's own markers and a status
-line DevHub decided about. Sourcing a config written for one server into the
-other is how a `new-session` in somebody's config ends up creating a session
-DevHub then refuses to adopt.
-
-Move yours there, or symlink it:
-
-```sh
-ln -s ~/.tmux.conf ~/.config/devhub/tmux.conf
-```
-
-There need not be one. A profile with no `tmux.conf` starts tmux with DevHub's
-settings alone, which is the ordinary case; the log says so whenever a machine's
-tmux is put on that footing, so that a file put in the wrong place is findable.
-
-**The running server runs the current config.** tmux reads `-f` once, while a
-server starts, and a tmux server outlives the DevHub that started it — so on a
-fresh machine, where the dotfiles put `tmux.conf` in place after the first
-launch, the server went on running without it until something killed it. DevHub
-therefore records which config a server was given, as a digest in the server
-option `@devhub-config-digest`, and compares it on every attach: a config that
-appeared, or changed, since the server came up is sourced into it then and
-there. Editing the file and opening a terminal is all it takes; nothing has to
-be killed.
-
-A config tmux will not parse is a refusal that names the file and the line, not
-a log entry. tmux runs **none** of a file it cannot parse, so one bad line is a
-config that does nothing at all — the one failure that must not be silent.
-
-For a host, the same file is **copied to the host on every connection** —
-`~/.devhub-server/tmux/tmux.conf`, beside the tmux it configures — and sourced
-from there. On every connection rather than when it changes, because a rule for
-when a copy has gone stale is a rule that is wrong the first time somebody edits
-their config and reconnects to find nothing changed. Delete the file here and
-the copy over there goes with it.
+DevHub's tmux server, here and on every host, is its PTY server: one tmux
+window per terminal and Agent, laid out, drawn and driven by DevHub
+(`docs/decisions/layout.md`). It starts with DevHub's own fixed config
+(`apps/desktop/src/main/pty/tmux/serverConfig.ts`: 24-bit colour,
+`set-clipboard on`, staying up with no session) and nothing else:
+`~/.tmux.conf`, `~/.config/tmux/tmux.conf` and a `tmux.conf` in DevHub's config
+directory are not read, and nothing is copied to a host. Key bindings, the
+status line and copy mode are DevHub's, not tmux's, so a tmux config has
+nothing left to say to it. A tmux you run yourself, in a terminal, reads yours
+as ever.
 
 ### Commands run in the environment you log in to
 
@@ -1055,8 +1026,8 @@ terminal — as a conflict, on a host where nothing was in conflict.
 ### Scratch stays here
 
 Scratch is today's daily folder on this Mac (see the README's Scratch section).
-A host's tmux gets workspace sessions and Agent sessions and nothing else. The
-bootstrap config still has to create some session — a tmux server with none
-exits — so on a machine that is not this one that anchor (named `scratch`, for
-historical reasons) is retired as soon as the session replacing it exists, and
-only when its whole marker tuple proves it is DevHub's own.
+A host's tmux holds the PTYs of the Workspaces and Agents there, as windows of
+its one session, `devhub-pty`, and nothing else: a server is made by its first
+PTY and stays up with none (`exit-empty off`), so it needs no anchor session.
+A `scratch` session an older build left on a host is swept like any session of
+that build (`docs/decisions/layout.md`, Step 3).

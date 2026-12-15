@@ -115,11 +115,15 @@ describe("the Orchestrator row's Workspace", () => {
     model.addAgent(WS_ROOT, HELPER, claude, "tui");
     model.setOrchestratorAgent(ORCH);
 
+    // A helper is a place in the Workspace's tree: selecting it shows the
+    // tree, with the helper on screen.
     model.selectContext({ kind: "agent", agentId: HELPER });
     expect(model.snapshot().layout).toEqual({
-      kind: "agent",
-      agent: { kind: "agent", agentId: HELPER },
+      kind: "editor",
+      editor: { kind: "workspace-editor", workspaceId: WS_ROOT },
     });
+    model.setWindowFocused(true);
+    expect(model.isAgentVisible(HELPER)).toBe(true);
     model.selectContext({ kind: "workspace", workspaceId: WS_ROOT });
     expect(model.snapshot().layout).toEqual({
       kind: "editor",
@@ -140,7 +144,6 @@ describe("the Orchestrator row's Workspace", () => {
     model.agentExited(HELPER);
     expect(model.selection).toEqual({
       context: { kind: "orchestrator" },
-      presentation: "full",
     });
   });
 });

@@ -10,7 +10,8 @@
 
 import { useLayoutEffect } from "react";
 
-export type DragShield = "split" | "rows" | "sidebar";
+/** What is dragged: a tree's seam (by its axis) or the Sidebar's edge. */
+export type DragShield = "pane-row" | "pane-column" | "pane-move" | "sidebar";
 
 /**
  * Shield the pages while `shield` is set; `end` the drag if the window

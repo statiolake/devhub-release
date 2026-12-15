@@ -58,8 +58,8 @@ export function tellFromWords(
 	home: string,
 	stdin: string | undefined,
 	files?: Readonly<Record<string, string>>,
-	/** The backend's name for the pane the asking `devhub` runs in. */
-	pane?: string,
+	/** The asking `devhub`'s controlling terminal (`/dev/pts/3`). */
+	tty?: string,
 ): TellWords {
 	const parsed = parseTellArguments(argv);
 	if (parsed.kind === "invalid") return parsed;
@@ -84,7 +84,7 @@ export function tellFromWords(
 		command = {
 			...command,
 			cwd,
-			...(pane === undefined ? {} : { self: pane }),
+			...(tty === undefined ? {} : { tty }),
 		};
 	if (command.verb === "browser") command = { ...command, cwd };
 	const wanted = attachedPaths(command);
@@ -223,17 +223,6 @@ function expandTellPaths(
 					};
 		case "sessions":
 		case "agent-resume":
-			return {
-				...command,
-				...(command.workspace === undefined
-					? {}
-					: {
-							workspace: expandWorkspacePath(command.workspace, cwd, home),
-						}),
-				...(command.folder === undefined
-					? {}
-					: { folder: posix.normalize(expandPath(command.folder, cwd, home)) }),
-			};
 		case "agents":
 		case "agent-new":
 		case "issue-assign":
@@ -341,6 +330,7 @@ export const STDIN_TEXT_FIELDS: {
 	usage: [],
 	"secrets-set": "own",
 	"secrets-list": [],
+	"file-sending": [],
 	"secrets-delete": [],
 	"extensions-list": [],
 	"extensions-update": [],
@@ -354,6 +344,8 @@ export const STDIN_TEXT_FIELDS: {
 	notify: ["text"],
 	"escalation-edit": ["body", "addition"],
 	"bug-new": ["body"],
+	"bug-list": [],
+	"bug-show": [],
 	"bug-separate": ["reason"],
 	"bug-edit": ["body"],
 	"escalation-new": ["body"],
@@ -380,6 +372,7 @@ export const STDIN_TEXT_FIELDS: {
 	"task-gate-edit": ["note"],
 	"task-gate-remove": [],
 	"task-link": [],
+	"task-unlink": [],
 	"task-bind": [],
 	"task-unbind": [],
 	"task-done": ["body"],
@@ -397,6 +390,7 @@ export const STDIN_TEXT_FIELDS: {
 	"orchestrator-pause": [],
 	"orchestrator-resume": [],
 	"orchestrator-mode": [],
+	"orchestrator-recheck": [],
 	"orchestrator-forks": [],
 	"orchestrator-forks-drop": [],
 	"orchestrator-events": [],

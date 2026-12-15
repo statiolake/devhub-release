@@ -112,7 +112,7 @@ export function McpPanel({
 
   return createPortal(
     <div
-      className="mac-scrim mac"
+      className="mac-dialog-scrim mac"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -121,7 +121,7 @@ export function McpPanel({
       <section
         ref={sheet}
         tabIndex={-1}
-        className="mac-sheet picker mcp-panel"
+        className="mac-dialog picker mcp-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -173,6 +173,9 @@ export function McpPanel({
                     type="button"
                     role="option"
                     aria-selected={server.name === current?.name}
+                    data-current={
+                      server.name === current?.name ? "" : undefined
+                    }
                     className="mac-list-row"
                     tabIndex={-1}
                     onClick={() => setSelected(server.name)}

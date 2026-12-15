@@ -17,6 +17,7 @@ import {
   type When,
 } from "./registry";
 import { vim } from "./testing/vim";
+import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
 import type { Cursor, Pos } from "./types";
 
 /** A motion of this file's own: to the next `;` on the line. */
@@ -534,5 +535,36 @@ describe("aliases, hooks and state", () => {
     vim("foo b[|a]r baz").keys("iw").isMode("visual").is("foo [ba|r] baz");
     const v = vim("[|a]\nb\nc", { entries: [para] }).keys("i<F8>");
     v.isMode("visualLine");
+  });
+});
+
+describe('the keys that act on DevHub\'s UI (docs/keybindings.md, "The prefix")', () => {
+  it("are under the prefix: the Editor binds no <C-w> key and no gt or gT of its own", () => {
+    // Insert mode's `<C-w>` deletes a word: text, not DevHub's UI.
+    const taken = builtinRegistry().entries.flatMap((entry) =>
+      "keys" in entry && entry.kind !== "insert"
+        ? entry.keys
+            .filter((keys) => {
+              const first = printKeys(parseKeys(keys).slice(0, 1));
+              return first === "<C-w>" || keys === "gt" || keys === "gT";
+            })
+            .map((keys) => `${entry.id} ${keys}`)
+        : [],
+    );
+    expect(taken).toEqual([]);
+  });
+
+  it("stay entries a person can bind: the window actions, each with no key", () => {
+    const registry = builtinRegistry();
+    for (const entry of VIM_WINDOW_ENTRIES) {
+      if (entry.kind !== "action") throw new Error("a window key's entry");
+      const builtin = registry.entries.find(
+        (one) => one.kind === "action" && one.id === entry.id,
+      );
+      expect(builtin, entry.id).toBeDefined();
+      expect(builtin && "keys" in builtin ? builtin.keys : undefined).toEqual(
+        [],
+      );
+    }
   });
 });

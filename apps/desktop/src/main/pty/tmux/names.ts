@@ -8,6 +8,10 @@
 
 /** The one session every PTY behind the PTY server is a window of. */
 export const PTY_SESSION = "devhub-pty";
+/** A PTY as it is named to a person: its window of the PTY session. */
+export function ptyName(id: string): string {
+	return `${PTY_SESSION}:${id}`;
+}
 /** A PTY window's id, DevHub's (a window option). */
 export const PTY_OPTION = "@devhub-pty";
 /** `pane-died`: `<word> <id> <status> <signal>`. */

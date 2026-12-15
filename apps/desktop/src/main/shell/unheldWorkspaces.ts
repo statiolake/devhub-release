@@ -12,7 +12,7 @@
  * - an agent is in it.
  *
  * Nothing else holds one: its terminals, its Editor and the buffers it
- * keeps over a restart, its browser tabs (shown or kept), its right area
+ * keeps over a restart, its browser tabs (shown or kept), its page host
  * and the window's region instances for it, comments and pins decorate a
  * Workspace and go with it. A Workspace held by none of these exists only
  * for the agents that were in it — one DevHub opened for a session resumed

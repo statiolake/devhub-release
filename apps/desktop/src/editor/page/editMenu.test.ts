@@ -19,10 +19,10 @@ describe("the right-click menu", () => {
       ["貼り付け", "<D-v>"],
       ["すべて選択", "<D-a>"],
       ["定義へ移動", "<C-]>"],
-      ["参照を検索", "grr"],
-      ["名前の変更", "grn"],
-      ["コードアクション", "gra"],
-      ["診断を表示", "<C-w>d"],
+      ["参照を検索", "gr"],
+      ["名前の変更", "gR"],
+      ["コードアクション", "g."],
+      ["診断を表示", ":diagnostic<CR>"],
       ["すべての診断を表示", ":diagnostics<CR>"],
     ]);
     expect(byId(facts()).definition.separatorBefore).toBe(true);
@@ -56,7 +56,6 @@ describe("the right-click menu", () => {
     expect(byId(facts({ mode: "insert" })).references.keys).toEqual([
       "<C-o>",
       "g",
-      "r",
       "r",
     ]);
     expect(byId(facts({ mode: "visualLine" })).definition.keys).toEqual([

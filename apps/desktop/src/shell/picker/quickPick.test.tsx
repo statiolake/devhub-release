@@ -9,7 +9,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { QuickPickSheet } from "./QuickPickSheet";
+import { QuickPick } from "./QuickPick";
 
 beforeAll(() => {
   // jsdom lays nothing out; keeping a row in view is not this file's subject.
@@ -26,7 +26,7 @@ describe("a choice", () => {
   it("is headed by its question, not by who asks, with no button under the list", () => {
     const onDismiss = vi.fn();
     render(
-      <QuickPickSheet
+      <QuickPick
         request={{
           title: "Editor",
           question: "ブランチを選ぶ",
@@ -46,9 +46,32 @@ describe("a choice", () => {
     expect(onDismiss).toHaveBeenCalledWith(1);
   });
 
+  it("is headed by its first line, with the later lines whole under the heading", () => {
+    render(
+      <QuickPick
+        request={{
+          title: "Scratch: 分割",
+          question:
+            "「zsh · w」の下に開くもの\n閉じると、このペーンのプログラムは終了します。",
+          rows: [{ label: "ターミナル" }],
+        }}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(screen.getByRole("heading")).toHaveTextContent(
+      /^「zsh · w」の下に開くもの$/,
+    );
+    expect(document.querySelector(".picker-question")).toHaveTextContent(
+      "閉じると、このペーンのプログラムは終了します。",
+    );
+    expect(sheet()).toHaveAccessibleDescription(
+      "閉じると、このペーンのプログラムは終了します。",
+    );
+  });
+
   it("is headed by who asks only when the program asked nothing in words", () => {
     render(
-      <QuickPickSheet
+      <QuickPick
         request={{ title: "Editor", question: "", rows: [{ label: "a" }] }}
         onDismiss={() => {}}
       />,
@@ -61,7 +84,7 @@ describe("a line to type", () => {
   it("is the field alone, and Return answers with what is in it", () => {
     const onDismiss = vi.fn();
     render(
-      <QuickPickSheet
+      <QuickPick
         request={{
           title: "Editor",
           question: "新しい名前",
@@ -87,7 +110,7 @@ describe("a line to type", () => {
   it("is cancelled by Escape, with nothing", () => {
     const onDismiss = vi.fn();
     render(
-      <QuickPickSheet
+      <QuickPick
         request={{
           title: "Editor",
           question: "Name",
@@ -97,7 +120,7 @@ describe("a line to type", () => {
         onDismiss={onDismiss}
       />,
     );
-    fireEvent.keyDown(sheet(), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledWith();
   });
 });

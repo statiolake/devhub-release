@@ -22,16 +22,21 @@ import {
 import {
   bufferOf,
   currentWindow,
-  emptySession,
   type BufferNumber,
   type Session,
   type Step,
 } from "./model";
 import { openPath } from "./open";
-import { splitWindow } from "./windows";
-import { tabNew } from "./tabs";
+import { goToWindow, openWindow } from "./windows";
+import { oneWindow } from "../core/testing/tree";
 
-const start = (): Session => emptySession("/work").session;
+const start = (): Session => oneWindow();
+
+/** A window the tree made on `buffer` from the current one, with the keyboard. */
+function windowOn(s: Session, buffer: BufferNumber | "new"): Session {
+  const made = openWindow(s, { buffer, from: currentWindow(s).id });
+  return must(goToWindow(must(made.step), made.window, { place: false }));
+}
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -154,11 +159,11 @@ describe("session buffers: numbers and names", () => {
     expect(nrs(false, "-")).toEqual([6]);
   });
 
-  it("`a` is a window of any tab page", () => {
+  it("`a` is a window of any place", () => {
     let s = theList();
-    s = must(tabNew(s, { buffer: 5 }));
-    s = must(tabNew(s));
-    // the new page's window starts with the alternate of the one it came from
+    s = windowOn(s, 5);
+    s = windowOn(s, "new");
+    // the new window starts with the alternate of the one it came from
     expect(bufferFlags(s, bufferOf(s, 5))).toBe(" #a  ");
     expect(bufferFlags(s, bufferOf(s, 1))).toBe("  a  ");
   });
@@ -235,7 +240,7 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
     s = must(openPath(s, { path: "a" }));
     s = must(openPath(s, { path: "b" }));
     expect(currentWindow(s).alternate).toBe(1);
-    s = must(splitWindow(s, { side: "above" }));
+    s = windowOn(s, 2); // the tree's window for a split of it
     const top = currentWindow(s).id;
     expect(currentWindow(s)).toMatchObject({ buffer: 2, alternate: 1 });
     s = must(openPath(s, { path: "c" }));
@@ -300,48 +305,29 @@ describe("session buffers: :bd :bw", () => {
     );
   });
 
-  it(":bd closes every window on the buffer, the current one included, in every tab page", () => {
+  it(":bd: every window on the buffer shows another, the current one included; no place closes", () => {
     let s = start();
     s = must(openPath(s, { path: "a" })); // 1
     s = must(openPath(s, { path: "b" })); // 2, alternate 1
-    s = must(splitWindow(s, { side: "above", buffer: 1 })); // window 2 on a
-    s = must(tabNew(s, { buffer: 2 })); // window 3 on b, its own tab
-    s = must(splitWindow(s, { side: "left", buffer: 1 })); // window 4 on a
-    s = must(openPath(s, { path: "c" })); // window 4 on c (3), alternate 2
-    // from window 1 (first tab), :bd b
-    s = { ...s, currentTab: 0 };
-    s = {
-      ...s,
-      tabPages: s.tabPages.map((t, i) => (i === 0 ? { ...t, current: 1 } : t)),
-    };
+    s = windowOn(s, 1); // window 2 on a
+    s = windowOn(s, 2); // window 3 on b
+    s = must(openPath(s, { path: "c" })); // window 3 on c (3), alternate 2
+    s = must(goToWindow(s, 1, { place: false }));
     const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
     expect(step.effects).toEqual([
-      { type: "closeWindow", window: 1 },
-      { type: "closeWindow", window: 3 },
       { type: "unloadBuffer", buffer: 2, discard: false },
     ]);
-    expect(s.tabPages).toHaveLength(2);
-    expect(currentWindow(s)).toMatchObject({ id: 2, buffer: 1 });
-    expect([...s.windows.keys()].sort()).toEqual([2, 4]);
+    expect([...s.windows.keys()].sort()).toEqual([1, 2, 3]);
+    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });
+    expect(s.windows.get(3)?.buffer).toBe(3);
   });
 
-  it(":bd in a split closes the split; in the last window it shows another buffer", () => {
+  it(":bd in the only window shows another buffer", () => {
     let s = start();
     s = must(openPath(s, { path: "a" })); // 1
-    s = must(splitWindow(s, { side: "above", buffer: 1 })); // window 2 on a
-    s = must(openPath(s, { path: "b" })); // window 2 on b (2)
-    let step = deleteBuffers(s, { buffers: [2] });
-    s = must(step);
-    expect(step.effects).toEqual([
-      { type: "closeWindow", window: 2 },
-      { type: "unloadBuffer", buffer: 2, discard: false },
-    ]);
-    expect([...s.windows.keys()]).toEqual([1]);
-    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });
-    // The last window stays, on another buffer.
-    s = must(openPath(s, { path: "c" })); // 3, alternate 1
-    step = deleteBuffers(s, { buffers: [3] });
+    s = must(openPath(s, { path: "c" })); // 2, alternate 1
+    const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
     expect([...s.windows.keys()]).toEqual([1]);
     expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });

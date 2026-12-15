@@ -4,6 +4,8 @@
  * keys that say there is no server until their tasks land.
  */
 
+import { VIM_DISPLACED_ENTRIES } from "./testing/vimKeys";
+import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
 import { describe, expect, it } from "vitest";
 import type { Language, WorkspaceEdit } from "./languageFeatures";
 import { DEADLINE_MS } from "./pending";
@@ -132,6 +134,8 @@ describe("editor.language bound to the page (OptionStore.bind)", () => {
 describe("gq's comment leader from the language", () => {
   const leader = (ft: string, text: string) =>
     vim(text, {
+      // Vim's `gq`: the Editor's `gq` is `gw`.
+      entries: VIM_DISPLACED_ENTRIES,
       language: { languages: fakeLanguages },
       options: { "editor.language": ft, "editor.text_width": 7 },
     }).keys("gqq");
@@ -238,6 +242,8 @@ describe("<C-y> and <C-e> and the completion menu", () => {
 describe("the LSP keys until their tasks land", () => {
   const said = (keys: string, features?: FakeLanguageFeatures) => {
     const v = vim("|ab", {
+      // `<C-w>]` as Vim has it: the Editor does not bind it.
+      entries: VIM_WINDOW_ENTRIES,
       options: { "editor.language": "rust" },
       language: features ? { features } : {},
     }).keys(keys);
@@ -254,31 +260,28 @@ describe("the LSP keys until their tasks land", () => {
     expect(said("<C-w>]")).toBe(
       "E: rust の言語サーバーはどれも定義を提供していません",
     );
-    expect(said("grt")).toBe(
+    expect(said("gy")).toBe(
       "E: rust の言語サーバーはどれも型定義を提供していません",
     );
-    expect(said("gri")).toBe(
+    expect(said("gI")).toBe(
       "E: rust の言語サーバーはどれも実装を提供していません",
     );
-    expect(said("grr")).toBe(
+    expect(said("gr")).toBe(
       "E: rust の言語サーバーはどれも参照を提供していません",
     );
-    expect(said("grn")).toBe(
+    expect(said("gR")).toBe(
       "E: rust の言語サーバーはどれも名前の変更を提供していません",
     );
-    expect(said("gra")).toBe(
+    expect(said("g.")).toBe(
       "E: rust の言語サーバーはどれもコードアクションを提供していません",
     );
-    expect(said("vgra")).toBe(
+    expect(said("vg.")).toBe(
       "E: rust の言語サーバーはどれもコードアクションを提供していません",
     );
     expect(said("gO")).toBe(
       "E: rust の言語サーバーはどれもドキュメントのシンボルを提供していません",
     );
     expect(said("]d")).toBe(
-      "E: rust の言語サーバーはどれも診断を提供していません",
-    );
-    expect(said("<C-w>d")).toBe(
       "E: rust の言語サーバーはどれも診断を提供していません",
     );
     expect(said("a<C-x><C-o>")).toBe(
@@ -293,8 +296,27 @@ describe("the LSP keys until their tasks land", () => {
     vim("|a").keys("i<C-s>b<Esc>").is("|ba");
   });
 
-  it("gd stays the text search", () => {
-    vim("x = 1\n|x").keys("gd").is("|x = 1\nx");
+  it("DevHub's own keys reach the same commands", () => {
+    const own = (keys: string) =>
+      vim("|ab", { options: { "editor.language": "rust" } }).keys(keys).engine
+        .message?.text;
+    const none = (what: string) =>
+      `E: rust の言語サーバーはどれも${what}を提供していません`;
+    expect(own("gh")).toBe(none("ホバー"));
+    expect(own("go")).toBe(none("定義"));
+    expect(own("gy")).toBe(none("型定義"));
+    expect(own("gI")).toBe(none("実装"));
+    expect(own("gr")).toBe(none("参照"));
+    expect(own("gR")).toBe(none("名前の変更"));
+    for (const keys of ["gd", "g;", "<C-n>", "<C-p>", "<M-n>", "<M-p>"]) {
+      expect(own(keys), keys).toBe(none("診断"));
+    }
+  });
+
+  it("the text search for a declaration has no key; bound to Vim's gd it searches the text", () => {
+    vim("x = 1\n|x", { entries: VIM_DISPLACED_ENTRIES })
+      .keys("gd")
+      .is("|x = 1\nx");
   });
 });
 
@@ -331,7 +353,7 @@ describe("the fake LanguageFeatures", () => {
 });
 
 describe("ctx.edits (LS6's seam)", () => {
-  /** `<F2>` waits for a WorkspaceEdit and gives it to the applier, as `grn` will. */
+  /** `<F2>` waits for a WorkspaceEdit and gives it to the applier, as `gR` will. */
   function editProbe(pending: FakePending<WorkspaceEdit>) {
     return defineAction({
       id: "editProbe",

@@ -263,7 +263,7 @@ describe("main's layer", () => {
   it("lists each key of a command once, however many places bind it", () => {
     const keymap = new MainKeymap([], "mac");
     expect(keysForCommand(keymap.bindings, "navigate_back")).toEqual([
-      "⌘Q h",
+      "⌘Q ,",
       "⌘[",
     ]);
   });

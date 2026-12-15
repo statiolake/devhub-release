@@ -10,15 +10,15 @@ DevHub の画面（デスクトップアプリとスマートフォン用ペー�
 
 日本語 UI は「すべてを日本語にする」ことではない。英語の専門用語や固有名詞は、無理に訳すとかえって読みにくい。
 VS Code の日本語表示と同じく、**名前として働く語は英語のまま**書き、文・動詞・ボタンの動作・説明だけを日本語にする
-（「Orchestrator を再起動」「Scratch を選択」「Awake ON」）。
+（「Orchestrator を再起動」「Scratch を選択」「Awake on」）。
 
 ### 画面に英語で出す語
 
 | 種類                   | 語                                                                                                                                                                |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 製品名・固有名詞       | DevHub、Claude、Claude Code、Codex、GitHub、tmux、Issue、PR、CI、Vim                                                                                              |
-| DevHub の機能名        | Orchestrator、Scratch、Awake（Awake ON / Awake OFF）、Smart Buttons、Agent Action、Token Manager、Task Manager、Notification History、Dev Container               |
-| モード                 | Orchestrator の Full / Saving / Off、ブラウザの Full Access / Secret Containers Only / OFF、Full Session、Secret container、GUI / TUI                             |
+| DevHub の機能名        | Orchestrator、Scratch、Awake（Awake on / Awake off）、Smart Buttons、Agent Action、Token Manager、Task Manager、Notification History、Dev Container               |
+| モード                 | Orchestrator の Full / Saving / Off、ブラウザの Full / Secret Only / Off、Full Session、Secret container、GUI / TUI                                               |
 | モデル・トークンの用語 | Context、Effort（low / medium / high / xhigh / max）、Compact、Auto-compact、Prompt cache、Extra usage、Advisor、モデル名                                         |
 | 識別子として働く設定値 | purpose（quick_text、gate_checker、chore、research、solver、review_light、review_deep）、コマンド ID、`settings.toml` のキーと値、イベント名（`gate.check` など） |
 
@@ -35,7 +35,7 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 
 - 文、動詞、説明、エラー・通知・空状態のメッセージ
 - 操作のラベル（開く、閉じる、キャンセル、削除、再試行、保存…）
-- 一般語として定着したカタカナ語（エージェント、ワークスペース、ターミナル、エディタ、ブラウザ、ペイン、タブ、ブランチ、コミット、プルリクエスト、プロファイル、トークン、サブスクリプション）
+- 一般語として定着したカタカナ語（エージェント、ワークスペース、ターミナル、エディタ、ブラウザ、ペーン、タブ、ブランチ、コミット、プルリクエスト、プロファイル、トークン、サブスクリプション）
 - エージェントに渡す日本語の指示文（`orchestratorCharter.ts`、`injectedTexts.ts`）と揃える役割・概念の語: マスター、リーダー、メインリーダー、メンバー、タスク、ゲート、エスカレーション、カード、ボード、レーン、ワークフロー。画面でも同じ語を使う
 
 ## 載せる情報を先に決める
@@ -69,7 +69,7 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 | Accept                        | 承認                                    | 計画・入力要求                                                                                        |
 | Back                          | 戻る                                    |                                                                                                       |
 | Browser                       | ブラウザ                                |                                                                                                       |
-| Built-in browser              | 内蔵ブラウザ                            | 右エリアのブラウザ。「内蔵ブラウザで開く」                                                            |
+| Built-in browser              | 内蔵ブラウザ                            | ワークスペースのブラウザ（タブごとにペーン）。「内蔵ブラウザで開く」                                  |
 | Bug report                    | 不具合報告                              | Orchestrator。エスカレーションとは別。見た目はエスカレーションと同じ（ボタンは入力欄の上）            |
 | Cancel                        | キャンセル                              |                                                                                                       |
 | Card                          | カード                                  |                                                                                                       |
@@ -104,14 +104,13 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 | Notice                        | お知らせ                                | 右下のアプリ内通知。設計文書ではアプリ内通知                                                          |
 | Off / On                      | オフ / オン                             | 一般のトグル。Orchestrator のモードは英語の Off                                                       |
 | Open                          | 開く                                    |                                                                                                       |
-| Pane                          | ペイン                                  |                                                                                                       |
+| Pane                          | ペーン                                  |                                                                                                       |
 | Phone                         | スマートフォン                          |                                                                                                       |
 | Pull request                  | プルリクエスト                          |                                                                                                       |
 | Recently Closed               | 最近閉じた項目                          |                                                                                                       |
 | Reload                        | 再読み込み                              |                                                                                                       |
 | Retry                         | 再試行                                  | 不具合報告にも（イベント、繰り返せる操作）                                                            |
 | Reviewing / confirming        | 確認中                                  |                                                                                                       |
-| Right area                    | 右エリア                                |                                                                                                       |
 | Round                         | ラウンド                                | グループ。人の 1 通から                                                                               |
 | Round budget                  | 議論の枠                                | グループ。指名で増える上限                                                                            |
 | Settings                      | 設定                                    |                                                                                                       |

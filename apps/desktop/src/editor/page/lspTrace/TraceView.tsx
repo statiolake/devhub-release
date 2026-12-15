@@ -1,6 +1,6 @@
 /**
  * The LSP trace drawn (`docs/editor-extensions.md` "The LSP trace"): each
- * window of the current tab page that shows the `lspTrace` buffer has the
+ * window drawn (`Mounted`) that shows the `lspTrace` buffer has the
  * conversation over its Monaco, in the window's own element (a portal), as
  * the Markdown preview is (`PreviewWindows.tsx`).
  *

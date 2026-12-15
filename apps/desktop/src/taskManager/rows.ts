@@ -43,7 +43,7 @@ export function sortRows(
 /**
  * Whether a row is open: what the person said, else what is worth seeing
  * first — a Workspace open down to its terminal's and Agents' processes,
- * and DevHub's own, tmux and Other folded.
+ * and DevHub's own, the PTY server and Other folded.
  */
 export function isOpen(
   row: TaskRowWire,

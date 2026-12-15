@@ -14,7 +14,6 @@
  */
 
 import type { AppErrorCodeWire } from "../../ipc/appShell.js";
-import type { ResourceInspection } from "../../model/domain.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import type { SecretLocation } from "../secrets/secretStore.js";
@@ -249,13 +248,6 @@ export interface TerminalMachine {
 	readonly machine: RuntimeId;
 }
 
-/** A workspace's terminal: the folder it lives in, named by its workspace id. */
-export interface WorkspaceTerminalTarget extends TerminalMachine {
-	readonly workspaceId: string;
-	/** Absolute, canonical. */
-	readonly root: string;
-}
-
 /**
  * An Agent's session: one workspace's folder, named by the Agent's own id.
  *
@@ -274,72 +266,28 @@ export interface AgentTerminalTarget extends TerminalMachine {
 }
 
 /**
- * An Agent's own terminal (`Cmd+Q V`, `devhub --tell pane show terminal`), named by
- * its own id — the Agent's id for every one DevHub opens now — and marked
- * with its Agent's Workspace.
- *
- * An Agent's lifetime with a person's shell in it: a session of its own on the
- * Workspace's machine, created once with whatever it runs — the login shell,
- * or the command it was opened with — and gone when that ends, which is what
- * closes its pane. Unlike the Workspace's own session it is never recreated
- * on demand; a terminal that ended is not a place to go back to.
- */
-export interface PaneTerminalTarget extends TerminalMachine {
-	readonly terminalId: string;
-	readonly workspaceId: string;
-	/** Absolute, canonical: the root of the Workspace it belongs to. */
-	readonly root: string;
-}
-
-/**
- * Which terminal a request is about.
- *
- * `scratch` is the tmux server's anchor: the session the bootstrap creates in
- * the same breath as the server, so the server has DevHub's marker from its
- * first instant (see `bootstrapConfig` in `tmux.ts`). It has no workspace and
- * its root is the launch home. It is not Scratch any more — Scratch is a
- * Workspace, today's daily folder, and its terminal is that Workspace's
- * session — so nothing accounts for it and the startup sweep reaps it
- * (`sessionSweep.ts`); the name is the one it had when it was.
+ * Which terminal a request is about: an Agent's PTY, or a pane of a
+ * Workspace's layout. Each is one PTY of its machine's PTY server.
  */
 export type TerminalTarget =
-	| ({ readonly kind: "scratch" } & TerminalMachine)
-	| ({ readonly kind: "workspace" } & WorkspaceTerminalTarget)
 	| ({ readonly kind: "agent" } & AgentTerminalTarget)
-	| ({ readonly kind: "terminal" } & PaneTerminalTarget)
-	| ({ readonly kind: "resident" } & ResidentTerminalTarget);
+	| ({ readonly kind: "page" } & PageTerminalTarget);
 
 /** A pane of a Workspace's layout (`model/layoutTree.ts`): its PTY, by its id. */
-export interface ResidentTerminalTarget extends TerminalMachine {
+export interface PageTerminalTarget extends TerminalMachine {
 	readonly workspaceId: string;
-	readonly residentId: string;
+	readonly pageId: string;
 	/** Absolute, canonical: the root of the Workspace it belongs to. */
 	readonly root: string;
 }
 
-export function residentTarget(
+export function pageTarget(
 	machine: RuntimeId,
 	workspaceId: string,
-	residentId: string,
+	pageId: string,
 	root: string,
 ): TerminalTarget {
-	return { kind: "resident", machine, workspaceId, residentId, root };
-}
-
-/** The anchor session, on one machine. */
-export function scratchTarget(machine: RuntimeId): TerminalTarget {
-	return { kind: "scratch", machine };
-}
-
-/** This machine's Scratch, for the callers that are about this machine. */
-export const SCRATCH_TARGET: TerminalTarget = scratchTarget("local");
-
-export function workspaceTarget(
-	machine: RuntimeId,
-	workspaceId: string,
-	root: string,
-): TerminalTarget {
-	return { kind: "workspace", machine, workspaceId, root };
+	return { kind: "page", machine, workspaceId, pageId, root };
 }
 
 export function agentTarget(
@@ -351,41 +299,21 @@ export function agentTarget(
 	return { kind: "agent", machine, agentId, workspaceId, root };
 }
 
-export function paneTerminalTarget(
-	machine: RuntimeId,
-	terminalId: string,
-	workspaceId: string,
-	root: string,
-): TerminalTarget {
-	return { kind: "terminal", machine, terminalId, workspaceId, root };
-}
-
 export function sameTarget(
 	left: TerminalTarget,
 	right: TerminalTarget,
 ): boolean {
 	if (left.kind !== right.kind) return false;
 	if (left.machine !== right.machine) return false;
-	if (left.kind === "scratch") return true;
 	if (left.kind === "agent") {
 		// The Agent id is the whole identity: a workspace can be reopened at a
 		// different root, and the Agent running in it is still that Agent.
 		return right.kind === "agent" && left.agentId === right.agentId;
 	}
-	if (left.kind === "terminal") {
-		return right.kind === "terminal" && left.terminalId === right.terminalId;
-	}
-	if (left.kind === "resident") {
-		return (
-			right.kind === "resident" &&
-			left.workspaceId === right.workspaceId &&
-			left.residentId === right.residentId
-		);
-	}
 	return (
-		right.kind === "workspace" &&
+		right.kind === "page" &&
 		left.workspaceId === right.workspaceId &&
-		left.root === right.root
+		left.pageId === right.pageId
 	);
 }
 
@@ -418,6 +346,10 @@ export interface AgentSessionCommand {
  *
  * This is the only durable record of a tmux resource: an unmarked session is
  * counted and never named, so it can never become a kill target after a crash.
+ * DevHub makes only the PTY session and its windows; `scratch`, `workspace`,
+ * `agent` and `terminal` are sessions a build before the PTY server made,
+ * read to adopt their programs and to sweep what is left
+ * (`pty/tmux/legacySessions.ts`).
  */
 export type OwnedSessionRecord =
 	| { readonly kind: "scratch"; readonly sessionName: string }
@@ -440,8 +372,9 @@ export type OwnedSessionRecord =
 	  }
 	/**
 	 * The session every PTY behind the PTY server is a window of
-	 * (`pty/ptyServer.ts`): the server's, as Scratch is, never closed by a
-	 * sweep; its windows are what is accounted for.
+	 * (`pty/ptyServer.ts`): the server's, never closed by a sweep (its
+	 * windows are what is accounted for), closed only by a socket change
+	 * (`shell/socketChange.ts`).
 	 */
 	| { readonly kind: "pty-session"; readonly sessionName: string }
 	/** One PTY: a window of that session, named by DevHub's id for it. */
@@ -453,72 +386,22 @@ export type OwnedSessionRecord =
 			readonly sessionName: string;
 	  };
 
+/**
+ * What this DevHub's state names, read fresh at each use: its Workspaces and
+ * its Agents, by id. A session a build from before owners made that carries
+ * one of them is this DevHub's (`TmuxTerminalRuntime.ptyList`): ids are
+ * UUIDs this state minted, which no other DevHub's state holds.
+ */
+export interface StateNames {
+	readonly workspaces: ReadonlySet<string>;
+	readonly agents: ReadonlySet<string>;
+}
+
 /** A marked session as a listing finds it, with the DevHub that made it. */
 export interface MarkedSession {
 	readonly record: OwnedSessionRecord;
 	/** The owner id it carries; undefined for a session from before owners. */
 	readonly owner: string | undefined;
-}
-
-export function ownedSessionName(record: OwnedSessionRecord): string {
-	return record.sessionName;
-}
-
-export function sameOwnedSession(
-	left: OwnedSessionRecord,
-	right: OwnedSessionRecord,
-): boolean {
-	if (left.kind !== right.kind || left.sessionName !== right.sessionName) {
-		return false;
-	}
-	if (left.kind === "scratch") return true;
-	if (left.kind === "agent") {
-		return (
-			right.kind === "agent" &&
-			left.agentId === right.agentId &&
-			left.workspaceId === right.workspaceId
-		);
-	}
-	if (left.kind === "terminal") {
-		return (
-			right.kind === "terminal" &&
-			left.terminalId === right.terminalId &&
-			left.workspaceId === right.workspaceId
-		);
-	}
-	if (left.kind === "pty-session") return right.kind === "pty-session";
-	if (left.kind === "pty") {
-		return (
-			right.kind === "pty" &&
-			left.ptyId === right.ptyId &&
-			left.workspaceId === right.workspaceId
-		);
-	}
-	return right.kind === "workspace" && left.workspaceId === right.workspaceId;
-}
-
-/**
- * The sessions that must exist for the app's persisted workspaces.
- *
- * Session names are deterministic domain values, so this set can be rebuilt
- * from the snapshot alone after a crash.
- */
-export interface RequiredTerminalSet {
-	readonly sessions: readonly OwnedSessionRecord[];
-}
-
-export function requiredTerminalSet(
-	sessions: readonly OwnedSessionRecord[],
-): RequiredTerminalSet {
-	const names = new Set<string>();
-	for (const session of sessions) {
-		if (names.has(session.sessionName)) throw portFailure("failed");
-		names.add(session.sessionName);
-	}
-	if (!sessions.some((session) => session.kind === "scratch")) {
-		throw portFailure("failed");
-	}
-	return { sessions: [...sessions] };
 }
 
 /** What a socket looks like before the app is allowed to adopt it. */
@@ -575,12 +458,6 @@ export function terminalOwnedSessions(
 }
 
 /** What closing a workspace would destroy, per resource kind. */
-export interface TerminalInspection {
-	readonly process: ResourceInspection;
-	readonly extraPanes: ResourceInspection;
-	readonly extraWindows: ResourceInspection;
-}
-
 /**
  * The environment and home every DevHub child is launched with.
  *
@@ -588,7 +465,7 @@ export interface TerminalInspection {
  * under it, and the same values are what the shell inside tmux inherits.
  */
 export interface RuntimeLaunchContext {
-	/** Absolute. The client's working directory and the Scratch session's root. */
+	/** Absolute. The client's working directory, and what a marked session's root is read against. */
 	readonly home: string;
 	readonly environment: Readonly<Record<string, string | undefined>>;
 }

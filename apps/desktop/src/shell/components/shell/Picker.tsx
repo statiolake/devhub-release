@@ -4,7 +4,7 @@
  * One control answers every "which one?" DevHub asks: a heading that says what
  * is being asked, a search field, and a ranked list. Typing filters,
  * the arrows move, Return chooses, Escape cancels or goes back a question —
- * and Option-Return and Command-Return choose the same row the other way,
+ * and Command-Return and Command-Shift-Return choose the same row the other way,
  * which are the only things a caller may vary. There used to be two of these, a searchable one
  * for workspaces and a plain list for agent profiles, and the second was a
  * different control answering the same question with different keys. A person
@@ -19,8 +19,8 @@
  * one order of rows, the one selection), with one key table (`PICKER_KEYS`)
  * and one row. What differs is only the edge: where the candidates come
  * from, what choosing one does, what the row's glyph and second line say,
- * and where the list is mounted (a sheet over the window, a popover under a
- * control, or a panel over the Editor's windows: `rect`).
+ * and where the list is mounted (the window's modal layer, a popover under
+ * a control, or the Editor's own region: `inPlace`).
  *
  * **Filtering is local.** The caller hands over everything it knows
  * about; this ranks it with the shared scorer (`model/fuzzy.ts`) and draws what
@@ -34,10 +34,10 @@
  *
  * **The keys** are one table (`PICKER_KEYS`), read as the Editor reads a
  * key (`model/vimKeys.ts`): Down / Ctrl-N and Up / Ctrl-P move (wrapping
- * round), PageDown / PageUp move a page, Return chooses, Option-Return or
- * Ctrl-V chooses "to the side" (`split`), Command-Return or Ctrl-X the
- * other way (`alternate`), Escape or Ctrl-C cancels, Ctrl-Q sends the
- * query on (`onSend`, where a caller has somewhere to send it). The field
+ * round), PageDown / PageUp move a page, Return chooses, Command-Return
+ * chooses the other way the entry names (`alternate`), Command-Shift-Return
+ * the second one (`split`), Escape or Ctrl-C cancels, Command-L sends the query on
+ * (`onSend`, where a caller has somewhere to send it). The field
  * edits as the command line's input does (`editor/core/cmdline.ts`):
  * Ctrl-W deletes a word, Ctrl-U the line, Ctrl-B and Ctrl-E go to its ends,
  * Ctrl-R puts a register (the Editor's, in the Editor).
@@ -49,39 +49,18 @@
  *
  * # The rule
  *
- * **Every question that takes a choice among options, or one line of typing,
- * is this control.** Not a control like this one — this one. A choice is a list
- * of rows; a line of text is the field alone, and Return answers with what is
- * in it (`onTyped`) — or, where the line names something a list also offers,
- * a list with the pinned row that means "what I typed"; and a confirmation is a list with as many rows as there are answers,
- * with the safe one first, because Return takes the first row and the safe
- * answer is the one Return should take. `WorktreeCloseSheet` is what that looks
- * like with three of them: cancel, keep the folder, delete it;
- * `CloseConfirmationSheet` and the socket change in Settings are what it looks
- * like with two. There is no `Alert` any more — DevHub's own alert was deleted
- * once the last three confirmations came here, because a rule with a spare
- * control sitting beside it is a rule waiting to be broken by the next person
- * in a hurry.
+ * **Every question that takes a choice among options is this control.** Not
+ * a control like this one — this one: a panel under the title bar, over the
+ * window's body, with no scrim (a list the person leaves at once dims
+ * nothing), its preview beside the list where its rows have one. What is not
+ * a list is not this control: a confirmation, and one line of typing, are a
+ * dialog (`Dialog.tsx`), where Return takes the safe button when the other
+ * one destroys something.
  *
  * The reason is not tidiness. Keys are muscle memory, and muscle memory does
- * not know which sheet it is looking at — so a second control answering the
+ * not know which list it is looking at — so a second control answering the
  * same kind of question is a place where Return, Escape and Command-Return
  * quietly mean something else, and the person finds out by losing something.
- *
- * **Multi-line text is the exception, and the only one.** A message to an agent
- * is a paragraph, so Return has to insert a newline and Command-Return has to
- * be what sends it — which is the opposite of what Return means here. That is a
- * modal of its own — `InjectionReviewSheet`, the only one there is — and it says
- * so by looking like an editor rather than a list.
- *
- * **Cancel is drawn once.** A confirmation's safe answer is a row — the
- * first, so Return takes it — and a Cancel button under the list as well was
- * the same answer twice, one above the other ("Cancel — Leave the Agent
- * running." and "Cancel"). So a confirmation does not make that row itself: it
- * names it (`cancelRow`), the picker draws it first, choosing it is
- * `onCancel` — the act Escape and a click on the scrim already are. A picker
- * without one is a choice among things, where cancelling is not one of the
- * answers: Escape closes it, and so does a click outside it.
  *
  * **No button under the list.** There was a footer Cancel, and before it a
  * second button beside it for the answer no list could carry — "Other…", the
@@ -93,21 +72,23 @@
  * scrim, as in VS Code's quick pick. The footer is drawn only for a `note`.
  *
  * The other thing not drawn by this control is not a question at all, and so
- * is not an exception to a rule about questions: `ChordHelpSheet` is a
+ * is not an exception to a rule about questions: `ChordHelp` is a
  * reference one reads and closes.
  */
 
 import {
+  useContext,
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useSheetHost } from "./sheetHost";
+import { useFloatHost } from "./floatHost";
 import {
   activeRow,
   moveSelection,
@@ -135,11 +116,107 @@ import { isImeComposing } from "../../accessibility/ime";
 import { useInitialFocus } from "../../picker/initialFocus";
 import { PickerHeader, PickerRowText, PickerSearchGlyph } from "./PickerParts";
 import type { PopoverAnchorWire } from "../../../ipc/contract";
+import { PickerResume } from "../../picker/resume";
 
 /** One row: what is drawn, and what the query is matched against. */
+/**
+ * What the picker shows beside its list about the row the person is on
+ * (`PickerItem.preview`): the general preview. `text` is words (a notice,
+ * an Issue, a note); `still` is an existing component mounted still, taking
+ * no key and no pointer (a file is the Editor's own, given as `aside`).
+ */
+export type PickerPreview =
+  | { readonly kind: "text"; readonly title?: string; readonly text: string }
+  /** A Workspace: its tabs, each with the pages it shows. */
+  | {
+      readonly kind: "tabs";
+      readonly title: string;
+      readonly tabs: readonly {
+        readonly name: string;
+        /** The tab on screen in that Workspace. */
+        readonly current: boolean;
+        readonly pages: readonly {
+          readonly glyph?: ReactNode;
+          readonly label: string;
+        }[];
+      }[];
+    }
+  /**
+   * A page that is not drawn still (a terminal, a browser, an Agent): its
+   * kind's glyph, its title and what it is at (a folder, an address, what
+   * it is doing), a line each.
+   */
+  | {
+      readonly kind: "page";
+      readonly glyph?: ReactNode;
+      readonly title: string;
+      readonly lines: readonly string[];
+    }
+  | { readonly kind: "still"; readonly node: ReactNode };
+
+function Preview({ preview }: { readonly preview: PickerPreview }) {
+  switch (preview.kind) {
+    case "text":
+      return (
+        <>
+          {preview.title === undefined ? null : (
+            <h3 className="picker-preview-title">{preview.title}</h3>
+          )}
+          <p className="picker-preview-text">{preview.text}</p>
+        </>
+      );
+    case "tabs":
+      return (
+        <>
+          <h3 className="picker-preview-title">{preview.title}</h3>
+          {preview.tabs.map((tab, index) => (
+            <section key={index} className="picker-preview-tab">
+              <h4
+                className="picker-preview-tab-name"
+                data-current={tab.current ? "" : undefined}
+              >
+                {tab.name}
+              </h4>
+              <ul className="picker-preview-pages">
+                {tab.pages.map((page, at) => (
+                  <li key={at} className="picker-preview-page">
+                    <span className="picker-preview-glyph" aria-hidden="true">
+                      {page.glyph}
+                    </span>
+                    <span className="picker-preview-label">{page.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      );
+    case "page":
+      return (
+        <>
+          <h3 className="picker-preview-title picker-preview-page">
+            <span className="picker-preview-glyph" aria-hidden="true">
+              {preview.glyph}
+            </span>
+            <span className="picker-preview-label">{preview.title}</span>
+          </h3>
+          {preview.lines.map((line, index) => (
+            <p key={index} className="picker-preview-text">
+              {line}
+            </p>
+          ))}
+        </>
+      );
+    case "still":
+      return <>{preview.node}</>;
+  }
+}
+
 export interface PickerItem extends Candidate {
   readonly id: string;
   readonly label: string;
+  /** Shown beside the list while the row is the current one. */
+  readonly preview?: PickerPreview;
   /**
    * More about the row on its own line, dimmed, after the name: a file's
    * folder, a symbol's kind. Its characters the query matched are marked
@@ -219,9 +296,9 @@ export interface PickerItem extends Candidate {
 /**
  * A row, and how the person asked for it.
  *
- * `split` is the Option modifier — Option-Return, Ctrl-V, or Option-click, as
- * in VS Code's open to the side (the Editor's split to the left) — and it
- * is reported for every picker whether or not the caller has anything to do
+ * `split` is Command with Shift — Command-Shift-Return or
+ * Command-Shift-click: the second other way (the Editor's split below) — and
+ * it is reported for every picker whether or not the caller has anything to do
  * with it. One key means one thing everywhere; a picker that quietly dropped
  * the modifier would teach that it sometimes does nothing.
  */
@@ -229,10 +306,10 @@ export interface PickerChoice {
   readonly id: string;
   readonly split: boolean;
   /**
-   * The Command modifier — Command-Return, Ctrl-X, or Command-click: the other
-   * presentation (the Editor's split above) — reported for every
-   * picker for the reason `split` is. It can be held with Option: the two are
-   * independent answers about one row.
+   * The Command modifier — Command-Return or Command-click: the other
+   * presentation (the Editor's split to the right) — reported for every
+   * picker for the reason `split` is. A choice is one or the other, never
+   * both.
    */
   readonly alternate: boolean;
   /**
@@ -244,14 +321,6 @@ export interface PickerChoice {
    * reading a second copy of the field's state.
    */
   readonly query: string;
-}
-
-/** Where the list is drawn over its host instead of as a sheet: a rectangle of the host, in pixels. */
-export interface PickerRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 export interface PickerProps {
@@ -349,22 +418,8 @@ export interface PickerProps {
   readonly onChoose: (choice: PickerChoice) => void;
   /** Escape, Ctrl-C, the scrim, a confirmation's safe row: with what was in the field. */
   readonly onCancel: (query: string) => void;
-  /** Ctrl-Q: the query sent on as it stands (the Editor's live grep, to a result list). */
+  /** Command-L: the query sent on as it stands (the Editor's live grep, to a result list). */
   readonly onSend?: (query: string) => void;
-  /**
-   * The question is a line of typing and nothing else: no list is drawn, and
-   * Return answers with what is in the field. `items` and `pinned` are then
-   * not read. A list with one row meaning "what I typed" would be a row that
-   * is always there, always selected and always the answer — the field said
-   * twice.
-   */
-  readonly onTyped?: (text: string) => void;
-  /**
-   * The answer that does nothing, as the first row: for a confirmation, whose
-   * other answers do something. Taking it is `onCancel`, never `onChoose`, and
-   * the footer then has no Cancel button — see "Cancel is drawn once" above.
-   */
-  readonly cancelRow?: CancelRow;
   /** Controls between the search field and the list, such as a filter. */
   readonly toolbar?: ReactNode;
   /** Told which row the arrows or the pointer are on, for an `aside` about it. */
@@ -373,28 +428,20 @@ export interface PickerProps {
   readonly aside?: ReactNode;
   /**
    * The control this list drops from, in the page's coordinates: the picker
-   * is then a popover under it, its arrow pointing at the control's middle,
+   * is then a popover under it, a float like every other (no arrow),
    * rather than a sheet from the top of the window. Everything else is the
    * same control — the field, the keys, a click outside closing it — so a
    * list that drops from a button answers as every other list does.
    */
   readonly anchor?: PopoverAnchorWire;
   /**
-   * Where it is drawn over what holds it instead of as a sheet from the
-   * window's top: the Editor's pickers, a panel over its windows. Drawn in
-   * place (not on the modal layer), a click outside it closing it.
+   * Drawn where it is mounted, not on the window's modal layer: the
+   * Editor's pickers, which keep the keys in the Editor's region. The panel
+   * is the same one in the same place.
    */
-  readonly rect?: PickerRect;
+  readonly inPlace?: boolean;
   /** The registers Ctrl-R puts from (the Editor's); none elsewhere. */
   readonly lineEnv?: CmdlineEnv;
-}
-
-/** What a confirmation's safe row says. */
-export interface CancelRow {
-  /** "Cancel", unless the question has a sharper name for doing nothing. */
-  readonly label?: string;
-  /** What staying put leaves as it is. */
-  readonly detail: ReactNode;
 }
 
 type PickerAction =
@@ -418,14 +465,11 @@ export const PICKER_KEYS: ReadonlyMap<Key, PickerAction> = new Map<
   ["<PageDown>", "pageDown"],
   ["<PageUp>", "pageUp"],
   ["<CR>", { split: false, alternate: false }],
-  ["<M-CR>", { split: true, alternate: false }],
-  ["<C-v>", { split: true, alternate: false }],
   ["<D-CR>", { split: false, alternate: true }],
-  ["<C-x>", { split: false, alternate: true }],
-  ["<D-M-CR>", { split: true, alternate: true }],
+  ["<D-S-CR>", { split: true, alternate: false }],
   ["<Esc>", "cancel"],
   ["<C-c>", "cancel"],
-  ["<C-q>", "send"],
+  ["<D-l>", "send"],
 ]);
 
 /** Keys the command line's input has (history, completion) that mean nothing in a list's field. */
@@ -437,12 +481,6 @@ const NO_LINE_ENV: CmdlineEnv = {
   history: () => [],
   register: () => undefined,
 };
-
-/** What `taken` holds once a line of typing is answered: it is no row. */
-const TYPED_LINE = "devhub:picker-typed-line";
-
-/** The id the picker gives the row it draws for `cancelRow`. */
-const CANCEL_ROW = "devhub:picker-cancel";
 
 const NO_PINNED: readonly PickerItem[] = [];
 
@@ -495,8 +533,8 @@ export function Picker({
   question,
   step,
   placeholder,
-  initialQuery = "",
-  initialActive,
+  initialQuery: givenQuery,
+  initialActive: givenActive,
   items,
   ordered = false,
   pinned = NO_PINNED,
@@ -510,16 +548,18 @@ export function Picker({
   onChoose,
   onCancel,
   onSend,
-  onTyped,
-  cancelRow,
   toolbar,
   onActiveChange,
   aside,
   anchor,
-  rect,
+  inPlace = false,
   lineEnv = NO_LINE_ENV,
 }: PickerProps) {
-  const sheetHost = useSheetHost();
+  // Reopened by the resume key, it starts as it was closed (`resume.ts`).
+  const resume = useContext(PickerResume);
+  const initialQuery = givenQuery ?? resume?.initial?.query ?? "";
+  const initialActive = givenActive ?? resume?.initial?.active;
+  const floatHost = useFloatHost();
   const headingId = useId();
   const questionId = useId();
   const composing = useRef(false);
@@ -550,41 +590,7 @@ export function Picker({
   const listRef = useRef<HTMLUListElement | null>(null);
   const line = useRef<CmdlineState>(openCmdline(":", initialQuery));
 
-  // The safe row leads the answers and is filtered with them: typing the
-  // name of the other answer is how a person picks it by keyboard.
-  const cancelItem = useRef<{ row: CancelRow; item: PickerItem } | undefined>(
-    undefined,
-  );
-  if (cancelRow !== undefined && cancelItem.current?.row !== cancelRow) {
-    cancelItem.current = {
-      row: cancelRow,
-      item: {
-        id: CANCEL_ROW,
-        label: cancelRow.label ?? "キャンセル",
-        detail: cancelRow.detail,
-      },
-    };
-  }
-  const answersFor = useRef<
-    | {
-        items: readonly PickerItem[];
-        cancel: PickerItem | undefined;
-        answers: readonly PickerItem[];
-      }
-    | undefined
-  >(undefined);
-  const cancel = cancelRow === undefined ? undefined : cancelItem.current?.item;
-  if (
-    answersFor.current?.items !== items ||
-    answersFor.current.cancel !== cancel
-  ) {
-    answersFor.current = {
-      items,
-      cancel,
-      answers: cancel === undefined ? items : [cancel, ...items],
-    };
-  }
-  const answers = answersFor.current.answers;
+  const answers = items;
 
   /**
    * The candidates (`model/picker.ts`): the one pipeline, whatever the list
@@ -670,6 +676,9 @@ export function Picker({
   useEffect(() => {
     onActiveChange?.(activeItem);
   }, [onActiveChange, activeItem]);
+  useEffect(() => {
+    resume?.report({ query, active: activeId });
+  }, [resume, query, activeId]);
 
   /**
    * Whether a `mousemove` is the pointer moving. A sheet opening under a
@@ -694,6 +703,14 @@ export function Picker({
    * its end or the selection goes past what is drawn.
    */
   const [drawnRows, setDrawnRows] = useState(ROWS_DRAWN);
+  // A list never mixes the two heights: one row with a second line makes
+  // every row a two-line row.
+  const twoLines = rows.some(
+    (one) =>
+      one.item.english !== undefined ||
+      one.item.detail !== undefined ||
+      one.item.unavailable !== undefined,
+  );
   const drawCount = Math.min(
     rows.length,
     Math.max(drawnRows, active + ROWS_DRAWN / 2),
@@ -765,10 +782,6 @@ export function Picker({
 
   const choose = (id: string, split: boolean, alternateChoice: boolean) => {
     if (taken !== undefined) return;
-    if (id === CANCEL_ROW) {
-      onCancel(query);
-      return;
-    }
     if (
       rows.some(
         (row) => row.item.id === id && row.item.unavailable !== undefined,
@@ -802,11 +815,6 @@ export function Picker({
       return;
     }
     if (typeof action === "object") {
-      if (onTyped !== undefined) {
-        setTaken(TYPED_LINE);
-        onTyped(query);
-        return;
-      }
       const candidate = rows[active];
       if (candidate) choose(candidate.item.id, action.split, action.alternate);
       return;
@@ -825,7 +833,7 @@ export function Picker({
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    setAlternate(event.metaKey);
+    setAlternate(event.metaKey && !event.shiftKey);
     // Answered. The keyboard is no longer this sheet's to act on — including
     // Escape, which would otherwise cancel a clone that is already running.
     if (taken !== undefined) {
@@ -840,7 +848,7 @@ export function Picker({
       }
       return;
     }
-    // The list's own keys, Option read as a modifier (Option-Return).
+    // The list's own keys, Option read as a modifier.
     const chord = readKey(native, true, layout.current);
     if (chord.kind === "key") {
       const action = PICKER_KEYS.get(chord.key);
@@ -900,16 +908,46 @@ export function Picker({
   // Both the rows and the message can be missing, and then the band is empty
   // rather than holding a paragraph with nothing in it.
   const showEmpty = state.ranked.length === 0 && emptyMessage !== undefined;
-  const listed = onTyped === undefined && cancelRow === undefined;
   const count = `${
     query.trim() === "" || ordered
       ? String(state.items.length)
       : `${String(state.ranked.length)} / ${String(state.items.length)}`
   }${capped ? "+" : ""}`;
 
+  // The general preview: beside the list when any row has one, and not in a
+  // popover, which is a short list under a control. The old one gives way to
+  // the new by a fade, and by none while keys arrive faster than the fade.
+  const previews =
+    aside === undefined &&
+    anchor === undefined &&
+    [...items, ...pinned].some((one) => one.preview !== undefined);
+  const turned = useRef(0);
+  const previewOf = activeItem?.id;
+  const hurried = useMemo(() => {
+    const now = performance.now();
+    const fast = now - turned.current < 120;
+    turned.current = now;
+    return fast;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOf]);
+  const beside = previews ? (
+    <div
+      key={previewOf}
+      className="picker-preview"
+      data-hurried={hurried ? "" : undefined}
+      inert
+    >
+      {activeItem?.preview === undefined ? null : (
+        <Preview preview={activeItem.preview} />
+      )}
+    </div>
+  ) : (
+    aside
+  );
+
   const scrim = (
     <div
-      className={`mac-scrim mac${anchor === undefined ? "" : " is-popover"}${rect === undefined ? "" : " is-placed"}`}
+      className={`picker-layer mac${anchor === undefined ? "" : " is-popover"}`}
       role="presentation"
       // Where the anchor is, for the stylesheet to lay the popover and its
       // arrow by (`.picker.is-popover` in `macos.css`): its middle and its
@@ -930,10 +968,7 @@ export function Picker({
       }}
     >
       <section
-        // A confirmation's answers are the question: when the sheet is too
-        // short for everything, its words give way (they scroll) and its
-        // rows never do. See `.picker.is-confirmation` in `macos.css`.
-        className={`mac-sheet picker${cancelRow === undefined ? "" : " is-confirmation"}${anchor === undefined ? "" : " is-popover"}${rect === undefined ? "" : " is-placed"}`}
+        className={`picker${anchor === undefined ? "" : " is-popover"}`}
         role="dialog"
         aria-modal="true"
         // Named by the heading that is now on screen rather than by a label
@@ -941,19 +976,9 @@ export function Picker({
         // cannot say one thing to the eye and another to a screen reader.
         aria-labelledby={headingId}
         aria-describedby={question === undefined ? undefined : questionId}
-        style={
-          rect === undefined
-            ? undefined
-            : {
-                left: rect.x,
-                top: rect.y,
-                width: rect.width,
-                height: rect.height,
-              }
-        }
         onKeyDown={onKeyDown}
         onKeyUp={(event) => {
-          setAlternate(event.metaKey);
+          setAlternate(event.metaKey && !event.shiftKey);
         }}
         // A click inside the sheet acts, it does not move the keyboard. The
         // field keeps it whatever was pressed, which is what makes the sheet
@@ -972,11 +997,8 @@ export function Picker({
           questionId={questionId}
         />
 
-        <div
-          className={`picker-search${cancelRow === undefined ? "" : " is-silent"}`}
-        >
-          {/* A line of typing searches nothing. */}
-          {listed ? <PickerSearchGlyph /> : null}
+        <div className="picker-search">
+          <PickerSearchGlyph />
           <input
             ref={input}
             className="picker-input"
@@ -992,7 +1014,7 @@ export function Picker({
             value={query}
             // Answered: the field keeps the keyboard so nothing else grabs it,
             // and takes nothing.
-            readOnly={taken !== undefined || cancelRow !== undefined}
+            readOnly={taken !== undefined}
             onCompositionStart={() => {
               composing.current = true;
             }}
@@ -1006,14 +1028,12 @@ export function Picker({
           {busy ? (
             <span className="mac-spinner" aria-label="検索中" role="status" />
           ) : null}
-          {listed ? (
-            <span
-              className="picker-count mac-caption"
-              data-count={state.ranked.length}
-            >
-              {count}
-            </span>
-          ) : null}
+          <span
+            className="picker-count mac-caption"
+            data-count={state.ranked.length}
+          >
+            {count}
+          </span>
         </div>
 
         {toolbar === undefined ? null : (
@@ -1024,9 +1044,9 @@ export function Picker({
             here at once — nothing you typed exists yet, but "New Project…"
             still does — so the sheet's seams do not move with its state. A
             line of typing has no list, and so no band. */}
-        {onTyped !== undefined ? null : (
+        {
           <div
-            className={`picker-body${aside === undefined ? "" : " has-aside"}`}
+            className={`picker-body${beside === undefined ? "" : " has-aside"}`}
           >
             <div className="picker-list">
               {showEmpty ? (
@@ -1061,10 +1081,12 @@ export function Picker({
                         role="option"
                         data-id={item.id}
                         aria-selected={index === active}
+                        data-current={index === active ? "" : undefined}
                         aria-disabled={
                           item.unavailable === undefined ? undefined : true
                         }
                         className="mac-list-row"
+                        data-lines={twoLines ? "2" : undefined}
                         tabIndex={-1}
                         onMouseDown={(event) => {
                           // The row is a target, not a place to stand: taking focus
@@ -1081,7 +1103,11 @@ export function Picker({
                           // the selection must not end up on two different rows when
                           // one was clicked while another was under the arrows.
                           update((now) => selectRow(now, index));
-                          choose(item.id, event.altKey, event.metaKey);
+                          choose(
+                            item.id,
+                            event.metaKey && event.shiftKey,
+                            event.metaKey && !event.shiftKey,
+                          );
                         }}
                       >
                         <PickerRowText
@@ -1106,7 +1132,20 @@ export function Picker({
                               )}
                             </>
                           }
-                          detail={item.detail}
+                          detail={
+                            // The English name is the second line; what
+                            // else the row says follows it there.
+                            item.english === undefined ? (
+                              item.detail
+                            ) : (
+                              <>
+                                <span className="picker-english">
+                                  {marked(item.english, 0, positions)}
+                                </span>
+                                {item.detail ? <> · {item.detail}</> : null}
+                              </>
+                            )
+                          }
                           {...(item.unavailable === undefined
                             ? {}
                             : { unavailable: item.unavailable })}
@@ -1131,11 +1170,11 @@ export function Picker({
                 })}
               </ul>
             </div>
-            {aside === undefined ? null : (
-              <aside className="picker-aside">{aside}</aside>
+            {beside === undefined ? null : (
+              <aside className="picker-aside">{beside}</aside>
             )}
           </div>
-        )}
+        }
 
         {/* The footer is the note's, and drawn only for one. The note is
             the sheet saying something about itself — what the modifier does,
@@ -1153,14 +1192,9 @@ export function Picker({
           </footer>
         ) : null}
       </section>
-      {/* After the popover, so it is drawn over its edge: the two read as
-          one shape, a bubble pointing at what it dropped from. */}
-      {anchor === undefined ? null : (
-        <span className="picker-popover-arrow" aria-hidden="true" />
-      )}
     </div>
   );
-  // Over the Editor's windows it is drawn where it is; anywhere else, on the
-  // window's modal layer.
-  return rect === undefined ? createPortal(scrim, sheetHost) : scrim;
+  // The Editor's is drawn where it is mounted; any other, on the window's
+  // modal layer.
+  return inPlace ? scrim : createPortal(scrim, floatHost);
 }

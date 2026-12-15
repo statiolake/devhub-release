@@ -4,8 +4,9 @@
 # Electron's main process): the order of a port's last messages and its
 # close (XD's question), and the whole mesh of a Workspace on this machine
 # with a real UI host, its death and its restart; and the UI part runner
-# (XT4), a sandboxed renderer whose Workers run `ui` parts; and a right area's
-# page (`side.html`, built here) drawing a `ui` part's side tab (XT9).
+# (XT4), a sandboxed renderer whose Workers run `ui` parts; and an
+# extension's page alone in a document (`page.html`, built here) drawing a
+# `ui` part's page (XT9).
 # On an Xvfb display of its own on Linux when there is none
 # (scripts/with-xvfb.sh).
 set -euo pipefail
@@ -20,7 +21,13 @@ if [ ! -x "$ELECTRON" ]; then
 fi
 
 "$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
-(cd "$APP_DIR" && node "$TEST_DIR/build-side-page.mjs")
+(cd "$APP_DIR" && node "$TEST_DIR/build-page-host-page.mjs")
+
+# The run's files, Electron's profile among them: removed once Electron has
+# gone, not while Chromium may still be writing it.
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/devhub-extension-host-test-XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+export DEVHUB_TEST_SCRATCH="$scratch"
 
 args=()
 # Chromium refuses to run as root with its sandbox on.

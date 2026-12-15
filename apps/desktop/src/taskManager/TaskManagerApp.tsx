@@ -5,7 +5,7 @@
  * total, broken down as Activity Monitor does (app, wired, compressed, cached
  * files, free), the pressure the kernel reports, swap — and DevHub's own
  * total. The table is DevHub's processes in the shape a person thinks in
- * (`diagnostics/taskTree.ts`): Workspaces with their terminal and Agents, then DevHub itself, tmux, and Other. Each row has two memory
+ * (`diagnostics/taskTree.ts`): Workspaces with their terminal and Agents, then DevHub itself, the PTY server, and Other. Each row has two memory
  * figures: its footprint (what it costs wherever its pages are) and what of
  * that is in RAM. Every number is right-aligned in tabular figures, and a
  * short bar ahead of the footprint says the row's share of DevHub's total,
@@ -260,7 +260,7 @@ function Row({
     <div
       role="row"
       id={`tm-row-${row.id}`}
-      className="tm-row"
+      className="mac-hit tm-row"
       data-kind={row.kind}
       data-depth={depth}
       data-heavy={share >= HEAVY_SHARE ? "true" : undefined}
@@ -281,19 +281,16 @@ function Row({
         <button
           type="button"
           tabIndex={-1}
-          className="tm-disclosure"
+          className="mac-twisty"
           aria-hidden="true"
-          data-open={open ? "true" : undefined}
+          data-open={open ? "" : undefined}
+          data-leaf={expandable ? undefined : ""}
           disabled={!expandable}
           onClick={(event) => {
             event.stopPropagation();
             onToggle(row.id);
           }}
-        >
-          <svg viewBox="0 0 10 10" width="10" height="10">
-            <path d="M3.5 2 L7 5 L3.5 8" />
-          </svg>
-        </button>
+        />
         <span className="tm-label">{row.label}</span>
         {row.pid === undefined ? null : (
           <span className="tm-pid">{row.pid}</span>
@@ -306,7 +303,13 @@ function Row({
             <button
               key={action}
               type="button"
-              className="tm-action"
+              className="mac-button tm-action"
+              data-size="small"
+              data-kind={
+                action === "kill" || action === "stop"
+                  ? "destructive"
+                  : undefined
+              }
               data-action={action}
               title={ACTION_TITLE[action]}
               onClick={(event) => {
@@ -467,11 +470,16 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
       <header className="tm-toolbar">
         <h1 className="tm-title">Task Manager</h1>
         <div className="tm-tools">
-          <div className="tm-segmented" role="radiogroup" aria-label="並べ替え">
+          <div
+            className="mac-segmented"
+            role="radiogroup"
+            aria-label="並べ替え"
+          >
             {(["memory", "resident", "cpu"] as const).map((key) => (
               <button
                 key={key}
                 type="button"
+                className="mac-button"
                 role="radio"
                 aria-checked={sort === key}
                 onClick={() => {
@@ -564,7 +572,8 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
           <span>{message}</span>
           <button
             type="button"
-            className="mac-button plain"
+            className="mac-button"
+            data-kind="quiet"
             onClick={() => {
               setMessage(undefined);
             }}

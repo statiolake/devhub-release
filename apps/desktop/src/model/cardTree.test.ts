@@ -52,34 +52,35 @@ describe("a task's card tree", () => {
 describe("card classes, and the task's state from them", () => {
   const card = (over: Partial<CardFacts> & { lane?: string }): CardFacts => ({
     state: "open",
-    assignedToMe: true,
     projects: [{ project: "acme/7", lane: over.lane ?? "Todo" }],
     ...over,
   });
 
-  it("gives each card exactly one class: closed, not mine, workable — a lane alone holds nothing", () => {
+  it("gives each card exactly one class, closed or workable, by its state alone: no lane and no assignee holds anything", () => {
     expect(cardClassOf(card({ state: "merged", lane: "Blocked" }))).toBe(
       "closed",
     );
-    expect(cardClassOf(card({ lane: "Blocked", assignedToMe: false }))).toBe(
-      "not_mine",
-    );
+    expect(cardClassOf(card({ lane: "Blocked" }))).toBe("workable");
+    // A card's facts carry no assignment: someone else's open Issue is
+    // workable until a workflow state says otherwise (statiolake/devhub#248).
+    expect(
+      cardClassOf({
+        ...card({}),
+        ...{ assignedToMe: false, assignees: ["bob"] },
+      }),
+    ).toBe("workable");
     expect(cardClassOf(card({ lane: "ほぼ完了" }))).toBe("workable");
     expect(cardClassOf(card({}))).toBe("workable");
     expect(cardClassOf(undefined)).toBeUndefined();
   });
 
-  it("reads every row: workable, unknown, no cards, closed, held", () => {
-    expect(cardsStateOf(["not_mine", "workable"])).toEqual({
+  it("reads every row: workable, unknown, no cards, closed — never a hold", () => {
+    expect(cardsStateOf(["closed", "workable"])).toEqual({
       kind: "workable",
     });
-    expect(cardsStateOf(["not_mine", undefined])).toEqual({ kind: "unknown" });
+    expect(cardsStateOf(["closed", undefined])).toEqual({ kind: "unknown" });
     expect(cardsStateOf(["workable", undefined])).toEqual({ kind: "workable" });
     expect(cardsStateOf([])).toEqual({ kind: "none" });
-    expect(cardsStateOf(["not_mine", "closed"])).toEqual({
-      kind: "held",
-      why: ["not_mine"],
-    });
     // Every card closed is no hold: the task is driven toward Done.
     expect(cardsStateOf(["closed", "closed"])).toEqual({ kind: "closed" });
   });
@@ -96,10 +97,11 @@ describe("card classes, and the task's state from them", () => {
     expect(of({ kind: "none" })).toEqual({ kind: "neglected" });
     expect(of({ kind: "workable" })).toEqual({ kind: "neglected" });
     expect(of({ kind: "closed" })).toEqual({ kind: "neglected" });
-    expect(taskStateWords(of({ kind: "held", why: ["parked"] }))).toBe(
-      "待機 (寝かせ中)",
+    // A hold is a paused workflow state's, said by the state's own name.
+    expect(taskStateWords(of({ kind: "held", state: "レビュー中" }))).toBe(
+      "待機 (レビュー中)",
     );
-    expect(taskStateWords(of({ kind: "held", why: ["not_mine"] }))).toBe(
+    expect(taskStateWords(of({ kind: "held", state: "担当が他の人" }))).toBe(
       "待機 (担当が他の人)",
     );
     expect(taskStateWords(of({ kind: "blocked" }))).toBe("待機 (ブロック中)");

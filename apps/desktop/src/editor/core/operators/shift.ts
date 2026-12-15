@@ -76,11 +76,6 @@ function shiftLines(
       next,
     );
   }
-  if (lines.length > 2) {
-    ctx.message(
-      `${lines.length} 行を ${sign > 0 ? ">" : "<"} で ${amount} 回処理しました`,
-    );
-  }
 }
 
 /** A visual block: the whitespace at its left edge grows or shrinks. */

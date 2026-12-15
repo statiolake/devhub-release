@@ -27,7 +27,7 @@ export const MARKDOWN_MENU = [
 export function richHtmlOf(element: HTMLElement): string {
   const copy = element.cloneNode(true) as HTMLElement;
   for (const control of copy.querySelectorAll(
-    ".conversation-code-header, button, .conversation-hidden-text",
+    ".conversation-code-header, button, .mac-sr-only",
   )) {
     control.remove();
   }

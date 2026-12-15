@@ -15,7 +15,7 @@ function manifest(uiCapabilities: readonly string[]): ExtensionManifest {
 			name: "sample",
 			title: "Sample",
 			version: "1.0.0",
-			apiVersion: 3,
+			apiVersion: 4,
 			activation: ["startup"],
 			parts: {
 				ui: {
@@ -78,7 +78,7 @@ describe("the approval", () => {
 				name: "relay",
 				title: "Relay",
 				version: "1.0.0",
-				apiVersion: 3,
+				apiVersion: 4,
 				parts: {
 					ui: {
 						main: "dist/ui.js",

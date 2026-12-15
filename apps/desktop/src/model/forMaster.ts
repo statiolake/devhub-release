@@ -31,7 +31,7 @@
  *   owner: 「今まで不具合についてエスカレの枠組みの中で扱ってたときは「下書き
  *   として…」みたいなこと言ってたじゃん。エスカレ外を明確化しつつこれと同じ
  *   扱いをやってほしいってだけ。」). A live request raised where one already
- *   stands is held at once, the same way. The hour does not run for a
+ *   stands is held at once, the same way. The re-check does not take a
  *   draft.
  * - **It comes back by the draft's promotion** once nothing stands on the
  *   task, if a draft may be shown then by the rules every draft is shown

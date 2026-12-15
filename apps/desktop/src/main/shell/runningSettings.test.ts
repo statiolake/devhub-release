@@ -83,10 +83,20 @@ describe("a settings file DevHub cannot use at launch", () => {
 		);
 		expect(notice?.detail).toMatch(
 			new RegExp(
-				`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: appearance は拒否されました: invalid_appearance.*ファイルが直るまで、DevHub はデフォルトで動作します。$`,
+				`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: appearance を読み取れませんでした.*ファイルが直るまで、DevHub はデフォルトで動作します。$`,
 			),
 		);
 		expect(notice?.actions).toEqual(["open_settings"]);
+	});
+
+	it("says retired keys in Japanese, a sentence per fact, each key once", async () => {
+		write(
+			`${VERSION}\n[extensions."me/a"]\nversion = "v1"\npage = "side"\n[extensions."me/b"]\nversion = "v1"\npage = "on_demand"\n`,
+		);
+		const notice = (await opened()).launchRefusal;
+		expect(notice?.detail).toBe(
+			`${file}: extensions."me/a".page、extensions."me/b".page は使われなくなりました。拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。\`show_page:<owner/repo>\` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。これらのキーは削除してください。ファイルが直るまで、DevHub はデフォルトで動作します。`,
+		);
 	});
 
 	it("is said once while it stays broken, and is over once the file is fixed", async () => {
@@ -109,14 +119,16 @@ describe("a settings file DevHub cannot use at launch", () => {
 		write(BROKEN);
 		const settings = await opened();
 		expect(settings.refusal).toBe(settings.launchRefusal?.detail);
-		expect(settings.refusal).toContain("appearance は拒否されました");
+		expect(settings.refusal).toContain("appearance を読み取れませんでした");
+		// The refusal's code is the program's word: never in the sentence.
+		expect(settings.refusal).not.toContain("invalid_appearance");
 		write(GOOD);
 		await settings.check();
 		expect(settings.refusal).toBeUndefined();
 		write(BROKEN);
 		await settings.check();
 		expect(settings.refusal).toMatch(
-			/appearance は拒否されました: invalid_appearance.*DevHub は最後に受け付けた設定で動作し続けています。$/,
+			/appearance を読み取れませんでした.*DevHub は最後に受け付けた設定で動作し続けています。$/,
 		);
 	});
 
@@ -136,7 +148,7 @@ describe("a settings file DevHub cannot use at launch", () => {
 		);
 		expect(settings.config).toEqual(defaultConfig());
 		expect(settings.launchRefusal?.detail).toBe(
-			`${directory}: ファイルが拒否されました: io。ファイルが直るまで、DevHub はデフォルトで動作します。`,
+			`${directory}: ファイルを読み取れませんでした。ファイルが直るまで、DevHub はデフォルトで動作します。`,
 		);
 	});
 });
@@ -154,7 +166,7 @@ describe("a settings file edited into one DevHub cannot use", () => {
 		expect(accepted).toEqual([]);
 		expect(refused).toHaveLength(1);
 		expect(refused[0]?.detail).toMatch(
-			/appearance は拒否されました: invalid_appearance.*DevHub は最後に受け付けた設定で動作し続けています。$/,
+			/appearance を読み取れませんでした.*DevHub は最後に受け付けた設定で動作し続けています。$/,
 		);
 		expect(settings.config.appearance.terminalFontSize).toBe(15);
 

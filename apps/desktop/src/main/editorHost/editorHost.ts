@@ -26,10 +26,11 @@ import type {
 	EditorNoticeWire,
 	FileRef,
 	EditorOpenWire,
+	EditorPaneAnswerWire,
 	EditorShowExtensionWire,
+	EditorWindowWire,
 	EditorOpensWire,
 	EditorSearchRequestWire,
-	EditorTreeWire,
 	QuickPickRequestWire,
 	EditorStartWire,
 	EditorKeybindingsWire,
@@ -37,7 +38,6 @@ import type {
 	EditorSettingsWire,
 	EditorThemeWire,
 	EditorViewWire,
-	OpenTerminalOutcomeWire,
 	ShellOutcomeWire,
 	ShellRequestWire,
 } from "../../ipc/contract.js";
@@ -58,11 +58,12 @@ import {
 	type TreeRuntime,
 } from "./files.js";
 import { EditorOpens } from "./opens.js";
+import { EditorPanes } from "./panes.js";
+import { keptWindows } from "../../model/editorSession.js";
 import { EditorSearch } from "./search.js";
 import { EditorHotExit, hotExitBackup } from "./hotExit.js";
 import { EditorSessions, sessionKey } from "./session.js";
 import { ShellJobs } from "./shell.js";
-import { PortFailure } from "../terminal/ports.js";
 import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
 import {
 	embedSignature,
@@ -103,7 +104,7 @@ export interface EditorHostPorts {
 	editorPages(): readonly EditorPage[];
 	/**
 	 * Tell the window's document the Editor's theme: every Editor, and every
-	 * right area (an extension page's views wear the Editor's).
+	 * page host (an extension page's views wear the Editor's).
 	 */
 	publishTheme(wire: EditorThemeWire): void;
 	theme(): PublishedTheme | undefined;
@@ -126,6 +127,15 @@ export interface EditorHostPorts {
 		command: string,
 		args: readonly string[],
 	): Promise<void>;
+	/**
+	 * A pane command of the Workspace's (`EditorBridge.runEditorPane`):
+	 * settles once the tree has answered.
+	 */
+	runPane(
+		workspaceId: string,
+		words: readonly string[],
+		byKey: boolean,
+	): Promise<void>;
 	/** The settings' layers main keeps: the extensions' declarations, the files' values and the run-time ones. */
 	settings(): EditorSettingsWire;
 	/** `:setglobal`, `:setlanguage` in a page: a run-time value (`null`: dropped), global or that language's, for every page. */
@@ -145,10 +155,12 @@ export interface EditorHostPorts {
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
 	ask(request: QuickPickRequestWire): Promise<number | string>;
 	/**
-	 * `:terminal`: a window of the Workspace's terminal in its container.
-	 * Rejects, in the error's own words, when it cannot (no container).
+	 * The tree asks `workspaceId`'s page about its windows: its page is to
+	 * live until it has answered (`asking`).
 	 */
-	openContainerTerminal(workspaceId: string): Promise<void>;
+	pageWanted(workspaceId: string): void;
+	/** `workspaceId`'s page said its windows anew: the tree agrees with them. */
+	windowsChanged(workspaceId: string): void;
 	/** Say it in DevHub's notices (`NoticeBoard.report`). */
 	report(notice: Notice): number;
 	/** The fact `key` no longer holds (`NoticeBoard.resolve`). */
@@ -215,6 +227,14 @@ export class EditorHost {
 	private readonly followed = new Set<number>();
 	/** Files main opens in a page, and the `--wait`s on them (`opens.ts`). */
 	private readonly opens = new EditorOpens();
+	/** The tree's asks about the pages' windows, and what each page said of them (`places.ts`). */
+	private readonly panes = new EditorPanes((workspaceId, ask) => {
+		for (const contents of this.ports.editorPages()) {
+			if (contents.isDestroyed() || contents.workspaceId !== workspaceId)
+				continue;
+			contents.send(CHANNELS.editorPaneAsk, ask);
+		}
+	});
 	/** Each `--wait` marker's machine, kept from its open: its Workspace may be gone by its end. */
 	private readonly markerRuntimes = new Map<string, Runtime>();
 	private readonly hotExit: EditorHotExit;
@@ -315,13 +335,28 @@ export class EditorHost {
 				);
 			},
 		);
+		handle(
+			CHANNELS.runEditorPane,
+			async (event, words: unknown, byKey: unknown) => {
+				if (
+					!Array.isArray(words) ||
+					!words.every((word) => typeof word === "string") ||
+					typeof byKey !== "boolean"
+				)
+					throw new Error("the Editor's pane command is malformed");
+				await this.ports.runPane(
+					event.sender.workspaceId,
+					words as string[],
+					byKey,
+				);
+			},
+		);
 		handleAny(CHANNELS.readClipboard, () => this.ports.readClipboard());
 		handle(CHANNELS.getEditorStart, async (event): Promise<EditorStartWire> => {
 			const workspace = this.workspaceOf(event.sender);
 			const key = this.keyOf(event.sender);
 			const session = this.sessions.get(key);
 			const hotExit = this.hotExit.get(key);
-			const tree = this.sessions.tree(key);
 			const kept = this.views.get(key);
 			this.views.delete(key);
 			return {
@@ -334,7 +369,6 @@ export class EditorHost {
 				commands: this.ports.extensionCommands(),
 				...(session === undefined ? {} : { session }),
 				...(hotExit.length === 0 ? {} : { hotExit }),
-				...(tree === undefined ? {} : { tree }),
 				...(kept === undefined
 					? {}
 					: { views: kept.views, settings: kept.settings }),
@@ -393,25 +427,6 @@ export class EditorHost {
 					workspace.root,
 					wire,
 				);
-			},
-		);
-		handle(
-			CHANNELS.openContainerTerminal,
-			async (event): Promise<OpenTerminalOutcomeWire> => {
-				const workspaceId = event.sender.workspaceId;
-				try {
-					await this.ports.openContainerTerminal(workspaceId);
-					return { opened: true };
-				} catch (failure: unknown) {
-					return {
-						error:
-							failure instanceof PortFailure && failure.detail !== undefined
-								? failure.detail
-								: failure instanceof Error
-									? failure.message
-									: String(failure),
-					};
-				}
 			},
 		);
 		handle(CHANNELS.openEditorLink, async (event, url: unknown) => {
@@ -558,9 +573,6 @@ export class EditorHost {
 			this.workspaceOf(event.sender);
 			return this.ports.ask(askRequest(request));
 		});
-		listen(CHANNELS.saveEditorTree, (event, tree: unknown) => {
-			this.sessions.setTree(this.keyOf(event.sender), treeOf(tree));
-		});
 		listen(CHANNELS.searchEditorFiles, (event, request: unknown) => {
 			this.searchOf(event.sender).start(searchRequest(request));
 		});
@@ -578,25 +590,26 @@ export class EditorHost {
 			this.followPage(contents);
 			const key = said.key;
 			const handle = said.handle;
+			const actions =
+				handle === undefined
+					? []
+					: (said.actions ?? []).map((label, index) => ({
+							label,
+							run: () => {
+								if (contents.isDestroyed())
+									throw new Error("the Editor page is gone");
+								contents.send(CHANNELS.editorNoticeAction, {
+									handle,
+									index,
+								});
+							},
+						}));
 			const told: Notice = {
 				summary: said.summary,
 				...(said.detail === undefined ? {} : { detail: said.detail }),
-				...(said.stays === true ? { stays: true } : {}),
-				...(handle === undefined
-					? {}
-					: {
-							actions: (said.actions ?? []).map((label, index) => ({
-								label,
-								run: () => {
-									if (contents.isDestroyed())
-										throw new Error("the Editor page is gone");
-									contents.send(CHANNELS.editorNoticeAction, {
-										handle,
-										index,
-									});
-								},
-							})),
-						}),
+				...(said.technical === undefined ? {} : { technical: said.technical }),
+				...(said.level === undefined ? {} : { level: said.level }),
+				...(actions.length === 0 ? {} : { actions }),
 			};
 			if (key === undefined) {
 				this.ports.report(told);
@@ -631,6 +644,21 @@ export class EditorHost {
 			this.followPage(event.sender);
 			return this.opens.take(workspaceId);
 		});
+		listen(CHANNELS.editorWindows, (event, windows: unknown) => {
+			const workspaceId = event.sender.workspaceId;
+			this.followPage(event.sender);
+			this.panes.report(workspaceId, windowsWire(windows));
+			this.ports.windowsChanged(workspaceId);
+		});
+		handle(CHANNELS.takeEditorPaneAsks, (event) => {
+			this.followPage(event.sender);
+			return this.panes.take(event.sender.workspaceId);
+		});
+		listen(CHANNELS.answerEditorPane, (event, id: unknown, answer: unknown) => {
+			if (typeof id !== "number")
+				throw new Error("the Editor's place answer names no ask");
+			this.panes.answer(event.sender.workspaceId, id, paneAnswer(answer));
+		});
 		listen(CHANNELS.editorClosed, (event, path: unknown) => {
 			const workspaceId = event.sender.workspaceId;
 			this.removeMarkers(this.opens.closed(workspaceId, absolute(path)));
@@ -663,23 +691,70 @@ export class EditorHost {
 	}
 
 	/**
-	 * `show_page` of an Editor extension to `workspaceId`'s
-	 * Editor pages, once ready. A page not loaded yet is said: the tab was
-	 * just shown, and the chord can be pressed again.
+	 * The Workspace's Editor windows (`main/pane/editorPages.ts`): as
+	 * its page last said them, else as its kept session has them, before
+	 * any page of this run has started.
 	 */
-	showPage(workspaceId: string, extension: string, title: string): void {
-		let sent = false;
-		for (const contents of this.ports.editorPages()) {
-			if (contents.isDestroyed()) continue;
-			if (contents.workspaceId !== workspaceId) continue;
-			contents.send(CHANNELS.editorShowPage, { extension, title });
-			sent = true;
-		}
-		if (!sent) {
-			throw new Error(
-				`the Editor of this Workspace is not ready to show ${extension}'s page; try again`,
-			);
-		}
+	windows(workspaceId: string): readonly EditorWindowWire[] {
+		const said = this.panes.windows(workspaceId);
+		if (said !== undefined) return said;
+		const workspace = this.ports.workspace(workspaceId);
+		if (workspace === undefined) return [];
+		const key = sessionKey(workspace.machine, workspace.root);
+		return keptWindows(
+			this.sessions.get(key),
+			workspace.root,
+			new Set(this.hotExit.get(key).map((one) => one.number)),
+		);
+	}
+
+	/** Whether the tree waits on `workspaceId`'s page about its windows: its page lives. */
+	asking(workspaceId: string): boolean {
+		return this.panes.asking(workspaceId);
+	}
+
+	/**
+	 * A window for a new place of the tree (`MakeRequest.editor`): made by
+	 * the Workspace's page, made for it if it has none. Its subject id.
+	 */
+	async openWindow(
+		workspaceId: string,
+		request: {
+			readonly buffer?: number | "new" | "files";
+			readonly from?: string;
+			readonly file?: {
+				readonly path: string;
+				readonly line?: number;
+				readonly column?: number;
+			};
+		},
+	): Promise<string> {
+		const answered = this.panes.ask(workspaceId, {
+			kind: "open",
+			...request,
+		});
+		this.ports.pageWanted(workspaceId);
+		const answer = await answered;
+		if ("error" in answer) throw new Error(answer.error);
+		if (!("window" in answer))
+			throw new Error("the Editor answered an open with no window");
+		return answer.window;
+	}
+
+	/** Windows whose places the tree closed: the page lets them go. */
+	async closeWindows(
+		workspaceId: string,
+		windows: readonly string[],
+		force: boolean,
+	): Promise<void> {
+		const answered = this.panes.ask(workspaceId, {
+			kind: "close",
+			windows,
+			force,
+		});
+		this.ports.pageWanted(workspaceId);
+		const answer = await answered;
+		if ("error" in answer) throw new Error(answer.error);
 	}
 
 	/**
@@ -857,6 +932,7 @@ export class EditorHost {
 		// From now on an open is held for the page made again, not sent to
 		// the one going (its `destroyed` may come after the new one listens).
 		this.opens.pageRetired(workspaceId);
+		this.panes.pageRetired(workspaceId);
 	}
 
 	/**
@@ -868,6 +944,7 @@ export class EditorHost {
 		// DevHub going (`shell/lifecycle.ts`) is not the Workspace's close:
 		// what hot exit keeps is kept.
 		if (isQuitting()) return;
+		this.panes.pageGone(workspaceId);
 		const key = this.keys.get(workspaceId);
 		if (key === undefined) return;
 		this.keys.delete(workspaceId);
@@ -1010,6 +1087,7 @@ export class EditorHost {
 			if (retired) return;
 			this.modified.delete(workspaceId);
 			this.removeMarkers(this.opens.pageGone(workspaceId));
+			this.panes.pageGone(workspaceId);
 		});
 	}
 
@@ -1020,6 +1098,50 @@ export class EditorHost {
 			throw new Error(`the workspace ${workspaceId} is no longer open`);
 		return workspace;
 	}
+}
+
+/** A page's windows as it said them; a malformed list is the page's fault, said. */
+function windowsWire(windows: unknown): readonly EditorWindowWire[] {
+	if (
+		!Array.isArray(windows) ||
+		!windows.every(
+			(one: unknown) =>
+				typeof one === "object" &&
+				one !== null &&
+				typeof (one as EditorWindowWire).id === "string" &&
+				typeof (one as EditorWindowWire).label === "string" &&
+				Number.isInteger((one as EditorWindowWire).buffer) &&
+				((one as EditorWindowWire).modified === undefined ||
+					(one as EditorWindowWire).modified === true) &&
+				contextWire((one as EditorWindowWire).context) &&
+				((one as EditorWindowWire).files === undefined ||
+					(one as EditorWindowWire).files === true),
+		)
+	)
+		throw new Error("the Editor's windows are not windows");
+	return windows as EditorWindowWire[];
+}
+
+/** A window's context as the page may say it: absent, or a folder and whether it is the container's. */
+function contextWire(context: unknown): boolean {
+	if (context === undefined) return true;
+	if (typeof context !== "object" || context === null) return false;
+	const { container, cwd } = context as { container?: unknown; cwd?: unknown };
+	return (
+		typeof cwd === "string" &&
+		cwd.startsWith("/") &&
+		(container === undefined || container === true)
+	);
+}
+
+function paneAnswer(answer: unknown): EditorPaneAnswerWire {
+	if (typeof answer === "object" && answer !== null) {
+		const one = answer as Record<string, unknown>;
+		if (typeof one["window"] === "string") return { window: one["window"] };
+		if (one["done"] === true) return { done: true };
+		if (typeof one["error"] === "string") return { error: one["error"] };
+	}
+	throw new Error("the Editor's place answer is malformed");
 }
 
 /** How long a page about to be discarded has to send its buffers. */
@@ -1129,12 +1251,14 @@ export function askRequest(request: unknown): QuickPickRequestWire {
 				row === null ||
 				!text(row.label) ||
 				(row.detail !== undefined && !text(row.detail)) ||
+				(row.english !== undefined && !text(row.english)) ||
 				(row.unavailable !== undefined && !text(row.unavailable)),
 		) ||
 		(r.input !== undefined &&
 			(typeof r.input !== "object" ||
 				r.input === null ||
-				!text(r.input.default)))
+				!text(r.input.default) ||
+				(r.input.problem !== undefined && !text(r.input.problem))))
 	)
 		throw new Error("the Editor's question is not a quick pick");
 	return {
@@ -1143,25 +1267,22 @@ export function askRequest(request: unknown): QuickPickRequestWire {
 		rows: r.rows.map((row) => ({
 			label: row.label,
 			...(row.detail === undefined ? {} : { detail: row.detail }),
+			...(row.english === undefined ? {} : { english: row.english }),
 			...(row.unavailable === undefined
 				? {}
 				: { unavailable: row.unavailable }),
 		})),
-		...(r.input === undefined ? {} : { input: { default: r.input.default } }),
+		...(r.input === undefined
+			? {}
+			: {
+					input: {
+						default: r.input.default,
+						...(r.input.problem === undefined
+							? {}
+							: { problem: r.input.problem }),
+					},
+				}),
 	};
-}
-
-function treeOf(tree: unknown): EditorTreeWire {
-	const t = tree as Partial<EditorTreeWire> | null;
-	if (
-		typeof t !== "object" ||
-		t === null ||
-		typeof t.open !== "boolean" ||
-		typeof t.width !== "number" ||
-		!Number.isFinite(t.width)
-	)
-		throw new Error("the Editor's file tree is not a place");
-	return { open: t.open, width: Math.round(t.width) };
 }
 
 /**
@@ -1183,8 +1304,9 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 		(v.shared !== undefined &&
 			(typeof v.shared !== "boolean" || v.key === undefined)) ||
 		(v.detail !== undefined && typeof v.detail !== "string") ||
+		(v.technical !== undefined && typeof v.technical !== "string") ||
 		(v.handle !== undefined && typeof v.handle !== "string") ||
-		(v.stays !== undefined && typeof v.stays !== "boolean") ||
+		(v.level !== undefined && v.level !== "info") ||
 		(v.actions !== undefined &&
 			(!Array.isArray(v.actions) ||
 				v.actions.some((one) => typeof one !== "string")))
@@ -1197,11 +1319,12 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 		...(v.key === undefined ? {} : { key: v.key }),
 		...(v.shared === true ? { shared: true } : {}),
 		...(v.detail === undefined ? {} : { detail: v.detail }),
+		...(v.technical === undefined ? {} : { technical: v.technical }),
 		...(v.actions === undefined
 			? {}
 			: { actions: v.actions as readonly string[] }),
 		...(v.handle === undefined ? {} : { handle: v.handle }),
-		...(v.stays === true ? { stays: true } : {}),
+		...(v.level === undefined ? {} : { level: v.level }),
 	};
 }
 

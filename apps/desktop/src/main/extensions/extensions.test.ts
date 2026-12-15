@@ -305,7 +305,7 @@ describe("install", () => {
 				tag,
 			);
 		await expect(run(extensionAsset({ apiVersion: 2 }))).rejects.toThrow(
-			/extension API 2, and this DevHub has API 3: it needs a release written for API 3/u,
+			"me/sample.devhub v1.0.0 は拡張 API 2 向けです。この DevHub は API 4 です。API 4 向けの版に上げてください。",
 		);
 		await expect(
 			run(
@@ -369,7 +369,7 @@ describe("install", () => {
 				name: "review",
 				title: "R",
 				version: "1.0.0",
-				apiVersion: 3,
+				apiVersion: 4,
 				activation: ["startup"],
 				parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
 			}),
@@ -425,37 +425,6 @@ describe("checks against the manifest", () => {
 			"secrets.token",
 			'hosts."box"[0]',
 		]);
-	});
-
-	it("takes page for a right-area page only, refusing it where there is no tab", () => {
-		const ui = { main: "u.js", capabilities: ["page"] as const, servers: [] };
-		const side = {
-			...manifest,
-			page: { title: "S", placement: "side" as const },
-			parts: { ui },
-		};
-		const editor = {
-			...manifest,
-			editor: true as const,
-			page: { title: "E", placement: "editor" as const },
-			parts: { ui },
-		};
-		expect(checkExtensionConfig(side, config({ page: "on_demand" }))).toEqual(
-			[],
-		);
-		expect(checkExtensionConfig(editor, config())).toEqual([]);
-		expect(
-			checkExtensionConfig(editor, config({ page: "on_demand" })).map(
-				(p) => `${p.path}: ${p.message}`,
-			),
-		).toEqual([
-			`page: "m" はページをエディタに置きます（コマンドで表示し、ウインドウを閉じると消えるバッファです）。page は右エリアのタブを常に置くかどうかの指定なので、削除してください`,
-		]);
-		expect(
-			checkExtensionConfig(manifest, config({ page: "always" })).map(
-				(p) => `${p.path}: ${p.message}`,
-			),
-		).toEqual([`page: "m" にはページがありません。page を削除してください`]);
 	});
 
 	it("links: the same repository is not its own conflict", () => {
@@ -909,13 +878,13 @@ describe("an installed extension that does not run", () => {
 		expect(running.config().extensions).toEqual([]);
 		expect(running.config().extensions).toEqual([]);
 		const why =
-			'me/sample.devhub v1.0.0 は実行されません: apiVersion: "sample" is written for DevHub\'s extension API 2, and this DevHub has API 3: it needs a release written for API 3';
+			"me/sample.devhub v1.0.0 は拡張 API 2 向けです。この DevHub は API 4 です。API 4 向けの版に上げてください。";
 		expect(said).toEqual([["me/sample.devhub", why]]);
 		expect(logged).toEqual([why]);
 		// Installing it again would not help: the row offers no Install.
 		const [row] = await service.status(false);
-		expect(row?.state).toBe("other-api");
-		expect(row?.problems).toEqual([why.replace(/^.* は実行されません: /u, "")]);
+		expect(row?.state).toBe("older-api");
+		expect(row?.problems).toEqual([why]);
 		// Mended and allowed: the notice goes.
 		writeFileSync(path, written);
 		await service.allow("me/sample.devhub", "v1.0.0");

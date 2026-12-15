@@ -10,7 +10,10 @@ import (
 const Usage = `devhub — drive the running DevHub from a terminal.
 
 usage:
-  devhub                           bring DevHub to the front
+  devhub                           in one of DevHub's terminals, open an empty
+                                   editor over it (closing it shows the
+                                   terminal again); elsewhere, bring DevHub
+                                   to the front
   devhub <folder>                  make the folder a workspace, show it, and
                                    bring DevHub to the front
   devhub <file>                    open the file in the workspace whose root

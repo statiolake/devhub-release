@@ -192,8 +192,6 @@ function answers(given: Partial<TellCloseAnswers> = {}): TellCloseAnswers {
 const BUSY: CloseInspectionInputs = {
 	agents: { kind: "busy", count: 2 },
 	terminalProcesses: { kind: "busy", count: 1 },
-	terminalPanes: { kind: "clean" },
-	terminalWindows: { kind: "clean" },
 	unsavedEditors: { kind: "unsaved", tabs: ["main.ts", "README.md"] },
 };
 
@@ -283,7 +281,7 @@ describe("workspace close, the window's way", () => {
 			[
 				{
 					...CLEAN_INSPECTION,
-					terminalWindows: {
+					terminalProcesses: {
 						kind: "unknown",
 						diagnostic: "close_terminal_unknown",
 					},

@@ -87,7 +87,7 @@ export function openTaskManagerWindow(): void {
 		title: WINDOW_TITLES.taskManager,
 		titleBarStyle: "hiddenInset",
 		...menuBarOptions(),
-		backgroundColor: shellThemeIfInstalled()?.palette().canvas,
+		backgroundColor: shellThemeIfInstalled()?.palette().chrome,
 		show: false,
 		webPreferences: {
 			preload: taskManager.preloadPath,
@@ -110,7 +110,7 @@ export function openTaskManagerWindow(): void {
 /** The theme changed: the window's ground and its page follow. */
 export function applyTaskManagerPalette(palette: ShellPalette): void {
 	if (!window || window.isDestroyed()) return;
-	window.setBackgroundColor(palette.canvas);
+	window.setBackgroundColor(palette.chrome);
 	window.webContents.send(CHANNELS.themeChanged, palette);
 }
 

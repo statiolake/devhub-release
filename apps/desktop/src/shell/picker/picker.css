@@ -1,27 +1,10 @@
 /*
- * The modal layer (`PickerApp.tsx`): one dim over the whole window while a
- * question is open, under the sheets, over every region and every page's
- * webview. The sheets' own scrims lay them out and take the clicks around
- * them, and are clear, or the dim would be laid once per open modal. A
- * popover (the notification history at the bell) dims nothing.
+ * The modal layer (`ShellDocument.tsx`, `PickerApp.tsx`): over every region
+ * and every page's webview while a question is open, and clear. A picker
+ * dims nothing; a dialog brings its own scrim (`.mac-dialog-scrim`).
  */
 .modal-layer {
   position: fixed;
   z-index: var(--z-sheet);
   inset: 0;
-  background: var(--scrim);
-}
-
-.modal-layer[data-popover] {
-  background: transparent;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .modal-layer {
-    background: var(--scrim-strong);
-  }
-}
-
-.modal-layer .mac-scrim {
-  background: transparent;
 }

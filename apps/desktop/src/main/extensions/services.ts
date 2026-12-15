@@ -66,7 +66,7 @@ export interface ExtensionServicesPorts {
 	sendToAgent(agent: string, text: string): void;
 	/**
 	 * Hand `path` (the machine's) to the Workspace's Editor, showing its tab
-	 * when `reveal`, in a new split or tab page when `split`.
+	 * when `reveal`, in a new split or a tab of the tree when `split`.
 	 */
 	openInEditor(
 		workspace: string,
@@ -116,6 +116,13 @@ export interface ExtensionServicesPorts {
 		argv: readonly string[],
 		options: { readonly title?: string; readonly in: "machine" | "toolchain" },
 	): Promise<void>;
+	/**
+	 * A `pane` command (`devhub --tell pane …`'s words) for the Workspace on
+	 * screen, as the person: what it said, and its data.
+	 */
+	runPane(
+		words: readonly string[],
+	): Promise<{ readonly message: string; readonly data: unknown }>;
 }
 
 /** The longest link `links.open` follows: a file's path, percent-encoded, with room. */
@@ -265,6 +272,16 @@ export class ExtensionServices {
 			case "clipboard.write":
 				await ports.writeClipboard(text(args[0], "the text"));
 				return null;
+			case "layout.pane": {
+				const answer = await ports.runPane(
+					items(args[0], "the words").map((one) => text(one, "a word")),
+				);
+				return {
+					message: answer.message,
+					// What `--json` prints: JSON already.
+					data: (answer.data ?? null) as JsonValue,
+				};
+			}
 			case "clipboard.read":
 				return ports.readClipboard();
 			case "browser.open": {

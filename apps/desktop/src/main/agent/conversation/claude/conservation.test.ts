@@ -12,6 +12,7 @@ import {
 } from "../conservation.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { SendLedger } from "../../../../model/sendLedger.js";
+import { noticeAccount } from "../noticeAccount.testKit.js";
 
 const SESSION = "00000000-0000-4000-8000-000000000009";
 const json = (value: unknown) => JSON.stringify(value);
@@ -574,11 +575,11 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 		expect(logged).toEqual([expect.stringMatching(breakLog)]);
 		const notices = () =>
 			walk.adapter.transcript.entries.flatMap((entry) =>
-				entry.kind === "notice" ? [entry.text] : [],
+				entry.kind === "notice" ? [noticeAccount(entry)] : [],
 			);
 		expect(notices()).toEqual([
 			expect.stringMatching(
-				/^claude .* に書き込んだメッセージの DevHub 側の記録が壊れました: the send ledger broke: it refused \(message sent:1 left sending/u,
+				/^claude .*: the send ledger broke: it refused \(message sent:1 left sending/u,
 			),
 		]);
 		// The line went through: the message is an entry, and its turn answers it.

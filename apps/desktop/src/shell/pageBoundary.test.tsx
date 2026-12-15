@@ -45,11 +45,15 @@ describe("a component that threw while rendering", () => {
         <Breaks />
       </PageBoundary>,
     );
+    // The page says the one sentence; the thrown words are what a bug report
+    // needs and go to the log (`SurfaceState.tsx`, `technical`).
+    const logged = quiet.mock.calls.map((call) => String(call[0])).join("\n");
     quiet.mockRestore();
 
     expect(screen.getByLabelText("エラー表示")).toHaveTextContent(
-      "the sidebar could not be drawn",
+      "このページでエラーが発生しました。",
     );
+    expect(logged).toContain("the sidebar could not be drawn");
   });
 
   it("calls an internal error what it is, not the native shell going away", () => {

@@ -3,7 +3,7 @@
  *
  * The window shows one page, `index.html`, and that page draws everything in
  * the window: the title bar, the Sidebar, the Agents and the conversations,
- * the terminals, the right areas and their browsers' pages, the Editors, the
+ * the terminals, the page hosts and their browsers' pages, the Editors, the
  * notices, the tooltip and the questions (`docs/window-and-pages.md`). Where
  * each region goes is the document's to lay out, from the arrangement main
  * says (`WindowArrangementWire`) and its own size, by the same pure functions
@@ -14,14 +14,17 @@
  * (`placeKeyboardIn`).
  */
 
+import { HeldKeys, type NeverLanded } from "./heldKeys.js";
 import { electron } from "../electron.js";
 import { sendLinksToTheBrowser } from "./externalLinks.js";
 import {
 	keyboardChild,
+	windowRegions,
 	trafficLightPosition,
 	type ChildIdentity,
 	type LayoutInput,
 	type LayoutState,
+	type TreeEntry,
 } from "../../model/windowLayout.js";
 import type { TitleBarMode } from "../../model/config.js";
 import {
@@ -29,6 +32,7 @@ import {
 	type ContentFocusWire,
 	type FocusedRegionWire,
 	type KeyboardPlacementWire,
+	type WorkspaceTreeWire,
 	type WindowArrangementWire,
 } from "../../ipc/contract.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
@@ -83,7 +87,7 @@ export function shellWindowOptions(
 		// appearance and the theme does not. With a palette the window is
 		// opaque and painted; without one it is the macOS sidebar material.
 		vibrancy: palette ? undefined : "sidebar",
-		backgroundColor: palette ? palette.canvas : "#00000000",
+		backgroundColor: palette ? palette.chrome : "#00000000",
 		show: false,
 		webPreferences: {
 			preload: preloadPath,
@@ -101,14 +105,8 @@ export function shellWindowOptions(
 
 /** Which of the content area's regions took the keyboard by itself. */
 export type ContentFocus =
-	| { readonly kind: "editor" }
-	| { readonly kind: "agents" }
-	/** The right area's own chrome, or its browser's page or Editor, by Workspace. */
-	| {
-			readonly kind: "side";
-			readonly workspaceId: string;
-			readonly part: "chrome" | "page";
-	  };
+	/** A Workspace's tree, a page at its place, an Editor. */
+	{ readonly kind: "editor" } | { readonly kind: "agents" };
 
 export class ShellWindow {
 	readonly window: Electron.BrowserWindow;
@@ -125,7 +123,7 @@ export class ShellWindow {
 	/** Every DevHub modal (`modals.ts`), drawn by this window's document. */
 	readonly modals: Modals;
 	/**
-	 * The right areas and the Editors, each a region of the document with an
+	 * The page hosts and the Editors, each a region of the document with an
 	 * instance of its own (`regionInstances.ts`): what their requests name.
 	 */
 	readonly regions: RegionInstances;
@@ -148,21 +146,34 @@ export class ShellWindow {
 		keyboard: "editor",
 	};
 	/**
-	 * The Workspaces' terminals kept in the window, by editor key: one per
-	 * Workspace whose terminal has been shown (`syncEditorTerminals`), kept,
-	 * hidden, while another is shown, so coming back finds it attached, with
-	 * its scrollback.
+	 * The Workspaces' layout trees in the window, by editor key
+	 * (`syncTrees`): each with the tree as the model holds it, which the
+	 * document lays each page's region by.
 	 */
-	private readonly workspaceTerminals = new Map<string, string>();
-	/**
-	 * The Orchestrator's board, not its GUI Agent's conversation beside it,
-	 * is what took the keyboard last: the two are one half of the content
-	 * area drawn as two regions (`LayoutState.conversation`), and the keys go
-	 * back where the person put them.
-	 */
-	private onBoard = false;
+	private trees: readonly TreeEntry[] = [];
+	/** The trees of the Workspaces not in the window (`WindowArrangementWire.others`). */
+	private others: readonly WorkspaceTreeWire[] = [];
+	/** How many arrangements were said (`WindowArrangementWire.revision`). */
+	private arrangementRevision = 0;
 	/** `keyboardChild`'s answer as the keyboard was last placed. */
 	private keyboardAnswer: string | undefined;
+	/** The keys typed while a placement has not landed (`heldKeys.ts`). */
+	private readonly heldKeys = new HeldKeys(
+		(event) => {
+			if (!this.window.isDestroyed())
+				this.window.webContents.sendInputEvent(event);
+		},
+		(said) => {
+			this.neverLanded(said);
+		},
+	);
+	private neverLanded: (said: NeverLanded) => void = () => undefined;
+	/**
+	 * Whether the document follows the placements (it asked where the
+	 * keyboard is, `keyboardAsked`): one sent before is not one it could
+	 * say landed, and no key waits for it.
+	 */
+	private keyboardFollowed = false;
 	/** The arrangement as the document was last told it. */
 	private publishedArrangement: string | undefined;
 	/**
@@ -252,6 +263,9 @@ export class ShellWindow {
 			this.regions.restart();
 			this.publishedArrangement = undefined;
 			this.keyboardAnswer = undefined;
+			// The keys held were the document's that is gone.
+			this.heldKeys.release(true);
+			this.keyboardFollowed = false;
 			this.focused = "shell";
 			for (const listener of [...this.restarted]) listener();
 		});
@@ -271,7 +285,7 @@ export class ShellWindow {
 		this.window.once("ready-to-show", () => {
 			if (!appeared) this.window.show();
 		});
-		// Where the keyboard goes depends on the window's size (a right area
+		// Where the keyboard goes depends on the window's size (a page host
 		// too narrow to be drawn has no keys), so it is asked again as the
 		// window moves. Nothing is laid out here: the document lays itself out.
 		this.window.on("resize", () => this.placeKeyboardIfMoved());
@@ -344,19 +358,19 @@ export class ShellWindow {
 	applyPalette(palette: ShellPalette): void {
 		if (this.window.isDestroyed()) return;
 		this.window.setVibrancy(null);
-		this.window.setBackgroundColor(palette.canvas);
+		this.window.setBackgroundColor(palette.chrome);
 	}
 
 	//#region the regions
 
 	/**
-	 * The right areas: one per Workspace whose area has been shown — its tab
+	 * The page hosts: one per Workspace whose area has been shown — its tab
 	 * strip, its browser's chrome and what the browser says. Kept like a
 	 * terminal, so coming back to a Workspace finds its strip and its
 	 * toolbar where they were.
 	 */
-	syncSideViews(workspaceIds: readonly string[]): void {
-		if (this.regions.sync("side", workspaceIds)) this.arrangementChanged();
+	syncPageHosts(workspaceIds: readonly string[]): void {
+		if (this.regions.sync("pageHost", workspaceIds)) this.arrangementChanged();
 	}
 
 	/**
@@ -370,32 +384,26 @@ export class ShellWindow {
 	}
 
 	/**
-	 * The terminal of every Workspace whose terminal has been shown, by its
-	 * editor key; the ones whose Workspace has gone end.
+	 * The layout tree of every Workspace whose tree is shown, by its editor
+	 * key, as the model holds it now.
 	 */
-	syncEditorTerminals(
-		entries: readonly {
-			readonly editorKey: string;
-			readonly workspaceId: string;
-		}[],
+	syncTrees(
+		entries: readonly TreeEntry[],
+		others: readonly WorkspaceTreeWire[] = [],
 	): void {
-		const wanted = new Map(
-			entries.map((entry) => [entry.editorKey, entry.workspaceId]),
-		);
 		if (
-			JSON.stringify([...wanted]) ===
-			JSON.stringify([...this.workspaceTerminals])
+			JSON.stringify(entries) === JSON.stringify(this.trees) &&
+			JSON.stringify(others) === JSON.stringify(this.others)
 		)
 			return;
-		this.workspaceTerminals.clear();
-		for (const [key, workspaceId] of wanted)
-			this.workspaceTerminals.set(key, workspaceId);
+		this.trees = entries;
+		this.others = others;
 		this.arrangementChanged();
 	}
 
-	/** The Workspaces whose right area is in the window. */
-	sideWorkspaces(): readonly string[] {
-		return this.regions.list("side").map((one) => one.workspaceId);
+	/** The Workspaces whose page host is in the window. */
+	pageHostWorkspaces(): readonly string[] {
+		return this.regions.list("pageHost").map((one) => one.workspaceId);
 	}
 
 	/**
@@ -407,16 +415,18 @@ export class ShellWindow {
 	}
 
 	/**
-	 * Whether a Workspace's browser page is on screen: its right area is
-	 * beside the Agent, on the ブラウザ tab, in a window that is shown.
+	 * Whether a tab of a Workspace's browser is on screen: a pane draws it,
+	 * on screen, in a window that is shown.
 	 */
-	browserOnScreen(workspaceId: string): boolean {
-		const side = this.state.side;
-		return (
-			!this.window.isDestroyed() &&
-			this.window.isVisible() &&
-			side?.workspaceId === workspaceId &&
-			side.tab === "browser"
+	browserOnScreen(workspaceId: string, tab: number): boolean {
+		if (this.window.isDestroyed() || !this.window.isVisible()) return false;
+		return windowRegions(this.layoutInput()).some(
+			(child) =>
+				child.visible &&
+				child.identity.kind === "page" &&
+				child.identity.workspaceId === workspaceId &&
+				child.identity.of === "browser" &&
+				child.identity.page === String(tab),
 		);
 	}
 
@@ -428,37 +438,26 @@ export class ShellWindow {
 	/**
 	 * The document's focus moved to another region (`CHANNELS.contentFocused`):
 	 * the keys' surface from now on, and the pane the model starts `Cmd+Q X`
-	 * and `Cmd+Q O` from.
+	 * from.
 	 */
 	regionFocused(focus: ContentFocusWire): void {
 		const region = focus.region;
 		this.focused = documentRegionOf(region);
 		// Main's own placing, not the person's choice (`ContentFocusWire`).
 		if (focus.placed) return;
+		// The person put the focus somewhere: the keys are that place's.
+		this.heldKeys.release();
 		switch (region.kind) {
 			case "agents":
-				this.onBoard =
-					region.onBoard &&
-					!region.terminal &&
-					this.state.conversation === "beside-board";
-				this.contentFocused({ kind: "agents" });
-				return;
 			case "conversations":
-				this.onBoard = false;
 				this.contentFocused({ kind: "agents" });
 				return;
-			case "workspaceTerminal":
+			case "tree":
+			case "page":
 				this.contentFocused({ kind: "editor" });
 				return;
 			case "editor":
-				this.contentFocused({
-					kind: "side",
-					workspaceId: region.workspaceId,
-					part: "page",
-				});
-				return;
-			case "side":
-				this.contentFocused(region);
+				this.contentFocused({ kind: "editor" });
 				return;
 			case "shell":
 			case "sidebar":
@@ -495,9 +494,14 @@ export class ShellWindow {
 	 */
 	focusSurface(): void {
 		if (this.window.isDestroyed()) return;
-		const placement = this.placement();
-		this.keyboardAnswer = JSON.stringify(placement);
-		this.window.webContents.send(CHANNELS.placeKeyboard, placement);
+		const identity = keyboardChild(this.layoutInput());
+		const answer = JSON.stringify(identity);
+		// On another region: the keys typed from now are that region's, and
+		// wait until the document's focus is there (`heldKeys.ts`).
+		if (answer !== this.keyboardAnswer && this.keyboardFollowed)
+			this.heldKeys.placed(answer);
+		this.keyboardAnswer = answer;
+		this.window.webContents.send(CHANNELS.placeKeyboard, this.placement());
 		this.placeKeyboardIn();
 	}
 
@@ -505,8 +509,40 @@ export class ShellWindow {
 	placement(): KeyboardPlacementWire {
 		return {
 			identity: keyboardChild(this.layoutInput()),
-			onBoard: this.keysOnBoard(),
+			sequence: this.heldKeys.sequence(),
 		};
+	}
+
+	/** The document asks where the keyboard is, and follows it from now. */
+	keyboardAsked(): KeyboardPlacementWire {
+		this.keyboardFollowed = true;
+		return this.placement();
+	}
+
+	/**
+	 * Register the one reader of "a placement did not land in time": the
+	 * keys that waited for it went where the focus was (`heldKeys.ts`).
+	 */
+	onKeyboardNeverLanded(said: (what: NeverLanded) => void): void {
+		this.neverLanded = said;
+	}
+
+	/** A key to the document: taken if the keyboard has not landed yet. */
+	holdKey(input: Electron.Input): boolean {
+		return this.heldKeys.hold(input);
+	}
+
+	/**
+	 * A key's command that may place the keyboard has started: the keys
+	 * after it wait for that, or for its end (`HeldKeys.began`).
+	 */
+	keyCommandBegan(): () => void {
+		return this.keyboardFollowed ? this.heldKeys.began() : () => undefined;
+	}
+
+	/** The document's focus is where placement `sequence` put it. */
+	keyboardLanded(sequence: number): void {
+		this.heldKeys.landed(sequence);
 	}
 
 	/**
@@ -517,7 +553,10 @@ export class ShellWindow {
 	 */
 	private placeKeyboardIfMoved(): void {
 		if (this.window.isDestroyed()) return;
-		if (JSON.stringify(this.placement()) === this.keyboardAnswer) return;
+		if (
+			JSON.stringify(keyboardChild(this.layoutInput())) === this.keyboardAnswer
+		)
+			return;
 		this.focusSurface();
 	}
 
@@ -629,29 +668,10 @@ export class ShellWindow {
 	 */
 	setLayoutState(state: LayoutState): void {
 		const before = JSON.stringify(this.state);
-		if (state.conversation !== "beside-board") this.onBoard = false;
 		this.state = state;
 		if (JSON.stringify(state) === before) return;
 		this.arrangementChanged();
 		this.focusSurface();
-	}
-
-	/**
-	 * Whether the Orchestrator's board, rather than its GUI Agent's
-	 * conversation beside it, is where the keys go back to: what took them
-	 * last, or what `Cmd+Q O` chose (`chooseBoardKeys`). Only while the two are
-	 * drawn as two regions (`LayoutState.conversation` `beside-board`).
-	 */
-	keysOnBoard(): boolean {
-		return this.onBoard && this.state.conversation === "beside-board";
-	}
-
-	/**
-	 * `Cmd+Q O` on the Orchestrator row: the board, or its GUI Agent's
-	 * conversation, is where the keys go when the keyboard is next placed.
-	 */
-	chooseBoardKeys(onBoard: boolean): void {
-		this.onBoard = onBoard && this.state.conversation === "beside-board";
 	}
 
 	/** What the arrangement is now — read back by whoever composes the page's. */
@@ -662,12 +682,12 @@ export class ShellWindow {
 	/** What the document is told the window holds (`WindowArrangementWire`). */
 	arrangement(): WindowArrangementWire {
 		return {
+			revision: this.arrangementRevision,
 			state: this.state,
-			workspaceTerminals: [...this.workspaceTerminals].map(
-				([editorKey, workspaceId]) => ({ editorKey, workspaceId }),
-			),
+			trees: this.trees,
+			others: this.others,
 			sides: this.regions
-				.list("side")
+				.list("pageHost")
 				.map((one) => ({ workspaceId: one.workspaceId, instance: one.id })),
 			editors: this.regions
 				.list("editor")
@@ -689,13 +709,13 @@ export class ShellWindow {
 	/** Tell the document what the window holds, when that moved. */
 	private arrangementChanged(): void {
 		if (this.window.isDestroyed()) return;
-		const arrangement = this.arrangement();
-		const wire = JSON.stringify(arrangement);
+		const wire = JSON.stringify({ ...this.arrangement(), revision: 0 });
 		if (wire !== this.publishedArrangement) {
 			this.publishedArrangement = wire;
+			this.arrangementRevision += 1;
 			this.window.webContents.send(
 				CHANNELS.windowArrangementChanged,
-				arrangement,
+				this.arrangement(),
 			);
 		}
 		this.placeKeyboardIfMoved();
@@ -713,8 +733,7 @@ export class ShellWindow {
 			windowSize: this.windowSize(),
 			state: this.state,
 			picker: this.modals.isAsking(),
-			workspaceTerminals: [...this.workspaceTerminals.keys()],
-			sides: this.sideWorkspaces(),
+			trees: this.trees,
 			editors: this.regions.list("editor").map((one) => one.workspaceId),
 		};
 	}
@@ -727,8 +746,18 @@ function documentRegionOf(region: FocusedRegionWire): DocumentRegion {
 	switch (region.kind) {
 		case "agents":
 			return region.terminal ? "terminal" : "agents";
-		case "workspaceTerminal":
-			return "terminal";
+		case "page":
+			return region.terminal
+				? "terminal"
+				: region.of === "agent"
+					? "agents"
+					: // A browser tab's pane, its page or its chrome: Back
+						// there is the page's (`historyKeys.ts`).
+						region.of === "browser"
+						? "pageHost"
+						: "shell";
+		case "tree":
+			return "shell";
 		default:
 			return region.kind;
 	}

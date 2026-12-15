@@ -143,7 +143,7 @@ describe("the guard every handler is registered through", () => {
 			(channel, gone) => late.push([channel, gone.message]),
 		);
 		const bug = new Error("there is no side region 17 in the window");
-		guard.on("devhub:side:start-pages", () => {
+		guard.on("devhub:page-host:start-pages", () => {
 			throw bug;
 		});
 		guard.on("devhub:editor:start-hosts", () => {
@@ -154,9 +154,9 @@ describe("the guard every handler is registered through", () => {
 				event("devhub-app://shell/index.html"),
 				17,
 			);
-		expect(() => send("devhub:side:start-pages")).not.toThrow();
+		expect(() => send("devhub:page-host:start-pages")).not.toThrow();
 		expect(() => send("devhub:editor:start-hosts")).not.toThrow();
-		expect(failed).toEqual([["devhub:side:start-pages", bug]]);
+		expect(failed).toEqual([["devhub:page-host:start-pages", bug]]);
 		expect(late).toEqual([
 			[
 				"devhub:editor:start-hosts",
@@ -181,11 +181,11 @@ describe("the guard every handler is registered through", () => {
 			() => undefined,
 			(channel) => late.push(channel),
 		);
-		guard.handle("devhub:side:get", (_event, id) => {
-			if (id === 3) throw new RegionGone("side", 3);
+		guard.handle("devhub:page-host:get", (_event, id) => {
+			if (id === 3) throw new RegionGone("pageHost", 3);
 			throw new Error(`there is no side region ${String(id)} in the window`);
 		});
-		const handler = fake.handlers.get("devhub:side:get")!;
+		const handler = fake.handlers.get("devhub:page-host:get")!;
 		const answered = vi.fn();
 		void (
 			handler(event("devhub-app://shell/index.html"), 3) as Promise<unknown>
@@ -195,11 +195,11 @@ describe("the guard every handler is registered through", () => {
 		).rejects.toThrow(/there is no side region 99/u);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(answered).not.toHaveBeenCalled();
-		expect(late).toEqual(["devhub:side:get"]);
+		expect(late).toEqual(["devhub:page-host:get"]);
 		quiet.mockRestore();
 	});
 
-	it("names every failure of a handler, titled with its request and carrying its cause", async () => {
+	it("names every failure of a handler, carrying its cause", async () => {
 		// The catch-all logs its cause's stack; not this test's to show.
 		const quiet = vi
 			.spyOn(console, "error")
@@ -225,8 +225,9 @@ describe("the guard every handler is registered through", () => {
 		).catch((error: unknown) => error);
 		expect(failure).toBeInstanceOf(NamedFailure);
 		expect((failure as NamedFailure).wire.code).toBe("unexpected_failure");
+		// The channel is the program's word: logged, never in the sentence.
 		expect((failure as NamedFailure).wire.summary).toBe(
-			"DevHub's devhub:browser:act requestに失敗しました。",
+			"DevHub の画面からの要求に失敗しました。",
 		);
 		expect((failure as NamedFailure).wire.detail).toContain("the disk is full");
 		expect((failure as NamedFailure).cause).toBe(cause);
@@ -275,8 +276,9 @@ describe("the guard every handler is registered through", () => {
 
 	it("words a failure the same way for a call that reaches the work without IPC", () => {
 		const failure = requestFailure(new Error("gone"), "devhub:conversation:x");
+		// The channel is the program's word: logged, never in the sentence.
 		expect(failure.wire.summary).toBe(
-			"DevHub's devhub:conversation:x requestに失敗しました。",
+			"DevHub の画面からの要求に失敗しました。",
 		);
 		const worded = namedFailureAt("file_not_found");
 		expect(requestFailure(worded, "devhub:x")).toBe(worded);

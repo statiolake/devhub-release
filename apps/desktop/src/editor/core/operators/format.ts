@@ -180,7 +180,7 @@ function formatByServer(
 
 export const formatOperator = defineOperator({
   id: "format",
-  keys: ["gq"],
+  keys: [],
   run(ctx, targets) {
     if (ctx.features.provides("rangeFormatting")) formatByServer(ctx, targets);
     else format(ctx, targets, false);
@@ -189,7 +189,7 @@ export const formatOperator = defineOperator({
 
 export const formatKeepOperator = defineOperator({
   id: "formatKeep",
-  keys: ["gw"],
+  keys: ["gw", "gq"],
   run(ctx, targets) {
     format(ctx, targets, true);
   },

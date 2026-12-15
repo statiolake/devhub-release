@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>One pane — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>One pane</h1>
+      <p class="lead">A tab with one pane: the frame is one chrome, and the page is a card on it. The strip is a switcher, as workspaces are in a tiling window manager; it marks the current tab and joins nothing.</p>
+      <ul class="notes">
+        <li><b>No line anywhere.</b> Title bar, Sidebar, strip and the body’s ground are one chrome. A pane is told from it by its own ground and its corners.</li>
+        <li><b>The current tab is a filled pill</b> on the strip: the neutral selection, as a selected row in a list without the keys. A tab is the one row laid sideways (28 high, 6 radius).</li>
+        <li><b>One gap, the inset (8px).</b> It is between the Sidebar’s rows and the card, under the tabs, at the window’s right edge, over the status bar, and between panes.</li>
+        <li><b>Two alignment lines.</b> Boxes (a row’s, a tab’s, a card’s) start 8px in; ink starts 16px in: the terminal’s cells begin 8px inside the card.</li>
+        <li><b>A tab says what its pages are doing</b> with the Sidebar’s own marks: a spinner while busy, a dot for unsaved, an accent dot for unread.</li>
+        <li><b>The status bar</b> shows the terminal’s items: its mode and its title. It is always 24px, so no pane changes size when the keys go to another kind of page. See <a href="statusbar.html">Status bar</a>.</li>
+        <li><b>A lone pane has no focus edge</b>, because there is nothing to tell it from, and no mark at its corner, because it has no state.</li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        tabs: tabsWith(0),
+        status: DH.items.terminal(),
+        body: pane(term("test"), { alone: true }),
+      });
+    </script>
+  </body>
+</html>

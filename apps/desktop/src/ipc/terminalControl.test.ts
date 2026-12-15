@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { controlArgv } from "../main/terminal/attachments.js";
-import { RESIDENT_SURFACE_PREFIX, validateAttachRequest } from "./terminal.js";
+import { PAGE_SURFACE_PREFIX, validateAttachRequest } from "./terminal.js";
 import { validateControlRequest } from "./terminalControl.js";
 
-const SURFACE = `${RESIDENT_SURFACE_PREFIX}0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b:rabcd1234`;
+const SURFACE = `${PAGE_SURFACE_PREFIX}0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b:rabcd1234`;
 const identity = {
 	surfaceKey: SURFACE,
 	attachmentId: "0123456789abcdef0123456789abcdef",
@@ -19,8 +19,8 @@ const attach = {
 	pixelHeight: 480,
 };
 
-describe("control-mode requests", () => {
-	it("attaches a control client, with no mode to name: there is no other kind", () => {
+describe("a view's requests", () => {
+	it("attaches a view, with no mode to name: there is no other kind", () => {
 		expect(validateAttachRequest(attach).surfaceKey).toBe(SURFACE);
 		expect(() =>
 			validateAttachRequest({ ...attach, mode: "control" }),
@@ -38,13 +38,24 @@ describe("control-mode requests", () => {
 		});
 		const bytes = validateControlRequest({
 			...identity,
-			message: { kind: "bytes", pane: 4, bytes: new Uint8Array([104, 105]) },
+			message: { kind: "bytes", bytes: new Uint8Array([104, 105]) },
 		});
 		expect(bytes.message).toEqual({
 			kind: "bytes",
-			pane: 4,
 			bytes: new Uint8Array([104, 105]),
 		});
+		expect(
+			validateControlRequest({
+				...identity,
+				message: { kind: "text", text: "日本" },
+			}).message,
+		).toEqual({ kind: "text", text: "日本" });
+		expect(() =>
+			validateControlRequest({
+				...identity,
+				message: { kind: "text", text: 7 },
+			}),
+		).toThrow();
 		expect(
 			validateControlRequest({
 				...identity,
@@ -61,12 +72,6 @@ describe("control-mode requests", () => {
 			cols: 120,
 			rows: 40,
 		});
-		expect(
-			validateControlRequest({
-				...identity,
-				message: { kind: "resize-pane", pane: 3, vertical: true, cells: 30 },
-			}).message,
-		).toEqual({ kind: "resize-pane", pane: 3, vertical: true, cells: 30 });
 	});
 
 	it("refuses what it does not know, and keys that would end a command line", () => {
@@ -78,8 +83,10 @@ describe("control-mode requests", () => {
 			{ kind: "paste", text: 3 },
 			{ kind: "paste", text: "x".repeat((16 << 20) + 1) },
 			{ kind: "resize", cols: -1, rows: 2 },
-			{ kind: "resize-pane", pane: 3, vertical: "yes", cells: 3 },
-			{ kind: "resize-pane", pane: 3, vertical: true, cells: 1.5 },
+			// tmux's own, which no view has.
+			{ kind: "resize-pane", pane: 3, vertical: true, cells: 3 },
+			{ kind: "select-window", window: 1 },
+			{ kind: "mouse", key: "WheelUpPane", pane: 0, x: 1, y: 2 },
 		]) {
 			expect(() => validateControlRequest({ ...identity, message })).toThrow();
 		}
@@ -92,27 +99,19 @@ describe("control-mode requests", () => {
 		).toThrow();
 	});
 
-	it("takes a wheel event's lines as one message, on the wheel only", () => {
-		const wheel = (message: Record<string, unknown>) =>
+	it("takes a wheel event's lines as one message, up when negative", () => {
+		const wheel = (lines: unknown) =>
 			validateControlRequest({
 				...identity,
-				message: { kind: "mouse", pane: 3, x: 1, y: 2, ...message },
+				message: { kind: "wheel", lines },
 			}).message;
-		expect(wheel({ key: "WheelUpPane", lines: 8 })).toEqual({
-			kind: "mouse",
-			key: "WheelUpPane",
-			pane: 3,
-			x: 1,
-			y: 2,
-			lines: 8,
-		});
-		expect(wheel({ key: "WheelDownPane" })).not.toHaveProperty("lines");
-		expect(() => wheel({ key: "MouseDown3Pane", lines: 2 })).toThrow();
-		expect(() => wheel({ key: "WheelUpPane", lines: 1.5 })).toThrow();
-		expect(() => wheel({ key: "WheelUpPane", lines: 5000 })).toThrow();
+		expect(wheel(-8)).toEqual({ kind: "wheel", lines: -8 });
+		expect(wheel(3)).toEqual({ kind: "wheel", lines: 3 });
+		for (const bad of [0, 1.5, 5000, "2", undefined])
+			expect(() => wheel(bad)).toThrow();
 	});
 
-	it("runs the same attach as a control client", () => {
+	it("runs the PTY session's attach as a control client (the machine's stream)", () => {
 		expect(
 			controlArgv([
 				"-f",

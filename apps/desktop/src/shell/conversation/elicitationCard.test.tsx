@@ -83,10 +83,14 @@ describe("an elicitation with no fields", () => {
     draw(elicitation([]));
     const buttons = [...card().querySelectorAll("button")];
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "1承認",
-      "2拒否",
-      "3キャンセル",
+      "承認",
+      "拒否",
+      "キャンセル",
     ]);
+    // The order is the digits': each is told with its key.
+    expect(
+      buttons.map((button) => button.getAttribute("aria-keyshortcuts")),
+    ).toEqual(["1", "2", "3"]);
     expect(card()).toHaveTextContent('Allow Computer Use to use "Notes"?');
     expect(card().querySelector(".conversation-json")).toBeNull();
   });
@@ -153,11 +157,11 @@ describe("a confirmation that offers to remember its acceptance", () => {
         (button) => button.textContent,
       ),
     ).toEqual([
-      "1承認",
-      "2このセッションで承認",
-      "3常に承認",
-      "4拒否",
-      "5キャンセル",
+      "承認",
+      "このセッションで承認",
+      "常に承認",
+      "拒否",
+      "キャンセル",
     ]);
   });
 

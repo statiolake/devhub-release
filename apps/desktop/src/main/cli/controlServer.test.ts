@@ -29,8 +29,8 @@ import type { ControlResponse } from "./protocol.js";
 /** A server for the tests that are about the socket rather than the handlers. */
 function everythingSaysOk(): ControlHandlers {
 	return {
-		activate: () => Promise.resolve("ok"),
-		open: () => Promise.resolve("ok"),
+		activate: () => Promise.resolve({ message: "ok" }),
+		open: () => Promise.resolve({ message: "ok" }),
 		waitEnded: () => Promise.resolve("ok"),
 		addAgent: () => Promise.resolve("ok"),
 		metrics: () => Promise.resolve("ok"),
@@ -113,15 +113,38 @@ describe("the DevHub control socket", () => {
 		socketPath = join(scratch, "c.sock");
 		calls = [];
 		server = await startControlServer(socketPath, {
-			activate: () => {
-				calls.push("activate");
-				return Promise.resolve("DevHub is in front.");
-			},
-			open: ({ path, cwd, machine, position, waitMarkerPath }) => {
+			activate: ({ tty, terminalMarkerPath }) => {
 				calls.push(
-					`open ${path} ${cwd}${machine ? ` on=${machine}` : ""}${position ? ` @${position.line}:${position.column}` : ""}${waitMarkerPath ? ` wait=${waitMarkerPath}` : ""}`,
+					tty === undefined
+						? "activate"
+						: `activate ${tty} ${terminalMarkerPath ?? ""}`,
 				);
-				return Promise.resolve(`opened ${path}`);
+				return Promise.resolve(
+					tty === undefined
+						? { message: "DevHub is in front." }
+						: {
+								message: "An empty editor is open over this terminal.",
+								waiting: true,
+							},
+				);
+			},
+			open: ({
+				path,
+				cwd,
+				machine,
+				position,
+				waitMarkerPath,
+				tty,
+				terminalMarkerPath,
+			}) => {
+				calls.push(
+					`open ${path} ${cwd}${machine ? ` on=${machine}` : ""}${position ? ` @${position.line}:${position.column}` : ""}${waitMarkerPath ? ` wait=${waitMarkerPath}` : ""}${tty ? ` tty=${tty}` : ""}${terminalMarkerPath ? ` offered=${terminalMarkerPath}` : ""}`,
+				);
+				return Promise.resolve({
+					message: `opened ${path}`,
+					// Over the asker's own terminal: it is to wait.
+					...(tty === undefined ? {} : { waiting: true as const }),
+				});
 			},
 			waitEnded: (waitMarkerPath) => {
 				calls.push(`wait-ended ${waitMarkerPath}`);
@@ -233,7 +256,7 @@ describe("the DevHub control socket", () => {
 		]);
 	});
 
-	/** `devhub` on its own: the one request that carries nothing with it. */
+	/** `devhub` on its own, away from DevHub's terminals: nothing with it. */
 	it("answers a bare activate request", async () => {
 		const answer = await ask(
 			socketPath,
@@ -243,6 +266,20 @@ describe("the DevHub control socket", () => {
 		expect(calls).toEqual(["activate"]);
 	});
 
+	/** `devhub` on its own in a terminal: its terminal and marker, as an open's. */
+	it("hands an activate its terminal and marker, and says the command waits", async () => {
+		const answer = await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "activate", tty: "/dev/pts/7", terminalMarkerPath: "/tmp/m/marker" })}\n`,
+		);
+		expect(answer).toEqual({
+			ok: true,
+			message: "An empty editor is open over this terminal.",
+			waiting: true,
+		});
+		expect(calls).toEqual(["activate /dev/pts/7 /tmp/m/marker"]);
+	});
+
 	it("answers an open request with one line and closes", async () => {
 		const answer = await ask(
 			socketPath,
@@ -250,6 +287,29 @@ describe("the DevHub control socket", () => {
 		);
 		expect(answer).toEqual({ ok: true, message: "opened /work/a/f.txt" });
 		expect(calls).toEqual(["open /work/a/f.txt /work/a"]);
+	});
+
+	it("an open from a terminal carries its tty and the marker it offers, and the answer says whether the command waits", async () => {
+		const answer = await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "open", path: "/work/a/f.txt", cwd: "/work/a", tty: "/dev/pts/7", terminalMarkerPath: "/tmp/devhub-wait-abc/marker" })}\n`,
+		);
+		expect(answer).toEqual({
+			ok: true,
+			message: "opened /work/a/f.txt",
+			waiting: true,
+		});
+		expect(calls).toEqual([
+			"open /work/a/f.txt /work/a tty=/dev/pts/7 offered=/tmp/devhub-wait-abc/marker",
+		]);
+		const refused = await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "open", path: "/work/a/f.txt", cwd: "/work/a", terminalMarkerPath: "marker" })}\n`,
+		);
+		expect(refused.ok).toBe(false);
+		expect(refused.message).toMatch(
+			/terminalMarkerPath must be an absolute path/,
+		);
 	});
 
 	/**

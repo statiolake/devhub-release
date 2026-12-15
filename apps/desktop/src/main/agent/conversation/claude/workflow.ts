@@ -54,7 +54,8 @@ export function foldWorkflow(
 	run: WorkflowRun | undefined,
 	subtype: string,
 	raw: JsonObject,
-	now: number,
+	/** The instant of the event (the adapter's `lineAt`), if anything recorded it. */
+	now: number | undefined,
 ): WorkflowRun {
 	const before = run ?? EMPTY;
 	const usage = object(raw.usage);
@@ -93,7 +94,9 @@ export function foldWorkflow(
 		durationMs,
 		startedAt:
 			before.startedAt ??
-			(durationMs === undefined ? undefined : now - durationMs),
+			(durationMs === undefined || now === undefined
+				? undefined
+				: now - durationMs),
 	};
 	switch (subtype) {
 		case "task_started":

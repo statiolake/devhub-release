@@ -2,7 +2,7 @@
  * The window's arrangement, as the document lays itself out from it.
  *
  * Main says what the window holds (`WindowArrangementWire`: the model's
- * `LayoutState`, and which terminals, right areas and Editors are mounted);
+ * `LayoutState`, and which terminals, page hosts and Editors are mounted);
  * the document knows its own size, and while a divider is dragged or the
  * compact Sidebar floats, what the pointer says (`LayoutPreview`). Every
  * rectangle is the same pure function of the three (`model/windowLayout.ts`),
@@ -27,9 +27,8 @@ import {
   type LayoutInput,
   type LayoutSize,
   type LayoutState,
+  type TreeDividing,
 } from "../../model/windowLayout";
-import { clampSideShare } from "../../model/sideArea";
-import { clampBoardShare, clampSplitRatio } from "../../ipc/appShell";
 import { shellBridge } from "./bridge";
 import { tooltipPlacement } from "../tooltip/tooltipState";
 
@@ -41,9 +40,8 @@ import { tooltipPlacement } from "../tooltip/tooltipState";
 export interface LayoutPreview {
   readonly sidebarWidth?: number;
   readonly sidebarOverlay?: boolean;
-  readonly splitRatio?: number;
-  readonly boardShare?: number;
-  readonly sideShare?: number;
+  /** A tree's seam being dragged (`PaneApp.tsx`). */
+  readonly dividing?: TreeDividing;
 }
 
 export interface WindowLayout {
@@ -164,10 +162,6 @@ export function previewed(
   state: LayoutState,
   preview: LayoutPreview,
 ): LayoutState {
-  const surface =
-    state.surface.kind === "split" && preview.splitRatio !== undefined
-      ? { ...state.surface, ratio: clampSplitRatio(preview.splitRatio) }
-      : state.surface;
   return {
     ...state,
     sidebar: {
@@ -177,13 +171,6 @@ export function previewed(
         : { width: preview.sidebarWidth }),
       ...(preview.sidebarOverlay === true ? { overlay: true } : {}),
     },
-    surface,
-    ...(preview.boardShare === undefined
-      ? {}
-      : { boardShare: clampBoardShare(preview.boardShare) }),
-    ...(state.side === undefined || preview.sideShare === undefined
-      ? {}
-      : { side: { ...state.side, share: clampSideShare(preview.sideShare) } }),
   };
 }
 
@@ -195,7 +182,17 @@ export function WindowLayoutProvider({ children }: { children: ReactNode }) {
   const [modals, setModals] = useState<readonly OpenModal[]>([]);
   const preview = useSyncExternalStore(watchPreview, currentPreview);
 
-  useEffect(() => shellBridge().onWindowArrangement(setArrangement), []);
+  // The newest said: one asked for as the document starts is not ordered
+  // against one pushed meanwhile.
+  useEffect(
+    () =>
+      shellBridge().onWindowArrangement((next) => {
+        setArrangement((now) =>
+          now !== undefined && next.revision < now.revision ? now : next,
+        );
+      }),
+    [],
+  );
   useEffect(() => shellBridge().onModals(setModals), []);
   useEffect(() => {
     const resized = () => {
@@ -223,10 +220,8 @@ export function WindowLayoutProvider({ children }: { children: ReactNode }) {
       windowSize: size,
       state,
       picker: modals.length > 0,
-      workspaceTerminals: arrangement.workspaceTerminals.map(
-        (one) => one.editorKey,
-      ),
-      sides: arrangement.sides.map((one) => one.workspaceId),
+      trees: arrangement.trees,
+      ...(preview.dividing === undefined ? {} : { dividing: preview.dividing }),
       editors: arrangement.editors.map((one) => one.workspaceId),
     };
     return {

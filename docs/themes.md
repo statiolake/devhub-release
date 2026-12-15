@@ -147,43 +147,43 @@ the page's own colours (the status lines, the tab line, the command line).
 
 **Workbench colours** (`EditorColors`):
 
-| VS Code id | From |
-| --- | --- |
-| `editor.background`, `editor.foreground` | the theme's background and foreground |
-| `editor.lineHighlightBackground` | background → foreground, 7% (OKLab): a step without a new hue |
-| `editor.selectionBackground` | the theme's selection, while the text reads on it at 3.5:1; else the ground tinted toward a bluish foreground |
-| `editor.findMatchHighlightBackground` | yellow mixed 30% into the ground, the text kept |
-| `editor.findMatchBackground` | orange (the match being typed toward) |
-| `editor.rangeHighlightBackground` | blue (a yank's flash) |
-| `editorCursor.foreground`, `editorCursor.background` | the theme's `cursor` and `cursor_text` |
-| `editorLineNumber.foreground` | the comment colour 30% toward the background; the current line's is the foreground |
-| `editorWhitespace.foreground`, `editorIndentGuide.*` | 18% (the active guide 28%) |
-| `editorBracketMatch.background` | 20% |
-| `editorGroup.border` | 28%: between windows, around the command line |
-| `statusBar.*` | 13%, the foreground on it: the current window's status line and tab page |
-| `tab.inactive*` | 7%, the comment colour on it: every other window's and tab page |
-| `focusBorder` | blue |
-| `editorError.foreground`, `editorWarning.foreground` | red, yellow |
+| VS Code id                                                              | From                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `editor.background`, `editor.foreground`                                | the theme's background and foreground                                                                                                                |
+| `editor.lineHighlightBackground`                                        | background → foreground, 7% (OKLab): a step without a new hue                                                                                        |
+| `editor.selectionBackground`                                            | the theme's selection, while the text reads on it at 3.5:1; else the ground tinted toward a bluish foreground                                        |
+| `editor.findMatchHighlightBackground`                                   | yellow mixed 30% into the ground, the text kept                                                                                                      |
+| `editor.findMatchBackground`                                            | orange (the match being typed toward)                                                                                                                |
+| `editor.rangeHighlightBackground`                                       | blue (a yank's flash)                                                                                                                                |
+| `editorCursor.foreground`, `editorCursor.background`                    | the theme's `cursor` and `cursor_text`                                                                                                               |
+| `editorLineNumber.foreground`                                           | the comment colour 30% toward the background; the current line's is the foreground                                                                   |
+| `editorWhitespace.foreground`, `editorIndentGuide.*`                    | 18% (the active guide 28%)                                                                                                                           |
+| `editorBracketMatch.background`                                         | 20%                                                                                                                                                  |
+| `editorGroup.border`                                                    | 28%: between windows, around the command line                                                                                                        |
+| `statusBar.*`                                                           | 13%, the foreground on it: the current window's status line and tab page                                                                             |
+| `tab.inactive*`                                                         | 7%, the comment colour on it: every other window's and tab page                                                                                      |
+| `focusBorder`                                                           | blue                                                                                                                                                 |
+| `editorError.foreground`, `editorWarning.foreground`                    | red, yellow                                                                                                                                          |
 | `diffEditor.insertedLineBackground`, `diffEditor.removedLineBackground` | green, red mixed 14% into the ground, the text kept: an extension's `diffView` (XT9), inline as decorations and side by side in Monaco's diff editor |
-| `diffEditor.insertedTextBackground`, `diffEditor.removedTextBackground` | 30%: the characters changed within a line, side by side |
+| `diffEditor.insertedTextBackground`, `diffEditor.removedTextBackground` | 30%: the characters changed within a line, side by side                                                                                              |
 
 **Token colours** (TextMate scopes, a rule matching a scope and every scope
 under it):
 
-| Scope | From | Why |
-| --- | --- | --- |
-| `comment` | ANSI 8 (bright black), italic | the terminal's own "dim" colour, used when it sits between the ground and the text, else the foreground half-way to the background |
-| `keyword`, `storage`, `entity.name.tag`, `markup.heading` | magenta (5); in a grey theme the foreground in bold | Dark+, One Dark Pro, Tokyo Night and Catppuccin agree |
-| `keyword.operator`, `punctuation` | the foreground 25% toward the background | quieter than the words |
-| `string` | green (2) | every family |
-| `constant.character.escape`, `string.regexp`, `meta.annotation`, `meta.preprocessor` | cyan (6) | |
-| `constant.numeric`, `constant.language`, `constant` | orange, made half-way between red and yellow in OKLCH | ANSI has none |
-| `entity.name.type`, `support.type`, `entity.name.namespace` | yellow (3) | |
-| `entity.name.function`, `support.function` | blue (4) | |
-| `variable` | the foreground | |
-| `variable.language` (`this`, `self`), `support.variable` | red (1) | |
-| `entity.other.attribute-name`, `variable.other.property` | blue mixed 45% toward the foreground | so it is not read as a function |
-| `invalid` | red | |
+| Scope                                                                                | From                                                  | Why                                                                                                                                |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`                                                                            | ANSI 8 (bright black), italic                         | the terminal's own "dim" colour, used when it sits between the ground and the text, else the foreground half-way to the background |
+| `keyword`, `storage`, `entity.name.tag`, `markup.heading`                            | magenta (5); in a grey theme the foreground in bold   | Dark+, One Dark Pro, Tokyo Night and Catppuccin agree                                                                              |
+| `keyword.operator`, `punctuation`                                                    | the foreground 25% toward the background              | quieter than the words                                                                                                             |
+| `string`                                                                             | green (2)                                             | every family                                                                                                                       |
+| `constant.character.escape`, `string.regexp`, `meta.annotation`, `meta.preprocessor` | cyan (6)                                              |                                                                                                                                    |
+| `constant.numeric`, `constant.language`, `constant`                                  | orange, made half-way between red and yellow in OKLCH | ANSI has none                                                                                                                      |
+| `entity.name.type`, `support.type`, `entity.name.namespace`                          | yellow (3)                                            |                                                                                                                                    |
+| `entity.name.function`, `support.function`                                           | blue (4)                                              |                                                                                                                                    |
+| `variable`                                                                           | the foreground                                        |                                                                                                                                    |
+| `variable.language` (`this`, `self`), `support.variable`                             | red (1)                                               |                                                                                                                                    |
+| `entity.other.attribute-name`, `variable.other.property`                             | blue mixed 45% toward the foreground                  | so it is not read as a function                                                                                                    |
+| `invalid`                                                                            | red                                                   |                                                                                                                                    |
 
 Every text role reaches 4.5:1 on the background (WCAG AA), comments 3:1,
 line numbers 2.2:1: a colour that does not is moved in lightness only, hue and

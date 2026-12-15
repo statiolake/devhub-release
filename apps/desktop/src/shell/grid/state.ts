@@ -1,7 +1,7 @@
 /**
  * The cell grids DevHub draws: what the painter (`painter.ts`) takes, and
- * what the terminal (`terminal/control/paneGrids.ts`) folds tmux's panes
- * into — one grid per pane, a popup's, a chooser's preview.
+ * what the terminal (`terminal/control/terminalView.ts`) folds its PTY's
+ * frames into, and the Editor's own.
  *
  * The state is mutated in place — a grid is a few thousand cells, rewritten
  * a row at a time on every keystroke, and copying it per change is what a

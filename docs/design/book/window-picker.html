@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A picker over the window — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>A picker over the window</h1>
+      <p class="lead">The one picker: the palette, the page chooser, every question with a list. It is a float at the modal height, hung under the title bar, with rows of two lines: the title, and its English title beneath.</p>
+      <ul class="notes">
+        <li><b>One ground inside a float.</b> The input, the list and the hints are all on <code>--raised</code>, parted by soft dividers; no band of chrome inside it.</li>
+        <li><b>Elevation parts it from the window</b>: a ring and a shadow. No scrim: a picker does not stop the person reading what is under it. A question that must be answered has one.</li>
+        <li><b>Two-line rows are 44px</b>: the title at 13/20, the second line at 12/16 in the secondary ink, the glyph and the keys centred on the row.</li>
+        <li><b>The current row is the accent’s wash</b>, because the keys are in the picker. The pane that had them shows no focus ring meanwhile; the status bar keeps showing its items, because it is the pane that gets the keys back.</li>
+        <li><b>Matched characters</b> are semibold in the accent, in both lines.</li>
+        <li><b>An unavailable row</b> is in the tertiary ink and says why on its second line.</li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        tabs: tabsWith(1),
+        status: DH.items.editor({ problems: 1 }),
+        body: split("row", [
+          split("column", [pane(editor({ diagnostic: 14 }), { grow: 1.7, handle: { at: "rest", under: "terminal" } }), pane(term("git"))]),
+          split("column", [
+            pane(conversation({}), { grow: 1.6 }),
+            split("row", [pane(term("logs"), { grow: 1.2, handle: { at: "rest", shared: true } }), pane(placeholder("pnpm dev"), { placeholder: true })]),
+          ]),
+        ]),
+        over: `<div class="dh-overlay"><div class="dh dh-float dh-picker" data-height="modal">
+          <div class="dh-picker-input">${icon("search")}<span>tab<span class="dh-text-caret"></span></span><em>6</em></div>
+          <div class="dh-list">
+            <div class="dh-list-heading">コマンド</div>
+            ${row({ glyph: "plus", label: '新しい<span class="dh-match">タブ</span>', detail: 'New <span class="dh-match">Tab</span>', accessory: kbd("⌘Q", "C"), state: "current" })}
+            ${row({ glyph: "right", label: '次の<span class="dh-match">タブ</span>へ', detail: 'Next <span class="dh-match">Tab</span>' })}
+            ${row({ glyph: "close", label: '<span class="dh-match">タブ</span>を閉じる', detail: 'Close <span class="dh-match">Tab</span>' })}
+            ${row({ glyph: "key", label: '<span class="dh-match">タブ</span>の名前を変える', detail: 'Rename <span class="dh-match">Tab</span>' })}
+            <div class="dh-list-heading">開いているもの</div>
+            ${row({ glyph: "agent", label: 'Rewrite the <span class="dh-match">tab</span> strip', detail: "devhub · Agent · working", accessory: DH.spinner })}
+            ${row({ glyph: "code", label: '<span class="dh-match">tab</span>Strip.css', detail: "このタブに表示中です · Already shown in this tab", state: "disabled" })}
+          </div>
+          <div class="dh-picker-foot"><span>${kbd("↵")} 開く</span><span>${kbd("⌥", "↵")} 横に開く</span><span>${kbd("esc")} 閉じる</span></div>
+        </div></div>`,
+      });
+    </script>
+  </body>
+</html>

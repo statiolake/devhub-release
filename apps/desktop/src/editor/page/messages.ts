@@ -1,17 +1,19 @@
 /**
- * What the status bar's message shows, and which output goes to an output
- * buffer (`docs/editor.md` "The chrome", "Command output"). An engine
- * keeps its last message until a command says another, so a message is
- * new when it is another object than the one this engine was last seen
- * with. A new one-line message is shown (`shown`, the status bar's); a
- * message of more than one line is a command's output, taken by the
- * controller (`takeOutput`) into that command's output buffer
- * (`session/output.ts`), and nothing is shown after it. An error is
- * neither: the controller says it where it belongs (`feedback.ts`), and
- * the status bar's message goes, as it is no longer the last thing said. A
- * command line that ran and said nothing leaves nothing (`:noh`, `/foo`,
- * `:3`): a modern editor does not echo what was typed, and the message
- * from before goes (the controller empties `shown` as the line runs).
+ * Where what an engine says goes (`docs/editor.md` "Feedback", "Command
+ * output"). There is no message line: DevHub tells the person something
+ * in one way, its notices. An engine keeps its last message until a
+ * command says another, so a message is new when it is another object
+ * than the one this engine was last seen with. Of a new one:
+ *
+ * - an error is the controller's to say where it belongs (`takeError`,
+ *   `feedback.ts`);
+ * - more than one line is a command's output, taken into that command's
+ *   output buffer (`takeOutput`, `session/output.ts`);
+ * - one line is an answer the person asked for, or a result the screen
+ *   does not show: an info notice (`takeInfo`).
+ *
+ * A command that only did what the person can see says nothing: the
+ * engine has no message for it.
  */
 
 import type { Engine, Message } from "../core/engine";
@@ -28,14 +30,14 @@ export const MESSAGES_OUTPUT = "メッセージ";
 
 export class MessageCenter {
   private readonly seen = new WeakMap<Engine, Message | undefined>();
-  /** The one-line message shown. */
-  shown: string | undefined;
+  /** One line said since `takeInfo` last took it. */
+  private info: string | undefined;
   /** Output said since `takeOutput` last took it. */
   private output: CommandOutput | undefined;
   /** An error said since `takeError` last took it: where it goes is the controller's (`feedback.ts`). */
   private error: string | undefined;
 
-  /** Look at `engine`'s message after a command; true when what shows changed. */
+  /** Look at `engine`'s message after a command; true when it said something new. */
   note(engine: Engine): boolean {
     const message = engine.message;
     const known = this.seen.has(engine) && this.seen.get(engine) === message;
@@ -45,15 +47,13 @@ export class MessageCenter {
     // a coded one is an error all the same.
     if (message.error || /^E\d+:/u.test(message.text)) {
       this.error = message.text;
-      this.shown = undefined;
     } else if (isOutput(message)) {
       this.output = {
         command: message.output ?? MESSAGES_OUTPUT,
         text: message.text,
       };
-      this.shown = undefined;
-    } else {
-      this.shown = message.text;
+    } else if (message.text !== "") {
+      this.info = message.text;
     }
     return true;
   }
@@ -71,9 +71,16 @@ export class MessageCenter {
     this.output = undefined;
     return output;
   }
+
+  /** The one line said by the commands noted since the last call, if any. */
+  takeInfo(): string | undefined {
+    const info = this.info;
+    this.info = undefined;
+    return info;
+  }
 }
 
-/** More than one line: an output buffer's, not the message line's. */
+/** More than one line: an output buffer's, not a notice's. */
 export function isOutput(message: Message): boolean {
   return message.text.includes("\n");
 }

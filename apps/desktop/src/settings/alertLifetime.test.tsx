@@ -90,7 +90,7 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
     refuseASave: async ({
       expectAlert = true,
     }: { expectAlert?: boolean } = {}) => {
-      const toggle = await screen.findByRole("checkbox", {
+      const toggle = await screen.findByRole("switch", {
         name: /ログインシェル/u,
       });
       const before = base.saves.length;

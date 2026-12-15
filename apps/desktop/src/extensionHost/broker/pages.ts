@@ -1,7 +1,7 @@
 /**
  * The broker's pages (`docs/editor-extensions.md`, "The page"): an
  * extension's page drawn on a surface — the Editor page of a Workspace (a
- * `page` buffer) or a Workspace's right area (a `side` tab) — from the
+ * `page` buffer) or a Workspace's page host (a `side` tab) — from the
  * trees its `ui` part renders.
  *
  * - **Open.** A surface asks `page/open` with its own page id. The broker
@@ -35,7 +35,6 @@ import type {
   FrameReadParams,
   PageEventParams,
   PageOpenParams,
-  PagePlacementWire,
   WorkspaceInfoWire,
 } from "../../ipc/extensionBroker.js";
 import {
@@ -79,7 +78,6 @@ export interface PagesBroker {
 interface Surface {
   readonly rpc: RpcPeer;
   readonly workspace: string;
-  readonly placement: PagePlacementWire;
 }
 
 interface OpenPage {
@@ -216,9 +214,9 @@ export class BrokerPages {
     });
   }
 
-  /** A surface's port: the Editor page (`editor`) or a right area (`side`). */
-  attach(rpc: RpcPeer, workspace: string, placement: PagePlacementWire): void {
-    const surface: Surface = { rpc, workspace, placement };
+  /** A Workspace's port for its pages. */
+  attach(rpc: RpcPeer, workspace: string): void {
+    const surface: Surface = { rpc, workspace };
     rpc.handle("page/open", (params) => this.#open(surface, params));
     rpc.on("page/event", (params) => {
       this.#event(surface, params);
@@ -239,16 +237,6 @@ export class BrokerPages {
     const declared = extension.manifest.page;
     if (declared === undefined) {
       throw refused(`${extension.manifest.name} has no page`);
-    }
-    if (declared.placement !== params.placement) {
-      throw refused(
-        `${extension.manifest.name}'s page is placed in the ${declared.placement === "side" ? "right area" : "Editor"}, not the ${params.placement === "side" ? "right area" : "Editor"}`,
-      );
-    }
-    if (params.placement !== surface.placement) {
-      throw refused(
-        `a ${params.placement} page cannot be opened on this surface (${surface.placement})`,
-      );
     }
     if (this.#find(surface, params.pageId) !== undefined) {
       throw refused(`page ${params.pageId} is open already`);
@@ -347,16 +335,12 @@ export class BrokerPages {
 
   /** `pages.open` to each registration of its extension not told of it yet. */
   #tell(page: OpenPage): void {
-    this.#broker.publish(
-      "pages.onOpen",
-      [page.id, page.surface.placement, page.info],
-      (s) => {
-        if (s.repository !== page.repository || s.role !== "ui") return false;
-        if (page.told.has(s.id)) return false;
-        page.told.add(s.id);
-        return true;
-      },
-    );
+    this.#broker.publish("pages.onOpen", [page.id, page.info], (s) => {
+      if (s.repository !== page.repository || s.role !== "ui") return false;
+      if (page.told.has(s.id)) return false;
+      page.told.add(s.id);
+      return true;
+    });
   }
 
   #publish(

@@ -1,0 +1,178 @@
+/* The window's one status bar (`docs/design-language.md`, "Status bar"): a
+   line of the frame, on the chrome, with no ground, line or corners of its
+   own. The items start on the cards' left edge and end on their right. */
+.status-bar {
+  position: absolute;
+  z-index: var(--z-raised);
+  box-sizing: border-box;
+  padding: 0 var(--inset);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  user-select: none;
+}
+
+.status-bar-items {
+  display: flex;
+  overflow: hidden;
+  height: 100%;
+  align-items: center;
+  gap: var(--space-1);
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+/* The page before: its items fade out under the new page's fading in. */
+.status-bar-items[data-leaving] {
+  position: absolute;
+  inset: 0 var(--inset);
+  animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
+  pointer-events: none;
+}
+
+.status-bar-spacer {
+  flex: 1 1 0;
+}
+
+/* An item: an icon, a short text, or both, as high as a small control,
+   2 inside the bar. One that is pressed is the one hit target
+   (`.mac-hit`); its focus is the one focus mark.
+
+   One centre line for every item and every part of one: the item is one
+   line box on the tight leading, and each part (the icon's box, the word,
+   the count) is a box of that leading with its content centred in it. No
+   part has a margin or a nudge of its own, so none can stand off the
+   line. */
+.status-bar-item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height-small);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.status-bar-item > * {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: var(--leading-tight);
+  margin: 0;
+  line-height: var(--leading-tight);
+}
+
+/* A set of exclusive choices: the segmented control, each choice as high
+   as an item, so it stands on the items' centre line. */
+.status-bar-choices {
+  padding: 0;
+}
+
+.status-bar-choices > .mac-button {
+  height: var(--control-height-small);
+}
+
+/* The tone colours the icon alone; the words stay in the two inks. */
+.status-bar-item[data-tone="warning"] .status-bar-icon {
+  color: var(--severity-warning);
+}
+
+.status-bar-item[data-tone="error"] .status-bar-icon {
+  color: var(--severity-error);
+}
+
+.status-bar-item[data-tone="accent"] .status-bar-icon {
+  color: var(--accent);
+}
+
+/* The page's mode: one slot, one look. */
+.status-bar-item[data-mode] {
+  color: var(--primary);
+  font-weight: var(--weight-medium);
+}
+
+/* The icon's box: the small icon's size, whatever draws in it (a glyph of
+   the icon font, an svg, the spinner, a status mark, a disc), centred. */
+.status-bar-item > .status-bar-icon {
+  justify-content: center;
+  width: var(--icon-size-small);
+}
+
+.status-bar-icon > * {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  line-height: 1;
+}
+
+.status-bar-count {
+  color: var(--primary);
+  font-weight: var(--weight-semibold);
+}
+
+/* A switch that is on is lit as every control that is on. */
+.status-bar-item[aria-checked="true"] {
+  background: var(--selection-focused);
+  color: var(--accent);
+}
+
+/* An item's own card: hung over its item, above the bar. */
+.status-bar-card {
+  position: absolute;
+  z-index: var(--z-popover);
+  bottom: calc(100% + var(--space-2));
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--inset));
+  border-radius: var(--radius-medium);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  color: var(--primary);
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+  user-select: text;
+}
+
+.status-bar-icon svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* The hint: where the link under the pointer leads, in the room between
+   the two sides (the spacer), so no item moves and the bar keeps its
+   height. Its scheme and host and its end are whole; its middle gives way
+   with an ellipsis. */
+.status-bar-spacer {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  align-items: center;
+}
+
+.status-bar-hint {
+  display: flex;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 var(--space-2);
+  color: var(--secondary);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.status-bar-hint-lead,
+.status-bar-hint-tail {
+  flex: none;
+}
+
+.status-bar-hint-middle {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+}

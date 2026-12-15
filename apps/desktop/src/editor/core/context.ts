@@ -54,9 +54,8 @@ import type {
 import type { Registers } from "./registers";
 import type { InsertLogItem } from "./repeat";
 import type { HighlightKind, InsertPrimitives, WindowView } from "./view";
-import type { WindowGeometry } from "../session/host";
-import type { Direction } from "../session/layout";
 import type { Session, Step, WindowId } from "../session/model";
+import type { TreeTabs } from "../session/treeTabs";
 
 // ---- reading ------------------------------------------------------------------
 
@@ -495,7 +494,7 @@ export interface ChangeContext extends MotionContext {
   /** The keys typed since `startRecording`, without this command's own. */
   stopRecording(): readonly Key[];
   /**
-   * The editor's buffers, windows and tab pages (`editor/session/`), for
+   * The editor's buffers and windows (`editor/session/`), for
    * `CTRL-W`, `gt`, `CTRL-^`, `:sp`, `:b`, the pickers. A command runs in
    * the session's current window. Without a session (`createEngine`'s
    * `session`) reading this throws.
@@ -513,17 +512,14 @@ export interface SessionPort {
    * Carry out an operation's step: the page takes its session and effects
    * (another window may be current after; the page gives it the keys from
    * the next one on). Its error fails the command as `error` does, a beep
-   * as `fail` does, a message is shown. False when it failed.
+   * as `fail` does, a message is shown. A step with a pane command (a
+   * split, a close, the keyboard to another place) waits for the tree's
+   * answer: keys typed meanwhile, and the rest of a macro, `:normal` or the
+   * ex line, act on the window that results. False when it failed.
    */
   apply(step: Step): boolean;
-  /** Where the windows are laid and the size of their text, now (`SessionHost.geometry`). */
-  geometry(): WindowGeometry;
-  /**
-   * No window is that way (`CTRL-W h j k l`): whether the page has
-   * something past the edge that takes the focus once the command is done
-   * (`SessionHost.pastEdge`: the file tree on the left).
-   */
-  pastEdge(direction: Direction): boolean;
+  /** The tree's tabs, as the page last heard them (`session/treeTabs.ts`). */
+  tabs(): TreeTabs;
 }
 
 export interface InsertContext extends CommandContext {
@@ -692,18 +688,6 @@ export interface ShellHost {
   ): { cancel(): void };
 }
 
-/**
- * The Workspace's terminal as the editor's host gives it (`CreateEngine.terminal`;
- * the page's is main's `openContainerTerminal`, the tests' a fake).
- */
-export interface TerminalHost {
-  /**
-   * `:terminal`: open a window of the Workspace's terminal running a shell
-   * in its container. Rejects, in words, when it cannot (no container).
-   */
-  openInContainer(): Promise<void>;
-}
-
 /** One language server as `:lsp info` lists it: one per (name, root), or one not running. */
 /**
  * One server as it stands for a buffer (`LspInfoView`): every server a
@@ -819,8 +803,6 @@ export interface ExShell {
 export interface ExContext extends ChangeContext {
   readonly command: ExCommand;
   readonly shell: ExShell;
-  /** The Workspace's terminal; reading it throws when the engine has no host. */
-  readonly terminal: TerminalHost;
   /** The Workspace's language servers (`:lsp`); reading it throws when the engine has none. */
   readonly lsp: LspHost;
 }

@@ -64,9 +64,8 @@ function snapshotWithAgent(
     readiness: "ready",
     editorHost: { status: "ready" },
     layout: { kind: "unavailable" },
-    selection: { context: ON_SCRATCH, presentation: "full" },
+    selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -197,11 +196,11 @@ function agentLines(): {
   };
 }
 
-/** Which mark the row's one status glyph is drawing. */
+/** Which state the row's one status mark says (`StatusMark`). */
 function statusGlyph(): string | null | undefined {
   return document
-    .querySelector(".agent-row .status-mark svg")
-    ?.getAttribute("data-glyph");
+    .querySelector(".agent-row .mac-status")
+    ?.getAttribute("data-status");
 }
 
 describe("what an Agent's row leads with", () => {
@@ -399,9 +398,9 @@ describe("the column an Agent's status is in", () => {
   it("is the row's one icon column, outside the row's own button", () => {
     mount("Reading the reconciler");
     const row = document.querySelector(".agent-row");
-    expect(row?.querySelector(".row-glyph > .status-mark")).toBeInTheDocument();
+    expect(row?.querySelector(".row-glyph > .mac-status")).toBeInTheDocument();
     expect(
-      row?.querySelector(".sidebar-context-button .status-mark"),
+      row?.querySelector(".sidebar-context-button .mac-status"),
     ).toBeNull();
   });
 
@@ -428,10 +427,8 @@ describe("how an Agent says it has not been read", () => {
    */
   it("is the status mark itself when the Agent finished while nobody looked", () => {
     mountIdle("idle");
-    expect(statusGlyph()).toBe("statusUnread");
-    expect(document.querySelectorAll(".agent-row .status-mark")).toHaveLength(
-      1,
-    );
+    expect(statusGlyph()).toBe("unread");
+    expect(document.querySelectorAll(".agent-row .mac-status")).toHaveLength(1);
   });
 
   /**
@@ -441,7 +438,7 @@ describe("how an Agent says it has not been read", () => {
    */
   it("leaves a busy Agent's own mark alone, unread or not", () => {
     mount("Reading the reconciler", "waiting");
-    expect(statusGlyph()).toBe("statusWorking");
+    expect(statusGlyph()).toBe("working");
   });
 
   /**
@@ -451,8 +448,8 @@ describe("how an Agent says it has not been read", () => {
    */
   it("leaves an Agent working in the background its own mark, unread or not", () => {
     mountNamed("Claude 1", undefined, "background", "idle");
-    expect(statusGlyph()).toBe("statusBackground");
-    expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
+    expect(statusGlyph()).toBe("background");
+    expect(document.querySelector(".agent-row .mac-status")).toHaveAttribute(
       "aria-label",
       "バックグラウンド",
     );
@@ -460,19 +457,19 @@ describe("how an Agent says it has not been read", () => {
 
   it("draws the ordinary idle mark when there is nothing owed", () => {
     mountIdle(undefined);
-    expect(statusGlyph()).toBe("statusIdle");
+    expect(statusGlyph()).toBe("idle");
   });
 
   /** And says so, for the reader who cannot see which mark it is. */
   it("says unread in the mark's own label, and only then", () => {
     mountIdle("waiting");
-    expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
+    expect(document.querySelector(".agent-row .mac-status")).toHaveAttribute(
       "aria-label",
       "待機、未読",
     );
     cleanup();
     mount("Reading the reconciler", "waiting");
-    expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
+    expect(document.querySelector(".agent-row .mac-status")).toHaveAttribute(
       "aria-label",
       "処理中",
     );

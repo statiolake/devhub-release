@@ -1,7 +1,9 @@
 /**
  * Pane motion (`docs/pane-motion.md`): how panes move between the layout on
- * screen and the one tmux just committed. Pure: the surfaces own
- * the elements (`GridPainter.motionGroup`) and the clock.
+ * screen and the next one. Pure: whoever draws the panes owns the elements
+ * (`GroupElements`) and the clock. Nothing draws panes with it between Step
+ * 3 and Step 4 of `docs/decisions/layout.md`: the terminal surface is one
+ * terminal now, and the layout tree's panes are drawn by DevHub in Step 4.
  *
  * A transition is one clock and a track per pane, matched by identity. A
  * track interpolates the pane's clip (its four edges), the origin of its
@@ -57,7 +59,10 @@ export function cubicBezier(
  * WinUI's point to point (Windows 11, "Timing and easing"): leaves at
  * moderate speed and brakes hard onto its end, with no overshoot.
  */
-export const POINT_TO_POINT = cubicBezier(0.55, 0.55, 0, 1);
+export const POINT_TO_POINT_POINTS = [0.55, 0.55, 0, 1] as const;
+export const POINT_TO_POINT = cubicBezier(...POINT_TO_POINT_POINTS);
+/** The same curve, as CSS says it. */
+export const POINT_TO_POINT_CSS = `cubic-bezier(${POINT_TO_POINT_POINTS.join(", ")})`;
 
 /** WinUI's durations: `ControlFast` and `ControlNormal`, `ControlFaster`. */
 export const PANE_MS = { structural: 167, zoom: 250, step: 83 } as const;
@@ -244,7 +249,7 @@ export function rowShift(
 export type Change =
   | { readonly kind: "structural" }
   | { readonly kind: "step" }
-  | { readonly kind: "zoom"; readonly pane: number; readonly zoomIn: boolean }
+  | { readonly kind: "zoom"; readonly zoomIn: boolean }
   | { readonly kind: "switch"; readonly forward: boolean };
 
 export interface PlanPane<K> {

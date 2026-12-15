@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   CAUSE_WORDS_LIMIT,
   EscalationError,
+  YES_REPLY,
+  approveAnswer,
+  escalationAnswers,
+  escalationQuickReplies,
+  type EscalationKind,
   causeWords,
   answerEscalation,
   createEscalation,
@@ -200,5 +205,52 @@ describe("what an escalation is: one store for whoever raised it", () => {
     expect(() =>
       escalationFrom({ ...stored, kind: "permission" }, "escalation 1"),
     ).toThrow(/kind "permission" is not one/u);
+  });
+});
+
+describe("an escalation's answers, by role (statiolake/project-items#244)", () => {
+  const asked = (
+    kind: EscalationKind,
+    options: readonly string[] | undefined,
+    recommendation?: { readonly option?: string },
+  ) => ({
+    kind,
+    question: options === undefined ? {} : { options },
+    ...(recommendation === undefined ? {} : { recommendation }),
+  });
+
+  it("names the answer that approves, for the kinds that ask a yes of their own", () => {
+    expect(approveAnswer("approval")).toBe("すすめてよい");
+    expect(approveAnswer("done")).toBe("完了");
+    expect(approveAnswer("suppress_event")).toBe("通知を止めてよい");
+    for (const kind of ["question", "usage_limit", "browser_handover"] as const)
+      expect(approveAnswer(kind)).toBeUndefined();
+    // The quick replies are the escalation's options, as it was shown.
+    expect(escalationQuickReplies(asked("approval", undefined))).toEqual([]);
+    expect(escalationQuickReplies(asked("question", ["A", "B"]))).toEqual([
+      "A",
+      "B",
+    ]);
+  });
+
+  it("goes on with the recommended answer, else the approving one; the rest are alternatives in their order", () => {
+    expect(
+      escalationAnswers(asked("approval", ["すすめてよい", "直してほしい"])),
+    ).toEqual({ default: "すすめてよい", alternatives: ["直してほしい"] });
+    expect(
+      escalationAnswers(
+        asked("approval", ["すすめてよい", "直してほしい"], {
+          option: "直してほしい",
+        }),
+      ),
+    ).toEqual({ default: "直してほしい", alternatives: ["すすめてよい"] });
+    expect(escalationAnswers(asked("question", ["A", "B"], {}))).toEqual({
+      default: YES_REPLY,
+      alternatives: ["A", "B"],
+    });
+    expect(escalationAnswers(asked("question", ["A", "B"]))).toEqual({
+      default: undefined,
+      alternatives: ["A", "B"],
+    });
   });
 });

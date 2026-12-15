@@ -78,7 +78,7 @@ describe("the window's two chromes", () => {
     expect(tokens).not.toMatch(/--traffic-light-span:/);
     expect(shell).toContain("height: var(--titlebar-bar);");
     expect(shell).toContain(
-      "padding: 0 var(--space-3) 0 var(--traffic-light-span);",
+      "padding: 0 var(--inset) 0 var(--traffic-light-span);",
     );
   });
 
@@ -87,11 +87,17 @@ describe("the window's two chromes", () => {
     // drawn in what they leave, whatever they come to.
     expect(tokens).not.toContain("--titlebar-controls-inset");
     expect(shell).toMatch(
-      /\.title-bar-name \{[^}]*flex: 1 1 0;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/s,
+      /\.title-bar-name \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*margin: 0 auto;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/s,
     );
     expect(shell).not.toMatch(/\.title-bar-name \{[^}]*position: absolute/s);
     expect(shell).toMatch(/\.title-bar-leading \{[^}]*flex: none;/s);
-    expect(shell).toMatch(/\.title-bar-trailing \{[^}]*flex: none;/s);
+    // The trailing controls are the bar's own items: the bell never gives
+    // way, and Keep awake gives its word up before the name's head is cut.
+    expect(shell).toMatch(/\.title-bar-trailing \{[^}]*display: contents;/s);
+    expect(shell).toMatch(/\.title-bar-trailing > \* \{[^}]*flex: none;/s);
+    expect(shell).toMatch(
+      /\.title-bar-keep-awake \{[^}]*flex: 0 1000000 auto;[^}]*min-width: var\(--control-height\);/s,
+    );
   });
 
   it("makes the bar the handle, and its one control not part of it", () => {
@@ -126,14 +132,15 @@ describe("the window's two chromes", () => {
 }`);
   });
 
-  it("draws its one hairline where chrome meets content, and nowhere else", () => {
-    // On the content area's top edge, not the bar's bottom one: the bar and
-    // the Sidebar are one surface, and a line between them would cut it.
-    expect(shell)
-      .toContain(`.app-shell[data-title-bar="shown"] .app-shell-content .surface {
-  border-top: 1px solid var(--line-strong);
-}`);
-    expect(shell).not.toMatch(/\.title-bar \{[^}]*border-bottom:/s);
+  it("draws no line under the bar: the window is one chrome with cards on it", () => {
+    // The bar, the Sidebar and the strip are one surface; what is content is
+    // a card on it, drawn by the step between the two grounds
+    // (`docs/design-language.md`, "The title bar": no line under it).
+    expect(shell).not.toMatch(
+      /\.app-shell-content \.surface \{[^}]*border-top:/s,
+    );
+    expect(shell).not.toMatch(/\.title-bar \{[^}]*border-(bottom|top):/s);
+    expect(shell).not.toMatch(/\.title-bar \{[^}]*box-shadow:/s);
     expect(shell).not.toMatch(/\.title-bar \{[^}]*border-radius:/s);
   });
 

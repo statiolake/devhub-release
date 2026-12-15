@@ -26,25 +26,25 @@ import {
   transcriptOf,
 } from "../conversation/transcriptFixtures";
 import type { RepositoryStatusWire } from "../../ipc/contract";
-import type { IssueRepository } from "../conversation/issueLinks";
+import type { IssuePlace } from "../conversation/issueLinks";
 import { ConversationPane } from "./ConversationPane";
 
 const drawn: Transcript[] = [];
 const drafts: (string | undefined)[] = [];
-const repositories: (IssueRepository | undefined)[] = [];
+const repositories: IssuePlace[] = [];
 vi.mock("../conversation/ConversationSurface", () => ({
   ConversationSurface: ({
     transcript,
     savedDraft,
-    issueRepository,
+    issues,
   }: {
     transcript: Transcript;
     savedDraft: string | undefined;
-    issueRepository: IssueRepository | undefined;
+    issues: IssuePlace;
   }) => {
     drawn.push(transcript);
     drafts.push(savedDraft);
-    repositories.push(issueRepository);
+    repositories.push(issues);
     return null;
   },
 }));
@@ -112,7 +112,6 @@ function pane(hidden: boolean) {
       workspaceId="workspace-1"
       label="Agent 1"
       cli="Claude"
-      appearance={undefined}
       hidden={hidden}
     />
   );
@@ -240,7 +239,7 @@ describe("a hidden pane", () => {
 });
 
 describe("the Workspace's GitHub repository", () => {
-  it("is where the surface numbers a bare #12: its own Workspace's, not another's", async () => {
+  it("is where the surface numbers a bare #12: its own Workspace's, not another's, with every Workspace's as the clones known", async () => {
     repositoryStatus = {
       sequence: 1,
       workspaces: [
@@ -257,9 +256,12 @@ describe("the Workspace's GitHub repository", () => {
     };
     await attached();
     const last = repositories.at(-1);
-    expect(last?.owner).toBe("example");
-    expect(last?.repository).toBe("widget");
+    expect(last?.current).toEqual({ owner: "example", repository: "widget" });
     expect(last?.titles.get(128)).toBe("Tidy");
+    expect(last?.known).toEqual([
+      { owner: "other-org", repository: "gadget" },
+      { owner: "example", repository: "widget" },
+    ]);
   });
 
   it("is nothing while its Workspace has no GitHub repository", async () => {
@@ -268,7 +270,7 @@ describe("the Workspace's GitHub repository", () => {
       workspaces: [{ workspaceId: "workspace-1" }],
     };
     await attached();
-    expect(repositories.at(-1)).toBeUndefined();
+    expect(repositories.at(-1)?.current).toBeUndefined();
   });
 });
 
@@ -295,7 +297,6 @@ describe("closing the Agent", () => {
         workspaceId="workspace-1"
         label="Agent 1"
         cli="Codex"
-        appearance={undefined}
         hidden={false}
       />,
     );

@@ -6,8 +6,11 @@
 //
 //   node launch.mjs <root> [--port 9333] [--size 1400x900] [--scale 1]
 //     [--settings-tail FILE] [--env NAME=VALUE]... [--puppet]
-//     [--trust alpha|beta|home|PATH]...
+//     [--trust alpha|beta|home|PATH]... [--mode dark|light]
 //
+// `--mode` is `appearance.mode` (dark unless given): the profile's settings
+// have an [appearance] table already, so a tail cannot set it (a table
+// written twice is not TOML).
 // `root` is a scratch directory; delete it when done. `--settings-tail`
 // appends a TOML file to the profile's settings.toml (agent profiles,
 // [orchestrator], ...); `@HOME@` and `@ROOT@` in it become the scratch HOME
@@ -37,7 +40,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import { cliBinary, startApp } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { makeProfile, writeSettings } from "../harness/profile.mjs";
 
 const args = process.argv.slice(2);
 const root = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
@@ -63,7 +66,12 @@ const [w, h] = (opt("--size") ?? "1400x900").split("x").map(Number);
 const port = Number(opt("--port") ?? 9333);
 const tail = opt("--settings-tail");
 
+const mode = opt("--mode") ?? "dark";
+if (mode !== "dark" && mode !== "light")
+  throw new Error(`--mode is dark or light, not ${mode}`);
+
 const paths = makeProfile(root);
+if (mode !== "dark") writeSettings(paths, mode);
 if (args.includes("--puppet")) {
   const puppet = join(
     dirname(fileURLToPath(import.meta.url)),

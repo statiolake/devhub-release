@@ -65,7 +65,7 @@ function askName(ctx: ChangeContext, pos: Pos, placeholder: string): void {
 
 export const rename = defineAction({
   id: "rename",
-  keys: ["grn"],
+  keys: ["gR"],
   run(ctx) {
     if (!ctx.features.provides("rename")) {
       ctx.error(noLanguageServer(ctx.language.id, "rename"));

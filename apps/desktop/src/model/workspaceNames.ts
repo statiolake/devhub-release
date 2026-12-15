@@ -1,7 +1,9 @@
 /**
  * A Workspace by what a command line calls it: its id (or four or more of
  * its first characters), its name, its folder, `scratch`, or
- * `orchestrator`. One reading for every command that takes one
+ * `orchestrator`. A name spelled as a path (absolute here: `./x`, `../x`
+ * and `~/x` are made absolute where they are typed, `expandWorkspacePath`)
+ * is only ever a folder, never a name. One reading for every command that takes one
  * (`devhub --tell … --workspace`, `pane`, `term`).
  */
 
@@ -50,7 +52,14 @@ export function findWorkspace<W extends NamedWorkspace>(
     (workspace) => name.length >= 4 && workspace.id.startsWith(name),
   );
   if (prefixed.length === 1) return prefixed[0]!;
+  // Spelled as a path: it names that folder, which no Workspace has open.
+  // (`agent new`, `sessions` and `agent resume` take such a folder as it
+  // is and never get here; this is a command that acts on an open one.)
+  if (trimmed.startsWith("/"))
+    throw new Error(
+      `no workspace has ${trimmed} open${machine === undefined ? "" : ` on ${machine}`}, and this acts on an open one. Open it first (devhub --tell workspace open ${trimmed}), or run 'devhub --tell workspaces' to see the open ones.`,
+    );
   throw new Error(
-    `no open workspace is called ${JSON.stringify(name)}. Run 'devhub --tell workspaces' to see them.`,
+    `no open workspace is called ${JSON.stringify(name)}: it is no workspace's id (or the first four or more characters of one) or name, and not scratch or orchestrator. Run 'devhub --tell workspaces' to see them. A folder's path is accepted too (absolute, ./x, ../x or ~/x): ${JSON.stringify(name)} is not spelled as one.`,
   );
 }

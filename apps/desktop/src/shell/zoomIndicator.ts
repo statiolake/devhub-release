@@ -39,7 +39,7 @@ export function installZoomIndicator(document: Document): () => void {
         left: "50%",
         zIndex: "var(--z-tooltip)",
         pointerEvents: "none",
-        borderRadius: "6px",
+        borderRadius: "var(--radius-medium)",
         // Lifted off whatever is under it, in either scheme: the terminal's
         // ground is close to `--surface` in Dark.
         background:

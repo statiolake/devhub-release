@@ -297,7 +297,7 @@ export const putBefore = defineAction({
 
 export const putAfterCursorEnd = defineAction({
   id: "putCursorEnd",
-  keys: ["gp"],
+  keys: [],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: false, cursorEnd: true }),
 });

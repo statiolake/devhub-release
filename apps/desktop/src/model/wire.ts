@@ -9,6 +9,7 @@
 
 import { terminalRefusalInUi } from "./turns.js";
 import { describeFailure, scrubSecrets } from "./describeFailure.js";
+import { Refusal } from "./refusal.js";
 import { metaKeyProblem, metaValueProblem } from "./agentMeta.js";
 import { modelOf } from "./agentModel.js";
 import {
@@ -34,7 +35,6 @@ import {
   type ResourceInspection,
   type UnsavedEditorsInspection,
   type SurfaceLayout,
-  type SurfacePresentation,
   type WorkspaceId,
 } from "./domain.js";
 import type {
@@ -43,16 +43,8 @@ import type {
   EditorHostState,
   WorkspaceSnapshot,
 } from "./appModel.js";
-import {
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
-  SPLIT_MAX_RATIO,
-  SPLIT_MIN_RATIO,
-  BOARD_MAX_SHARE,
-  BOARD_MIN_SHARE,
-} from "./appModel.js";
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "./appModel.js";
 import { isValidFontFamily } from "./fontFamily.js";
-import { SIDE_DEFAULT_SHARE, isSideShare } from "./sideArea.js";
 import { copySpot, isSmartButtonsSpot } from "./smartButtons.js";
 import { orchestratorPlace } from "./orchestratorView.js";
 import { groupKeyFor, orderWorkspaces } from "./workspaceOrder.js";
@@ -255,30 +247,10 @@ export function agentProfilesWire(
   };
 }
 
-/**
- * The gesture, as the model's presentation.
- *
- * The page speaks of a modifier — did they hold Command? — and the model
- * speaks of how much of the content area the thing takes. Absent is the plain
- * gesture, so a page that says nothing gets the arrangement a plain click
- * means, and this is the only place the two vocabularies touch.
- */
-function presentationFrom(split: boolean | undefined): SurfacePresentation {
-  return split === true ? "beside" : "full";
-}
-
 function layoutWire(layout: SurfaceLayout): LayoutWire {
   switch (layout.kind) {
     case "editor":
       return { kind: "editor", editorKey: surfaceKeyName(layout.editor) };
-    case "agent":
-      return { kind: "agent", agentKey: surfaceKeyName(layout.agent) };
-    case "split":
-      return {
-        kind: "split",
-        editorKey: surfaceKeyName(layout.editor),
-        agentKey: surfaceKeyName(layout.agent),
-      };
     case "orchestrator":
       return layout.agent === undefined
         ? { kind: "orchestrator" }
@@ -541,10 +513,15 @@ export function snapshotWire(
       ? {}
       : { container: workspace.container }),
     ...(workspace.pinned ? { pinned: true as const } : {}),
-    ...(workspace.sideTab === "terminal" ? {} : { sideTab: workspace.sideTab }),
-    ...(workspace.terminalLayout === undefined
+    ...(workspace.terminalEnded === undefined
       ? {}
-      : { terminalLayout: workspace.terminalLayout }),
+      : { terminalEnded: workspace.terminalEnded }),
+    ...(Object.keys(workspace.terminalLabels).length === 0
+      ? {}
+      : { terminalLabels: workspace.terminalLabels }),
+    ...(Object.keys(workspace.touches).length === 0
+      ? {}
+      : { touches: workspace.touches }),
     ...(workspace.terminals.status === "idle" &&
     workspace.terminals.unread === undefined
       ? {}
@@ -564,7 +541,6 @@ export function snapshotWire(
     editorHost: editorHostWire(snapshot.editorHost),
     selection: {
       context: contextWire(snapshot.selection.context),
-      presentation: snapshot.selection.presentation,
     },
     layout: layoutWire(snapshot.layout),
     workspaces,
@@ -579,16 +555,6 @@ export function snapshotWire(
       width: snapshot.sidebar.width,
       collapsed: snapshot.sidebar.collapsed,
     },
-    splitRatio: snapshot.splitRatio,
-    boardShare: snapshot.boardShare,
-    ...(snapshot.sideShown ? { sideShown: true as const } : {}),
-    ...(snapshot.sideShare === SIDE_DEFAULT_SHARE
-      ? {}
-      : { sideShare: snapshot.sideShare }),
-    ...(snapshot.visibleSide === undefined
-      ? {}
-      : { visibleSide: snapshot.visibleSide }),
-    ...(snapshot.sideFocus ? { sideFocus: true as const } : {}),
     ...(snapshot.keepAwake ? { keepAwake: true as const } : {}),
     smartButtons: snapshot.smartButtons,
     history: {
@@ -653,8 +619,6 @@ function closeInspectionWire(
     workspaceLabel: projection.workspaceLabel,
     agents: closeResourceWire(projection.agents),
     terminalProcesses: closeResourceWire(projection.terminalProcesses),
-    terminalPanes: closeResourceWire(projection.terminalPanes),
-    terminalWindows: closeResourceWire(projection.terminalWindows),
     unsavedEditors: unsavedEditorsWire(projection.unsavedEditors),
   };
 }
@@ -852,14 +816,11 @@ export function errorWireAt(
   timestampMs = 0,
 ): AppErrorWire {
   // What is wrong is in DevHub's settings, which the person can open and
-  // fix. Trying again is not here: it is the caller's to offer, with what it
-  // asks again (`main/shell/noticeBoard.ts`).
+  // fix: only for the failures a setting is the cause of. Trying again is
+  // not here: it is the caller's to offer, with what it asks again
+  // (`main/shell/noticeBoard.ts`).
   const actions: AppErrorActionWire[] =
-    code === "settings_refused" ||
-    code === "unexpected_failure" ||
-    code === "persistence_degraded" ||
-    code === "editor_unavailable" ||
-    code === "editor_restart_exhausted"
+    code === "settings_refused" || code === "editor_unavailable"
       ? ["open_settings"]
       : [];
   return {
@@ -888,7 +849,7 @@ export function settingsRefused(
   runningOn: "the defaults" | "the last accepted settings",
 ): AppErrorWire {
   const key =
-    diagnostic.path === undefined ? "ファイルが" : `${diagnostic.path} は`;
+    diagnostic.path === undefined ? "ファイルを" : `${diagnostic.path} を`;
   const at =
     diagnostic.location === undefined
       ? ""
@@ -897,9 +858,18 @@ export function settingsRefused(
     runningOn === "the defaults"
       ? "ファイルが直るまで、DevHub はデフォルトで動作します。"
       : "DevHub は最後に受け付けた設定で動作し続けています。";
+  // A retired key's sentences say which keys, why and what to do. The
+  // refusal's code is the program's word: on the log, for a bug report.
+  console.error(
+    `[devhub] settings refused: ${file}: ${diagnostic.code}${diagnostic.path === undefined ? "" : ` at ${diagnostic.path}`}`,
+  );
+  const said =
+    diagnostic.hint !== undefined
+      ? `${diagnostic.hint}${at}`
+      : `${key}読み取れませんでした${at}。`;
   return withDetail(
     errorWireAt("settings_refused"),
-    `${file}: ${key}拒否されました${at}: ${diagnostic.code}。${instead}`,
+    `${file}: ${said}${instead}`,
   );
 }
 
@@ -987,10 +957,18 @@ export { describeFailure, scrubSecrets };
  *
  * A `NamedFailure` is already in these words. Anything else is a failure
  * DevHub did not expect: it becomes `unexpected_failure`, titled with what
- * failed when the caller says (`what`: "Refreshing GitHub items"), and always
- * with the cause's own words as the detail — never a bare generic sentence.
+ * failed when the caller says (`what`, a noun that names an operation in the
+ * person's terms: "GitHub の項目の更新", never a thing alone or an internal
+ * name), with the cause's own words as the detail. A notice does not draw
+ * that detail: it is the program's, and goes to the journal and
+ * 「詳細をコピー」 (`APP_ERROR_NOTICE`, `raw`). A `Refusal` is no failure:
+ * it is `request_refused`, drawn by its sentence for the person.
  */
 export function errorWire(error: unknown, what?: string): AppErrorWire {
+  // A refusal is an answer, not a failure: the person's sentence, never
+  // the asker's (a CLI form, an id) nor the catch-all's title.
+  if (error instanceof Refusal)
+    return withDetail(errorWireAt("request_refused"), error.shown);
   if (error instanceof NamedFailure) {
     if (what === undefined || error.wire.code !== "unexpected_failure")
       return error.wire;
@@ -1171,10 +1149,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
   switch (wire.type) {
     case "select_context": {
       const context = wire.context;
-      // The wire says which gesture was used; the model says what the layout
-      // is. The two words meet here, once, and `split` is absent for every
-      // plain click and every plain Return.
-      const presentation = presentationFrom(wire.split);
       // Anything but the one word is passing through, as absent is.
       const reason = wire.reason === "explicit" ? { reason: wire.reason } : {};
       switch (context.kind) {
@@ -1187,7 +1161,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
                 parseWorkspaceId(context.workspaceId),
               ),
             },
-            presentation,
             ...reason,
           };
         case "agent":
@@ -1197,39 +1170,17 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
               kind: "agent",
               agentId: tryParse(() => parseAgentId(context.agentId)),
             },
-            presentation,
             ...reason,
           };
         case "orchestrator":
           return {
             type: "select_context",
             context: { kind: "orchestrator" },
-            presentation: "full",
             ...reason,
           };
       }
       break;
     }
-    case "resize_split":
-      if (
-        typeof wire.ratio !== "number" ||
-        !Number.isFinite(wire.ratio) ||
-        wire.ratio < SPLIT_MIN_RATIO ||
-        wire.ratio > SPLIT_MAX_RATIO
-      ) {
-        invalid();
-      }
-      return { type: "resize_split", ratio: wire.ratio };
-    case "resize_orchestrator_board":
-      if (
-        typeof wire.share !== "number" ||
-        !Number.isFinite(wire.share) ||
-        wire.share < BOARD_MIN_SHARE ||
-        wire.share > BOARD_MAX_SHARE
-      ) {
-        invalid();
-      }
-      return { type: "resize_orchestrator_board", share: wire.share };
     case "place_smart_buttons": {
       const spot = wire.spot;
       if (
@@ -1246,12 +1197,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ...(spot === undefined ? {} : { spot: copySpot(spot) }),
       };
     }
-    case "resize_side_area":
-      if (!isSideShare(wire.share)) invalid();
-      return { type: "resize_side_area", share: wire.share };
-    case "side_area_shown":
-      if (typeof wire.shown !== "boolean") invalid();
-      return { type: "side_area_shown", shown: wire.shown, focus: false };
     case "keep_awake":
       if (typeof wire.on !== "boolean") invalid();
       return { type: "keep_awake", on: wire.on };
@@ -1326,15 +1271,13 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ),
       };
     case "request_create_agent": {
-      // Absent is the profile's own default, the way an absent `split` is
-      // the plain arrangement.
+      // Absent is the profile's own default.
       const requested = wire.presentation;
       const resume = wire.resume;
       return {
         type: "create_agent",
         workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
         profileId: tryParse(() => parseAgentProfileId(wire.profileId)),
-        presentation: presentationFrom(wire.split),
         ...(resume === undefined
           ? {}
           : { resume: tryParse(() => parseSessionId(resume)) }),

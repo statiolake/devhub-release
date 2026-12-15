@@ -83,6 +83,10 @@ class FakeMachine implements SweepAdapter {
 	owner = ME;
 	marked: MarkedSession[];
 
+	personCommand(args: readonly string[]): string {
+		return ["tmux", ...args].join(" ");
+	}
+
 	/** `records` are this DevHub's own; `marked` says otherwise. */
 	constructor(records: OwnedSessionRecord[]) {
 		this.marked = records.map((record) => ({ record, owner: ME }));

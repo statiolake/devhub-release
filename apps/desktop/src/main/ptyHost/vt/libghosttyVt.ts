@@ -44,6 +44,7 @@ const enum TerminalData {
 	CursorX = 3,
 	CursorY = 4,
 	ActiveScreen = 6,
+	Scrollbar = 9,
 	ScrollbackRows = 15,
 	Mode = 37,
 }
@@ -464,6 +465,22 @@ export class VtPane {
 
 	get scrollbackRows(): number {
 		return this.#getU32(TerminalData.ScrollbackRows);
+	}
+
+	/**
+	 * Where `read` shows: its top row among every row the screen keeps,
+	 * history first (`GhosttyTerminalScrollbar`), and how many rows it is up
+	 * from the bottom, where output shows as it comes.
+	 */
+	get viewport(): { readonly top: number; readonly back: number } {
+		const { ex, s } = this.#lib;
+		const at = s + S.point;
+		ex.ghostty_terminal_get(this.#term, TerminalData.Scrollbar, at);
+		const { dv } = this.#lib.views();
+		const total = Number(dv.getBigUint64(at, true));
+		const top = Number(dv.getBigUint64(at + 8, true));
+		const len = Number(dv.getBigUint64(at + 16, true));
+		return { top, back: Math.max(0, total - top - len) };
 	}
 
 	/**

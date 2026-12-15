@@ -27,9 +27,14 @@ function refusalOf(
 function expectRefusedKeys(orchestrator: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(orchestrator))
     expect(refusalOf({ orchestrator: { [key]: value } })).toMatchObject({
-      code: "unknown_key",
+      code: "retired_key",
       path: `orchestrator.${key}`,
-      hint: expect.stringMatching(/^removed: .*; delete this key$/u),
+      hint: expect.stringMatching(
+        new RegExp(
+          `^orchestrator\\.${key} は使われなくなりました。.+このキーは削除してください。$`,
+          "u",
+        ),
+      ),
     });
 }
 
@@ -154,25 +159,29 @@ describe("[orchestrator] settings", () => {
     ).toThrow(/orchestrator\.delivery_models/u);
     expect(() =>
       interpretConfig({ orchestrator: { presentation: "tui" } }),
-    ).toThrow(/retired_orchestrator_presentation/u);
+    ).toThrow(
+      /retired_key at orchestrator\.presentation: .*常に GUI エージェント/u,
+    );
     // `[orchestrator.tiers]` became purposes: refused, no shim.
     expect(() =>
       interpretConfig({
         agents: gui,
         orchestrator: { tiers: { standard: "claude" } },
       }),
-    ).toThrow(/retired_orchestrator_tiers at orchestrator\.tiers/u);
+    ).toThrow(
+      /retired_key at orchestrator\.tiers: .*の内容は別の場所に移りました。用途ごとのプロファイル/u,
+    );
     expect(() =>
       interpretConfig({ orchestrator: { tier_limit_percent: 80 } }),
     ).toThrow(
-      /retired_orchestrator_tiers at orchestrator\.tier_limit_percent/u,
+      /retired_key at orchestrator\.tier_limit_percent: .*`\[orchestrator\.purposes\]`/u,
     );
   });
 
   it("refuses [orchestrator] delivery: every delivery is a fork of the leader", () => {
     for (const delivery of ["fork", "scratch"])
       expect(() => interpretConfig({ orchestrator: { delivery } })).toThrow(
-        /retired_orchestrator_delivery at orchestrator\.delivery/u,
+        /retired_key at orchestrator\.delivery: .*リーダーのセッションのフォーク/u,
       );
     expect(
       configDocument(interpretConfig({}))["orchestrator"],
@@ -182,7 +191,7 @@ describe("[orchestrator] settings", () => {
   it("refuses [orchestrator] review: every fork returns its summary to the main leader", () => {
     for (const review of ["on", "off"])
       expect(() => interpretConfig({ orchestrator: { review } })).toThrow(
-        /retired_orchestrator_review at orchestrator\.review/u,
+        /retired_key at orchestrator\.review: .*要約をメインリーダーに返し/u,
       );
   });
 
@@ -193,7 +202,7 @@ describe("[orchestrator] settings", () => {
         orchestrator: { purposes: { handler: "claude" } },
       }),
     ).toThrow(
-      /retired_orchestrator_handler at orchestrator\.purposes\.handler/u,
+      /retired_key at orchestrator\.purposes\.handler: .*リーダーのフォーク/u,
     );
   });
 
@@ -435,7 +444,9 @@ describe("[orchestrator] settings", () => {
   it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {
     expect(() =>
       interpretConfig({ orchestrator: { profile: "claude" } }),
-    ).toThrow(/retired_orchestrator_profile at orchestrator\.profile/u);
+    ).toThrow(
+      /retired_key at orchestrator\.profile: .*`orchestrator\.model` と `orchestrator\.effort`/u,
+    );
   });
 
   it("reads model, effort and env for the orchestrator's own sessions, writes them back, and refuses a bad effort or env key", () => {
@@ -505,14 +516,14 @@ describe("[orchestrator] settings", () => {
     ] as const)
       expect(() => interpretConfig({ orchestrator: at })).toThrow(
         new RegExp(
-          `unknown_key at orchestrator\\.(github\\.)?${key}: replaced by Project workflows: .*work = "${work}".*Workflows`,
+          `retired_key at orchestrator\\.(github\\.)?${key}: .*Project のワークフローに置き換わりました。.*work = "${work}".*Workflows`,
           "u",
         ),
       );
     expect(() =>
       interpretConfig({ orchestrator: { in_progress_lane: "In Progress" } }),
     ).toThrow(
-      /unknown_key at orchestrator\.in_progress_lane: removed: DevHub no longer moves cards/u,
+      /retired_key at orchestrator\.in_progress_lane: .*DevHub はもうカードを動かしません/u,
     );
   });
 
@@ -526,7 +537,7 @@ describe("[orchestrator] settings", () => {
         },
       }),
     ).toThrow(
-      /unknown_key at orchestrator\.github\.in_progress_lanes: removed: DevHub no longer moves cards/u,
+      /retired_key at orchestrator\.github\.in_progress_lanes: .*DevHub はもうカードを動かさない/u,
     );
   });
 
@@ -534,7 +545,7 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { saving_interval: "5m" } }),
     ).toThrow(
-      /unknown_key at orchestrator\.saving_interval: removed: saving no longer queues or paces deliveries/u,
+      /retired_key at orchestrator\.saving_interval: .*保存モードはもう配信を溜めたり/u,
     );
   });
 

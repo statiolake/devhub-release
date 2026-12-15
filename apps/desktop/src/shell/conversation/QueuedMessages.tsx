@@ -222,7 +222,8 @@ function PendingItem({
           <div className="conversation-pending-actions">
             <button
               type="button"
-              className="conversation-pending-now"
+              className="mac-icon-button conversation-pending-now"
+              data-size="small"
               aria-label="今すぐ送信"
               title="今すぐ送信 — 実行中のターンが途中で受け取る"
               disabled={!canSendNow}
@@ -234,7 +235,8 @@ function PendingItem({
             </button>
             <button
               type="button"
-              className="conversation-pending-edit"
+              className="mac-icon-button conversation-pending-edit"
+              data-size="small"
               aria-label="編集"
               title="編集"
               onClick={open}
@@ -243,7 +245,8 @@ function PendingItem({
             </button>
             <button
               type="button"
-              className="conversation-pending-remove"
+              className="mac-icon-button conversation-pending-remove"
+              data-size="small"
               aria-label="削除"
               title="削除"
               onClick={() => {
@@ -272,7 +275,8 @@ function PendingItem({
             </PersonBubble>
           ) : (
             <textarea
-              className="conversation-pending-input"
+              className="mac-field conversation-pending-input"
+              data-size="panel"
               aria-label="送信待ちのメッセージ"
               rows={3}
               value={draft}
@@ -291,14 +295,15 @@ function PendingItem({
         <div className="conversation-pending-footer">
           <button
             type="button"
-            className="conversation-pending-cancel"
+            className="mac-button conversation-pending-cancel"
             onClick={cancel}
           >
             キャンセル
           </button>
           <button
             type="button"
-            className="conversation-pending-save"
+            className="mac-button conversation-pending-save"
+            data-kind="primary"
             title={`保存 (${SEND_KEY})`}
             onClick={save}
           >

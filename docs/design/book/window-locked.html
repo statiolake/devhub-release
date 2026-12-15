@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A locked tab — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>A locked tab</h1>
+      <p class="lead">The Orchestrator is a Workspace whose first tab is locked: exactly two panes, the graph and the leader Agent. Locked means the tab cannot be closed and its set of panes and their arrangement are fixed.</p>
+      <ul class="notes">
+        <li><b>The plan is the graph the app has</b> (<code>planGraph.ts</code>, <code>OrchestratorScreen.tsx</code>), restyled and not restructured: the open tasks and unmet gates as nodes 260 by 60; the first column what can be worked on now, in plan order, growing downward; each later column what waits on the one before; a line with an arrowhead for every dependency, so a task with two blockers has two lines. The pane scrolls both ways. It has no bar at its top: its counts, its run mode and GitHub are its items in the window’s <a href="statusbar.html">status bar</a>, and a new request is a command.</li>
+        <li><b>A node</b> keeps the app’s three lines: its number, its other Agents’ marks, its state and its flag (キュー待ち); its title; its main Agent. What changes is only the drawing: see <a href="residents.html">Residents</a>, “Orchestrator plan”.</li>
+        <li><b>A node pressed opens its popover</b>, placed as the app places it (as wide as the pane allows, where it hides the least, never over its node; here under %41, which asks the person): its Workspace and Agent as place chips and its Issue and pull requests as item links, in one line with no labels, the question, and at its foot the composer, always there. It answers while the task asks and instructs otherwise.</li>
+        <li><b>What still works</b>: focus moves between the two panes, the gap resizes them, and zoom gives one of them the body.</li>
+        <li><b>What does not</b>: close, split, move, detach; nothing is dropped into it. In the strip the tab has a lock where the close would be.</li>
+        <li><b>The other tabs are ordinary.</b> What the leader opens appears in one of them (here a terminal), and the strip has its “+” as everywhere.</li>
+        <li><b>The handle shows only what applies</b>: zoom. No grip, because nothing can be dragged; no close. The pointer is near the corner of the graph here.</li>
+        <li><b>A refused key says nothing in words</b>: close, split or move pressed here makes the tab’s lock stand out for a moment (see <a href="tabs.html">Tab strip</a>). A typed command or the CLI gets the refusal as text where it was typed.</li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, split, pane, graph, conversation } = DH;
+      document.getElementById("window").innerHTML = win({
+        title: "Orchestrator — DevHub",
+        sidebarOptions: { selected: "orch", lanes: true },
+        status: DH.items.plan(),
+        tabs: [{ icon: "orchestrator", label: "Orchestrator", current: true, locked: true }, { icon: "terminal", label: "zsh", detail: "devhub" }],
+        body: split("row", [
+          pane(graph({ pop: 41, pinned: 38 }), { focused: true, handle: { locked: true } }),
+          pane(conversation({ done: true })),
+        ]),
+      });
+    </script>
+  </body>
+</html>

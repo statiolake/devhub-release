@@ -84,7 +84,7 @@ function jumpInSplit(ctx: ExContext, location: Location): void {
   );
   if (
     !session.apply(
-      splitWindow(added.session, { side: "above", buffer: added.buffer }),
+      splitWindow(added.session, { side: "below", buffer: added.buffer }),
     )
   )
     return;
@@ -103,13 +103,13 @@ function jumpInSplit(ctx: ExContext, location: Location): void {
 
 export const definitionJump = defineAction({
   id: "definitionJump",
-  keys: ["<C-]>"],
+  keys: ["<C-]>", "go"],
   run: (ctx) => go(ctx, "definition", {}),
 });
 
 export const definitionSplit = defineAction({
   id: "definitionSplit",
-  keys: ["<C-w>]", "<C-w><C-]>"],
+  keys: [],
   run: (ctx) => go(ctx, "definition", { split: true }),
 });
 
@@ -121,12 +121,12 @@ export const declarationJump = defineAction({
 
 export const typeDefinition = defineAction({
   id: "typeDefinition",
-  keys: ["grt"],
+  keys: ["gy"],
   run: (ctx) => go(ctx, "typeDefinition", { list: true }),
 });
 
 export const implementation = defineAction({
   id: "implementation",
-  keys: ["gri"],
+  keys: ["gI"],
   run: (ctx) => go(ctx, "implementation", { list: true }),
 });

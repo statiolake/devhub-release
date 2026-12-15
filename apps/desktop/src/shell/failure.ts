@@ -38,7 +38,9 @@ export const FALLBACK_ERROR: AppError = {
   module: "app",
   timestampMs: 0,
   runtimeVersion: "unknown",
-  actions: ["open_settings"],
+  // No button: Settings fixes none of what the catch-all stands for
+  // (`errorWireAt`, `model/wire.ts`, says the same for main's).
+  actions: [],
 };
 
 /**
@@ -103,6 +105,13 @@ export function toPageCrashError(error: unknown): AppError {
  */
 const REMOTE_METHOD =
   /^Error invoking remote method '([^']+)':\s*(?:Error:\s*)?/u;
+
+/** A rejection's own words, without Electron's wrapper around one main did not word. */
+export function remoteWords(error: unknown): string {
+  const said = error instanceof Error ? error.message : String(error);
+  const remote = REMOTE_METHOD.exec(said);
+  return remote === null ? said : said.slice(remote[0].length);
+}
 
 function unspokenFailure(error: unknown): AppError {
   const said = describeFailure(error);

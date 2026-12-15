@@ -19,6 +19,7 @@
  * open of an Agent's host it covered asks again.
  */
 
+import { Answers } from "../shell/components/shell/Answers";
 import { useEffect, useState } from "react";
 import type {
   TrustFolderListingWire,
@@ -93,7 +94,11 @@ function searchable(grant: TrustGrantWire): string {
 export function grantedAtLabel(grantedAt: string | null): string {
   return grantedAt === null
     ? "DevHub が日時を記録する前"
-    : new Date(grantedAt).toLocaleString();
+    : // In the UI's language, whatever the system's is.
+      new Date(grantedAt).toLocaleString("ja-JP", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
 }
 
 /** The parent grant on the same machine that covers `unit`, nearest first. */
@@ -318,7 +323,7 @@ function AddParent({
             {listing?.parent != null ? (
               <button
                 type="button"
-                className="sf-trust-folder"
+                className="mac-list-row sf-trust-folder"
                 onClick={() => {
                   browse(machine, listing.parent ?? undefined);
                 }}
@@ -330,7 +335,7 @@ function AddParent({
               <button
                 key={name}
                 type="button"
-                className="sf-trust-folder"
+                className="mac-list-row sf-trust-folder"
                 onClick={() => {
                   browse(
                     machine,
@@ -347,27 +352,35 @@ function AddParent({
           </div>
         </Row>
       </Group>
-      <div className="sf-trust-actions">
-        <button
-          type="button"
-          className="mac-button"
-          onClick={() => {
-            onDone();
-          }}
-        >
-          キャンセル
-        </button>
-        <button
-          type="button"
-          className="mac-button default"
-          disabled={listing === undefined}
-          onClick={add}
-        >
-          {listing === undefined
-            ? "その下をすべて信頼"
-            : `${listing.path} 以下をすべて信頼`}
-        </button>
-      </div>
+      <Answers
+        className="sf-trust-actions"
+        by={{
+          cancel: (
+            <button
+              type="button"
+              className="mac-button"
+              onClick={() => {
+                onDone();
+              }}
+            >
+              キャンセル
+            </button>
+          ),
+          default: (
+            <button
+              type="button"
+              className="mac-button"
+              data-kind="primary"
+              disabled={listing === undefined}
+              onClick={add}
+            >
+              {listing === undefined
+                ? "その下をすべて信頼"
+                : `${listing.path} 以下をすべて信頼`}
+            </button>
+          ),
+        }}
+      />
       {failure === undefined ? null : (
         <p className="picker-note-failure" role="alert">
           {failure}

@@ -12,7 +12,7 @@
  * heard: `message` (`devhub.post`, to the part's `onMessage`), `ready` (the
  * document loaded: the part's `frame.post`s waiting are sent), `entered`
  * (it took the focus: its region is the page's current one), `leave`
- * (`<Esc><Esc>`, or `<C-w>` for the page) and `error` (what the frame's
+ * (`<Esc><Esc>`) and `error` (what the frame's
  * scripts threw or rejected and did not handle, with its stack). A file that
  * could not be had is said over the frame, never left blank; so is each
  * unhandled error, in order (the first is most often the cause), one that
@@ -126,7 +126,7 @@ export function FrameView({
       } else if (data.kind === "entered") {
         page.clickView(region);
       } else if (data.kind === "leave") {
-        page.leaveFrame(region, data.key === "<C-w>" ? "<C-w>" : undefined);
+        page.leaveFrame(region);
       } else if (data.kind === "error") {
         const text = String(data.text);
         setThrown((before) =>

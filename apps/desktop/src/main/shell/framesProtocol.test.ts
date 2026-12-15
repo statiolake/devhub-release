@@ -13,7 +13,6 @@ describe("a web frame's answers (XT14)", () => {
 				base: "dark",
 				surface: "#111111",
 				chrome: "#222222",
-				canvas: "#000000",
 				ink: "#eeeeee",
 				accent: "#3399ff",
 				accentInk: "#ffffff",
@@ -25,7 +24,7 @@ describe("a web frame's answers (XT14)", () => {
 		);
 		expect(
 			html.startsWith(
-				"<!DOCTYPE html><style>:root{color-scheme:dark;--devhub-canvas:#000000;",
+				"<!DOCTYPE html><style>:root{color-scheme:dark;--devhub-chrome:#222222;",
 			),
 		).toBe(true);
 		expect(html).toContain("--devhub-accent:#3399ff;");

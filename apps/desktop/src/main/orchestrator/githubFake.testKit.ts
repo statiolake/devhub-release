@@ -142,6 +142,9 @@ export interface Details {
 	checks?: string;
 	additions?: number;
 	deletions?: number;
+	base?: string;
+	/** `owner/name` of the head's repository. */
+	headRepo?: string;
 }
 
 /** What GitHub holds; the fake answers each request from it. */
@@ -216,6 +219,10 @@ export function answerFrom(
 				reviewDecision: one.decision ?? null,
 				...(one.additions === undefined ? {} : { additions: one.additions }),
 				...(one.deletions === undefined ? {} : { deletions: one.deletions }),
+				...(one.base === undefined ? {} : { baseRefName: one.base }),
+				...(one.headRepo === undefined
+					? {}
+					: { headRepository: { nameWithOwner: one.headRepo } }),
 				reviewThreads: {
 					nodes: [
 						...Array.from({ length: one.unresolved ?? 0 }, (_, index) => ({

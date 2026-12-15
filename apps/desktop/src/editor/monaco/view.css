@@ -57,7 +57,7 @@
   padding: 0 2px;
   margin: 0 1px;
   border: 1px solid var(--severity-warning);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-small);
   color: var(--severity-warning);
   font-family: var(--font-mono);
   text-autospace: no-autospace;

@@ -51,7 +51,7 @@ async function askToMove() {
   // is a name somebody finished typing.
   fireEvent.blur(field);
   fireEvent.click(await screen.findByRole("button", { name: "変更…" }));
-  await screen.findByRole("dialog");
+  await screen.findByRole("alertdialog");
   return { applied };
 }
 
@@ -60,27 +60,25 @@ async function askToMove() {
  * sheet's: the screen behind it has popups whose items are options too.
  */
 function sheetOptions(): HTMLElement[] {
-  return within(screen.getByRole("dialog")).getAllByRole("option");
+  return within(screen.getByRole("alertdialog")).getAllByRole("button");
 }
 
 function rows(): string[] {
-  return sheetOptions().map(
-    (row) => row.querySelector(".mac-list-title")?.textContent ?? "",
-  );
+  return sheetOptions().map((row) => row.textContent ?? "");
 }
 
 describe("changing the tmux socket", () => {
-  it("offers two rows, with the one that changes nothing first", async () => {
+  it("offers two answers, with the one that changes nothing last, under Return", async () => {
     await askToMove();
-    expect(rows()).toEqual(["現在のソケットのままにする", "ターミナルを移す"]);
-    expect(sheetOptions()[0]).toHaveAttribute("aria-selected", "true");
+    expect(rows()).toEqual(["ターミナルを移す", "現在のソケットのままにする"]);
+    expect(sheetOptions().at(-1)).toHaveAttribute("data-kind", "primary");
   });
 
   it("says what moving costs, on the row that costs it", async () => {
     await askToMove();
     expect(
       screen.getByText(
-        "現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。",
+        /現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。/,
       ),
     ).toBeInTheDocument();
     // And what is already on the socket, which is the other half of the fact.
@@ -92,25 +90,25 @@ describe("changing the tmux socket", () => {
 
   it("moves nothing on Return, because keeping is the row it lands on", async () => {
     const { applied } = await askToMove();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
     await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     });
     expect(applied).toEqual([]);
   });
 
   it("moves nothing on Escape, which means what keeping means", async () => {
     const { applied } = await askToMove();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     });
     expect(applied).toEqual([]);
   });
 
   it("moves the terminals on the second row", async () => {
     const { applied } = await askToMove();
-    fireEvent.click(screen.getByText("ターミナルを移す"));
+    fireEvent.click(screen.getByRole("button", { name: "ターミナルを移す" }));
     await waitFor(() => {
       expect(applied).toEqual(["devhub-other"]);
     });

@@ -82,6 +82,7 @@ function renderPane(
 ) {
   return render(
     <AgentPane
+      holds={() => true}
       snapshot={snapshotWith(failure, presentation)}
       appearance={undefined}
       activeKey="agent:agent-1"
@@ -114,7 +115,9 @@ describe("a stopped Agent's pane", () => {
 
   it("names the runtime rather than blaming it for everything", () => {
     renderPane({ code: "tmux_command_failed" });
-    expect(screen.getByRole("status")).toHaveTextContent(/要求を拒否しました/);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /操作を受け付けませんでした/,
+    );
   });
 
   it("says nothing when the Agent has no failure, and stops when it clears", () => {
@@ -122,6 +125,7 @@ describe("a stopped Agent's pane", () => {
     expect(screen.getByRole("status")).toBeInTheDocument();
     rerender(
       <AgentPane
+        holds={() => true}
         snapshot={snapshotWith(undefined, "tui")}
         appearance={undefined}
         activeKey="agent:agent-1"

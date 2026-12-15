@@ -8,7 +8,6 @@ import {
 	isLinkTarget,
 	type LinkRouteModel,
 	linkWorkspace,
-	routeLink,
 } from "./linkRoute.js";
 
 const WS_A = "00000000-0000-4000-8000-00000000000a" as WorkspaceId;
@@ -20,19 +19,17 @@ const SCRATCH = "00000000-0000-4000-8000-00000000000e" as WorkspaceId;
 const WS_O = "00000000-0000-4000-8000-00000000000c" as WorkspaceId;
 const PAGE = "https://example.com/page";
 
-/** Workspaces A (Agent a1) and B (Agent b1), Agent `shown` on screen. */
+/**
+ * Workspaces A (Agent a1) and B (Agent b1); `shown` is the Agent on screen,
+ * which no answer may read.
+ */
 function model(
 	over: {
 		readonly shown?: AgentId;
-		readonly side?: WorkspaceId;
 		readonly agents?: Readonly<Record<string, WorkspaceId>>;
-		readonly paired?: Readonly<Record<string, AgentId>>;
 	} = {},
 ): LinkRouteModel {
 	const agents = over.agents ?? { [AG_A]: WS_A, [AG_B]: WS_B };
-	const paired = over.paired ?? { [WS_A]: AG_A, [WS_B]: AG_B };
-	const shownWorkspace =
-		over.shown === undefined ? undefined : agents[over.shown];
 	return {
 		agent: (id: AgentId) =>
 			agents[id] === undefined ? undefined : { workspaceId: agents[id] },
@@ -40,129 +37,37 @@ function model(
 			id === WS_A || id === WS_B || id === WS_O || id === SCRATCH
 				? { id }
 				: undefined,
-		pairedAgentIn: (id: WorkspaceId) => paired[id],
-		terminalAgentId: () => over.shown,
-		sideWorkspaceId: () => over.side ?? shownWorkspace,
 		scratchWorkspaceId: SCRATCH,
 		orchestratorAgentId: ORCH,
 	} as unknown as LinkRouteModel;
 }
 
-/** `routeLink` for a link that is no GitHub page, with no repositories read. */
-function route(
-	m: LinkRouteModel,
-	target: Omit<LinkTarget, "page"> | undefined,
-	page: string | undefined,
-) {
-	return routeLink(m, [], PAGE, {
-		...target,
-		...(page === undefined ? {} : { page }),
-	});
+/** `linkWorkspace` for a link that is no GitHub page, with no repositories read. */
+function workspaceOf(m: LinkRouteModel, target: LinkTarget): string {
+	return linkWorkspace(m, [], PAGE, target);
 }
 
-describe("a link's route", () => {
-	it("opens a task's link in its Workspace, beside its open Agent, whatever Workspace is shown", () => {
+describe("a link's Workspace, by where it came from", () => {
+	it("is the task's Workspace, whatever Workspace is shown", () => {
 		expect(
-			route(
-				model({ shown: AG_A }),
-				{ workspaceId: WS_B, agentId: AG_B },
-				undefined,
-			),
-		).toEqual({
-			workspaceId: WS_B,
-			select: { kind: "agent", agentId: AG_B },
-		});
-	});
-
-	it("opens a task with no open Agent in its Workspace, beside that Workspace's own", () => {
-		expect(
-			route(model({ shown: AG_A }), { workspaceId: WS_B }, undefined),
-		).toEqual({
-			workspaceId: WS_B,
-			select: { kind: "agent", agentId: AG_B },
-		});
-	});
-
-	it("selects the Workspace itself when it has no Agent to show beside — never the system's browser", () => {
-		const bare = model({ agents: {}, paired: {} });
-		expect(route(bare, { workspaceId: WS_B }, undefined)).toEqual({
-			workspaceId: WS_B,
-			select: { kind: "workspace", workspaceId: WS_B },
-		});
-		const orchestrator = model({ paired: { [WS_B]: ORCH } });
-		expect(route(orchestrator, { workspaceId: WS_B }, undefined)).toEqual({
-			workspaceId: WS_B,
-			select: { kind: "workspace", workspaceId: WS_B },
-		});
-	});
-
-	it("selects nothing when the Workspace's right area is the one on screen", () => {
-		expect(
-			route(model({ shown: AG_B }), { workspaceId: WS_B }, undefined),
-		).toEqual({ workspaceId: WS_B });
-	});
-
-	it("ignores an Agent that is not in the target Workspace", () => {
-		expect(
-			route(model(), { workspaceId: WS_B, agentId: AG_A }, undefined),
-		).toEqual({
-			workspaceId: WS_B,
-			select: { kind: "agent", agentId: AG_B },
-		});
-	});
-
-	it("routes a link whose Workspace has closed, or with none, as any other: the page's it was clicked in, else Scratch — never the Workspace on screen", () => {
-		const gone = "00000000-0000-4000-8000-00000000000f";
-		expect(
-			route(model({ shown: AG_A }), { workspaceId: gone }, undefined),
-		).toEqual({
-			workspaceId: SCRATCH,
-			select: { kind: "workspace", workspaceId: SCRATCH },
-		});
-		expect(route(model({ shown: AG_A }), undefined, WS_B)).toEqual({
-			workspaceId: WS_B,
-			select: { kind: "agent", agentId: AG_B },
-		});
-		expect(route(model({ shown: AG_A }), undefined, undefined)).toEqual({
-			workspaceId: SCRATCH,
-			select: { kind: "workspace", workspaceId: SCRATCH },
-		});
-	});
-
-	it("opens an Agent's link in the Agent's Workspace, beside it, whichever Workspace was used last", () => {
-		expect(route(model({ shown: AG_B }), { agentId: AG_A }, undefined)).toEqual(
-			{
-				workspaceId: WS_A,
-				select: { kind: "agent", agentId: AG_A },
-			},
+			workspaceOf(model({ shown: AG_A }), { workspaceId: WS_B, agentId: AG_B }),
+		).toBe(WS_B);
+		expect(workspaceOf(model({ agents: {} }), { workspaceId: WS_B })).toBe(
+			WS_B,
 		);
 	});
 
-	it("opens a link of a Workspace with no Agent (or only the orchestrator) in that Workspace's own view", () => {
-		expect(
-			route(
-				model({ paired: { [WS_A]: ORCH } }),
-				{ workspaceId: WS_A },
-				undefined,
-			),
-		).toEqual({
-			workspaceId: WS_A,
-			select: { kind: "workspace", workspaceId: WS_A },
-		});
+	it("is the Workspace whose page it was clicked in, else the Agent's", () => {
+		expect(workspaceOf(model(), { page: WS_B, agentId: AG_A })).toBe(WS_B);
+		expect(workspaceOf(model({ shown: AG_B }), { agentId: AG_A })).toBe(WS_A);
 	});
 
-	it("selects nothing when the link is clicked in the Workspace's own view, its pages on screen", () => {
-		// The Workspace selected full: its pages fill the view (`sideWorkspaceId`).
-		expect(route(model({ side: WS_B }), undefined, WS_B)).toEqual({
-			workspaceId: WS_B,
-		});
-		expect(
-			route(
-				model({ side: WS_B }),
-				{ workspaceId: WS_B, agentId: AG_B },
-				undefined,
-			),
-		).toEqual({ workspaceId: WS_B });
+	it("is Scratch for a link whose Workspace has closed, or with none — never the Workspace on screen", () => {
+		const gone = "00000000-0000-4000-8000-00000000000f";
+		expect(workspaceOf(model({ shown: AG_A }), { workspaceId: gone })).toBe(
+			SCRATCH,
+		);
+		expect(workspaceOf(model({ shown: AG_A }), {})).toBe(SCRATCH);
 	});
 
 	it("takes from a page only a Workspace, an Agent, the region it was in, or those together", () => {

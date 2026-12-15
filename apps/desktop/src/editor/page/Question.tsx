@@ -1,14 +1,14 @@
 /**
- * A command's question (`ChangeContext.ask`, `:s///c`) while it waits, as
- * VS Code asks one: a notification at the bottom right of the
- * windows, in the UI font, the quoted buffer text in the editor's, and each
+ * A command's question (`ChangeContext.ask`, `:s///c`) while it waits: the
+ * one float (`.mac-float`) at the bottom right of the windows, in the UI
+ * font, the quoted buffer text in the editor's, and each
  * answer as a keybinding label and what it does. The keys go to the
  * engine, not to this.
  */
 
 import type { Question as Asked } from "../core/context";
 import type { CSSProperties } from "react";
-import type { Rect } from "../session/layout";
+import type { LayoutRect as Rect } from "../../model/windowLayout";
 
 /** A question's width at most, and its margin from the windows' edges. */
 const QUESTION_WIDTH = 450;
@@ -60,15 +60,15 @@ export function Question({
 }) {
   return (
     <div
-      className="devhub-editor-notification devhub-editor-question"
+      className="mac-float devhub-editor-question"
       role="status"
       aria-live="polite"
       style={questionStyle(area)}
     >
-      <span className="devhub-editor-notification-icon">
+      <span className="devhub-editor-question-icon">
         <QuestionGlyph />
       </span>
-      <span className="devhub-editor-notification-text">
+      <span className="devhub-editor-question-body">
         <span className="devhub-editor-question-text">{question.text}</span>
         {question.quoted === undefined ? null : (
           <span className="devhub-editor-question-quoted">
@@ -81,7 +81,7 @@ export function Question({
           .filter((a) => a.hidden !== true)
           .map((a) => (
             <span key={a.key} className="devhub-editor-question-answer">
-              <kbd>{keyLabel(a.key)}</kbd>
+              <kbd className="mac-keycap">{keyLabel(a.key)}</kbd>
               {a.label}
             </span>
           ))}

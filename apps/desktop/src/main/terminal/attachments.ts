@@ -1,10 +1,10 @@
 /**
- * Terminal attachments: the ledger of who owns which tmux control client.
+ * Terminal attachments: the ledger of who owns which view of a PTY.
  *
  * Ported from the Tauri app's `src-tauri/src/terminal/pty.rs`. A *surface* is a
- * semantic place a terminal lives (one workspace's terminal, an Agent's); an
- * *attachment* is one surface's live control client (`tmux -C`), named by an
- * unguessable handle and a generation. The view can only act on the
+ * semantic place a terminal lives (a pane of a Workspace's layout, an
+ * Agent's); an *attachment* is one surface's live view of its PTY
+ * (`ptyHost/ptyView.ts`), named by an unguessable handle and a generation. The view can only act on the
  * attachment it was given: every request carries the handle, and a request that
  * names a surface it does not own is refused rather than resolved to "the
  * current one".
@@ -15,20 +15,19 @@
  * surface in the same page — a pooled surface remounting — supersedes only
  * itself, and the page label is what a closing window releases as a group.
  *
- * **Every client runs in the pty host** (`main/ptyHost/`): its child on pipes,
- * its panes' engines, and its data path with the page over the page's own
- * port. This module keeps only the ledger. Detaching ends the client; the tmux
- * session it was attached to belongs to the runtime and survives untouched.
- * That is what makes a terminal outlive the window, the pty host, and the app.
+ * **Every view runs in the pty host** (`main/ptyHost/`): its engine, its
+ * machine's stream, and its data path with the page over the page's own
+ * port. This module keeps only the ledger. Detaching ends the view; the PTY
+ * belongs to the machine's PTY server and survives untouched. That is what
+ * makes a terminal outlive the window, the pty host, and the app.
  *
- * Attaching resolves a live tmux session first, so it is not instantaneous, and
+ * Attaching resolves a live PTY first, so it is not instantaneous, and
  * two attaches for the same surface can be in flight at once. The in-flight
  * ledger below is the Rust's `AttachPermit`: a newer attach supersedes an older
  * one before either can publish, so a surface can never be handed a receipt for
  * a client that has already been replaced.
  */
 
-import { POPUP_SCRIPT } from "../ptyHost/control/popup.js";
 import {
 	MAX_TARGET_GENERATION,
 	TERMINAL_PROTOCOL_VERSION,
@@ -56,12 +55,15 @@ export interface AttachContext {
 	readonly surfaceKey: string;
 	/** The page this surface is mounted in: one page holds several. */
 	readonly viewLabel: string;
-	/** The semantic terminal this attachment is a client of. */
+	/** The semantic terminal this attachment is a view of. */
 	readonly target: TerminalTarget;
-	/** The tmux client to run, resolved against an exact marked session. */
+	/**
+	 * The machine's stream to run if the host has none: a tmux client of
+	 * the PTY session, as an attach argv (`-C` is put in here).
+	 */
 	readonly file: string;
 	readonly args: readonly string[];
-	/** The client's working directory: the launch home, never a workspace. */
+	/** The stream's working directory: the launch home, never a workspace. */
 	readonly cwd: string;
 	/**
 	 * The environment this client runs in, whole.
@@ -89,24 +91,13 @@ export interface AttachContext {
 	/** Where the page is reached from the pty host. */
 	readonly route: HostedRoute;
 	/**
-	 * The session's place in the pty host's pool: its client is kept
-	 * whatever is on screen, and this page is handed it (`ptyHost/host.ts`).
+	 * The PTY's place in the pty host's pool: its view is kept whatever is
+	 * on screen, and this page is handed it (`ptyHost/host.ts`).
 	 */
-	readonly pool?: string;
-	/**
-	 * A view of one PTY (`ptyHost/ptyView.ts`): the client run is then the
-	 * machine's stream, shared by every view of its PTYs, and has no popups.
-	 */
-	readonly pty?: PtyViewSpec;
-}
-
-/** A pooled client to start with no page (`AttachmentManager.warm`). */
-export type WarmContext = Omit<
-	AttachContext,
-	"viewLabel" | "route" | "pool"
-> & {
 	readonly pool: string;
-};
+	/** The PTY shown, and its machine's stream. */
+	readonly pty: PtyViewSpec;
+}
 
 /**
  * A place in the in-flight ledger.
@@ -143,7 +134,7 @@ export interface HostedRoute {
 	readonly channelId: string;
 }
 
-/** One control client for the pty host to start: `launch` is run on pipes. */
+/** One view for the pty host to start: `launch` is its stream, run on pipes. */
 export interface HostedOpen {
 	readonly id: string;
 	readonly surfaceKey: string;
@@ -152,24 +143,9 @@ export interface HostedOpen {
 	readonly size: TerminalSize;
 	readonly route: HostedRoute;
 	readonly launch: PtyLaunch;
-	/**
-	 * A control client's popups: `POPUP_SCRIPT` in a pty on the same machine
-	 * (`ptyHost/control/popup.ts`), opened once per `display-popup`.
-	 */
-	readonly popupLaunch?: PtyLaunch;
-	/** The client's pool key (`AttachContext.pool`). */
-	readonly pool?: string;
-	readonly pty?: PtyViewSpec;
-}
-
-/** A pooled client for the pty host to start with no page. */
-export interface HostedWarm {
+	/** The view's pool key (`AttachContext.pool`). */
 	readonly pool: string;
-	readonly surfaceKey: string;
-	readonly size: TerminalSize;
-	readonly launch: PtyLaunch;
-	readonly popupLaunch?: PtyLaunch;
-	readonly pty?: PtyViewSpec;
+	readonly pty: PtyViewSpec;
 }
 
 /**
@@ -191,10 +167,6 @@ export interface HostedPtys {
 	readonly available: boolean;
 	open(spec: HostedOpen): Promise<number>;
 	stop(id: string, reason: ExitReason): void;
-	/** Start the pooled client if there is none. Absent: nothing is pooled. */
-	warmPool?(spec: HostedWarm): Promise<void>;
-	/** End the pooled client. */
-	coolPool?(pool: string): void;
 }
 
 export interface AttachmentManagerOptions {
@@ -367,29 +339,6 @@ export class AttachmentManager {
 		};
 	}
 
-	/**
-	 * What a control client's popups are opened as: `sh -c POPUP_SCRIPT` on
-	 * the client's machine, said by the machine as it says the client. A
-	 * popup's SSH session is short and one at a time; its slot is not held.
-	 */
-	private popupLaunchOf(context: AttachContext): PtyLaunch | undefined {
-		if (context.pty !== undefined) return undefined;
-		try {
-			const plan = context.plan({
-				...this.launchOf(context),
-				file: "/bin/sh",
-				args: ["-c", POPUP_SCRIPT],
-				pipes: undefined,
-			});
-			plan?.ended();
-			if (plan === undefined) return undefined;
-			const { pipes: _pipes, ...launch } = plan.launch;
-			return launch;
-		} catch {
-			return undefined;
-		}
-	}
-
 	private finished(entry: HostedEntry, reason: ExitReason): void {
 		if (this.attachments.get(entry.id) === entry) {
 			this.attachments.delete(entry.id);
@@ -424,7 +373,6 @@ export class AttachmentManager {
 			throw new TerminalFailure("pty_unavailable", { cause: failure });
 		}
 		if (plan === undefined) throw new TerminalFailure("pty_unavailable");
-		const popupLaunch = this.popupLaunchOf(context);
 		const route = context.route;
 		this.replaceSurface(context.surfaceKey);
 		const id = this.nextId();
@@ -450,9 +398,8 @@ export class AttachmentManager {
 				size: context.size,
 				route,
 				launch: plan.launch,
-				...(popupLaunch === undefined ? {} : { popupLaunch }),
-				...(context.pty === undefined ? {} : { pty: context.pty }),
-				...(context.pool === undefined ? {} : { pool: context.pool }),
+				pty: context.pty,
+				pool: context.pool,
 			});
 		} catch (failure: unknown) {
 			entry.ended("childExited");
@@ -476,51 +423,6 @@ export class AttachmentManager {
 			surfaceKey: context.surfaceKey,
 			targetGeneration,
 		};
-	}
-
-	/**
-	 * Start `context`'s pooled client with no page, if there is none: it is
-	 * there for whichever page shows its session. Resolves once it runs; the
-	 * returned plan's `ended` is the caller's, for when it ends (`onPoolEnded`).
-	 */
-	async warm(context: WarmContext): Promise<PtyPlan> {
-		const hosted = this.hosted;
-		if (hosted?.warmPool === undefined || !hosted.available)
-			throw new TerminalFailure("pty_unavailable");
-		const full: AttachContext = {
-			...context,
-			viewLabel: "",
-			route: { page: {}, channelId: "" },
-		};
-		let plan: PtyPlan | undefined;
-		try {
-			plan = context.plan(this.launchOf(full));
-		} catch (failure: unknown) {
-			throw new TerminalFailure("pty_unavailable", { cause: failure });
-		}
-		if (plan === undefined) throw new TerminalFailure("pty_unavailable");
-		const popupLaunch = this.popupLaunchOf(full);
-		try {
-			await hosted.warmPool({
-				pool: context.pool,
-				surfaceKey: context.surfaceKey,
-				size: context.size,
-				launch: plan.launch,
-				...(popupLaunch === undefined ? {} : { popupLaunch }),
-				...(context.pty === undefined ? {} : { pty: context.pty }),
-			});
-		} catch (failure: unknown) {
-			plan.ended();
-			throw failure instanceof TerminalFailure
-				? failure
-				: new TerminalFailure("pty_unavailable", { cause: failure });
-		}
-		return plan;
-	}
-
-	/** End a pooled client. */
-	cool(pool: string): void {
-		this.hosted?.coolPool?.(pool);
 	}
 
 	/** A hosted client ended, as the pty host says (or because it did). */

@@ -1,0 +1,169 @@
+/**
+ * The extensions' pages, each a page of a Workspace's tree
+ * (`main/pane/extensionPages.ts`, `docs/decisions/layout.md`). They are
+ * drawn here, by the Editor's renderer (`editor/page/extensionPage`), on
+ * the Workspace's own port to the UI host's broker (`startPageHostPages`): a
+ * page is opened when its place is first drawn, and stays open while it
+ * is placed; shown while its place is on screen.
+ *
+ * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
+ * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
+ * They are taken in the capture phase, so a view's Monaco, which a
+ * click focuses, never hears one; a `PAGE_INPUT` field and the command
+ * line (`LINE_EDITOR`) keep their own.
+ */
+
+import { useEffect, useReducer, useRef } from "react";
+import {
+  EXTENSION_HOST_PORT_MESSAGE,
+  RpcPeer,
+  type ExtensionHostEndWire,
+} from "../../ipc/extensionHost";
+import { channelOfMessagePort } from "../../editor/page/hosts";
+import { readKey } from "../../editor/monaco/keys";
+import { PAGE_INPUT } from "../../editor/page/extensionPage/List";
+import { LINE_EDITOR } from "../../editor/page/lineEditor";
+import { ExtensionPageView } from "../../editor/page/extensionPage/Page";
+import {
+  PageSurface,
+  type ExtensionPage,
+} from "../../editor/page/extensionPage/surface";
+import { usePageHost, type PageHostRegion } from "./pageHostBridge";
+import { documentCommands } from "../window/documentCommands";
+
+/** Each Workspace's surface, by its region instance: made on first use. */
+const surfaces = new Map<number, PageSurface>();
+
+/** The area's surface: made, and its port asked for, on first use. */
+export function pageHostSurface({
+  instance,
+  bridge,
+}: PageHostRegion): PageSurface {
+  const there = surfaces.get(instance);
+  if (there !== undefined) return there;
+  const made = new PageSurface();
+  made.ask = (request) => bridge.askPage(request);
+  made.writeClipboard = (text) => bridge.writeClipboard(text);
+  made.say = (said) => {
+    void bridge.tellPage(said);
+  };
+  // Its views' bindings: DevHub's commands for the Workspace in view.
+  made.boundCommands = documentCommands;
+  // Web frames: main asks the area for their files.
+  made.useFrames(bridge.frames);
+  // The Editor's theme and font its views wear is the document's
+  // (`ShellDocument`).
+  surfaces.set(instance, made);
+  let newest = 0;
+  // The port comes posted to the document, marked with the instance it is
+  // for: every area's, and every Editor's, arrive here.
+  window.addEventListener("message", (event: MessageEvent) => {
+    const data = event.data as {
+      readonly type?: unknown;
+      readonly instance?: unknown;
+      readonly end?: ExtensionHostEndWire;
+    } | null;
+    if (event.source !== window || data?.type !== EXTENSION_HOST_PORT_MESSAGE)
+      return;
+    if (data.instance !== instance) return;
+    const port = event.ports[0];
+    if (port === undefined || data.end === undefined) {
+      throw new Error("side page: the UI host's end came without its port");
+    }
+    // Crossed a newer end on the way: never used.
+    if (data.end.generation <= newest) {
+      port.close();
+      return;
+    }
+    newest = data.end.generation;
+    made.connect(
+      new RpcPeer(channelOfMessagePort(port), {
+        name: "UI ホスト",
+        anomaly: (text) => {
+          console.error(`[devhub] the Workspace's pages: ${text}`);
+        },
+      }),
+    );
+  });
+  bridge.startPageHostPages();
+  return made;
+}
+
+/**
+ * An extension's page at its place in a Workspace's tree
+ * (`main/pane/extensionPages.ts`): opened on the Workspace's port when it is
+ * first drawn and kept open while it is placed, shown while its place is
+ * on screen, and given the keys as a tab's page is.
+ */
+export function ExtensionPageFrame({
+  repository,
+  title,
+  visible,
+}: {
+  readonly repository: string;
+  readonly title: string;
+  readonly visible: boolean;
+}) {
+  const region = usePageHost();
+  const surface = pageHostSurface(region);
+  const [, opened] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    surface.open(repository, repository);
+    opened();
+    return () => {
+      surface.close(repository);
+    };
+  }, [surface, repository]);
+  if (!visible) return null;
+  return <PageHostPage repository={repository} title={title} />;
+}
+
+/** The page in front: drawn, shown, and given the keys. */
+function PageHostPage({
+  repository,
+  title,
+}: {
+  readonly repository: string;
+  readonly title: string;
+}) {
+  const region = usePageHost();
+  const surface = pageHostSurface(region);
+  const page: ExtensionPage | undefined = surface.pages.get(repository);
+  const host = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (page === undefined) return;
+    page.setShown(true);
+    host.current?.focus();
+    // A web frame gives the keys back to the tab.
+    surface.onLeaveFrame = () => {
+      host.current?.focus();
+    };
+    return () => {
+      page.setShown(false);
+    };
+  }, [page, surface]);
+  if (page === undefined) return null;
+  return (
+    <div
+      ref={host}
+      className="page-host-page"
+      tabIndex={0}
+      onKeyDownCapture={(event) => {
+        // A page's field and a code view's `/` `?` line keep their keys.
+        if (
+          event.target instanceof HTMLElement &&
+          (event.target.classList.contains(PAGE_INPUT) ||
+            event.target.closest(`.${LINE_EDITOR}`) !== null)
+        )
+          return;
+        const read = readKey(event.nativeEvent, false);
+        if (read.kind !== "key") return;
+        event.preventDefault();
+        event.stopPropagation();
+        page.key(read.key);
+      }}
+    >
+      <ExtensionPageView page={page} title={title} keys />
+    </div>
+  );
+}

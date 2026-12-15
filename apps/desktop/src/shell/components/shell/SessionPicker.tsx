@@ -25,6 +25,7 @@ import type {
 } from "../../../ipc/contract";
 import { Picker, type PickerItem } from "./Picker";
 import {
+  lostRow,
   said,
   sessionDetail,
   SessionPreview,
@@ -114,11 +115,13 @@ export function SessionPicker({
             session.worktree?.branch ?? session.branch ?? "",
             session.cwd ?? "",
           ]),
-          ...(session.resumableHere || there
-            ? {}
-            : {
-                unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたディレクトリ"} の中だけです。`,
-              }),
+          ...(there
+            ? lostRow(session)
+            : session.resumableHere
+              ? {}
+              : {
+                  unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたディレクトリ"} の中だけです。`,
+                }),
         };
       }),
     [sessions, scope, cli, onChooseElsewhere],
@@ -152,8 +155,8 @@ export function SessionPicker({
       busy={listed === undefined}
       toolbar={
         <div
-          className="session-picker-scope"
-          role="group"
+          className="mac-segmented"
+          role="radiogroup"
           aria-label="表示するセッション"
         >
           {(
@@ -166,7 +169,8 @@ export function SessionPicker({
               key={value}
               type="button"
               className="mac-button"
-              aria-pressed={scope === value}
+              role="radio"
+              aria-checked={scope === value}
               onClick={() => setScope(value)}
             >
               {label}

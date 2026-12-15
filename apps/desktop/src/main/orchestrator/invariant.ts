@@ -144,7 +144,10 @@ export interface PullFacts {
 	/** Its diff in lines, when read. */
 	readonly additions?: number;
 	readonly deletions?: number;
+	/** The branch it is to merge into, when read. */
 	readonly base?: string;
+	/** `owner/name` of its head's repository, when read (a fork's, or its own). */
+	readonly headRepo?: string;
 	readonly headBranch?: string;
 	readonly authoredByMe?: boolean;
 	readonly commentMarkers?: readonly string[];
@@ -260,6 +263,11 @@ export interface InvariantTask {
 	 * `workflow_unmatched`.
 	 */
 	readonly workflowUnmatched?: { readonly where: string };
+	/**
+	 * The observed events its workflow state mutes (`WorkflowState.mute`):
+	 * not said while it is read in that state.
+	 */
+	readonly muted?: readonly StandingKind[];
 	/** Its cards' URLs: its controlling Issue and its pull requests. */
 	readonly cardUrls: readonly string[];
 	/** Its bound agents, by id (open or not). */
@@ -535,11 +543,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// its member's to hear.
 		const pulls = new Map<string, { ref: string; pull: PullFacts }>();
 		for (const item of linkedItems(task))
-			if (
-				item.kind === "pr" &&
-				item.pull !== undefined &&
-				(task.cards !== undefined || item.assignedToMe)
-			)
+			if (item.kind === "pr" && item.pull !== undefined)
 				pulls.set(issueUrlKey(item.item.url ?? issueToken(item.item)), {
 					ref: issueToken(item.item),
 					pull: item.pull,
@@ -564,6 +568,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		for (const card of unreadCards) gaps.push({ card });
 		// Which pull requests stand under a closed Issue needs every card.
 		if (unreadCards.length > 0) gaps.push({ kind: "pr_under_closed_issue" });
+		// Whether every card is closed, too.
+		if (unreadCards.length > 0) gaps.push({ kind: "cards_closed" });
 		// A merged or closed pull request has been read, and found to say
 		// none of these (they are read only of an open one, and its rules
 		// read only open ones): no gap, so its rows go — never kept unread,
@@ -699,9 +705,43 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
+		// Every card closed or merged, each one read, and the task still open
+		// (statiolake/project-items#249): the one close no other event says
+		// — an Issue closed with nothing open under it, the last pull request
+		// merged into a closed Issue. Once per such set of cards; a task its
+		// workflow closes there (`done = "auto"`) is ended before it is told.
+		const allCards = cardKeys(task);
+		if (
+			allCards.length > 0 &&
+			unreadCards.length === 0 &&
+			linkedItems(task).every((item) => item.state !== "open")
+		)
+			seen.push({
+				subject,
+				kind: "cards_closed",
+				marks: linkedItems(task)
+					.map(
+						(item) =>
+							`${issueUrlKey(item.item.url ?? issueToken(item.item))} ${item.state}`,
+					)
+					.sort()
+					.join(","),
+				text: injected("event_cards_closed", {
+					CARDS: linkedItems(task)
+						.map(
+							(item) =>
+								`${item.kind === "issue" ? "Issue" : "PR"} ${item.item.url ?? issueToken(item.item)} (${item.state === "merged" ? "マージ済み" : "クローズ済み"})`,
+						)
+						.join("、"),
+				}),
+			});
 		const notRead = gapsNotRead(gaps);
+		// What its workflow state mutes is not seen: the one place a state
+		// decides which of its events are said (nothing is read here of
+		// whose card it is).
+		const muted = new Set(task.muted ?? []);
 		observations.set(task.id, {
-			seen,
+			seen: seen.filter((one) => !muted.has(one.kind)),
 			notRead,
 			factsNotRead: gaps.some(
 				(gap) =>

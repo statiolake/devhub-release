@@ -11,12 +11,12 @@
  *   what they answer for a site is kept. An Agent cannot answer one.
  *   Notifications are refused always (attention in DevHub is the Dock), and
  *   fullscreen (the pane is the page's frame).
- * - **Downloads** are saved without a dialog to the Downloads folder, never
- *   over a file that is there.
+ * - **Downloads** are saved without a dialog, never over a file that is
+ *   there: where the host says (`saveDownloads`), the same in every profile.
  * - **The user agent** is Chromium's own, without `Electron/…`.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { electron } from "../electron.js";
 import { refuseFiles } from "./localFiles.js";
@@ -95,12 +95,55 @@ export interface BrowserSessionHooks {
 	): Promise<boolean>;
 	/** What the person said for this site before, if they said it for good. */
 	rememberedPermission(origin: string, permission: string): boolean | undefined;
-	/** A download started, moved or ended, in the tab's browser. */
-	download(
+	/** Where downloads go and who follows them (`saveDownloads`). */
+	readonly downloads: DownloadHooks;
+}
+
+/** What a profile's downloads need of the host. */
+export interface DownloadHooks {
+	/** The folder this download of this page is saved in. */
+	folder(contents: Electron.WebContents, item: Electron.DownloadItem): string;
+	/**
+	 * A download started, saved at `path`; `failure` when it could not be
+	 * (its folder could not be made): it was cancelled, and why is said.
+	 */
+	started(
 		contents: Electron.WebContents,
 		item: Electron.DownloadItem,
 		path: string,
+		failure?: string,
 	): void;
+}
+
+/**
+ * Every download of a profile saved without a dialog: in the folder the
+ * host says, made when it is not there, never over a file. The one
+ * handler of every profile, kept, incognito, secret or a folder's: a
+ * profile without one would show Chromium's save dialog, which nobody
+ * driving the page can answer.
+ */
+export function saveDownloads(
+	session: Electron.Session,
+	hooks: DownloadHooks,
+): void {
+	session.on("will-download", (_event, item, contents) => {
+		const folder = hooks.folder(contents, item);
+		const path = uniquePath(folder, item.getFilename() || "download");
+		try {
+			mkdirSync(folder, { recursive: true });
+		} catch (failure: unknown) {
+			item.cancel();
+			hooks.started(
+				contents,
+				item,
+				path,
+				`the folder ${folder} could not be made: ${failure instanceof Error ? failure.message : String(failure)}`,
+			);
+			return;
+		}
+		item.setSavePath(path);
+		hooks.started(contents, item, path);
+	});
 }
 
 /** The profile's session, configured on first use. */
@@ -119,14 +162,7 @@ export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
 			hooks.askPermission(contents, permission, origin),
 		(origin, permission) => hooks.rememberedPermission(origin, permission),
 	);
-	session.on("will-download", (_event, item, contents) => {
-		const path = uniquePath(
-			electron.app.getPath("downloads"),
-			item.getFilename() || "download",
-		);
-		item.setSavePath(path);
-		hooks.download(contents, item, path);
-	});
+	saveDownloads(session, hooks.downloads);
 	return session;
 }
 

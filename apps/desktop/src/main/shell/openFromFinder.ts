@@ -32,7 +32,7 @@
 
 import { dirname } from "node:path";
 import { electron } from "../electron.js";
-import type { ControlOpenRequest } from "../cli/protocol.js";
+import type { ControlOpenRequest, OpenAnswer } from "../cli/protocol.js";
 
 /** Open one path the way `devhub <path>` opens it. */
 export type OpenPath = (path: string) => Promise<unknown>;
@@ -42,7 +42,7 @@ export type ReportFailure = (error: unknown) => void;
 
 /** The part of `AppController` a Finder open needs, named so a test can stand in for it. */
 export interface CliOpener {
-	openFromCli(request: ControlOpenRequest): Promise<string>;
+	openFromCli(request: ControlOpenRequest): Promise<OpenAnswer>;
 }
 
 /**

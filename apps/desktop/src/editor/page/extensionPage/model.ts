@@ -3,9 +3,8 @@
  * "The page"): the regions the `ui` part last rendered, and what the
  * person did to them that the part does not hold — which region has the
  * keys, each list's focused row, its filter, the rows opened or closed.
- * Pure: the keys and the trees in, the state and the effects out. The same
- * model serves both placements: a `page` buffer's window in an Editor and a
- * right-area tab (`side`).
+ * Pure: the keys and the trees in, the state and the effects out. A page
+ * is a pane's page (`docs/decisions/layout.md`): one placement.
  *
  * **The tree diff.** `render` takes the part's new regions and keeps the
  * person's state by node id and row id: a focused row still there stays
@@ -18,10 +17,8 @@
  * `<CR>`/`o` to activate (a row with children opens or closes; any other
  * row is the `activate` action), `za`, `l`, `h` to open and close, a row's
  * and the list's `actions` by their keys (before DevHub's). `<Tab>` and
- * `<S-Tab>` go between the regions that take keys. In the `editor`
- * placement `CTRL-W` and `:` are the Editor's (`engine`); in `side`
- * they are free for the page's actions. `q` is the page's own key in both:
- * no macro recording on a page, no close. A row's `menu` (`m`, `<S-F10>`), `g?`
+ * `<S-Tab>` go between the regions that take keys. `CTRL-W`, `:` and `q`
+ * are free for the page's actions: the panes' keys are DevHub's chords. A row's `menu` (`m`, `<S-F10>`), `g?`
  * and the fields' `i` are the lists' and the forms'.
  */
 
@@ -54,8 +51,6 @@ import type {
 
 /** A key in the Editor's notation (`j`, `<C-d>`, `<S-Tab>`). */
 export type PageKey = string;
-
-export type PagePlacement = "editor" | "side";
 
 /** A region: one of the part's top-level nodes, by its id or its place. */
 export function regionKey(node: PageNode, index: number): string {
@@ -107,7 +102,6 @@ export interface ListState {
 }
 
 export interface PageState {
-  readonly placement: PagePlacement;
   readonly regions: readonly PageNode[];
   /** The region with the keys. */
   readonly region: string | undefined;
@@ -135,8 +129,6 @@ export type PageEffect =
       readonly name: string;
       readonly item: ActionItem;
     }
-  /** The Editor's key: `CTRL-W`, `:` in the `editor` placement. */
-  | { readonly type: "engine"; readonly key: PageKey }
   /** The filter's field takes the keys. */
   | { readonly type: "filter" }
   /** A form field's input takes the keys (the field is `editing`). */
@@ -147,7 +139,7 @@ export type PageEffect =
   | { readonly type: "copy"; readonly region: string }
   /** A key for a code or diff view's read-only Vim (`viewKeys.ts`). */
   | { readonly type: "view"; readonly region: string; readonly key: PageKey }
-  /** Into a web frame: it takes the keys until `<C-w>` or `<Esc><Esc>`. */
+  /** Into a web frame: it takes the keys until `<Esc><Esc>`. */
   | { readonly type: "frame"; readonly region: string };
 
 /** A question for the quick pick: what is asked and what is chosen, each choice with its effect. */
@@ -182,9 +174,8 @@ export interface VisibleRow {
   readonly heading: boolean;
 }
 
-export function initialPage(placement: PagePlacement): PageState {
+export function initialPage(): PageState {
   return {
-    placement,
     regions: [],
     region: undefined,
     lists: new Map(),
@@ -467,26 +458,13 @@ const beep = (state: PageState): PageStep => ({
   beep: true,
 });
 
-/** The keys an Editor around the page keeps (`editor` placement). */
-const ENGINE_KEYS = new Set<PageKey>(["<C-w>", ":"]);
-
-/** Whether `key`, typed with nothing pending, is the Editor's around the page. */
-export function isEditorKey(placement: PagePlacement, key: PageKey): boolean {
-  return placement === "editor" && ENGINE_KEYS.has(key);
-}
-
 /**
- * Whether an action's key may be bound where the page is: never `<Esc>`
- * (it leaves a field and a filter), and in an Editor not the Editor's own
- * (`CTRL-W`, `:`). In the right area those are free.
+ * Whether an action's key may be bound: never `<Esc>` (it leaves a field
+ * and a filter).
  */
-export function actionKeyAllowed(
-  placement: PagePlacement,
-  key: string,
-): boolean {
+export function actionKeyAllowed(key: string): boolean {
   const first = actionKeys(key)[0];
-  if (first === undefined || first === "<Esc>") return false;
-  return placement !== "editor" || !ENGINE_KEYS.has(first);
+  return first !== undefined && first !== "<Esc>";
 }
 
 /**
@@ -496,7 +474,7 @@ export function actionKeyAllowed(
 export function refusedActions(state: PageState): string[] {
   const refused = new Set<string>();
   const check = (name: string, key: string | undefined): void => {
-    if (key !== undefined && !actionKeyAllowed(state.placement, key)) {
+    if (key !== undefined && !actionKeyAllowed(key)) {
       refused.add(`${name} (${key})`);
     }
   };
@@ -530,11 +508,14 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
   const region = focusedRegion(s);
 
   // A code or diff view's keys are its read-only Vim's: its counts,
-  // its `g` and `z`, its actions; `<Tab>` still goes between the regions.
+  // its `g` and `z`, its actions; `<Tab>` still goes between the regions,
+  // except in a side by side diff, where it goes to the other side
+  // (`<S-Tab>` leaves it).
   if (
     state.pending.length === 0 &&
     (region?.node.type === "codeView" || region?.node.type === "diffView") &&
-    key !== "<Tab>" &&
+    (key !== "<Tab>" ||
+      (region.node.type === "diffView" && region.node.layout !== "inline")) &&
     key !== "<S-Tab>"
   ) {
     return viewKey({ ...s, count: "" }, region.key, key);
@@ -551,14 +532,6 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
     state.count === "" ? undefined : Number.parseInt(state.count, 10);
   const c: PageState = { ...s, count: "" };
 
-  // The Editor's keys around the page are its own, whatever the page binds.
-  if (
-    state.placement === "editor" &&
-    state.pending.length === 0 &&
-    ENGINE_KEYS.has(key)
-  ) {
-    return step(c, [{ type: "engine", key }]);
-  }
   // The node's own actions come first, then the page's, then DevHub's keys.
   const actions = bindings(c);
   const exact = actions.find((one) => sameKeys(actionKeys(one.key), pending));
@@ -568,14 +541,9 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
   const longer = actions.some((one) =>
     startsWith(actionKeys(one.key), pending),
   );
-  const builtinPrefix =
-    pending.length === 1 && ["g", "z", "<C-w>"].includes(key);
-  if (longer || (builtinPrefix && !ENGINE_KEYS.has(key))) {
+  const builtinPrefix = pending.length === 1 && ["g", "z"].includes(key);
+  if (longer || builtinPrefix) {
     return step({ ...c, count: state.count, pending });
-  }
-
-  if (state.placement === "editor" && ENGINE_KEYS.has(key)) {
-    return pending.length === 1 ? step(c, [{ type: "engine", key }]) : beep(c);
   }
   switch (key) {
     case "<Tab>":
@@ -699,10 +667,7 @@ function bindings(state: PageState): Binding[] {
         ...(row.row.actions ?? []),
         ...(node.actions ?? []),
       ]) {
-        if (
-          action.key !== undefined &&
-          actionKeyAllowed(state.placement, action.key)
-        ) {
+        if (action.key !== undefined && actionKeyAllowed(action.key)) {
           out.push({
             key: action.key,
             label: action.label,
@@ -717,10 +682,7 @@ function bindings(state: PageState): Binding[] {
     const table = state.tables.get(region.key) ?? EMPTY_TABLE;
     const row = sortedRows(node, table).find((one) => one.id === table.focus);
     for (const action of row?.actions ?? []) {
-      if (
-        action.key !== undefined &&
-        actionKeyAllowed(state.placement, action.key)
-      ) {
+      if (action.key !== undefined && actionKeyAllowed(action.key)) {
         out.push({
           key: action.key,
           label: action.label,
@@ -739,7 +701,7 @@ function bindings(state: PageState): Binding[] {
         if (
           field.kind !== "button" ||
           field.key === undefined ||
-          !actionKeyAllowed(state.placement, field.key)
+          !actionKeyAllowed(field.key)
         ) {
           continue;
         }
@@ -761,11 +723,7 @@ function bindings(state: PageState): Binding[] {
     }
     if (node.type !== "toolbar" && node.type !== "empty") continue;
     for (const item of stripItems(node)) {
-      if (
-        item.key === undefined ||
-        !actionKeyAllowed(state.placement, item.key)
-      )
-        continue;
+      if (item.key === undefined || !actionKeyAllowed(item.key)) continue;
       const effect = stripEffect(node, item);
       out.push({
         key: item.key,
@@ -788,12 +746,6 @@ export function helpQuestion(
       { label: "選択範囲をコピー", detail: "<D-c>" },
       { label: "次の領域", detail: "<Tab> <S-Tab>" },
     ];
-    if (state.placement === "editor") {
-      around.push({
-        label: "エディタのキー",
-        detail: [...ENGINE_KEYS].join(" "),
-      });
-    }
     return { question: "キー", choices: [...view, ...around] };
   }
   const own: Choice[] = bindings(state).map((one) => ({
@@ -828,9 +780,6 @@ export function helpQuestion(
     builtin.push(known("ボタン間を移動", "h l"), known("押す", "<CR>"));
   }
   builtin.push(known("次の領域", "<Tab> <S-Tab>"));
-  if (state.placement === "editor") {
-    builtin.push(known("エディタのキー", "<C-w> :"));
-  }
   return { question: "キー", choices: [...own, ...builtin] };
 }
 

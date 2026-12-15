@@ -62,9 +62,10 @@ describe("the page's side of the LSP client", () => {
         actions: ["a"],
       }),
     ).toBeNull();
+    // What failed, in a sentence; the program's own words are not in it.
     expect(failed).toEqual([
-      "ra (Fix): E: moved",
-      "copilot が https://y を開くよう求めました: no Workspace to show it in",
+      "言語サーバー ra の編集を適用できませんでした。",
+      "言語サーバー copilot が求めたリンクを開けませんでした。",
     ]);
     expect(said).toEqual([]);
   });
@@ -82,7 +83,7 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not asked");
       },
       say: (text) => said.push(text),
-      report: (notice) => failed.push(notice.summary),
+      report: (notice) => failed.push(`${notice.summary} / ${notice.detail}`),
       ask: () => Promise.resolve(-1),
       focus: () => undefined,
       applyEdit: () => Promise.resolve(undefined),
@@ -91,8 +92,13 @@ describe("the page's side of the LSP client", () => {
     ports.message({ server: "ra", severity: "error", text: "crashed" });
     ports.message({ server: "ra", severity: "warning", text: "no Cargo.toml" });
     ports.message({ server: "ra", severity: "info", text: "indexing" });
-    expect(failed).toEqual(["ra: crashed", "ra: no Cargo.toml"]);
-    expect(said).toEqual(["ra: indexing"]);
+    // The server's words are the sentence; whose they are is under it.
+    expect(failed).toEqual([
+      "crashed / 言語サーバー ra からの通知です。",
+      "no Cargo.toml / 言語サーバー ra からの通知です。",
+    ]);
+    // An info is one line: the words alone.
+    expect(said).toEqual(["indexing"]);
   });
 });
 

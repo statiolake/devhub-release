@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vimWithVimKeys as vim } from "../testing/vimKeys";
 
 describe("i a I A gI", () => {
   it("I goes to the first non-blank, gI to column 1, A to the end", () => {

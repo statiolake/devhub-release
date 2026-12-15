@@ -13,21 +13,21 @@ function engine(): { engine: Engine; say(message: Message): void } {
   };
 }
 
-describe("the status bar's message", () => {
-  it("shows what a command said, never an error: that is taken for where it belongs", () => {
+describe("what a command said in one line", () => {
+  it("is taken once as an info notice's words, never an error: that is taken for where it belongs", () => {
     const center = new MessageCenter();
     const e = engine();
-    e.say({ text: '"a.txt" 2L, 7B 書込み', error: false });
-    center.note(e.engine);
-    expect(center.shown).toBe('"a.txt" 2L, 7B 書込み');
+    e.say({ text: "全 120 行", error: false });
+    expect(center.note(e.engine)).toBe(true);
+    expect(center.takeInfo()).toBe("全 120 行");
+    expect(center.takeInfo()).toBeUndefined();
     expect(center.takeError()).toBeUndefined();
     e.say({
       text: "E492: そのコマンドはありません: frob",
       error: true,
     });
     center.note(e.engine);
-    // the last thing said was not that write: the status bar is empty
-    expect(center.shown).toBeUndefined();
+    expect(center.takeInfo()).toBeUndefined();
     expect(center.takeError()).toBe("E492: そのコマンドはありません: frob");
     expect(center.takeError()).toBeUndefined();
   });
@@ -40,38 +40,38 @@ describe("the status bar's message", () => {
       error: false,
     });
     center.note(e.engine);
-    expect(center.shown).toBeUndefined();
+    expect(center.takeInfo()).toBeUndefined();
     expect(center.takeError()).toMatch(/^E385:/u);
   });
 });
 
-describe("a command line that said nothing", () => {
-  it("leaves the status bar as it was: what was typed is not echoed", () => {
+describe("a command that said nothing", () => {
+  it("says nothing again: the engine's last message is not new", () => {
     const center = new MessageCenter();
     const e = engine();
-    center.note(e.engine);
-    expect(center.shown).toBeUndefined();
-    e.say({ text: '"a.txt" 2L, 7B 書込み', error: false });
-    center.note(e.engine);
-    // `:noh` after it says nothing: the message stays what it was
     expect(center.note(e.engine)).toBe(false);
-    expect(center.shown).toBe('"a.txt" 2L, 7B 書込み');
+    e.say({ text: "全 120 行", error: false });
+    center.note(e.engine);
+    expect(center.takeInfo()).toBe("全 120 行");
+    // `:noh` after it says nothing: the same message object is not said twice
+    expect(center.note(e.engine)).toBe(false);
+    expect(center.takeInfo()).toBeUndefined();
   });
 });
 
 describe("a command's output", () => {
-  it("of more than one line goes to its command's output buffer; one line stays the message line", () => {
+  it("of more than one line goes to its command's output buffer; one line is an info notice", () => {
     const center = new MessageCenter();
     const e = engine();
     e.say({ text: "a\nb", error: false, output: ":ls" });
     center.note(e.engine);
-    expect(center.shown).toBeUndefined();
+    expect(center.takeInfo()).toBeUndefined();
     expect(center.takeOutput()).toEqual({ command: ":ls", text: "a\nb" });
     expect(center.takeOutput()).toBeUndefined();
-    // One line of the same command: the message line, no buffer.
+    // One line of the same command: a notice, no buffer.
     e.say({ text: "a", error: false, output: ":ls" });
     center.note(e.engine);
-    expect(center.shown).toBe("a");
+    expect(center.takeInfo()).toBe("a");
     expect(center.takeOutput()).toBeUndefined();
     // More than one line no command named: the messages' buffer.
     e.say({ text: "x\ny", error: false });

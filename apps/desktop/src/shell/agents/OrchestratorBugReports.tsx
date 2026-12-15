@@ -16,7 +16,7 @@ import { shellBridge } from "../window/bridge";
 import { ReportCard, type SpecialAction } from "./OrchestratorReport";
 
 /** Who raised it, as an escalation's 起票者 says it. */
-export const BUG_RAISERS: Readonly<Record<BugReportWire["origin"], string>> = {
+const BUG_RAISERS: Readonly<Record<BugReportWire["origin"], string>> = {
   rule: "ルール (メンバーとリーダーで片づかなかった通知)",
   agent: "エージェント",
   devhub: "DevHub (自分の失敗)",

@@ -57,7 +57,7 @@ describe("what a start says of the keys it found in snapshots", () => {
 			["The file was written by an older DevHub."],
 			{
 				label: "Keychain",
-				session: (id) => `ag-${id}`,
+				session: (id) => `devhub-pty:${id}`,
 				where: (machine) => machine.replace(/^ssh:/u, ""),
 			},
 		);
@@ -70,7 +70,7 @@ describe("what a start says of the keys it found in snapshots", () => {
 		expect(text).not.toContain("Codex 3");
 		expect([...sink.conditions.keys()]).toEqual([heldSource(THREE)]);
 		expect(sink.conditions.get(heldSource(THREE))).toContain(
-			`ag-${THREE} on build.example.com`,
+			`devhub-pty:${THREE} on build.example.com`,
 		);
 		expect(sink.conditions.get(heldSource(THREE))).toContain(
 			"the Keychain refused to keep it",

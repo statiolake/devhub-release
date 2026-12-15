@@ -23,7 +23,7 @@
  *   part) and `part/exited` (a part's process ended on its own).
  * - **the Editor page → the broker**: `ext/activate` (an activation
  *   event), `ext/info` and `ext/log` (the command line's info and log rows).
- * - **a page's surface (the Editor page, a Workspace's right area) ↔ the
+ * - **a page's surface (the Editor page, a Workspace's page host) ↔ the
  *   broker**: `page/open` and `page/event` from the surface,
  *   `page/render`, `page/badge` and `page/reveal` to it; the broker asks
  *   main for a Workspace's facts with `ext/workspace`. A page's web frames
@@ -184,11 +184,8 @@ export interface ExtensionInfoWire {
 	readonly title: string;
 	readonly version: string;
 	readonly tag: string;
-	/** Its page: its title and where it is placed. */
-	readonly page: {
-		readonly title: string;
-		readonly placement: PagePlacementWire;
-	} | null;
+	/** Its page's title. */
+	readonly page: { readonly title: string } | null;
 	readonly parts: readonly {
 		readonly role: PartRole;
 		readonly capabilities: readonly Capability[];
@@ -285,9 +282,6 @@ export interface MainServiceParams {
 	readonly args: readonly JsonValue[];
 }
 
-/** Where a page is drawn: a `page` buffer of an Editor, or a right-area tab. */
-export type PagePlacementWire = "editor" | "side";
-
 /**
  * A surface opens an extension's page (`page/open`): the broker starts its
  * `ui` part (a long wait) and sends it `pages.open`.
@@ -297,7 +291,6 @@ export type PagePlacementWire = "editor" | "side";
 export interface PageOpenParams {
 	readonly extension: string;
 	readonly pageId: string;
-	readonly placement: PagePlacementWire;
 }
 
 /** What happened on a page, from its surface (`page/event`). */

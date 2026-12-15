@@ -17,6 +17,7 @@ import {
 	hangUpHostGroup,
 	reapHostGroups,
 	spawnHostGroup,
+	noHostInPlace,
 } from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -110,8 +111,10 @@ function agent(
 		},
 	});
 	const conversation = new AgentConversation(
-		hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
-			guiAgentCli(profile, { env: {} }, session),
+		hostOn(
+			new HostLink(new LocalRuntime(), directory),
+			(session) => guiAgentCli(profile, { env: {} }, session),
+			noHostInPlace,
 		),
 		new CodexAdapter({
 			clientVersion: "0.1.0",
@@ -231,8 +234,10 @@ describe("a resumed Codex GUI Agent's launch", () => {
 			},
 		});
 		const conversation = new AgentConversation(
-			hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
-				guiAgentCli(trusted, { env: {} }, session),
+			hostOn(
+				new HostLink(new LocalRuntime(), directory),
+				(session) => guiAgentCli(trusted, { env: {} }, session),
+				noHostInPlace,
 			),
 			new CodexAdapter({
 				clientVersion: "0.1.0",

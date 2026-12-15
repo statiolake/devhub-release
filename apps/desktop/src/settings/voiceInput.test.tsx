@@ -96,7 +96,7 @@ describe("turning voice input on", () => {
   it("asks first, stating the model, its size, the host, where it goes and that audio stays on the Mac", async () => {
     const { toggle, voice } = await open(setupWire(false));
     fireEvent.click(toggle);
-    const sheet = await screen.findByRole("dialog");
+    const sheet = await screen.findByRole("alertdialog");
     expect(
       within(sheet).getByText("音声入力をオンにしますか？"),
     ).toBeInTheDocument();
@@ -113,9 +113,9 @@ describe("turning voice input on", () => {
   it("leaves it off on キャンセル", async () => {
     const { toggle, voice } = await open(setupWire(false));
     fireEvent.click(toggle);
-    const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByText("キャンセル"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const sheet = await screen.findByRole("alertdialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: "キャンセル" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(voice.enable).not.toHaveBeenCalled();
     expect(toggle).not.toBeChecked();
   });
@@ -123,8 +123,10 @@ describe("turning voice input on", () => {
   it("turns it on and shows the download on ダウンロード", async () => {
     const { toggle, voice } = await open(setupWire(false));
     fireEvent.click(toggle);
-    const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByText("ダウンロード"));
+    const sheet = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(sheet).getByRole("button", { name: "ダウンロード" }),
+    );
     await vi.waitFor(() => {
       expect(voice.enable).toHaveBeenCalledWith("small");
     });
@@ -140,7 +142,7 @@ describe("turning voice input on", () => {
     await vi.waitFor(() => {
       expect(voice.enable).toHaveBeenCalledWith("small");
     });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("offers a retry when the download failed", async () => {
@@ -159,9 +161,11 @@ describe("turning voice input off", () => {
   it("offers to delete the model, and deletes it only when that is chosen", async () => {
     const { toggle, voice } = await open(setupWire(true, { kind: "ready" }));
     fireEvent.click(toggle);
-    const sheet = await screen.findByRole("dialog");
+    const sheet = await screen.findByRole("alertdialog");
     expect(sheet).toHaveTextContent("オフにする（モデルは残す）");
-    fireEvent.click(within(sheet).getByText("オフにしてモデルを削除"));
+    fireEvent.click(
+      within(sheet).getByRole("button", { name: "オフにしてモデルを削除" }),
+    );
     await vi.waitFor(() => {
       expect(voice.disable).toHaveBeenCalledWith(true);
     });
@@ -170,9 +174,9 @@ describe("turning voice input off", () => {
   it("asks before deleting a downloaded model", async () => {
     const { voice } = await open(setupWire(true, { kind: "ready" }));
     fireEvent.click(await screen.findByRole("button", { name: "削除…" }));
-    const sheet = await screen.findByRole("dialog");
+    const sheet = await screen.findByRole("alertdialog");
     expect(voice.deleteModel).not.toHaveBeenCalled();
-    fireEvent.click(within(sheet).getByText("削除"));
+    fireEvent.click(within(sheet).getByRole("button", { name: "削除" }));
     await vi.waitFor(() => {
       expect(voice.deleteModel).toHaveBeenCalledWith("small");
     });

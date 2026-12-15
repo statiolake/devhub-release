@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The header's +: a request to the orchestrator, its composer (opened by a
- * click or the keyboard command, sent with ⌘Return, closed with Esc), and
+ * A request to the orchestrator: its composer (opened by the command, from
+ * the keys or the palette; sent with ⌘Return, closed with Esc), and
  * the 待機 task it makes on the board.
  */
 
@@ -17,10 +17,11 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
-import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
+import { AgentsValueProvider } from "./AgentsContext";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./taskFixture";
+import { agentsValue } from "./agentsFixture";
 
 // jsdom lays nothing out, so there is nothing for a node's popover to watch
 // its pane's size by.
@@ -56,16 +57,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(board: Partial<OrchestratorBoardWire>) {
+function mount(board: Partial<OrchestratorBoardWire>, task?: number) {
   render(
     <AgentsValueProvider
-      value={
-        {
-          board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
-          dispatch: vi.fn().mockResolvedValue(undefined),
-          reportFailure: vi.fn(),
-        } as unknown as AgentsValue
-      }
+      value={agentsValue({
+        board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
+        dispatch: vi.fn().mockResolvedValue(undefined),
+        reportFailure: vi.fn(),
+      })}
     >
       <OrchestratorBoard
         snapshot={
@@ -79,6 +78,11 @@ function mount(board: Partial<OrchestratorBoardWire>) {
                 agents: [{ id: "orch" }],
               },
             ],
+            // A task's own view, as 開く leaves it.
+            orchestratorView:
+              task === undefined
+                ? undefined
+                : { view: { kind: "task", id: task }, seq: 1, arrived: "open" },
           } as unknown as AppSnapshot
         }
       />
@@ -86,14 +90,18 @@ function mount(board: Partial<OrchestratorBoardWire>) {
   );
 }
 
-describe("the header's +", () => {
-  it("opens a composer that sends with ⌘Return, and gives the keyboard back to + on Esc", async () => {
+describe("the request composer", () => {
+  it("opens from the command, sends with ⌘Return, and gives the keyboard back to the board on Esc", async () => {
     mount({});
-    const plus = screen.getByRole("button", {
-      name: "Orchestrator への新規リクエスト",
-    });
+    const board = screen.getByRole("region", { name: "Orchestrator のボード" });
+    // The board draws no button for it: the command is the way in.
+    expect(
+      screen.queryByRole("button", { name: "Orchestrator への新規リクエスト" }),
+    ).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(plus);
+    act(() => {
+      openComposer?.();
+    });
     const field = screen.getByRole("textbox", { name: "リクエスト" });
     expect(field).toHaveFocus();
     // A popup at its tier, over the Terminal tab's terminal region while it
@@ -108,12 +116,14 @@ describe("the header's +", () => {
     });
     expect(sendOrchestratorRequest).toHaveBeenCalledWith("CSV を直して");
     expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
-    fireEvent.click(plus);
+    act(() => {
+      openComposer?.();
+    });
     fireEvent.keyDown(screen.getByRole("textbox", { name: "リクエスト" }), {
       key: "Escape",
     });
     expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
-    expect(plus).toHaveFocus();
+    expect(board).toHaveFocus();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -131,7 +141,7 @@ describe("the header's +", () => {
 
 describe("a request on the board", () => {
   it("is a task in the plan carrying the person's words: waiting to send until it is delivered", () => {
-    mount({
+    const board = {
       inProgress: [
         taskWire({
           id: 4,
@@ -144,12 +154,26 @@ describe("a request on the board", () => {
           request: { text: "CSV を直す", at: Date.now(), sentAt: Date.now() },
         }),
       ],
-    });
-    fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
+    };
+    mount(board);
     expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("送信待ち");
+    // The popover names the task and keeps no row for the request: its
+    // words, whose they are and whether they were sent are on the task's
+    // own view.
+    expect(screen.getByRole("dialog")).toHaveTextContent("ログを調べる");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("リクエスト");
     // There is no lane of requests apart from the tasks.
     expect(screen.queryByRole("region", { name: "リクエスト" })).toBeNull();
+    cleanup();
+    mount(board, 4);
+    expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
+      /あなた · リクエスト.*送信待ち/u,
+    );
+    cleanup();
+    mount(board, 5);
+    expect(
+      document.querySelector(".orchestrator-reading"),
+    ).not.toHaveTextContent("送信待ち");
   });
 });

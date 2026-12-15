@@ -32,7 +32,7 @@ import {
 } from "./launcher.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
 import type { SettingsReader } from "../shell/runningSettings.js";
-import type { SocketName } from "./ports.js";
+import type { SocketName, StateNames } from "./ports.js";
 import { themePublicationIfInstalled } from "../shell/themePublication.js";
 import { devhubProduct } from "../product.js";
 
@@ -44,16 +44,6 @@ export interface TerminalRuntimesOptions {
 	readonly settings: SettingsReader;
 	readonly effectiveSocketName: string;
 	/**
-	 * `<configDirectory>/tmux.conf` on this Mac — the one user tmux config.
-	 *
-	 * Profile-aware because the config directory is: a development DevHub reads
-	 * `~/.config/devhub-dev/tmux.conf` and the production one reads
-	 * `~/.config/devhub/tmux.conf`, for the same reason they do not share a
-	 * `settings.toml`. Each machine turns it into a path on itself
-	 * (`Runtime.userTmuxConfig`), which for a host means a copy of it.
-	 */
-	readonly userTmuxConfigPath: string;
-	/**
 	 * This DevHub's control socket, on this Mac.
 	 *
 	 * Read here only to name a directory on *another* machine: the `devhub`
@@ -64,6 +54,8 @@ export interface TerminalRuntimesOptions {
 	readonly controlSocketPath: string;
 	/** This DevHub's owner id (`terminal/owner.ts`), for every machine's sessions. */
 	readonly owner: string;
+	/** `TmuxTerminalRuntimeOptions.named`. */
+	readonly named: () => StateNames;
 	/** Where an anomaly nobody is waiting for goes (`TmuxTerminalRuntimeOptions.reportAnomaly`). */
 	readonly reportAnomaly?: (failure: unknown, what: string) => void;
 	/**
@@ -211,6 +203,7 @@ export class TerminalRuntimes {
 			tmuxArgs: config.runtimes.tmux_args,
 			effectiveSocketName: this.#socketName,
 			owner: this.#options.owner,
+			named: this.#options.named,
 			scratchDirectory: scratch,
 			// Its launch scripts, named so a sweep takes only its own: a host's
 			// scratch directory is every DevHub profile's that reaches it.
@@ -218,14 +211,8 @@ export class TerminalRuntimes {
 			...(this.#options.reportAnomaly === undefined
 				? {}
 				: { reportAnomaly: this.#options.reportAnomaly }),
-			// The path on *this* Mac, not the machine's answer about it: the
-			// adapter asks the machine on every bring-up, so that a config
-			// written after DevHub started is a config DevHub applies. Resolving
-			// it once here was how a fresh machine — dotfiles landing after the
-			// first launch — got a tmux server that never read the file.
-			userTmuxConfigSource: this.#options.userTmuxConfigPath,
-			// Only for a machine that is not this one. The directory is derived
-			// rather than reported by the launcher install, so a session created
+			// The control socket here; a host's `devhub` directory, derived
+			// rather than reported by the launcher install, so a PTY started
 			// before the first window on that host still has the right PATH.
 			...(host.id === "local"
 				? { controlSocketPath: this.#options.controlSocketPath }
@@ -265,13 +252,13 @@ function basenameOf(configured: string): string {
 /**
  * The home as the place it is, not as the path that names it.
  *
- * The home is the Scratch session's root, and a session's root is identity:
- * `createSession` refuses a root that canonicalises to somewhere else, and
- * `sessionMatches` compares roots literally. A HOME reached through a symlink
- * (a short alias for a deep directory, or macOS's `/var` -> `/private/var`)
- * then made every bring-up a "conflict" with DevHub's own Scratch. So it is
- * canonicalised once, here; a home that cannot be resolved stays literal and
- * is refused as before, with the reason.
+ * The home is what a marked session's root is read against (`isMarked`), and
+ * a root is compared literally; a PTY's folder must be its canonical path
+ * (`checkPtyRoot`). A HOME reached through a symlink (a short alias for a
+ * deep directory, or macOS's `/var` -> `/private/var`) would then meet
+ * DevHub's own sessions as somebody else's. So it is canonicalised once,
+ * here; a home that cannot be resolved stays literal and is refused as
+ * before, with the reason.
  */
 export async function canonicalHome(
 	host: Pick<Runtime, "realpath">,

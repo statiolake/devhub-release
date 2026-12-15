@@ -56,6 +56,15 @@ export const SETTING_TITLES: Record<SettingCommand, string> = {
   setbuffer: "設定をこのバッファで変える",
 };
 
+/** The same in English (`CommandDeclaration.english`). */
+export const SETTING_ENGLISH: Record<SettingCommand, string> = {
+  set: "Change a setting at the narrowest scope here, or show its value",
+  setglobal: "Change a setting for every buffer and window",
+  setlanguage: "Change a setting for every buffer of this buffer's language",
+  setwindow: "Change a setting for this window",
+  setbuffer: "Change a setting for this buffer",
+};
+
 /** What a line of one of the four asks, once read. */
 export type SettingRequest =
   | { readonly kind: "list" }
@@ -111,6 +120,7 @@ export function settingCommands(
     return {
       name,
       title: SETTING_TITLES[name],
+      english: SETTING_ENGLISH[name],
       // The language scope is the current buffer's language.
       needs:
         scope === "window" || scope === "buffer" || scope === "language"

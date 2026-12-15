@@ -1,14 +1,14 @@
 # The editor area: a Workspace's terminal
 
-Every Workspace's editor area is its terminal: its `ws-` tmux session in a
-terminal page (`pane.html#ws:<workspace id>`), which is what DevHub lands on
-at startup and when a Workspace is opened or selected. There is no
+Every Workspace's editor area is its terminal area: the Workspace's layout
+of terminals (`docs/decisions/layout.md`) in a terminal page
+(`pane.html#ws:<workspace id>`), which is what DevHub lands on at startup and
+when a Workspace is opened or selected. There is no
 placeholder and nothing to start or stop. `Cmd+Q E` (`focus_editor`, "Show
-the editor") is not the terminal: it brings the Workspace's エディタ tab to
-the front with the keys in it, where the Workspace's pages go (`routePage`),
-as `Cmd+Q Cmd+E` does. A session whose last window closed is made and attached
-again at once. Files DevHub opens go to the Workspace's Editor, its エディタ
-page, beside an Agent or in the Workspace's own view ([`editor.md`](editor.md)); `nvim`, `vim`
+the editor") is not the terminal: it brings the Workspace's Editor to its
+pane with the keys in it, as `Cmd+Q Cmd+E` does. A session whose last window closed is made and attached
+again at once. Files DevHub opens go to the Workspace's Editor, at its
+pane ([`editor.md`](editor.md)); `nvim`, `vim`
 or any other editor typed in a pane is an ordinary program there, drawn as
 any program's cells.
 
@@ -75,24 +75,23 @@ mac_option_is_meta = "left"   # left Option is Meta (ESC-prefixed); right Option
 ## File-open routing
 
 The rule that picks _which Workspace_ is `routeOpen` (`routeAgentOpen` for a
-link from an Agent); the file goes to that Workspace's Editor, its エディタ
-page, shown beside its Agent or, with none, in the Workspace's own view
-(`AppController.showWorkspacePage`, `routePage`, `handToEditor`;
+link from an Agent); the file goes to that Workspace's Editor, at its pane
+in the Workspace's tree (`AppController.showWorkspacePage`, `handToEditor`;
 [`editor.md`](editor.md), "Opening a file from outside"). A Workspace with
 no Agent (Scratch, usually) is never refused.
 `devhub <folder>` only selects the Workspace. Scratch is a Workspace like
 any other.
 
-| Entrance                                  | Where it opens                                  |
-| ----------------------------------------- | ----------------------------------------------- |
-| `devhub <file>` from outside DevHub       | the containing Workspace's Editor, or Scratch's; that Workspace selected |
-| `devhub <file>` from a pane DevHub owns   | the active Workspace's Editor (same machine), else as from outside |
-| `devhub -g <file>:<line>:<col>`           | caret at the position                           |
-| `devhub --wait <file>`                    | a tab page of its own, until the file is closed |
-| `devhub <folder>`                         | the Workspace selected                          |
-| A file opened from an Agent (a link, `devhub <file>` in its pane) | the right area beside the Agent, on エディタ, the keys in the Editor |
-| Finder Open With / Dock drop / `open -a`  | via `openFromCli`, as above                     |
-| `devhub` on an SSH host, an SSH Workspace | that Workspace's Editor, its file on its host   |
+| Entrance                                                          | Where it opens                                                           |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `devhub <file>` from outside DevHub                               | the containing Workspace's Editor, or Scratch's; that Workspace selected |
+| `devhub <file>` from a pane DevHub owns                           | the active Workspace's Editor (same machine), else as from outside       |
+| `devhub -g <file>:<line>:<col>`                                   | caret at the position                                                    |
+| `devhub --wait <file>`                                            | a tab page of its own, until the file is closed                          |
+| `devhub <folder>`                                                 | the Workspace selected                                                   |
+| A file opened from an Agent (a link, `devhub <file>` in its pane) | its Workspace's Editor at its pane, the keys in the Editor               |
+| Finder Open With / Dock drop / `open -a`                          | via `openFromCli`, as above                                              |
+| `devhub` on an SSH host, an SSH Workspace                         | that Workspace's Editor, its file on its host                            |
 
 ## Theme
 
@@ -115,29 +114,20 @@ is inside the app (`out/tmux`, unpacked by `build:binaries` from DevHub's
 tools release: the static Linux build, or the darwin-arm64 build on a Mac,
 which packaging signs); on an SSH host it is the same build delivered under
 `~/.devhub-server/tmux/<version>` (`docs/remote-ssh.md`). The server, every
-command sent to it, the control clients, the `devhub --tell` handle and the
-`tmux` a pane runs are that binary. There is no `runtimes.tmux` any more (a
+command sent to it, the machine's control client and the `devhub --tell`
+handle are that binary. There is no `runtimes.tmux` any more (a
 retired key: a file that names it is refused, saying why) and no accepted
 range of versions:
 tmux 3.4 escapes the C0 separators DevHub frames its listings with, and
 Ubuntu's 3.4 leaves the control-mode terminal blank, so a tmux DevHub did not
 choose is not one it runs.
 
-**A pane's `tmux`.** The pane's own commands, a binding's `run-shell 'tmux
-…'`, a `copy-pipe "tmux load-buffer -w -"` and a popup's `tmux move-pane`
-(the person's `bind m`) run whatever `tmux` the PATH has, and a client of
-another version is a client of another protocol to DevHub's server. So the
-pane tools' directory (`ensurePaneTools`, `main/terminal/paneTools.ts`)
-holds a `tmux` (`paneTmuxScript`), beside the clipboard tools: `exec <DevHub's tmux> "$@"`, by its absolute path on
-that machine. It is first on every pane's PATH (`panePath`, stated on the
-client, so the server's global environment — what `run-shell` and
-`copy-pipe` jobs get — has it too), zsh's hook keeps it first through the
-person's startup files, once after `.zshenv` for a `zsh -c` and before every
-prompt (`paneToolsZshenv`), and a popup is given the PATH and that hook's
-variables from tmux's environment (`#openPopup`). On a host that is the
-delivered binary ahead of the host's own tmux: checked against a local sshd
-with Ubuntu's 3.4 first on the host's PATH, `command -v tmux` in a pane named
-the pane tools' `tmux` and `tmux -V` said 3.7c.
+**A terminal's `tmux`** is the person's own, whatever their PATH has: a
+terminal is not in DevHub's server as far as its program knows (`TMUX` and
+`TMUX_PANE` are removed, `launchScriptText`), so a `tmux` typed there starts
+or attaches the person's own server. The pane tools' directory
+(`ensurePaneTools`, `main/terminal/paneTools.ts`) holds the clipboard tools
+only; a `tmux` an older DevHub put there is removed.
 
 **A server an older DevHub started.** A tmux server keeps its own version
 whatever client talks to it — format expansion and control mode are the
@@ -154,29 +144,34 @@ marker probe judges the latter). The same rule meets a future bump of the
 pinned version: the server of the previous one is refused until it is
 stopped.
 
-## The terminal: tmux control mode
+## The terminal: a PTY DevHub draws
 
-Every DevHub terminal is a **tmux control client** (`tmux -C`, the protocol
-iTerm2's integration uses): one control client per session, a terminal
-engine per _pane_, fed by that pane's `%output`, and every pane drawn by
-DevHub itself with its cell painter (`shell/grid/painter.ts`). Panes, borders, the status line and the window
-tabs are DevHub's; tmux keeps the sessions, the processes, the layout and
-the key bindings.
+Every DevHub terminal is a **PTY of DevHub's PTY server** (`main/pty/`,
+`docs/decisions/layout.md`): on each machine one window of the tmux session
+`devhub-pty` per PTY, which tmux keeps alive across restarts of DevHub. tmux
+is how DevHub keeps a PTY and nothing more: the layout, the tabs, the
+splits, the keys and every prompt are DevHub's (the layout tree,
+`model/layoutTree.ts`), and a terminal is one page of it. The program in
+it is not told it is in tmux: its launch script removes `TMUX` and
+`TMUX_PANE` (`launchScriptText`), so a `tmux` typed in a terminal is the
+person's own.
 
-It used to be one xterm.js per tmux _client_ (tmux drew the whole window,
-status line and pane borders included, into one grid), with control mode
-behind `[terminal] tmux_control_mode` while both existed. That path went in
-phase 4 (below): there is no other terminal, and `tmux_control_mode` is a
-retired key — a file that still has it is refused, saying the key is gone
-and control mode is always on.
+The pty host (`main/ptyHost/`) reads each machine's PTYs through **one tmux
+control client per machine** (`tmux -C attach-session -t =devhub-pty`,
+`pty/tmux/machineStream.ts`): every PTY's `%output`, by its pane. A page
+showing a PTY has a **view** of it there (`PtyView`, `ptyHost/ptyView.ts`):
+the PTY's engine, fed a snapshot first and then its output, drawn to the page
+as one terminal filling the view (`ipc/terminalControl.ts`). Keys, text,
+pastes and the size go back on the same stream, never through main. A view
+is kept, by PTY, when its page lets it go, and handed to the next page that
+shows that PTY (`PtyHost`'s pool), so switching back to a terminal draws at
+once.
 
-What tmux does not draw for a control client — `display-popup`,
-`display-menu`, `command-prompt` / `confirm-before`, choose-tree and copy
-mode — DevHub draws itself (phase 3). The spike that settled the
-architecture measured, with four panes streaming, 0.14 MB/s to the page
-against 3.3 MB/s (tmux repaints side-by-side panes whole for a normal
-client), the tmux server at 7.4% CPU against 19.1%, and key-to-echo p99 of
-8.5 ms against 20.6 ms beside a streaming pane.
+It used to be a tmux control client per _session_, with tmux's windows,
+panes, status line, popups, menus, prompts, choose-tree and copy mode drawn
+by DevHub as tmux's (phases 3 and 4, below); and before that one xterm.js per
+tmux client. Both are gone: Step 3 of `docs/decisions/layout.md` made the
+layout DevHub's, and what DevHub drew of tmux's went with it.
 
 ### The engine: libghostty-vt
 
@@ -225,7 +220,7 @@ Why libghostty-vt, in the order that decided it:
    come from its render state (xterm.js has them only through
    `_core._inputHandler`); OSC 8 hyperlinks are readable per cell; semantic
    prompts (OSC 133) are tracked and `select_output` selects one command's
-   output — the prefix+y / Y copy in the person's tmux.conf; selection
+   output (a whole command's output, copied in one gesture); selection
    gestures (word, line, between) are the library's; the mouse encoder
    follows the pane's modes; snapshots serialise a pane's whole state.
    With xterm.js headless every one of those is DevHub code or a private
@@ -253,8 +248,7 @@ Not deciding factors: key encoding (in control mode keys reach the program
 through `send-keys`, which tmux encodes for the pane — Kitty keyboard
 included); Kitty graphics (not in a freestanding wasm build, and only
 reachable through tmux's `allow-passthrough` in any case); reflow (tmux reflows; DevHub resyncs a
-resized pane with `capture-pane`); search (not in the 1.0 ABI; DevHub's
-copy mode searches the pane's text itself).
+resized pane with `capture-pane`); search (not in the 1.0 ABI).
 
 ### Where the wasm comes from
 
@@ -298,7 +292,7 @@ cell is measured on the zoomed device pixels (`devicePixelRatio` × zoom),
 rounded once there, as it is when the window moves to a denser screen —
 which is also how the surface learns of it (`syncDensity`: a `resolution`
 query, and asked again before every fit). The pane's view keeps its window
-size, so it holds fewer cells at a larger zoom, and tmux is told the new
+size, so it holds fewer cells at a larger zoom, and the PTY is told the new
 size as on any resize. The Agents page and the Sidebar are not zoomed.
 
 `[appearance] terminal_font_thicken = true` (Settings > Agent panes, "Thicken
@@ -316,11 +310,11 @@ the line height, floored, with the extra shared above and below the box
 (`cellMetrics`). Measured under Xvfb at `devicePixelRatio` 2 with Source
 Code Pro 12 and a line height of 1.1, from screenshots, in device pixels:
 
-|                            | row | capitals: above / below | `gjpy`: above / below |
-| -------------------------- | --- | ----------------------- | --------------------- |
-| xterm.js (WebGL)           | 33  | 12 / 5                  | 10 / 0                |
-| this painter, before       | 32  | 7 / 9                   | 5 / 3                 |
-| this painter now           | 33  | 8 / 9                   | 6 / 3                 |
+|                      | row | capitals: above / below | `gjpy`: above / below |
+| -------------------- | --- | ----------------------- | --------------------- |
+| xterm.js (WebGL)     | 33  | 12 / 5                  | 10 / 0                |
+| this painter, before | 32  | 7 / 9                   | 5 / 3                 |
+| this painter now     | 33  | 8 / 9                   | 6 / 3                 |
 
 The glyphs themselves were the same size in all three (capitals 16 device
 pixels, the advance 7 px). The row was not: the line height used to become
@@ -331,229 +325,167 @@ em under the font's own baseline for Source Code Pro (2 px at 12 px; 2.45
 at 15): its descenders touched the row below. Here the capitals are
 centred in the row.
 
-### Where the client runs
+### Where the view runs
 
-A surface's attach asks main for a control client; main resolves the exact
-session and runs the client in the pty host (`main/ptyHost/`,
-`docs/process-model.md`) — the attach argv with `-C`, on pipes, and over SSH
-with `ssh -T` rather than `-tt`, since a terminal would echo the commands
-and cut them at its line length. Nowhere else: there is no client in main
-any more, so an attach the host cannot take is refused as
-`pty_unavailable`.
+A surface's attach asks main for a view of its page's PTY; main resolves
+the PTY (`page:<tree>:<id>`) and the pty host opens the view on its
+machine's stream, starting the stream if it is not running — over SSH with
+`ssh -T` rather than `-tt`, since a terminal would echo the commands and cut
+them at its line length. Nowhere else: an attach the host cannot take is
+refused as `pty_unavailable`, and a PTY that is not there is said as such.
 
-**When the pty host ends.** Its clients end with it; the sessions are
-tmux's and are untouched. Each surface that had a client there is told
-(`ended`, `host_restarted`) and attaches a new one 250 ms later, in a new
-host. A host that ends three times within a minute is not started again
+**When the pty host ends.** Its streams and views end with it; the PTYs are
+tmux's and are untouched. Each surface that had a view there is told
+(`ended`, `host_restarted`) and attaches again 250 ms later, in a new host.
+A host that ends three times within a minute is not started again
 (`PtyHostClient`, `MAX_RESTARTS`): the surfaces say "DevHub's terminals have
 stopped", calmly, with the reason folded under it and one action, **Restart
 Terminals**, which is also the command line's `restart_terminals` ("Restart
 Terminals"). It forgets those ends, ends whatever host there is (its exit
 then is not counted), and tells every page (`TERMINAL_CHANNELS.revived`):
-each surface without a client attaches again, in a new host, to the same
-session. Checked in the app (Xvfb) by killing the pty host from outside (`kill -9`):
-once, and the terminal was back on a new host by itself; three times in a
-row, and the failure was shown with its one action, which Tab reaches; then
-Restart Terminals: the terminal back on its session, the shell's screen and
-a variable set before the first kill as they were. The same action with a
-host running ends it and attaches again, and is not counted as a crash.
+each surface without a view attaches again, in a new host, to the same PTY.
+The same action with a host running ends it and attaches again, and is not
+counted as a crash.
 
 ### The surface
 
-Every terminal surface — a Workspace's, an Agent's — is
-`shell/terminal/control/ControlTerminalSurface.tsx` (`TerminalSurface` is
-its name for the pages that mount one).
+Every terminal surface is `shell/terminal/control/ControlTerminalSurface.tsx`
+(`TerminalSurface` is its name for the pages that mount one), drawing one
+terminal: its page's PTY.
 
-- **Drawing.** Each pane of the shown window is a grid of DevHub's
-  `GridPainter` (`shell/grid/painter.ts`) at the rectangle tmux's layout gives it
-  (`paneGrids.ts`): the pane's dirty rows from its engine, its styles as
-  highlights (faint ink is mixed half way to its ground, hidden ink is its
-  ground). Between panes tmux leaves one cell; a hairline runs down its
-  middle, traced cell by cell over the gaps so lines meet where a line ends
-  on another (a T) and where four panes meet (a +). With more than one pane
-  shown, the active one is outlined by the separators on its sides
-  (`paneOutlines`): those stretches are drawn 2 px in the colour
-  `pane-active-border-style` gives it (60% on the ground), expanded at that
-  pane, and not drawn again as hairlines; tmux's default is green, yellow
-  in a mode and red while the panes are synchronized. Each stretch runs on
-  to the middle of the gap at the pane's corner, so the corners are square
-  and the hairlines that continue past them (a T, a +) start there. Square,
-  not rounded: a separator that goes on past a corner passes through the
-  corner's point, so a rounded outline left a hairline stub beside its
-  curve. A side on the window's edge has no separator and no outline, as in
-  tmux. While `synchronize-panes` is on (`pane_synchronized`), every pane
-  that takes the keys is outlined too, the others dashed: what is typed
-  reaches all of them, which tmux's own border never showed. Hairlines and
-  outlines are opaque mixes on the ground, so a crossing is not darker.
-  The theme's colours are sent to the engines (the 16 ANSI colours, the
-  cube and the greys), and its foreground and background are the painter's
-  defaults. Each pane is an opaque canvas: text on a canvas with alpha is
-  set grayscale (on macOS without CoreText's font smoothing, thinner and
-  lighter than xterm.js', which draws its glyphs on their ground); see
-  `painter.ts`.
-- **Cursor.** The active pane's cursor takes the program's shape
-  (`DECSCUSR`) and colour (OSC 12, until OSC 112), else the theme's
-  `cursor`; a block shows the text under it painted as the row paints it,
-  in the theme's `cursor_text`, as Ghostty and xterm.js draw it — the
-  pane's cells around it drawn again (`paintCursorInk`, `grid/cursorInk.ts`),
-  placed on the text inside the block and cut by it,
-  never a copy of the character carried by the cursor: while copy mode's
-  glide moves the pane's text under a still cursor, the ink moves with the
-  text (`followInk`, the canvas's own `translateY(-off)`), and in a pane
-  that moves the cursor rides the pane's content. Without the keyboard it is a hollow
-  block. (It was a `difference` blend of `cursor` over the text: neither
-  colour showed, a dark cursor on a light ground came out light grey.)
-- **Keys.** By tmux's names (`controlKeys.ts`), so the prefix and the
-  bindings are tmux's; Option is Meta per `mac_option_is_meta`, by the
-  physical key through the layout (`TerminalKeys`; "The Option key" above). Text an IME commits, and a dead key's character, go to the
-  active pane as bytes, once per commit; while an IME composes, its preedit
-  is drawn at the cursor, underlined, each character on the cells it will
-  take (`grid/ime.ts` and the painter's `paintPreedit`), and the IME's candidates open after it. The cursor it is drawn
-  at is the one the pane will have once the commits before it are echoed
-  (`preedit.ts`): a Japanese IME left unconverted commits by itself on the
-  next key (`compositionend`, then `compositionstart` in the same tick),
-  long before the program's echo comes back through tmux, and the new
-  preedit used to sit over the committed text, where it began, for the
-  whole composition. Each commit now moves the anchor on by the cells its
-  text takes (a wide character two, wrapping at the pane's edge); a frame
-  whose cursor reaches a predicted end confirms it, one still between the
-  commit's start and its end is the echo on its way (the preedit never goes
-  back), one anywhere else is the program's and is taken, and a prediction
-  nothing confirms is dropped after half a second, as it is when a key
-  (Backspace, Return) goes to the pane. While composing, the preedit and
-  the textarea follow every move of the cursor, and every composition event
-  places them synchronously, in its own handler, before Chromium reports
-  the textarea's bounds. The textarea is the preedit's twin
-  (`grid/imeTextarea.ts`): on the anchor, one
-  unwrapped line in the grid's font spaced onto the preedit's cells, its
-  caret at offset 0 between compositions, so the candidate window opens
-  at the clause converted. It used to be a pixel wide after the preedit
-  and, without `white-space: pre`, wrapped its text a character a line:
-  the rects macOS asked for were rows below the preedit. A paste is a terminal's: "Paste", below.
-  Keys typed while a client is being attached are held for it.
-- **Mouse.** A click selects its pane; a pane whose program asked for SGR
-  mouse reports gets presses, releases, drags (1002/1003) and the wheel.
-  The left button selects text and opens links: "The mouse: selection and
-  links", below. Scrolling back through history is copy mode's (phase 3).
-- **Connection.** A session that ended is made again every time, and said to be disconnected only when one made
-  again ends within 3 s with nothing typed (a key or a paste, not the
-  stream); Retry and every connect put the keys in the terminal when it is
-  on screen and nothing outside it has them. A surface never shown is not
-  attached; a hidden one tells its client, which stops sending rows. An
-  attach refused as stale (`stale_target`: a newer attach for the same
-  terminal, the page's clients released as it loaded, a provider operation
-  cancelled under it) while the surface still wants a client is made again
-  by itself, up to three times (`retriesAttach`): it used to stop at "The
-  terminal target is stale." until Retry was clicked.
-- **The window tabs** (`WindowStrip.tsx`, its look `tabs.css` alone; the
-  phase 4 mock A, "a pill in the pond"): no line under the panes, 4px of
-  space; the active window a faint pill (foreground 10%) with its name bold,
-  the rest at 55%; the index a keycap; names in the UI font. Everything is
-  tmux's, as data (`ptyHost/control/statusLine.ts`), never painted cells:
-  each window's `window-status-format` (`-current-format` for the active one)
-  expanded per window, a leading `#I` cut out as the keycap and the padding
-  trimmed, `#[...]` kept as the runs' styles; `window-status-current-style`
-  (the person's `bold`) as the tab's; `window_bell_flag` a dot in the
-  theme's red (or the colour `window-status-bell-style` names),
-  `window_activity_flag` a dot in the ink, `window_zoomed_flag` a corner
-  mark; `status-left` / `status-right` at the ends; `status-justify` and
-  `status-position` (top puts the line above the panes) place it, `status
-off` hides it. A `refresh-client -B` subscription to every window (`@*`)
-  and one to the status line keep it: tmux checks once a second and sends
-  only a change, which carries what `%window-*` notifications do not
-  (`pane_current_command`, a bell). When the tabs do not fit, the inactive
-  ones farthest from the active one fold to their keycap, which keeps its
-  dot on its shoulder; past that, the row fades at its ends with the active
-  one in view. Windows are chosen with tmux's keys; a click selects one too
-  (as tmux's own status line does) and keeps the keys in the terminal, and a
-  right-click opens tmux's window menu. Checked in the app with the
-  person's tmux.conf, Min Light and Min Dark: five windows and a split, a
-  bell and activity arriving live, a zoom, 370 px wide, a theme switch, and
-  `status-position top` / `status-justify left` / a `status-right` set live.
-- **An SSH host** (checked against a local sshd, DevHub's tmux 3.7c
-  installed on the host as it is for any host): the control client runs as
-  `ssh -T <host> -- … tmux -C attach-session`, typing and splits as here.
-  With the connection killed on the host's side, the surface attaches a new
-  control client by itself. Seen on the way: a host
-  whose non-interactive shell has no UTF-8 locale (no `AcceptEnv LANG`)
-  gets tmux's answers with DevHub's field and record separators turned into
-  `_`, and every listing fails as "an unterminated record"; macOS's
-  `SendEnv LANG LC_*` and Debian's `AcceptEnv` make that rare, but it is
-  not DevHub's to rely on, so every tmux DevHub runs is told UTF-8 with
-  `-u` (both paths, here and on hosts).
-
-Measured in the app (Xvfb, the person's tmux.conf, zsh, a busy 4-core
-machine at load 6): key to paint p50 6.3 ms, p90 9.0 ms, max 17.3 ms over 40
-keys (keydown to the painter's first glyph after it).
+- **Drawing.** The terminal is one grid of DevHub's `GridPainter`
+  (`shell/grid/painter.ts`) filling the surface (`terminalView.ts`): the
+  dirty rows from the view's engine, its styles as highlights (faint ink is
+  mixed half way to its ground, hidden ink is its ground). The theme's
+  colours are sent to the engine (the 16 ANSI colours, the cube and the
+  greys), and its foreground and background are the painter's defaults. The
+  grid is an opaque canvas: text on a canvas with alpha is set grayscale (on
+  macOS without CoreText's font smoothing, thinner and lighter than
+  xterm.js', which draws its glyphs on their ground); see `painter.ts`.
+  Splits, tabs and their borders are the layout's, drawn by DevHub around
+  the surfaces (`docs/decisions/layout.md`).
+- **Cursor.** The cursor takes the program's shape (`DECSCUSR`) and colour
+  (OSC 12, until OSC 112), else the theme's `cursor`; a block shows the
+  text under it painted as the row paints it, in the theme's `cursor_text`,
+  as Ghostty and xterm.js draw it — the cells around it drawn again
+  (`paintCursorInk`, `grid/cursorInk.ts`), placed on the text inside the
+  block and cut by it, never a copy of the character carried by the cursor.
+  Without the keyboard it is a hollow block.
+- **Keys.** By name (`controlKeys.ts`), encoded for the program by tmux
+  (`send-keys`); Option is Meta per `mac_option_is_meta`, by the physical
+  key through the layout (`TerminalKeys`; "The Option key" above). DevHub's
+  own sequences (`<D-q>…`, `docs/keybindings.md`) are taken before the
+  program sees a key of them. Text an IME commits, and a dead key's
+  character, go to the program as bytes, once per commit; while an IME
+  composes, its preedit is drawn at the cursor, underlined, each character
+  on the cells it will take (`grid/ime.ts` and the painter's
+  `paintPreedit`), and the IME's candidates open after it. The cursor it is
+  drawn at is the one the terminal will have once the commits before it are
+  echoed (`preedit.ts`): a Japanese IME left unconverted commits by itself
+  on the next key, long before the program's echo comes back, so each
+  commit moves the anchor on by the cells its text takes (a wide character
+  two, wrapping at the edge); a frame whose cursor reaches a predicted end
+  confirms it, one still between the commit's start and its end is the echo
+  on its way, one anywhere else is the program's and is taken, and a
+  prediction nothing confirms is dropped after half a second. The textarea
+  is the preedit's twin (`grid/imeTextarea.ts`), so the candidate window
+  opens at the clause converted. A paste is a terminal's: "Paste", below.
+  Keys typed while a view is being attached are held for it.
+- **Mouse.** A program that asked for SGR mouse reports gets presses,
+  releases, drags (1002/1003) and the wheel. The left button otherwise
+  selects text and opens links: "The mouse: selection and links", below.
+- **Connection.** A PTY whose program ended says so (`ended`), and the
+  page's layout decides what follows; a view that could not be opened
+  is said with the reason and Retry. A surface never shown is not attached;
+  a hidden one tells its view, which stops sending rows. An attach refused
+  as stale (`stale_target`) while the surface still wants a view is made
+  again by itself, up to three times (`retriesAttach`).
+- **An SSH host**: the machine's stream runs as `ssh -T <host> -- … tmux
+-C attach-session`, typing as here. With the connection killed on the
+  host's side, the surfaces attach again by themselves. Every tmux DevHub
+  runs is told UTF-8 with `-u` (here and on hosts): a host whose
+  non-interactive shell has no UTF-8 locale otherwise gets tmux's answers
+  with DevHub's field and record separators turned into `_`.
 
 ### Paste
 
 Cmd+V and the Edit menu's Paste are one command (`editingCommands.ts`): a
 `paste` event on the surface's textarea, whose text the page sends as it is
-(`{ kind: "paste", text }`, up to 16 MiB). The pty host's client
-(`ControlClient.#paste`) pastes it as tmux pastes its own `]`:
+(`{ kind: "paste", text }`, up to 16 MiB). The view pastes it as tmux pastes
+its own `]` (`pasteSends`, `pty/tmux/input.ts`):
 
-- **The tmux buffer.** `set-buffer -b devhub-paste-<pid>-<n> -- "…"`, the
-  text double-quoted with tmux's escapes (`quoteData`: `\n`, `\e`, octal,
-  `$` escaped), 64 Ki characters a line (`set-buffer -a` after the first),
-  then `paste-buffer -p -d -b … -t %<pane>`. All of it is written at once,
-  in order, so a key typed after the paste reaches the pane after it; tmux
-  answers the client's other commands between the chunks (a 1 MB paste is
-  pasted whole, in one bracket, while the page goes on being drawn). `-d`
-  deletes the buffer once pasted, and a paste that failed (the pane went)
-  deletes it after: nothing pasted lingers in `list-buffers`. A
-  `devhub-paste-` buffer is never copied to the clipboard
-  (`%paste-buffer-changed`, below).
+- **The tmux buffer.** A buffer of its own (`devhub-paste-<random>`), the
+  text in chunks, then `paste-buffer -p -d -b … -t` the PTY. All of it is
+  written at once, in order, so a key typed after the paste reaches the
+  program after it. `-d` deletes the buffer once pasted: nothing pasted
+  lingers in `list-buffers`.
 - **Bracketed paste.** `-p`: tmux sends `ESC [200~ … ESC [201~` around it if,
-  and only if, the pane's program asked (`DECSET 2004`) by tmux's own record
-  of the pane, as a terminal does. A shell with bracketed paste runs nothing
-  until Return; Claude Code's and Codex's TUIs take the text as one paste,
-  and so does an editor in the pane that asked for it (Vim's, Neovim's).
+  and only if, the program asked (`DECSET 2004`), as a terminal does.
 - **Line breaks.** CR LF is one break; tmux turns each LF into the CR that
-  Return types (no `-r`). tmux (3.5 on) shows any other control character
-  pasted as `^X`, so pasted text cannot end a bracket early or drive the
-  program with an escape sequence.
-- **synchronize-panes**: the paste goes to each of the window's panes that
-  has it, as typing does.
-- **A prompt, a chooser or a popup** open takes the paste instead, as it
-  takes keys: a prompt its text up to the first line break; a popup bytes
-  to its pty, bracketed by the popup's own screen's 2004.
+  Return types (no `-r`). tmux shows any other control character pasted as
+  `^X`, so pasted text cannot end a bracket early or drive the program with
+  an escape sequence.
 
-Before, the page wrapped the markers itself by its own engine's 2004 and sent
-the paste as `send-keys -H` hex, 1 KiB a command: a paste over 1 MiB was
-refused at the IPC, a pane whose engine had not caught up was pasted
-unbracketed, and a tmux prompt over a bracketing pane got nothing (its text
-stopped at the ESC).
+### Broadcast
+
+A tab can **broadcast**: what the person types in one of its terminals is
+written to all of them (`pane broadcast on|off|toggle [--tab N]`,
+`toggle_broadcast`; tmux's synchronize-panes).
+
+- **The state is the tab's** (`LayoutTab.broadcast`, `model/layoutTree.ts`),
+  off by default and of this run only: a layout read back at launch has it
+  nowhere. It is turned on only in a tab that has a terminal, and stays on
+  until it is turned off, whatever comes and goes; with one terminal left
+  it is still on, and still shown.
+- **Who receives**: the terminals that are the top page of a pane of that
+  tab (`broadcastReceivers`), a zoomed tab's hidden ones too, as tmux. A
+  terminal under another page (a stack) does not, and no other kind of
+  page sends or receives: an Agent's conversation, an Editor, a browser.
+  A terminal that exits, a pane added, closed or moved in or out simply
+  joins or leaves.
+- **What is sent**: what the person types into a terminal's view — keys,
+  a paste, text no key carried (an IME's commit). Not a mouse report, a
+  resize or the wheel (they are about one view), not DevHub's own keys
+  (the prefix's chords and the scrollback mode never reach a program),
+  and not what a CLI or an Agent writes (`term type`, `term keys`, `term
+paste`): that goes to the pane it names.
+- **Where**: one place. A view writes the person's input through
+  `PtyView.#typed` (`ptyHost/ptyView.ts`), and the pty host writes it to
+  the view's PTY or, when that PTY is in a set main told it (`broadcast`,
+  `ptyHost/protocol.ts`; the sets follow the layout, `appController.ts`),
+  to every PTY of the set, each encoded by its own server (a paste is
+  bracketed for the programs that asked). A PTY of the set whose machine
+  has no stream open is said on the typing terminal, never dropped.
+- **Seen**: every other receiving card has its edge in the warning tone and a
+  mark in its handle (at rest too; a press turns the broadcast off), and
+  the tab has the mark in the strip (`docs/design-language.md`, "Terminal
+  pane"). `pane list` says `broadcast` on each receiving pane and on its
+  tab's line.
+- An Agent that asks to turn it on over the person's panes is asked for
+  as any act in a pane that is not its own.
 
 ### When keys stop reaching a terminal
 
 `devhub --tell debug keys` prints the last keys and where each went, from
 three rings merged by time (`model/keyTrace.ts`): the page's (each keydown a
-terminal took or let go, composition and blur), the pty host's
-(the holder a key waited in — bindings not read yet, a popup opening, a
-binding being worked out, display-panes, a chooser, a menu, a prompt, a
-popup, the prefix — the `send-keys` line sent and tmux's `%end` or
-`%error`) and main's. Keys are named (`C-b`, `Enter`); a
-printable key is kept as `printable` and text by its length, so a dump never
-holds what was typed. Run it the moment keys stop working and send it with
-the report. It is the person's: refused to an Agent.
+terminal took or let go, composition and blur), the pty host's (the
+`send-keys` line sent and tmux's answer) and main's. Keys are named (`C-b`,
+`Enter`); a printable key is kept as `printable` and text by its length, so
+a dump never holds what was typed. Run it the moment keys stop working and
+send it with the report. It is the person's: refused to an Agent.
 
-### When typing reaches tmux but nothing new is drawn
+### When typing reaches the program but nothing new is drawn
 
-The pty host sends a page at most four pane frames it has not acknowledged
-(`MAX_UNACKED`, `controlClient.ts`); the page acknowledges each frame it
-draws (`shell/terminal/control/frameAcks.ts`). Each control client numbers
-its frames from 1, so the page counts afresh at every attach: a count kept
-from the last client was ahead of every frame of a new one — a session ended
-by its last window's exit and made again, the pty host restarted, an SSH host
-reconnected — and nothing was acknowledged again. The terminal drew its
-first few frames, then nothing (a character typed, then no more; a new
-split never showed its prompt), while every key and binding still reached
-tmux. An ack owed while no client is attached is sent once one is, and one
-is sent even when drawing a frame throws. The pty host waits on a page's
-ack for at most `ACK_STALL_MS` (1 s), then sends on, and says so in the key
-trace (`… acknowledged no frame for 1000 ms … sending on`): such a line in
-`devhub --tell debug keys` is the page losing count.
+A view sends its page at most four frames it has not acknowledged
+(`MAX_UNACKED`, `ptyView.ts`); the page acknowledges each frame it draws
+(`shell/terminal/control/frameAcks.ts`). Each view numbers its frames from 1,
+so the page counts afresh at every attach: a count kept from the last view
+would be ahead of every frame of a new one, and nothing would be
+acknowledged again. An ack owed while no view is attached is sent once one
+is, and one is sent even when drawing a frame throws. A view waits on a
+page's ack for at most `ACK_STALL_MS` (1 s), then sends on, and says so in
+the key trace (`… acknowledged no frame for 1000 ms … sending on`): such a
+line in `devhub --tell debug keys` is the page losing count.
 
 ### Against the xterm.js path it replaced
 
@@ -614,511 +546,115 @@ measured before anything is changed.
   composite on the GPU.
 - `faint` is drawn mixed, not with a font weight.
 
-### Handoff: where phases 3 and 4 start
-
-**State (phases 3 and 4 done but for what is listed below).**
-Everything tmux does not draw for a control client is now DevHub's (below,
-"What waits on a control client"): `display-popup` (with `-e`, `-b none`
-and the mouse), `command-prompt`/`confirm-before`, `display-menu` and the
-right-click menus, `choose-tree`/`find-window`/`display-panes`, and copy
-mode with the person's copy-mode-vi table, search, prefix+y / Y and the
-clipboard. Each look is one CSS module of tokens after the mock
-(`popup.css`, `prompt.css`, `menu.css`, `chooser.css`, `copyMode.css`). The
-pattern every piece follows: DevHub draws and edits, tmux decides — formats
-are expanded by `display-message -p`, a prompt's answer is typed into tmux's
-own prompt (the binding rerun with `-b`), any other command text is run
-through `confirm-before -b … ; send-keys y` so it answers once, a binding
-DevHub draws arrives whole as `KeyRoute.own` and `#dispatch` decides what it
-is. Still refused: `choose-buffer`, `choose-client`, `customize-mode`, and a
-binding that holds a waiting command beside others (not one command, not an
-`if-shell -F`).
-
-Open, in order:
-
-- **Phase 4** is done: the tabs (mock A, above, "The window tabs"), and the
-  xterm.js path, the pty clients of the pty host and the
-  `tmux_control_mode` key deleted together.
-- **The GPU process's compositing** (36–40 % under Xvfb) and the in-app
-  `cat` time are to be measured on the Mac (see "Throughput, profiled").
-- Smaller: the mock's
-  0.4 s flash on a prompt-mark copy, choose-tree's tags, sort and `-F`, the `#{mouse_word}` items of
-  the pane menu.
-- `pnpm install` writing `node-pty: set this to true or false` into
-  `pnpm-workspace.yaml`: checked on main with pnpm 11.20.0 and an empty
-  store — a fresh install writes nothing since 0bbbc5c2 (`allowBuilds:
-node-pty: false` is pnpm 11's format); without that line it writes the
-  placeholder. A checkout from before 0bbbc5c2 still does.
-
-- **Popups.** A popup's command runs as the popup's pane's: `$TMUX_PANE`
-  and "the current pane" are the pane that opened it, which is what the
-  person's `bind m` (`tmux move-pane` with no `-s`) relies on. Settled by
-  experiment (tmux 3.7c, a server of its own): run in a temporary window or
-  a session of its own, the command's tty is that pane's, and tmux takes
-  the pane whose tty a client is on as "the current pane" before
-  `$TMUX_PANE` — `list-windows` listed the popup's session and
-  `move-pane -t :2` failed, `TMUX_PANE` overridden or not. Run in a pty of
-  DevHub's own, which is no pane's, with the opener's `TMUX` and
-  `TMUX_PANE` in its environment — what tmux's own popup job is — tmux
-  falls back to `$TMUX_PANE`: `list-windows` listed the opener's windows
-  and `move-pane -t :2` moved the opener. So the pty host runs the popup's
-  command itself (on a host, in a pty there: `ssh -tt`), in the opener's
-  directory (`-d`, else `pane_current_path`), and the page draws it as a
-  float with an engine of its own. The guard (`keyGuard.ts`) already knows
-  which binding was pressed and its command; that is where a popup would
-  be started instead of refused. The look is mocked (`phase3/mock.html` in
-  the work's scratch area, sent for review) and waits for the person.
-- **Menus, prompts, confirm-before.** The binding's command is known at
-  the guard; DevHub draws the menu or prompt (mock first, Japanese
-  annotations) and runs the chosen item, or the prompt's template with
-  `%%` filled, as a command of the control client.
-- **Choose-tree / w / s.** `list-sessions`, `list-windows -a` and
-  `list-panes -a` give the tree; DevHub draws it and runs `switch-client`
-  / `select-window` / `select-pane`.
-- **Copy mode.** DevHub-side, on the engine's scrollback (each pane keeps
-  2000 lines; `capture-pane -S -` gives the rest). The person's
-  copy-mode-vi table (`list-keys -T copy-mode-vi`) says what each key does;
-  the libghostty-vt selection API (word, line, `select_output` by OSC 133
-  marks) carries the y / Y copies. `%paste-buffer-changed` is where a
-  copy that tmux made (`copy-pipe`, `load-buffer -w`) reaches the system
-  clipboard.
-- **Tabs (phase 4).** Done: "The window tabs", above.
-
 ### The mouse: selection and links
 
-**Who takes the left button** (`selection.ts`'s `routeMouse`, in order):
+**Who takes the left button** (`selection.ts`'s `routeMouse`):
 
 1. Shift or Option held: DevHub's own selection, whatever else would take
    it, as in iTerm and Ghostty (Shift-click with a selection there extends
    it).
 2. A program that asked for the mouse (vim's `mouse=a`, `less --mouse`,
    htop): its SGR reports, presses, drags and releases.
-3. With tmux's `mouse` on, a gesture tmux binds in the table it would look
-   in (copy mode's while the pane is in it, else root): tmux's, as for a
-   normal client. The pty host reads `#{mouse}` and which of
-   `MouseDown1Pane`, `MouseDrag1Pane`, `MouseDragEnd1Pane`,
-   `DoubleClick1Pane`, `TripleClick1Pane` each table binds with the other
-   bindings (`list-keys`), and sends that in the layout (`MouseBindings`).
-4. Anything else: DevHub's own selection.
+3. Anything else: DevHub's own selection.
 
-So with the person's tmux.conf (root `MouseDrag1Pane` unbound, root
-`DoubleClick1Pane`/`TripleClick1Pane` bound to `copy-mode -H ; send -X
-select-word`/`select-line`, copy-mode-vi `MouseDragEnd1Pane` unbound): a
-drag over a shell is DevHub's selection; a double- or triple-click enters
-copy mode with tmux's word or line selected (copied with `y`, as the
-config's comments say); in copy mode a drag is tmux's selection, which
-stays after the button is let go. With `mouse off`, or tmux's defaults
-unbound, every gesture is DevHub's.
-
-**tmux's gestures with the mouse's position.** A command a control client
-sends has no mouse event, and tmux's copy mode takes the position from it
-(`window_copy_move_mouse`, `window_copy_start_drag`). So the pty host runs
-the binding's commands one at a time (`#mouseRun`, `mouseCopy.ts`): an
-`if-shell -F` decided at the mouse's pane, `send-keys -M` handed to the
-copy mode's binding, and before a copy-mode command (`send -X select-word`)
-the copy cursor moved under the mouse — `cursor-up`/`-down` to its row,
-then `cursor-left`/`-right` along it, counted on the copy view's cells as
-tmux's grid reader steps over a wide character's halves (`cursorSteps`).
-`begin-selection` and `copy-mode -M` start a drag: the cursor to where the
-press was, `begin-selection`, and every move after it puts the cursor
-under the mouse until the release, which runs `MouseDragEnd1Pane` if bound.
-A drag held past the pane's top or bottom moves the cursor one row beyond
-it every 50 ms (tmux's repeat), which scrolls the view as tmux's own drag
-does. tmux's selection, its copy-mode keys and its paste buffer stay one
-thing. Not done: a drag that goes on by words after a double-click in copy
-mode (tmux's `SEL_WORD` drag) selects by characters.
-
-**DevHub's own selection** (`selection.ts`) is on the cells the page draws
-— the pane's rows, or its copy view's — drawn over them as copy mode's
-selection is (`setMarks`, the theme's selection colour, cell for cell; no
+**DevHub's own selection** (`selection.ts`) is on the cells the page draws,
+drawn over them (`setMarks`, the theme's selection colour, cell for cell; no
 DOM selection). A drag selects from cell to cell, a double-click a word (a
-run of word characters, of blanks, or one of Ghostty's boundary
-characters ``\t'"│`|:;,()[]{}<>$``), a triple-click a line; a wide
-character is taken whole at either edge, and a word or line goes on across
-a soft wrap (the frames say which rows wrap, `VtRow.wrapped`). Its text is
-each wide character once, wrapped rows joined, other rows ending in a
-newline with trailing blanks dropped. It goes when a key is typed for the
-program, a click elsewhere, the pane leaving copy mode or changing size, or
-the program rewriting its text (a row redrawn with the same text keeps it).
-The pane going into copy mode keeps it, on its text: a drag over a shell
-and then the wheel, which enters copy mode and scrolls, used to leave it at
-its screen rows over whatever scrolled under them, and now it is put on the
-lines of the mode's history the live screen is (row `y` is line
-`history + y`, the screen being the foot of the history when the mode
-begins; `inHistory`), drawn wherever the picture shown has those lines
-(`Marks.lines`, `pictureTop`) and moving with them as tmux's selection
-does. One made in copy mode (Shift-drag, or with copy mode's mouse
-unbound) is on the history's lines from the start. Its text is read from
-the lines the page drew while it was kept (`HistoryLines`), so a line that
-was never shown (jumped over with `g`) copies as blank. Nothing of it
-reaches the program or tmux. The page
-has the screen, not the history: a drag past the top of a shell's pane
-(not on the alternate screen) puts the pane in copy mode and goes on as
-tmux's drag from where it began, scrolling back as it is held there.
+run of word characters, of blanks, or one of Ghostty's boundary characters
+``\t'"│`|:;,()[]{}<>$``), a triple-click a line; a wide character is taken
+whole at either edge, and a word or line goes on across a soft wrap (the
+frames say which rows wrap, `VtRow.wrapped`). Its text is each wide
+character once, wrapped rows joined, other rows ending in a newline with
+trailing blanks dropped. It goes when a key is typed for the program, a
+click elsewhere, the terminal changing size, or the program rewriting its
+text (a row redrawn with the same text keeps it). Nothing of it reaches the
+program.
 
 **Copying.** Cmd+C (the Edit menu's Copy, aimed at the terminal's
-textarea), and Ctrl+Shift+C on Linux, where Ctrl+C is the program's: DevHub's
-selection through `writeClipboard`, or, in copy mode, tmux's
-(`copy-selection-no-clear`, then the buffer).
+textarea), and Ctrl+Shift+C on Linux, where Ctrl+C is the program's:
+DevHub's selection through `writeClipboard`. A program's own copy (OSC 52)
+reaches the clipboard through the machine's stream (`docs/clipboard.md`).
 
 **Links.** The engine reads each cell's OSC 8 link
 (`ghostty_grid_ref_hyperlink_uri`, only on rows whose `ROW_DATA_HYPERLINK`
 says so) and interns it; a row carries its cells' ids (`VtRow.links`) and a
-frame the URI of every id its rows use (`VtFrame.links`) — every one, not
-only new ones, since a pane's grid comes from its engine or its copy
-view's, whose ids differ. (A whole read, `all`, sends every style again for
-the same reason.) The pointer over a link underlines it, cell for cell,
-shows the hand and puts the URI in the tooltip; Cmd+click (Ctrl+click on
-Linux) opens it through `openLink`, whoever has the mouse. A plain
-click never opens: a click in a terminal is for the program or the
-selection, and an accidental open of a link someone printed is worse than
-a modifier. Text that is a URL without OSC 8 (`http(s)://`, `mailto:`,
-`ftp://`, `www.`) is found on its line, whole across a soft wrap, by the
-rule every surface finds a URL by (`model/urlText.ts`; agent-gui.md, "URLs
-in the text"): without the sentence's trailing punctuation, an unopened
-`)`, or the Japanese or full-width bracket right after it, and is underlined
+frame the URI of every id its rows use (`VtFrame.links`). The pointer over a
+link underlines it, cell for cell, shows the hand and puts the URI in the
+tooltip; Cmd+click (Ctrl+click on Linux) opens it through `openLink`,
+whoever has the mouse. A plain click never opens: a click in a terminal is
+for the program or the selection, and an accidental open of a link someone
+printed is worse than a modifier. Text that is a URL without OSC 8
+(`http(s)://`, `mailto:`, `ftp://`, `www.`) is found on its line, whole
+across a soft wrap, by the rule every surface finds a URL by
+(`model/urlText.ts`; agent-gui.md, "URLs in the text"), and is underlined
 while Cmd (Ctrl) is held over it, as in Ghostty and iTerm. Only `http`,
 `https`, `mailto` and `ftp` are handed to the system; anything else (a
 `file:` link, a scheme some app registered) could open or run something
 from text a program printed, and is refused with a notice.
 
+**File paths.** A word of the output that could name a file is found by
+the rule the conversation reads paths by (`shell/conversation/textLinks.ts`:
+`src/a.ts:12:5`, `~/notes.md`, an absolute path), and main says whether it
+names one, against the terminal's own directory on its machine (an Agent's
+terminal: the Agent's folder; a shell in a container names none). One that
+does is underlined while Cmd (Ctrl) is held over it, and Cmd+click opens it
+at its position by the ordinary opens rule.
+
+**Issue references.** `#128`, `repo#128` and `owner/repo#128` in the output
+are found by the grammar the conversation reads them by and resolved by the
+same rules (agent-gui.md, "Issue and pull request references open on
+GitHub"; `model/issueReferences.ts`), against the pane's Workspace's GitHub
+repository and the clones DevHub knows, which main says when Cmd (Ctrl) is
+first held over the output. What came before a number is the rows on the
+screen above it, then those under it: the page holds no more, and nothing
+further back is read. One that resolves is underlined while Cmd is held,
+its tooltip says `owner/repo#128` and the URL, and Cmd+click opens the
+github.com page through `openLink` as a URL written out is opened.
+
+**A glance.** Alt added to the click that opens (Cmd+Alt+click) opens the
+link over the terminal's own pane instead: an Editor window for a file, a
+browser view for a web page. Closing it (`<D-q>x`, `:q`) shows the terminal
+again, which kept running; `<D-q>d` moves it to a pane of its own
+([decisions/layout.md](decisions/layout.md), "The stack as a glance").
+
 **From the keyboard:** Cmd+Shift+O (Ctrl+Shift+O on Linux) opens the link
-at the cursor: the active pane's, or in copy mode the copy cursor's — move
-it there with copy mode's keys. Copy mode's rows are read with
-`capture-pane -M`, which drops the links, so there tmux is asked
-(`#{copy_cursor_hyperlink}`); a plain URL at the cursor is the fallback.
-(A command-line command would need the window's command registry to reach the
-terminal page; the chord is the surface's own.) Links under the pointer are
-not underlined in copy mode, for the same reason.
+at the cursor; a plain URL at the cursor is the fallback.
 
-Checked in the app (Xvfb, `deviceScaleFactor` 2, the person's settings.toml
-and DevHub tmux.conf, zsh), with xdotool's real button and modifiers:
-selections over shell output with CJK at both edges, Ctrl+Shift+C into the
-clipboard; a double- and triple-click entering copy mode with tmux's word
-and line; a drag in copy mode, one held past the bottom scrolling, and one
-past a shell's top going into the history; `less` (DevHub's selection),
-`less --mouse` and vim with `mouse=a` (theirs; with Shift DevHub's, the
-program's cursor not moved); the double and triple click unbound
-(DevHub's word and line, Shift-click extending); an OSC 8 link and a plain
-URL hovered and Ctrl+clicked, and Ctrl+Shift+O on the copy cursor.
+### The wheel
 
-### The wheel, drawn ahead
+A wheel over a program that asked for the mouse is its own (SGR wheel
+reports). Over any other program it scrolls the terminal's history: the
+page sends the notch's lines (`{ kind: "wheel", lines }`, `wheelLines.ts`)
+and the view moves its engine's viewport through the history the snapshot
+and the output gave it (`VtPane.scroll`); a key or a paste brings it back
+down to where the program writes. There is no copy mode: the history is the
+engine's, selected and copied as the screen is.
 
-What the person said: scrolling up in a terminal was one beat late. Each
-turn of the wheel went to tmux and back before anything moved: the page's
-message to the pty host, tmux's turn of the binding (a `confirm-before` and
-its typed `y`), copy mode's state and rows read back (`display-message`,
-`capture-pane -M`), the frame posted on the pty host's next flush, then the
-page's next animation frame. The first tick from the live screen did more:
-`if-shell`'s format decided, `copy-mode -e`, the pane's facts, a whole
-picture of the mode at its foot read and posted before the scrolled one.
-Measured on Xvfb (`deviceScaleFactor` 1, a pane of 800 coloured lines, a
-120 px notch), from the wheel event to the first frame the content moved
-in: 30–50 ms, two to four frames, in copy mode; 50–90 ms, four to six,
-for the tick into it. Per hop, in copy mode: 0.6 ms to the pty host, 5.5
-ms for tmux's turn, 0.6 and 1–2 ms for the state and the rows, 5–11 ms to
-the flush, 1–3 ms to the page, 6–13 ms to its frame.
-
-Now the page draws the scroll itself, in the frame the wheel comes in
-(`shell/terminal/control/copyAhead.ts`, `paneGrids.ts`'s `wheelAhead`),
-from lines of the pane's history tmux has sent it:
-
-- **Above the live screen** (`history`): once a pane's screen has stood
-  still for 150 ms the pty host reads its `#{history_size}` and the
-  `AHEAD_SCREENS` (2) heights of lines above it (`capture-pane -e`), as the
-  answer is read, so they are above the screen its engine has; they are
-  posted after that screen's frame. Output that scrolls the screen (the
-  engine's scrollback moves) says they are not above it any more, before
-  the frame that shows it, and they are read again once it stands still.
-- **Around copy mode's view** (`copy-mode`'s `lines`): every read of the
-  mode captures two of its heights above and below the view with it. The
-  mode's copy is frozen, so a line is the same line for as long as it is
-  open; the page keeps them until it closes.
-
-A wheel over a pane whose program does not take it is drawn ahead when the
-bindings say what tmux will do (`MouseBindings.wheel`): copy mode's
-`WheelUpPane`/`WheelDownPane` a plain scroll of `n` lines (`scaledWheel`),
-and, from the live screen off the alternate screen, the root table's
-`WheelUpPane` tmux's own into copy mode. The view's new place is tmux's
-(`history - scroll`, never past the top); if the page has every line it
-shows, the grid takes them, the mode's state is where tmux will put it,
-and the view glides there (`GridChanges.scrolled`). It is not drawn ahead
-— the page waits for tmux as before — with tmux's selection (it follows
-the copy cursor as the view scrolls), DevHub's own selection on the pane,
-a binding of the person's own, a scroll down to the mode's end (where
-`copy-mode -e` leaves it), or a line it does not have.
-
-The message carries the turn's number (`mouse`'s `wheel`). tmux runs the
-binding as before; each copy-mode state says the last numbered turn tmux
-had done when it was read, and the page passes over states and pictures
-older than the turn it drew (they are whole frames, so nothing is lost),
-and, until tmux is in copy mode, the live screen's frames (the pty host
-sends the next one whole). tmux's own state is then the picture already
-shown, and nothing slides; if tmux did otherwise (output came in between)
-the view slides from there to tmux's. A turn that left the pane out of copy
-mode is said by `wheel-done`, and the page slides back to the live screen.
-
-After: the content moves in the wheel's own frame, the tick into copy mode
-and every one in it, notches and a trackpad's fine deltas alike (the same
-measurement, twelve trials each). Checked end to end by
-`apps/desktop/test/app/terminal-scroll.mjs` ("moves in the frame it comes
-in", and every glide still one way, seamless and resting on tmux's view),
-by `copyAhead.test.ts`, and against a real tmux by
-`controlClient.real.test.ts` ("sends the lines above a live screen").
-
-### What waits on a control client, until DevHub draws it
-
-A control client cannot answer what tmux would draw for a normal one, and
-some of it waits on the client: a `display-popup` holds the client's
-command queue until its command exits (an fzf popup nobody can see never
-does), `display-menu` and `display-panes` take the next key, and a
-`command-prompt` or `confirm-before` waits for an answer typed into a prompt
-that is never shown; every command DevHub sends after it waits too. Copy
-mode and the choosers do not wait, but take every key into a mode nobody
-sees.
-
-Phase 3 replaces this piece by piece. **`display-popup` is DevHub's now**
-(`main/ptyHost/control/popup.ts`): a binding that is one `display-popup`
-(as `list-keys` writes it, parsed by `tmuxCommand.ts`) is not sent; the
-pty host opens a pty of its own on the terminal's machine (`OpenSpec.popupLaunch`:
-`sh -c POPUP_SCRIPT`, planned by the machine as the control client is, so
-`ssh -tt` on a host) and runs the command there as tmux runs a popup's job:
-the opener's directory (`-d`, else `pane_current_path`), `TMUX` and
-`TMUX_PANE`, the session's `PATH` (else the server's), `default-shell -c`.
-`-w`/`-h`/`-x`/`-y` are placed against the client's size as tmux does
-(`C`, cells, percentages; `-y` is the last line), `-T` and `-d` are expanded
-by tmux, `-E`/`-EE` close it on exit, without them a key closes it once its
-command has exited, and `-B` drops the border. Its screen is an engine of
-its own (no scrollback); the page draws it as a float over the panes
-(`paneGrids.ts`, grid 1, z 50) in a frame whose look is `popup.css` alone,
-and while it is open every key is its, the prefix too. Checked in the app:
-the person's `bind m` (fzf over `tmux list-windows`, then `tmux move-pane
--t :N`) listed the opener's windows and moved the opener; on an SSH host the
-popup ran on the host with the opener as `TMUX_PANE`.
-`-e NAME=value` is put in the command's environment as tmux does (unexpanded;
-sent as `printf` escapes of `export` lines, so a value holds anything);
-`-b none` is no border, as `-B`; tmux's other border line styles and the
-`-s`/`-S` colours describe tmux's border characters, and DevHub's frame is
-`popup.css`'s, so they change nothing. While a popup is open the mouse is its
-as the keys are: a press, release or wheel inside it is reported to its
-program when the program asked (SGR), and nothing reaches the panes. Seen on
-the way:
-a host's pane found the host's own `tmux` on its PATH, not DevHub's (on the
-test host a 3.4, which cannot talk to the 3.7c server), in a popup and in a
-pane alike; a pane's `tmux` is now DevHub's ("DevHub's tmux", above).
-
-**Asked from a shell.** A command typed in a pane (`tmux display-popup
--E htop`), a popup's (`tmux command-prompt`), a `run-shell` job's or a
-program's (`fzf --tmux` opens its list with `display-popup`) is not a key:
-tmux drew it for its current client, which is DevHub's control client,
-for nobody, and the shell waited on it for ever (a `command-prompt` from a
-popup's shell also left an invisible prompt taking the client's keys). So
-the pane's `tmux` (`paneTmuxScript`) hands DevHub what tmux would draw and
-wait on — a popup, a prompt, a menu, a chooser, `display-panes` — when the
-client it would draw on is a control client: a `display-message` to it of
-the words in hex and the pane it was asked from (`TMUX_RUN_MARK`; tmux
-expands a message with `strftime` too, so nothing in it may hold a `%`),
-which the client opens as it opens a binding's, a popup on the asking
-pane unless `-t` names one. It signals `wait-for -S devhub-ack-<id>` at
-once, and `devhub-done-<id>` once a popup has closed or anything else is
-open; the shell waits on that as tmux would have it wait on the popup. A
-command no DevHub takes within three seconds is tmux's own after all.
-Checked in the app with the person's tmux.conf: `tmux display-popup -E
-zsh` typed in a pane opens DevHub's popup over the panes, and
-`tmux command-prompt` typed in that popup's shell opens the prompt line
-over the popup (a popup 100% tall, the prompt drawn across its bottom
-edge), typing into the prompt and renaming the window.
-
-**`command-prompt` and `confirm-before` are DevHub's too**
-(`main/ptyHost/control/prompt.ts`), a binding that is one of them and
-nothing else. tmux keeps a prompt's buffer on the client and says nothing of
-it to a control client, so the line is edited in the pty host by tmux's own
-rules, `status_prompt_key` and `status_prompt_translate_key` ported key for
-key (the `status-keys` emacs table and the vi one with its two modes,
-`word-separators`, `C-w`/`C-y`, `C-t`, `C-v`, Tab completion of commands,
-aliases, options and layouts), and the page draws it as one line over the
-panes' last row (`prompt.css`), where tmux draws its prompt. The prompt and
-its `-I` input are expanded by tmux against the active pane
-(`display-message -p`); Up/Down walk tmux's history of the prompt's `-T`
-type (`show-prompt-history`). What the answer _means_ is left to tmux: the
-binding is run as written with `-b` (so it does not hold the client's queue)
-and the answer typed into tmux's own prompt on the same command line —
-`send-keys -K C-u`, the answer with `-l`, `Enter`, once per `-p` prompt; for
-`-1`, `-k`, `confirm-before` the key itself, for `-N` the digits and the key
-that ended them. tmux fills the template (`%%`, `%1`, `-F`), adds the answer
-to its history and runs it, exactly as for a key typed into its status line;
-a `#` or `%` typed stays literal, since nothing is re-expanded. An
-incremental prompt (`-i`) is tmux's from its start, each key typed into it as
-it is typed here. What is typed at the bare `:` prompt is looked at first as
-a key's binding is: a popup or a prompt is DevHub's, a command that would
-wait is refused. An error from the command, and a `display-message` to the
-client, are said in the notice, where tmux would put them in its status
-line. Tab completes as tmux's `status_prompt_complete` does: commands and
-aliases, past the first word options and layouts, a `-t`/`-s` word (and the
-`target` prompts) to sessions (`name:`) and then that session's windows,
-`window-target` to the session's window indexes (`list-windows -a`, read as
-the prompt opens). Where tmux would open its menu — several matches and no
-longer common prefix, at most its last ten — DevHub draws it in the
-completion menu (`shell/completion/`: the words in the terminal's face over the word they complete, the
-kind as a mark and tmux's name for it, a window's name beside it), and it
-takes the keys as tmux's does (`menu_key_cb` with `MENU_TAB`): Tab and Down
-move down and Tab past the last closes it, BTab and Up move up, a digit or
-Enter puts the item in, BSpace, Escape and `q` close it; any other key does
-nothing while it is open. A click puts an item in too.
-
-**`display-menu` is DevHub's** (`main/ptyHost/control/menu.ts`), a binding
-that is one, or one `if-shell -F` that holds one (tmux's right-click binding
-on a pane is `if -F -t= '#{||:#{mouse_any_flag},…}' {…} { display-menu … }`:
-tmux decides the format at its target with `display-message -p`, and DevHub
-takes the arm). The title, every item's name and its command are expanded by
-tmux against the menu's target pane, as `menu_add_item` expands them (with
-`%` doubled, since `display-message` runs `strftime` first and
-`format_single` does not); items are kept as tmux keeps them (no item whose
-name expands to nothing, `-name` shown and not chosen, no separator first or
-twice); the keys are `menu_key_cb`'s (an item's key, Up/Down and `k`/`j`,
-Home/End and `g`/`G`, PPage/NPage, Enter, Escape/`q`/`C-c`/`C-g`); `-x`/`-y`
-are placed by `cmd_display_menu_get_pos`'s rules (`C`, `P`, `R`, `M`, numbers,
-`#{popup_*}`), except that `W`/`S` name tmux's status line, which is DevHub's
-window strip below the panes: `-x W` is over the window's tab, `-y W`/`S` the
-panes' foot. The page draws it as a float in the popup's frame
-(`menu.css`), keys right-aligned without tmux's brackets, the chosen item in
-the selection colour; a click on an item chooses it, a click outside closes
-it, and nothing needs the mouse. A right-click that the pane's program does
-not take runs tmux's `MouseDown3Pane` with the click as its mouse (`-t =` is
-that pane, `-x M -y M` the cell), and one on a window's tab its
-`MouseDown3Status`. The chosen item's command is tmux's: one that would wait
-(a prompt in the window menu's Rename) is DevHub's again, the rest is run as
-text by `confirm-before -b -c y <command>` and a typed `y` — tmux parses and
-runs it as a binding's, on the client's queue with no state, and it answers
-once whatever the command holds. tmux runs an item with the menu's target as
-the current pane; a control client's commands have its active one, so the
-target is selected first when it is another (a right-click on another pane):
-the one difference, chosen over an item acting on the wrong pane. Items that
-read the mouse's word or line (`#{mouse_word}`) expand to nothing, since a
-format DevHub asks tmux for has no mouse event, and are left out as tmux
-leaves out any empty item.
-
-**`choose-tree`, `find-window` and `display-panes` are DevHub's**
-(`main/ptyHost/control/chooser.ts`). The picker is drawn in DevHub's quick
-pick's look (`ChooserSheet.tsx`, the parts `Picker` is drawn from;
-`docs/native-picker.md`): its header band (one row, a title band) and
-search field (two) over the top three rows (`CHOOSER_HEAD_ROWS`), the filter typed shown in the field, the tree on the left
-(sessions, windows and panes as `list-sessions`/`list-windows -a`/`list-panes
--a` give them, each line in tmux's choose-tree format, `-f` applied by tmux
-to the panes, `-s`/`-w` collapsing as tmux does, the client's own session
-and window open), and on the right the chosen item's pane, read with
-`capture-pane -e` into an engine of its own every 500 ms while it is chosen
-and drawn by the painter (grid 0). What is typed filters it at once
-(`find-window`'s match is where the filter starts): a letter cannot be both
-a filter character and a command, so tmux's choose-mode letters move to
-their named or Ctrl keys — Up/Down and `C-p`/`C-n`, Left/Right to close and
-open (Left on a closed item goes to its parent, as tmux), PPage/NPage,
-Home/End, Enter, Escape/`C-c`/`C-g`, `C-x` for `x` (kill, asked first on the
-prompt line with tmux's wording), Backspace and `C-u` for the filter.
-Enter runs the binding's template (`switch-client -Zt '%%'` by default) with
-`%%` filled by a port of tmux's `cmd_template_replace` and the target named
-as `window_tree_get_target` names it. Tags, sort orders and `-F`/`-K`
-formats are not drawn. `display-panes` draws each shown pane's index large
-in its middle for `-d` or `display-panes-time`; a digit runs its template
-(`select-pane -t '%%'`), any other key closes it.
-
-**Copy mode is tmux's, drawn by DevHub in place on the pane**
-(`main/ptyHost/control/copyMode.ts`, `copyMode.css`). A pane in copy mode or
-view mode is no longer taken out of it: while the active pane is in one, a
-key is looked up in the mode's table (`copy-mode-vi` with `mode-keys vi`) as
-tmux does, so the person's table is what runs — `v`, `y`'s `copy-pipe`,
-`g g` through `copy-mode-vi-g`, the search prompts (`/`, `?`: a `-T search`
-prompt, asked at the foot of its pane and as wide), prefix+y / Y's
-`previous-prompt -o` on tmux's own OSC 133 marks. After every key or
-command, DevHub reads the mode's state from tmux's formats (`scroll_position`,
-`copy_position`, `copy_cursor_*`, `selection_*`, `rectangle_toggle`,
-`selection_mode`, `pane_search_string`, and `copy-mode-position-format`
-expanded by tmux for the badge) and the rows it shows with `capture-pane -M`
-(the mode's own frozen copy) from `-scroll_position`, with two of its
-heights above and below them for the page ("The wheel, drawn ahead"); they go into an engine
-of the pane's size drawn in place of the pane's, with the copy cursor as a
-block. Why tmux's lines and not the engine's scrollback: the engine keeps
-2000 lines and tmux `history-limit` (100 000 in the person's tmux.conf), and
-copy mode's view is tmux's (its frozen copy, its line under the cursor), so
-reading the shown rows from tmux is exact at any depth for one capture per
-move. The selection is on the history's lines, as tmux keeps it
-(`selection_start_y` is `hsize + cy - oy`, the view's top row line
-`history - scroll`), and is sent so (`CopySelection`), not as rows of the
-view it was read with: a state is posted at once and its view's frame
-after it, held while the page has not acknowledged the last four, so the
-page can be showing an older picture when a state comes — and a selection
-painted on that picture by the newest state's rows was drawn as many rows
-off as the view had moved since, which a scroll in copy mode (the wheel,
-`C-y`/`C-e`/`C-u`/`C-d`, a drag held past an edge) showed as the selection
-jumping off its text until the frame caught up. Each copy-mode frame now
-says which view it is (`copyTop`, the history line at its top), and the
-selection is drawn on the lines it is on wherever the picture shown has
-them (`copySelectionSpans`, `pictureTop`; the search's matches moved the
-same way), before the new picture comes as after. Output arriving while
-the mode is open does not move it: tmux's copy is frozen, and its history
-and scroll are its own. A copy mode not read yet sends no frame, so a
-blank engine never stands in for the live screen. Checked against a real
-tmux with the page's acks held (`controlClient.real.test.ts`, "keeps copy
-mode's selection on its text"), and frame by frame in
-`copySelection.test.ts`. The selection is drawn as `screen_check_selection` takes it
-(inclusive, whole rows between, a rectangle, whole lines) in the theme's
-selection colour; a search's matches in half of it; tmux's
-`[n/m]` is a small badge at the pane's top right and a thin bar shows where
-the view is in the history. A copy reaches the system clipboard as tmux's
-`set-clipboard` would send it to a terminal: on `%paste-buffer-changed`, with
-`set-clipboard` not `off`, the buffer is written through main
-(`writeClipboard`) — so does a script's `set-buffer`, which tmux itself would
-not send. DevHub's server starts with `set-clipboard on`, so a program's OSC 52
-makes such a buffer too (`docs/clipboard.md`). The wheel over a pane whose program does not take it runs tmux's
-`WheelUpPane`/`WheelDownPane` (into copy mode, then the mode table's
-`scroll-up`), aimed at that pane, and is drawn before tmux has scrolled
-("The wheel, drawn ahead", below). A drag, double- and
-triple-click are tmux's with the mouse's position ("The mouse: selection and
-links", above). Not drawn: line numbers
-(`copy-mode-line-numbers`), the 0.4 s flash the mock shows on a prompt-mark
-copy.
-
-What DevHub does not draw yet is not let do that
-(`main/ptyHost/control/keyGuard.ts`):
-
-- DevHub keeps its own copy of where tmux is in its key tables, from the
-  bindings `list-keys` gives (read at attach, and again while a prefix waits
-  if they are more than 5 s old), the prefix and `prefix2`, `repeat-time`,
-  repeats and `switch-client -T`. The prefix is held until the key after it
-  says which binding it is; a binding whose command waits on the client
-  (the commands above, their aliases, inside an `if-shell` too) is not sent,
-  and DevHub says so as its own notice ("C-q m: display-popup is not drawn
-  by DevHub yet", `ControlToPage` `failure`, which the page hands to main's
-  `raiseFailure`), not along the terminal's bottom, which is tmux's. A table tmux was already in is reset. Keys typed
-  before the bindings were first read wait for them.
-- A key bound to nothing in the root table is the pane's, and goes to it
-  as itself (`send-keys` without `-K`, `KeyRoute.pane`): tmux would only
-  hand it on, and through `-K` it is lost when the pane asked for
-  modifyOtherKeys mode 2 (`CSI > 4 ; 2 m`, Neovim's TUI) and `extended-keys`
-  is on — the key keeps tmux's `KEYC_SENT` flag, misses the plain-byte path
-  and the extended form has no modifier to write (3.4 and 3.7c alike). Only
-  modified keys (`C-c`) reached a Neovim TUI in such a pane before.
-- A pane left in a mode other than copy or view mode (a buffer or client
-  chooser, customize mode) once the binding that entered
-  it has finished — 250 ms after its last mode change, since tmux says so
-  while the binding still runs — is taken out of it (`copy-mode -q`), and
-  that is said. prefix+y / Y, which enter copy mode, select by the prompt
-  marks and `copy-pipe-and-cancel` in one binding, are done by then and are
-  untouched.
-
-A popup's command run in a temporary split or window would run as that
-pane's, not the opener's (see the handoff above): it is to run in a pty of
-DevHub's own.
+Each frame says how many rows the view moved since the last
+(`VtFrame.scrolled`, read from the engine's own viewport, so output that
+came while the view was up is counted on the way down), and the page glides
+the new picture in from where the old one stood (`scrollGlide.ts`, 120 ms):
+a notch is one glide, one way, resting on a whole row. Output moving the
+screen is not a scroll and is not glided. A selection moves with its text
+as the view scrolls, and goes once that text leaves the screen
+(`selection.ts`, `scrolledBy`). `test/app/terminal-scroll.mjs` measures it
+in the app, frame by frame: within two frames of the wheel, one way, one
+glide per notch, onto a row, and down past the output that came meanwhile.
 
 ### Phases
 
 1. **Engine** — done (above).
-2. **Control-mode core**, behind a setting then: one control client per
-   session in a utility process, the panes' layout, an engine per pane fed
-   by `%output`, flow control (`pause-after`, resync by `capture-pane`), the
-   painter drawing each pane with native borders, keys through `send-keys`
-   (prefix, the IME, the mouse), hidden panes not drawn, SSH hosts.
-3. **What tmux does not draw for control clients**: popups (the command in
-   a pane DevHub shows as a float), menus, prompts, choose-tree, copy mode
-   with the person's copy-mode-vi bindings and the prompt-mark copy.
+2. **Control-mode core**: one control client per session in a utility
+   process, the panes' layout, an engine per pane fed by `%output`, flow
+   control, the painter drawing each pane with native borders, keys through
+   `send-keys`, hidden panes not drawn, SSH hosts.
+3. **What tmux does not draw for control clients**: popups, menus, prompts,
+   choose-tree, copy mode with the person's copy-mode-vi bindings.
 4. **The status line as DevHub's tabs**, then control mode as the only
-   terminal: the xterm.js path and the setting deleted — done.
+   terminal: the xterm.js path and the setting deleted.
+5. **tmux as the PTY server** (Step 3 of `docs/decisions/layout.md`):
+   DevHub owns the layout, a terminal is one page with one PTY, one
+   control client per machine feeds every PTY's view, and what phases 2–4
+   drew of tmux's (its windows and panes, status line, popups, menus,
+   prompts, choose-tree, copy mode, pane motion inside the surface) is
+   deleted.

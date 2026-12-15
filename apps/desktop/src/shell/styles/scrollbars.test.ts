@@ -52,6 +52,11 @@ describe("scrollbars", () => {
     expect(rule("::-webkit-scrollbar-thumb:hover")).toMatch(
       /border-width:\s*2px/,
     );
+    // Monaco's slider is the same thumb, by the same two rules.
+    expect(tokens).toMatch(/> \.slider,\n::-webkit-scrollbar-thumb \{/);
+    expect(tokens).toMatch(
+      /\.slider\.active\),\n::-webkit-scrollbar-thumb:hover \{/,
+    );
   });
 
   it("are hidden by one class, for what draws none", () => {
@@ -113,19 +118,6 @@ describe("scrollbars", () => {
       )?.[1];
       expect(body, `${file} ${selector}`).toMatch(/scrollbar-gutter:\s*stable/);
     }
-  });
-
-  /*
-   * The written exception (docs/motion.md): the completion menu's rows are
-   * bands inset alike on both sides, and a kept gutter made every menu
-   * lopsided. It gives the room up on purpose, and says so; only past
-   * sixteen candidates does it narrow, once.
-   */
-  it("are given up on purpose in the completion menu, and said so", () => {
-    const body = /\n\.completion-menu \{([^}]*)\}/.exec(
-      read("shell/completion/completionMenu.css"),
-    )?.[1];
-    expect(body).toMatch(/scrollbar-gutter:\s*auto/);
   });
 
   it("are drawn nowhere else", () => {

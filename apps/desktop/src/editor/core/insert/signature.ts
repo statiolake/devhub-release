@@ -13,7 +13,7 @@ import { defineHook, defineInsertAction } from "../registry";
 
 export const signatureHelp = defineInsertAction({
   id: "signatureHelp",
-  keys: ["<C-s>"],
+  keys: ["<C-s>", "<M-i>"],
   modes: ["insert"],
   run(ctx) {
     if (ctx.features.provides("signatureHelp")) ctx.signature.open();

@@ -99,14 +99,14 @@ export function acceptSelected(ctx: InsertContext): boolean {
 
 /**
  * The menu's: accept its selected item, or its first when none is selected
- * (blink.cmp's `select_and_accept`). Bound by no key of DevHub's: a person
- * binds it in `completion` (insert mode while the menu shows), where the
- * same key without the menu keeps what `insert` binds it to.
+ * (blink.cmp's `select_and_accept`). `<Tab>` in `completion` (insert mode
+ * while the menu shows): without the menu the key keeps what `insert`
+ * binds it to.
  */
 export const acceptCompletion = defineInsertAction({
   id: "acceptCompletion",
-  keys: [],
-  modes: ["insert"],
+  keys: ["<Tab>"],
+  modes: ["completion"],
   run(ctx) {
     if (ctx.menu.visible() && !ctx.menu.hasSelection()) ctx.menu.move(1);
     if (!acceptSelected(ctx)) ctx.fail();

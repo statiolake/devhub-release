@@ -8,11 +8,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { ownedSpawnArgs } from "../terminal/cleanSpawn.js";
-import { openPty, type PtyLaunch } from "../terminal/pty.js";
+import type { PtyLaunch } from "../terminal/pty.js";
 import { spawnThroughHub, type HubRoute } from "../terminal/hubChild.js";
-import type { ControlProcess } from "./control/controlClient.js";
 import { LibGhosttyVt } from "./vt/libghosttyVt.js";
-import { TmuxMachineStream } from "../pty/tmux/machineStream.js";
+import {
+	TmuxMachineStream,
+	type StreamProcess,
+} from "../pty/tmux/machineStream.js";
 import { PtyHost, type HostPort } from "./host.js";
 import type { ToPtyHost } from "./protocol.js";
 
@@ -29,7 +31,7 @@ if (parent === undefined) {
 	throw new Error("the pty host runs only as an Electron utility process");
 }
 const port: ParentPort = parent;
-/** Every control client this host started that has not exited. */
+/** Every machine stream's control client this host started that has not exited. */
 const clients = new Set<ChildProcess>();
 
 /**
@@ -44,7 +46,7 @@ const clients = new Set<ChildProcess>();
 /** A control client through its host's hub: no ssh of its own. */
 function spawnThroughHubPipes(
 	launch: PtyLaunch & { hub: HubRoute },
-): ControlProcess {
+): StreamProcess {
 	const child = spawnThroughHub(launch.hub, "pipe");
 	let exited = false;
 	const exitListeners: ((code?: number) => void)[] = [];
@@ -80,7 +82,7 @@ function spawnThroughHubPipes(
 	};
 }
 
-function spawnPipes(launch: PtyLaunch): ControlProcess {
+function spawnPipes(launch: PtyLaunch): StreamProcess {
 	if (launch.hub !== undefined)
 		return spawnThroughHubPipes({ ...launch, hub: launch.hub });
 	const owned = ownedSpawnArgs(
@@ -126,8 +128,6 @@ const VT_WASM = new URL("../../vt/ghostty-vt.wasm", import.meta.url);
 
 const host = new PtyHost({
 	post: (message) => port.postMessage(message),
-	spawn: openPty,
-	spawnPipes,
 	loadVt: async () => LibGhosttyVt.load(await readFile(VT_WASM)),
 	openStream: (launch, ended) =>
 		new TmuxMachineStream({

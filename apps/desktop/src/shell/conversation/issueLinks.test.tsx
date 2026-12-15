@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WorkspaceRepositoryWire } from "../../ipc/contract";
-import { issueRepositoryOf, type IssueRepository } from "./issueLinks";
+import { issuePlaceOf, type IssuePlace } from "./issueLinks";
 import {
   draw,
   entry,
@@ -25,16 +25,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const WIDGET: IssueRepository = {
-  owner: "example",
-  repository: "widget",
+const WIDGET: IssuePlace = {
+  current: { owner: "example", repository: "widget" },
+  known: [
+    { owner: "example", repository: "widget" },
+    { owner: "acme", repository: "tracker" },
+  ],
   titles: new Map([[128, "Tidy the sidebar"]]),
 };
 
 function links(): readonly HTMLAnchorElement[] {
-  return [
-    ...document.querySelectorAll<HTMLAnchorElement>(".conversation-issue-link"),
-  ];
+  return [...document.querySelectorAll<HTMLAnchorElement>(".mac-item-link")];
 }
 
 function said(text: string) {
@@ -53,12 +54,13 @@ describe("a reference in the Agent's prose", () => {
     expect(
       links().map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
-      ["#128", "https://github.com/example/widget/issues/128"],
+      // A number DevHub knows the title of says it, in the chip.
+      ["#128Tidy the sidebar", "https://github.com/example/widget/issues/128"],
       ["#7", "https://github.com/example/widget/issues/7"],
       ["other-org/gadget#3", "https://github.com/other-org/gadget/issues/3"],
     ]);
     expect(entry("a1")).toHaveTextContent(
-      "Fixed #128 and #7, as other-org/gadget#3 asked.",
+      "Fixed #128Tidy the sidebar and #7, as other-org/gadget#3 asked.",
     );
   });
 
@@ -92,17 +94,17 @@ describe("a reference in the Agent's prose", () => {
 
   it("names a number DevHub already knows the title of, and only in its repository", () => {
     draw(
-      said("#128, example/widget#128, other-org/gadget#128 and #9.\n"),
+      said("#128, example/widget#128, other-org/gadget#500 and #9.\n"),
       fakeActions(),
       false,
       "",
       WIDGET,
     );
     expect(links().map((link) => link.title)).toEqual([
-      "#128 Tidy the sidebar",
-      "#128 Tidy the sidebar",
-      "https://github.com/other-org/gadget/issues/128",
-      "https://github.com/example/widget/issues/9",
+      "example/widget#128 — Tidy the sidebar — https://github.com/example/widget/issues/128",
+      "example/widget#128 — Tidy the sidebar — https://github.com/example/widget/issues/128",
+      "other-org/gadget#500 — https://github.com/other-org/gadget/issues/500",
+      "example/widget#9 — https://github.com/example/widget/issues/9",
     ]);
   });
 
@@ -161,9 +163,12 @@ describe("a reference in a tool call", () => {
       WIDGET,
     );
     const found = [
-      ...entry("t1").querySelectorAll<HTMLElement>(".conversation-issue-link"),
+      ...entry("t1").querySelectorAll<HTMLElement>(".mac-item-link"),
     ];
-    expect(found.map((link) => link.textContent)).toEqual(["#128", "#9"]);
+    expect(found.map((link) => link.textContent)).toEqual([
+      "#128Tidy the sidebar",
+      "#9",
+    ]);
     fireEvent.click(found[0]!);
     expect(actions.openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
@@ -172,9 +177,76 @@ describe("a reference in a tool call", () => {
   });
 });
 
-describe("issueRepositoryOf", () => {
+/** Each reference drawn as a link: its words, and what its tooltip says it is. */
+function named(): readonly string[] {
+  return links().map(
+    (link) => `${link.textContent} = ${link.title.split(" — ")[0]}`,
+  );
+}
+
+describe("which repository a reference means", () => {
+  it("links repo#12 by the clone of that name, and leaves a name no clone has as text", () => {
+    draw(
+      said("See tracker#4, C#7 and PR#12.\n"),
+      fakeActions(),
+      false,
+      "",
+      WIDGET,
+    );
+    expect(named()).toEqual(["tracker#4 = acme/tracker#4"]);
+    expect(entry("a1")).toHaveTextContent("See tracker#4, C#7 and PR#12.");
+  });
+
+  it("reads a bare number by the whole of its document: a link the Agent wrote, and a line under it", () => {
+    draw(
+      said(
+        "Fixed #7 and #8.\n\nSee [the report](https://github.com/acme/tracker/issues/7).\n\n- #300\n",
+      ),
+      fakeActions(),
+      false,
+      "",
+      WIDGET,
+    );
+    expect(named()).toEqual([
+      "#7 = acme/tracker#7",
+      "#8 = acme/tracker#8",
+      "#300 = example/widget#300",
+    ]);
+  });
+
+  it("reads a bare number by the entries before it, and never by one after it", () => {
+    draw(
+      transcriptOf([
+        put(assistant("a1", "First #41.\n")),
+        put(
+          tool("t1", "Bash: gh issue list", {
+            output: [{ kind: "text", text: "acme/tracker#41 open" }],
+          }),
+        ),
+        put(assistant("a2", "Then #41 and #42, not #50.\n")),
+      ]),
+      fakeActions(),
+      false,
+      "",
+      WIDGET,
+    );
+    const of = (id: string) =>
+      [...entry(id).querySelectorAll<HTMLAnchorElement>(".mac-item-link")].map(
+        (link) => `${link.textContent} = ${link.title.split(" — ")[0]}`,
+      );
+    expect(of("a1")).toEqual(["#41 = example/widget#41"]);
+    expect(of("a2")).toEqual([
+      "#41 = acme/tracker#41",
+      "#42 = acme/tracker#42",
+      "#50 = example/widget#50",
+    ]);
+  });
+});
+
+describe("issuePlaceOf", () => {
   const row: WorkspaceRepositoryWire = {
     workspaceId: "w-1",
+    repositoryUrl: "https://github.com/me/widget",
     issueRepository: { owner: "example", repository: "widget" },
     issue: { number: 128, title: "Tidy", state: "open", url: "u" },
     pullRequest: {
@@ -185,21 +257,31 @@ describe("issueRepositoryOf", () => {
       conversations: { unresolved: 0, uncounted: 0 },
     },
   };
+  const other: WorkspaceRepositoryWire = {
+    workspaceId: "w-2",
+    issueRepository: { owner: "acme", repository: "tracker" },
+  };
 
-  it("is the Workspace's GitHub repository, with its Issue's and pull request's titles", () => {
-    const found = issueRepositoryOf(row);
-    expect(found?.owner).toBe("example");
-    expect(found?.repository).toBe("widget");
-    expect([...(found?.titles ?? [])]).toEqual([
+  it("is the Workspace's GitHub repository with its titles, and every Workspace's clone", () => {
+    const found = issuePlaceOf(row, [row, other]);
+    expect(found.current).toEqual({ owner: "example", repository: "widget" });
+    expect([...found.titles]).toEqual([
       [128, "Tidy"],
       [130, "Tidy the sidebar"],
     ]);
+    expect(found.known).toEqual([
+      { owner: "example", repository: "widget" },
+      { owner: "me", repository: "widget" },
+      { owner: "acme", repository: "tracker" },
+    ]);
   });
 
-  it("is nothing for a Workspace with no GitHub repository, or none known", () => {
+  it("has no repository for a Workspace with none, or none known, and still the clones", () => {
     expect(
-      issueRepositoryOf({ ...row, issueRepository: undefined }),
+      issuePlaceOf({ ...row, issueRepository: undefined }, [other]).current,
     ).toBeUndefined();
-    expect(issueRepositoryOf(undefined)).toBeUndefined();
+    const none = issuePlaceOf(undefined, [other]);
+    expect(none.current).toBeUndefined();
+    expect(none.known).toEqual([{ owner: "acme", repository: "tracker" }]);
   });
 });

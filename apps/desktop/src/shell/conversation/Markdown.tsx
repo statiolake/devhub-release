@@ -42,6 +42,7 @@ import { Picture } from "./Picture";
 import { previewKindOfFence } from "./previewKinds";
 import { useConversationActions } from "./ConversationContext";
 import { settledBounds } from "./markdownBlocks";
+import { IssueDocument } from "./issueLinks";
 import { LinkedText } from "./LinkedText";
 import { DevhubLink } from "./DevhubLink";
 import { isDevhubLink } from "../../model/devhubLink";
@@ -91,7 +92,7 @@ export function ExternalLink({
   readonly href: string | undefined;
   readonly children?: ReactNode;
 }) {
-  const { openLink, reportFailure, showContextMenu, copyText } =
+  const { openLink, glanceLink, reportFailure, showContextMenu, copyText } =
     useConversationActions();
   const file = href === undefined ? undefined : pathOfHref(href);
   // A file: a link only once it is found, as a path in the prose is.
@@ -113,7 +114,13 @@ export function ExternalLink({
         // The view is the Agents page; following a link in place would
         // replace it with the link's page.
         event.preventDefault();
-        if (href) void openLink(href).catch(reportFailure);
+        // Alt held: over this pane, to glance at it (`glanceLink`).
+        if (href)
+          void (
+            event.altKey && glanceLink !== undefined
+              ? glanceLink(href)
+              : openLink(href)
+          ).catch(reportFailure);
       }}
       onContextMenu={menu?.onContextMenu}
       onKeyDown={menu?.onKeyDown}
@@ -407,15 +414,22 @@ export function Markdown({
   // ever be a streaming approximation, because a reference link or a loose
   // list can reach across it. Its blocks stay drawn until that tree is there.
   const whole = useMarkdownTree(streaming ? undefined : source, "settled");
+  // One document: a bare `#12` anywhere in it is read by the whole of it.
   if (!streaming && whole !== undefined) {
-    return <div className="conversation-markdown">{drawn(whole, true, 0)}</div>;
+    return (
+      <div className="conversation-markdown">
+        <IssueDocument source={source}>{drawn(whole, true, 0)}</IssueDocument>
+      </div>
+    );
   }
   return (
     <div
       className="conversation-markdown"
       data-streaming={streaming || undefined}
     >
-      <Blocks source={source} tail={streaming} />
+      <IssueDocument source={source}>
+        <Blocks source={source} tail={streaming} />
+      </IssueDocument>
     </div>
   );
 }

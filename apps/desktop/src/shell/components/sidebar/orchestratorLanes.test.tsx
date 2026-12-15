@@ -138,9 +138,8 @@ function snapshot(
     readiness: "ready",
     editorHost: { status: "ready" },
     layout: { kind: "unavailable" },
-    selection: { context: options.context ?? ON_SCRATCH, presentation: "full" },
+    selection: { context: options.context ?? ON_SCRATCH },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     orchestratorAgentId: "orch",
@@ -482,8 +481,9 @@ describe("the Orchestrator row's group", () => {
     mount(mixed({ kind: "workspace", workspaceId: "review" }));
     for (const one of [managedRow(), ownRow()]) {
       expect(one).toHaveAttribute("aria-selected", "true");
+      // The row primitive draws its tree item's selection.
       expect(one.querySelector(":scope > .workspace-row")).toHaveClass(
-        "is-selected",
+        "mac-list-row",
       );
     }
     // An agent selected is highlighted on its own row, in its own place.
@@ -562,16 +562,18 @@ describe("the Orchestrator row's group", () => {
     expect(ownerOf("agent:p1")).toBe(rowOf("own:review"));
     expect(ownerOf("agent:p1")).toHaveAttribute("aria-level", "1");
     expect(orchestratorItem()).not.toContainElement(button("agent:p1"));
+    expect(rowOf("agent:p1")).toHaveAttribute("aria-selected", "true");
     expect(rowOf("agent:p1").querySelector(".agent-row")).toHaveClass(
-      "is-selected",
+      "mac-list-row",
     );
     expect(focused()).toBe("agent:p1");
 
     view.update(direct(false), board());
     expect(button("own:review")).toBeNull();
     expect(orchestratorItem()).toContainElement(button("agent:p1"));
+    expect(rowOf("agent:p1")).toHaveAttribute("aria-selected", "true");
     expect(rowOf("agent:p1").querySelector(".agent-row")).toHaveClass(
-      "is-selected",
+      "mac-list-row",
     );
     expect(focused()).toBe("agent:p1");
   });

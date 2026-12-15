@@ -302,10 +302,25 @@ The CLI runs beside the host rather than in its place, and its pid is in
 `cli`. To rewind a Claude conversation, DevHub writes `again` (the CLI's
 whole argv for the new start, which replaces the one the host was started
 with) and `again.mark` (the line for the journal), then stops the CLI. The
-host finds `again`, appends the mark to `out` and starts the CLI again. A host
-started by a DevHub from before restarts has no `cli`, and one from before the
-argv was given whole has no `version`; either refuses the rewind, and the
-Agent has to be stopped and started again.
+host finds `again`, appends the mark to `out` and starts the CLI again.
+
+A host outlives the DevHub that started it, so after an update a running
+host can be an earlier DevHub's script, one that cannot do this: it has no
+`cli` (from before restarts), no `cli.start` (from before the CLI's start
+was recorded beside its pid, so nothing says the process at that pid is
+still its CLI), or no `version` (from before the argv was given whole).
+DevHub signals nothing of such a host by pid, and you do nothing either: it
+starts a host of its own script in the same pane, on the same files and
+journal, with the argv the restart asked for, so the CLI resumes the same
+session. tmux closing the old pane hangs up the old host and its CLI. Only
+what the system itself names as that host (the process at its recorded pid
+whose command line is the host's for this directory, and its descendants,
+each by pid and start time) is stopped by pid, by the new host, before it
+starts its CLI; while any of it still runs it starts none, so two CLIs never
+write one session. Where the recorded pid now belongs to another process,
+nothing is signalled and only the stale records are dropped. What was found
+and done is in the log. You see a notice only when no host could be started
+in its place: close the Agent and resume its session in a new one.
 
 Every argv that picks a session is composed by one function, `withSession`
 (`resume.ts`): Continue in GUI or in terminal, `/resume` and a rewind take
@@ -825,6 +840,23 @@ record of the answer that is there in every way a conversation is drawn:
   `thread/resume` hands back no record of the request, so a resumed Codex
   thread draws no answer bubble for questions asked before it.
 
+**What an adapter says in the transcript** (a notice) is a sentence for the
+person: what happened and what they can do, in Japanese, with no code, id,
+method name or event in it. Every such sentence is in one table
+(`model/noticeWords.ts`, `NOTICE_WORDS`), and an adapter's `notice` takes
+nothing else. What the provider wrote for the person — a usage limit and when
+it resets, the reason an API or a tool call was refused, an error or warning
+addressed to them — is content: the notice carries it as `quoted` and it is
+drawn under the sentence as a quotation, unaltered. Whether a kind carries
+such words is decided in the table (an entry made with `quote` does, one made
+with `say` does not), never where the notice is raised. Program matter —
+DevHub's own technical account, exception text, codes, ids, the event as it
+came, a deprecation note — is the notice's `detail`: logged, never drawn, and
+offered on the notice's row only as 「詳細をコピー」, the same words as on a
+notice of the board (`main/shell/noticeBoard.ts`). Words an agent addresses
+to the person with no sentence of DevHub's needed (its own announcements, a
+teammate's message, an away summary) are content and are shown as they came.
+
 **A message the Agent was given that you did not send** — another session's
 message passed on, a subagent's or teammate's report, a plugin's prompt,
 anything that reaches the CLI as a user message without DevHub writing it —
@@ -832,7 +864,12 @@ is not your bubble. It is a muted card on the left, _Message to the Agent
 (not from you)_, with its words as they came, folded after 8 lines behind
 _Show all_. The rule is only who sent it, never what the words look like:
 Claude's live messages are matched to what DevHub wrote (`in.log` on a
-replay), so anything else is not from you; Codex's carry DevHub's own
+replay), so anything else is not from you (the CLI also marks as echoes
+messages of its own, under its own ids: a model switch's output, a task's
+notification queued beside a prompt, words it says nobody typed or names
+another origin for; each is read as what it is, and only an echo that reads
+as a person's own words DevHub never wrote is said as a warning, its line
+in the log); Codex's carry DevHub's own
 client id, and a message in a subagent's thread without one is its parent
 Agent's. A Claude session read back from its file does not say who sent a
 message, so there every message is drawn as yours; in a Codex thread read
@@ -1248,11 +1285,10 @@ checked again when the Agent's turn ends, since the turn may have made it. A
 folder is not a link.
 
 **Which editor.** The Workspace on the Agent's machine whose folder contains
-the file; if no open Workspace does, the Agent's own Workspace. From an
-Agent it opens beside the Agent: the right area shows its Workspace's
-terminal on ターミナル, with the keys in the editor, and the Agent stays
-selected (`routeAgentOpen` in `main/cli/route.ts`; `docs/browser.md`, "Where
-it lives"). Nothing is split to the Agent's left any more. It is the same open `devhub <file>` makes — the one
+the file; if no open Workspace does, the Agent's own Workspace. It opens
+in that Workspace's Editor at its pane, with the keys in the editor
+(`routeAgentOpen` in `main/cli/route.ts`; `docs/editor.md`, "Opening a file
+from outside"). Nothing is split to the Agent's left any more. It is the same open `devhub <file>` makes — the one
 `vscode:openFiles` message, remote files as `vscode-remote:` — weighed the
 other way round: a terminal's `devhub` opens in the window it was typed in,
 a link opens where the file's folder already is.
@@ -1264,33 +1300,71 @@ an empty editor for a file that is not there.
 
 ## Issue and pull request references open on GitHub
 
-`#128` and `owner/repo#128` in the conversation are links to that Issue or
-pull request on GitHub: a click opens
-`https://github.com/owner/repo/issues/128` in the default browser, which
-GitHub sends on to the pull request when 128 is one. DevHub has no Issue view
-of its own for them to open in.
+`#128`, `repo#128` and `owner/repo#128` are links to that Issue or pull
+request on GitHub: a click opens `https://github.com/owner/repo/issues/128`
+in the default browser, which GitHub sends on to the pull request when 128
+is one. DevHub has no Issue view of its own for them to open in. The grammar
+and the choice of repository are one mechanism for every surface
+(`model/issueReferences.ts`): the conversation, a thread's text on the
+Orchestrator screen, and a terminal's output
+([terminal-mode.md](terminal-mode.md), "Links").
 
-**Where they are found.** Exactly where paths are: the prose and inline code
-once the paragraph has finished streaming, a tool call's title and output
-(`git log`'s `(#128)`, `gh`'s lists), and nowhere in a fenced code block. The
-two are found by one pass over the text (`shell/conversation/textLinks.ts`),
-so a word is at most one of them: `owner/repo#128` is a reference and not a
-path, and `src/a.ts#L12` is a path's line and not a reference.
+**Where they are found.** In the conversation, exactly where paths are: the
+prose and inline code once the paragraph has finished streaming, a tool
+call's title and output (`git log`'s `(#128)`, `gh`'s lists), and nowhere in
+a fenced code block. The two are found by one pass over the text
+(`shell/conversation/textLinks.ts`), so a word is at most one of them:
+`owner/repo#128` is a reference and not a path, and `src/a.ts#L12` is a
+path's line and not a reference.
 
-**What counts as one.** `#` and a number, with `owner/repo` before it or
-not, inside one word as a path is. It does not run on from a letter, digit,
-`/`, `.`, `#`, `&` or `@` before it (`PR#12`, `a.ts#12` and `&#12;` are not
-references) nor into a letter or digit after it (`#12a`); anything else may
-stand either side, CJK included, so `#128を` is `#128`. A word with `://` in it
-is a URL, and a `#12` in it is the URL's: a GitHub link the Agent wrote stays
-the link it wrote. A Markdown heading's `#` is never one — it is followed by a
-space, and the heading's text is drawn without it.
+**What counts as one.** `#` and a number (no leading zero, at most ten
+digits), with a repository's name before it or not, and an owner before
+that or not, inside one word as a path is. It does not run on from `/`, `.`,
+`#`, `&`, `@` or `-` before it (`a/b/c#12`, `&#12;`, `##12`) nor into a
+letter or digit after it (`#12a`, so no colour `#a1b2c3` or anchor
+`#usage`); anything else may stand either side, CJK included, so `#128を` is
+`#128`. A word with `://` in it is a URL, and a `#12` in it is the URL's: a
+GitHub link the Agent wrote stays the link it wrote. A Markdown heading's
+`#` is never one — it is followed by a space, and the heading's text is
+drawn without it. A colour of digits alone (`#123456`) is spelled as a
+number and is read as one.
 
-**Which repository.** `owner/repo#128` is linked as written. A bare `#128` is
-numbered in the Agent's Workspace's GitHub repository — the one DevHub reads
-the Workspace's pull request from: `upstream` in a fork, else `origin`
-(`issueRepository` in the repository status). A Workspace whose `origin` is
-not a github.com repository has none, and there a bare `#128` stays text.
+**Which repository**, in this order:
+
+1. `owner/repo#128` is as written.
+2. `repo#128` takes its owner from the clones on this machine: every
+   Workspace's `origin` and, in a fork, its `upstream`, as the repository
+   status already reads them (no disk is searched, nothing is asked of
+   GitHub). One clone of that name: that one. Several owners' clones of that
+   name: the current repository's owner's, else it is not a link. No clone
+   of that name (`C#7`, `PR#12`, `a.ts#12`): text.
+3. A bare `#128` whose number was written before with its repository — a
+   github.com Issue or pull request URL, `repo#128`, `owner/repo#128` — is
+   that repository's; written under two, the later one's.
+4. A bare `#128` next in sequence (127 or 129) to a number whose repository
+   is known is that one's, and is then known itself, so a run (`#210`,
+   `#211`, `#212` after `acme/tracker#209`) is one repository's. Between two
+   repositories' numbers, the one mentioned later.
+5. A bare `#128` that nothing before it says anything about is read by what
+   comes after it in the same text, by 3 and 4.
+6. Else it is numbered in the current repository: the Agent's Workspace's —
+   the one DevHub reads the Workspace's pull request from, `upstream` in a
+   fork, else `origin` (`issueRepository` in the repository status); a
+   thread's task's on the Orchestrator screen. With none (an `origin` that
+   is not on github.com), it stays text.
+
+A repository merely named nearby moves nothing: after `acme/tracker#7`, a
+`#300` is still the current repository's. The guess can be wrong, so the
+link's tooltip says what it resolved to (`acme/tracker#211`) before it is
+followed.
+
+**What came before.** In a conversation, the entries before the reference's
+own, every string of each; then its own text. A Markdown answer is one
+document: a number anywhere in it is read by the whole of it (a link written
+under it counts), and of two repositories for one number the one written
+later in the document wins, unless the same run of text names one first. A
+thread's text on the Orchestrator screen is its document alone. A bare
+number looks back over the last 200 mentions whose repository is known.
 
 **Which Issue and pull request a Workspace has.** The Issue is the one its
 checked-out branch names (`feature/128-…` → #128, numbered where the
@@ -1386,28 +1460,14 @@ a question is answered in its node's popover, or on its task's page
 back link 「← グラフ」 returns to the diagram. The diagram's header says 回答待ち n; a click on it
 puts the keys on the first node awaiting an answer.
 
-**`Cmd+Q Cmd+J`** — the binding that elsewhere switches a Workspace's
-terminal and its Agent (`toggle_workspace_agent`, so a rebinding of it
-carries over) — switches here between the ターミナル tab and the tab it was
-reached from: from グラフ it goes to ターミナル (the keys in its terminal);
-from ターミナル back to グラフ. It
-reaches DevHub from inside the terminal as it does in a Workspace's
-(the prefix is DevHub's before the terminal sees a key); nothing is
-forwarded to tmux.
+**`Cmd+Q Cmd+J`** (`toggle_workspace_agent`) has no answer of its own
+here: as on any Workspace it goes to the Agent of the row's Workspace the
+person was last in.
 
-**The seam.** The board takes most of the width — 72% by default, since
-ideally the person never talks to the orchestrator and its conversation is
-secondary — at least 380px, and always leaves the conversation 320px for
-its composer (`orchestratorBoardWidth`, `BOARD_*_SHARE`). The hairline
-between them is a divider, as the split's is: drag it (the conversation's
-region follows the pointer), ←/→ on it to step 2%,
-a double click for the default. The share is the model's (`resize_orchestrator_board`)
-and kept in `state.json` (`split.board_share`, written only when moved),
-across launches. On the Terminal and Editor tabs the region stops at the
-hairline, the board's last pixel, flush against it; the divider's grab
-area overlaps both sides of the line and holds the pointer while it is
-dragged, as every divider's does (`docs/window-and-pages.md`,
-project-items#190).
+**The seam.** The board and the leader's pane are the two panes of the
+row's locked tab (`docs/orchestrator.md`), and the seam between them is
+the tree's: drag it, as any pane seam, and the share is kept with the
+tab's layout. a double click for the default. There is no divider of the board's own any more.
 
 It follows the light and dark themes through the same design tokens as the
 conversation, and every card and task node is a button in the tab order.
@@ -1465,7 +1525,7 @@ menus are), here and in the Orchestrator's task view alike:
 | ------------------------------- | ------------------------------------------------------ | ---------------- |
 | a `devhub:` chip                | Open, Copy Link, Copy Markdown Link                    | Copy Link        |
 | a file path, a link to a file   | Open, Copy Path, Copy Link (`devhub:file/…:L`)         | Copy Path        |
-| a URL, an Issue or PR reference | 内蔵ブラウザで開く, システムブラウザで開く, Copy Link     | Copy Link        |
+| a URL, an Issue or PR reference | 内蔵ブラウザで開く, システムブラウザで開く, Copy Link  | Copy Link        |
 | an image's thumbnail            | Open (large, in the lightbox), Copy Image, Save Image… | Copy Image       |
 
 A copy goes through main, which writes the clipboard and says so in the same
@@ -2232,10 +2292,19 @@ With two OpenCode terminals in one folder, the one written to last is taken.
 - **Which folder.** The Workspace's own, on its machine, and every other
   worktree of its repository (`git worktree list`), including the ones
   removed since: a session that ran in a folder under DevHub's worktree
-  prefix beside the clone (`<repo>_…`) is that worktree's. Claude's
-  listing reads each checkout's `projects/` folder and every one under that
-  prefix; Codex is asked with every checkout's `cwd`, and its newest
-  threads are looked through for the prefix. A folder git says is in no
+  prefix beside the clone (`<repo>_…`) is that worktree's, and so is one
+  that ran in a worktree DevHub itself removed, whatever it was named
+  (`--worktree-name`). git forgets a removed worktree and such a name says
+  nothing, so closing a Workspace with its worktree writes the relation
+  down (`removed_worktrees` in `state.json`, `model/removedWorktrees.ts`:
+  machine, clone, folder, branch; newest 300), and that branch, not the
+  one the CLI last wrote in the session, is the one it is made again on.
+  A worktree named by its caller and removed outside DevHub, or before
+  DevHub kept this, is still listed under no clone. Claude's
+  listing reads each checkout's `projects/` folder, every one under that
+  prefix and each recorded folder's; Codex is asked with every checkout's
+  `cwd`, and its newest threads are looked through for the prefix and the
+  recorded folders. A folder git says is in no
   repository (`not a git repository`) lists its own sessions only. Any
   other failure of git there (no git on the machine, a refusal, a timeout)
   refuses the listing with git's reason, in the sheet's note, in `devhub
@@ -2254,12 +2323,53 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   in the worktree that branch is checked out in already. Claude keeps a
   session under the directory it ran in and resumes only what is under the
   one it is started in, so when the folder differs the session's file is
-  copied under the new one's name (the original is left). A branch that is
-  gone everywhere, or a session that recorded none, is refused with that
-  reason and nothing is started. `/resume` inside a GUI Agent does the
-  same: the other worktree's session goes on in a new Agent there, and this
-  one is left as it is. Assign Issue's agent step and the workspace
-  picker's Command gesture list the folder's own sessions only.
+  copied under the new one's name (the original is left). `/resume` inside
+  a GUI Agent does the same: the other worktree's session goes on in a new
+  Agent there, and this one is left as it is. Assign Issue's agent step and
+  the workspace picker's Command gesture list the folder's own sessions
+  only.
+- **A resume is checked before anything is drawn**
+  (`model/resumeObstacle.ts`, one check and one sentence per obstacle). A
+  removed worktree whose branch is gone everywhere, or whose session
+  recorded none, cannot be made again: the listing reads the clone's
+  branches once and says so on the row, which is not offered (the
+  unavailable row; `devhub --tell sessions` says "not resumable there").
+  The facts are read again when a row is chosen, since they may have
+  changed after the list was drawn: `resumeFolder` refuses
+  (`ResumeRefused`) before a worktree is made, and a session Claude no
+  longer keeps where it ran is refused before that. A refusal has opened
+  and drawn nothing, so nothing is taken back; it is one notice
+  (「このセッションを続けられません。」) with the obstacle's sentence, the
+  program's detail in the journal, and, for a worktree that cannot be made
+  again, the answer 「このワークスペースで続ける」: the conversation goes
+  on in the Workspace the list was read for (Claude's session copied under
+  its name). Where the Agent works is then not where the session ran, so
+  that is never done without the answer. A session its CLI no longer keeps
+  has no answer. Any other failure of the resume (a machine that does not
+  answer) is reported by whoever asked; the New Agent sheet no longer drops
+  it.
+- **A task's agent whose folder is gone** (`agent resume %T`, the task's
+  pill) is listed by the one clone it was a worktree of, never by the
+  folder itself: a folder that is not there has no real path and lists
+  nothing. No such clone, more than one, a file in its place, or a branch
+  that is gone is said before any session is listed or anything opened.
+  These refusals are typed (`ResumeRefused`, carrying the obstacle): the
+  CLI prints its own English sentence, and the window words it from the
+  one table (`obstacleSaid`), never from the message. The pill reads the
+  same check: main asks `taskAgentObstacle` for every stopped agent with a
+  session on launch, a few seconds after each save of the tasks and after
+  a refused resume, and puts the answer on the board
+  (`TaskAgentWire.obstacle`). Such an agent reads 「停止中 ·
+  再開できない」, not 「再開可能」, with the obstacle's sentence in its
+  tooltip (and in the Sidebar row's facts). The pill can still be pressed,
+  since a tooltip is out of reach without a pointer: the press asks main,
+  which checks again and either resumes it (the obstacle has cleared) or
+  refuses with one notice carrying the sentence, and the pill stays where
+  it is. `agent resume %T` makes the same check first, so it refuses what
+  the pill says is in the way, and makes a removed worktree again on the
+  branch the task's record names; it never goes by the branch the CLI last
+  wrote in the session, which may be one checked out in another folder. Whether the CLI still keeps the session is not
+  read ahead (that is a listing per agent): it is said when resumed.
 - **Typing** narrows the rows by title (and by profile and branch), the New
   rows too. The highlighted session is previewed beside the list, as
   `/resume` previews it.
@@ -2451,7 +2561,7 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   with `--resume <session id>` (a CLI that has named no session yet starts a
   new one); Codex's app-server is started again and resumes the same thread in
   its handshake (`thread/resume`), which draws nothing a second time.
-- A GUI Agent's transcript says _Session restarted_ where it happened, as one quiet
+- A GUI Agent's transcript says 「セッションを再起動しました。」 where it happened, as one quiet
   information line. Nothing the stopped CLI had going goes on: a call still
   running is marked interrupted, a question it asked closes, and its subagents
   and background tasks end with it (_Unknown_). A message written to it and
@@ -2474,7 +2584,7 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   its first turn, a Claude too old to keep its record, a pane with no CLI left
   in it) is not restarted: the restart is refused with that reason, and
   nothing is killed — it never starts a new conversation in its place. The
-  Workspace's terminal in the right area beside it is the Workspace's, and is
+  Workspace's terminals in the panes beside it are the Workspace's, and are
   untouched.
 - When the Agent is not idle it asks first, on the same sheet and by the same
   rule as Stop and Continue (`interruptsNothing`); an idle Agent, and one

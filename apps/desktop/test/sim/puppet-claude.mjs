@@ -18,7 +18,7 @@
 // Writes puppet.log, agents/<id>/{env.json,inbox.log,io.log} under $SIM_DIR;
 // a message's image blocks are listed in inbox.log under its text.
 import { createInterface } from "node:readline";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { ownGroup, signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -129,6 +129,14 @@ const out = (value) => {
   io(">", line);
   process.stdout.write(`${line}\n`);
 };
+// The branch of the folder it runs in, as the real CLI writes it on every
+// line; empty outside a repository or on a detached HEAD.
+const BRANCH = (() => {
+  const asked = spawnSync("git", ["branch", "--show-current"], {
+    encoding: "utf8",
+  });
+  return asked.status === 0 ? asked.stdout.trim() : "";
+})();
 let lastUuid = null;
 function record(type, message, extra = {}, u = uuid()) {
   appendFileSync(
@@ -139,7 +147,7 @@ function record(type, message, extra = {}, u = uuid()) {
       cwd: process.cwd(),
       sessionId: SESSION,
       version: "2.1.0",
-      gitBranch: "main",
+      gitBranch: BRANCH,
       parentUuid: lastUuid,
       type,
       uuid: u,

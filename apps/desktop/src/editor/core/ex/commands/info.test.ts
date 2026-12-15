@@ -55,9 +55,9 @@ describe(":marks", () => {
 
 describe(":=", () => {
   it("the last line, or the line of the range", () => {
-    expect(text(vim("|a\nb\nc").keys(":=<CR>"))).toBe("3");
-    expect(text(vim("|a\nb\nc").keys(":2=<CR>"))).toBe("2");
-    expect(text(vim("|a\nb\nc").keys(":.=<CR>"))).toBe("1");
+    expect(text(vim("|a\nb\nc").keys(":=<CR>"))).toBe("全 3 行");
+    expect(text(vim("|a\nb\nc").keys(":2=<CR>"))).toBe("2 行目");
+    expect(text(vim("|a\nb\nc").keys(":.=<CR>"))).toBe("1 行目");
   });
 });
 
@@ -87,7 +87,8 @@ describe(":undo and :redo", () => {
   it("fail with nothing to undo", () => {
     const v = vim("|a").keys(":undo<CR>");
     expect(v.engine.lastFailed).toBe(true);
-    expect(text(v)).toBe("最古の変更です");
+    // Nothing older: nothing is said.
+    expect(v.engine.message).toBeUndefined();
   });
 });
 

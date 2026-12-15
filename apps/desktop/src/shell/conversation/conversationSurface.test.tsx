@@ -11,12 +11,13 @@
  * transcript follows its end is `followScroll.test.tsx`.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -30,8 +31,6 @@ import {
   type LimitResume,
   type UserEntry,
 } from "../../model/conversation";
-import type { AppAppearance } from "../../ipc/appShell";
-import { ConversationSurface } from "./ConversationSurface";
 import { COPIED_MS } from "./CopyButton";
 import { limitResumeLine } from "./EntryView";
 import {
@@ -53,18 +52,19 @@ import {
   turnEnd,
   user,
 } from "./transcriptFixtures";
+import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
 
 beforeAll(installResizeObserver);
 
-/** A call's status glyph: the first in its row. */
+/** A call's status glyph, at its row's end. */
 function mark(id: string): HTMLElement {
-  return entry(id).querySelector<HTMLElement>(".conversation-tool-mark")!;
+  return entry(id).querySelector<HTMLElement>(".mac-status")!;
 }
 
-/** The words at the right of a call's row, if it has any. */
+/** The words before the glyph at a call's row's end, if it has any. */
 function status(id: string): HTMLElement | null {
   return entry(id).querySelector<HTMLElement>(
-    ".conversation-tool-summary > .conversation-tool-status",
+    ".conversation-tool-summary .conversation-tool-status",
   );
 }
 
@@ -199,6 +199,22 @@ describe("every entry kind", () => {
     link.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
     expect(actions.openLink).toHaveBeenCalledWith("https://example.com/x");
+  });
+
+  it("Alt added to the click glances: the page over the conversation's own pane, not the ordinary open", () => {
+    const { actions } = draw(
+      transcriptOf([put(assistant("a1", "[docs](https://example.com/x)"))]),
+    );
+    const link = screen.getByRole("link", { name: "docs" });
+    link.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        altKey: true,
+      }),
+    );
+    expect(actions.glanceLink).toHaveBeenCalledWith("https://example.com/x");
+    expect(actions.openLink).not.toHaveBeenCalled();
   });
 
   it("opens a Markdown link to a file in the editor, not the browser", async () => {
@@ -348,7 +364,7 @@ describe("every entry kind", () => {
     expect(mark("t2")).toHaveAccessibleName("完了");
     expect(mark("t2")).toHaveAttribute("title", "完了");
     expect(status("t2")).toBeNull();
-    expect(mark("t4")).toHaveAccessibleName("実行中");
+    expect(mark("t4")).toHaveAccessibleName("処理中");
     expect(status("t4")).toBeNull();
     const lines = entry("t3").querySelectorAll(".conversation-diff-line");
     expect([...lines].map((line) => line.getAttribute("data-line"))).toEqual([
@@ -358,7 +374,7 @@ describe("every entry kind", () => {
     ]);
     expect(entry("t3")).toHaveTextContent("src/x.ts");
     expect(entry("t4").querySelector("summary")).not.toHaveTextContent(
-      "実行中",
+      "処理中",
     );
   });
 
@@ -746,7 +762,7 @@ describe("every entry kind", () => {
       ]),
     );
     for (const id of ["t1", "t2"]) {
-      expect(mark(id)).toHaveAccessibleName("実行中");
+      expect(mark(id)).toHaveAccessibleName("処理中");
       expect(status(id)).toHaveTextContent("バックグラウンド");
     }
     expect(
@@ -866,24 +882,59 @@ describe("every entry kind", () => {
     expect(subagent().open).toBe(true);
   });
 
-  it("draws a notice at its level, with the event it is about folded", () => {
+  it("draws what the agent told the person under the notice's sentence, as it came", () => {
+    const said =
+      "You've hit your usage limit.\n  Try again at 3:00 PM (https://example.test/usage).";
     draw(
       transcriptOf([
-        put(notice("n1", "Retrying the API (attempt 2)")),
         put(
-          notice("n2", "DevHub does not know the event `foo`", "warning", {
-            type: "foo",
-          }),
+          notice(
+            "n1",
+            "Codex でエラーが起きました。",
+            "error",
+            'codex reported an error\n\n{\n  "code": "usage_limit"\n}',
+            said,
+          ),
         ),
-        put(notice("n3", "The CLI said no", "error")),
+        put(notice("n2", "API へのリクエストを再試行しています。")),
+      ]),
+    );
+    const quoted = entry("n1").querySelector(".conversation-notice-quoted");
+    expect(quoted?.tagName).toBe("BLOCKQUOTE");
+    expect(quoted?.textContent).toBe(said);
+    expect(entry("n1")).not.toHaveTextContent("usage_limit");
+    expect(entry("n2").querySelector(".conversation-notice-quoted")).toBeNull();
+  });
+
+  it("draws a notice at its level; what the program said of it is never drawn, only copied by 「詳細をコピー」", async () => {
+    const detail = 'claude printed a "foo" event\n\n{\n  "type": "foo"\n}';
+    const { actions } = draw(
+      transcriptOf([
+        put(notice("n1", "API へのリクエストを再試行しています。")),
+        put(
+          notice("n2", "読み取れない知らせが届きました。", "warning", detail),
+        ),
+        put(notice("n3", "API がリクエストを拒否しました。", "error")),
       ]),
     );
     expect(entry("n1").firstElementChild).toHaveAttribute("data-level", "info");
-    const raw = entry("n2").querySelector("details")!;
-    expect(raw).not.toHaveAttribute("open");
-    expect(raw).toHaveTextContent('"type": "foo"');
+    // A notice with no detail offers nothing to copy.
+    expect(within(entry("n1")).queryByRole("button")).toBeNull();
+    expect(entry("n2")).not.toHaveTextContent("foo");
+    expect(entry("n2").querySelector("details")).toBeNull();
+    const copy = within(entry("n2")).getByRole("button", {
+      name: COPY_DETAIL_LABEL,
+    });
+    expect(copy).toHaveClass("mac-button");
+    fireEvent.click(copy);
+    expect(actions.writeClipboard).toHaveBeenCalledWith(detail);
+    expect(
+      await within(entry("n2")).findByRole("button", {
+        name: "コピーしました",
+      }),
+    ).toBe(copy);
     expect(within(entry("n3")).getByRole("alert")).toHaveTextContent(
-      "The CLI said no",
+      "API がリクエストを拒否しました。",
     );
   });
 
@@ -926,8 +977,12 @@ describe("pending requests", () => {
     expect(
       within(card)
         .getAllByRole("button")
-        .map((button) => button.textContent),
-    ).toEqual(["1Allow once", "2Always allow Bash(npm test:*)", "3Deny…"]);
+        .map((button) => [button.textContent, button.title]),
+    ).toEqual([
+      ["Allow once", "Allow once (1)"],
+      ["Always allow Bash(npm test:*)", "Always allow Bash(npm test:*) (2)"],
+      ["Deny…", "Deny (3)"],
+    ]);
     fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("r1", {
@@ -1174,34 +1229,29 @@ describe("streaming", () => {
 });
 
 describe("size", () => {
-  function sizeAt(terminalFontSize: number | undefined): string {
-    render(
-      <ConversationSurface
-        transcript={transcriptOf([put(assistant("hello", "hi"))])}
-        actions={fakeActions()}
-        appearance={
-          terminalFontSize === undefined
-            ? undefined
-            : ({ terminalFontSize } as AppAppearance)
-        }
-        hidden={false}
-        label="Agent 1"
-        savedDraft=""
-        issueRepository={undefined}
-      />,
-    );
-    const surface = document.querySelector<HTMLElement>(
-      ".conversation-surface",
-    );
-    const size = surface?.style.getPropertyValue("--conversation-font-size");
-    cleanup();
-    return size ?? "";
-  }
+  // The conversation is set in the design language's type scale
+  // (`docs/design-language.md`, "Type and icons"): no size of its own, in
+  // `em` or in pixels, and no weight written as a number.
+  const sheet = readFileSync(
+    join(__dirname, "conversation.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//gu, "");
 
-  it("is a step larger than the terminal's, and follows it as it zooms", () => {
-    expect(sizeAt(undefined)).toBe("15px");
-    expect(sizeAt(13)).toBe("15px");
-    expect(sizeAt(26)).toBe("30px");
+  it("takes every type size and weight from a token", () => {
+    const off = [...sheet.matchAll(/font-(size|weight):\s*([^;]+);/gu)]
+      .map((found) => found[2]!)
+      .filter(
+        (value) =>
+          value !== "inherit" &&
+          !/^var\(--(text|weight)-[a-z]+\)$/u.test(value),
+      );
+    expect(off).toEqual([]);
+  });
+
+  it("sets its prose at the body size on the body's leading", () => {
+    const surface = /\.conversation-surface \{([^}]*)\}/u.exec(sheet)?.[1];
+    expect(surface).toContain("font-size: var(--text-body);");
+    expect(surface).toContain("line-height: var(--leading);");
   });
 });
 

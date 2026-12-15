@@ -1,0 +1,256 @@
+/*
+ * DevHub design tokens — the proposal (docs/design-language.md).
+ *
+ * Shaped to replace apps/desktop/src/shell/styles/tokens.css: the same
+ * anchors a theme gives, every other token a relation to them. What the
+ * book draws, it draws only from this file. Tokens the proposal does not
+ * touch (motion, z-index, the over-page set, the phone's touch sizes) keep
+ * their present declarations and are not repeated here.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ------------------------------------------------------------ anchors
+     What a theme gives (model/themes/theme.ts shellPaletteOfTheme). The
+     values here are the fallback: DevHub Light and DevHub Dark. */
+  --surface: light-dark(#ffffff, #121314); /* the ground content is read on */
+  --chrome: light-dark(#f1f1f2, #0a0b0c); /* the frame: surface − 0.04 L */
+  --primary: light-dark(#202020, #bbbebf); /* the ink */
+  --accent: light-dark(#0550ae, #79c0ff);
+  --accent-ink: light-dark(#ffffff, #121314);
+  --severity-error: light-dark(#c0392f, #ff7b72);
+  --severity-warning: light-dark(#8a6100, #e5ba7d);
+  --severity-info: light-dark(#1f6fb2, #6cb6ff);
+  --severity-hint: light-dark(#5f6b76, #9aa5b1);
+
+  /* ------------------------------------------------------------ grounds
+     Three levels and a well. Nothing else is a ground. */
+  --raised: color-mix(in srgb, #ffffff 7%, var(--surface)); /* a float */
+  --sunken: color-mix(in srgb, var(--primary) 5%, var(--surface)); /* a well */
+
+  /* A field's well: the ink over whatever the field stands on, so it is
+     the same step on a card, the chrome and a float (1.07 to 1.11). */
+  --field: color-mix(in srgb, var(--primary) 5%, transparent);
+  --field-hover: color-mix(in srgb, var(--primary) 8%, transparent);
+  --field-disabled: color-mix(in srgb, var(--primary) 3%, transparent);
+
+  /* ---------------------------------------------------------------- ink */
+  --secondary: color-mix(in srgb, var(--primary) 66%, transparent);
+  --tertiary: color-mix(in srgb, var(--primary) 38%, transparent);
+
+  /* -------------------------------------------------------------- lines
+     One width (1px). Three strengths, one role each. */
+  --line-soft: color-mix(
+    in srgb,
+    var(--primary) 8%,
+    transparent
+  ); /* a divider inside one surface */
+  --line: color-mix(
+    in srgb,
+    var(--primary) 14%,
+    transparent
+  ); /* a seam between equals; a float's ring */
+  --line-strong: color-mix(
+    in srgb,
+    var(--primary) 26%,
+    transparent
+  ); /* a control's own edge */
+  /* A pane's card is told from the chrome by its ground. Increase Contrast
+     gives the card this edge; nothing else changes. */
+  --level-edge: transparent;
+
+  /* ------------------------------------------------------------- states */
+  --wash: color-mix(
+    in srgb,
+    var(--primary) 6%,
+    transparent
+  ); /* under the pointer */
+  --wash-strong: color-mix(
+    in srgb,
+    var(--primary) 12%,
+    transparent
+  ); /* pressed */
+  /* A button's own ground: it is told from what it stands on by surface,
+     never by a border. Its strength is its state. */
+  --fill: color-mix(in srgb, var(--primary) 10%, transparent);
+  --fill-hover: color-mix(in srgb, var(--primary) 15%, transparent);
+  --fill-pressed: color-mix(in srgb, var(--primary) 20%, transparent);
+  --selection: color-mix(
+    in srgb,
+    var(--primary) 10%,
+    transparent
+  ); /* selected */
+  --selection-focused: color-mix(
+    in oklab,
+    var(--accent) 18%,
+    transparent
+  ); /* selected, where the keys are */
+  --focus-ring: var(--accent);
+
+  --severity-error-wash: color-mix(
+    in srgb,
+    var(--severity-error) 10%,
+    transparent
+  );
+  --severity-warning-wash: color-mix(
+    in srgb,
+    var(--severity-warning) 10%,
+    transparent
+  );
+  --severity-info-wash: color-mix(
+    in srgb,
+    var(--severity-info) 10%,
+    transparent
+  );
+  --severity-hint-wash: color-mix(
+    in srgb,
+    var(--severity-hint) 10%,
+    transparent
+  );
+
+  /* What a subject is doing (the Sidebar's marks, a tab's, a tool row's). */
+  --status-working: light-dark(#b25000, #ff9f0a);
+  --status-waiting: light-dark(#0a66d0, #0a84ff);
+  --status-idle: light-dark(#1d7f36, #30d158);
+  --status-done: light-dark(#8250df, #a371f7);
+  --status-error: var(--severity-error);
+
+  /* Two panes bound into one unit: the tie in the gap between them, and
+     nothing else. 3.4:1 on the chrome and 3.8:1 on the surface (light);
+     12.2:1 and 11.5:1 (dark). */
+  --bond: light-dark(#a67c00, #f0c800);
+  /* Pinned by the person: it runs even while the Orchestrator is off. Its
+     own yellow, the app's; never the bond's, which means a tie. */
+  --pinned: light-dark(#9a7400, #ffd60a);
+
+  /* A tab group's colour, in the row of tabs inside a page and nowhere
+     else: the group's chip (its ground, the surface as its ink) and the
+     line under its tabs. Always beside the group's name, never alone.
+     On the surface: 6.5, 5.6, 6.2, 5.9, 6.8, 7.1 (light); 7.3, 9.4, 8.2,
+     9.5, 8.1, 9.2 (dark). */
+  --group-1: light-dark(#6a5988, #beaedf); /* violet */
+  --group-2: light-dark(#356d73, #8cc2c9); /* teal */
+  --group-3: light-dark(#845169, #dba5be); /* rose */
+  --group-4: light-dark(#5b6a40, #aebf94); /* olive */
+  --group-5: light-dark(#7f5a3c, #d6af90); /* brown */
+  --group-6: light-dark(#5b646f, #afb9c3); /* slate */
+
+  /* ---------------------------------------------------------- elevation
+     Two heights. The ring is part of the elevation: a float never also
+     has a border. */
+  --elevation-float:
+    0 0 0 1px var(--line),
+    0 2px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)),
+    0 8px 20px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
+  --elevation-modal:
+    0 0 0 1px var(--line),
+    0 4px 8px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)),
+    0 20px 56px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 60%));
+  --scrim: light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 42%));
+
+  /* -------------------------------------------------------------- space
+     A 4px grid. 1px (a line) and 2px (a focus mark, an optical nudge) are
+     the only other lengths. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* The two alignment lines of every region: where a box (a row's or a
+     tab's hover shape) starts, and where ink (a glyph, text) starts. */
+  --inset: var(--space-2); /* region edge → box; the gap between panes */
+  --gutter: var(
+    --space-4
+  ); /* region edge → ink (= inset + a box's own padding) */
+
+  /* ------------------------------------------------------------ heights
+     Every bar and row. height = line height + 2 × padding, on the grid. */
+  --titlebar-height: 38px; /* the platform's: the lights are centred in it */
+  --strip-height: 36px; /* the tab strip (a tab + the gap under it); a page's toolbar */
+  --row-height: 28px; /* a row of any list: 20 + 2 × 4 */
+  --row-height-double: 44px; /* a row with a second line: 20 + 16 + 2 × 4 */
+  --control-height: 24px; /* a button, a field, an icon button in a bar */
+  --control-height-small: 20px; /* an icon button inside a row or a tab */
+  --statusline-height: 24px; /* the window's status bar: 16 + 2 × 4 */
+
+  --sidebar-width: 248px;
+  --measure: 720px; /* the widest a column of prose is set */
+
+  /* --------------------------------------------------------------- type */
+  --font-ui:
+    system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP",
+    "Noto Sans JP", sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --text-caption: 11px;
+  --text-small: 12px;
+  --text-body: 13px;
+  --text-title: 15px;
+  --text-heading: 20px;
+  --leading-tight: 16px; /* caption, small */
+  --leading: 20px; /* body, title */
+  --leading-heading: 28px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* -------------------------------------------------------------- shape */
+  --radius-small: 4px; /* a tag, a keycap, a mark's ground, a float over code */
+  --radius-medium: 6px; /* a row, a control, a tab */
+  --radius-large: 10px; /* a panel: a pane, a picker, a dialog, a notice, a card */
+  --radius-pill: 999px;
+
+  --icon-size: 16px; /* in rows and bars */
+  --icon-size-small: 12px; /* a mark inside a control: a close, a twisty */
+  --hairline: 1px;
+
+  /* ------------------------------------------------------------- motion
+     (unchanged: docs/motion.md) */
+  /* Motion: the app's own (docs/motion.md). Nothing is added. */
+  --motion-instant: 80ms;
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --motion-slower: 320ms;
+  --motion-exit: 140ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
+  /* A pane's layout change (docs/pane-motion.md): 167, zoom 250. */
+  --ease-pane: cubic-bezier(0.55, 0.55, 0, 1);
+  --motion-rise: 6px;
+  --motion-scale-in: 0.985;
+  --motion-scale-popover: 0.96;
+}
+
+/* The appearance is the theme's; the book's toggle sets it the same way. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --secondary: color-mix(in srgb, var(--primary) 88%, transparent);
+    --tertiary: color-mix(in srgb, var(--primary) 68%, transparent);
+    --line-soft: color-mix(in srgb, var(--primary) 25%, transparent);
+    --line: color-mix(in srgb, var(--primary) 38%, transparent);
+    --line-strong: color-mix(in srgb, var(--primary) 60%, transparent);
+    --level-edge: var(--line-strong);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-rise: 0px;
+    --motion-scale-in: 1;
+    --motion-scale-popover: 1;
+  }
+}

@@ -1,0 +1,109 @@
+/**
+ * The row of answers under a question (`docs/design-language.md`, "The
+ * order of answers"): the one place that orders them. A surface that asks
+ * hands each answer by its role and never by its place, so the order is the
+ * same wherever DevHub asks.
+ *
+ * In a row the answers end at the trailing edge: the answer that goes on
+ * (`default`) last, Cancel directly before it, a second answer
+ * (`alternative`) before Cancel, and an answer that destroys before them
+ * all, apart from where Return lands. Where there is no `default` (another
+ * answer destroys) Cancel is last, and is what Return takes. A surface with
+ * several other ways on (an escalation's options beside the recommended
+ * one) hands them as `alternative` together; they keep their own order.
+ *
+ * A row never leaves its surface. When the answers do not fit on one line
+ * they stand in a column at the surface's width, the default on top and
+ * Cancel last; only then, and only when a label is still wider than the
+ * surface, is it cut with an ellipsis.
+ */
+
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+
+export type AnswerRole = "default" | "alternative" | "destructive" | "cancel";
+
+/** Leading to trailing. */
+export const ANSWER_ROW: readonly AnswerRole[] = [
+  "destructive",
+  "alternative",
+  "cancel",
+  "default",
+];
+
+/** Top to bottom, when the row does not fit. */
+export const ANSWER_COLUMN: readonly AnswerRole[] = [
+  "default",
+  "alternative",
+  "destructive",
+  "cancel",
+];
+
+/** Whether the answers, side by side at their own widths, are wider than their row. */
+function overflows(row: HTMLElement): boolean {
+  const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+  const buttons = [...row.children] as HTMLElement[];
+  const wide =
+    buttons.reduce((sum, one) => sum + one.offsetWidth, 0) +
+    gap * Math.max(0, buttons.length - 1);
+  return wide > row.clientWidth;
+}
+
+/** One role's button, or the alternatives' buttons in their own order. */
+export type AnswerButtons =
+  | ReactElement
+  | readonly ReactElement[]
+  | null
+  | undefined;
+
+export function Answers({
+  className,
+  by,
+  ...rest
+}: {
+  readonly className?: string;
+  /** Each answer's button, by its role. */
+  readonly by: Partial<Record<AnswerRole, AnswerButtons>>;
+} & Omit<HTMLAttributes<HTMLDivElement>, "className" | "children">): ReactNode {
+  const row = useRef<HTMLDivElement>(null);
+  const [column, setColumn] = useState(false);
+  // Measured as a row, whatever is drawn now: the labels' own widths
+  // against the surface's.
+  const measure = () => {
+    const element = row.current;
+    if (element === null) return;
+    element.removeAttribute("data-column");
+    const next = overflows(element);
+    if (next) element.setAttribute("data-column", "");
+    setColumn(next);
+  };
+  // After every draw: a label may have changed.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  return (
+    <div
+      {...rest}
+      ref={row}
+      className={
+        className === undefined ? "mac-answers" : `mac-answers ${className}`
+      }
+      data-column={column ? "" : undefined}
+    >
+      {(column ? ANSWER_COLUMN : ANSWER_ROW).map((role) => by[role] ?? null)}
+    </div>
+  );
+}

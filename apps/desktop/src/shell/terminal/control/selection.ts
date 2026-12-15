@@ -1,17 +1,16 @@
 /**
- * DevHub's own selection in a terminal pane (`docs/terminal-mode.md`, "The
+ * DevHub's own selection in a terminal (`docs/terminal-mode.md`, "The
  * mouse"): a drag, a double-click's word, a triple-click's line, on the
- * cells the page draws — the pane's rows, or its copy mode's — never a DOM
- * selection. Where the mouse goes instead (the pane's program, tmux's own
- * bindings and copy mode) is `routeMouse`.
+ * cells the page draws, never a DOM selection. Where the mouse goes
+ * instead (the program, when it asked for it) is `routeMouse`.
  *
  * Pure: the surface (`ControlTerminalSurface.tsx`) holds the selection,
- * draws its spans (`paneGrids.ts`) and copies its text.
+ * draws its spans (`terminalView.ts`) and copies its text.
  */
 
 import type { CopySpan } from "../../../ipc/terminalControl";
 
-/** A cell of a pane, from its top left. */
+/** A cell of the terminal, from its top left. */
 export interface Cell {
   readonly x: number;
   readonly y: number;
@@ -21,73 +20,14 @@ export interface Cell {
 export type Unit = "cell" | "word" | "line";
 
 export interface Selection {
-  readonly pane: number;
   /** Where it began: the end a shift-click or a drag does not move. */
   readonly anchor: Cell;
   /** Where the pointer is. */
   readonly head: Cell;
   readonly unit: Unit;
-  /**
-   * Its cells' `y` are lines of the pane's copy-mode history (0 its
-   * oldest), not rows of the picture: it stays on its text as the mode
-   * scrolls (`inHistory`, `HistoryLines`). Absent, rows of the live screen.
-   */
-  readonly lines?: boolean;
 }
 
-/**
- * A selection on the live screen, put on the lines of the copy-mode
- * history the screen is: the screen's row `y` is line `top + y`, `top`
- * the foot of the history when the mode began (`pictureTop`). The pane
- * going into copy mode keeps it on its text, as the mode scrolls it away.
- */
-export function inHistory(selection: Selection, top: number): Selection {
-  if (selection.lines === true) return selection;
-  return {
-    ...selection,
-    anchor: { x: selection.anchor.x, y: selection.anchor.y + top },
-    head: { x: selection.head.x, y: selection.head.y + top },
-    lines: true,
-  };
-}
-
-/**
- * The lines of a pane's copy-mode history the page has drawn, while a
- * selection is kept on them: the picture shows only the pane's height of
- * them, and a selection's text and its words' and lines' ends are read
- * from here, wherever the view is. A line the page never drew (one jumped
- * over with `g`) reads as blanks.
- */
-export class HistoryLines {
-  readonly #lines = new Map<number, { cells: string[]; wrapped: boolean }>();
-  #width = 0;
-
-  /** The picture's rows, `top` the history line of its first. */
-  take(rows: Rows, top: number): void {
-    this.#width = rows.width;
-    for (let y = 0; y < rows.height; y++) {
-      const cells: string[] = [];
-      for (let x = 0; x < rows.width; x++) cells.push(rows.cell(x, y));
-      this.#lines.set(top + y, { cells, wrapped: rows.wrapped(y) });
-    }
-  }
-
-  /** The lines as `Rows`, `height` of them (the history and the screen). */
-  rows(height: number): Rows {
-    return {
-      width: this.#width,
-      height,
-      cell: (x, y) => this.#lines.get(y)?.cells[x] ?? " ",
-      wrapped: (y) => this.#lines.get(y)?.wrapped ?? false,
-    };
-  }
-
-  clear(): void {
-    this.#lines.clear();
-  }
-}
-
-/** The rows a selection is over: a pane's grid as the page draws it. */
+/** The rows a selection is over: the terminal's grid as the page draws it. */
 export interface Rows {
   readonly width: number;
   readonly height: number;
@@ -239,6 +179,24 @@ export function selectedText(selection: Selection, rows: Rows): string {
   return text;
 }
 
+/**
+ * The view moved `rows` through the history (down positive): the selection
+ * stays on its text, which moved the other way. One that leaves the screen
+ * is gone, as the text it was over is no longer drawn.
+ */
+export function scrolledBy(
+  selection: Selection,
+  rows: number,
+  height: number,
+): Selection | undefined {
+  const anchor = { ...selection.anchor, y: selection.anchor.y - rows };
+  const head = { ...selection.head, y: selection.head.y - rows };
+  const shown = (cell: Cell) => cell.y >= 0 && cell.y < height;
+  return shown(anchor) && shown(head)
+    ? { ...selection, anchor, head }
+    : undefined;
+}
+
 /** A shift-click: the selection's far end from the click stays, the click is its new end. */
 export function extendTo(selection: Selection, at: Cell): Selection {
   // The anchor that stays is the end farther from the click, as Ghostty
@@ -249,7 +207,7 @@ export function extendTo(selection: Selection, at: Cell): Selection {
   return { ...selection, anchor: keep, head: at };
 }
 
-/** The rows of a pane's grid as `Rows`: row-major cells, and the wrapped rows. */
+/** The rows of the terminal's grid as `Rows`: row-major cells, and the wrapped rows. */
 export function gridRows(
   grid: {
     readonly width: number;
@@ -266,53 +224,25 @@ export function gridRows(
   };
 }
 
-/** The mouse's left-button gestures, as tmux names their bindings. */
-export const MOUSE_KEYS = {
-  down: "MouseDown1Pane",
-  drag: "MouseDrag1Pane",
-  end: "MouseDragEnd1Pane",
-  double: "DoubleClick1Pane",
-  triple: "TripleClick1Pane",
-} as const;
-export type Gesture = keyof typeof MOUSE_KEYS;
+/** The mouse's left-button gestures. */
+export type Gesture = "down" | "drag" | "end" | "double" | "triple";
 
 /** What `routeMouse` decides by. */
 export interface MouseFacts {
   /** Shift or Option held: DevHub's selection whatever else would take it. */
   readonly forced: boolean;
-  /** The pane's program asked for the mouse (SGR reports). */
+  /** The program asked for the mouse (SGR reports). */
   readonly reports: boolean;
-  readonly copyMode: boolean;
-  /**
-   * tmux's `mouse` option and which of the gestures' keys are bound, in
-   * the root table and in copy mode's (`mode-keys`); absent until read.
-   */
-  readonly tmux:
-    | {
-        readonly on: boolean;
-        readonly root: readonly string[];
-        readonly copy: readonly string[];
-      }
-    | undefined;
 }
 
-export type MouseRoute = "program" | "tmux" | "devhub";
+export type MouseRoute = "program" | "devhub";
 
 /**
- * Who takes a left-button gesture over a pane, in order: Shift or Option forces DevHub's selection (as in
- * iTerm and Ghostty); a program that asked for the mouse (vim, `less
- * --mouse`, htop) gets it; with tmux's `mouse` on, a gesture tmux binds
- * in the table it would look in (copy mode's while the pane is in it) is
- * tmux's, as a normal client's would be; anything else is DevHub's
- * selection.
+ * Who takes a left-button gesture: Shift or Option forces DevHub's
+ * selection (as in iTerm and Ghostty); a program that asked for the mouse
+ * (vim, `less --mouse`, htop) gets it; anything else is DevHub's selection.
  */
-export function routeMouse(gesture: Gesture, facts: MouseFacts): MouseRoute {
+export function routeMouse(facts: MouseFacts): MouseRoute {
   if (facts.forced) return "devhub";
-  if (facts.reports) return "program";
-  const tmux = facts.tmux;
-  if (tmux?.on === true) {
-    const bound = facts.copyMode ? tmux.copy : tmux.root;
-    if (bound.includes(MOUSE_KEYS[gesture])) return "tmux";
-  }
-  return "devhub";
+  return facts.reports ? "program" : "devhub";
 }

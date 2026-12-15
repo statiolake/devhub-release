@@ -1,16 +1,12 @@
 /**
  * A change of the terminal socket (`socketChange.ts`): the clients are let go
- * of, each machine's sessions on the socket being left are closed and its
- * targets made on the new one, and only then is the new socket DevHub's.
+ * of, each machine's sessions on the socket being left are closed, and only
+ * then is the new socket DevHub's (its server is made by the next spawn).
  */
 
 import { describe, expect, it } from "vitest";
 import type { RuntimeId } from "../runtime/runtime.js";
-import {
-	scratchTarget,
-	type OwnedSessionRecord,
-	type TerminalTarget,
-} from "../terminal/ports.js";
+import type { OwnedSessionRecord } from "../terminal/ports.js";
 import {
 	changeSocket,
 	type SocketChangeWorld,
@@ -39,19 +35,16 @@ class FakeWorld implements SocketChangeWorld {
 			},
 			transitionInspectOwnedSessions: async () => {
 				calls.push("transitionInspectOwnedSessions");
-				return { sessions: [] as OwnedSessionRecord[] };
+				return {
+					sessions: [
+						{ kind: "pty-session", sessionName: "devhub-pty" },
+					] as OwnedSessionRecord[],
+				};
 			},
 			transitionCloseOwnedSession: async () => {
 				calls.push("transitionCloseOwnedSession");
 			},
-			transitionEnsureOnSocket: async () => {
-				calls.push("transitionEnsureOnSocket");
-			},
 		};
-	}
-
-	targets(): readonly TerminalTarget[] {
-		return [scratchTarget("local")];
 	}
 
 	async adopt(next: string): Promise<void> {
@@ -60,14 +53,14 @@ class FakeWorld implements SocketChangeWorld {
 }
 
 describe("a change of the terminal socket", () => {
-	it("moves each machine's sessions, then adopts the new socket", async () => {
+	it("closes each machine's sessions on the old socket, then adopts the new one", async () => {
 		const world = new FakeWorld();
 		await changeSocket(world, "devhub-2");
 		expect(world.calls).toEqual([
 			"letGo",
 			"beginTransition",
 			"transitionInspectOwnedSessions",
-			"transitionEnsureOnSocket",
+			"transitionCloseOwnedSession",
 			"release",
 		]);
 		expect(world.adopted).toBe("devhub-2");

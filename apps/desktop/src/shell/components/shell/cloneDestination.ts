@@ -64,6 +64,7 @@ export function cloneTypedItem(repositoryName: string | undefined): PickerItem {
     // this row can only fail, and a pinned row leads the list.
     needsQuery: true,
     label: "上に入力したフォルダにクローン",
+    english: "Clone into the Folder Typed Above",
     detail:
       repositoryName === undefined
         ? "入力欄の内容をそのまま使用"

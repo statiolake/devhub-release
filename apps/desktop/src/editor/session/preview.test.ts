@@ -1,21 +1,20 @@
 /** The Markdown preview's window (`docs/editor.md` "Markdown preview"). */
 
 import { describe, expect, it } from "vitest";
-import { listBuffers } from "./buffers";
-import { windowsOf } from "./layout";
+import { deleteBuffers, listBuffers } from "./buffers";
+import { oneWindow } from "../core/testing/tree";
 import {
   bufferName,
   bufferOf,
-  currentTabPage,
   currentWindow,
-  emptySession,
+  paneOf,
   type Session,
   type Step,
 } from "./model";
 import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
-import { previewBuffer, previewWindow, togglePreview } from "./preview";
-import { goToWindow } from "./windows";
+import { previewOf, previewWindow, togglePreview } from "./preview";
+import { closeWindows, openWindow } from "./windows";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -23,72 +22,105 @@ function must(step: Step): Session {
 }
 
 function withReadme(): Session {
-  return must(
-    openPath(emptySession("/work").session, { path: "docs/README.md" }),
-  );
+  return must(openPath(oneWindow(), { path: "docs/README.md" }));
 }
 
+/** The tree made the preview's place: a window on `buffer`, not given the keyboard. */
+function shownIn(s: Session, buffer: number): Session {
+  return must(openWindow(s, { buffer, from: 1 }).step);
+}
+
+/** The buffer the current window of `withReadme` shows. */
+const readme = (s: Session) => currentWindow(s).buffer;
+
+/** The one `preview` buffer of the session. */
+const previewBuffer = (s: Session) =>
+  [...s.buffers.values()].find((entry) => entry.kind === "preview")!.number;
+
 describe("the Markdown preview's window", () => {
-  it("opens right of the current window, which keeps the keys, on one read-only buffer", () => {
+  it("opens right of the current window, bound to it, which keeps the keys, on one read-only buffer", () => {
     const s = withReadme();
-    const from = currentWindow(s).id;
     const step = togglePreview(s);
     const t = must(step);
     const buffer = previewBuffer(t);
-    expect(buffer).toBeDefined();
-    const entry = bufferOf(t, buffer!);
+    const entry = bufferOf(t, buffer);
     expect(entry).toMatchObject({
       kind: "preview",
       readOnly: true,
       loaded: true,
       modified: false,
+      previewOf: 1,
     });
     expect(bufferName(t, entry)).toBe("Markdown プレビュー");
-    // Right of the window it was asked from, the keys still there.
-    const window = previewWindow(t)!;
-    expect(windowsOf(currentTabPage(t).layout)).toEqual([from, window]);
-    expect(currentWindow(t).id).toBe(from);
+    // Right of the window it was asked from and bound to it, the keys
+    // still there (no --focus).
+    expect(step.effects).toContainEqual({
+      type: "pane",
+      words: [
+        "split",
+        "right",
+        "--of",
+        "editor:1",
+        "--kind",
+        "editor",
+        "--buffer",
+        String(buffer),
+        "--bound",
+      ],
+    });
+    expect(currentWindow(t).id).toBe(1);
     expect(step.effects).toContainEqual({ type: "loadBuffer", buffer });
   });
 
-  it("closes again from either window, and opens on the same buffer", () => {
+  it("is turned off from either window by closing its pane alone, so the window it was bound to stays", () => {
     const s = withReadme();
-    const opened = must(togglePreview(s));
-    const buffer = previewBuffer(opened);
-    const closed = must(togglePreview(opened));
-    expect(previewWindow(closed)).toBeUndefined();
-    expect(windowsOf(currentTabPage(closed).layout)).toHaveLength(1);
-    const again = must(togglePreview(closed));
-    expect(previewBuffer(again)).toBe(buffer);
-    // From the preview's own window.
-    const inside = must(goToWindow(again, previewWindow(again)!));
-    const gone = must(togglePreview(inside));
-    expect(previewWindow(gone)).toBeUndefined();
-    expect(bufferOf(gone, currentWindow(gone).buffer).path).toBe(
-      "/work/docs/README.md",
-    );
+    const made = must(togglePreview(s));
+    const opened = shownIn(made, previewBuffer(made));
+    const window = previewWindow(opened, 1)!;
+    const off = togglePreview(opened);
+    expect(off.effects).toEqual([
+      { type: "pane", words: ["close", paneOf(window), "--alone"] },
+    ]);
+    // The tree closes the pane, which ends the window (the Editor's port).
+    const closed = must(closeWindows(must(off), [window], false));
+    expect(closed.windows.has(1)).toBe(true);
+    expect(previewWindow(closed, 1)).toBeUndefined();
+    // Opened again: the same buffer is taken, bound again.
+    const again = togglePreview(closed);
+    expect(previewBuffer(must(again))).toBe(previewBuffer(opened));
+    expect(again.effects.some((e) => e.type === "pane")).toBe(true);
   });
 
-  it("is per tab page: another tab page opens its own window on the buffer", () => {
-    const s = must(togglePreview(withReadme()));
-    const tab = must(openPath(s, { path: "b.md", tab: true }));
-    expect(previewWindow(tab)).toBeUndefined();
-    const there = must(togglePreview(tab));
-    expect(previewWindow(there)).toBeDefined();
-    expect(previewBuffer(there)).toBe(previewBuffer(s));
-  });
-
-  it("survives a round trip, read-only, named as it was", () => {
-    const s = must(togglePreview(withReadme()));
+  it("survives a round trip, read-only, named as it was, bound to the same window", () => {
+    const s0 = must(togglePreview(withReadme()));
+    const s = shownIn(s0, previewBuffer(s0));
     const r = parseSession(serializeSession(s), "/work").session;
-    const buffer = previewBuffer(r)!;
+    const buffer = previewBuffer(r);
     expect(bufferOf(r, buffer)).toMatchObject({
       kind: "preview",
       readOnly: true,
+      previewOf: 1,
     });
-    expect(previewWindow(r)).toBe(previewWindow(s));
+    expect(previewWindow(r, 1)).toBe(previewWindow(s, 1));
     expect(listBuffers(r).map((entry) => bufferName(r, entry))).toContain(
       "Markdown プレビュー",
     );
+  });
+
+  it("is bound to its window, not to a buffer: it follows the window to another file and does not end with a buffer", () => {
+    const s = withReadme();
+    const of = readme(s);
+    const first = must(togglePreview(s));
+    const preview = previewBuffer(first);
+    const shown = shownIn(first, preview);
+    // Another file in the same window: the same preview, the same window.
+    const other = must(openPath(shown, { path: "docs/NOTES.md" }));
+    expect(previewOf(other, preview)).toBe(1);
+    expect(previewWindow(other, 1)).toBe(previewWindow(shown, 1));
+    // The first Markdown buffer wiped: nothing of the preview closes.
+    const step = deleteBuffers(other, { buffers: [of], wipe: true });
+    expect(step.error).toBeUndefined();
+    expect(step.effects.some((e) => e.type === "pane")).toBe(false);
+    expect(previewWindow(step.session, 1)).toBe(previewWindow(shown, 1));
   });
 });

@@ -65,16 +65,34 @@ import type {
 } from "../ipc/contract.js";
 
 /** One push channel, one listener, one way to stop listening. */
+/** Who in this document listens to each channel main pushes on. */
+const heard = new Map<string, Set<(payload: unknown) => void>>();
+
+/**
+ * Listen to a channel main pushes on. The document has one listener on
+ * the channel however many of its parts listen (every pane's page reads
+ * the snapshot and the appearance): they are told in the order they began.
+ */
 export function on<T>(
 	channel: string,
 	listener: (payload: T) => void,
 ): () => void {
-	const handler = (_event: Electron.IpcRendererEvent, payload: T) => {
-		listener(payload);
+	let listeners = heard.get(channel);
+	if (listeners === undefined) {
+		const all = new Set<(payload: unknown) => void>();
+		listeners = all;
+		heard.set(channel, all);
+		ipcRenderer.on(channel, (_event, payload: unknown) => {
+			for (const one of [...all]) if (all.has(one)) one(payload);
+		});
+	}
+	// Its own entry: the same function listening twice is two listeners.
+	const own = (payload: unknown) => {
+		listener(payload as T);
 	};
-	ipcRenderer.on(channel, handler);
+	listeners.add(own);
 	return () => {
-		ipcRenderer.removeListener(channel, handler);
+		listeners.delete(own);
 	};
 }
 
@@ -366,7 +384,7 @@ export function writeClipboard(text: string): Promise<void> {
 	return ipcRenderer.invoke(CHANNELS.writeClipboard, text) as Promise<void>;
 }
 
-/** An extension page's web frames: the Editor page's and a right area's. */
+/** An extension page's web frames: the Editor page's and a page host's. */
 export function webFramesBridge(): WebFramesBridge {
 	return {
 		register: (token) =>

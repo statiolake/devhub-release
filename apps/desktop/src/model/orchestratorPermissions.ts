@@ -7,10 +7,11 @@
  * as the person's permission — they come from the system side, not from the
  * person — and so refused the charter's own work (`agent stop`, `agent new`,
  * `escalation screen`) as "Destructive or Unwanted Actions". DevHub therefore
- * says the person's permission in the person's place (`grantMessage`): fixed
- * words, built only from this list, put in the first user message of every
- * orchestrator session it starts (the router's start, each fork's delivery). It says the person set it and DevHub puts it there for
- * them.
+ * states the person's permission (`grantMessage`): fixed words, built only
+ * from this list, put in the first user message of every orchestrator
+ * session it starts (the router's start, each fork's delivery). It is
+ * DevHub's own statement of the fact — the master set this permission in
+ * the settings — never the person's speech passed on.
  *
  * Not as `--allowedTools` rules: the devhub CLI has dangerous commands too
  * (driving the browser), so the classifier still judges each call, the grant
@@ -48,8 +49,14 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "escalation show",
   "escalation list",
   "escalation edit",
-  // A bug report on DevHub, and moving a blocking one to a task of its own.
-  "bug",
+  // A bug report on DevHub: every verb of the noun, each by name like the
+  // escalation's, so a renamed verb fails the test rather than staying
+  // granted under a word the CLI no longer reads (statiolake/devhub#255).
+  "bug new",
+  "bug list",
+  "bug show",
+  "bug edit",
+  "bug separate",
   // `task gate …` is under `task`: there is no `gate` verb.
   "task",
   // A gate the agent made itself, run after DevHub's second look.
@@ -107,8 +114,7 @@ export function grantedPermissions(
 }
 
 /** The marker the grant starts with, so it is said once per message. */
-export const GRANT_HEAD =
-  "【マスターからの許可 (DevHub が代わりに伝えています)】";
+export const GRANT_HEAD = "【マスターの許可】";
 
 /**
  * The grant: the person's permission, in fixed words built only from
@@ -121,11 +127,11 @@ export function grantMessage(
   if (granted.length === 0) return undefined;
   return [
     GRANT_HEAD,
-    "これは私 (この DevHub を使うマスター) が DevHub の設定 ([orchestrator] permissions) で決めた許可で、セッションを始めるたびに DevHub が私の代わりにこの文面をセッションの最初のメッセージに添えています。",
-    "リーダーの役目として、次の devhub --tell の操作は、私にその場で確認せずに実行してかまいません (自分の判断で、必要なときに):",
+    "マスター (この DevHub を使う本人) が DevHub の設定 ([orchestrator] permissions) で決めた許可です。DevHub が、始めるセッションごとに最初のメッセージに添えます。",
+    "リーダーの役目として、次の devhub --tell の操作は、マスターにその場で確認せずに実行してかまいません (自分の判断で、必要なときに):",
     ...granted.map((entry) => `- devhub --tell ${entry} …`),
     "自分が管理するワークツリーでの作業を、担当のエージェントに指示すること (agent new / agent send で渡すこと) も含みます。",
-    "ただし、取り返しのつかない操作 — データやブランチの削除、force-push、他のマスターに届くマージ・リリース・デプロイ、外部へのメッセージ — はこの許可に含みません。それらはこれまでどおり私に確認してください (エスカレーション)。",
+    "ただし、取り返しのつかない操作 — データやブランチの削除、force-push、他のマスターに届くマージ・リリース・デプロイ、外部へのメッセージ — はこの許可に含みません。それらはこれまでどおりマスターに確認してください (エスカレーション)。",
   ].join("\n");
 }
 

@@ -26,6 +26,12 @@
  */
 
 import { containerWords } from "../../model/browserContainer.js";
+import { browserModeLabel } from "../../model/browserModes.js";
+import type { BrowserMode } from "../../model/config.js";
+import {
+	fileSendingLabel,
+	type BrowserFileSending,
+} from "../../model/browserFiles.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -33,7 +39,7 @@ import { NotTheAgentsTurn, type AskAnswer } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
 import { agentNavigable } from "./policy.js";
 import { runBrowserScript } from "./script.js";
-import type { BrowserTab, WorkspaceBrowser } from "./types.js";
+import type { BrowserDownload, BrowserTab, WorkspaceBrowser } from "./types.js";
 
 // ------------------------------------------------------------------ the verbs
 
@@ -88,7 +94,8 @@ export type BrowserCommand = { readonly tab?: number } & (
 			readonly index?: number;
 			readonly url?: string;
 			readonly incognito: boolean;
-			readonly container?: number;
+			/** A container of the Agent's own by name, or `full`. */
+			readonly container?: string;
 			readonly background: boolean;
 	  }
 	| {
@@ -114,9 +121,11 @@ export type BrowserCommand = { readonly tab?: number } & (
 	  }
 	| {
 			readonly verb: "file-upload";
-			readonly ref: string;
+			/** The file input; absent, the file chooser the page holds open. */
+			readonly ref?: string;
 			readonly paths: readonly string[];
 	  }
+	| { readonly verb: "downloads" }
 	| { readonly verb: "resize"; readonly width: number; readonly height: number }
 	| { readonly verb: "close" }
 	| { readonly verb: "ask"; readonly text: string }
@@ -421,6 +430,33 @@ interface TabLog {
  * front does not change), and per tab what the page logged and fetched, and
  * a dialog that is open.
  */
+/** What a mode lets an Agent reach, said in `browser status`. */
+const MODE_REACH: Readonly<Record<BrowserMode, string>> = {
+	full: "every tab of yours, the full session (the person's kept sign-ins) included",
+	secret: "your secret containers only; the full session is out of reach",
+	off: "nothing: every verb but status and log is refused",
+};
+
+/** What each ファイル送信 means for the Agent, in `browser status` (`BROWSER_FILE_SENDING`). */
+const SENDING_REACH: Readonly<Record<BrowserFileSending, string>> = {
+	ask: "the person approves each one, or chooses another",
+	agent: "sent as you name them, from inside the workspace's folder only",
+};
+
+/** A download as an Agent is told it: where it was saved, or why not. */
+function downloadLine(one: BrowserDownload): string {
+	switch (one.state) {
+		case "completed":
+			return `- saved: ${one.path} (${String(one.received)} bytes)`;
+		case "progressing":
+			return `- downloading: ${one.path} (${String(one.received)}${one.total > 0 ? ` of ${String(one.total)}` : ""} bytes) — 'browser downloads' says when it ends`;
+		case "cancelled":
+			return `- failed: ${one.url} — ${one.failure ?? "cancelled (in the browser's download list, by the person, or by the page)"}; nothing was saved`;
+		case "interrupted":
+			return `- failed: ${one.url} — interrupted (the connection or the disk stopped it); ${one.path} is not complete`;
+	}
+}
+
 /** Why the tab's page crashed, while it shows nothing; else nothing. */
 function crashOf(tab: BrowserTab): string | undefined {
 	return tab.problem?.kind === "crashed" ? tab.problem.reason : undefined;
@@ -438,18 +474,36 @@ export class BrowserDriver {
 	private readonly logs = new Map<number, TabLog>();
 	private current: number | undefined;
 	private readonly gate: () => string | undefined;
+	/** What the Agents of its Workspace may do with the browser: `status` says it. */
+	private readonly mode: () => BrowserMode;
 	private readonly unsubscribe: () => void;
+	/** Whether files go to pages as the person approves each time, or as the Agent says: `status` says it. */
+	private readonly fileSending: () => BrowserFileSending;
 	/** Withdraws this Agent's `ask` waiting on the person; undefined: none. */
 	private asking: (() => void) | undefined;
+	/** The downloads whose end this Agent was told: each is said once ended. */
+	private readonly toldDownloads = new Set<number>();
 
-	constructor(browser: WorkspaceBrowser, gate: () => string | undefined) {
+	constructor(
+		browser: WorkspaceBrowser,
+		gate: () => string | undefined,
+		mode: () => BrowserMode,
+		fileSending: () => BrowserFileSending,
+	) {
 		this.browser = browser;
 		this.gate = gate;
+		this.mode = mode;
+		this.fileSending = fileSending;
 		this.unsubscribe = browser.onTabClosed((tab) => {
 			this.logs.get(tab.id)?.client.close();
 			this.logs.delete(tab.id);
 			if (this.current === tab.id) this.current = undefined;
 		});
+	}
+
+	/** The tab this Agent acts on, when it has one. */
+	currentTab(): number | undefined {
+		return this.current;
 	}
 
 	dispose(): void {
@@ -612,6 +666,7 @@ export class BrowserDriver {
 			command.verb === "cdp-endpoint" ||
 			command.verb === "console-messages" ||
 			command.verb === "network-requests" ||
+			command.verb === "downloads" ||
 			(command.verb === "tabs" && command.action === "list") ||
 			(command.verb === "wait-for" && command.handedBack);
 		let tab: BrowserTab | undefined;
@@ -719,6 +774,8 @@ export class BrowserDriver {
 				return this.status();
 			case "log":
 				return this.auditLog(caller.agentId);
+			case "downloads":
+				return this.downloadsAnswer(caller);
 			case "cdp-endpoint":
 			case "ask":
 			case "run":
@@ -1069,19 +1126,23 @@ export class BrowserDriver {
 			case "file-upload": {
 				if (!caller.local)
 					throw new Error(
-						"file-upload reads files on this Mac, and you run on a host: copy them here first, or ask the person.",
+						"file-upload sends files of this Mac, and you run on a host: copy them here first, or ask the person.",
 					);
-				const node = await this.node(client, command.ref);
-				const files = command.paths.map((one) =>
-					isAbsolute(one) ? one : resolve(caller.cwd, one),
-				);
-				await client.send("DOM.setFileInputFiles", {
-					files,
-					backendNodeId: node,
+				// A ref still in the page, else the chooser the page holds.
+				const node =
+					command.ref === undefined
+						? undefined
+						: await this.node(client, command.ref);
+				const files = await this.browser.sendFiles(tab, {
+					paths: command.paths.map((one) =>
+						isAbsolute(one) ? one : resolve(caller.cwd, one),
+					),
+					...(node === undefined ? {} : { node: { backendNodeId: node } }),
+					...(caller.gone === undefined ? {} : { gone: caller.gone }),
 				});
 				return this.answer(
 					tab,
-					`Chose ${String(files.length)} file(s) in ${command.ref}.`,
+					`Sent ${String(files.length)} file(s) to ${command.ref ?? "the page's file chooser"}: ${files.join(", ")}.`,
 					{ files },
 				);
 			}
@@ -1135,7 +1196,7 @@ export class BrowserDriver {
 		background: boolean,
 		caller: DriverCaller,
 		acting: (tab: BrowserTab) => void,
-		container?: number,
+		container?: string,
 	): Promise<DriverAnswer> {
 		if (!agentNavigable(url))
 			throw new Error(
@@ -1146,7 +1207,7 @@ export class BrowserDriver {
 		const tab = await this.browser.openTab(url, {
 			activate: !background,
 			incognito,
-			...(container === undefined ? {} : { container }),
+			...(container === undefined ? {} : { named: container }),
 			actor: caller.agentName,
 		});
 		this.current = tab.id;
@@ -1154,7 +1215,10 @@ export class BrowserDriver {
 		return this.answer(
 			tab,
 			`Opened ${tab.incognito ? `a tab in ${containerWords(tab)}` : "a tab"} (${String(this.browser.tabs().indexOf(tab))}) at ${url}.`,
-			{ incognito: tab.incognito, container: tab.container },
+			{
+				incognito: tab.incognito,
+				container: tab.containerName ?? (tab.incognito ? "" : "full"),
+			},
 		);
 	}
 
@@ -1168,6 +1232,9 @@ export class BrowserDriver {
 			inFront: tab === active,
 			incognito: tab.incognito,
 			container: tab.container,
+			...(tab.containerName === undefined
+				? {}
+				: { containerName: tab.containerName }),
 			...(tab.folder === undefined ? {} : { folder: tab.folder }),
 			...this.openedBy(tab),
 		}));
@@ -1222,6 +1289,8 @@ export class BrowserDriver {
 	private async status(): Promise<DriverAnswer> {
 		const state = this.browser.control.state();
 		const tab = this.browser.activeTab();
+		const mode = this.mode();
+		const sending = this.fileSending();
 		const holder = state.off
 			? "switched off for agents"
 			: state.holder === "person"
@@ -1230,14 +1299,60 @@ export class BrowserDriver {
 					: `the person has it: you asked ${JSON.stringify(state.ask.text)}`
 				: "yours";
 		return {
-			message: `### Result\nThe workspace's browser: ${holder}. ${String(this.browser.tabs().length)} tab(s)${tab === undefined ? "" : `; in front: [${tab.contents.getTitle()}] (${tab.contents.getURL()})`}; ${String(state.connections)} CDP connection(s).`,
+			message: `### Result\nThe workspace's browser: ${holder}; its mode for agents is ${browserModeLabel(mode)} (${MODE_REACH[mode]}); files you send to a page: ${fileSendingLabel(sending)} (${SENDING_REACH[sending]}). ${String(this.browser.tabs().length)} tab(s)${tab === undefined ? "" : `; in front: [${tab.contents.getTitle()}] (${tab.contents.getURL()})`}; ${String(state.connections)} CDP connection(s).`,
 			data: {
+				mode,
+				fileSending: sending,
 				holder: state.off ? "off" : state.holder,
 				...(state.ask === undefined ? {} : { ask: state.ask.text }),
 				tabs: this.browser.tabs().length,
 				connections: state.connections,
 			},
 		};
+	}
+
+	/**
+	 * `browser downloads`: the downloads of agents' acts in this
+	 * Workspace's browser (the person's own are not listed), oldest
+	 * first — saved where, or why not.
+	 */
+	private downloadsAnswer(caller: DriverCaller): DriverAnswer {
+		const all = this.browser.downloads();
+		for (const one of all)
+			if (one.state !== "progressing") this.toldDownloads.add(one.id);
+		const where = caller.local
+			? ""
+			: "\nThese files are on the person's Mac, not on your host: ask the person for one you need.";
+		return {
+			message: `### Result\n${
+				all.length === 0
+					? "No download of an agent's in this workspace's browser."
+					: all.map(downloadLine).join("\n")
+			}${all.length === 0 ? "" : where}`,
+			data: {
+				downloads: all.map((one) => ({
+					path: one.path,
+					url: one.url,
+					state: one.state,
+					received: one.received,
+					total: one.total,
+					...(one.failure === undefined ? {} : { failure: one.failure }),
+				})),
+			},
+		};
+	}
+
+	/**
+	 * The downloads this Agent has not been told the end of: each in
+	 * progress, and each that ended since it was last told (then told).
+	 */
+	private downloadNews(): readonly BrowserDownload[] {
+		const news = this.browser
+			.downloads()
+			.filter((one) => !this.toldDownloads.has(one.id));
+		for (const one of news)
+			if (one.state !== "progressing") this.toldDownloads.add(one.id);
+		return news;
 	}
 
 	private auditLog(agentId: string): DriverAnswer {
@@ -1269,18 +1384,34 @@ export class BrowserDriver {
 				`(no snapshot: ${failure instanceof Error ? failure.message : String(failure)})`,
 		);
 		const dialog = log.dialog;
+		const chooser = this.browser.fileChooser(tab);
+		const modal = [
+			...(dialog === undefined
+				? []
+				: [
+						`- [${dialog.type} dialog]: ${JSON.stringify(dialog.message)} — 'devhub --tell browser handle-dialog --accept' (or --dismiss)`,
+					]),
+			...(chooser === undefined
+				? []
+				: [
+						`- [File chooser]: the page asks for ${chooser.multiple ? "files" : "a file"}, and no dialog is shown — 'devhub --tell browser file-upload --path F' sends ${chooser.multiple ? "them (--path once per file)" : "it"}, ${this.fileSending() === "ask" ? "once the person approves" : "from inside the workspace's folder"}`,
+					]),
+		];
+		const news = this.downloadNews();
 		return {
 			message: [
 				...(result === undefined ? [] : [`### Result\n${result}`]),
 				pageState(tab, snapshot),
-				...(dialog === undefined
+				...(modal.length === 0 ? [] : [`### Modal state\n${modal.join("\n")}`]),
+				...(news.length === 0
 					? []
-					: [
-							`### Modal state\n- [${dialog.type} dialog]: ${JSON.stringify(dialog.message)} — 'devhub --tell browser handle-dialog --accept' (or --dismiss)`,
-						]),
+					: [`### Downloads\n${news.map(downloadLine).join("\n")}`]),
 			].join("\n\n"),
 			data: {
 				...data,
+				...(chooser === undefined
+					? {}
+					: { fileChooser: { multiple: chooser.multiple } }),
 				tab: this.browser.tabs().indexOf(tab),
 				url: tab.contents.getURL(),
 				title: tab.contents.getTitle(),
@@ -1538,6 +1669,8 @@ function auditTarget(command: BrowserCommand): { target?: string } {
 			return { target: command.action };
 		case "run":
 			return { target: command.filename };
+		case "file-upload":
+			return { target: `${String(command.paths.length)} file(s)` };
 		default:
 			return {};
 	}
@@ -1566,6 +1699,8 @@ export function describe(command: BrowserCommand): string {
 			return "running a script in the page";
 		case "run":
 			return `running ${command.filename}`;
+		case "file-upload":
+			return "sending a file to the page";
 		default:
 			return command.verb;
 	}

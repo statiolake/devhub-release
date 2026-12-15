@@ -67,7 +67,7 @@ describe("the editing keys on DevHub's own chrome", () => {
 			"sidebar",
 			"agents",
 			"conversations",
-			"side",
+			"pageHost",
 			"modal",
 		] as const) {
 			expect(editingCommandFor(region(name), stroke("a"))?.role).toBe(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ICON_FAMILY, PART_Z, fontOf, iconBox, mixColors } from "./painter";
+import { ICON_FAMILY, fontOf, iconBox, mixColors } from "./painter";
 
 describe("a colour mixed into another", () => {
   it("goes that share of the way", () => {
@@ -9,14 +9,7 @@ describe("a colour mixed into another", () => {
   });
 });
 
-describe("a level's parts", () => {
-  it("stack by declared order: a pane's ground, a picture over it, the grid", () => {
-    const order = Object.entries(PART_Z)
-      .sort(([, a], [, b]) => a - b)
-      .map(([part]) => part);
-    expect(order).toEqual(["pane", "shadow", "grid"]);
-  });
-
+describe("a level's grids", () => {
   it("are never ordered by their place in the page", async () => {
     const { readFile } = await import("node:fs/promises");
     const source = await readFile(

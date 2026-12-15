@@ -20,7 +20,6 @@ function facts(
 	return {
 		selection: {
 			context: { kind: "workspace", workspaceId: WORKSPACE },
-			presentation: "full",
 			...(overrides.selection ?? {}),
 		},
 		workspaces: [
@@ -89,7 +88,6 @@ describe("the shell window's title", () => {
 				facts({
 					selection: {
 						context: { kind: "workspace", workspaceId: SCRATCH },
-						presentation: "full",
 					},
 					editorElement: "notes.md",
 				}),
@@ -103,7 +101,6 @@ describe("the shell window's title", () => {
 				facts({
 					selection: {
 						context: { kind: "agent", agentId: AGENT },
-						presentation: "full",
 					},
 					activity: "Reading the reconciler",
 					// The workbench is still on screen beside it, and still
@@ -121,7 +118,6 @@ describe("the shell window's title", () => {
 				facts({
 					selection: {
 						context: { kind: "agent", agentId: AGENT },
-						presentation: "full",
 					},
 					activity: undefined,
 				}),
@@ -139,7 +135,6 @@ describe("the shell window's title", () => {
 				facts({
 					selection: {
 						context: { kind: "agent", agentId: AGENT },
-						presentation: "full",
 					},
 					displayName: "Investigator",
 					named: true,
@@ -153,14 +148,12 @@ describe("the shell window's title", () => {
 		const everySelection: ShellTitleFacts["selection"][] = [
 			{
 				context: { kind: "workspace", workspaceId: SCRATCH },
-				presentation: "full",
 			},
 			{
 				context: { kind: "workspace", workspaceId: WORKSPACE },
-				presentation: "full",
 			},
-			{ context: { kind: "agent", agentId: AGENT }, presentation: "full" },
-			{ context: { kind: "agent", agentId: AGENT }, presentation: "beside" },
+			{ context: { kind: "agent", agentId: AGENT } },
+			{ context: { kind: "agent", agentId: AGENT } },
 		];
 		for (const selection of everySelection) {
 			for (const element of [undefined, "reconciler.ts"]) {
@@ -182,7 +175,6 @@ describe("the shell window's title", () => {
 							kind: "workspace",
 							workspaceId: workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b1"),
 						},
-						presentation: "full",
 					},
 				}),
 			),
@@ -193,7 +185,6 @@ describe("the shell window's title", () => {
 describe("the Issue in the shell window's title", () => {
 	const agentSelection: ShellTitleFacts["selection"] = {
 		context: { kind: "agent", agentId: AGENT },
-		presentation: "full",
 	};
 
 	it("puts the Issue's number right after the Workspace's name", () => {
@@ -340,7 +331,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 		repositories?: readonly WorkspaceRepositoryWire[],
 	): ShellTitleFacts {
 		return {
-			selection: { context, presentation: "full" },
+			selection: { context },
 			workspaces: [
 				{
 					id: ORCHESTRATOR,

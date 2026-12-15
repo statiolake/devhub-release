@@ -1,16 +1,14 @@
 /**
- * Opening a file where it is asked for: in a window, a split or a new tab
- * page. Wave P's pickers (`<CR>`, `<C-v>`, `<C-x>`), the file tree, and
- * `:e` `:sp {file}` `:tabe {file}` come here.
+ * Opening a file where it is asked for: in a window, in a new place beside
+ * it or in a new tab (the layout tree's: `pane` effects). Wave P's pickers
+ * (`<CR>`, `<C-v>`, `<C-x>`), the file tree, and `:e` `:sp {file}` `:tabe
+ * {file}` come here.
  */
 
 import type { CursorPlaces, Pos } from "../core/types";
-import { addBuffer, addPage, bufferForPath, editBuffer } from "./buffers";
+import { addBuffer, bufferForPath, editBuffer } from "./buffers";
 import {
   bufferOf,
-  currentTabPage,
-  currentWindow,
-  currentWindowId,
   normalisePath,
   ok,
   andThen,
@@ -18,22 +16,21 @@ import {
   windowsShowing,
   withBuffer,
   withWindow,
-  tabWindows,
   type Effect,
-  type PageContent,
   type Session,
   type Step,
   type WindowId,
 } from "./model";
-import { tabNew } from "./tabs";
-import { goToWindow, splitWindow, type Side } from "./windows";
+import { splitWindow, tabWindow, type Side } from "./windows";
 
 /**
  * Open the file `path` (Wave P's pickers, `:e`, `:sp {file}`, `:tabe
- * {file}`): in `window` (default: the current one), or in a new split on
- * `split` of it, or in a new tab page after the current one (`tab`). `at`
- * puts the cursor there (the `placeCursor` effect too, for a window that
- * showed the buffer already and keeps its engine). A window on an empty untitled buffer that no
+ * {file}`): in `window` (default: the current one), or in a new place on
+ * `split` of it, or in a new tab (`tab`; also when no window is current:
+ * the tree has no Editor place). `at` puts the cursor there (the
+ * `placeCursor` effect too, for a window that showed the buffer already
+ * and keeps its engine; a new window starts there, as `window` remembers
+ * it for the buffer and the window it is split from is copied). A window on an empty untitled buffer that no
  * other window shows takes the file in that buffer, as Vim's buflist_new
  * reuses it: the number stays, and no `[No Name]` is left behind.
  */
@@ -45,17 +42,30 @@ export function openPath(
     readonly on?: "toolchain";
     readonly window?: WindowId;
     readonly split?: Side;
+    /** The new place's extent along the split, in the tree's cells (`:{N}sp {file}`). */
+    readonly size?: number;
     readonly tab?: boolean;
-    /** With `tab`: where the new tab page goes, as `tabNew`'s `at`. */
-    readonly tabAt?: number;
     readonly at?: Pos;
   },
 ): Step {
-  const window = args.window ?? currentWindowId(session);
+  // No window to open it in (the tree has no Editor place yet): a new tab.
+  const window =
+    args.window ??
+    (session.current !== undefined && session.windows.has(session.current)
+      ? session.current
+      : undefined);
+  if (window === undefined && args.tab !== true)
+    return openPath(session, { ...args, split: undefined, tab: true });
   const existing = bufferForPath(session, args.path, args.on);
-  const here = bufferOf(session, windowOf(session, window).buffer);
+  const here =
+    window === undefined
+      ? undefined
+      : bufferOf(session, windowOf(session, window).buffer);
+  const at = args.at;
+  const elsewhere = args.split !== undefined || args.tab === true;
   let step: Step;
   if (
+    here !== undefined &&
     existing === undefined &&
     args.split === undefined &&
     args.tab !== true &&
@@ -83,22 +93,28 @@ export function openPath(
     step = ok(s, effects);
   } else {
     const added = addBuffer(session, args.path, args.on);
-    const s = added.session;
+    const s =
+      at === undefined || !elsewhere
+        ? added.session
+        : startAt(added.session, window, added.buffer, at);
     if (args.tab === true) {
-      step = tabNew(s, { buffer: added.buffer, at: args.tabAt });
+      step = tabWindow(s, { buffer: added.buffer });
+    } else if (window === undefined) {
+      throw new Error("openPath: no window to open it in");
     } else if (args.split !== undefined) {
-      step = splitWindow(s, { window, side: args.split, buffer: added.buffer });
+      step = splitWindow(s, {
+        window,
+        side: args.split,
+        buffer: added.buffer,
+        ...(args.size === undefined ? {} : { size: args.size }),
+      });
     } else {
       step = editBuffer(s, { window, buffer: added.buffer });
     }
   }
-  const at = args.at;
-  if (at === undefined) return step;
+  if (at === undefined || elsewhere || window === undefined) return step;
   return andThen(step, (s) => {
-    const win =
-      args.split !== undefined || args.tab === true
-        ? currentWindow(s)
-        : windowOf(s, window);
+    const win = windowOf(s, window);
     const cursors: CursorPlaces = {
       cursors: [{ head: at, anchor: at }],
       primary: 0,
@@ -116,21 +132,50 @@ export function openPath(
 }
 
 /**
- * Open an extension's page (`show_page`, an Editor extension's `:{Ex}`;
- * the page renderer): its buffer (one per extension) beside the current
- * window, in a vertical split right of it, as the Markdown preview opens
- * (`togglePreview`); the current window keeps the keys. A window of this
- * tab page already showing it is used: nothing opens or moves.
+ * `buffer`'s cursor at `at` for a window to be made from `window` (none:
+ * a new tab's): the buffer's last known one, and where `window` would come
+ * back to in it, which the new window copies (`openWindow`).
  */
-export function openPage(session: Session, page: PageContent): Step {
-  const added = addPage(session, page);
-  const s = added.session;
-  const shown = tabWindows(currentTabPage(s)).some(
-    (window) => windowOf(s, window).buffer === added.buffer,
-  );
-  if (shown) return ok(s);
-  const from = currentWindowId(s);
-  return andThen(splitWindow(s, { side: "right", buffer: added.buffer }), (t) =>
-    goToWindow(t, from),
-  );
+function startAt(
+  session: Session,
+  window: WindowId | undefined,
+  buffer: number,
+  at: Pos,
+): Session {
+  const lastCursor = withBuffer(session, {
+    ...bufferOf(session, buffer),
+    lastCursor: at,
+  });
+  if (window === undefined) return lastCursor;
+  const win = windowOf(session, window);
+  const cursorsByBuffer = new Map(win.cursorsByBuffer);
+  cursorsByBuffer.set(buffer, {
+    cursors: [{ head: at, anchor: at }],
+    primary: 0,
+  });
+  return withWindow(lastCursor, { ...win, cursorsByBuffer });
+}
+
+/**
+ * The buffer of the file `path` for a window the tree is making for it
+ * (`devhub <file>` over a terminal): the one it has, else a new one; with
+ * `line` (and `column`), where a new window on it starts.
+ */
+export function fileBufferAt(
+  session: Session,
+  file: {
+    readonly path: string;
+    readonly line?: number;
+    readonly column?: number;
+  },
+): { readonly session: Session; readonly buffer: number } {
+  const added = addBuffer(session, file.path);
+  if (file.line === undefined) return added;
+  return {
+    session: startAt(added.session, undefined, added.buffer, {
+      lineNumber: Math.max(1, file.line),
+      column: Math.max(1, file.column ?? 1),
+    }),
+    buffer: added.buffer,
+  };
 }

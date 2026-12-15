@@ -96,8 +96,8 @@ use the `devhub-test` user; a simulation does not need that user.
   for WARN lines and for `[loop]`, `[rule]`, `[run.start]` lines after every
   scenario.
 - **Screenshots**: 1440x900 at scale 2 for a UI pass, light and dark (the
-  profile starts dark; set `appearance.mode` in the settings tail or from
-  Settings). Name files by area and theme. Look at them, do not diff them.
+  profile starts dark; `launch.mjs --mode light` starts it light, since
+  the settings tail cannot write the `[appearance]` table a second time). Name files by area and theme. Look at them, do not diff them.
 
 ### The phone
 
@@ -272,12 +272,12 @@ draft`), not on the board; a second raise is refused naming the draft,
    permission prompt while a draft waits: DevHub's escalation is shown at
    once, answered, the leader passes it on (`agent answer`), the member
    resumes, and the draft is shown only after it stops again. A report
-   left an hour is withdrawn and its raiser told, once, to look again
-   (「1 時間たったので DevHub が取り下げました」); a leader's by the notice
-   `report_withdrawn`. The hour runs only while the mode is on: leave one
-   through an hour of off (nothing withdrawn, nobody told), then turn on
-   and leave it an hour more; type into another's answer box across its
-   hour. A bug report stands past its hour. _Look for_: an escalation on
+   left for hours stays; pressing 「一括再確認」 in the status bar
+   withdraws it and tells its raiser, once, to look again (「マスターが作業を
+   再開し、一括で再確認したため」); a leader's by the notice
+   `report_withdrawn`; the plan review goes at once. Type into another's
+   answer box and press it: that one stays. A bug report and a CLI's
+   prompt stand through it. _Look for_: an escalation on
    the board while its member runs; a draft shown while its raiser still
    works; the raiser told twice, or not at all; a report withdrawn under
    the person's unsent draft; a re-raise that does not reach the board; a

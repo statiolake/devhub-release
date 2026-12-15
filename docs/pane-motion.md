@@ -1,13 +1,22 @@
 # Pane motion
 
-How DevHub's panes move when their layout changes: tmux's panes on the
-control surface (`shell/terminal/control/`, painted by `shell/grid/`).
-It is built: variant A, with the person's
-changes (below, "As built"). Read it with `docs/motion.md` (the rules for
-the whole app, of which this is the panes' part),
-`docs/rendering-layers.md` ("Panes and boundaries"),
-and `docs/terminal-mode.md` ("The surface"). (It was first built for the
-Neovim editor's windows too; that editor is gone, `docs/editor.md`.)
+How DevHub's panes move when their layout changes. It was built for
+tmux's panes on the control surface: variant A, with the person's changes
+(below, "As built"). DevHub owns the layout now (`docs/decisions/layout.md`)
+and draws each pane's page in a region of the window's document, so the
+same planner (`shell/grid/paneMotion.ts`) is fed by the layout tree
+(`shell/grid/paneScene.ts`) and drawn on the regions
+(`shell/window/paneGlide.ts`): a page travels with its card's corner inside
+a clip, laid out at its final size from the first frame; a pane that was
+larger, or is gone, leaves its card's ground under the edges that travel.
+What that leaves out of this document, which was written for one canvas
+per pane: content does not follow an anchor (a page is glued to its card's
+top left corner), a gone pane's last picture is its ground and not its
+content, another tab's panes are drawn at once, and a browser pane's page
+is placed at once (only its edge and handle travel). Where this document
+names tmux's layouts, read the layout tree's. Read it with `docs/motion.md`
+(the rules for the whole app, of which this is the panes' part) and
+`docs/rendering-layers.md` ("Panes and boundaries").
 
 What the person asked for:
 
@@ -33,19 +42,109 @@ The person chose variant A (below) and changed four things:
 
 What each change does now:
 
-| Change | tmux (control surface) | Time, curve |
-| --- | --- | --- |
-| Split right / below (the new pane after) | The split pane's far edge travels to the new boundary, the new pane is uncovered in place. Its content follows its anchor: a shell kept at the foot of a shorter pane (tmux keeps the cursor line) rises with the edge, and the rows that leave the grid scroll out under it | 167 ms, point to point |
-| Split left / above (the new pane before) | The kept pane's near edge travels away and its text travels with it: to the right after a split to the left. Split above: a shell kept at the foot stays put while the top edge comes down over its first rows | 167 ms |
-| Close | The neighbours grow over the gone pane's last picture; one whose left or top edge moves carries its text; one that gains rows at the top (tmux brings history back) moves its text down with the edge | 167 ms |
-| Equalize, swap, move, maximize | Every edge that moved, one clock | 167 ms |
-| Resize by key, one step (up to 5 cells) | The edges that moved | 83 ms |
-| Resize steps less than 250 ms apart (a held key) | At once | 0 |
-| Resize drag | At once, each committed cell under the pointer (a boundary can be dragged now: `resize-pane` per cell; the commit does not wait for the pictures) | 0 |
-| Zoom | The zoomed pane grows over the others from its own rectangle (its final grid, clipped); the others slide away from it, 30% of its edge's travel, and fade out under it | 250 ms, point to point |
-| Unzoom | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it | 250 ms |
-| Window switch | A window after the last one in the tab bar's order slides in from the right over it, which slides 150 px on and fades; one before it from the left. A window just opened comes from the side it was put on (`new-window`, `-a`, `-b`, an index, a split or break to a window), and the window that takes a closed one's place from its side of the closed one (`switchesForward`) | in 300 ms on (0.1, 0.9, 0.2, 1); out 150 ms on (0.7, 0, 1, 0.5) |
-| First attach, surface resize, Reduce Motion | At once | 0 |
+| Change                                           | tmux (control surface)                                                                                                                                                                                                                                                                                                                                                            | Time, curve                                                     |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Split right / below (the new pane after)         | The split pane's far edge travels to the new boundary, the new pane is uncovered in place. Its content follows its anchor: a shell kept at the foot of a shorter pane (tmux keeps the cursor line) rises with the edge, and the rows that leave the grid scroll out under it                                                                                                      | 167 ms, point to point                                          |
+| Split left / above (the new pane before)         | The kept pane's near edge travels away and its text travels with it: to the right after a split to the left. Split above: a shell kept at the foot stays put while the top edge comes down over its first rows                                                                                                                                                                    | 167 ms                                                          |
+| Close                                            | The neighbours grow over the gone pane's last picture; one whose left or top edge moves carries its text; one that gains rows at the top (tmux brings history back) moves its text down with the edge                                                                                                                                                                             | 167 ms                                                          |
+| Equalize, swap, move, maximize                   | Every edge that moved, one clock                                                                                                                                                                                                                                                                                                                                                  | 167 ms                                                          |
+| Resize by key, one step (up to 5 cells)          | The edges that moved                                                                                                                                                                                                                                                                                                                                                              | 83 ms                                                           |
+| Resize steps less than 250 ms apart (a held key) | At once                                                                                                                                                                                                                                                                                                                                                                           | 0                                                               |
+| Resize drag                                      | At once, each committed cell under the pointer (a boundary can be dragged now: `resize-pane` per cell; the commit does not wait for the pictures)                                                                                                                                                                                                                                 | 0                                                               |
+| Zoom                                             | The zoomed pane grows over the others from its own rectangle (its final grid, clipped); the others slide away from it, 30% of its edge's travel, and fade out under it                                                                                                                                                                                                            | 250 ms, point to point                                          |
+| Unzoom                                           | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it                                                                                                                                                                                                                                                                                 | 250 ms                                                          |
+| Window switch                                    | A window after the last one in the tab bar's order slides in from the right over it, which slides 150 px on and fades; one before it from the left. A window just opened comes from the side it was put on (`new-window`, `-a`, `-b`, an index, a split or break to a window), and the window that takes a closed one's place from its side of the closed one (`switchesForward`) | in 300 ms on (0.1, 0.9, 0.2, 1); out 150 ms on (0.7, 0, 1, 0.5) |
+| First attach, surface resize, Reduce Motion      | At once                                                                                                                                                                                                                                                                                                                                                                           | 0                                                               |
+
+### The card first
+
+A pane key changes the layout tree in main before any round trip to a
+backend, so the frame after the key shows it and the motion starts there
+(`main/pane/treeLayout.ts`, `main/pane/paneService.ts`):
+
+- **A request that only arranges** (the keyboard to another pane, a zoom,
+  a tab chosen, a move, a swap, a resize) reads the tree as it is known
+  (`PaneLayout.known`), not the pages. What a page is (its program, its
+  folder) is read only by a request that reads or writes it.
+- **A new terminal's pane is laid out, then its PTY is made**
+  (`PageKindPort.paneIsPage`, `TreeLayout.placed`). Where it starts is
+  read just before the PTY is made (`FreshWhat`: the folder its pane of
+  origin is in then). Its view attaches once the PTY is there
+  (`TreeLayout.made`, asked at the attach); what is typed meanwhile is
+  held by the surface and sent then. A PTY that could not be made takes
+  its pane out again, and the failure is said. The view of a PTY the
+  layout made a moment ago does not ask the server whether it is there
+  (`made` says it is, once): that listing was 90 ms of the way to the
+  first prompt.
+- **A new pane is an empty card, then its prompt.** The terminal's input is
+  in the commit that draws the card (a layout effect), so a key typed at
+  once is held by it and not lost on the bare region. "Connecting" is said
+  on a first view only when it has lasted `--motion-slower` (`Waiting`,
+  `late`); a view attached again (its host restarted, a Retry) says so at
+  once, over the picture it had. The pane's page is drawn from the tree
+  its region was laid from (the window's arrangement, `PageApp`), and
+  starts from what the document was last told (`pageModel.ts`), so the
+  input is never a message behind the card.
+- **A new terminal waits for two tmux clients and one reading.** Where it
+  starts is its pane of origin's folder as it is now: that pane's kind's
+  pages are read, and no other kind's (`TreeLayout.placed`, `fresh`). The
+  PTY is then one look at the server (whose it is, its sessions, its
+  windows) and one queue that makes the window, marks it and reads it
+  back (`TmuxRuntime.ptySpawn`).
+- **A key typed after the keyboard moved is the new place's.** Main places
+  the keyboard and the document's focus follows a little later; a key in
+  between would be the pane's the person left. Main takes it
+  (`main/shell/heldKeys.ts`) and types it again, in order, when the
+  document says the placement landed (`keyboardLanded`): never lost,
+  never the old pane's. The rule is one: a key is delivered only after
+  every placement before it has landed. The keys held are typed again one
+  at a time, each in a task of its own, so one that itself moves the
+  keyboard (a second split) holds those after it behind its own
+  placement.
+  - **The wait is bounded** (`LANDING_BOUND_MS`, the slowest motion,
+    `--motion-slower`): a keyboard that does not answer is worse than a
+    key in the wrong pane. Past it the keys go where the focus is, in
+    order. That is no failure of anything the person did, and nothing
+    they can act on, so it is no notice: when keys waited, main's log
+    says the region, the placement's number and how many. A region slow
+    to be drawn (a Workspace opening) lands late with no key waiting, and
+    nothing is said.
+  - **A move made with the pointer is a move like a key's**: a tab
+    pressed, a pane pressed (`paneAct`) begin the same wait as a pane
+    command by key (`keyCommandBegan`), so what is typed after the press
+    waits for where it puts the keyboard.
+  - **What a terminal is typed while its view is coming is one wait**
+    (`shell/terminal/control/attachHold.ts`): from the first attempt, or
+    the host's restart, until a view is attached, however many attempts
+    that takes. An attempt made again by itself keeps what was typed
+    before it.
+  - **Keys under an input method's composition are not held.** Chromium
+    hands them to the input method before `before-input-event`
+    (`main/shell/keyboard.ts`), so main never sees them and cannot take
+    one or type it again: they go where the document's focus is. Nothing
+    works around this; a composition begun within the few frames between
+    a placement and its landing starts in the pane the person left.
+  - A key main cannot say as an input event (a dead key) is not held
+    either, and only the window's own document's keys are (not a browser
+    tab's page's).
+- **A Workspace's tree is said once**, on the window's arrangement
+  (`WindowArrangementWire`: `trees` for the Workspaces in the window,
+  `others` for the rest; `treeOf` reads either). The snapshot does not
+  carry it: a key that only arranges panes is one message to the
+  document, and a region and its page are never two messages apart.
+- **A close takes the panes out once nothing refuses**, and their pages end
+  behind them. Whether one refuses (a program in front of a shell) is
+  read first, from the kinds that have a page ending and no other: what
+  runs in a terminal changes without main hearing of it, so a terminal's
+  close waits for one listing of the terminals, and a close that ends none
+  (the file tree's) waits for none.
+- **A pane that goes to its tab's edge at a size** (the file tree) is one
+  change of the tree (`split` with `edge`), not a split, a move and a
+  resize: it is drawn once, where it ends up.
+
+`test/app/pane-latency.mjs` (the `latency` stage) bounds the key's way to
+the first frame that shows it, and a split's first picture against what
+tmux alone takes from `split-window` to the new pane's first byte.
 
 ### How the anchors are found
 
@@ -117,12 +216,54 @@ itself, and the resting path draws the frame after the last.
   single step is 90% done in about 40 ms and the key is never held, so it
   costs no responsiveness; steps less than 250 ms apart (a held key, a
   repeat binding) are placed at once, so a stream of them never trails.
+
+### What is not transform and opacity
+
+The window's panes are regions of one document, and their motion is made
+from script (`shell/window/paneGlide.ts`, the Web Animations API). Three
+things in it are outside the rule that only transform and opacity move
+(`docs/motion.md`, rule 4). Each is stated here and nowhere hidden:
+
+- **A region's clip.** A pane that grows or shrinks shows its final
+  layout, clipped to the rectangle it has at that instant: the clip
+  (`clip-path: inset(... round ...)`) moves with the transform. It is
+  written to the element's style a frame at a time, on the transform's
+  clock and curve, and is not itself an animation: an animation of
+  `clip-path` beside one of transform or opacity stopped DevHub's Chromium
+  (152) for good on the first split (the renderer's main thread never came
+  back). Nothing is laid out again by the clip; the page under it is
+  repainted where the clip's edge passes.
+- **The edge box's geometry.** The focus edge and a pane's border are one
+  absolutely placed box over the panes (`.pane-edge`). It animates `left`,
+  `top`, `width` and `height`, because a scaled box would scale its 1px
+  line and its radius. It has no children and nothing is laid out after
+  it, so its geometry moves nothing else.
+- **A region's stacking context, for the motion only.** A region that is
+  transformed or clipped is a stacking context while it moves, so a float
+  drawn inside it is ordered within it for those milliseconds. Floats of
+  the window's own layer (a picker, a dialog, a notice) are outside every
+  region and are not affected.
+
+A browser pane's page is a native view laid by its slot, not an element:
+it takes its final rectangle at once in every pane motion, and it is gone
+at once when a glance leaves. There is no still of it to move.
+
+A page of any other kind that a glance took away keeps its region, inert,
+over the page that was under it, for `--motion-exit`, and then goes
+(`ShellDocument.tsx`, `paneScene.ts` `glanceLeft`).
+
+An Editor's page is the second exception: the Editor draws every window on
+its one surface and stops drawing a window the moment it closes, so the
+file's text is gone at once although the page's region lingers for the
+exit. There is nothing of it left to fade.
+
 ### Reflow, not animated
 
 Asked as a stretch: when a width change rewraps text (a shell's output
 tmux rewraps), move each logical line's block
 from its old rows to its new ones. Not shipped, because it cannot be done
 within the rules:
+
 - The moving blocks would be pieces of the final grid in separate
   layers. A canvas can be shown in one place only, so each block would be
   a copy of its rows. A copy is frozen: what the program draws during
@@ -185,14 +326,14 @@ within the rules:
 **Windows 11 / WinUI** (Microsoft Learn: "Motion in Windows 11",
 "Timing and easing"; Fluent 2 tokens in `microsoft/fluentui`):
 
-| Purpose | Curve | Duration |
-| --- | --- | --- |
-| Existing elements, point to point | `cubic-bezier(0.55, 0.55, 0, 1)` | 167, 250, 333 ms |
-| Direct entrance ("fast out, slow in") | `cubic-bezier(0, 0, 0, 1)` | 167, 250, 333 ms |
-| Direct exit (always with a fade-out) | `cubic-bezier(0, 0, 0, 1)` | 167 ms |
-| Gentle exit | `cubic-bezier(1, 0, 1, 1)` | 167 ms |
-| Bare minimum: fade in and out | linear | 83 ms |
-| `ControlFasterAnimationDuration` / `ControlFast…` / `ControlNormal…` | | 83 / 167 / 250 ms |
+| Purpose                                                              | Curve                            | Duration          |
+| -------------------------------------------------------------------- | -------------------------------- | ----------------- |
+| Existing elements, point to point                                    | `cubic-bezier(0.55, 0.55, 0, 1)` | 167, 250, 333 ms  |
+| Direct entrance ("fast out, slow in")                                | `cubic-bezier(0, 0, 0, 1)`       | 167, 250, 333 ms  |
+| Direct exit (always with a fade-out)                                 | `cubic-bezier(0, 0, 0, 1)`       | 167 ms            |
+| Gentle exit                                                          | `cubic-bezier(1, 0, 1, 1)`       | 167 ms            |
+| Bare minimum: fade in and out                                        | linear                           | 83 ms             |
+| `ControlFasterAnimationDuration` / `ControlFast…` / `ControlNormal…` |                                  | 83 / 167 / 250 ms |
 
 Microsoft's guide names its "Connected" principle with a window going
 from floating to snapped to maximized that "always feels like the same
@@ -218,11 +359,13 @@ resizes, Hyprland also scales the client's last buffer until the client
 commits a new one. That is the stretched text this design rules out.
 
 What is taken from each:
+
 - From Hyprland: the existing windows move, a new one appears in its
   place, and one clock drives everything.
 - From Windows: the curve, the durations, and the short exits.
 
 **DevHub's own motion**, which pane motion must sit beside:
+
 - `dd`/`p`/`o` slide: 60 ms, `cubic-bezier(0.2, 0.8, 0.2, 1)`.
 - Cursor glide: 70 ms.
 - Scroll ease onto `topline`: 90 ms, ease-out cubic; a wheel tick's glide
@@ -274,21 +417,22 @@ Durations are for the recommended variant (A). What was built differs
 where the person asked ("As built", above): zoom, the switch and the
 drag.
 
-| Change | Event | What moves | Duration |
-| --- | --- | --- | --- |
-| Split side by side (`split-window -h`) | `%layout-change` | The split pane's far edge travels to the new boundary; the new pane is uncovered in place | 167 ms |
-| Split stacked (`split-window -v`) | same | as above, down instead of across; panes whose rectangle is unchanged do not move at all | 167 ms |
-| Close (`kill-pane`, exit) | `%layout-change` | Neighbours that take the space grow over the gone pane's last picture; a neighbour whose left/top edge moves carries its text | 167 ms |
-| Resize by key (`resize-pane`) | same as split | The edges that moved, by a cell or a few | 83 ms |
-| Resize drag (a boundary) | each committed step | The boundary goes to tmux's committed cell boundary, never to the pointer. Each step retargets from the current visual position | 83 ms per step |
-| Equalize (`select-layout`) | same | Every edge that moved, on one clock | 167 ms |
-| Zoom (`resize-pane -Z`) | `%layout-change` with the zoomed flag | The zoomed pane grows to the window over the others, which stay in place under it and are dropped at the end | 250 ms |
-| Unzoom | same | The other panes are back in place under the zoomed pane, which shrinks to its rectangle and uncovers them | 250 ms |
-| Swap, move, rotate (`bind m` = `move-pane`/`swap-pane`, `rotate-window`) | layout | The panes travel to each other's places, the active one on top; where they part, the surface's ground shows for the moment | 167 ms |
-| Window switch | `%session-window-changed` | Nothing moves. The new window is drawn at its final layout over the old one and fades in (opacity only). The window strip's pill moves on the same clock | 83 ms, linear |
-| First attach, surface resize, reduced motion | | Nothing: the layout is placed at once | 0 |
+| Change                                                                   | Event                                 | What moves                                                                                                                                               | Duration       |
+| ------------------------------------------------------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| Split side by side (`split-window -h`)                                   | `%layout-change`                      | The split pane's far edge travels to the new boundary; the new pane is uncovered in place                                                                | 167 ms         |
+| Split stacked (`split-window -v`)                                        | same                                  | as above, down instead of across; panes whose rectangle is unchanged do not move at all                                                                  | 167 ms         |
+| Close (`kill-pane`, exit)                                                | `%layout-change`                      | Neighbours that take the space grow over the gone pane's last picture; a neighbour whose left/top edge moves carries its text                            | 167 ms         |
+| Resize by key (`resize-pane`)                                            | same as split                         | The edges that moved, by a cell or a few                                                                                                                 | 83 ms          |
+| Resize drag (a boundary)                                                 | each committed step                   | The boundary goes to tmux's committed cell boundary, never to the pointer. Each step retargets from the current visual position                          | 83 ms per step |
+| Equalize (`select-layout`)                                               | same                                  | Every edge that moved, on one clock                                                                                                                      | 167 ms         |
+| Zoom (`resize-pane -Z`)                                                  | `%layout-change` with the zoomed flag | The zoomed pane grows to the window over the others, which stay in place under it and are dropped at the end                                             | 250 ms         |
+| Unzoom                                                                   | same                                  | The other panes are back in place under the zoomed pane, which shrinks to its rectangle and uncovers them                                                | 250 ms         |
+| Swap, move, rotate (`bind m` = `move-pane`/`swap-pane`, `rotate-window`) | layout                                | The panes travel to each other's places, the active one on top; where they part, the surface's ground shows for the moment                               | 167 ms         |
+| Window switch                                                            | `%session-window-changed`             | Nothing moves. The new window is drawn at its final layout over the old one and fades in (opacity only). The window strip's pill moves on the same clock | 83 ms, linear  |
+| First attach, surface resize, reduced motion                             |                                       | Nothing: the layout is placed at once                                                                                                                    | 0              |
 
 Why each value:
+
 - **167 ms for structural changes**: WinUI's `ControlFast` and the
   shortest point-to-point duration. 90% of the way is done at 77 ms, so
   even fast typing sees the new layout essentially at once, while the
@@ -314,6 +458,7 @@ Why each value:
 
 Each pane's canvas is resized and drawn at its final grid size once, when
 the layout commits. That is exactly what happens today without motion.
+
 - On tmux, the engine resizes at `%layout-change` and the program's own
   redraw follows after SIGWINCH.
 
@@ -323,6 +468,7 @@ canvas. Where the clip is larger, the pane's ground shows (its
 cut.
 
 This was chosen over the other two treatments, as seen in the mocks:
+
 - **Scaling a snapshot** (Hyprland's behaviour) stretches glyphs, which
   is the cheap look. It also has to swap the snapshot for the live grid
   at the end, a visible change at the moment the motion should be
@@ -362,6 +508,7 @@ shows the engine's reflow of its old screen until it does, as today.
 ## Interruption
 
 A layout committed during a transition starts a new transition:
+
 - from each pane's current visual rectangle and origin;
 - to the new committed one;
 - with a new `t0` and the new change's duration.
@@ -403,6 +550,7 @@ transition at once.
 ## Performance budget and the layer model
 
 Per frame a transition only writes `transform` and `opacity`:
+
 - no `left`/`top`/`width`/`height`;
 - no canvas resize or repaint;
 - no `getBoundingClientRect`.
@@ -434,6 +582,7 @@ pane motion group                   one per window or pane, in its level
 Every translate is linear in `p`, so all of them follow the same curve.
 At rest all are identity, and the static placement is what places the
 parts, so the resting DOM is what it is today. Rejected alternatives:
+
 - `clip-path: inset()` changes force a repaint of the layer in Chromium.
 - Scaling the outer box and counter-scaling the inner needs the
   counter-scale recomputed every frame anyway, and invites rounding
@@ -456,6 +605,7 @@ What this asks of the layer model, which follows from
   panes until uncovered. At the end the shared boundaries are placed
   again, pixel for pixel the same. The active pane's outline (2 px,
   centred) is drawn by the active pane, over the others.
+
 ## Mocks
 
 Made for this design, with Japanese notes. One page runs three variants
@@ -475,6 +625,7 @@ motion.
 
 The recordings were made with a fake clock frame by frame at 60 fps.
 They show:
+
 - B's stretched text and its late swap, with the typed `ls -la` hidden
   until the swap;
 - C's doubled text;
@@ -485,6 +636,7 @@ They show:
 ## Recommendation
 
 Variant A.
+
 - One curve: `cubic-bezier(0.55, 0.55, 0, 1)`.
 - Durations: 167 ms for splits, closes, swaps and equalize, 250 ms for
   zoom, 83 ms per step while resizing, an 83 ms linear fade for window
@@ -495,6 +647,7 @@ Variant A.
   motion.
 
 Before it is built:
+
 1. A group per window or pane.
 2. Boundaries that ride their pane in motion.
 3. The endpoint test above.

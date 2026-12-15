@@ -1,8 +1,9 @@
 /*
  * The Settings window.
  *
- * Two shapes and no third: a **form** — one centred column of grouped boxes,
- * each row a right-aligned label and a control — and a **split** — a source
+ * Two shapes and no third: a **form** — one centred column of groups under
+ * caption headings, each row a name and its control at the line's end — and a
+ * **split** — a source
  * list on the left with `+`/`−` under it, and the selected entry's form on the
  * right. Every section is one or the other, so a section a person has not
  * opened before is still a section they already know how to read.
@@ -14,30 +15,21 @@
  * alert, a list, an empty state), and this is a layout only one window has.
  * The controls are still taken from there, unchanged.
  *
- * Sizing is stated once here, in `--sf-label-width`, and every control in every
- * section lines up against it — which is what makes the five screens read as
- * one window rather than five panels sharing a frame.
+ * The row is stated once here, and every control in every section stands at
+ * its line's end.
  */
 
 /* The type, the line height, the text spacing and the form controls'
    inheritance are the root's (`tokens.css`, which this window loads); the
    window only says what it is drawn on. */
 body {
-  background: var(--canvas);
+  background: var(--chrome);
 }
 
 .settings-window {
   display: flex;
   flex-direction: column;
   height: 100%;
-  /* Wide enough for the longest label this window has. Labels are nouns —
-     "Density", "Line height", "Identifier", "Notice timeout" — precisely so
-     this column can stay narrow and every control can sit next to the word
-     that names it. A label that wanted a sentence ("Hide DevHub's notices
-     after (seconds)", three lines here) names the setting instead and leaves
-     the sentence to the help under its control; a unit is the field's, beside
-     it, not the label's. */
-  --sf-label-width: 132px;
   --sf-list-width: 224px;
 }
 
@@ -63,7 +55,6 @@ body {
   align-items: flex-end;
   justify-content: center;
   padding: var(--inset-lights-clearance) var(--space-4) var(--space-2);
-  border-bottom: 1px solid var(--line);
   background: var(--chrome);
   -webkit-app-region: drag;
 }
@@ -81,34 +72,20 @@ body {
   gap: var(--space-1);
   min-width: 66px;
   padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
+  border-radius: var(--radius-medium);
   color: var(--secondary);
   font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
 }
 
-.settings-tab:active:not(.is-selected) {
-  background: var(--wash-strong);
-}
-
-.settings-tab:hover:not(.is-selected) {
-  background: var(--wash);
-}
-
-.settings-tab.is-selected {
-  background: var(--selection);
+.settings-tab[aria-selected="true"] {
   color: var(--primary);
 }
 
-.settings-tab:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
 .settings-tab-glyph svg {
-  width: 19px;
-  height: 19px;
+  width: var(--icon-size);
+  height: var(--icon-size);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.3;
@@ -116,7 +93,7 @@ body {
   stroke-linejoin: round;
 }
 
-.settings-tab.is-selected .settings-tab-glyph {
+.settings-tab[aria-selected="true"] .settings-tab-glyph {
   color: var(--accent);
 }
 
@@ -134,7 +111,6 @@ body {
   gap: var(--space-4);
   margin: 0;
   padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--line);
   background: var(--severity-warning-wash);
   color: var(--primary);
   font-size: var(--text-small);
@@ -154,10 +130,19 @@ body {
 
 /* ---------------------------------------------------------------- body */
 
+/* The page is a card on the surface under the toolbar, the inset in from
+   the window's edges, as a pane is in the main window. */
 .settings-body {
+  --ground: var(--surface);
+
   display: flex;
   flex: 1;
   min-height: 0;
+  margin: 0 var(--inset) var(--inset);
+  overflow: hidden;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--level-edge);
 }
 
 .settings-body > * {
@@ -183,96 +168,94 @@ body {
 .sf-column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
-  max-width: 560px;
+  max-width: var(--measure);
   margin: 0 auto;
 }
 
 .sf-group-heading {
-  margin: 0 0 var(--space-2);
-  padding: 0 var(--space-2);
+  margin: 0 0 var(--space-1);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  line-height: var(--leading-tight);
   color: var(--secondary);
 }
 
+/* A group has no box: its rows are parted by the soft line, on the page. */
 .sf-box {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
   overflow: hidden;
 }
 
 .sf-group-note {
   margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2);
   max-width: 64ch;
 }
 
 /* ---------------------------------------------------------------- a row */
 
 /*
- * The label and the first line of its value share one text baseline, whatever
- * the value is: a field, a popup, a button, a line of text, a smaller code
- * span. The grid lines them up (`baseline`), so nothing is nudged by hand. A
- * value with no text to line up with (a switch) has its label's line centred
- * on it instead.
+ * A setting is a line: its name, a sentence under it where the name cannot
+ * say it, and its control at the line's end. The name takes what the control
+ * leaves; a control never takes more than two thirds of the line. A field
+ * of many lines, and a row with no name, take the line whole.
  */
 .sf-row {
-  display: grid;
-  grid-template-columns: var(--sf-label-width) minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-3) 0;
 }
 
 .sf-row + .sf-row {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.sf-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .sf-label {
-  justify-self: end;
-  min-width: 0;
-  text-align: right;
   color: var(--primary);
-  /* The column is sized for a noun, and a longer label wraps under itself
-     inside it, balanced, rather than running out of the column's left edge
-     and being cut there ("hen an Agent needs me"). */
-  text-wrap: balance;
 }
 
-.sf-row:has(> .sf-value > .mac-switch:first-child) > .sf-label,
-.sf-row:has(> .sf-value > .mac-switch:first-child) > .sf-value {
-  align-self: center;
+.sf-help {
+  margin: 0;
+  max-width: 52ch;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
 }
 
 .sf-value {
   display: flex;
-  align-items: baseline;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   min-width: 0;
+  max-width: 66%;
 }
 
-/* What has no text of its own sits centred on the line it is in. */
-.sf-value > .mac-switch,
-.sf-value > svg,
-.sf-line > .mac-switch,
-.sf-line > svg {
-  align-self: center;
+.sf-row:has(> .sf-value textarea) {
+  flex-direction: column;
+  align-items: stretch;
 }
 
-.sf-help {
-  grid-column: 2;
-  margin: 0;
-  max-width: 52ch;
+.sf-value:only-child,
+.sf-row:has(> .sf-value textarea) > .sf-value {
+  flex: 1;
+  justify-content: flex-start;
+  max-width: none;
 }
 
 /* A row whose control is wider than a control: a list, a bar of buttons. */
 .sf-row-wide {
-  grid-template-columns: 1fr;
+  display: block;
 }
 
 /* ----------------------------------------------------------- a control */
@@ -286,22 +269,37 @@ body {
  */
 .sf-stack {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   flex-direction: column;
-  gap: var(--space-1);
   min-width: 0;
 }
 
 .sf-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
 .sf-grow {
-  flex: 1;
+  width: 240px;
   min-width: 0;
+}
+
+/* Where the field is the row's whole control, it takes the row. */
+:is(
+    .sf-row-wide,
+    .sf-value:only-child,
+    .sf-row:has(> .sf-value textarea),
+    .sf-token,
+    form
+  )
+  .sf-stack:not(.is-narrow) {
+  flex: 1;
+}
+
+:is(.sf-row-wide, .sf-value:only-child, .sf-token, form) .sf-grow {
+  width: 100%;
 }
 
 .sf-narrow {
@@ -337,17 +335,12 @@ body {
   width: 100%;
   min-height: 8lh;
   padding: var(--space-2);
-  line-height: 1.45;
   resize: vertical;
   white-space: pre-wrap;
 }
 
 .sf-note {
   margin: 0;
-}
-
-.sf-note[role="alert"] {
-  color: var(--severity-error);
 }
 
 .sf-checks {
@@ -358,37 +351,16 @@ body {
 
 .sf-check {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   color: var(--primary);
-}
-
-.sf-check input {
-  accent-color: var(--accent);
 }
 
 .sf-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
-}
-
-/* A badge: the one badge (`docs/design-language.md` "Controls"), a pill in
-   `--text-caption` semibold. */
-.sf-badge {
-  flex: none;
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--wash-strong);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
-  color: var(--secondary);
-}
-
-.sf-badge.warning {
-  background: var(--severity-warning-wash);
-  color: var(--waiting);
 }
 
 /*
@@ -399,8 +371,10 @@ body {
 .sf-resolved-missing {
   display: block;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-tag);
-  line-height: 1.45;
+  border-radius: var(--radius-small);
+  background: var(--severity-warning-wash);
+  font-size: var(--text-small);
+  color: var(--primary);
   text-wrap: pretty;
 }
 
@@ -414,8 +388,8 @@ body {
 }
 
 .sf-glyph {
-  width: 14px;
-  height: 14px;
+  width: var(--icon-size);
+  height: var(--icon-size);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.6;
@@ -436,6 +410,7 @@ body {
   display: flex;
   align-items: flex-start;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 /* A name and its value, the name narrower: the names are short and the values
@@ -443,10 +418,6 @@ body {
    it. */
 .sf-token-pair > .sf-stack:first-child {
   flex: 0 0 34%;
-}
-
-.sf-token .mac-icon-button {
-  margin-top: 1px;
 }
 
 .sf-token-add {
@@ -474,8 +445,7 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--line);
-  background: var(--sunken);
+  border-right: 1px solid var(--line-soft);
 }
 
 .sf-list {
@@ -489,131 +459,25 @@ body {
   scrollbar-gutter: stable;
 }
 
-.sf-list:focus-visible {
-  outline: none;
-}
-
-.sf-list-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 34px;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-row);
-  color: var(--primary);
-}
-
 /* A tree's deeper rows step in by the glyph's width and its gap. */
-.sf-list-row.is-depth-1 {
+.sf-list-row[data-depth="1"] {
   padding-left: calc(var(--space-2) + var(--space-6));
 }
 
-.sf-list-row.is-depth-2 {
+.sf-list-row[data-depth="2"] {
   padding-left: calc(var(--space-2) + 2 * var(--space-6));
 }
 
-.sf-list-row:hover:not(.is-selected) {
-  background: var(--wash);
-}
-
-.sf-list-row.is-selected {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.sf-list-row:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
-}
-
-.sf-list-row.is-selected:focus-visible {
-  outline-color: var(--accent-ink);
-}
-
-.sf-list-glyph {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
+.sf-list-row > .mac-list-glyph {
   color: var(--accent);
 }
 
-.sf-list-row.is-selected .sf-list-glyph {
-  color: var(--accent-ink);
-}
-
-.sf-list-glyph svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.sf-list-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
-.sf-list-title {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* What tells two entries apart: a path, or the command that prints them. */
-.sf-list-note {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--text-caption);
-  color: var(--secondary);
-}
-
-.sf-list-row.is-selected .sf-list-note {
-  color: color-mix(in srgb, var(--accent-ink) 78%, transparent);
-}
-
-/*
- * `+` and `−`, joined, under the list they act on. The bar is the list's
- * footer rather than a pair of buttons floating in the form, which is where a
- * Mac puts them and why they do not have to be labelled.
- */
+/* `+` and `−` under the list they act on: the list's foot. */
 .sf-list-actions {
   display: flex;
   flex: none;
-  border-top: 1px solid var(--line);
-}
-
-.sf-list-action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 24px;
-  border: 0;
-  border-right: 1px solid var(--line);
-  background: none;
-  color: var(--secondary);
-}
-
-.sf-list-action:hover:not(:disabled) {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.sf-list-action:disabled {
-  opacity: 0.35;
-}
-
-.sf-list-action:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2) var(--space-2);
 }
 
 /* A column, always: the inspector, the empty state and the screen's reset link
@@ -635,7 +499,7 @@ body {
 .sf-detail-column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
   max-width: 520px;
 }
@@ -656,16 +520,10 @@ body {
  */
 .sf-list-group {
   padding: var(--space-2) var(--space-2) var(--space-1);
-  color: var(--tertiary);
+  color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.sf-list-group + .sf-list-row,
-.sf-list-row {
-  margin-left: var(--space-2);
+  line-height: var(--leading-tight);
 }
 
 /*
@@ -685,9 +543,6 @@ body {
 .sf-screen-head {
   display: flex;
   justify-content: end;
-  /* Aligned with the group headings under it — same inline padding, so the
-     link's right edge is the boxes' right edge. */
-  padding: 0 var(--space-2);
 }
 
 .sf-reset-link {
@@ -714,23 +569,12 @@ body {
  */
 .keyboard-row {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
-  align-items: baseline;
+  align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-/* One line, however many bindings: a button's text wrapped is centred in
-   it, so its first line would sit above the label's baseline. What does
-   not fit is cut with an ellipsis (every binding is its title), by the
-   text inside the button: a button whose own text overflows it takes a
-   baseline of its own making, below its text's. The row's buttons have
-   one fixed line height: with `normal`, a glyph from a fallback font (the
-   arrows of `Alt+←`, the Japanese of the other buttons) makes a line
-   taller, and the text drops below the label's baseline. */
-.keyboard-row > .mac-button {
-  line-height: 16px;
 }
 
 .keyboard-record {
@@ -756,16 +600,9 @@ body {
   font-style: italic;
 }
 
-/* The id, because it is what `settings.toml` and the diagnostics name. */
-.keyboard-id {
-  flex: none;
-  margin-inline-start: auto;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  font-size: var(--text-caption);
-  color: var(--secondary);
+.keyboard-row > .mac-field-note {
+  flex-basis: 100%;
+  text-align: right;
 }
 
 .keyboard-problems {
@@ -903,8 +740,8 @@ body {
 
 .sf-qr {
   width: 240px;
-  height: 240px;
-  border-radius: var(--radius-control);
+  aspect-ratio: 1;
+  border-radius: var(--radius-medium);
 }
 
 .sf-phone-sessions {
@@ -922,8 +759,7 @@ body {
 
 /* A collection's filter, above its list, in the list's own column. */
 .sf-list-filter {
-  padding: var(--space-2);
-  border-bottom: 1px solid var(--line);
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 .sf-list-filter .mac-field {
@@ -935,13 +771,6 @@ body {
 .sf-trust-path {
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.sf-list-filter .mac-field:focus-visible,
-.sf-trust-goto .mac-field:focus-visible,
-.sf-trust-goto .mac-button:focus-visible,
-.sf-trust-actions .mac-button:focus-visible {
-  outline-offset: 0;
 }
 
 .sf-trust-actions {
@@ -963,6 +792,7 @@ body {
 /* The folders of the folder picker: one plain row each, keyboard-reachable. */
 .sf-trust-folders {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: stretch;
   max-height: 220px;
@@ -970,23 +800,7 @@ body {
 }
 
 .sf-trust-folder {
-  padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-row);
-  background: none;
-  color: var(--primary);
-  font: inherit;
-  text-align: left;
   overflow-wrap: anywhere;
-}
-
-.sf-trust-folder:hover {
-  background: var(--wash);
-}
-
-.sf-trust-folder:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
 }
 
 /* A program and its arguments (a language server's command): it wraps between
@@ -1015,20 +829,20 @@ body {
  * switch on one line, its state under them, then everything that is its own
  * (the page's presence, a press, what it asks for). A divider runs between
  * cards only, never inside one, so nothing reads as the next extension's.
- * The block of what does not match the settings sits above them, tinted.
+ * The block of what does not match the settings sits above them.
  */
 .sf-extension {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) 0;
 }
 
 .sf-extension + .sf-extension,
 .sf-extension-sync + .sf-extension,
 .sf-extension + .sf-row,
 .sf-row + .sf-extension {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 .sf-extension p {
@@ -1072,17 +886,6 @@ body {
   font-size: inherit;
 }
 
-.sf-extension-field {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-}
-
-.sf-extension-field > .mac-popup {
-  justify-self: start;
-}
-
 .sf-extension-field-help {
   grid-column: 1 / -1;
   max-width: 60ch;
@@ -1100,7 +903,7 @@ body {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--managed-tint);
 }
 
@@ -1130,10 +933,6 @@ body {
   padding-left: var(--space-4);
 }
 
-.sf-extension-part li {
-  line-height: 1.6;
-}
-
 .sf-extension-capability {
   margin-left: var(--space-2);
   font-family: var(--font-mono);
@@ -1147,11 +946,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: light-dark(
-    color-mix(in srgb, var(--waiting) 6%, transparent),
-    color-mix(in srgb, var(--waiting) 9%, transparent)
-  );
+  /* On the page's own ground, as the cards under it: what is in progress is
+     said by the spinner and its phrase, not by a ground of its own. */
+  padding: var(--space-3) 0;
 }
 
 .sf-extension-sync p {
@@ -1186,7 +983,7 @@ body {
 }
 
 .sf-extension-sync-row + .sf-extension-sync-row {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 .sf-extension-sync-line {

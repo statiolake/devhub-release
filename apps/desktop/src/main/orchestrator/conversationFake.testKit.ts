@@ -51,6 +51,8 @@ export class ConversationFake {
 	#next = 0;
 	/** What the turn running said last (`say`). */
 	#saying: string | undefined;
+	/** The conversation in order, as an account reads it (`accountAfter`): each write, word and call. */
+	readonly #account: { readonly send?: string; readonly line: string }[] = [];
 
 	constructor(readonly agentId: string) {}
 
@@ -59,6 +61,7 @@ export class ConversationFake {
 		this.#next += 1;
 		const id = `${this.agentId}:send:${String(this.#next)}`;
 		this.written.push({ id, text });
+		this.#account.push({ send: id, line: `[user] ${text}` });
 		this.sending.push(id);
 		if (this.running === "work") this.#takeAll();
 		return id;
@@ -82,6 +85,12 @@ export class ConversationFake {
 	/** The turn running says `text`: its last words, unless it says more. */
 	say(text: string): void {
 		this.#saying = text;
+		this.#account.push({ line: `[assistant] ${text}` });
+	}
+
+	/** The turn running makes a call (`command`), which went through. */
+	act(command: string): void {
+		this.#account.push({ line: `[tool] ${command} (succeeded)` });
 	}
 
 	/** The turn running ends: it answers what it took. */
@@ -108,9 +117,15 @@ export class ConversationFake {
 			.find((one) => line !== "" && one.text.includes(line));
 		if (send === undefined) return undefined;
 		const end = this.ends.find((one) => one.answers.includes(send.id));
+		// What it did after those words, to the end (`accountAfter`): not
+		// cut at the next write.
+		const after = this.#account
+			.slice(this.#account.findIndex((one) => one.send === send.id) + 1)
+			.map((one) => one.line);
+		const did = after.length === 0 ? {} : { did: after.join("\n") };
 		return end === undefined
-			? { over: false, text: undefined }
-			: { over: true, text: end.said };
+			? { over: false, text: undefined, ...did }
+			: { over: true, text: end.said, ...did };
 	}
 
 	/** The CLI was started again, or its words taken back: what it had goes. */

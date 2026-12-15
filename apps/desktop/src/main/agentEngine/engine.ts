@@ -256,6 +256,16 @@ export class ConversationEngine {
 					return hostOn(
 						new HostLink(this.#options.localRuntime(), prepared.directory),
 						engineCliOn(profile, (question) => this.#ask(agentId, question)),
+						async (cli, mark, why) => {
+							await this.#ask(agentId, {
+								kind: "replace-host",
+								file: cli.file,
+								args: [...cli.args],
+								env: cli.env ?? null,
+								mark: [...mark],
+								why,
+							});
+						},
 					);
 				})
 			: this.#mainsHost(agentId);

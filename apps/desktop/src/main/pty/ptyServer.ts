@@ -19,6 +19,8 @@
  *   through main.
  */
 
+import type { PageFacts } from "../../model/pageLabel.js";
+import type { LayoutNode } from "../../model/layoutTree.js";
 import type {
 	AgentSessionCommand,
 	CancellationToken,
@@ -33,7 +35,7 @@ export type PtyOwner =
 	| { readonly kind: "agent-host"; readonly agentId: string }
 	/**
 	 * A terminal pane of a Workspace's layout (`model/layoutTree.ts`), a
-	 * resident of the same id: `pane` / `term`'s (`pane/`).
+	 * page of the same id: `pane` / `term`'s (`pane/`).
 	 */
 	| { readonly kind: "terminal" };
 
@@ -55,6 +57,19 @@ export interface PtySpec {
 	 * program, which is an Agent's row going the moment its CLI does.
 	 */
 	readonly keepAfterExit: boolean;
+	/**
+	 * Its title until its program sets one (an extension's command, the
+	 * container's terminal); absent, none: an Agent's empty title is one
+	 * that has not spoken.
+	 */
+	readonly title?: string;
+	/**
+	 * Where its program's things live when that is not the PTY's machine:
+	 * the Workspace's container, for a terminal whose shell runs in it.
+	 * Kept with the PTY (`PtyInfo.context`), so a terminal opened from it
+	 * starts there too.
+	 */
+	readonly context?: "container";
 }
 
 export interface PtySize {
@@ -66,6 +81,23 @@ export interface PtySize {
 export interface PtyExit {
 	readonly status?: number;
 	readonly signal?: string;
+}
+
+/**
+ * Where a terminal pane was laid out before it was a PTY of this server
+ * (a `ws-` session's window, `docs/decisions/layout.md`, step 3): one tab
+ * of the terminal it came from, in order, and that tab's tree.
+ */
+export interface AdoptedTab {
+	/** Which terminal it came from: tabs of one group are one Workspace's. */
+	readonly group: string;
+	/** Its tab's place among the group's, from 0. */
+	readonly order: number;
+	/** That tab was the one on screen. */
+	readonly active: boolean;
+	readonly focused: string;
+	readonly zoomed?: string;
+	readonly root: LayoutNode;
 }
 
 /** A PTY as the server has it. */
@@ -84,14 +116,36 @@ export interface PtyInfo {
 	readonly activity: string | undefined;
 	/** What runs in front, by name (`vim`, `zsh`). */
 	readonly command: string;
+	/**
+	 * A mark of its screen that moves when its program writes (where its
+	 * cursor and its history are): with `activity`, what says it is working
+	 * (`terminal/paneActivity.ts`). Opaque; only compared.
+	 */
+	readonly written: string;
 	/** The directory of what runs in front. */
 	readonly cwd: string;
+	/**
+	 * Its terminal, as its machine names it (`/dev/pts/3`): what a program
+	 * in it has as its controlling terminal, which is how a `devhub` run in
+	 * it is known to be there (`self`).
+	 */
+	readonly tty: string;
 	/** The command line of what runs in front, when the system said. */
 	readonly argv?: string;
 	/** The title its program set; "" none. */
 	readonly title: string;
 	/** Present once its program has ended (only a PTY kept after exit). */
 	readonly exited?: PtyExit;
+	/**
+	 * A terminal started as the person's login shell: that shell's name
+	 * (`zsh`). While it is what runs in front (`command`), nothing else
+	 * does, and the pane may close without losing anything.
+	 */
+	readonly shell?: string;
+	/** A terminal pane from before step 3: the tab it was in (`AdoptedTab`). */
+	readonly adopted?: AdoptedTab;
+	/** Its shell runs in its Workspace's container (`PtySpec.context`). */
+	readonly context?: "container";
 }
 
 /** A PTY's visible screen as text, and the title its program set. */
@@ -109,6 +163,18 @@ export interface PtyText {
 export interface PtyListing {
 	readonly ptys: readonly PtyInfo[];
 	readonly screens: ReadonlyMap<string, PtyText>;
+}
+
+/**
+ * The server's own processes on its machine, and this DevHub's PTYs: what
+ * the Task Manager attributes every process by (`diagnostics/taskTree.ts`).
+ */
+export interface PtyProcesses {
+	/** The server; undefined when none runs. */
+	readonly server: number | undefined;
+	/** Its clients: DevHub's machine streams, an older build's views. */
+	readonly clients: readonly number[];
+	readonly ptys: readonly PtyInfo[];
 }
 
 /** A mouse event, in cells of the PTY (0-based). */
@@ -150,6 +216,8 @@ export interface PtySnapshot {
 	readonly alternate: boolean;
 	/** Lines of history in `vt`, above the screen. */
 	readonly history: number;
+	/** Its title, program in front and folder, read with the screen. */
+	readonly facts: PageFacts;
 }
 
 export type PtySignal = "INT" | "TERM" | "HUP" | "KILL";
@@ -173,6 +241,8 @@ export interface PtyServer {
 		screensOf?: readonly string[],
 		cancel?: CancellationToken,
 	): Promise<PtyListing>;
+	/** The server's processes and every PTY of this DevHub's, in one look. */
+	processes(cancel?: CancellationToken): Promise<PtyProcesses>;
 	resize(id: string, size: PtySize, cancel?: CancellationToken): Promise<void>;
 	input(id: string, input: PtyInput, cancel?: CancellationToken): Promise<void>;
 	/** To its foreground process group. */
@@ -202,7 +272,12 @@ export interface PtyServer {
 export type PtyEvent =
 	| { readonly kind: "output"; readonly id: string; readonly bytes: Uint8Array }
 	| { readonly kind: "exited"; readonly id: string; readonly exit: PtyExit }
-	| { readonly kind: "changed"; readonly id: string; readonly title: string }
+	/** Its title, the program in front or its folder changed: all three, now. */
+	| {
+			readonly kind: "changed";
+			readonly id: string;
+			readonly facts: PageFacts;
+	  }
 	| { readonly kind: "bell"; readonly id: string }
 	| { readonly kind: "clipboard"; readonly text: string }
 	/**

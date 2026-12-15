@@ -42,7 +42,13 @@ import type { AgentProfile } from "../../model/domain.js";
 import { NUMBER_NOTATION } from "../../model/numberNotation.js";
 import { CONFIG_SKILL_NAME, configSkillText } from "./configSkill.js";
 import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
-import { askHow, memberSkillKinds } from "../../model/ruleCards.js";
+import {
+	BUG_REPORT_IS,
+	ESCALATION_IS,
+	askHow,
+	memberSkillKinds,
+	memberSkillScreener,
+} from "../../model/ruleCards.js";
 
 export interface DevhubSkill {
 	/** The directory handed to Claude's `--add-dir`. */
@@ -80,7 +86,7 @@ export const DEVHUB_SKILLS: Readonly<
 	},
 	"devhub-terminal": {
 		text: (cli) => terminalSkillText(cli),
-		when: 'you are asked to prepare, open, use or close your terminal ("open a terminal", "the terminal on the right", "右のターミナル")',
+		when: 'you are asked to prepare, open, use or close your terminal, or to read, type into or run something in a pane beside you ("open a terminal", "the terminal on the right", "the terminal below", "右のターミナル", "下のターミナル", "隣のペーン")',
 	},
 	"devhub-browser": {
 		text: (cli) => browserSkillText(cli),
@@ -214,7 +220,7 @@ export function codexGuiInstructions(
 export function devhubSkillText(cli: string): string {
 	return `---
 name: devhub
-description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session). The leader's skill, and any agent's the master asks to drive DevHub. Use when the user says /devhub or explicitly asks for another agent or workspace in DevHub. A member's own work is /devhub-member; the terminal /devhub-terminal; the browser /devhub-browser. Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
+description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session). The leader's skill, and any agent's the master asks to drive DevHub. Use when the user says /devhub or explicitly asks for another agent or workspace in DevHub. A member's own work is /devhub-member; the terminal and the panes beside you (右のターミナル, 下のターミナル) /devhub-terminal; the browser /devhub-browser. Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
 ---
 
 # /devhub - drive DevHub from here
@@ -278,7 +284,12 @@ goes there.
     devhub --tell issue actions             # Issue actions: id, label, wording (and none)
 
 W is a workspace id, its folder path, its name, or \`scratch\`. Folder paths
-are paths on the machine you run on (on an SSH host, the host's). Agents are
+are paths on the machine you run on (on an SSH host, the host's). A path
+no workspace has open is still that folder for \`agent new\`, \`sessions\`
+and \`agent resume\`: \`agent new\` opens it (unselected, unfocused) and
+starts there, or, for a clone's main checkout with \`--branch\` and
+\`--worktree-name\`, makes and opens that worktree without opening the
+clone. Other commands need it open first (\`workspace open PATH\`). Agents are
 named by id (a unique prefix of 4+ characters works) or by their name.
 Status is one of working, background, waiting (needs somebody), idle, error.
 
@@ -465,7 +476,7 @@ happens between two calls is missed - always read before waiting again.
 - \`sessions [--workspace W] [--meta K=V]...\` lists earlier sessions (with the
   meta their stopped agents had); \`agent resume ID [--name N]\` goes on with one
   in a new GUI agent, its name and meta given back; \`session meta ID [set K V
-  | unset K]\` tags a stopped one. \`sessions --folder PATH\` / \`--all\` look beyond
+  | unset K]\` tags a stopped one. \`sessions --workspace PATH\` (a folder that is not open, by its path) / \`--all\` look beyond
   your workspace; \`agent resume\` opens a closed folder unfocused.
 - The leader keeps its work as tasks (\`task list\`, \`task show T\`).
   Say where you stopped in your own reply.
@@ -501,7 +512,7 @@ ${NUMBER_NOTATION}
 
 If a command fails, its message says why; fix the arguments rather than
 retrying the same thing. Anyone may tell the master what DevHub lacks or
-gets wrong: \`devhub --tell bug "<title>" --body -\`, a bug report — no
+gets wrong: \`devhub --tell bug new "<title>" --body -\`, a bug report — no
 draft, no screening, it reaches the master at once; never change DevHub
 yourself. It goes on a task of its own (naming yours), so your work goes
 on; \`--blocking\` puts it on your task instead and stops the task until
@@ -514,6 +525,11 @@ blocking one: \`bug separate N --reason …\`. A report stays until the
 master handles it (「再試行」 or 「閉じる」, every report's two buttons).
 Anyone may revise a standing report's words into a better one (\`bug edit
 N --title … --body -\`): it stays as it was, the words it had kept.
+
+Two nouns, not to be mixed up: ${ESCALATION_IS}; ${BUG_REPORT_IS}.
+Both are written the same way — \`<noun> new\` raises one, \`<noun> show N\`
+reads one. The open bug reports are \`bug list\` (\`bug show N\` reads one);
+no escalation is in that list, and no bug report is in the escalations'.
 `;
 }
 
@@ -541,9 +557,15 @@ ${memberSkillKinds()}
 A choice that can be undone is yours: make it and say so in your report.
 
 **Write it ready for the master**: a released escalation is shown to the
-master **as you wrote it, without edits**. The leader screens it first,
-from what you wrote alone (it cannot read your transcript): it answers it
-itself, sends it back with what is missing, or releases it to the board.
+master **as you wrote it, without edits**.
+
+${memberSkillScreener()}
+
+The screener's verdict and its reason are shown with the escalation. Sent
+back, its reason reaches you: complete it and raise it again, or go on
+by yourself. The leader, in turn, judges from what you wrote alone (it
+cannot read your transcript): it answers it itself, sends it back with
+what is missing, or releases it to the board.
 Say what you were doing and why; what happened, with evidence (\`--attach
 FILE=CAPTION\` placed with \`![画面](FILE)\`, the PR's full URL); what is
 needed now; and what you will do once answered. No 前回 / 先ほど / 上記タスク,
@@ -561,7 +583,7 @@ What you raise (\`escalation new\`, \`task done\`, \`escalation reraise\`)
 is not seen until your turn ends: keep working, and amend it meanwhile
 (\`escalation edit 12 --title T --body - < escalation.md\`). A second raise
 is refused while the draft is there. Once your turn ends it goes to the
-leader's screening, then to the board — one per task: it waits while the
+screener, then the leader's screening or the board — one per task: it waits while the
 task shows another. Something stronger raised on the task — a bug
 report, or a live request of a member's (a CLI prompt, its plan's limit
 reached, a browser ask) — puts a shown one back to being the task's draft: not
@@ -608,8 +630,8 @@ steps; DevHub closes the task itself once it is in a state with
 saying it is not your task's turn yet: if you only wait for the task
 before, no escalation is needed.
 
-\`--to-master\` does not exist: every escalation is screened by the leader,
-which raises what is the master's — just raise it.
+\`--to-master\` does not exist: every escalation is screened, and what is
+the master's goes to the master — just raise it.
 
 **システム通知は DevHub が見ている事実を述べる。** その事実を成り立たなくする
 (GitHub を自分で編集することも含む) か、マスターに上げる (エスカレーション) /
@@ -618,7 +640,7 @@ which raises what is the master's — just raise it.
 繰り返し届くことはない。
 
 **DevHub の不具合・足りない機能は不具合報告で上げる** (エスカレーションではない):
-\`devhub --tell bug "…" --body -\`。下書きも審査もなく、すぐマスターに届く。
+\`devhub --tell bug new "…" --body -\`。下書きも審査もなく、すぐマスターに届く。
 既定では別タスクに置かれ、作業は止まらないので続ける。DevHub が見ている事実が
 誤っている (通知の事実が実際と違う) ときは、通知の内容と実際に確かめた状態を添える。
 不具合のせいで作業を進められないときだけ \`--blocking\`: タスクはマスターが扱うまで止まる
@@ -644,12 +666,15 @@ mechanical fix) goes ahead without a plan.
 
 **Never wait** — neither by ending a turn with background tasks running
 (a dev server, a watcher, a long build, CI) nor by sitting in a sleep or a
-poll. DevHub watches for it: it interrupts you, stops what you waited on,
-and tells you to escalate instead. Keep working in the foreground on
+poll. DevHub looks at a turn that has lasted ten minutes, and at background
+work still running ten minutes after your turn ended: found waiting, it
+interrupts you, stops what you waited on, and tells you to escalate
+instead. Keep working in the foreground on
 something else, or raise an escalation saying what you are waiting for and
 why; DevHub tells you when something changes (CI, reviews, comments,
 conflicts, mentions, a pull request closed). When nobody moves your task,
-no escalation is pending and no gate holds it, DevHub tells you so once
+nothing of yours runs, no escalation is pending and no gate holds it,
+DevHub tells you so once
 (止まっています): a システム通知 like any other.
 
     devhub --tell escalation new --title T --body - [--option O]... [--attach FILE=CAPTION]... [--link URL=LABEL]...   # a plain question
@@ -657,17 +682,20 @@ no escalation is pending and no gate holds it, DevHub tells you so once
     devhub --tell escalation new --event KIND [--pr URL] --title T --body -   # muting an event of your task
     devhub --tell escalation edit 12 --title T --body -   # 12: your draft; amend it before your turn ends
     devhub --tell task done 12 --body -        # the work is done (where the workflow allows it)
-    devhub --tell bug "…" --body - [--blocking] # DevHub is wrong: a bug report (separate unless --blocking)
+    devhub --tell bug new "…" --body - [--blocking] # DevHub is wrong: a bug report (separate unless --blocking)
     devhub --tell bug edit 3 --body -          # revise bug 3's words (anyone may; the old words are kept)
-    devhub --tell task link 12 <PR URL>        # attach your PR to your task now (12: your task); only a PR GitHub relates to the task's Issue
+    devhub --tell bug list                     # the open bug reports (no escalation is in it)
+    devhub --tell bug show 3                   # bug 3, all of it
+    devhub --tell task link 12 <PR URL>        # attach your PR to your task (12: your task)
     devhub --tell task show 12                 # your task, read-only: its workflow state, what it needs
 
 Your task has one Issue, given when it was made, and its pull requests are
-the ones GitHub relates to that Issue: DevHub attaches them itself. Make every
-PR you create close the task's Issue (\`Fixes owner/repo#n\` in its body) or
-link it under the Issue's Development, before reporting work on it;
-\`task link 12 <PR URL>\` attaches one at once rather than at DevHub's next
-reading. Anything else is refused: no other Issue, no other URL.
+the ones attached to the task. Attach every PR you create for it with
+\`task link 12 <PR URL>\` before reporting work on it: that link is what
+makes it the task's, whatever GitHub shows under the Issue (DevHub also
+attaches a PR GitHub relates to the Issue, such as one whose body says
+\`Fixes owner/repo#n\`). \`task unlink 12 <PR URL>\` takes one off.
+Anything else is refused: no other Issue, no other URL.
 
 A member DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
 [item=<Issue URL>]\`. \`--task\` for \`agent new\` and \`escalation new\`, and
@@ -687,25 +715,51 @@ branches by Issue. Your terminal is /devhub-terminal; the browser is
 export function terminalSkillText(cli: string): string {
 	return `---
 name: devhub-terminal
-description: Your workspace's terminal in DevHub (the ターミナル on the right of your pane, with its tabs and panes) - run a command there and get its output and exit status, start a server and wait for it, show the terminal, split it, read a pane, type and press keys, signal what runs - all through devhub --tell pane and devhub --tell term. Use when asked to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル", "隣の"), or to run a server, tests or a REPL there.
+description: Your workspace's terminal in DevHub and the panes beside you (the ターミナル on the right of your pane or below it, with its tabs and panes) - find the pane the master names, read it, type and press keys in it, run a command there and get its output and exit status, start a server and wait for it, show the terminal, split it, signal what runs - all through devhub --tell pane and devhub --tell term. Use when asked to prepare / open / use a terminal or a pane next to you ("open a terminal", "the terminal on the right", "the one below", "右のターミナル", "下のターミナル", "左の", "隣の"), or to run a server, tests or a REPL there.
 ---
 
 # /devhub-terminal - your terminal
 
 The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
 
-Your workspace has one terminal, on your workspace's machine, in its folder:
-tabs, each split into panes. DevHub draws it in the right area beside your
-pane, on that area's ターミナル tab, when the master shows the area (the title
-bar's button, Cmd+Q V; Cmd+Q Cmd+J goes into it and back). It is the same
-terminal for every agent of the workspace, and the master's too — a file you
-open with \`devhub <file>\` opens in its editor, beside you.
+Your workspace has one layout: tabs, each split into panes, and you are in
+one of them. A pane holds a terminal (on your workspace's machine, in its
+folder), an agent, an editor window, a browser view or another page. It is
+the same layout for every agent of the workspace, and the master's too — a
+file you open with \`devhub <file>\` opens in an editor pane, beside you.
 **"The terminal on the right", "右のターミナル", "the terminal", "your
-terminal", "隣の" all mean this one.** You reach it only through \`pane\` (its
+terminal", "下のターミナル", "隣の" all mean a terminal pane of this layout.** You reach it only through \`pane\` (its
 tabs and panes) and \`term\` (what runs in a pane), never by other means.
 
-**Builds, tests and tools: \`toolchain\`.** You and your files are on the
-workspace's machine. Its compilers and test runners may be in a container
+## The pane the master names, in four steps
+
+"Run the tests in the terminal below", "右のターミナルを見て":
+
+    devhub --tell pane list                       # 1. find it: id, where in its tab, what runs, whose
+    devhub --tell term capture bottom --lines 40  # 2. read it (by its id, or by where: bottom, right, t2/left)
+    devhub --tell term type bottom npm test       # 3. type a line: text only, no Return
+    devhub --tell term keys bottom '<CR>'         # 4. press Return: this runs it, and asks the master
+    devhub --tell term wait bottom --idle 3 --timeout 120   # then capture again
+
+**What asks the master.** Looking (\`pane list\`, \`term capture\`, \`term
+wait\`), typing text and pressing keys that only edit or move (characters,
+arrows, Backspace, Delete, Tab, Esc, Home, End, PageUp, PageDown) never ask.
+Running something in a terminal asks the master first, in DevHub's window:
+Return or any other key (a Ctrl or Alt key, a function key), \`term type\`
+or \`term paste\` with a newline or a control character, and a new
+terminal given a command (\`term run\`, \`pane split\` or \`pane tab new\`
+with \`-- CMD\`). It asks in every pane, the ones you opened included,
+unless the master let you have that pane ("this pane" to the question, or
+\`pane share\`; \`pane list\` then says it is shared with you). In a pane
+that is neither yours nor let to you, sending a signal, closing, moving or
+sizing it asks too; in your own they do not. Your command waits for the
+answer (up to 90 s), and no answer is no: it fails saying the master did not
+allow it. Then do not try again in a loop: ask the master in your
+conversation.
+
+## Builds, tests and tools: \`toolchain\`
+
+You and your files are on the workspace's machine. Its compilers and test runners may be in a container
 (a dev container the master attached to the workspace); the toolchain is
 what the workspace's builds run in, and \`toolchain\` reaches it from here:
 
@@ -731,6 +785,8 @@ in your own shell. A command that ends:
     devhub --tell term run -- npm test
     devhub --tell --json term run --timeout 600 -- make check
 
+Like every command run in a terminal, it asks the master first (above).
+
 \`term run\` opens a tab of your own, runs the command in your current folder
 (\`--cwd DIR\` for another), waits for it (60 s unless \`--timeout\`), and
 prints its output, ending with \`[exit N]\` (JSON: \`output\`, \`exitStatus\`,
@@ -749,7 +805,7 @@ digits). \`term wait\` waits for one of \`--text REGEX\` (on the screen),
 changed that long), and fails after \`--timeout\` — never poll with sleep.
 To put it on screen beside you: \`devhub --tell pane show terminal\`
 (\`--focus\` also gives it the master's keyboard, which you normally leave
-alone); \`devhub --tell pane hide\` hides the right area, and the terminal runs on.
+alone); closing its pane (\`pane close\`) ends it.
 
 ## Panes
 
@@ -773,19 +829,12 @@ with the keyboard), or by where it is in the tab on screen (\`bottom-right\`;
 \`term type\` types its words as text, literally, without Return; \`term keys\`
 presses keys in Vim's notation (\`<CR>\` Return, \`<C-c>\`, \`<Esc>\`, \`<Tab>\`,
 \`<Up>\`, \`x\`); \`term paste <pane> -\` pastes what you pipe in; \`term signal\`
-sends INT, TERM, HUP or KILL to what runs in front. \`pane move\`, \`pane resize\`,
-\`pane zoom\` and \`pane close\` rearrange; \`devhub --tell pane --help\` has every form.
-
-**The master's panes.** The terminal is the master's too. In a pane that is
-not yours you may look (\`pane list\`, \`term capture\`, \`term wait\`), type text
-and press keys that only edit or move (characters, arrows, Backspace, Tab,
-Esc). Anything that would run or stop something there — Return or another
-control key, a signal, closing, moving or sizing the pane — asks the master
-first, in DevHub's window; your command waits for the answer (up to 90 s), and
-no answer is no: it fails saying the master did not allow it. Then do not try
-again in a loop: use a pane of your own (\`term run\`, \`pane split\`), or ask the
-master. The master may let you have a pane (\`pane share\`); \`pane list\` then
-says it is shared with you.
+sends INT, TERM, HUP or KILL to what runs in front. \`pane move\`, \`pane swap\`,
+\`pane rotate\`, \`pane resize\`, \`pane zoom\` and \`pane close\` (\`--scope tab|kind\`
+for several at once, all or none) rearrange; panes are also named \`next\`, \`prev\`, \`first\`,
+\`last\` and \`back\` from the focused one; \`pane broadcast on|off|toggle\` makes what the
+master types in one terminal of a tab go to all of its terminals (your \`term type\` never
+fans out); \`devhub --tell pane --help\` has every form.
 
 **When the master split it.** The master may have split it into panes or
 opened tabs, and then say "the bottom-right pane", "右下のペーン", "the left
@@ -808,13 +857,13 @@ description: DevHub's built-in browser (the ブラウザ tab on the right of you
 
 The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
 
-Your workspace has a browser: DevHub's own, on the right area's ブラウザ
-tab, signed in wherever the master signed in (one profile for all of
+Your workspace has a browser: DevHub's own, shown in a browser pane of
+your workspace's layout, signed in wherever the master signed in (one profile for all of
 DevHub). **Prefer it to Playwright MCP, Chrome (Claude in Chrome) or a
 headless browser of your own**, and to curl for pages behind the master's
 sign-in (staging consoles, dashboards, GitHub pages that need a session):
 the master sees it beside you and can take over. **It is off for agents until the master switches it on** for your
-workspace (the "Agents" switch at the right end of the right area's tab row).
+workspace (the Agents' access, at the end of a browser pane's toolbar).
 Each workspace has its own switch, and every one is off again whenever DevHub
 starts: on in another workspace gives you nothing. While off,
 every command is refused with a message saying so — tell the master, do not
@@ -850,9 +899,30 @@ It shows them the question in the browser and waits until they hand it back
 you were not given.
 
 An incognito tab (\`tabs new URL --incognito\`) keeps nothing: use one to test
-a sign-in flow from scratch. Every verb takes \`--tab N\`; your own current
+a sign-in flow from scratch. To be several accounts at once, name containers
+of your own: \`tabs new URL --container admin\`, \`--container guest\` (the
+same name is the same sign-in). You see and drive your own containers' tabs
+only, and they close when you end. Every verb takes \`--tab N\`; your own current
 tab is the default, not the one the master has in front. \`devhub --tell help\`
 lists every verb. From a host, the same verbs work over the same socket.
+
+**Files.** No dialog is ever shown for you, and none can stop you:
+
+- **Downloads** you cause (a click on a download link) are saved, without
+  asking, in your workspace's \`.devhub/downloads/\` (never over a file).
+  The next answer says each one under \`### Downloads\` — saved where, still
+  downloading, or failed and why — and \`devhub --tell browser downloads\`
+  lists them all.
+- **Uploads**: pressing a page's upload control opens no dialog; the answer's
+  \`### Modal state\` says a file chooser waits. Name the file:
+
+      devhub --tell browser file-upload --path ./report.pdf     # --path once per file; --ref eN for an input instead
+
+  By default the master approves each file in DevHub (or chooses another,
+  or declines: exit 1 with why — then do not retry, ask them). If they left
+  sending to agents (\`browser status\` says which), files inside your
+  workspace's folder go at once and any other is refused: copy it into the
+  folder first. Files are this Mac's: from a host, ask the master.
 
 On this Mac you can also drive it with Playwright itself, through an endpoint
 of your own (also refused while the browser is off for agents):

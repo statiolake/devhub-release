@@ -21,7 +21,9 @@ import type {
 	BrokerExtension,
 } from "../../ipc/extensionBroker.js";
 import {
+	describeProblems,
 	manifestRefusal,
+	otherApi,
 	parseHostGrants,
 } from "../../ipc/extensionManifest.js";
 import type { Config } from "../../model/config.js";
@@ -92,9 +94,12 @@ export class RunningExtensions {
 			}
 			const read = readInstalledManifest(directory);
 			if (!read.ok) {
+				const subject = `${repository} ${entry.tag}`;
 				notRunning.set(
 					repository,
-					`${repository} ${entry.tag} は実行されません: ${manifestRefusal(read.problems)}`,
+					otherApi(read.problems) === undefined
+						? `${subject} は実行されません: ${describeProblems(read.problems)}`
+						: manifestRefusal(read.problems, subject),
 				);
 				continue;
 			}

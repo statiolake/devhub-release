@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Splits, three deep — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>Splits, three deep</h1>
+      <p class="lead">A row of two columns, the right one split again: five panes, each a card. The gap parts them and is what the pointer drags to resize.</p>
+      <ul class="notes">
+        <li><b>No seam lines.</b> The 8px gap is the separator; under the pointer it shows a grip, and dragging it resizes the two sides.</li>
+        <li><b>The focused pane</b> wears the one focus mark: its card’s own edge in the accent, 2px counted inward, in the page’s inset. The others’ carets are hollow. The status bar under the panes shows the focused page’s items: here the Editor’s.</li>
+        <li><b>The handle is icons only</b>, in the card’s top right corner, and takes no height. At rest it is a small translucent mark, and only on a pane with state: here the Editor window (a stack) and <i>pnpm dev</i> (shared). The pointer is near the corner of the terminal at the lower left, so its handle is out: grip, zoom, close.</li>
+        <li><b>A pane holds a stack of pages</b> and shows the top one. The Editor window here was opened over a terminal by <code>devhub &lt;file&gt;</code>; the mark says there is a page beneath, and <kbd>⌘Q</kbd> <kbd>x</kbd> goes back to it.</li>
+        <li><b>A shared page follows the active tab</b>: it is simply live in that tab’s pane. Only when one tab holds two panes of the same shared page (here <i>pnpm dev</i>, twice) is one of them live and the other an empty slot: an outline, not a card, that names the live pane and takes the rendering when pressed or gone to.</li>
+        <li><b>Content keeps its measure</b>: the conversation’s column is at most 720px and centred, however wide the pane.</li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        tabs: tabsWith(1),
+        status: DH.items.editor({ problems: 1 }),
+        body: split("row", [
+          split("column", [pane(editor({ diagnostic: 14 }), { focused: true, grow: 1.7, handle: { at: "rest", under: "terminal" } }), pane(term("git"), { handle: {} })]),
+          split("column", [
+            pane(conversation({}), { grow: 1.6 }),
+            split("row", [pane(term("logs"), { grow: 1.2, handle: { at: "rest", shared: true } }), pane(placeholder("pnpm dev"), { placeholder: true })]),
+          ]),
+        ]),
+      });
+    </script>
+  </body>
+</html>

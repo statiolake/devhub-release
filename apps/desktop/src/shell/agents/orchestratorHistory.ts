@@ -44,7 +44,7 @@ import type {
   OrchestratorViewStateWire,
 } from "../../ipc/appShell";
 import type { NavStack } from "./navStack";
-import { memory, rememberedTab, type BoardTab } from "./orchestratorMemory";
+import { memory } from "./orchestratorMemory";
 
 type Dispatch = (intent: AppIntent) => Promise<AppOutcome | undefined>;
 
@@ -55,22 +55,8 @@ export function modelView(
   return snapshot?.orchestratorView;
 }
 
-/** The tab a view is on: a task's page and a popover are the diagram's. */
-export function tabOfView(view: OrchestratorPlaceWire): BoardTab {
-  return view.kind === "terminal" || view.kind === "editor"
-    ? view.kind
-    : "graph";
-}
-
-/** The tab the screen opens on: the model's view's, else the one remembered. */
-export function initialTab(snapshot: AppSnapshot | undefined): BoardTab {
-  const state = modelView(snapshot);
-  return state === undefined ? rememberedTab() : tabOfView(state.view);
-}
-
-/** What the pane shows on `tab`, read off its memory. */
-export function paneViewOn(tab: BoardTab): OrchestratorPlaceWire {
-  if (tab === "terminal" || tab === "editor") return { kind: tab };
+/** What the board shows, read off its memory. */
+export function paneView(): OrchestratorPlaceWire {
   return memory.task === undefined
     ? { kind: "graph" }
     : taskView(memory.task.id);

@@ -118,6 +118,12 @@ export interface MemberState {
   readonly stuck?: "terminal" | "silent" | "unfollowed";
   /** Every reason it works now; empty: none. Read whatever `kind` is. */
   readonly working: ReadonlySet<WorkingWhy>;
+  /**
+   * An agent of it left background work behind an ended turn
+   * (`agentHoldsBackground`): the watch's to judge, so not `no_progress`.
+   * Read whatever `kind` is; it changes no `kind`.
+   */
+  readonly background: boolean;
   /** Whether an agent of it waits on the person; read whatever `kind` is. */
   readonly asks: { readonly prompt: boolean; readonly question: boolean };
   /**
@@ -136,8 +142,8 @@ export function waitsOnPerson(agent: MemberAgent): boolean {
  * An agent at work, as `is_working()` counts it: a turn running (or words
  * on their way to it), not stopping, not an upkeep turn, not stopped on
  * its CLI's prompt or question — even with words queued behind it.
- * Background tasks alone (a dev server left running) are not work. The one
- * per-agent definition: the illegal-waiting watch judges the same turns.
+ * Background tasks alone (a dev server left running) are not work
+ * (`agentHoldsBackground`). The one per-agent definition.
  */
 export function agentWorks(agent: MemberAgent): boolean {
   return (
@@ -147,6 +153,33 @@ export function agentWorks(agent: MemberAgent): boolean {
     agent.maintenance !== true &&
     !waitsOnPerson(agent)
   );
+}
+
+/**
+ * An agent whose turn has ended with something it started still listed (a
+ * shell, a subagent, a watcher: the `background` status), not stopping,
+ * not stopped and not waiting on the person. Not work (`agentWorks`), and
+ * not nothing either: whether that background work moves the task cannot
+ * be read off the status, so the loop does not say `no_progress` of it
+ * and the illegal-waiting watch looks at it (`agentWatched`;
+ * statiolake/devhub#261).
+ */
+export function agentHoldsBackground(agent: MemberAgent): boolean {
+  return (
+    agent.status === "background" &&
+    !stoppedOn(agent) &&
+    !agent.stopping &&
+    agent.maintenance !== true &&
+    !waitsOnPerson(agent)
+  );
+}
+
+/**
+ * The agents the illegal-waiting watch judges (`waitWatch.ts`): a turn in
+ * progress, or an ended turn that left background work.
+ */
+export function agentWatched(agent: MemberAgent): boolean {
+  return agentWorks(agent) || agentHoldsBackground(agent);
 }
 
 /**
@@ -193,6 +226,7 @@ export function memberStateOf(facts: MemberFacts): MemberState {
     kind,
     ...(stuck === undefined ? {} : { stuck }),
     working,
+    background: facts.agents.some(agentHoldsBackground),
     asks,
     questionQueued: asks.question && facts.off,
   });

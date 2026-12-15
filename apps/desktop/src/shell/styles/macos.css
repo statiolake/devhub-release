@@ -32,20 +32,19 @@
   margin: 0;
   font-size: var(--text-title);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.01em;
 }
 
 .mac-message {
   margin: 0;
   font-size: var(--text-body);
   color: var(--secondary);
-  line-height: 1.35;
+  line-height: var(--leading);
 }
 
 .mac-caption {
   font-size: var(--text-caption);
   color: var(--secondary);
-  line-height: 1.3;
+  line-height: var(--leading-tight);
 }
 
 .mac-mono {
@@ -55,140 +54,345 @@
   font-size: var(--text-caption);
 }
 
-/* --------------------------------------------------------------- buttons */
+/* ---------------------------------------------------------------- states */
 
 /*
- * A push button. 22px is the standard control height; the default action is
- * filled with the accent and the destructive one takes the system red — the
- * two things a person reads before the label.
+ * States, once (`docs/design-language.md`, "States, once"). A component
+ * that takes the pointer or the keys is a hit target and takes its states
+ * from here; it does not restate them. Hover is the wash, pressed the
+ * strong wash, selected the neutral selection, current (the selected row
+ * of the list that has the keys; a control that is on) the accent's wash.
+ * Focus is the global `:focus-visible` rule (`tokens.css`): the element's
+ * own edge, 2px inward.
  */
-.mac-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  box-shadow: var(--shadow-raised);
-  color: var(--primary);
-  font-size: var(--text-body);
-  font-weight: var(--weight-regular);
+.mac-hit,
+.mac-list-row,
+.mac-icon-button {
+  border: 0;
+  background: none;
+  transition: background var(--motion-fast) var(--ease-standard);
 }
 
-.mac-button:hover:not(:disabled) {
+:is(.mac-hit, .mac-list-row, .mac-icon-button):hover {
   background: var(--wash);
 }
 
-.mac-button:active:not(:disabled) {
+:is(.mac-hit, .mac-list-row, .mac-icon-button):active {
   background: var(--wash-strong);
 }
 
-.mac-button:disabled {
-  opacity: 0.4;
+:is(.mac-hit, .mac-list-row, .mac-icon-button)[aria-selected="true"] {
+  background: var(--selection);
 }
 
-.mac-button.default {
-  border-color: transparent;
+:is(.mac-hit, .mac-list-row, .mac-icon-button)[data-current] {
+  background: var(--selection-focused);
+}
+
+/* A tree's item holds its row and its children, so `aria-selected` (and
+   `data-current`) sit on the item and the row is its first child. */
+[role="treeitem"][aria-selected="true"] > :is(.mac-hit, .mac-list-row) {
+  background: var(--selection);
+}
+
+[role="treeitem"][data-current] > :is(.mac-hit, .mac-list-row) {
+  background: var(--selection-focused);
+}
+
+:is(.mac-hit, .mac-list-row, .mac-icon-button):disabled {
+  background: none;
+  color: var(--tertiary);
+}
+
+/* --------------------------------------------------------------- buttons */
+
+/*
+ * A button reads as part of its surface until it matters: a tonal fill and
+ * no visible border. Its 1px border is always reserved (`--level-edge`:
+ * transparent, drawn under Increase Contrast) so nothing shifts. Kinds
+ * (`data-kind`): none is the default tonal fill; `primary` the accent's
+ * (the answer Return gives); `quiet` no fill until the pointer is on it;
+ * `destructive` the error's. Hover and pressed change the fill's strength
+ * only.
+ */
+.mac-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--level-edge);
+  border-radius: var(--radius-medium);
+  background: var(--fill);
+  color: var(--primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.mac-button:hover {
+  background: var(--fill-hover);
+}
+
+.mac-button:active {
+  background: var(--fill-pressed);
+}
+
+.mac-button[data-kind="primary"] {
   background: var(--accent);
   color: var(--accent-ink);
   font-weight: var(--weight-medium);
 }
 
-.mac-button.default:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--accent);
+.mac-button[data-kind="primary"]:hover {
+  background: color-mix(in srgb, var(--primary) 12%, var(--accent));
 }
 
-.mac-button.destructive {
-  border-color: transparent;
+.mac-button[data-kind="destructive"] {
   background: var(--severity-error);
-  color: var(--ink-on-strong);
+  color: var(--surface);
   font-weight: var(--weight-medium);
 }
 
-.mac-button.destructive:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--severity-error);
+.mac-button[data-kind="destructive"]:hover {
+  background: color-mix(in srgb, var(--primary) 12%, var(--severity-error));
 }
 
-.mac-button.plain {
-  border-color: transparent;
-  background: none;
-  box-shadow: none;
-  color: var(--accent);
-}
-
-/* A small round icon button, for a row's trailing actions. */
-.mac-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  /* The browser pads a button 1px 6px: in a 20px square that leaves the
-     glyph 8px. */
-  padding: 0;
-  flex: none;
-  border: 0;
-  border-radius: var(--radius-control);
+.mac-button[data-kind="quiet"] {
   background: none;
   color: var(--secondary);
 }
 
-/* Its glyph at the small icon size, in the button's ink; how the glyph is
-   drawn (a codicon's fill, a line drawing's stroke) is the glyph's own. */
+.mac-button[data-kind="quiet"]:hover {
+  background: var(--fill);
+}
+
+.mac-button[data-kind="quiet"]:active {
+  background: var(--fill-hover);
+}
+
+/* On a fill of the accent or the error colour the focus edge would not
+   show, so a 1px gap of the ground's colour is cut inside it. `--ground`
+   is set by each surface for what stands on it. The ring starts inside the
+   1px border and the edge covers its first pixel: 2px of it leave a gap of
+   one, and edge and gap take 3px a side. */
+.mac-button:is([data-kind="primary"], [data-kind="destructive"]):focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ground);
+}
+
+/* Disabled: a weaker fill and the faint ink; never the whole thing faded. */
+.mac-button:disabled {
+  background: var(--wash);
+  color: var(--tertiary);
+}
+
+/* A chip: the button a size down. */
+.mac-button[data-size="small"] {
+  min-height: var(--control-height-small);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  font-size: var(--text-small);
+}
+
+/* The resize handle (`docs/design-language.md`, "The gap"): every boundary
+   that is dragged to resize what lies either side of it — the gap between
+   two panes, between the Sidebar and the panes, between two subagent
+   panes. Empty at rest; under the pointer, while dragged (`data-dragging`
+   or pressed) and with the keys it shows the grip (4 by 32, the accent)
+   centred in it, and the resize cursor. `data-axis` is how the two sides
+   lie: `row` side by side, `column` one over the other. The place and the
+   size are the site's; the look is this rule's alone
+   (`designLanguage.test.ts`). */
+.mac-sash {
+  outline: none;
+  touch-action: none;
+}
+
+.mac-sash[data-axis="row"] {
+  cursor: col-resize;
+}
+
+.mac-sash[data-axis="column"] {
+  cursor: row-resize;
+}
+
+.mac-sash::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  content: "";
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.mac-sash[data-axis="row"]::after {
+  width: var(--space-1);
+  height: var(--space-8);
+}
+
+.mac-sash[data-axis="column"]::after {
+  width: var(--space-8);
+  height: var(--space-1);
+}
+
+.mac-sash:hover::after,
+.mac-sash:active::after,
+.mac-sash[data-dragging]::after,
+.mac-sash:focus-visible::after {
+  opacity: 1;
+}
+
+/* A segmented control (`role="radiogroup"`): quiet buttons side by side,
+   each a `role="radio"`, the chosen one (`aria-checked="true"`) filled. */
+.mac-segmented {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.mac-segmented > .mac-button {
+  background: none;
+  color: var(--secondary);
+}
+
+.mac-segmented > .mac-button:hover {
+  background: var(--fill);
+}
+
+.mac-segmented > .mac-button[aria-checked="true"] {
+  background: var(--fill);
+  color: var(--primary);
+}
+
+/* A button that is busy (`data-busy`, on any button): its glyph and the
+   spinner are stacked in one box and cross-fade; the button's width does
+   not change. The spinner is drawn in the button's own ink. */
+.mac-button-glyph {
+  display: inline-grid;
+  place-items: center;
+}
+
+.mac-button-glyph > * {
+  grid-area: 1 / 1;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.mac-button-glyph > .mac-spinner {
+  border-color: currentColor;
+  border-top-color: transparent;
+}
+
+.mac-button-glyph > .mac-spinner,
+[data-busy] > .mac-button-glyph > :not(.mac-spinner) {
+  opacity: 0;
+}
+
+[data-busy] > .mac-button-glyph > .mac-spinner {
+  opacity: 1;
+}
+
+/* An icon button: in a bar 24 with a 16 glyph; in a row or a tab
+   (`data-size="small"`) 20 with a 12 glyph. No fill at rest. */
+.mac-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  /* The browser pads a button 1px 6px, which would squeeze the glyph. */
+  padding: 0;
+  flex: none;
+  border-radius: var(--radius-medium);
+  color: var(--secondary);
+}
+
 .mac-icon-button svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.mac-icon-button[data-size="small"] {
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  border-radius: var(--radius-small);
+}
+
+.mac-icon-button[data-size="small"] svg {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
 }
 
-.mac-icon-button:hover:not(:disabled) {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.mac-icon-button:active:not(:disabled) {
-  background: var(--wash-strong);
-}
-
-.mac-icon-button:disabled {
-  opacity: 0.35;
+/* A control that is on: lit with the focused selection under the accent. */
+.mac-icon-button[aria-pressed="true"],
+.mac-icon-button[data-on] {
+  background: var(--selection-focused);
+  color: var(--accent);
 }
 
 /* --------------------------------------------------------------- controls */
 
 /*
- * Text fields, popup buttons and steppers. The inset look is what says
- * "editable" on a Mac — a flat bordered box reads as a web form.
+ * A field: a well with a quiet edge (`--field` with a `--line` hairline).
+ * The edge is what says "type here" when it is empty and what tells it
+ * from a button, which never has one. Hover is the stronger well and
+ * edge; with the caret, the edge is the focus mark; in error the error's
+ * edge; disabled the weakest well. A select is a field with a chevron.
  */
 .mac-field,
 .mac-popup {
   min-height: var(--control-height);
   padding: 0 var(--space-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-medium);
+  background: var(--field);
   color: var(--primary);
   font-size: var(--text-body);
   font-family: inherit;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 
-/* A field that has the keyboard: its edge, and only its edge, takes the
-   accent (`--focus-edge`, the token layer's one rule for it): no second box
-   drawn round it, no glow. */
+.mac-field:hover,
+.mac-popup:hover {
+  border-color: var(--line-strong);
+  background: var(--field-hover);
+}
+
+.mac-field[aria-invalid="true"] {
+  border-color: var(--severity-error);
+}
+
+.mac-field:disabled,
+.mac-popup:disabled {
+  border-color: var(--line-soft);
+  background: var(--field-disabled);
+  color: var(--tertiary);
+}
+
+/* A field with the caret: the one focus mark, on its own edge. A text
+   field has it whenever it has the caret, by pointer too. */
 .mac-field:focus,
 .mac-popup:focus-visible {
   border-color: var(--focus-ring);
-  outline: none;
-  box-shadow: var(--focus-edge);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
-.mac-button:focus-visible,
-.mac-icon-button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+.mac-field::placeholder {
+  color: var(--tertiary);
+}
+
+/* A field's panel form (`data-size="panel"`): the composer and any field
+   of several lines. */
+.mac-field[data-size="panel"] {
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
 }
 
 /*
@@ -220,8 +424,81 @@
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2710%27%20height%3D%2716%27%20viewBox%3D%270%200%2010%2016%27%3E%3Cpath%20d%3D%27M2%206.5%205%203.5%208%206.5M2%209.5%205%2012.5%208%209.5%27%20fill%3D%27none%27%20stroke%3D%27%23a8a8a8%27%20stroke-width%3D%271.5%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E");
 }
 
+/* A number: room for five figures and the stepper. */
 .mac-field[type="number"] {
-  width: 72px;
+  width: calc(var(--space-8) * 2 + var(--space-2));
+}
+
+/* What a field says under itself; in error, in the error's colour. */
+.mac-field-note {
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.mac-field-note[data-tone="error"] {
+  color: var(--severity-error);
+}
+
+/*
+ * A checkbox: one of several that may each be on. The field's well and
+ * edge at 16; on, the accent's fill and its ink's check. (A setting that
+ * takes effect at once is a switch.)
+ */
+.mac-checkbox {
+  position: relative;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  box-sizing: border-box;
+  flex: none;
+  margin: 0;
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--field);
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.mac-checkbox:hover {
+  border-color: var(--line-strong);
+  background: var(--field-hover);
+}
+
+.mac-checkbox:checked {
+  border-color: transparent;
+  background: var(--accent);
+}
+
+/* The check: two edges of a turned box, in the accent's ink. */
+.mac-checkbox:checked::after {
+  position: absolute;
+  top: 1px;
+  left: var(--space-1);
+  width: var(--space-1);
+  height: var(--space-2);
+  box-sizing: border-box;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  content: "";
+  transform: rotate(45deg);
+}
+
+.mac-checkbox:disabled {
+  border-color: var(--line-soft);
+  background: var(--field-disabled);
+}
+
+.mac-checkbox:checked:disabled {
+  background: var(--wash-strong);
+}
+
+/* On the accent's fill the focus edge is cut from the fill by the ground,
+   as on a primary button. */
+.mac-checkbox:checked:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ground);
 }
 
 /*
@@ -231,11 +508,12 @@
 .mac-switch {
   position: relative;
   flex: none;
-  width: 38px;
-  height: 22px;
+  width: var(--space-8);
+  height: var(--space-5);
+  margin: 0;
   appearance: none;
-  border-radius: var(--radius-panel);
-  background: var(--wash-strong);
+  border-radius: var(--radius-pill);
+  background: var(--fill-pressed);
   transition: background var(--motion-fast) var(--ease-standard);
 }
 
@@ -244,11 +522,10 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
   background: var(--thumb);
-  box-shadow: 0 1px 2px var(--float-shadow-near);
   transition: transform var(--motion-fast) var(--ease-standard);
 }
 
@@ -257,7 +534,7 @@
 }
 
 .mac-switch:checked::after {
-  transform: translateX(16px);
+  transform: translateX(var(--space-3));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -265,6 +542,51 @@
   .mac-switch::after {
     transition: none;
   }
+}
+
+/* A badge: a number or a word beside a label. A pill 16 tall on the strong
+   wash; one that asks is on the accent. */
+.mac-badge {
+  display: inline-flex;
+  min-width: var(--space-4);
+  height: var(--space-4);
+  box-sizing: border-box;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+}
+
+.mac-badge[data-tone="attention"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* A keycap (`<kbd class="mac-keycap">`): the keys that do something, 20
+   tall on the wash. */
+.mac-keycap {
+  display: inline-flex;
+  min-width: var(--control-height-small);
+  height: var(--control-height-small);
+  box-sizing: border-box;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
+  color: var(--secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ lists */
@@ -284,27 +606,27 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 30px;
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-row);
-  background: none;
+  min-height: var(--row-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-medium);
   text-align: left;
   color: var(--primary);
 }
 
-.mac-list-row:hover {
-  background: var(--wash);
+/* The selection moving: the row that takes it has its ground in the first
+   frame, and the row that loses it fades. */
+.mac-list-row {
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-/* The selected row: a quiet wash of the accent under the ink, as Atom's
-   select list and the Editor's completion menu draw it
-   (`docs/design-language.md`, "Selection") — one rule for every list a
-   person picks from. */
-.mac-list-row[aria-selected="true"],
-.mac-list-row.is-selected {
-  background: var(--select-wash);
-  color: var(--primary);
+.mac-list-row:is([aria-selected="true"], [data-current]),
+[role="treeitem"]:is([aria-selected="true"], [data-current]) > .mac-list-row {
+  transition: none;
+}
+
+/* A row with a second line. A list never mixes the two. */
+.mac-list-row[data-lines="2"] {
+  min-height: var(--row-height-double);
 }
 
 .mac-list-glyph {
@@ -313,12 +635,13 @@
   align-items: center;
   justify-content: center;
   width: var(--icon-size);
-  color: var(--accent);
+  height: var(--icon-size);
+  color: var(--secondary);
 }
 
 .mac-list-glyph svg {
-  width: var(--icon-size-small);
-  height: var(--icon-size-small);
+  width: var(--icon-size);
+  height: var(--icon-size);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.4;
@@ -326,11 +649,104 @@
   stroke-linejoin: round;
 }
 
+/* The twisty (`docs/design-language.md`, "Tool row": a 12 twisty): what
+   says a row opens. An empty `<span class="mac-twisty" aria-hidden="true">`
+   at the row's head: a 12 chevron in the glyph's 16 column, `--tertiary`,
+   turned down while open. Open is said once, by what owns it: `data-open`
+   on the twisty, `open` on its `details`, or `aria-expanded="true"` on the
+   row or the tree's item it is in. `data-leaf`: a row that does not open
+   keeps the column and draws nothing. */
+.mac-twisty {
+  display: inline-block;
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tertiary);
+}
+
+.mac-twisty::before {
+  display: block;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: calc((var(--icon-size) - var(--icon-size-small)) / 2);
+  background: currentColor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M4.5%202.5%208%206l-3.5%203.5%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.4%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")
+    center / contain no-repeat;
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.mac-twisty[data-leaf]::before {
+  visibility: hidden;
+}
+
+.mac-twisty[data-open]::before,
+[open] > summary > .mac-twisty::before,
+[aria-expanded="true"] > .mac-twisty::before,
+[role="treeitem"][aria-expanded="true"] > .mac-list-row > .mac-twisty::before {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac-twisty::before {
+    transition: none;
+  }
+}
+
+/* A `summary` that carries a twisty draws no marker of the browser's. */
+summary:has(> .mac-twisty) {
+  list-style: none;
+}
+
+summary:has(> .mac-twisty)::-webkit-details-marker {
+  display: none;
+}
+
+/* A menu's checked row (`role="menuitemcheckbox"`, `menuitemradio`, or an
+   `option` that is the chosen one): an empty
+   `<span class="mac-list-glyph mac-menu-check" aria-hidden="true">` in the
+   glyph's column. `aria-checked="true"` on the row draws the check; no
+   input, and nothing a sheet draws. */
+.mac-menu-check::before {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  background: currentColor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M2.5%206.5%205%209l4.5-6%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.4%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")
+    center / contain no-repeat;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+[aria-checked="true"] > .mac-menu-check::before {
+  opacity: 1;
+}
+
+/* Words a screen reader alone gets (`class="mac-sr-only"`): a button's
+   "Copied", a surface's title. In the tree, off the page. */
+.mac-sr-only {
+  position: absolute;
+  overflow: hidden;
+  width: var(--hairline);
+  height: var(--hairline);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .mac-list-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 1px;
+}
+
+/* The second line: small, on the tight leading, in the secondary ink. */
+.mac-list-subtitle {
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
 }
 
 .mac-list-title,
@@ -380,58 +796,132 @@
 /* ------------------------------------------------------- alerts and sheets */
 
 /*
- * An alert. NSAlert's proportions: an icon at the leading edge, a bold message
- * line, informative text under it, and the buttons on the trailing edge with
- * the default action last — which on a Mac means rightmost.
+ * The dialog (`components/shell/Dialog.tsx`; `docs/design-language.md`,
+ * "Dialog"): what DevHub stops to ask that is not a choice from a list. A
+ * panel 440 wide with all four corners, hung under the title bar over the
+ * scrim; its buttons end at the right, the default one last. The scrim
+ * fades in as the panel arrives as a float, and both leave together
+ * (`.modal-slot[data-leaving]`, below).
  */
-.mac-scrim {
+.mac-dialog-scrim {
   position: fixed;
+  z-index: var(--z-sheet);
   inset: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   background: var(--scrim);
-  z-index: var(--z-sheet);
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
-.mac-alert {
-  width: 420px;
-  margin-top: 22vh;
-  padding: var(--space-5);
-  border-radius: var(--radius-card);
-  background: var(--raised);
-  box-shadow: var(--shadow-dialog);
-  animation: mac-alert-in 140ms ease-out;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mac-alert,
-  .mac-sheet {
-    animation: none;
-  }
-}
-
-@keyframes mac-alert-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-}
-
-/* One column. The caution glyph went with DevHub's own alerts: every question
-   DevHub asks is a picker now, and what is left here is a workbench's own
-   dialog, which is about one editor and carries no application-wide warning. */
-.mac-alert-body {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-4);
-}
-
-.mac-alert-text {
+.mac-dialog {
   display: flex;
+  width: min(440px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100vh - var(--titlebar-height) - 2 * var(--gutter));
+  box-sizing: border-box;
   flex-direction: column;
-  gap: var(--space-2);
+  overflow: hidden auto;
+  border-radius: var(--radius-large);
+  margin-top: calc(var(--titlebar-height) + var(--space-2));
+  background: var(--raised);
+  --ground: var(--raised);
+
+  box-shadow: var(--elevation-modal);
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* A dialog of words and buttons; one made of a picker's bands (a review, a
+   panel) is laid by them (`.picker`). */
+.mac-dialog:not(.picker) {
+  gap: var(--space-3);
+  padding: var(--space-5);
+}
+
+.mac-dialog[data-size="wide"] {
+  width: min(640px, calc(100vw - 2 * var(--gutter)));
+}
+
+.mac-dialog-title {
+  margin: 0;
+  color: var(--primary);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+.mac-dialog-question {
+  color: var(--secondary);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+}
+
+.mac-dialog-note {
+  min-height: 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.mac-dialog-field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* A field of several lines: its own line breaks are the message, so it
+   wraps and scrolls instead of collapsing them. */
+.mac-dialog-field[data-lines="many"] {
+  min-height: calc(9 * var(--leading));
+  padding: var(--space-2);
+  line-height: var(--leading);
+  resize: none;
+  white-space: pre-wrap;
+}
+
+.mac-dialog-actions {
+  margin-top: var(--space-2);
+}
+
+/* The answers under a question (`Answers.tsx`): a row ending at the
+   trailing edge; a column at the surface's width when they do not fit side
+   by side, where a label still too wide is cut. */
+.mac-answers {
+  display: flex;
   min-width: 0;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.mac-answers[data-column] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.mac-answers[data-column] > *,
+.mac-answers[data-column] > .mac-button > .mac-button-glyph {
+  min-width: 0;
+}
+
+.mac-answers[data-column] > .mac-button .mac-button-glyph > :first-child {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+/* A picker or a dialog that is leaving (`ShellDocument.tsx`, the modal
+   layer's slot): the float fades in place, half a rise down, the scrim with
+   it; neither takes a key or the pointer. */
+.modal-slot {
+  display: contents;
+}
+
+.modal-slot[data-leaving] :is(.picker, .mac-dialog) {
+  animation: mac-leave var(--motion-exit) var(--ease-exit) forwards;
+}
+
+.modal-slot[data-leaving] .mac-dialog-scrim {
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
+}
+
+.modal-slot[data-leaving] * {
+  pointer-events: none;
 }
 
 /* Facts about the question, as label and value — what a close is about to take
@@ -458,40 +948,10 @@
 .voice-consent-local {
   margin: var(--space-2) 0 0;
   font-size: var(--text-caption);
-  line-height: 1.5;
+  line-height: var(--leading-tight);
   color: var(--secondary);
 }
 
-.mac-alert-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-5);
-}
-
-/*
- * A sheet. It slides from the top edge of the window it belongs to, which is
- * what makes it read as attached to that window rather than floating over the
- * screen.
- */
-.mac-sheet {
-  width: min(560px, 92vw);
-  margin-top: 0;
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
-  background: var(--raised);
-  box-shadow: var(--shadow-dialog);
-  animation: mac-sheet-in 160ms ease-out;
-  overflow: hidden;
-}
-
-@keyframes mac-sheet-in {
-  from {
-    transform: translateY(-12px);
-    opacity: 0;
-  }
-}
-
-/* An alert that asks for a value as well as a decision. */
 /* ----------------------------------------------------------- empty states */
 
 /*
@@ -505,9 +965,22 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   padding: var(--space-8);
   text-align: center;
+}
+
+/* A wait that is usually over before it could be read (`Waiting`, `late`)
+   says nothing until it has lasted `--motion-slower`. */
+.mac-empty[data-late] {
+  animation: mac-empty-late var(--motion-fast) var(--ease-standard)
+    var(--motion-slower) both;
+}
+
+@keyframes mac-empty-late {
+  from {
+    opacity: 0;
+  }
 }
 
 .mac-empty-glyph {
@@ -515,8 +988,8 @@
 }
 
 .mac-empty-glyph svg {
-  width: 44px;
-  height: 44px;
+  width: var(--space-6);
+  height: var(--space-6);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.2;
@@ -526,22 +999,21 @@
 
 .mac-empty-title {
   margin: 0;
-  font-size: var(--text-title);
-  font-weight: var(--weight-semibold);
-  color: var(--secondary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  color: var(--primary);
 }
 
 .mac-empty-message {
   margin: 0;
-  max-width: 42ch;
-  font-size: var(--text-body);
-  color: var(--tertiary);
-  line-height: 1.4;
+  max-width: 320px;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
 }
 
 .mac-empty-actions {
-  display: flex;
-  gap: var(--space-2);
+  justify-content: center;
   margin-top: var(--space-2);
 }
 
@@ -566,55 +1038,20 @@
   user-select: text;
 }
 
-.mac-empty-technical {
-  width: min(460px, 100%);
-  margin-top: var(--space-2);
-  text-align: start;
-  font-size: var(--text-caption);
-  color: var(--tertiary);
-}
-
-.mac-empty-technical > summary {
-  width: max-content;
-  margin: 0 auto;
-  border-radius: var(--radius-control);
-  padding: 2px var(--space-2);
-}
-
-.mac-empty-technical > summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-}
-
-.mac-empty-technical-text {
-  margin: var(--space-2) 0 0;
-  padding: var(--space-2) var(--space-3);
-  max-height: 160px;
-  overflow: auto;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
-  background: var(--sunken);
-  color: var(--secondary);
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.mac-empty-copy {
-  display: block;
-  margin: var(--space-2) 0 0 auto;
-}
-
-/* A spinner for a surface that is waiting on something. */
+/* The spinner (`docs/design-language.md`, "States, once", Busy): the one
+   there is. 12, in the working status's colour, in place of the glyph or
+   the mark; in a button, in the button's ink. Under reduced motion it
+   stands still: a ring with its gap. */
 .mac-spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--tertiary);
+  display: inline-block;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  box-sizing: border-box;
+  flex: none;
+  border: 2px solid var(--status-working);
   border-top-color: transparent;
-  border-radius: 50%;
-  animation: mac-spin 720ms linear infinite;
+  border-radius: var(--radius-pill);
+  animation: mac-spin calc(6 * var(--motion-fast)) linear infinite;
 }
 
 @keyframes mac-spin {
@@ -625,15 +1062,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mac-spinner {
-    animation-duration: 2.4s;
-  }
-}
-
-/* --------------------------------------------------- reduced transparency */
-
-@media (prefers-reduced-transparency: reduce) {
-  .mac-scrim {
-    background: var(--scrim-strong);
+    animation: none;
   }
 }
 
@@ -658,24 +1087,77 @@
   max-height: min(520px, 76vh);
 }
 
+/* The one picker (`Picker.tsx`): a float under the title bar, over the
+   window's body, 640 wide, or 960 with a preview beside its list. No scrim:
+   its layer is clear, and a press on it closes the list. */
+.picker-layer {
+  position: fixed;
+  z-index: var(--z-sheet);
+  inset: 0;
+}
+
+.picker-layer > .picker {
+  position: fixed;
+  top: calc(var(--titlebar-height) + var(--space-2));
+  left: 50%;
+  width: min(640px, calc(100vw - 2 * var(--gutter)));
+  max-height: min(
+    520px,
+    calc(100vh - var(--titlebar-height) - 2 * var(--space-2))
+  );
+  overflow: hidden;
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  --ground: var(--raised);
+
+  box-shadow: var(--elevation-modal);
+  translate: -50% 0;
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* With a preview, wherever the picker is hung (its own layer, or a
+   dialog's scrim for a sheet that stays up, as the MCP servers'): 960, the
+   list 400 and the preview the rest, the body 400 tall whatever the list
+   holds, so the preview does not jump as the list narrows. The split is
+   this rule's and the two under `.picker-count` below; a host that gave the
+   picker its own width (a dialog's 440) left the preview 40. */
+.picker:has(> .picker-body.has-aside) {
+  width: min(960px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100vh - var(--titlebar-height) - 2 * var(--space-2));
+}
+
+.picker > .picker-body.has-aside {
+  flex: 0 1 400px;
+}
+
+/* The list alone is as tall as its rows, at most 10 (two-line rows: 8),
+   then it scrolls. */
+.picker-layer .picker-body:not(.has-aside) .picker-results {
+  max-height: calc(10 * var(--row-height) + 9 * 2px + 2 * var(--space-2));
+}
+
+.picker-layer
+  .picker-body:not(.has-aside)
+  .picker-results:has(.mac-list-row[data-lines="2"]) {
+  max-height: calc(8 * var(--row-height-double) + 7 * 2px + 2 * var(--space-2));
+}
+
 /* A picker dropped from a control (`PickerProps.anchor`): the title bar's
    bell, for the notification history. A popover, drawn as the Orchestrator's
    are — the panel's radius, the popover's elevation, arriving as a popover
    does — under the control, its trailing end just past the control's middle
    so the arrow points up at it, and never past the window's edges. Nothing
-   dims around it: the layer under it is clear (`isPopover`), and the
-   transparent scrim still takes the click outside that closes it. */
-.mac-scrim.is-popover {
+   dims around it: its layer is clear, as every picker's, and takes the
+   click outside that closes it. */
+.picker-layer.is-popover {
   --popover-gap: 10px;
   --popover-tail: 28px;
-
-  display: block;
-  background: transparent;
 }
 
-.picker.is-popover {
-  position: fixed;
+.picker-layer > .picker.is-popover {
   top: calc(var(--anchor-bottom) + var(--popover-gap));
+  left: auto;
+  translate: none;
   right: max(
     var(--space-2),
     calc(100vw - var(--anchor-x) - var(--popover-tail))
@@ -688,29 +1170,13 @@
     520px,
     calc(100vh - var(--anchor-bottom) - var(--popover-gap) - var(--space-3))
   );
-  border-radius: var(--radius-panel);
-  background: var(--material-float);
-  box-shadow: var(--elevation-3);
+  border-radius: var(--radius-large);
+  --ground: var(--raised);
+
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
   transform-origin: calc(100% - var(--popover-tail)) 0;
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
-}
-
-/* The arrow: a square turned on its point, half of it over the popover's
-   top band (`.picker-header`, whose ground it wears) and half above it,
-   edged where it stands out as the popover's ring is. */
-.picker-popover-arrow {
-  position: fixed;
-  top: calc(var(--anchor-bottom) + var(--popover-gap) - 6px);
-  left: calc(var(--anchor-x) - 6px);
-  box-sizing: border-box;
-  width: 12px;
-  height: 12px;
-  border-top: 1px solid var(--edge);
-  border-left: 1px solid var(--edge);
-  background: var(--chrome);
-  transform: rotate(45deg);
-  animation: picker-popover-arrow-in var(--motion-base) var(--ease-enter);
-  pointer-events: none;
 }
 
 /* `conversation-popover-in`'s arrival, on its tokens: this page does not load
@@ -721,40 +1187,6 @@
     transform: translateY(calc(var(--motion-rise) / 2))
       scale(var(--motion-scale-popover));
   }
-}
-
-/* The arrow only fades: it is turned, and the popover's arrival would
-   turn it back while it lasted. */
-@keyframes picker-popover-arrow-in {
-  from {
-    opacity: 0;
-  }
-}
-
-/* A confirmation (`cancelRow`): a few rows that are the answers, and words
-   about the question around them. In a short window it is the words that give
-   way — the question under the title and the note under the list scroll in
-   their own bands — and never the rows: a list squeezed to one row hides the
-   answer that does something under the one that does nothing, and the sheet
-   can then only be cancelled. An ordinary picker is the other way round: its
-   list is the long part, and it scrolls. */
-.picker.is-confirmation > .picker-body {
-  flex: none;
-}
-
-.picker.is-confirmation .picker-results {
-  overflow-y: visible;
-}
-
-.picker.is-confirmation > .picker-header,
-.picker.is-confirmation > .picker-footer {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.picker.is-confirmation > .picker-search {
-  flex: none;
 }
 
 /* Not `* + *`: a sibling rule whose right-hand side is `*` makes Blink
@@ -774,8 +1206,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--space-3) var(--space-4);
-  background: var(--chrome);
+  padding: var(--space-3) var(--gutter);
 }
 
 /* The title and, for one question out of several, where in the flow it is. */
@@ -806,64 +1237,25 @@
 .picker-question {
   margin: 0;
   color: var(--secondary);
-}
-
-/* On a grid of cells (tmux's chooser): a title band, one row tall, as a
-   floating surface's title is (tokens.css, "header"): the title and its
-   sentence on the one line, in the bands' type, the sentence quieter and
-   the first to give way. */
-.picker-header.picker-band {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--space-3);
-  box-sizing: border-box;
-  padding-block: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: var(--float-header-font-size);
-}
-
-.picker-band .picker-heading {
-  flex: none;
-  max-width: 60%;
-}
-
-.picker-band .picker-title {
-  font-size: var(--float-header-font-size);
-  font-weight: var(--float-header-font-weight);
-}
-
-.picker-band .picker-question {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--float-header-font-size);
-  text-overflow: ellipsis;
-  color: var(--tertiary);
+  /* A question of several lines keeps them (a pane question's place, then
+     its `devhub` command line). */
+  white-space: pre-line;
 }
 
 .picker-search {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-}
-
-/* A yes/no question has nothing to search: the field only holds the keyboard,
-   so it is there for the keys and for a screen reader, and not drawn. */
-.picker-search.is-silent {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
+  min-height: var(--row-height-double);
+  /* On the gutter; the glyph in the 16 column, so the query starts on the
+     rows' label line (40). */
+  padding: 0 var(--gutter);
 }
 
 .picker-search-glyph {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: var(--icon-size);
+  height: var(--icon-size);
   fill: none;
   stroke: var(--tertiary);
   stroke-width: 1.5;
@@ -882,11 +1274,11 @@
   font-family: inherit;
 }
 
-/* A sheet and the containers inside it are focused to receive keys (or by a
-   click on a scroller), never to be stood on: no ring around the whole panel.
-   Controls inside keep theirs. */
-.mac-sheet:focus-visible,
-.mac-sheet :is(div, section, aside, ul, ol):focus-visible {
+/* A picker or a dialog and the containers inside it are focused to receive
+   keys (or by a click on a scroller), never to be stood on: no ring around
+   the whole panel. Controls inside keep theirs. */
+:is(.picker, .mac-dialog):focus-visible,
+:is(.picker, .mac-dialog) :is(div, section, aside, ul, ol):focus-visible {
   outline: none;
 }
 
@@ -913,8 +1305,10 @@
      gesture does not scroll what is behind it. */
   overscroll-behavior: contain;
   flex: 1;
-  padding: var(--space-2);
-  gap: 1px;
+  /* The inset: a row's box starts at 8 and, with its own padding, its
+     glyph on the gutter. */
+  padding: var(--inset);
+  gap: 2px;
 }
 
 /* Carries no margin of its own: the space around it is padding, the same way
@@ -922,12 +1316,12 @@
    no more than a line when rows follow it. */
 .picker-empty {
   margin: 0;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-6) var(--gutter);
   text-align: center;
 }
 
 .picker-body:has(.picker-results:not([hidden])) .picker-empty {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--gutter);
   text-align: start;
 }
 
@@ -939,8 +1333,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--chrome);
+  padding: var(--space-2) var(--gutter);
 }
 
 /* A line of guidance — what the modifier does, or why the list is not what it
@@ -997,51 +1390,6 @@
 
 /* ------------------------------------------------------ injection review */
 
-/*
- * The same stack as a picker, with an editor where the list would be. It reuses
- * the picker's bands deliberately: it is a sheet asking one question, and a
- * second chrome for that would be a second thing to learn.
- */
-.injection-review {
-  width: min(680px, 88vw);
-}
-
-.injection-review-body {
-  padding: var(--space-3) var(--space-4);
-}
-
-/* The template's own line breaks are the message, so the field wraps and
-   scrolls rather than collapsing them, and it is monospaced because what is in
-   it is going to be typed into a terminal. */
-.injection-review-field {
-  flex: 1;
-  min-height: 180px;
-  box-sizing: border-box;
-  width: 100%;
-  padding: var(--space-2);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--primary);
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  font-size: var(--text-small);
-  line-height: 1.5;
-  resize: none;
-  white-space: pre-wrap;
-}
-
-.injection-review-field:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-}
-
-.injection-review-buttons {
-  display: flex;
-  gap: var(--space-2);
-}
-
 /* ---------------------------------------------------------- chord help */
 
 /*
@@ -1079,8 +1427,12 @@
   border-top: 1px solid var(--line-soft);
 }
 
-/* The keys lead, because that is the column a person scans. */
+/* The keys lead, because that is the column a person scans. A row out of
+   sight is not laid out until it is scrolled to: the sheet opens on what
+   it shows, not on the whole table. */
 .chord-help-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(1lh + 2 * var(--space-1));
   display: flex;
   gap: var(--space-3);
   align-items: baseline;
@@ -1099,11 +1451,13 @@
   font-family: var(--font-ui);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-small);
   font-size: var(--text-caption);
-  padding: 1px var(--space-1);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-tag);
-  background: var(--chrome);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
   white-space: nowrap;
 }
 
@@ -1127,11 +1481,8 @@
 .picker-toolbar {
   display: flex;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-4);
-}
-
-.mac-sheet.picker:has(.picker-body.has-aside) {
-  width: min(840px, 94vw);
+  /* Its controls' boxes from the inset; their ink is on the gutter. */
+  padding: var(--space-2) var(--inset);
 }
 
 .picker-list {
@@ -1157,9 +1508,79 @@
   min-width: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--gutter);
   border-left: 1px solid var(--line-soft);
   font-size: var(--text-small);
+}
+
+/* The general preview (`PickerItem.preview`): words about the current row,
+   or a component mounted still. A new row's fades in over `--motion-fast`,
+   and is simply there while the rows change faster than that. */
+.picker-preview {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.picker-preview[data-hurried] {
+  animation: none;
+}
+
+.picker-preview-title {
+  margin: 0 0 var(--space-2);
+  color: var(--primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+}
+
+/* A Workspace's tabs, and a page named by its glyph and title. */
+.picker-preview-tab {
+  margin: 0 0 var(--space-3);
+}
+
+.picker-preview-tab-name {
+  margin: 0 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.picker-preview-tab-name[data-current] {
+  color: var(--primary);
+}
+
+.picker-preview-pages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker-preview-page {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-height);
+}
+
+.picker-preview-glyph {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--secondary);
+}
+
+.picker-preview-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-preview-text {
+  margin: 0;
+  color: var(--secondary);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* The characters the query matched, in a row's name and its description:
@@ -1184,48 +1605,24 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Over what holds it (`PickerProps.rect`): the Editor's pickers, a panel
-   over its windows. The layer is that area's and clear — a press on it
-   closes the list, as the scrim's does — and the sheet is where it was
-   placed, a panel with all four corners, its list beside its aside. */
-.mac-scrim.is-placed {
-  position: absolute;
-  display: block;
-  background: transparent;
+/* The list is 400 and gives way before the preview does: the preview is
+   never under 320 (what 720 of room leaves it). */
+.picker-body.has-aside > .picker-list {
+  flex: 0 1 400px;
+  width: auto;
 }
 
-.mac-sheet.picker.is-placed {
-  position: absolute;
-  max-height: none;
-  border-radius: var(--radius-panel);
+.picker-body.has-aside > .picker-aside {
+  flex: 1 0 320px;
 }
 
-.mac-sheet.picker.is-placed .picker-body.has-aside > .picker-list {
-  flex: 1 1 55%;
-}
-
-.mac-sheet.picker.is-placed .picker-aside {
-  flex: 1 1 45%;
-}
-
-.picker-unavailable {
-  color: var(--secondary);
-}
-
+/* A row that cannot be chosen: both its lines tertiary. */
+.picker-unavailable,
 .mac-list-row[aria-disabled="true"] .mac-list-title {
-  color: var(--secondary);
+  color: var(--tertiary);
 }
 
 /* The session picker's scope and preview (`SessionPicker`). */
-.session-picker-scope {
-  display: flex;
-  gap: var(--space-1);
-}
-
-.session-picker-scope .mac-button[aria-pressed="true"] {
-  background: var(--selection);
-}
-
 .session-preview {
   display: flex;
   flex-direction: column;
@@ -1270,7 +1667,7 @@
   width: 8px;
   height: 8px;
   margin-right: var(--space-2);
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--secondary);
 }
 
@@ -1355,26 +1752,15 @@
 /* ---------------------------------------------------------- trust review */
 
 /*
- * Everything waiting for trust, as checkboxes (`TrustReviewSheet`). The
- * picker's bands, with a list of rows that are checkboxes where the ranked
- * list would be. A row's focus ring is drawn inside it, against its edge.
+ * Everything waiting for trust, as checkboxes (`TrustReview`): the
+ * dialog's content. A row's focus ring is drawn inside it, against its edge.
  */
-.trust-review {
-  width: min(680px, 92vw);
-  max-height: min(780px, 86vh);
-}
-
-.trust-review-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
 .trust-review-list {
   display: flex;
+  min-height: 0;
   flex-direction: column;
+  overflow-y: auto;
   gap: 2px;
-  padding: var(--space-2);
 }
 
 .trust-review-row {
@@ -1382,7 +1768,7 @@
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-row);
+  border-radius: var(--radius-medium);
   color: var(--primary);
 }
 
@@ -1390,9 +1776,7 @@
   background: var(--wash);
 }
 
-.trust-review .trust-review-row:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+.trust-review-row:focus-visible {
   background: var(--wash);
 }
 
@@ -1405,9 +1789,9 @@
   width: 14px;
   height: 14px;
   margin-top: 2px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-tag);
-  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--field);
 }
 
 .trust-review-box.is-checked {
@@ -1473,7 +1857,7 @@
 
 /* The buttons' ring sits against their edge here, with no gap. */
 /* The footer's note: each wording in the same cell, so the cell is the
-   tallest one's height whichever is said (`TrustReviewSheet`). */
+   tallest one's height whichever is said (`TrustReview`). */
 .trust-review-note {
   display: grid;
 }
@@ -1486,10 +1870,6 @@
   visibility: hidden;
 }
 
-.trust-review .mac-button:focus-visible {
-  outline-offset: 0;
-}
-
 /* ------------------------------------------- floats over code (popover) */
 
 /*
@@ -1500,20 +1880,39 @@
  * their size and their content.
  */
 .mac-float {
+  --ground: var(--raised);
+
   box-sizing: border-box;
   color: var(--primary);
-  background: var(--material-float);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--float-radius);
-  box-shadow: var(--float-shadow);
+  background: var(--raised);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--elevation-float);
   font-family: var(--font-ui);
   font-size: var(--text-body);
-  line-height: 1.5;
+  line-height: var(--leading);
 }
 
-/* A float with the keys: its edge is the accent, flush. */
+/* A float over code keeps the small corner. */
+.mac-float[data-shape="code"] {
+  border-radius: var(--radius-small);
+}
+
+/* A panel: a picker, a dialog, a notice, the plan's details. */
+.mac-float[data-shape="panel"] {
+  border-radius: var(--radius-large);
+}
+
+/* Over the window: a picker, the command line, a dialog. */
+.mac-float[data-height="modal"] {
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-modal);
+}
+
+/* A float with the keys: its ring is the accent. */
 .mac-float[data-focused] {
-  border-color: var(--focus-ring);
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    var(--elevation-float);
 }
 
 /* Its sections (a signature, the prose, a diagnostic) are set apart by a
@@ -1531,7 +1930,7 @@
   margin: 0;
   font-family: var(--font-mono);
   font-size: var(--text-small);
-  line-height: 1.5;
+  line-height: var(--leading-tight);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 }
@@ -1587,41 +1986,6 @@
 
 /* --------------------------------------------------------- status items */
 
-/*
- * A status bar item (`docs/design-language.md`, "Status bar and the message line"): an icon and
- * a word or a count, never a sentence. A state is its icon and its tone;
- * the details are what the item opens (a click, or the same command by
- * name), and its tooltip.
- */
-.mac-status-item {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-1);
-  height: 100%;
-  padding: 0 var(--space-2);
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-}
-
-button.mac-status-item:hover {
-  background: var(--wash);
-}
-
-button.mac-status-item:active {
-  background: var(--wash-strong);
-}
-
-.mac-status-item[data-tone="error"] {
-  color: var(--severity-error);
-}
-.mac-status-item[data-tone="warning"] {
-  color: var(--severity-warning);
-}
-
 /* An item's icon: a codicon, the item's colour. */
 .mac-icon::before {
   display: inline-block;
@@ -1648,4 +2012,657 @@ button.mac-status-item:active {
 }
 .mac-icon-plug::before {
   content: "\eb2d";
+}
+
+/* ---- Tabs inside a page ---------------------------------------------------
+   The lesser level of tab (`docs/design-language.md`, "tabs inside a
+   page"), one rule for any page that has them: a row at the page's inset,
+   tabs a size down from the strip's in every dimension, the current one on
+   the wash and not the selection, all tabs one width. The row's end stays
+   clear for the pane's handle at its widest. */
+.mac-inner-tabs {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  height: var(--row-height);
+  box-sizing: border-box;
+  padding: 0 calc(var(--handle-span) + var(--inset) + var(--space-3) / 2) 0
+    var(--inset);
+  overflow: hidden;
+}
+
+.mac-inner-tab {
+  display: flex;
+  min-width: 64px;
+  max-width: 160px;
+  height: var(--control-height-small);
+  flex: 1 1 0;
+  align-items: center;
+  border-radius: var(--radius-small);
+  color: var(--secondary);
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.mac-inner-tab:hover {
+  background: var(--wash);
+}
+
+.mac-inner-tab[data-current] {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.mac-inner-tab-name {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  text-align: start;
+}
+
+.mac-inner-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The close takes room only where it is seen: on the current tab and
+   under the pointer. */
+.mac-inner-tab-close {
+  display: none;
+}
+
+.mac-inner-tab:is([data-current], :hover, :focus-within) .mac-inner-tab-close {
+  display: inline-flex;
+}
+
+.mac-inner-tab:is([data-current], :hover, :focus-within) .mac-inner-tab-name {
+  padding-right: 0;
+}
+
+/* A tab group: one container. A chip in the group's colour, then its tabs
+   over a line of the same colour: one shape, the line running from the
+   chip's left edge at the chip's bottom. The chip pressed folds the group
+   to the chip alone. */
+.mac-inner-tabs-group {
+  display: flex;
+  min-width: min-content;
+  max-width: max-content;
+  height: var(--control-height-small);
+  flex: 1 1 0;
+  gap: 2px;
+  margin-left: calc(var(--space-3) / 2);
+  box-shadow: 0 2px 0 var(--group);
+}
+
+.mac-inner-tabs-group[data-folded] {
+  flex: none;
+}
+
+.mac-inner-tabs-group[data-group="1"] {
+  --group: var(--group-1);
+}
+
+.mac-inner-tabs-group[data-group="2"] {
+  --group: var(--group-2);
+}
+
+.mac-inner-tabs-group[data-group="3"] {
+  --group: var(--group-3);
+}
+
+.mac-inner-tabs-group[data-group="4"] {
+  --group: var(--group-4);
+}
+
+.mac-inner-tabs-group[data-group="5"] {
+  --group: var(--group-5);
+}
+
+.mac-inner-tabs-group[data-group="6"] {
+  --group: var(--group-6);
+}
+
+.mac-inner-tabs-chip {
+  display: inline-flex;
+  height: var(--control-height-small);
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 calc(var(--space-3) / 2);
+  border: 0;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  background: var(--group);
+  color: var(--surface);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.mac-inner-tabs-chip svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+}
+
+/* What left the row for want of room: a count. */
+.mac-inner-tabs-count {
+  width: auto;
+  flex: none;
+  padding: 0 var(--space-1);
+  font-size: var(--text-caption);
+}
+
+@keyframes mac-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes mac-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* What stays for its leaving (`motion.tsx`, `Lingers`): a box that lays
+   nothing out around a component; while it leaves, what it holds fades in
+   place, half a rise down, and takes no pointer. */
+.mac-lingers {
+  display: contents;
+}
+
+.mac-lingers[data-leaving] > * {
+  animation: mac-leave var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+@keyframes mac-leave {
+  to {
+    opacity: 0;
+    translate: 0 calc(var(--motion-rise) / 2);
+  }
+}
+
+/* What arrives in its place (a flag): the one arrival. */
+@keyframes mac-arrive {
+  from {
+    opacity: 0;
+    translate: 0 var(--motion-rise);
+    scale: var(--motion-scale-in);
+  }
+}
+
+/* A tab inside a page that is closing, or whose group folded: it fades in
+   its place, then what follows glides over it. */
+.mac-inner-tab[data-leaving] {
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+/* A count that changes (`motion.tsx`, `Count`): the old number fades out
+   over the new one fading in, in the one box. Tabular figures. */
+.mac-count {
+  position: relative;
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-count-now[data-turned] {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.mac-count-was {
+  position: absolute;
+  top: 0;
+  right: 0;
+  animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
+  pointer-events: none;
+}
+
+/* A menu DevHub draws (`class="mac-float mac-menu"`, `role="menu"`): the
+   float, padded, with the one row (`.mac-list-row`, `role="menuitem"`), a
+   row's keys at its end (`.mac-menu-keys`), groups parted by a soft divider
+   (`<hr>`). A context menu is the system's own and never this. */
+.mac-menu {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  flex-direction: column;
+  padding: var(--space-1);
+}
+
+.mac-menu > .mac-list-row {
+  border-radius: var(--radius-small);
+}
+
+.mac-menu-keys {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-4);
+  color: var(--tertiary);
+  font-size: var(--text-caption);
+}
+
+.mac-menu > hr {
+  width: 100%;
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+/* ---- Flag, place chip, item link ------------------------------------------
+   `docs/design-language.md`, "Status, flag, place chip, item link". */
+
+/* A flag is a fact beside a state, never a state: a pill, quiet on the
+   wash; a warning or a danger on its severity's wash in its colour. */
+.mac-flag {
+  display: inline-flex;
+  min-width: 0;
+  height: var(--leading-tight);
+  box-sizing: border-box;
+  flex: none;
+  align-items: center;
+  padding: 0 calc(var(--space-1) + 2px);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  /* It arrives in its place; where it can go again it leaves by a fade
+     (`motion.tsx`, `LingeringList`). */
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
+}
+
+.mac-flag[data-tone="warning"] {
+  background: var(--severity-warning-wash);
+  color: var(--severity-warning);
+}
+
+.mac-flag[data-tone="danger"] {
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
+}
+
+/* The place chip (`components/PlaceChip.tsx`): a place inside DevHub by
+   its current name, pressed to go there. The kind's glyph (or an Agent's
+   status mark), the name; on the button's fill, a pill. */
+.mac-place-chip {
+  display: inline-flex;
+  max-width: 100%;
+  height: var(--control-height-small);
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--primary);
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  vertical-align: middle;
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+:where(button).mac-place-chip:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+:where(button).mac-place-chip:active:not(:disabled) {
+  background: var(--fill-pressed);
+}
+
+.mac-place-chip:disabled {
+  color: var(--tertiary);
+}
+
+.mac-place-chip-glyph {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+}
+
+/* An Agent's status mark in the glyph's place: the 12 mark without its
+   16 box, so the name starts where it does after a glyph. */
+.mac-place-chip .mac-status-mark {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: 0;
+}
+
+.mac-place-chip-glyph {
+  color: var(--secondary);
+}
+
+.mac-place-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mac-place-chip-sub {
+  flex: none;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Facts about the place after its name (an Agent's model and effort):
+   quiet, each whole or not there at all. One line high and wrapping, so a
+   fact that does not fit goes to the clipped second line — the last one
+   first, then the one before it; only then is the name cut. An empty
+   first item (`.mac-place-chip-facts-line`) lets the first fact wrap too. A later fact's "·" is its own
+   and leaves with it. */
+.mac-place-chip-facts {
+  display: flex;
+  min-width: 0;
+  height: 1lh;
+  flex: 0 9999 auto;
+  flex-wrap: wrap;
+  overflow: hidden;
+  color: var(--secondary);
+}
+
+/* The first line's own item: as high as the line, so the line the first
+   fact wraps to is the clipped one. */
+.mac-place-chip-facts-line {
+  width: 0;
+  height: 1lh;
+  flex: none;
+}
+
+.mac-place-chip-fact {
+  flex: none;
+}
+
+.mac-place-chip-fact + .mac-place-chip-fact::before,
+.mac-place-chip-facts + .mac-place-chip-sub::before {
+  margin-inline: var(--space-1);
+  content: "·";
+}
+
+.mac-place-chip-facts + .mac-place-chip-sub::before {
+  margin-inline-start: 0;
+}
+
+/* Small, inside a card's line. */
+.mac-place-chip[data-size="small"] {
+  height: 14px;
+  padding: 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+/* A place that has closed: the same chip in the faint ink, with no fill;
+   it goes nowhere. */
+.mac-place-chip[data-closed] {
+  background: none;
+  color: var(--tertiary);
+}
+
+.mac-place-chip[data-closed]
+  :is(.mac-place-chip-glyph, .mac-place-chip-sub, .mac-place-chip-facts) {
+  color: inherit;
+}
+
+/* A link that leads nowhere: its text, as text, and a quiet note. */
+.mac-place-missing-mark {
+  margin-left: var(--space-1);
+  color: var(--tertiary);
+  font-size: var(--text-caption);
+}
+
+/* The item link (`agents/ItemRow.tsx`, its inline form): an Issue or a
+   pull request named in a line of other things. The state's glyph in the
+   state's colour, the number, the title cut at its end; no ground until
+   the wash under the pointer. The place chip's sibling: same height, same
+   line. */
+.mac-item-link {
+  display: inline-flex;
+  max-width: 100%;
+  height: var(--control-height-small);
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  vertical-align: middle;
+  /* A link's underline marks its label alone (below): never the facts
+     that ride in the same press target. Doubled, so it holds where a text
+     link's rule (a transcript's `a`) would underline the whole of it. */
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.mac-item-link.mac-item-link {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+/* The label: the title, or the reference while no title is known. */
+.mac-item-link-label {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.mac-item-link:is(:hover, :focus-visible) .mac-item-link-label {
+  text-decoration-color: currentColor;
+}
+
+.mac-item-link:hover {
+  background: var(--wash);
+}
+
+.mac-item-link:active {
+  background: var(--wash-strong);
+}
+
+.mac-item-link-glyph {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--tertiary);
+}
+
+.mac-item-link-glyph svg {
+  width: 100%;
+  height: 100%;
+}
+
+.mac-item-link-glyph[data-state="open"] {
+  color: var(--status-idle);
+}
+
+.mac-item-link-glyph[data-state="done"] {
+  color: var(--status-done);
+}
+
+.mac-item-link-glyph[data-state="closed"] {
+  color: var(--severity-error);
+}
+
+.mac-item-link-number {
+  flex: none;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-item-link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Status: a state's mark and its word ----------------------------------
+   One vocabulary for every state (`docs/design-language.md`, "Status"): a
+   12 mark in a 16 box with a shape of its own, and its word beside it where
+   there is room. The colour is the second telling, never the only one. */
+.mac-status {
+  display: inline-flex;
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.mac-status-mark {
+  display: inline-grid;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  box-sizing: border-box;
+  flex: none;
+  place-items: center;
+}
+
+.mac-status-mark > svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* The spinner as a mark: 12 in the mark's 16 box. */
+.mac-status-mark.mac-spinner {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: 2px;
+}
+
+/* Something a turn left going turns at a walk. */
+.mac-status-mark[data-shape="arcs"] {
+  animation: mac-spin calc(25 * var(--motion-base)) linear infinite;
+}
+
+/* A state that changes turns in the mark's box: the old mark, laid over
+   the new one, fades out as the new fades in; the check of done pops in. */
+.mac-status-marks {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.mac-status-mark[data-turned]:not(.mac-spinner, [data-shape="arcs"]) {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.mac-status-mark[data-turned][data-shape="check"] {
+  animation: mac-status-pop var(--motion-slower) var(--ease-pop);
+}
+
+.mac-status-mark.mac-status-was {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
+}
+
+@keyframes mac-status-pop {
+  from {
+    opacity: 0;
+    transform: scale(var(--motion-scale-pop));
+  }
+}
+
+/* Each state's colour: the second telling, after its shape. A state with
+   none here is drawn in the secondary ink (direct, gate, unknown). */
+.mac-status[data-status="background"] .mac-status-mark {
+  color: var(--status-background);
+}
+
+.mac-status[data-status="checking"] .mac-status-mark {
+  color: var(--status-working);
+}
+
+.mac-status[data-status="asking"] {
+  color: var(--status-waiting);
+}
+
+.mac-status[data-status="idle"] .mac-status-mark {
+  color: var(--status-idle);
+}
+
+.mac-status[data-status="done"] .mac-status-mark {
+  color: var(--status-done);
+}
+
+.mac-status:is([data-status="failed"], [data-status="neglected"]) {
+  color: var(--status-error);
+}
+
+.mac-status[data-status="denied"] .mac-status-mark {
+  color: var(--status-error);
+}
+
+.mac-status:is(
+    [data-status="held"],
+    [data-status="unseen"],
+    [data-status="interrupted"]
+  )
+  .mac-status-mark {
+  color: var(--tertiary);
+}
+
+.mac-status[data-status="unread"] .mac-status-mark {
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac-status-mark[data-shape="arcs"] {
+    animation: none;
+  }
+}
+
+/* Under 720 of room for the picker (the window less a gutter each side) a
+   preview is left out and it is the list alone. A sheet whose second
+   column is acted on, not read (the MCP servers' detail, in a dialog's
+   scrim), keeps it: under the list, each taking the width. */
+@media (width < 752px) {
+  .picker-layer .picker-body.has-aside > .picker-aside {
+    display: none;
+  }
+
+  .picker-body.has-aside > .picker-list {
+    flex: 1;
+  }
+
+  .mac-dialog-scrim .picker-body.has-aside {
+    flex: 1 1 auto;
+    flex-direction: column;
+  }
+
+  .mac-dialog-scrim .picker-body.has-aside > .picker-list {
+    flex: 0 1 auto;
+    max-height: 40%;
+  }
+
+  .mac-dialog-scrim .picker-body.has-aside > .picker-aside {
+    flex: 1 1 auto;
+    border-top: 1px solid var(--line-soft);
+    border-left: 0;
+  }
 }

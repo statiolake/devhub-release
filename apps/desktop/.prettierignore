@@ -10,3 +10,7 @@ src/main/codeMain.ts
 # The vendored Codex protocol types: upstream's generated code, kept diffable
 # against upstream. See its README.
 src/main/agent/conversation/codex/protocol
+
+# The design book's pages: mocks drawn by hand, whose markup is laid out to
+# be read beside the page it draws. The Markdown under docs/ is checked.
+../../docs/design/book

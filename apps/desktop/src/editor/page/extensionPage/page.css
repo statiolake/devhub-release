@@ -1,10 +1,10 @@
 /*
  * An extension's page (`Page.tsx`, XT6), in VS Code's structure and the
  * design language's look (`docs/design-language.md`): a list as
- * Explorer's tree view (22 px rows, a chevron twisty, the description
+ * Explorer's tree view (rows of the one height, a chevron twisty, the description
  * dimmed, a badge pill), its rows the one list row every picker draws —
  * the hover a wash, the selection the neutral fill, and while the page
- * has the keys the accent's wash (`--select-wash`), never a side bar or a
+ * has the keys the accent's wash (`--selection-focused`), never a side bar or a
  * ring. Drawn on the tokens alone: the Editor's window and the right
  * area both resolve them (the Editor's from its theme), so the page needs
  * no colours of its own.
@@ -121,7 +121,7 @@
   min-height: var(--control-height);
   padding: 2px var(--space-2);
   border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--surface);
   color: inherit;
   font: inherit;
@@ -142,7 +142,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  height: 22px;
+  height: var(--row-height);
   padding-right: var(--space-2);
   white-space: nowrap;
   user-select: none;
@@ -153,20 +153,13 @@
 }
 
 .devhub-extension-page-row[aria-selected="true"] {
-  background: var(--selection-inactive);
+  background: var(--selection);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-row[aria-selected="true"] {
-  background: var(--select-wash);
-}
-
-.devhub-extension-page-twistie {
-  display: inline-flex;
-  width: 16px;
-  flex: none;
-  justify-content: center;
+  background: var(--selection-focused);
 }
 
 .devhub-extension-page-label {
@@ -229,17 +222,16 @@
 }
 
 .devhub-extension-page-row[data-heading][aria-selected="true"] {
-  background: linear-gradient(
-      var(--selection-inactive),
-      var(--selection-inactive)
-    )
-    var(--surface);
+  background: linear-gradient(var(--selection), var(--selection)) var(--surface);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-row[data-heading][aria-selected="true"] {
-  background: linear-gradient(var(--select-wash), var(--select-wash))
+  background: linear-gradient(
+      var(--selection-focused),
+      var(--selection-focused)
+    )
     var(--surface);
 }
 
@@ -281,7 +273,7 @@
   height: var(--control-height);
   padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -297,13 +289,13 @@
 
 .devhub-extension-page-button[aria-disabled] {
   background: transparent;
-  color: var(--disabled-ink);
+  color: var(--tertiary);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-button[data-focused] {
-  background: var(--select-wash);
+  background: var(--selection-focused);
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -315,7 +307,7 @@
 .devhub-extension-page-kbd {
   padding: 0 var(--space-1);
   border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-small);
   color: var(--secondary);
   font: inherit;
   font-size: var(--text-caption);
@@ -369,7 +361,7 @@
 .devhub-extension-page-markdown pre {
   overflow: auto;
   padding: var(--space-2);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--sunken);
 }
 
@@ -503,20 +495,20 @@
 }
 
 /* A field's row: the list's row, its label on the left — the page's
-   keys on it are the list's selection (`--select-wash`). */
+   keys on it are the list's selection (`--selection-focused`). */
 .devhub-extension-page-field {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
   min-height: 28px;
   padding: 2px var(--space-2);
-  border-radius: var(--radius-row);
+  border-radius: var(--radius-medium);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   .devhub-extension-page-field[data-focused] {
-  background: var(--select-wash);
+  background: var(--selection-focused);
 }
 
 .devhub-extension-page-field-label {
@@ -541,7 +533,7 @@
   min-height: var(--control-height);
   padding: 2px var(--space-2);
   border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--surface);
   color: inherit;
   font: inherit;
@@ -571,7 +563,7 @@
   height: var(--icon-size);
   margin-top: var(--space-1);
   border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-small);
   font-size: var(--text-small);
   line-height: 1;
 }
@@ -644,13 +636,13 @@
 }
 
 .devhub-extension-page-table tbody tr[aria-selected="true"] {
-  background: var(--selection-inactive);
+  background: var(--selection);
 }
 
 .devhub-extension-page[data-keys]
   .devhub-extension-page-region[data-current]
   tr[aria-selected="true"] {
-  background: var(--select-wash);
+  background: var(--selection-focused);
 }
 
 .devhub-extension-page-table tr[data-tone="error"],
@@ -725,7 +717,7 @@
 .devhub-view-thread,
 .devhub-view-composer {
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-large);
   background: var(--wash);
 }
 
@@ -765,7 +757,7 @@
   min-height: var(--control-height);
   padding: 0 var(--space-2);
   border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -779,16 +771,12 @@
   background: var(--wash-strong);
 }
 
-.devhub-view-key {
-  color: var(--secondary);
-}
-
 .devhub-view-composer-input {
   box-sizing: border-box;
   width: 100%;
   padding: var(--space-1) var(--space-2);
   border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--surface);
   color: inherit;
   font: inherit;
@@ -798,17 +786,4 @@
 
 .devhub-view-composer-input:focus {
   border-color: var(--focus-ring);
-}
-
-/* A view's last word (XV1): under it, in the UI font, an error in the
-   theme's error colour. */
-.devhub-view-message {
-  flex: none;
-  padding: 2px var(--space-2);
-  font-size: var(--text-small);
-  color: var(--primary);
-}
-
-.devhub-view-message[data-error] {
-  color: var(--severity-error);
 }

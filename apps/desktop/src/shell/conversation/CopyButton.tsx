@@ -45,7 +45,8 @@ export function CopyButton({
   return (
     <button
       type="button"
-      className="conversation-copy"
+      className="mac-icon-button conversation-copy"
+      data-size="small"
       aria-label={label}
       title={copied ? "コピーしました" : label}
       data-copied={copied || undefined}
@@ -58,7 +59,7 @@ export function CopyButton({
     >
       {/* Keyed, so the check springs in rather than swapping. */}
       {copied ? <CheckIcon key="copied" /> : <CopyIcon key="copy" />}
-      <span className="conversation-hidden-text" aria-live="polite">
+      <span className="mac-sr-only" aria-live="polite">
         {copied ? "コピーしました" : ""}
       </span>
     </button>

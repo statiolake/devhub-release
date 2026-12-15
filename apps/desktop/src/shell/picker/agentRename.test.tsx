@@ -30,7 +30,7 @@ import type {
 } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
 import type { PickerBridge } from "../../ipc/contract";
-import { AgentRenameSheet } from "./AgentRenameSheet";
+import { AgentRename } from "./AgentRename";
 import {
   SCRATCH_ID,
   scratchWorkspace,
@@ -50,15 +50,13 @@ function snapshotWith(control: "running" | "stopping" | "gone"): AppSnapshot {
     readiness: "ready",
     editorHost: { status: "ready", host: "local" } as AppSnapshot["editorHost"],
     layout: {
-      kind: "split",
+      kind: "editor",
       editorKey: `workspace-editor:${WORKSPACE_ID}`,
-      agentKey: `agent:${AGENT_ID}`,
     },
     selection: {
       context: { kind: "agent", agentId: AGENT_ID },
     } as AppSnapshot["selection"],
     sidebar: { width: 240 } as AppSnapshot["sidebar"],
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -165,7 +163,7 @@ function mount(
   window.devhub = client(snapshot, dispatch);
   render(
     <PickerProvider>
-      <AgentRenameSheet agentId={AGENT_ID} onDismiss={onDismiss} />
+      <AgentRename agentId={AGENT_ID} onDismiss={onDismiss} />
     </PickerProvider>,
   );
   return dispatch;
@@ -174,7 +172,7 @@ function mount(
 /** The picker's one field, once the projection has put the sheet on screen. */
 async function field(): Promise<HTMLElement> {
   return await waitFor(() =>
-    screen.getByRole("textbox", { name: "エージェント名を変更" }),
+    screen.getByRole("textbox", { name: "エージェント名" }),
   );
 }
 

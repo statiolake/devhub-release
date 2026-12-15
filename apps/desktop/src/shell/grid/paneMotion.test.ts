@@ -198,7 +198,7 @@ describe("zoom", () => {
     ]);
     const zoomIn = plan({
       now: 0,
-      change: { kind: "zoom", pane: 1, zoomIn: true },
+      change: { kind: "zoom", zoomIn: true },
       shown,
       next: [{ key: 1, rest: place(0, 0, 800, 600) }],
       zoomed: 1,
@@ -212,7 +212,7 @@ describe("zoom", () => {
     expect(zoomIn.end).toBe(PANE_MS.zoom);
     const unzoom = plan({
       now: 0,
-      change: { kind: "zoom", pane: 1, zoomIn: false },
+      change: { kind: "zoom", zoomIn: false },
       shown: new Map([[1, place(0, 0, 800, 600)]]),
       next: [
         { key: 1, rest: place(0, 0, 400, 600) },

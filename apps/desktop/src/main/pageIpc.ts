@@ -26,7 +26,8 @@
  * the page as the bare catch-all (`requestFailure`).
  */
 
-import { namedFailure, type NamedFailure } from "../model/wire.js";
+import { namedFailure, NamedFailure } from "../model/wire.js";
+import { Refusal } from "../model/refusal.js";
 import { electron } from "./electron.js";
 import { SHELL_ORIGIN } from "./shell/shellPageProtocol.js";
 import { pagesClosed } from "./shell/lifecycle.js";
@@ -77,12 +78,15 @@ export function refusedSenderMessage(channel: string): string {
 
 /**
  * A request's failure as the page is told it: itself when it is a named
- * failure already, else the catch-all titled with the channel that failed and
- * carrying its cause. The phone's calls (`web/webCalls.ts`) that do not go
+ * failure already, else the catch-all carrying its cause; the channel that
+ * failed is logged. The phone's calls (`web/webCalls.ts`) that do not go
  * through IPC use it too, so there is one wording.
  */
 export function requestFailure(error: unknown, channel: string): NamedFailure {
-	return namedFailure(error, `DevHub's ${channel} request`);
+	// Which channel is the program's word: on the log, not in the sentence.
+	if (!(error instanceof NamedFailure) && !(error instanceof Refusal))
+		console.error(`[devhub] the ${channel} request failed:`, error);
+	return namedFailure(error, "DevHub の画面からの要求");
 }
 
 /**

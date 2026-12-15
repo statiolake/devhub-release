@@ -103,7 +103,9 @@ export function Clip({ children }: { readonly children: ReactNode }) {
         <button
           ref={toggle}
           type="button"
-          className="conversation-clip-toggle"
+          className="mac-button conversation-clip-toggle"
+          data-kind="quiet"
+          data-size="small"
           aria-expanded={open}
           onClick={() => {
             if (open)

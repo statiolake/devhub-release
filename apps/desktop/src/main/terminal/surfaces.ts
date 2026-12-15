@@ -1,7 +1,7 @@
 /**
  * Terminal surfaces: one view of one PTY (`ptyHost/ptyView.ts`), drawn in a
  * page: an Agent's terminal, or a pane of a Workspace's layout (a terminal
- * resident). Attaching checks the PTY is there and is the target's, then
+ * page). Attaching checks the PTY is there and is the target's, then
  * starts the view in the pty host on the machine's one stream.
  *
  * Detaching ends the view and nothing else. The PTY, its program and its
@@ -42,10 +42,14 @@ import type { RuntimeId } from "../runtime/runtime.js";
 export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 	if (failure instanceof TerminalFailure) return failure;
 	if (!(failure instanceof PortFailure)) {
-		// Never the bare sentence: the cause's own words, scrubbed.
+		// The cause's own words are the program's: on the log, and carried
+		// as the cause, never in the sentence.
+		console.error(
+			`[devhub] terminal request failed: ${describeFailure(failure)}`,
+		);
 		return new TerminalFailure("internal", {
 			cause: failure,
-			summary: `ターミナルへのリクエストに失敗しました: ${describeFailure(failure)}`,
+			summary: "ターミナルを操作できませんでした。",
 		});
 	}
 	// The port's detail, where it has one, is the sentence: it names the
@@ -105,6 +109,15 @@ export interface TerminalSurfacesOptions {
 	 */
 	readonly runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
 	readonly attachments: AttachmentManager;
+	/**
+	 * Settled once the target's PTY has been made, where its pane was laid
+	 * out before it (`TreeLayout.made`): a view attaches after that, so a
+	 * pane drawn at once is not read as a terminal that is not there. What
+	 * the person types meanwhile is held by the surface and sent then.
+	 * True for a PTY made that way which nothing has drawn yet: it is
+	 * running and the target's Workspace's, and is not looked up again.
+	 */
+	readonly made?: (target: TerminalTarget) => Promise<boolean>;
 }
 
 export class TerminalSurfaces {
@@ -112,10 +125,12 @@ export class TerminalSurfaces {
 		machine: RuntimeId,
 	) => Promise<TmuxTerminalRuntime>;
 	private readonly attachments: AttachmentManager;
+	private readonly made: (target: TerminalTarget) => Promise<boolean>;
 
 	constructor(options: TerminalSurfacesOptions) {
 		this.runtimeFor = options.runtimeFor;
 		this.attachments = options.attachments;
+		this.made = options.made ?? (() => Promise.resolve(false));
 	}
 
 	get attachmentCount(): number {
@@ -136,8 +151,10 @@ export class TerminalSurfaces {
 		);
 		try {
 			const operation = permit.cancel;
+			const here = await this.made(request.target);
+			operation.check();
 			const runtime = await this.runtimeFor(request.target.machine);
-			const view = await ptyViewOf(runtime, request.target, operation);
+			const view = await ptyViewOf(runtime, request.target, operation, here);
 			operation.check();
 			const receipt = await this.attachments.attach(permit, {
 				surfaceKey: request.surfaceKey,
@@ -201,7 +218,7 @@ export class TerminalSurfaces {
 /** The PTY a view target names: an Agent's, or a pane's. */
 function ptyIdOf(target: TerminalTarget): string {
 	if (target.kind === "agent") return target.agentId;
-	if (target.kind === "resident") return target.residentId;
+	if (target.kind === "page") return target.pageId;
 	throw new TerminalFailure("invalid_surface");
 }
 
@@ -215,17 +232,22 @@ async function ptyViewOf(
 	runtime: TmuxTerminalRuntime,
 	target: TerminalTarget,
 	cancel: CancellationToken,
+	here: boolean,
 ): Promise<{ readonly pool: string; readonly pty: PtyViewSpec }> {
 	const id = ptyIdOf(target);
-	const listing = await runtime.ptyList([], cancel);
-	const window = listing.windows.find((one) => one.id === id);
-	if (
-		window === undefined ||
-		(window.exited !== undefined && target.kind === "agent") ||
-		!("workspaceId" in target) ||
-		window.workspaceId !== target.workspaceId
-	)
-		throw new TerminalFailure("session_unavailable");
+	// One the layout made a moment ago for this very pane is running and
+	// this Workspace's: it said so (`made`), and the server is not asked.
+	if (!here) {
+		const listing = await runtime.ptyList([], cancel);
+		const window = listing.windows.find((one) => one.id === id);
+		if (
+			window === undefined ||
+			(window.exited !== undefined && target.kind === "agent") ||
+			!("workspaceId" in target) ||
+			window.workspaceId !== target.workspaceId
+		)
+			throw new TerminalFailure("session_unavailable");
+	}
 	return {
 		pool: poolKey(target, `${PTY_SESSION}:${id}`),
 		pty: { id, stream: machineStreamKey(target.machine) },

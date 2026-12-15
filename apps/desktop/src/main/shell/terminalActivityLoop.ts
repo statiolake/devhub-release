@@ -1,7 +1,7 @@
 /**
  * The loop that tells the Sidebar what each Workspace's terminals are doing.
  *
- * **Why a poll.** tmux pushes nothing when a pane's foreground process
+ * **Why a poll.** tmux pushes nothing when a PTY's foreground process
  * changes: there is no hook for "a command started" or "a command ended", and
  * "this pane has been quiet for five seconds" is not an event tmux has at all
  * (`monitor-silence` is per window, and fires once). Control mode (`tmux -C`) would
@@ -9,10 +9,9 @@
  * flood of notifications to learn one bit — and shell integration (OSC 133
  * prompt marks) would need DevHub to edit the person's shell config — and the
  * rule is about output going quiet, which no prompt mark says anyway. What tmux
- * *does* keep, for every pane, is what is needed — the foreground command and
+ * *does* keep, for every PTY, is what is needed — the foreground command and
  * enough about its output to date it (see `terminal/paneActivity.ts`) — and
- * one `list-panes -a` reads all of it for every session, window and pane on
- * the server at once.
+ * the one PTY listing reads all of it for every PTY on the server at once.
  *
  * **What it costs.** One tmux invocation per machine per round, batched across
  * every Workspace on that machine, at most once a second
@@ -57,10 +56,10 @@ export function terminalActivityHost(runtime: ReconcileHost): ReconcileHost {
 }
 
 /**
- * One machine's panes, grouped by Workspace, with every Workspace on the
- * machine present — an empty list is how a closed session's state is cleared.
- * A pane whose Workspace DevHub does not have (a session left from an earlier
- * run, a Workspace on another profile) is not anybody's row and is dropped.
+ * One machine's terminals, grouped by Workspace, with every Workspace on the
+ * machine present — an empty list is how a closed terminal's state is
+ * cleared. A terminal whose Workspace DevHub does not have (one that closed
+ * while the round was out) is not anybody's row and is dropped.
  */
 export function terminalObservations(
 	panes: readonly PaneVerdict[],
@@ -72,9 +71,8 @@ export function terminalObservations(
 	>(workspacesOnMachine.map((id) => [id, []]));
 	for (const reading of panes) {
 		grouped.get(reading.workspaceId)?.push({
-			pane: reading.pane,
+			id: reading.id,
 			running: reading.running,
-			inView: reading.inView,
 		});
 	}
 	return [...grouped].map(([workspaceId, observed]) => ({

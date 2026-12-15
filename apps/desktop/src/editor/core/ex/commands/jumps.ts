@@ -25,6 +25,7 @@ function text(line: string): string {
 export const jumps = defineEx({
   name: "jumps",
   title: "ジャンプリストの一覧",
+  english: "List the jump list",
   abbrev: "ju",
   args: "none",
   run(ctx) {
@@ -47,6 +48,7 @@ export const jumps = defineEx({
 export const clearjumps = defineEx({
   name: "clearjumps",
   title: "ジャンプリストを空にする",
+  english: "Clear the jump list",
   abbrev: "cle",
   args: "none",
   run(ctx) {
@@ -57,6 +59,7 @@ export const clearjumps = defineEx({
 export const changes = defineEx({
   name: "changes",
   title: "変更リストの一覧",
+  english: "List the change list",
   args: "none",
   run(ctx) {
     const describe = (pos: Pos) =>

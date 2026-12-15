@@ -12,10 +12,15 @@ import { selectionsToPlaces } from "../monaco/buffer";
 import { languageFacts } from "../monaco/languageConfig";
 import { editorWorkersStarted, monaco } from "../monaco/load";
 import { OWN_CARETS } from "../monaco/view";
-import { bufferName, currentWindowId, ok } from "../session/model";
+import { bufferName, ok } from "../session/model";
 import { openPath } from "../session/open";
-import { nextTab, tabNew } from "../session/tabs";
-import { closeWindow, splitWindow, type Side } from "../session/windows";
+import { nextTab } from "../session/treeTabs";
+import {
+  closeWindow,
+  splitWindow,
+  tabWindow,
+  type Side,
+} from "../session/windows";
 import type { EditorController } from "./controller";
 import { floatParts } from "./floatParts";
 import type { FileTree } from "./fileTree/tree";
@@ -56,6 +61,32 @@ export function installProbe(options: ProbeOptions): void {
   const { controller: c, page } = options;
   let releaseReads: (() => void) | undefined;
   const m = () => c.current();
+  /** Where `el` is in the page, in its pixels. */
+  const rectIn = (el: Element | null | undefined) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const p = page.getBoundingClientRect();
+    return {
+      x: r.left - p.left,
+      y: r.top - p.top,
+      width: r.width,
+      height: r.height,
+    };
+  };
+  /**
+   * Whether a pane command an engine sent waits for the tree's answer (the
+   * keys after it held meanwhile): a probe call that typed one resolves
+   * once it has settled, as a person sees the window it made before typing on.
+   */
+  const paneWaiting = () =>
+    [...c.mountedWindows().values()].some((one) => {
+      const waiting = one.engine.waitingFor;
+      return waiting?.server === "DevHub" && waiting.what.startsWith("pane ");
+    });
+  const paneSettled = async () => {
+    while (paneWaiting())
+      await new Promise((resolve) => setTimeout(resolve, 2));
+  };
   const probe = {
     // XM: Monaco's features, fed by fakes and driven by commands.
     ...featuresProbe(c),
@@ -202,13 +233,12 @@ export function installProbe(options: ProbeOptions): void {
     updateOptions: (o: monaco.editor.IEditorOptions) => {
       m().editor.updateOptions(o);
     },
-    /** The page at this size: the windows laid out in it as the page lays them. */
+    /** The page (the tree's area) at this size: its places, and the windows at them, laid out again. */
     layout: (width: number, height: number) => {
       page.style.right = "auto";
       page.style.bottom = "auto";
       page.style.width = `${String(width)}px`;
       page.style.height = `${String(height)}px`;
-      c.resize({ x: 0, y: 0, width, height });
     },
     scrollTop: () => m().editor.getScrollTop(),
     setScrollTop: (top: number) => {
@@ -280,7 +310,10 @@ export function installProbe(options: ProbeOptions): void {
     /** One key, by the page's own input path (the current window's engine). */
     key: (k: string) => {
       c.target.handleKey(k);
+      return paneSettled();
     },
+    /** Once no pane command waits for the tree (after keys sent as input events). */
+    paneSettled,
     /**
      * `keys` given one by one, `gap` ms apart (the first at once), and every
      * frame for `ms` sampled: the scroll top as drawn and where it is going,
@@ -350,21 +383,16 @@ export function installProbe(options: ProbeOptions): void {
     targetScrollTop: () => m().view.geometry.targetScrollTop(),
     /** Whether the current window's editor has the keys. */
     currentFocused: () => m().editor.hasTextFocus(),
-    /** `:sp` (`above`) / `:vs` (`left`) of the current window. */
-    split: (side: Side) => {
-      c.apply(splitWindow(c.session, { side }));
-    },
+    /**
+     * `:sp` (`above`) / `:vs` (`left`) of the current window. These and the
+     * other steps here settle once the tree has answered their pane command.
+     */
+    split: (side: Side) => c.apply(splitWindow(c.session, { side })),
     /** `:q` of the current window. */
-    close: () => {
-      c.apply(closeWindow(c.session, {}));
-    },
-    tabNew: () => {
-      c.apply(tabNew(c.session));
-    },
+    close: () => c.apply(closeWindow(c.session, {})),
+    tabNew: () => c.apply(tabWindow(c.session, { buffer: "new" })),
     /** Open a file in the current window, as `:e` (E3) and the pickers will. */
-    open: (path: string) => {
-      c.apply(openPath(c.session, { path }));
-    },
+    open: (path: string) => c.apply(openPath(c.session, { path })),
     /** E3's `:e!`, as its step: the current buffer's file read again. */
     reloadFromDisk: () => {
       const win = c.session.windows.get(m().window);
@@ -420,9 +448,11 @@ export function installProbe(options: ProbeOptions): void {
       };
     },
     /** An ex command line, typed after `:`. */
-    ex: (line: string) => {
+    ex: async (line: string) => {
+      await paneSettled();
       c.target.handleKey(":");
       c.handleLine(line);
+      await paneSettled();
     },
     /** The current buffer as the session has it: modified, the conflict flag. */
     buffer: () => {
@@ -434,27 +464,27 @@ export function installProbe(options: ProbeOptions): void {
         conflict: entry?.conflict !== undefined,
       };
     },
-    nextTab: () => {
-      c.apply(nextTab(c.session, undefined));
-    },
+    nextTab: () => c.apply(nextTab(c.session, c.tabs(), undefined)),
     /** The windows on screen: id, editor rectangle, status text, current. */
     windows: () =>
-      c.chrome().frames.windows.map((frame) => ({
-        window: frame.window,
-        editor: frame.editor,
-        current: frame.current,
-        status: c.chrome().status.get(frame.window),
-        value: c.mountedWindows().get(frame.window)?.model.getValue(),
-      })),
-    tabs: () => c.chrome().tabs,
-    /** The command input: the line being typed (with its caret and focus), and the message shown. */
+      c.chrome().windows.map((one) => {
+        const mounted = c.mountedWindows().get(one.window);
+        return {
+          window: one.window,
+          editor: mounted === undefined ? undefined : rectIn(mounted.host),
+          current: one.current,
+          status: one.status,
+          value: mounted?.model.getValue(),
+        };
+      }),
+    /** The tree's tabs as the Editor last heard them. */
+    tabs: () => c.tabs(),
+    /** The command input: the line being typed (with its caret and focus). */
     cmdline: () => {
       // `:` `/` `?` are one command line (`CommandLine.tsx`, `lineEditor.ts`),
       // drawn where every line is (`lineLayer.ts`): the document's, not the page's
       const lineRoot = document.querySelector(`.${LINE_EDITOR}`);
       const line = lineRoot === null ? undefined : lineEditorIn(lineRoot);
-      // the message shown: the message line's (an error is DevHub's notice)
-      const row = page.querySelector<HTMLElement>(".devhub-editor-message");
       return {
         awaited: c.chrome().awaited ?? null,
         value: line?.text ?? null,
@@ -462,8 +492,6 @@ export function installProbe(options: ProbeOptions): void {
         focused: line?.focused ?? false,
         /** The command line's Vim mode (it starts in insert). */
         mode: line?.mode ?? null,
-        /** The message line's text; none shown reads as an empty line. */
-        row: row?.textContent ?? "",
         /** Why the line failed, under the field. */
         note:
           document.querySelector(".devhub-editor-cmdline-note")?.textContent ??
@@ -532,48 +560,41 @@ export function installProbe(options: ProbeOptions): void {
                 ).fontFamily,
         },
         anchor: shown?.anchor,
-        area: c.chrome().frames.windowArea,
+        area: c.chrome().page,
       };
     },
-    /** Each window's frames against what Monaco and the DOM drew. */
+    /** Each window's place against what Monaco and the DOM drew. */
     geometry: () =>
-      c.chrome().frames.windows.map((frame) => {
-        const mounted = c.mountedWindows().get(frame.window);
-        const rect = (el: Element | null | undefined) => {
-          if (!el) return null;
-          const r = el.getBoundingClientRect();
-          const p = page.getBoundingClientRect();
-          return {
-            x: r.left - p.left,
-            y: r.top - p.top,
-            width: r.width,
-            height: r.height,
-          };
-        };
+      c.chrome().windows.map((one) => {
+        const mounted = c.mountedWindows().get(one.window);
         const info = mounted?.editor.getLayoutInfo();
         return {
-          frame: frame.editor,
-          title: frame.title ?? null,
-          host: rect(mounted?.host),
-          monaco: rect(mounted?.host.querySelector(".monaco-editor")),
+          window: one.window,
+          frame: mounted === undefined ? null : rectIn(mounted.frame),
+          host: mounted === undefined ? null : rectIn(mounted.host),
+          /** The window's path line, over its editor. */
+          path: rectIn(mounted?.frame.querySelector(".devhub-editor-path")),
+          monaco: rectIn(mounted?.host.querySelector(".monaco-editor")),
           layout: info ? { width: info.width, height: info.height } : null,
         };
       }),
     session: () => ({
       windows: c.session.windows.size,
-      tabs: c.session.tabPages.length,
-      currentTab: c.session.currentTab,
+      tabs: c.tabs().tabs.length,
+      currentTab: c.tabs().active,
     }),
     /** The file tree: open, whether it has the keys (the DOM's focus), its rows as drawn, the cursor's. */
     tree: () => {
-      const pane = page.querySelector<HTMLElement>(".devhub-editor-tree");
+      const pane = document.querySelector<HTMLElement>(".devhub-editor-tree");
       const view = options.tree.view();
       return {
         open: options.tree.open,
+        // The keys are in its window (the tree is drawn over the window's
+        // editor, whose input has them).
         focused:
-          pane !== null &&
-          pane.contains(document.activeElement) &&
-          options.tree.focused,
+          pane
+            ?.closest(".devhub-editor-window")
+            ?.contains(document.activeElement) === true && options.tree.focused,
         root: view.root,
         rows: [
           ...(pane?.querySelectorAll(".devhub-editor-tree-row") ?? []),
@@ -583,7 +604,6 @@ export function installProbe(options: ProbeOptions): void {
         ),
         cursor: view.rows[view.cursor]?.path,
         width: pane?.getBoundingClientRect().width ?? 0,
-        windowsLeft: c.chrome().frames.windowArea.x,
       };
     },
     treeRoot: (path: string) => {
@@ -599,8 +619,10 @@ export function installProbe(options: ProbeOptions): void {
     /** The current buffer's path, if it is a file's. */
     bufferPath: () => {
       const s = c.session;
-      return s.buffers.get(s.windows.get(currentWindowId(s))?.buffer ?? 0)
-        ?.path;
+      return s.buffers.get(
+        (s.current === undefined ? undefined : s.windows.get(s.current))
+          ?.buffer ?? 0,
+      )?.path;
     },
   };
   Object.assign(window, { devhubEditorProbe: probe });

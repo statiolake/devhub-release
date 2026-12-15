@@ -1,16 +1,29 @@
 /*
- * One Agent's terminal pane: a terminal that fills it.
+ * A Workspace's layout tree's own UI (`PaneApp.tsx`): its strip, the gaps
+ * between its panes, the slots, each card's edge and each pane's handle,
+ * each at the pixels `treePanes` gives (`model/windowLayout.ts`); every
+ * page is a region of its own over it.
  *
- * The region *is* the terminal's rectangle (`model/windowLayout.ts`), so
- * the pane simply fills it. The divider left of it is drawn over every region.
+ * Under its panes it paints nothing: the body is the chrome (the shell's
+ * ground), each page's region is a card on it and paints its own ground,
+ * and a browser's page — under every region (`window/document.css`) — is
+ * seen through its pane. The region takes no pointer there; what the tree
+ * draws takes it back.
  */
 
-.pane-page {
+.pane-tree {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background: var(--surface);
+}
+
+.pane-tree .devhub-tabs,
+.pane-placeholder,
+.pane-border,
+.pane-handle {
+  pointer-events: auto;
 }
 
 .pane-body {
@@ -19,68 +32,379 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  background: var(--terminal-background, var(--surface));
 }
 
-/* The layout's panes (`PaneApp.tsx`): each resident where its share of the
-   tab puts it, over the terminal's ground; one off screen is hidden. */
 .pane-layout {
   overflow: hidden;
 }
 
-.pane-resident {
-  position: absolute;
+/* With nothing laid out, what the body says instead (the terminal that
+   ended): a card of its own inside the gap, taking the pointer. */
+.pane-body:not(:empty) {
+  --ground: var(--surface);
+
+  margin: 0 var(--inset) var(--inset);
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  pointer-events: auto;
+}
+
+/* One page's region (`PageApp.tsx`): a card. What it draws fills it, on
+   its own ground, clipped to the card's corners (`window/document.css`
+   rounds the region); a browser's is its page, seen through it. */
+.pane-page {
+  --ground: var(--surface);
+
   display: flex;
   flex-direction: column;
+  width: 100%;
+  height: 100%;
   min-width: 0;
+  min-height: 0;
+  background: var(--terminal-background, var(--surface));
+}
+
+.pane-page[data-of="browser"] {
+  background: transparent;
+}
+
+/* An Editor window's slot: its frame is laid in it, filling it
+   (`editor/page/controller.ts`). */
+.pane-page-slot {
+  position: relative;
+  flex: 1 1 auto;
   min-height: 0;
 }
 
-.pane-resident[hidden] {
-  display: none;
+/* An empty slot (a second pane of one shared page in one tab): not a
+   card. An outline on the chrome, the empty state naming the page and the
+   pane it is live in; the whole slot is the press target. */
+.pane-placeholder {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  text-align: center;
 }
 
-/* A border between two panes: a hairline, its grab wider than it, the
-   accent under the pointer and while dragged (the Editor's sash). */
+/* A card's own edge, drawn outside the card on the chrome (`PaneApp.tsx`
+   lays it at the card's rectangle): nothing at rest (`--level-edge`: the
+   card's edge under Increase Contrast), and `--focus-ring`, 1px, on the
+   pane with the keys while its tab shows more than one pane or it is
+   zoomed. Nothing else says focus: no glow, nothing inside the card. Both
+   cards turn in the same frame. Over the page's own region, never taking
+   a press. */
+.pane-edge {
+  position: absolute;
+  z-index: var(--z-raised);
+  border-radius: var(--radius-large);
+  box-shadow: 0 0 0 1px var(--level-edge);
+  pointer-events: none;
+  transition: box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.pane-edge[data-focused] {
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+/* A terminal that receives its tab's broadcast (`pane broadcast`): what is
+   typed in another terminal of the tab is typed here. The edge is the
+   warning's colour where the focus edge is drawn; the terminal with the
+   keys keeps its focus edge. It turns with the edge's own transition. */
+.pane-edge[data-broadcast]:not([data-focused]) {
+  box-shadow: 0 0 0 1px var(--severity-warning);
+}
+
+/* An Agent acting on the pane's page: the edge in the Agent's colour
+   (`--touch`, one of the group colours, `PaneApp.tsx` `toucher`), 2px, from
+   its first act until its turn ends; the focus edge stays inside it. It
+   turns with the edge's own transition. */
+.pane-edge[data-touched] {
+  box-shadow: 0 0 0 2px var(--touch);
+}
+
+.pane-edge[data-touched][data-focused] {
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 3px var(--touch);
+}
+
+/* The one drop mark of a dragged pane, on the half of the target where it
+   would split or on all of it where the two would swap. */
+.pane-drop {
+  position: absolute;
+  z-index: var(--z-raised);
+  border-radius: var(--radius-large);
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  pointer-events: none;
+  animation: pane-drop-in var(--motion-fast) var(--ease-enter);
+  transition: opacity var(--motion-fast) var(--ease-exit);
+}
+
+/* Moved to another half or pane: the old mark fades as the new one comes. */
+.pane-drop[data-leaving] {
+  opacity: 0;
+}
+
+@keyframes pane-drop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The card a dragged pane leaves behind: dimmed in its place (the Dragged
+   state, 60%), under the chrome's own ground. */
+.pane-dim {
+  position: absolute;
+  z-index: var(--z-raised);
+  border-radius: var(--radius-large);
+  background: var(--chrome);
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* What is dragged, named beside the pointer: it comes by a fade and then
+   follows the pointer with no motion (`PaneApp.tsx` places it). */
+.pane-drag-ghost {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  max-width: 240px;
+  height: var(--control-height);
+  box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  font-size: var(--text-small);
+  color: var(--primary);
+  pointer-events: none;
+  animation: pane-drop-in var(--motion-fast) var(--ease-enter);
+}
+
+.pane-drag-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.is-resizing-pane-move {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* While a picker, the command line or a dialog has the keys, or the window is not the key
+   one, no pane shows the focus edge: the keys are not in a pane. */
+:root[data-window-active="false"] .pane-edge[data-focused],
+body:has(
+    .picker-layer:not(.is-popover),
+    .devhub-editor-cmdline,
+    .mac-dialog-scrim
+  )
+  .pane-edge[data-focused] {
+  box-shadow: 0 0 0 1px var(--level-edge);
+}
+
+/* A receiver says so whatever has the keys. */
+:root[data-window-active="false"] .pane-edge[data-broadcast],
+body:has(
+    .picker-layer:not(.is-popover),
+    .devhub-editor-cmdline,
+    .mac-dialog-scrim
+  )
+  .pane-edge[data-broadcast] {
+  box-shadow: 0 0 0 1px var(--severity-warning);
+}
+
+/* So does a pane an Agent acts on. */
+:root[data-window-active="false"] .pane-edge[data-touched],
+body:has(
+    .picker-layer:not(.is-popover),
+    .devhub-editor-cmdline,
+    .mac-dialog-scrim
+  )
+  .pane-edge[data-touched] {
+  box-shadow: 0 0 0 2px var(--touch);
+}
+
+/* The gap between two panes (`PANE_SEAM`: the inset): the resize handle,
+   the whole of it (`.mac-sash`, which draws it). */
 .pane-border {
   position: absolute;
   z-index: var(--z-raised);
-  touch-action: none;
 }
 
-.pane-border[data-axis="row"] {
-  width: var(--space-2);
-  transform: translateX(-50%);
-  cursor: col-resize;
-}
-
-.pane-border[data-axis="column"] {
-  height: var(--space-2);
-  transform: translateY(-50%);
-  cursor: row-resize;
-}
-
-.pane-border::after {
+/* Two bound panes (`unitOf`): a tie across the gap, centred on the edge
+   the two cards share. The gap's width across, so it touches both cards,
+   and `--space-6` along; square ends. The only thing drawn in a gap at
+   rest; the grip is drawn over it. `--bond` means this and nothing else. */
+/* It fades in when the two are bound and out when they no longer are. */
+.pane-border::before {
   content: "";
   position: absolute;
-  background: var(--line);
-  transition: background-color var(--motion-fast) var(--ease-standard);
+  background: var(--bond);
+  opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-exit);
 }
 
-.pane-border[data-axis="row"]::after {
-  inset: 0 calc(50% - 0.5px);
+.pane-border[data-bound]::before {
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+  animation: pane-bond-in var(--motion-fast) var(--ease-standard);
 }
 
-.pane-border[data-axis="column"]::after {
-  inset: calc(50% - 0.5px) 0;
+.pane-border[data-axis="row"]::before {
+  top: calc(50% - var(--space-3));
+  left: 0;
+  right: 0;
+  height: var(--space-6);
 }
 
-.pane-border:hover::after {
-  transition-delay: 300ms;
-  background: var(--accent);
+.pane-border[data-axis="column"]::before {
+  left: calc(50% - var(--space-3));
+  top: 0;
+  bottom: 0;
+  width: var(--space-6);
 }
 
-.pane-border[data-dragging]::after {
-  transition-delay: 0ms;
-  background: var(--accent);
+@keyframes pane-bond-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * A pane's handle (`PaneHandle.tsx`): one element in two sizes at the
+ * card's top right, at the inset from its top and right edges, 20 high,
+ * taking no height. Its right edge never moves; it widens leftward.
+ *
+ * At rest it is a mark, and only when the pane has state: the ground at
+ * 70%, no elevation, one 12 glyph per state in the primary ink (the zoom
+ * in the accent), 20 wide for one state and 16 more for each further one.
+ * Near the pointer, under it, or with the keys on one of its buttons
+ * (`data-open`, which `PaneHandle.tsx` says once), it is the handle: opaque, with the float's elevation, every button 20 wide.
+ * The change is the width, the ground's opacity and the elevation over
+ * `--motion-fast` (the width is `motionRules.test.ts`'s listed exception:
+ * the handle is absolutely placed over the card and moves nothing else).
+ */
+.pane-handle {
+  --ground: var(--raised);
+
+  position: absolute;
+  z-index: var(--z-raised);
+  display: flex;
+  justify-content: flex-end;
+  height: var(--control-height-small);
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+  backdrop-filter: blur(var(--veil-blur));
+  box-shadow: none;
+  color: var(--primary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.pane-handle > * {
+  flex: none;
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  overflow: hidden;
+  transition:
+    width var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+.pane-handle svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.pane-handle-mark,
+.pane-handle-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pane-handle-grip {
+  color: var(--secondary);
+  cursor: grab;
+}
+
+/* A stack's mark: the layers and, in the handle, the icon of the page
+   beneath beside them. */
+.pane-handle-beneath {
+  display: inline-flex;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  color: var(--secondary);
+  transition:
+    width var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+/* At rest: only what says a state, each glyph 4 from the next. */
+.pane-handle:not([data-open]) > :not([data-says]) {
+  width: 0;
+  opacity: 0;
+}
+
+.pane-handle:not([data-open]) > [data-says] ~ [data-says] {
+  width: var(--space-4);
+}
+
+.pane-handle:not([data-open]) > [data-says] {
+  background: none;
+  color: var(--primary);
+  pointer-events: none;
+}
+
+.pane-handle:not([data-open]) > .pane-handle-button[data-says] {
+  color: var(--accent);
+}
+
+.pane-handle > .pane-handle-button[data-tone="warning"],
+.pane-handle:not([data-open]) > .pane-handle-button[data-tone="warning"] {
+  color: var(--severity-warning);
+}
+
+/* The handle. */
+.pane-handle[data-open] {
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  color: var(--secondary);
+}
+
+.pane-handle[data-open] > .pane-handle-stack {
+  width: calc(var(--control-height-small) + var(--icon-size-small) + 2px);
+}
+
+.pane-handle[data-open] .pane-handle-beneath {
+  width: calc(var(--icon-size-small) + 2px);
+  justify-content: flex-end;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-handle,
+  .pane-handle > *,
+  .pane-handle-beneath {
+    transition: none;
+  }
 }

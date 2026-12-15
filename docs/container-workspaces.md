@@ -68,26 +68,27 @@ These lessons are kept from that design:
 - **Thin containers lack tools.** So nothing DevHub needs is required of
   the container: the toolchain host runs on one delivered Node, and the
   container terminal is a tmux window on the machine running `docker exec
-  -it` (below). DevHub's rg, tmux and bash can be delivered into the
+-it` (below). DevHub's rg, tmux and bash can be delivered into the
   container on demand, as onto a host (CW2, as built), but nothing asks for
   them yet: none of them is on `ToolchainRuntime`.
 
 ## The attachment
 
 ```ts
-interface Workspace {            // model/domain.ts, beside `location`
-  readonly location: WorkspaceLocation;          // the machine and the folder, unchanged
+interface Workspace {
+  // model/domain.ts, beside `location`
+  readonly location: WorkspaceLocation; // the machine and the folder, unchanged
   readonly container?: ContainerAttachment;
 }
 interface ContainerAttachment {
   readonly ref: ContainerRef;
-  readonly user?: string;        // else the definition's remoteUser/containerUser, else the image's User
-  readonly startedId?: string;   // the id DevHub started, for shutdownAction
+  readonly user?: string; // else the definition's remoteUser/containerUser, else the image's User
+  readonly startedId?: string; // the id DevHub started, for shutdownAction
 }
 type ContainerRef =
-  | { by: "name"; name: string }                                   // attached by docker's name
-  | { by: "compose"; project: string; service: string }            // a Compose service's container
-  | { by: "devcontainer"; configFile: string };                    // with the folder: @devcontainers/cli's labels
+  | { by: "name"; name: string } // attached by docker's name
+  | { by: "compose"; project: string; service: string } // a Compose service's container
+  | { by: "devcontainer"; configFile: string }; // with the folder: @devcontainers/cli's labels
 ```
 
 As built (CW1): these types are in `model/domain.ts`, made only by
@@ -105,8 +106,8 @@ snapshot carries `container` when there is one.
   state-file version bump. An older DevHub must say "a newer DevHub's
   file", not "corrupt" (the reason version 8 gave). As built: version 14,
   `workspaces[].container` = `{ ref: { by: "name", name } | { by:
-  "compose", project, service } | { by: "devcontainer", config_file },
-  user?, started_id? }`, absent when there is none. A version-13 file loads
+"compose", project, service } | { by: "devcontainer", config_file },
+user?, started_id? }`, absent when there is none. A version-13 file loads
   with no container; a record that does not read refuses the file.
 - **Finding it** is one `docker ps --all` on the machine, by the ref:
   - `name=^/<name>$`;
@@ -117,6 +118,7 @@ snapshot carries `container` when there is one.
 
   Two matches are refused, naming both (`6bcd892a`'s rule). The id found
   is held for the connection and checked again at every reconnect.
+
 - **`docker` is the person's program on the machine**, resolved like
   `git`, and run in the machine's login environment. So the person's
   Docker context is honoured.
@@ -143,7 +145,7 @@ container). Without a container it is the identity.
   maps out from both and in through the first in `docker inspect`'s order.
   A path that maps nowhere is `undefined`, never guessed at.
 - **As built** (`main/runtime/pathMap.ts`, pure): `PathMap { mounts;
-  toToolchain(path); toMachine(path) }`, `IDENTITY_PATH_MAP`,
+toToolchain(path); toMachine(path) }`, `IDENTITY_PATH_MAP`,
   `pathMapFromMounts(mounts)` and `mountsFromInspect(json)` (the parsed
   `docker inspect --format '{{json .Mounts}}'`). It realpaths nothing and
   strips no Docker Desktop prefix: the container toolchain (CW2)
@@ -166,7 +168,7 @@ container). Without a container it is the identity.
   `E: this Workspace has no container`.
 - **As built (CW6):**
   - **The bridge takes `FileRef`.** `readEditorFile(file: FileRef, large?,
-    atMost?)`, `EditorFileWriteWire.file` (was `path`),
+atMost?)`, `EditorFileWriteWire.file` (was `path`),
     `watchEditorFiles(files: FileRef[])`, `EditorFileChangeWire.file` (was
     `path`); new `getEditorContainer(): Promise<string | null>`
     (`CHANNELS.getEditorContainer`), the attached container's name.
@@ -201,7 +203,7 @@ container). Without a container it is the identity.
     rather than open a container path on the machine).
   - **Commands** (`core/ex/commands/files.ts`, the file named
     `container:/…`, absolute, else `E: a container file is named by its
-    absolute path`): `:e`, `:sp`, `:vs`, `:tabe` open one (`fileArgument`
+absolute path`): `:e`, `:sp`, `:vs`, `:tabe` open one (`fileArgument`
     answers a `NamedFile`); its own `:w` writes it, `:w {machine file}`
     copies it to the machine; `:[range]w` or `:w >>` to it, `:r`, `:sav`
     and `:w container:…` of another buffer are refused by name. `%` of a
@@ -226,7 +228,7 @@ container). Without a container it is the identity.
     and diagnostics, the buffers picker's preview, `--wait`, the file tree
     and the edit applier (LS6's refusal stands): none names a container
     file. `gO` on one says `E: the symbols of a container file are not
-    listed yet`.
+listed yet`.
   - **Checked** against the `docker` script (`fakeDocker.fixture.ts`, now
     shared by `container.test.ts` and `editorHost/containerFiles.test.ts`):
     read and write by `docker exec` keeping the mode, E949 and `!`, the poll
@@ -283,21 +285,21 @@ composed on the machine's runtime. It has no `spawnPty`, tmux,
 `terminalLauncher`, `claudeShell` or `watchGitDirectory`, because nothing
 asks a toolchain for them: what is not on the type cannot be called.
 
-| Member | A container's answer |
-| --- | --- |
-| `exec` | the machine runtime's `exec` of `docker exec -i [-u <user>] <id> /bin/sh -c <script>`, the script composed as `RemoteShellRuntime` composes one (`cd`, then the argv; a missing program is the same `unavailable`) |
-| `spawnStream` | the machine runtime's `commandLaunch` of the same, so the duplex stream rides `ssh` and then `docker exec` for a container on a host |
-| `environment` / `home` | the user's login environment in the container (`sh -lc 'env -0'`), plus a dev container's `remoteEnv` |
-| `resolveProgram` | `command -v` in that environment |
-| `nodeProgram` | the delivered Node, written into the container's `~/.devhub-server/node/` with `docker exec -i … tar -x` (the build the image's C library runs, `runtime/nodeBuild.ts`: glibc 2.17+ on x64, glibc 2.28+ on arm64, musl 1.2.3+ with `LD_LIBRARY_PATH` in its `environment`; `bundled-binaries.md`, "Node on a host") |
-| files | over `exec` (`cat`, `cat > "$1"` keeping the mode, `stat`), for container files alone |
-| `cadence` | the machine's |
+| Member                 | A container's answer                                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exec`                 | the machine runtime's `exec` of `docker exec -i [-u <user>] <id> /bin/sh -c <script>`, the script composed as `RemoteShellRuntime` composes one (`cd`, then the argv; a missing program is the same `unavailable`)                                                                                                  |
+| `spawnStream`          | the machine runtime's `commandLaunch` of the same, so the duplex stream rides `ssh` and then `docker exec` for a container on a host                                                                                                                                                                                |
+| `environment` / `home` | the user's login environment in the container (`sh -lc 'env -0'`), plus a dev container's `remoteEnv`                                                                                                                                                                                                               |
+| `resolveProgram`       | `command -v` in that environment                                                                                                                                                                                                                                                                                    |
+| `nodeProgram`          | the delivered Node, written into the container's `~/.devhub-server/node/` with `docker exec -i … tar -x` (the build the image's C library runs, `runtime/nodeBuild.ts`: glibc 2.17+ on x64, glibc 2.28+ on arm64, musl 1.2.3+ with `LD_LIBRARY_PATH` in its `environment`; `bundled-binaries.md`, "Node on a host") |
+| files                  | over `exec` (`cat`, `cat > "$1"` keeping the mode, `stat`), for container files alone                                                                                                                                                                                                                               |
+| `cadence`              | the machine's                                                                                                                                                                                                                                                                                                       |
 
 Notes on the runtime:
 
 - **The user** is the attachment's `user`, else a dev container's
   `remoteUser` (else `containerUser`, from `devcontainer
-  read-configuration`), else the image's `Config.User` (empty is root).
+read-configuration`), else the image's `Config.User` (empty is root).
 - **One id, one filesystem.** A `ContainerToolchain` is bound to the id
   it found. A reconnect that finds another refuses everything on the old
   one, and the registry makes a new one: Node delivered again, a new
@@ -357,14 +359,14 @@ As built (CW2), `main/runtime/container.ts`:
   default, `Config.User`). A dev container's `remoteEnv` comes from the same
   label (later entries win; `${containerEnv:NAME[:default]}` is substituted
   from the login environment, `null` unsets), not from `devcontainer
-  read-configuration`: the label is what the container was made with, and
+read-configuration`: the label is what the container was made with, and
   needs neither the CLI nor the folder's current `devcontainer.json`.
 - **Docker's words.** `dockerRefusal` reads Docker's last stderr line on a
   failure that wrote no stdout, since `docker exec` exits 1 for a missing
   container, a stopped one and an absent daemon alike (checked):
   `Error response from daemon: No such container` (gone), `… is not
-  running` (stopped), `… is paused`, and the client's `failed to connect to
-  the docker API` (29.x), `Cannot connect to the Docker daemon` (older) or
+running` (stopped), `… is paused`, and the client's `failed to connect to
+the docker API` (29.x), `Cannot connect to the Docker daemon` (older) or
   `error during connect`. Each is a `PortFailure("unavailable")` naming the
   machine and quoting Docker.
 - **One id.** A wake (`resumed()`) or a gone or stopped refusal makes the
@@ -386,11 +388,23 @@ As built (CW2), `main/runtime/container.ts`:
 
 ## Both shells
 
-- **The Workspace terminal** stays the machine's, as today.
+- **A new terminal starts in the context of the pane it is opened from**
+  (`PaneContext`, `main/pane/ports.ts`; the terminal kind's one creation
+  rule, for `:terminal`, the prefix's splits and "the same" alike).
+  Context is where a pane's things live: the machine (local or the SSH
+  host) or the container, and a folder there. A terminal's is its own (a
+  container terminal opens a container terminal, the machine's shell the
+  machine's, in its folder); an Editor window's is where its buffer's
+  file lives (a container file: the container, at the file's folder); an
+  Agent's is where the Agent runs. A pane with no place of its own (a
+  browser view, an extension's page, the group chat, the board, the file
+  tree) gives the Workspace's default: its folder on its machine, the
+  machine's shell. `--cwd` names a folder of the machine's.
 - **The container terminal** is `DevHub: Open Container Terminal`
-  (`Cmd+Q` palette, and `:terminal` in the Editor). It opens a window in
+  (`Cmd+Q` palette), the explicit way; `:terminal` from a window on a
+  container file opens the same shell, by the rule above. It opens a window in
   the Workspace's own tmux session, on the machine, running `docker exec
-  -it -u <user> -w <mapped folder> <id> <the user's shell>`. So it needs
+-it -u <user> -w <mapped folder> <id> <the user's shell>`. So it needs
   no tmux in the container, and DevHub's keys, scrollback and copy mode
   work in it. It is closed like any window.
 - **`:!`, filters, `:r !` and `:w !`** run in the toolchain by default
@@ -434,8 +448,11 @@ line only (`DevHub: Attach Container…`, `DevHub: Detach Container`) and in the
 row menu; detaching is the intent `set_workspace_container` with no container.
 
 As built (CW4): `DevHub: Open Container Terminal` (command line only, offered on
-a Workspace that has a container) and the Editor's `:terminal` (no argument:
-Vim's `:terminal {cmd}` is E488) are one path, `AppController.openContainerTerminal`.
+a Workspace that has a container) is `AppController.openContainerTerminal`:
+a new tab of the tree whose terminal is asked for in the container
+(`NewTerminal.container`); the terminal kind builds the command
+(`containerShell`) and marks the PTY (`PtySpec.context`), which is how a
+terminal opened from it knows to start there too.
 It finds the container through `toolchainFor` (started when stopped, so a
 container that is gone is said at once, not by a window that opens and
 closes), composes the window with `containerTerminalWindow`
@@ -489,25 +506,25 @@ As built (CW7), `main/runtime/devcontainer.ts`, `worktreeMount.ts` and
   when stopped, and its `startedId` is that id when DevHub started it now or
   had started that same container before; one found running is not DevHub's.
   None: the CLI is resolved on the machine first (unavailable says `npm
-  install -g @devcontainers/cli`), then the quick pick asks (`Build the Dev
-  Container` / `Cancel`, with the command and the log path), and only a yes
+install -g @devcontainers/cli`), then the quick pick asks (`Build the Dev
+Container` / `Cancel`, with the command and the log path), and only a yes
   runs `devcontainer up --workspace-folder <folder> --config <file>
-  --docker-path <the docker DevHub resolved>` in the machine's login
+--docker-path <the docker DevHub resolved>` in the machine's login
   environment, under a standing condition (`Building the dev container of
-  ~/src/app…`). One `up` per machine, folder and definition at a time;
+~/src/app…`). One `up` per machine, folder and definition at a time;
   later callers join it. After `up`, the labels must name the id it
   answered, or the build is refused naming the log (the CLI can adopt an
   older container by its folder label alone). The ref is attached through
   `verifiedAttachment` like any other, which keeps `startedId` only when it
   is the container found.
 - The build log is `<userData>/container-logs/<sha256 of machine, folder
-  and definition, 32 hex>.log`, replaced per bring-up: the command, DevHub's
+and definition, 32 hex>.log`, replaced per bring-up: the command, DevHub's
   notes (the worktree plan's), every chunk the CLI wrote, and how it ended.
   A failed or unreadable `up` names it.
 - A linked worktree: `worktreeMount.ts` restored from `e9f5c8d6^`. The
   facts come from the machine's git (`rev-parse --path-format=absolute`), the
   definition from `readTextFile`, the layout from `devcontainer
-  read-configuration` only when the main checkout's place cannot be worked
+read-configuration` only when the main checkout's place cannot be worked
   out; the `.git` file is written with `writeTextFile` only when absent and
   the override every time (`writeWorktreeFiles`). Nothing that cannot be
   told or written fails the build: the mounts are dropped and the log says
@@ -520,14 +537,14 @@ As built (CW7), `main/runtime/devcontainer.ts`, `worktreeMount.ts` and
   value is refused. At the end of a Workspace's close (after its steps,
   before the completion, which may release an SSH host's connection), the
   attachment it had is stopped (`docker stop <id>`, or `docker compose
-  --project-name <project> stop`) only if its `startedId` is the container
+--project-name <project> stop`) only if its `startedId` is the container
   the ref finds, it runs, and no other open Workspace's attachment on that
   machine finds it; a failure is said as `container_unavailable` and does
   not fail the close.
 - `refFor` (CW3's pick) now names this folder's dev container
   (`devcontainer.local_folder` is the folder) by its definition when it is
   the only one with those labels, ahead of Compose; the pick says `dev
-  container`. A gone dev container's sentence names `Reopen in Container`.
+container`. A gone dev container's sentence names `Reopen in Container`.
 - Checked in `@devcontainers/cli` 0.91.0's bundle (no CLI and no Docker
   daemon on the machine this was built on, so nothing ran against a live
   daemon; the tests use scripts for both): the metadata label carries

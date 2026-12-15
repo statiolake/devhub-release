@@ -2,9 +2,9 @@
  * What main, the pty host and the pages say to each other (`client.ts`,
  * `host.ts`, `preload/terminal.ts`).
  *
- * Main asks the host to start and stop control clients and hands it each
- * page's port; the host says when a client has started, could not start, or
- * has ended. A page and the host talk over the page's port: the client's news
+ * Main asks the host to start and stop views of PTYs and hands it each
+ * page's port; the host says when a view has started, could not start, or
+ * has ended. A page and the host talk over the page's port: the view's news
  * one way, the page's requests the other, each answered with a
  * `TerminalResult`.
  */
@@ -19,7 +19,7 @@ import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import type { ControlToPage } from "../../ipc/terminalControl.js";
 import type { PtyEvent } from "../pty/ptyServer.js";
 
-/** One client to start: its identity, its page, and what to run. */
+/** One view to start: its identity, its page, and the PTY it shows. */
 export interface OpenSpec {
 	readonly id: string;
 	readonly surfaceKey: string;
@@ -30,38 +30,25 @@ export interface OpenSpec {
 	readonly page: number;
 	/** The page's channel id for this surface: what its news is sent under. */
 	readonly channelId: string;
-	/** The tmux control client (`control/controlClient.ts`), run on pipes. */
+	/**
+	 * The machine's stream (`pty/tmux/machineStream.ts`), run on pipes if
+	 * it is not running: one per `pty.stream` key, shared by every view of
+	 * that machine's PTYs.
+	 */
 	readonly launch: PtyLaunch;
-	/** What its popups are opened as (`control/popup.ts`), in a pty. */
-	readonly popupLaunch?: PtyLaunch;
+	/** The PTY the view (`ptyView.ts`) shows. */
+	readonly pty: PtyViewSpec;
 	/**
-	 * A view of one PTY (`ptyView.ts`) rather than a tmux control client:
-	 * `launch` is then the machine's stream (`pty/tmux/machineStream.ts`),
-	 * one per `stream` key, shared by every view of that machine's PTYs.
+	 * The view's place in the pool (`host.ts`): one view per PTY, kept
+	 * whatever is on screen and handed to whichever page shows it.
 	 */
-	readonly pty?: PtyViewSpec;
-	/**
-	 * The client's place in the pool (`host.ts`): one client per session,
-	 * kept whatever is on screen and handed to whichever page shows it.
-	 * Absent: the page's own client, ended with it.
-	 */
-	readonly pool?: string;
+	readonly pool: string;
 }
 
 /** Which PTY a view shows, and the machine stream it is read from. */
 export interface PtyViewSpec {
 	readonly id: string;
 	readonly stream: string;
-}
-
-/** A pooled client with no page yet: started so that it is there. */
-export interface WarmSpec {
-	readonly pool: string;
-	readonly surfaceKey: string;
-	readonly size: TerminalSize;
-	readonly launch: PtyLaunch;
-	readonly popupLaunch?: PtyLaunch;
-	readonly pty?: PtyViewSpec;
 }
 
 export type ToPtyHost =
@@ -71,10 +58,6 @@ export type ToPtyHost =
 	| { readonly type: "page"; readonly page: number; readonly viewLabel: string }
 	| { readonly type: "page-gone"; readonly page: number }
 	| { readonly type: "open"; readonly rid: number; readonly spec: OpenSpec }
-	/** Start the pooled client if there is none; answered `opened`/`open-failed`. */
-	| { readonly type: "warm"; readonly rid: number; readonly spec: WarmSpec }
-	/** End the pooled client: its session is going, or nothing wants it. */
-	| { readonly type: "cool"; readonly pool: string }
 	| {
 			readonly type: "stop";
 			readonly id: string;
@@ -89,7 +72,16 @@ export type ToPtyHost =
 			readonly type: "watch-machine";
 			readonly stream: string;
 			readonly launch: PtyLaunch;
-	  };
+	  }
+	/**
+	 * Every set of PTYs that receive each other's typing now (a tab that
+	 * broadcasts, `model/layoutTree.ts` `broadcastReceivers`): the whole
+	 * of it each time, replacing what was said before.
+	 */
+	| { readonly type: "broadcast"; readonly sets: readonly BroadcastSet[] };
+
+/** PTYs that receive what the person types in any one of them. */
+export type BroadcastSet = readonly PtyViewSpec[];
 
 /** What main hears of a machine's PTYs: an ending, a title, a bell. */
 export type MachinePtyEvent = Extract<
@@ -124,17 +116,10 @@ export type FromPtyHost =
 			readonly type: "machine-ended";
 			readonly stream: string;
 			readonly reason: string;
-	  }
-	/** A pooled client ended (its session did, or it was cooled). */
-	| {
-			readonly type: "pool-ended";
-			readonly pool: string;
-			readonly surfaceKey: string;
-			readonly reason: ExitReason;
 	  };
 
 export type PageToPtyHost = {
-	/** A `ControlRequest`, for a control client. */
+	/** A `ControlRequest`, for a view. */
 	readonly type: "control";
 	readonly rid: number;
 	/** The request as the page sent it; validated by the host. */
@@ -143,7 +128,7 @@ export type PageToPtyHost = {
 
 export type PtyHostToPage =
 	| {
-			/** A control client's news for the page that drew it. */
+			/** A view's news for the page that draws it. */
 			readonly type: "control";
 			readonly channelId: string;
 			readonly attachmentId: string;

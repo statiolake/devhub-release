@@ -82,10 +82,10 @@ describe("Escape in Settings", () => {
     fireEvent.change(field, { target: { value: "devhub-other" } });
     fireEvent.blur(field);
     fireEvent.click(await screen.findByRole("button", { name: "変更…" }));
-    const sheet = await screen.findByRole("dialog");
+    const sheet = await screen.findByRole("alertdialog");
 
     fireEvent.keyDown(sheet, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     // The sheet went and the window stayed: one press, one step, again.
     expect(close).not.toHaveBeenCalled();
   });

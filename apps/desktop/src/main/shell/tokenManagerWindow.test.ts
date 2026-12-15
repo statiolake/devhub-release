@@ -145,12 +145,12 @@ describe("opening the Token Manager", () => {
 
 	it("wears a new theme, its ground and its page", () => {
 		openTokenManagerWindow();
-		applyTokenManagerPalette({ canvas: "#123456" } as never);
+		applyTokenManagerPalette({ chrome: "#123456" } as never);
 		const [window] = FakeWindow.made;
 		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
 		expect(window!.webContents.send).toHaveBeenCalledWith(
 			"devhub:theme-changed",
-			{ canvas: "#123456" },
+			{ chrome: "#123456" },
 		);
 	});
 

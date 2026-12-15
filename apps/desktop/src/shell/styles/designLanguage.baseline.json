@@ -1,0 +1,40 @@
+{
+  "editor/page/editor.css": {
+    "lines": 1,
+    "heights": 1
+  },
+  "editor/monaco/view.css": {
+    "sizes": 1
+  },
+  "shell/styles/macos.css": {
+    "heights": 6
+  },
+  "shell/styles/shell.css": {
+    "heights": 14,
+    "states": 3,
+    "tracking": 1
+  },
+  "shell/styles/reorder.css": {
+    "heights": 1
+  },
+  "shell/pageHost/pageHost.css": {
+    "lines": 2,
+    "states": 3
+  },
+  "shell/sidebar/sidebarPage.css": {
+    "heights": 5
+  },
+  "shell/window/document.css": {
+    "heights": 1
+  },
+  "web/web.css": {
+    "heights": 2,
+    "states": 4
+  },
+  "editor/page/extensionPage/page.css": {
+    "lines": 5,
+    "heights": 10,
+    "states": 7,
+    "caps": 1
+  }
+}

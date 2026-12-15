@@ -24,10 +24,16 @@ import {
 	guiAgentCli,
 	hostSessionCommand,
 } from "../hostCommand.js";
-import { reapHostGroups, spawnHostGroup } from "../hostGroups.testKit.js";
+import {
+	reapHostGroups,
+	spawnHostGroup,
+	noHostInPlace,
+} from "../hostGroups.testKit.js";
 import { HostLink, HostLinkFailure } from "../hostLink.js";
 import { resumeOff } from "../limitResumeTestKit.js";
 import { AcpAdapter } from "./adapter.js";
+import { noticeAccount } from "../noticeAccount.testKit.js";
+import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -93,8 +99,10 @@ function start(env: Readonly<Record<string, string>> = {}): Started {
 		env: { ...process.env, ...env },
 	});
 	const conversation = new AgentConversation(
-		hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
-			guiAgentCli(profile, { env: {} }, session),
+		hostOn(
+			new HostLink(new LocalRuntime(), directory),
+			(session) => guiAgentCli(profile, { env: {} }, session),
+			noHostInPlace,
 		),
 		new AcpAdapter({
 			clientVersion: "0.1.0",
@@ -260,7 +268,10 @@ describe("an agent declared by its ACP command alone", () => {
 		// Each kind of request is said once, as a warning.
 		const refused = notices(conversation.reading().transcript);
 		expect(
-			refused.map((notice) => [notice.level, notice.text.split(",")[0]]),
+			refused.map((notice) => [
+				notice.level,
+				noticeAccount(notice).split(",")[0],
+			]),
 		).toEqual([
 			["warning", "Fake ACP Agent 0.0.1 asked DevHub for `fs/read_text_file`"],
 			["warning", "Fake ACP Agent 0.0.1 asked DevHub for `fs/write_text_file`"],
@@ -273,7 +284,7 @@ describe("an agent declared by its ACP command alone", () => {
 		await until(conversation, idle);
 		const after = await turn(conversation, "odd");
 		expect(said(after).at(-1)).toMatch(/^refused: -32601 /u);
-		expect(notices(after).map((notice) => notice.text)).toEqual([
+		expect(notices(after).map((notice) => noticeAccount(notice))).toEqual([
 			"Fake ACP Agent 0.0.1 reported `_fake/odd_notice`",
 			"Fake ACP Agent 0.0.1 asked DevHub for `_fake/odd_request`, which DevHub does not offer; it was refused.",
 		]);
@@ -309,7 +320,7 @@ describe("an agent declared by its ACP command alone", () => {
 			(transcript) =>
 				idle(transcript) &&
 				notices(transcript).some(
-					(notice) => notice.text === "Session restarted",
+					(notice) => notice.text === NOTICE_WORDS.restarted().text,
 				),
 		);
 		expect(after.session.sessionId).toBe("sess-1");

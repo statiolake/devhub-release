@@ -7,6 +7,10 @@
  * are in `tmux.real.test.ts`.
  */
 
+import {
+  isWorkspaceSessionName,
+  workspaceDigest,
+} from "../../src/main/pty/tmux/legacySessions";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -33,14 +37,11 @@ import {
 import type { ExecLimits } from "../../src/main/runtime/runtime";
 import {
   CancellationToken,
-  SCRATCH_TARGET,
   isSafeTmuxArgument,
   isValidSocketName,
-  requiredTerminalSet,
   portFailure,
   socketName,
   terminalPreflight,
-  workspaceTarget,
 } from "../../src/main/terminal/ports";
 import { terminalFailureFromPort } from "../../src/main/terminal/surfaces";
 import { APP_ERROR_SUMMARY } from "../../src/ipc/appShell";
@@ -52,13 +53,10 @@ import {
   tmuxCommandBytes,
   tmuxSubcommand,
   isRootMetadata,
-  isWorkspaceSessionName,
   parseNumericPrefix,
   serverDiedDetail,
   serverVersionMismatch,
   tmuxRelease,
-  sessionMatches,
-  workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { scratchDirectory, SCRATCH_ROOT } from "./scratch";
 import { charterFor } from "../../src/main/orchestrator/orchestratorCharter";
@@ -92,6 +90,7 @@ function runtime(overrides: {
   const root = overrides.home ?? SCRATCH_ROOT;
   return new TmuxTerminalRuntime({
     owner: "0123456789abcdef0123456789abcdef",
+    named: () => ({ workspaces: new Set(), agents: new Set() }),
     context: {
       home: root,
       environment: overrides.environment ?? { PATH: "/usr/bin:/bin" },
@@ -151,24 +150,6 @@ describe("session naming", () => {
     const second = "/workspaces/ab";
     expect(first).not.toBe(second);
     expect(isRootMetadata(first)).toBe(true);
-    expect(
-      sessionMatches(
-        {
-          name: "workspace",
-          context: "global",
-          workspaceId: "global",
-          root: first,
-          agentId: "none",
-        },
-        {
-          sessionName: "workspace",
-          context: "global",
-          workspaceId: "global",
-          root: first,
-          agentId: "none",
-        },
-      ),
-    ).toBe(true);
     expect(isRootMetadata("hex:2f746d70")).toBe(false);
     expect(isRootMetadata("")).toBe(false);
     expect(isRootMetadata("relative/path")).toBe(false);
@@ -223,15 +204,6 @@ describe("ownership", () => {
       agentId: "none",
     };
     expect(isMarked(session, "/workspaces")).toBe(false);
-    expect(
-      sessionMatches(session, {
-        sessionName: "scratch",
-        context: "global",
-        workspaceId: "global",
-        root: "/workspaces",
-        agentId: "none",
-      }),
-    ).toBe(false);
   });
 
   it("requires the whole marker triple, not just a matching name", () => {
@@ -320,32 +292,7 @@ describe("configuration", () => {
   });
 });
 
-describe("the required terminal set", () => {
-  it("is rebuilt from the snapshot alone and always contains Scratch", () => {
-    const set = runtime({}).requiredTerminalSet([
-      {
-        workspaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        canonicalPath: "/workspaces/one",
-      },
-    ]);
-    expect(set.sessions[0]).toEqual({
-      kind: "scratch",
-      sessionName: "scratch",
-    });
-    expect(set.sessions[1]).toEqual({
-      kind: "workspace",
-      workspaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      sessionName: `ws-${workspaceDigest("/workspaces/one").slice(0, 20)}`,
-    });
-    expect(() =>
-      runtime({}).requiredTerminalSet([
-        { workspaceId: "not-a-uuid", canonicalPath: "/workspaces/one" },
-      ]),
-    ).toThrow();
-    // A set with no Scratch could not describe a running DevHub.
-    expect(() => requiredTerminalSet([])).toThrow();
-  });
-
+describe("a socket's preflight", () => {
   it("refuses a preflight whose counts contradict its state", () => {
     const socket = socketName("devhub");
     expect(terminalPreflight(socket, "target_absent", 0, 0).state).toBe(
@@ -355,41 +302,6 @@ describe("the required terminal set", () => {
     expect(() =>
       terminalPreflight(socket, "target_devhub_empty", 1, 0),
     ).toThrow();
-  });
-});
-
-describe("inspection", () => {
-  it("projects a provider failure as unknown, never as clean", async () => {
-    // Fail-closed: an unverified terminal must never look empty to a close
-    // confirmation, or the viewer loses work to a dialog that said "clean".
-    const inspection = await runtime({}).inspect(SCRATCH_TARGET);
-    expect(inspection.process.kind).toBe("unknown");
-    expect(
-      inspection.process.kind === "unknown"
-        ? inspection.process.diagnostic
-        : undefined,
-    ).toBe("close_terminal_unknown");
-    // And the provider's own words come with it. The category alone was all
-    // a close confirmation could draw, which for a Workspace on another
-    // machine was three rows of "Could not verify terminal state" and no
-    // way to tell a refusing tmux from an unreachable host.
-    expect(
-      inspection.process.kind === "unknown"
-        ? inspection.process.reason
-        : undefined,
-    ).toContain("tmux");
-    expect(inspection.extraPanes.kind).toBe("unknown");
-    expect(inspection.extraWindows.kind).toBe("unknown");
-  });
-
-  it("still reports cancellation as a failure, not as unknown", async () => {
-    const cancel = new CancellationToken();
-    cancel.cancel();
-    await expect(
-      runtime({}).inspect(workspaceTarget("local", "a", "/ws"), cancel),
-    ).rejects.toThrowError(
-      expect.objectContaining({ code: "cancelled" }) as unknown as Error,
-    );
   });
 });
 
@@ -808,7 +720,7 @@ describe("naming a runtime failure for the person who reads it", () => {
     });
     expect(tooLong.wire.code).toBe("terminal_socket_path_too_long");
     expect(APP_ERROR_SUMMARY[tooLong.wire.code]).toBe(
-      "ターミナルのソケットのパスが長すぎます。",
+      "DevHub のデータフォルダのパスが長すぎるため、ターミナルを起動できません。",
     );
     expect(tooLong.wire.detail).toBe(tooLong.detail);
     expect(portFailure("socket_unusable").wire.code).toBe(
@@ -1205,6 +1117,36 @@ describe("a session command with no arguments", () => {
     );
     expect(exec({ file: "/bin/x", args: ["a b"], env: {} })).toBe(
       `exec '/bin/x' 'a b'`,
+    );
+  });
+});
+
+describe("a program DevHub starts in a PTY", () => {
+  it("is not told it is in tmux: TMUX and TMUX_PANE are gone", () => {
+    const directory = home();
+    const script = join(directory, "launch");
+    writeFileSync(
+      script,
+      launchScriptText({
+        file: "/bin/sh",
+        args: ["-c", 'printf "%s|%s" "${TMUX-unset}" "${TMUX_PANE-unset}"'],
+        env: {},
+      }),
+      { mode: 0o600 },
+    );
+    const printed = execFileSync("/bin/sh", [script], {
+      env: {
+        PATH: process.env["PATH"] ?? "/usr/bin:/bin",
+        TMUX: "/tmp/tmux-0/devhub,1,0",
+        TMUX_PANE: "%3",
+      },
+    }).toString("utf8");
+    expect(printed).toBe("unset|unset");
+  });
+
+  it("with no command is the person's shell, as a login shell", () => {
+    expect(launchScriptText(undefined).split("\n").at(-2)).toBe(
+      `exec "$SHELL" -l`,
     );
   });
 });

@@ -12,12 +12,14 @@
  * Switched off is apart from both: Agents' access to DevHub's browser is
  * off (the default — each Workspace has its own switch, off when DevHub
  * starts and for a new Workspace, kept nowhere — and the person's switch in
- * the right area's tab row and the command line),
+ * the page host's tab row and the command line),
  * so no Agent may act at all — a command in flight stops at its next step,
  * a held CDP command is refused, an `ask` is answered. Nothing else changes:
  * the tabs, their pages and their sessions stay exactly as they are, and the
  * person goes on using them (`docs/browser.md`, "On and off").
  */
+
+import { browserModeLabel } from "../../model/browserModes.js";
 
 /** How long after an Agent's last action the pane still says it is driving. */
 export const DRIVING_LINGER_MS = 2_000;
@@ -62,8 +64,7 @@ export type AskAnswer =
 export class NotTheAgentsTurn extends Error {}
 
 /** What an Agent is told while the browser is off for Agents. */
-export const OFF_MESSAGE =
-	"the person has this workspace's browser switched off for agents (its mode is OFF): it accepts nothing from an agent until they choose Full Access or Secret Containers Only for this workspace (the dropdown at the right end of the right area's tab row, on the Browser tab, or 'Switch Agents' access to the browser' in the command palette, with this workspace current). Each workspace has its own mode, and every one is OFF when DevHub starts.";
+export const OFF_MESSAGE = `the person has this workspace's browser switched off for agents (its mode is ${browserModeLabel("off")}): it accepts nothing from an agent until they choose ${browserModeLabel("full")} or ${browserModeLabel("secret")} for this workspace (the choices at the right of the status bar while a browser pane has the keys, or 'Toggle Agent Browser Control' in the command palette, with this workspace current). Each workspace has its own mode, and each starts as the settings' [browser] mode says (${browserModeLabel("off")} unless set).`;
 
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";

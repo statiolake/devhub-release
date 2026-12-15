@@ -25,6 +25,7 @@ import {
   type Signature,
 } from "./commandLine.js";
 import type { Schema } from "./schema.js";
+import { PAGE_KINDS, type PageKind } from "./layoutTree.js";
 
 export const PANE_COMMAND = "pane";
 export const TERM_COMMAND = "term";
@@ -46,10 +47,10 @@ export type AskAnswer = (typeof ANSWERS)[number];
 export const SHOWN_PAGES = ["terminal", "browser", "editor"] as const;
 export type ShownPage = (typeof SHOWN_PAGES)[number];
 
-/** A resident's id: `r` and eight of `a-z0-9`. */
-export const RESIDENT_ID = /^r[a-z0-9]{8}$/u;
+/** A page's id: `r` and eight of `a-z0-9`. */
+export const PAGE_ID = /^r[a-z0-9]{8}$/u;
 
-/** The words a pane's place is said in (`pane list`'s `where`). */
+/** The words a pane's position is said in (`pane list`'s `where`). */
 export const POSITIONS = [
   "whole",
   "left",
@@ -67,10 +68,34 @@ export const POSITIONS = [
   "middle-right",
 ] as const;
 
+/**
+ * Panes named by where they are from the focused one, in its tab's reading
+ * order (tmux's `{next}`, `{previous}`, `{last}`; Vim's `CTRL-W w`, `W`,
+ * `t`, `b`, `p`): the next and the previous one (round), the first, the
+ * last, and `back`, the one that had the keyboard before.
+ */
+export const RELATIVES = ["next", "prev", "first", "last", "back"] as const;
+export type Relative = (typeof RELATIVES)[number];
+
+/** The panes a close takes, from the pane it names (`PaneRequest` `close`). */
+/** `pane broadcast`'s word: on, off, or the other of what it is. */
+export const BROADCAST_WORDS = ["on", "off", "toggle"] as const;
+export type BroadcastWord = (typeof BROADCAST_WORDS)[number];
+
+export const CLOSE_SCOPES = ["pane", "tab", "kind"] as const;
+export type CloseScope = (typeof CLOSE_SCOPES)[number];
+
 /** A selector, read: what names a pane before any pane is looked at. */
 export type PaneSelector =
   | { readonly kind: "id"; readonly id: string }
   | { readonly kind: "focused" }
+  | { readonly kind: "relative"; readonly which: Relative }
+  /** The pane that shows a page live (`editor:3`, `browser:12`). */
+  | {
+      readonly kind: "page";
+      readonly of: PageKind;
+      readonly page: string;
+    }
   | { readonly kind: "self" }
   | {
       readonly kind: "position";
@@ -83,9 +108,18 @@ export type PaneSelector =
 export function readSelector(
   text: string,
 ): PaneSelector | { readonly error: string } {
-  if (RESIDENT_ID.test(text)) return { kind: "id", id: text };
+  if (PAGE_ID.test(text)) return { kind: "id", id: text };
   if (text === "focused") return { kind: "focused" };
   if (text === "self") return { kind: "self" };
+  if ((RELATIVES as readonly string[]).includes(text))
+    return { kind: "relative", which: text as Relative };
+  const shows = /^([a-z]+):(.+)$/u.exec(text);
+  if (shows !== null && (PAGE_KINDS as readonly string[]).includes(shows[1]!))
+    return {
+      kind: "page",
+      of: shows[1] as PageKind,
+      page: shows[2]!,
+    };
   const tabbed = /^t([1-9][0-9]*)\/(.+)$/u.exec(text);
   const where = tabbed === null ? text : tabbed[2];
   if ((POSITIONS as readonly string[]).includes(where))
@@ -95,7 +129,7 @@ export function readSelector(
       ...(tabbed === null ? {} : { tab: Number(tabbed[1]) }),
     };
   return {
-    error: `${text} names no pane: give its id (r…, from 'pane list'), focused, self, or where it is (${POSITIONS.join(", ")}; t2/right for another tab)`,
+    error: `${text} names no pane: give its id (r…, from 'pane list'), focused, self, ${RELATIVES.join(", ")} (from the focused one), <kind>:<page> (the pane showing it, editor:3), or where it is (${POSITIONS.join(", ")}; t2/right for another tab)`,
   };
 }
 
@@ -124,8 +158,12 @@ export function readSize(text: string): SizeSpec | { readonly error: string } {
   return { kind: "step", cells: m[1] === "-" ? -n : n };
 }
 
-/** What runs in a new pane: a terminal (a command, or the shell), or a page that is not a pane yet. */
-export type NewResident =
+/**
+ * What goes in a new pane, as `--kind` names it (`PAGE_KINDS`): a
+ * terminal (a command, or the shell), a new page of another kind, or
+ * what the person picks there (`--choose`: the picker).
+ */
+export type NewPage =
   | {
       readonly kind: "terminal";
       /** The command and its arguments; empty: the login shell. */
@@ -134,10 +172,42 @@ export type NewResident =
       /** It stays, with its last screen and exit status, after it ends. */
       readonly keep: boolean;
     }
+  | { readonly kind: "choose" }
+  /** Another like the pane it is made from, as that pane's kind defines it (`PageKindPort.same`). */
+  | { readonly kind: "same" }
   | {
-      readonly kind: "editor" | "browser" | "agent" | "page";
-      readonly what: string;
-    };
+      readonly kind: "agent";
+      /**
+       * What it starts from, as `agent new` names it: the profile, and
+       * what goes with it. Absent: refused, a new Agent needs its profile
+       * (`--profile`, or a row of `--choose`).
+       */
+      readonly start?: AgentStart;
+    }
+  | {
+      readonly kind: "editor";
+      /** The buffer the new window shows (its number); absent: the one it is split from, else a new empty one. */
+      readonly buffer?: number;
+    }
+  | { readonly kind: Exclude<PageKind, "terminal" | "agent" | "editor"> };
+
+/**
+ * A new Agent's start, as `agent new` names it: its profile, and with it
+ * its presentation (`--gui`/`--tui`; absent: the profile's own), its name
+ * and its model.
+ */
+export interface AgentStart {
+  readonly profile?: string;
+  readonly presentation?: "gui" | "tui";
+  readonly name?: string;
+  readonly model?: string;
+  /**
+   * An earlier session of the profile's CLI in the Workspace's folder, to
+   * go on with instead of starting afresh: a past-session row of the picker
+   * (`pane tab new --choose`).
+   */
+  readonly resume?: string;
+}
 
 /** One `pane` or `term` line, read. */
 export type PaneRequest =
@@ -148,21 +218,61 @@ export type PaneRequest =
       readonly of: PaneSelector;
       readonly size?: SizeSpec;
       readonly focus: boolean;
-      readonly resident: NewResident;
+      /** The new pane and `of` are bound (`unitOf`, `model/layoutTree.ts`). */
+      readonly bound?: true;
+      readonly page: NewPage;
     }
   | {
       readonly kind: "tab-new";
       readonly focus: boolean;
-      readonly resident: NewResident & { readonly kind: "terminal" };
+      readonly page: NewPage;
+    }
+  | { readonly kind: "tab-rename"; readonly name: string }
+  | {
+      /** A tab's terminals take what is typed in any one of them, or stop. */
+      readonly kind: "broadcast";
+      readonly to: BroadcastWord;
+      /** The tab, 1 first; absent: the one on screen. */
+      readonly tab?: number;
     }
   | { readonly kind: "tab-select"; readonly tab: number | "next" | "prev" }
-  | { readonly kind: "tab-move"; readonly to: number }
+  | { readonly kind: "tab-move"; readonly to: number | "next" | "prev" }
+  | {
+      /** All of tab `tab` (1 first) into another: its panes as they are. */
+      readonly kind: "tab-join";
+      readonly tab: number;
+      readonly side: Direction;
+      /** Beside this pane; absent: along that whole side of the tab on screen. */
+      readonly of?: PaneSelector;
+    }
   | { readonly kind: "focus"; readonly pane: PaneSelector }
+  /** The keyboard to a pane the person picks among every tab's (`--choose`). */
+  | { readonly kind: "focus-choose" }
+  /** A pane into a tab the person picks (`--choose`). */
+  | { readonly kind: "move-choose"; readonly pane: PaneSelector }
   | { readonly kind: "go"; readonly direction: Direction }
   | {
       readonly kind: "move";
       readonly pane: PaneSelector;
-      readonly to: Direction | "new-tab" | { readonly tab: number };
+      readonly to:
+        | Direction
+        | "new-tab"
+        /** Into tab N: beside its focused pane, or along a whole side of it. */
+        | { readonly tab: number; readonly side?: Direction }
+        /** Beside the pane `--of` names, on that side of it. */
+        | { readonly beside: PaneSelector; readonly side: Direction };
+    }
+  | {
+      readonly kind: "swap";
+      readonly pane: PaneSelector;
+      /** The other pane; absent: the next in its split (Vim's `CTRL-W x`). */
+      readonly with?: PaneSelector;
+    }
+  | {
+      readonly kind: "rotate";
+      readonly pane: PaneSelector;
+      /** The first child to the end, not the last to the front (`CTRL-W R`). */
+      readonly reverse: boolean;
     }
   | {
       readonly kind: "resize";
@@ -172,9 +282,36 @@ export type PaneRequest =
     }
   | { readonly kind: "equalize" }
   | { readonly kind: "zoom"; readonly pane: PaneSelector }
-  | { readonly kind: "close"; readonly pane: PaneSelector }
+  | { readonly kind: "detach"; readonly pane: PaneSelector }
+  | {
+      /** A view shows another thing of its kind (a browser view, a web tab). */
+      readonly kind: "switch";
+      readonly pane: PaneSelector;
+      readonly to: string;
+    }
+  | {
+      readonly kind: "close";
+      readonly pane: PaneSelector;
+      /**
+       * Which panes, from the pane named: it alone, its whole tab (`:tabclose`),
+       * or every pane of its kind (`:qa`). All close or
+       * none does.
+       */
+      readonly scope: CloseScope;
+      /** End what it shows even when its kind says that would lose something. */
+      readonly force: boolean;
+      /**
+       * Only what each pane shows ends: what it was opened over is shown
+       * again (an Editor window over a terminal, `:q`).
+       */
+      readonly top: boolean;
+      /**
+       * It alone though bound: its partner stays, an ordinary pane (what
+       * bound the two asks, to undo it: the Markdown preview turned off).
+       */
+      readonly alone: boolean;
+    }
   | { readonly kind: "show"; readonly page: ShownPage; readonly focus: boolean }
-  | { readonly kind: "hide" }
   | {
       readonly kind: "share";
       readonly pane: PaneSelector;
@@ -184,7 +321,8 @@ export type PaneRequest =
   | {
       readonly kind: "answer";
       readonly ask: string;
-      readonly answer: AskAnswer;
+      /** One of the question's own words (`pane asks` lists them). */
+      readonly answer: string;
     }
   | {
       readonly kind: "type";
@@ -274,7 +412,7 @@ const word = (value: string, name: string): Parameter => ({
 const SELECTOR: Schema = {
   type: "string",
   description:
-    "a pane: its id (r…), focused, self, or where it is (left, bottom-right, whole, …; t2/right)",
+    "a pane: its id (r…), focused, self, next, prev, first, last, back, or where it is (left, bottom-right, whole, …; t2/right)",
 };
 const selector = (name = "pane", optional = false): Parameter => ({
   name,
@@ -328,6 +466,14 @@ const KEEP = flag(
   "keep",
   "keep the pane, with its last screen and exit status, once its command ends",
 );
+/** A new Agent's start (`--kind agent`), as `agent new` takes it. */
+const AGENT_START = [
+  flag("profile", "a new Agent's profile, as 'agent new --profile'", STRING),
+  flag("gui", "a new Agent in DevHub's conversation view"),
+  flag("tui", "a new Agent in a terminal"),
+  flag("name", "a new Agent's name, as 'agent new --name'", STRING),
+  flag("model", "a new Agent's model, as 'agent new --model'", STRING),
+];
 
 /** Every signature with the flags every one takes. */
 const withCommon = (signatures: readonly Signature[]): readonly Signature[] =>
@@ -336,13 +482,29 @@ const withCommon = (signatures: readonly Signature[]): readonly Signature[] =>
     flags: [...(signature.flags ?? []), WORKSPACE],
   }));
 
-const NOT_YET =
-  "(not a pane yet: refused with the reason, docs/decisions/layout.md)";
+const KIND = flag(
+  "kind",
+  "what goes there: terminal (the default), agent (its start: --profile, --gui/--tui, --name, --model; else the person is asked), editor (a window: --buffer), browser, page, group or board",
+  enumOf(PAGE_KINDS),
+);
+const BUFFER = flag(
+  "buffer",
+  "a new Editor window's buffer, by its number (:ls); default: the one of the window it is split from",
+  { type: "number", integer: true, minimum: 1 },
+);
+const CHOOSE = flag(
+  "choose",
+  "ask the person what goes there: the picker (answerable with 'pane answer')",
+);
+const SAME = flag(
+  "same",
+  "another like the pane it is made from, as its kind defines it: a terminal in the same folder, a window on the same buffer, an Agent of the same profile, a browser at the same address, the same shared page",
+);
 
 export const PANE_DECLARATION: CommandDeclaration = {
   name: PANE_COMMAND,
   title: "A Workspace's panes: list, split, tabs, focus, move, resize, close",
-  category: "ペイン",
+  category: "ペーン",
   needs: "nothing",
   signatures: withCommon([
     {
@@ -360,18 +522,34 @@ export const PANE_DECLARATION: CommandDeclaration = {
         flag("of", "beside this pane (default: focused)", SELECTOR),
         flag("size", "the new pane's size: 40 (cells) or 30%", STRING),
         FOCUS,
+        flag(
+          "bound",
+          "bound to the pane it is made beside: the two close, move and swap as one",
+        ),
         CWD,
         KEEP,
-        flag("editor", `a file in the Editor ${NOT_YET}`, STRING),
-        flag("browser", `a page in the browser ${NOT_YET}`, STRING),
-        flag("agent", `an Agent's conversation ${NOT_YET}`, STRING),
-        flag("page", `an extension's page ${NOT_YET}`, STRING),
+        KIND,
+        BUFFER,
+        CHOOSE,
+        SAME,
+        ...AGENT_START,
       ],
     },
     {
-      title: "A new tab with a terminal",
+      title: "A new tab, a terminal unless --kind or --choose says",
       positionals: [literal("tab"), word("new", "which"), command(true)],
-      flags: [FOCUS, CWD, KEEP],
+      flags: [FOCUS, CWD, KEEP, KIND, BUFFER, CHOOSE, SAME, ...AGENT_START],
+    },
+    {
+      title: "Name the tab on screen (empty: its pane's label again)",
+      positionals: [
+        literal("tab"),
+        word("rename", "which"),
+        {
+          ...text("name", "the name; none: its pane's label again"),
+          optional: true,
+        },
+      ],
     },
     {
       title: "Show the next or the previous tab",
@@ -391,7 +569,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title: "Move the tab on screen to place N",
+      title: "Move the tab on screen to pane N",
       positionals: [
         literal("tab"),
         word("move", "which"),
@@ -399,8 +577,32 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
+      title: "Move the tab on screen one pane on or back",
+      positionals: [
+        literal("tab"),
+        word("move", "which"),
+        { name: "to", schema: enumOf(["next", "prev"]) },
+      ],
+    },
+    {
+      title:
+        "Put all of tab N into the tab on screen, along that side of it (--of: on that side of the pane named)",
+      positionals: [
+        literal("tab"),
+        word("join", "which"),
+        { name: "tab", schema: { type: "number", integer: true, minimum: 1 } },
+        { name: "side", schema: enumOf(DIRECTIONS) },
+      ],
+      flags: [flag("of", "the pane it goes beside, on that side", STRING)],
+    },
+    {
       title: "Give a pane the keyboard",
       positionals: [literal("focus"), selector()],
+    },
+    {
+      title: "Give the keyboard to a pane the person picks, of any tab",
+      positionals: [literal("focus")],
+      flags: [CHOOSE],
     },
     {
       title: "Give the keyboard to the pane beside the focused one",
@@ -410,12 +612,22 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title: "Move a pane to an edge of its tab, or to a tab of its own",
+      title:
+        "Move a pane to an edge of its tab (--of: to that side of the pane named; --tab: to that edge of tab N), or to a tab of its own",
       positionals: [
         literal("move"),
         selector(),
         { name: "to", schema: enumOf([...DIRECTIONS, "new-tab"]) },
       ],
+      flags: [
+        flag("of", "the pane it goes beside, on that side", STRING),
+        flag("tab", "the tab whose edge it goes to (1 first)", STRING),
+      ],
+    },
+    {
+      title: "Move a pane into a tab the person picks",
+      positionals: [literal("move"), selector()],
+      flags: [CHOOSE],
     },
     {
       title: "Move a pane into tab N",
@@ -425,6 +637,18 @@ export const PANE_DECLARATION: CommandDeclaration = {
         word("tab", "into"),
         { name: "tab", schema: { type: "number", integer: true, minimum: 1 } },
       ],
+    },
+    {
+      title:
+        "Swap a pane with another (--with), or with the next one in its split",
+      positionals: [literal("swap"), selector()],
+      flags: [flag("with", "the pane it swaps with", STRING)],
+    },
+    {
+      title:
+        "Rotate the split that holds a pane: each child one pane on (--reverse: back)",
+      positionals: [literal("rotate"), selector("pane", true)],
+      flags: [flag("reverse", "the first child to the end instead")],
     },
     {
       title: "Size a pane: --width and --height take 40, +5, -5 or 30%",
@@ -439,12 +663,61 @@ export const PANE_DECLARATION: CommandDeclaration = {
       positionals: [literal("equalize")],
     },
     {
+      title:
+        "Show another of the Workspace's things of its kind in a pane (a browser view: a web tab, by its id)",
+      positionals: [
+        literal("switch"),
+        selector(),
+        text("to", "the thing's id"),
+      ],
+    },
+    {
+      title:
+        "Make what a pane shows over another thing a pane of its own, to the right",
+      positionals: [literal("detach"), selector("pane", true)],
+    },
+    {
+      title:
+        "Broadcast: what the person types in one terminal of a tab goes to every terminal of it (on, off, toggle; --tab N, else the tab on screen)",
+      positionals: [
+        literal("broadcast"),
+        { name: "to", schema: enumOf(BROADCAST_WORDS) },
+      ],
+      flags: [
+        flag("tab", "the tab, 1 first (none: the tab on screen)", {
+          type: "number",
+          integer: true,
+          minimum: 1,
+        }),
+      ],
+    },
+    {
       title: "Fill the tab with a pane, or put it back",
       positionals: [literal("zoom"), selector("pane", true)],
     },
     {
-      title: "Close a pane (its program ends)",
+      title:
+        "Close a pane (what it owns ends; refused while that would lose something, unless --force)",
       positionals: [literal("close"), selector()],
+      flags: [
+        flag(
+          "force",
+          "close it even while what it shows would lose something (a program running, an unsaved buffer, an Agent's turn)",
+        ),
+        flag(
+          "scope",
+          "which panes: pane (it alone, the default), tab (its tab), kind (every pane of its kind)",
+          enumOf(CLOSE_SCOPES),
+        ),
+        flag(
+          "top",
+          "end only what it shows: what it was opened over comes back (an editor opened over a terminal by 'devhub <file>'); a pane with nothing under closes",
+        ),
+        flag(
+          "alone",
+          "close it alone though it is bound to another pane, which stays as an ordinary pane",
+        ),
+      ],
     },
     {
       title: "Show the Workspace's terminal, browser or Editor",
@@ -453,10 +726,6 @@ export const PANE_DECLARATION: CommandDeclaration = {
         { name: "page", schema: enumOf(SHOWN_PAGES) },
       ],
       flags: [FOCUS],
-    },
-    {
-      title: "Hide the right area (what is in it runs on)",
-      positionals: [literal("hide")],
     },
     {
       title: "Let an Agent run and stop things in one of your panes",
@@ -469,11 +738,11 @@ export const PANE_DECLARATION: CommandDeclaration = {
     },
     {
       title:
-        "Answer a waiting question: once, pane (this Agent, this pane) or deny",
+        "Answer a waiting question with one of its words ('pane asks' lists them: once, pane, deny; a kind for the picker)",
       positionals: [
         literal("answer"),
         { name: "ask", schema: STRING },
-        { name: "answer", schema: enumOf(ANSWERS) },
+        { name: "answer", schema: STRING },
       ],
     },
   ]),
@@ -482,7 +751,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
 export const TERM_DECLARATION: CommandDeclaration = {
   name: TERM_COMMAND,
   title: "The terminal in a pane: type, keys, capture, wait, run, signal",
-  category: "ペイン",
+  category: "ペーン",
   needs: "nothing",
   signatures: withCommon([
     {
@@ -595,7 +864,7 @@ export function workspaceOf(invocation: Invocation): string | undefined {
 }
 
 /** What a terminal in a new pane runs, from the flags `split`, `tab new` and `run` share. */
-function terminal(invocation: Invocation): NewResident & { kind: "terminal" } {
+function terminal(invocation: Invocation): NewPage & { kind: "terminal" } {
   const cwd = invocation.flags.cwd;
   return {
     kind: "terminal",
@@ -603,6 +872,70 @@ function terminal(invocation: Invocation): NewResident & { kind: "terminal" } {
     ...(typeof cwd === "string" ? { cwd } : {}),
     keep: invocation.flags.keep === true,
   };
+}
+
+/** A new Agent's start from its flags; undefined when none is given. */
+function agentStart(
+  invocation: Invocation,
+): AgentStart | { readonly error: string } | undefined {
+  const f = invocation.flags;
+  if (f.gui === true && f.tui === true)
+    return { error: "--gui and --tui: one of them" };
+  const start: AgentStart = {
+    ...(typeof f.profile === "string" ? { profile: f.profile } : {}),
+    ...(f.gui === true ? { presentation: "gui" as const } : {}),
+    ...(f.tui === true ? { presentation: "tui" as const } : {}),
+    ...(typeof f.name === "string" ? { name: f.name } : {}),
+    ...(typeof f.model === "string" ? { model: f.model } : {}),
+  };
+  return Object.keys(start).length === 0 ? undefined : start;
+}
+
+/**
+ * What goes in a new pane (`split`, `tab new`): a terminal unless `--kind`
+ * or `--choose` says; a command, `--cwd` and `--keep` are a terminal's.
+ */
+function newPage(invocation: Invocation): NewPage | { readonly error: string } {
+  const f = invocation.flags;
+  const kind = typeof f.kind === "string" ? (f.kind as PageKind) : undefined;
+  const choose = f.choose === true;
+  const same = f.same === true;
+  if ((choose ? 1 : 0) + (same ? 1 : 0) + (kind === undefined ? 0 : 1) > 1)
+    return {
+      error:
+        "--kind says what goes there, --choose asks and --same takes the pane's own: one of them",
+    };
+  const terminalOnly =
+    words(invocation.arguments.command).length > 0 ||
+    f.cwd !== undefined ||
+    f.keep === true;
+  if (
+    (choose || same || (kind !== undefined && kind !== "terminal")) &&
+    terminalOnly
+  )
+    return {
+      error: `${choose ? "--choose" : same ? "--same" : `--kind ${String(kind)}`} puts no terminal of the line's there: a command, --cwd and --keep are a terminal's`,
+    };
+  const start = agentStart(invocation);
+  if (start !== undefined && "error" in start) return start;
+  if (start !== undefined && kind !== "agent")
+    return {
+      error:
+        "--profile, --gui, --tui, --name and --model start an Agent: they go with --kind agent",
+    };
+  if (f.buffer !== undefined && kind !== "editor")
+    return {
+      error: "--buffer is an Editor window's: it goes with --kind editor",
+    };
+  if (choose) return { kind: "choose" };
+  if (same) return { kind: "same" };
+  if (kind === "editor")
+    return f.buffer === undefined
+      ? { kind }
+      : { kind, buffer: f.buffer as number };
+  if (kind === undefined || kind === "terminal") return terminal(invocation);
+  if (kind === "agent") return start === undefined ? { kind } : { kind, start };
+  return { kind };
 }
 
 /** An invocation of `pane` or `term`, as a request; or why it asks nothing sound. */
@@ -630,52 +963,84 @@ export function paneRequest(invocation: Invocation): Read {
         if (size !== undefined && "error" in size) return size;
         if (size?.kind === "step")
           return { error: "--size is the new pane's size: 40 or 30%" };
-        const others = (["editor", "browser", "agent", "page"] as const).filter(
-          (kind) => f[kind] !== undefined,
-        );
-        if (others.length > 1)
-          return {
-            error: `one thing goes in a pane: ${others.map((kind) => `--${kind}`).join(" and ")}`,
-          };
-        const other = others[0];
-        if (
-          other !== undefined &&
-          (words(a.command).length > 0 ||
-            f.cwd !== undefined ||
-            f.keep === true)
-        )
-          return {
-            error: `--${other} puts no terminal in the pane: a command, --cwd and --keep are a terminal's`,
-          };
+        const page = newPage(invocation);
+        if ("error" in page) return page;
         return {
           kind: "split",
           direction: a.direction as Direction,
           of,
           ...(size === undefined ? {} : { size }),
           focus: f.focus === true,
-          resident:
-            other === undefined
-              ? terminal(invocation)
-              : { kind: other, what: String(f[other]) },
+          ...(f.bound === true ? { bound: true as const } : {}),
+          page,
         };
       }
       case "tab": {
-        if (a.which === "new")
-          return {
-            kind: "tab-new",
-            focus: f.focus === true,
-            resident: terminal(invocation),
-          };
+        if (a.which === "new") {
+          const page = newPage(invocation);
+          if ("error" in page) return page;
+          return { kind: "tab-new", focus: f.focus === true, page };
+        }
+        if (a.which === "rename")
+          return { kind: "tab-rename", name: joined(a.name) };
         if (a.which === "next" || a.which === "prev")
           return { kind: "tab-select", tab: a.which };
-        if (a.which === "move") return { kind: "tab-move", to: a.to as number };
+        if (a.which === "move")
+          return { kind: "tab-move", to: a.to as number | "next" | "prev" };
+        if (a.which === "join") {
+          const of = f.of === undefined ? undefined : sel(f.of);
+          if (of !== undefined && "error" in of)
+            return { error: `--of: ${of.error}` };
+          return {
+            kind: "tab-join",
+            tab: a.tab as number,
+            side: a.side as Direction,
+            ...(of === undefined ? {} : { of }),
+          };
+        }
         return { kind: "tab-select", tab: a.tab as number };
       }
       case "focus":
+        if (a.pane === undefined)
+          return f.choose === true
+            ? { kind: "focus-choose" }
+            : { error: "focus needs a pane, or --choose to pick one" };
         return withPane((pane) => ({ kind: "focus", pane }));
       case "go":
         return { kind: "go", direction: a.direction as Direction };
       case "move":
+        if (a.to === undefined && a.into === undefined)
+          return f.choose === true
+            ? withPane((pane) => ({ kind: "move-choose", pane }))
+            : {
+                error:
+                  "move needs where: an edge, new-tab, 'tab N', or --choose to pick a tab",
+              };
+        if (f.of !== undefined) {
+          if (a.into === "tab" || a.to === "new-tab")
+            return { error: "--of goes with a side: left, right, up or down" };
+          if (f.tab !== undefined)
+            return { error: "--of names a pane and --tab a tab: give one" };
+          const beside = readSelector(String(f.of));
+          if ("error" in beside) return { error: `--of: ${beside.error}` };
+          return withPane((pane) => ({
+            kind: "move",
+            pane,
+            to: { beside, side: a.to as Direction },
+          }));
+        }
+        if (f.tab !== undefined) {
+          const tab = Number(f.tab);
+          if (a.into === "tab" || a.to === "new-tab")
+            return { error: "--tab goes with a side: left, right, up or down" };
+          if (!Number.isInteger(tab) || tab < 1)
+            return { error: "--tab: a tab's number, 1 first" };
+          return withPane((pane) => ({
+            kind: "move",
+            pane,
+            to: { tab, side: a.to as Direction },
+          }));
+        }
         return withPane((pane) => ({
           kind: "move",
           pane,
@@ -684,6 +1049,31 @@ export function paneRequest(invocation: Invocation): Read {
               ? { tab: a.tab as number }
               : (a.to as Direction | "new-tab"),
         }));
+      case "swap": {
+        let other: PaneSelector | undefined;
+        if (f.with !== undefined) {
+          const read = readSelector(String(f.with));
+          if ("error" in read) return { error: `--with: ${read.error}` };
+          other = read;
+        }
+        return withPane((pane) => ({
+          kind: "swap",
+          pane,
+          ...(other === undefined ? {} : { with: other }),
+        }));
+      }
+      case "rotate":
+        return a.pane === undefined
+          ? {
+              kind: "rotate",
+              pane: { kind: "focused" },
+              reverse: f.reverse === true,
+            }
+          : withPane((pane) => ({
+              kind: "rotate",
+              pane,
+              reverse: f.reverse === true,
+            }));
       case "resize": {
         const width =
           f.width === undefined ? undefined : readSize(String(f.width));
@@ -704,20 +1094,41 @@ export function paneRequest(invocation: Invocation): Read {
       }
       case "equalize":
         return { kind: "equalize" };
+      case "broadcast":
+        return {
+          kind: "broadcast",
+          to: a.to as BroadcastWord,
+          ...(typeof f.tab === "number" ? { tab: f.tab } : {}),
+        };
       case "zoom":
         return a.pane === undefined
           ? { kind: "zoom", pane: { kind: "focused" } }
           : withPane((pane) => ({ kind: "zoom", pane }));
+      case "switch":
+        return withPane((pane) => ({
+          kind: "switch",
+          pane,
+          to: joined(a.to),
+        }));
+      case "detach":
+        return a.pane === undefined
+          ? { kind: "detach", pane: { kind: "focused" } }
+          : withPane((pane) => ({ kind: "detach", pane }));
       case "close":
-        return withPane((pane) => ({ kind: "close", pane }));
+        return withPane((pane) => ({
+          kind: "close",
+          pane,
+          scope: (f.scope as CloseScope | undefined) ?? "pane",
+          force: f.force === true,
+          top: f.top === true,
+          alone: f.alone === true,
+        }));
       case "show":
         return {
           kind: "show",
           page: a.page as ShownPage,
           focus: f.focus === true,
         };
-      case "hide":
-        return { kind: "hide" };
       case "share": {
         if (typeof f.with !== "string")
           return { error: "share needs --with <agent>: the Agent it is for" };
@@ -727,11 +1138,7 @@ export function paneRequest(invocation: Invocation): Read {
       case "asks":
         return { kind: "asks" };
       case "answer":
-        return {
-          kind: "answer",
-          ask: String(a.ask),
-          answer: a.answer as AskAnswer,
-        };
+        return { kind: "answer", ask: String(a.ask), answer: String(a.answer) };
     }
     return { error: `pane has no ${action}` };
   }
@@ -802,7 +1209,7 @@ export function paneRequest(invocation: Invocation): Read {
       }));
     }
     case "run": {
-      const resident = terminal(invocation);
+      const page = terminal(invocation);
       if (f.detach === true && f.timeout !== undefined)
         return {
           error:
@@ -810,9 +1217,9 @@ export function paneRequest(invocation: Invocation): Read {
         };
       return {
         kind: "run",
-        command: resident.command,
-        ...(resident.cwd === undefined ? {} : { cwd: resident.cwd }),
-        keep: resident.keep || f.detach === true,
+        command: page.command,
+        ...(page.cwd === undefined ? {} : { cwd: page.cwd }),
+        keep: page.keep || f.detach === true,
         detach: f.detach === true,
         timeoutSeconds:
           (f.timeout as number | undefined) ?? DEFAULT_WAIT_SECONDS,
@@ -830,7 +1237,7 @@ export function paneRequest(invocation: Invocation): Read {
 
 // --- where a pane is ------------------------------------------------------
 
-/** A pane's place in its tab, in cells from the top left. */
+/** A pane's rectangle in its tab, in cells from the top left. */
 export interface PaneRect {
   readonly left: number;
   readonly top: number;
@@ -877,11 +1284,106 @@ export function paneWhere(pane: PaneRect, tab: readonly PaneRect[]): string {
   return words.join("-");
 }
 
-/** A new resident's id: `r` and eight of `a-z0-9`. */
-export function mintResidentId(random: () => number = Math.random): string {
+/** A new page's id: `r` and eight of `a-z0-9`. */
+export function mintPageId(random: () => number = Math.random): string {
   const letters = "abcdefghijklmnopqrstuvwxyz0123456789";
   let id = "r";
   for (let i = 0; i < 8; i++)
     id += letters[Math.floor(random() * letters.length)];
   return id;
+}
+
+// --- the Editor's commands that are every pane's --------------------------
+
+/**
+ * The Editor's ex commands that are every pane's
+ * (`docs/keybindings.md`, "Three ways to open"), by name: typed in an
+ * Editor they are the Editor's (its count, its file argument); where no
+ * Editor has the keys, DevHub runs these `pane` words on the focused pane
+ * (`CommandDeclaration.pane`, `whoRuns`). `force`: `!` adds `--force`.
+ */
+export const PANE_EX: Readonly<
+  Record<string, { readonly words: readonly string[]; readonly force?: true }>
+> = {
+  split: { words: ["split", "down", "--same", "--focus"] },
+  vsplit: { words: ["split", "right", "--same", "--focus"] },
+  tabnew: { words: ["tab", "new", "--same", "--focus"] },
+  close: { words: ["close", "focused"], force: true },
+  quit: { words: ["close", "focused"], force: true },
+  tabclose: { words: ["close", "focused", "--scope", "tab"], force: true },
+  terminal: { words: ["split", "down", "--focus"] },
+  tabnext: { words: ["tab", "next"] },
+  tabprevious: { words: ["tab", "prev"] },
+};
+
+// --- default keys ---------------------------------------------------------
+
+/**
+ * DevHub's default keys for `pane` lines (`docs/keybindings.md`, "The
+ * prefix"): bindings like any other (`[[keybindings]]` replaces or removes
+ * them), their args read against the same declarations as the `:` line and
+ * `devhub --tell pane`. Each is one key after the prefix, the same
+ * whatever kind of pane has the keyboard: `h j k l` go, `H J K L` move the
+ * pane to an edge, `v s c` open "the same" right, below, in a new tab,
+ * `V S C` ask what opens there, and the rest arrange.
+ *
+ * Close (`<D-q>x`), rename (`<D-q>r`) and the next and previous tab
+ * (`<D-q>n`, `<D-q>p`) are DevHub's commands that act on what has the
+ * focus (`model/commands.ts`), not lines of their own.
+ */
+export const PANE_DEFAULT_KEYS: readonly {
+  readonly keys: string;
+  readonly command: PaneCommandName;
+  readonly args: readonly string[];
+}[] = (() => {
+  const vim: readonly [string, Direction][] = [
+    ["h", "left"],
+    ["j", "down"],
+    ["k", "up"],
+    ["l", "right"],
+  ];
+  const pane = (keys: string, ...args: string[]) => ({
+    keys: `<D-q>${keys}`,
+    command: PANE_COMMAND as PaneCommandName,
+    args,
+  });
+  return [
+    ...vim.map(([key, direction]) => pane(key, "go", direction)),
+    ...vim.map(([key, direction]) =>
+      pane(key.toUpperCase(), "move", "focused", direction),
+    ),
+    pane("v", "split", "right", "--same", "--focus"),
+    pane("s", "split", "down", "--same", "--focus"),
+    pane("V", "split", "right", "--choose", "--focus"),
+    pane("S", "split", "down", "--choose", "--focus"),
+    pane("c", "tab", "new", "--same", "--focus"),
+    pane("C", "tab", "new", "--choose", "--focus"),
+    pane("N", "tab", "move", "next"),
+    pane("P", "tab", "move", "prev"),
+    pane("X", "close", "focused", "--scope", "tab"),
+    pane("z", "zoom"),
+    pane("T", "move", "focused", "new-tab"),
+    pane("o", "focus", "next"),
+    pane("w", "focus", "--choose"),
+    pane("m", "move", "focused", "--choose"),
+    pane("=", "equalize"),
+    pane("<Left>", "resize", "focused", "--width", "-5"),
+    pane("<Right>", "resize", "focused", "--width", "+5"),
+    pane("<Up>", "resize", "focused", "--height", "+5"),
+    pane("<Down>", "resize", "focused", "--height", "-5"),
+    pane("<D-x>", "swap", "focused"),
+    pane("<D-o>", "rotate"),
+    pane("<M-o>", "rotate", "--reverse"),
+  ];
+})();
+
+/**
+ * The words of the `pane` line the default key `key` after the prefix
+ * runs: what a control that does what the key does dispatches (the tab
+ * strip's new tab is `C`), so the two are one line, stated once.
+ */
+export function paneKeyWords(key: string): readonly string[] {
+  const bound = PANE_DEFAULT_KEYS.find((one) => one.keys === `<D-q>${key}`);
+  if (bound === undefined) throw new Error(`no default pane key ${key}`);
+  return bound.args;
 }

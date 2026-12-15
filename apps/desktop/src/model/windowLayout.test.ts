@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   keyboardChild,
-  contentRect,
-  terminalExtent,
-  terminalSeam,
-  SIDE_STRIP_HEIGHT,
-  belowChrome,
   agentsRect,
-  orchestratorBoardWidth,
   chromeVariables,
   sidebarColumnWidth,
   sidebarOverlayHolds,
@@ -18,15 +12,28 @@ import {
   trafficLightPosition,
   windowRegions,
   workbenchRect,
-  conversationsRect,
-  boardTerminalRect,
-  ORCHESTRATOR_BOARD_HEADER,
-  BOARD_SEAM,
   type LayoutInput,
   type TooltipPlacement,
   type LayoutState,
-  onScreenWorkspaceTerminal,
+  type TreeEntry,
+  onScreenTree,
+  TAB_STRIP_HEIGHT,
+  PANE_SEAM,
+  PANE_INSET,
+  treePanes,
+  statusBarRect,
+  statusPage,
+  STATUS_BAR_HEIGHT,
 } from "./windowLayout.js";
+import {
+  focus,
+  newTab,
+  single,
+  split,
+  takeRendering,
+  zoom,
+  type WorkspaceLayout,
+} from "./layoutTree.js";
 
 const WINDOW = { width: 1440, height: 900 };
 
@@ -41,11 +48,16 @@ function state(overrides: Partial<LayoutState> = {}): LayoutState {
   };
 }
 
+/** A Workspace's tree in the window, nothing laid out in it. */
+function tree(editorKey: string): TreeEntry {
+  return { editorKey, workspaceId: `ws${editorKey}` };
+}
+
 function input(overrides: Partial<LayoutInput> = {}): LayoutInput {
   return {
     windowSize: WINDOW,
     state: state(),
-    workspaceTerminals: ["/a", "/b"],
+    trees: [tree("/a"), tree("/b")],
     picker: false,
     ...overrides,
   };
@@ -55,19 +67,19 @@ const kinds = (children: ReturnType<typeof windowRegions>) =>
   children.map((child) => child.identity.kind);
 
 describe("the rectangle the editor is laid into", () => {
-  it("is the content area minus the sidebar and the bar", () => {
+  it("is the content area minus the sidebar, the bar and the status bar", () => {
     expect(workbenchRect(WINDOW, state())).toEqual({
       x: 248,
-      y: 33,
+      y: 32,
       width: 1192,
-      height: 867,
+      height: 844,
     });
   });
 
-  it("gives the whole height back when there is no bar of DevHub's own", () => {
+  it("gives the height back, down to the status bar, when there is no bar of DevHub's own", () => {
     const rect = workbenchRect(WINDOW, state({ titleBar: "hidden" }));
     expect(rect.y).toBe(0);
-    expect(rect.height).toBe(900);
+    expect(rect.height).toBe(900 - STATUS_BAR_HEIGHT);
   });
 
   it("follows the sidebar's width without anything measuring it", () => {
@@ -105,16 +117,6 @@ describe("the rectangle the editor is laid into", () => {
       ),
     ).toBe(76);
   });
-
-  it("is the leading share of the area in a split, minus the seam", () => {
-    const rect = workbenchRect(
-      WINDOW,
-      state({ surface: { kind: "split", editorKey: "/a", ratio: 0.5 } }),
-    );
-    expect(rect.x).toBe(248);
-    // Half of the area less the seam's one pixel, its line.
-    expect(rect.width).toBe(596);
-  });
 });
 
 describe("the child list", () => {
@@ -137,8 +139,8 @@ describe("the child list", () => {
         "sidebar",
         "agents",
         "conversations",
-        "workspaceTerminal",
-        "workspaceTerminal",
+        "tree",
+        "tree",
       ]);
     }
   });
@@ -146,11 +148,11 @@ describe("the child list", () => {
   it("holds exactly one visible editor when a Workspace is selected", () => {
     const children = windowRegions(input());
     const visible = children.filter(
-      (child) => child.identity.kind === "workspaceTerminal" && child.visible,
+      (child) => child.identity.kind === "tree" && child.visible,
     );
     expect(visible).toHaveLength(1);
     expect(visible[0]?.identity).toEqual({
-      kind: "workspaceTerminal",
+      kind: "tree",
       editorKey: "/a",
     });
   });
@@ -159,12 +161,10 @@ describe("the child list", () => {
     const children = windowRegions(
       input({ state: state({ surface: { kind: "editor", editorKey: "/b" } }) }),
     );
-    const editors = children.filter(
-      (child) => child.identity.kind === "workspaceTerminal",
-    );
+    const editors = children.filter((child) => child.identity.kind === "tree");
     expect(editors.map((child) => child.identity)).toEqual([
-      { kind: "workspaceTerminal", editorKey: "/a" },
-      { kind: "workspaceTerminal", editorKey: "/b" },
+      { kind: "tree", editorKey: "/a" },
+      { kind: "tree", editorKey: "/b" },
     ]);
     expect(editors.map((child) => child.visible)).toEqual([false, true]);
   });
@@ -177,41 +177,41 @@ describe("the child list", () => {
       const children = windowRegions(input({ state: state({ surface }) }));
       expect(
         children.filter(
-          (child) =>
-            child.identity.kind === "workspaceTerminal" && child.visible,
+          (child) => child.identity.kind === "tree" && child.visible,
         ),
       ).toHaveLength(0);
       // The views stay in the list, and stay sized: this is the Agent
       // covering the editor, not the editor going away.
       expect(
-        children.filter((child) => child.identity.kind === "workspaceTerminal"),
+        children.filter((child) => child.identity.kind === "tree"),
       ).toHaveLength(2);
     }
   });
 
   it("sizes every editor, shown or not", () => {
     const children = windowRegions(input());
-    const editors = children.filter(
-      (child) => child.identity.kind === "workspaceTerminal",
-    );
+    const editors = children.filter((child) => child.identity.kind === "tree");
     expect(
       new Set(editors.map((child) => JSON.stringify(child.rect))).size,
     ).toBe(1);
   });
 
-  it("keeps the order shell < Sidebar < Agents < right areas < terminals < Editors in every arrangement", () => {
+  it("keeps the order shell < Sidebar < Agents < trees and pages < Editors in every arrangement", () => {
     const W = "w";
     const arrangements: readonly LayoutInput[] = [
       input(),
       input({ picker: true }),
       input({ state: state({ surface: { kind: "agent" } }) }),
-      input({ workspaceTerminals: [] }),
+      input({ trees: [] }),
+      input({ state: state({ surface: { kind: "agent" } }), editors: [W] }),
       input({
-        state: state({
-          surface: { kind: "agent" },
-          side: { workspaceId: W, share: 0.4, tab: "editor" },
-        }),
-        sides: [W],
+        trees: [
+          {
+            editorKey: "/a",
+            workspaceId: W,
+            layout: single({ id: "e1", of: "editor", page: "1" }),
+          },
+        ],
         editors: [W],
       }),
     ];
@@ -220,11 +220,10 @@ describe("the child list", () => {
       sidebar: 1,
       agents: 2,
       conversations: 3,
-      side: 4,
-      workspaceTerminal: 5,
-      editor: 6,
-      browserPage: 7,
-      picker: 7,
+      tree: 4,
+      page: 4,
+      editor: 5,
+      picker: 6,
     } as const;
     for (const arrangement of arrangements) {
       const order = kinds(windowRegions(arrangement));
@@ -241,22 +240,9 @@ describe("the child list", () => {
 describe("where the keyboard goes", () => {
   it("goes to the editor on screen", () => {
     expect(keyboardChild(input())).toEqual({
-      kind: "workspaceTerminal",
+      kind: "tree",
       editorKey: "/a",
     });
-  });
-
-  it("goes to the Agent beside an editor, not to the editor", () => {
-    expect(
-      keyboardChild(
-        input({
-          state: state({
-            surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-            keyboard: "agents",
-          }),
-        }),
-      ),
-    ).toEqual({ kind: "agents" });
   });
 
   it("goes to the Sidebar when the Sidebar is what was asked for", () => {
@@ -287,100 +273,25 @@ describe("where the keyboard goes", () => {
   });
 });
 
-describe("a GUI Agent's conversation, in a view of its own", () => {
-  const child = (
-    children: ReturnType<typeof windowRegions>,
-    kind: "agents" | "conversations",
-  ) => children.find((one) => one.identity.kind === kind)!;
-
-  it("is drawn over the Agents' rectangle in place of the Agents view, and has the keys", () => {
+describe("the conversations region", () => {
+  it("is never drawn: every Agent is at its pane, the leader in the Orchestrator row's locked tab", () => {
     for (const surface of [
-      { kind: "agent" } as const,
-      { kind: "split", editorKey: "/a", ratio: 0.5 } as const,
-    ]) {
-      const gui = input({
-        state: state({ surface, keyboard: "agents", conversation: "whole" }),
-      });
-      const children = windowRegions(gui);
-      expect(child(children, "conversations")).toEqual({
-        identity: { kind: "conversations" },
-        rect: agentsRect(WINDOW, gui.state),
-        visible: true,
-      });
-      // Sized all the same, so a terminal Agent shown next is not a reflow.
-      expect(child(children, "agents")).toEqual({
-        identity: { kind: "agents" },
-        rect: agentsRect(WINDOW, gui.state),
-        visible: false,
-      });
-      expect(keyboardChild(gui)).toEqual({ kind: "conversations" });
+      { kind: "agent" },
+      { kind: "editor", editorKey: "/a" },
+      { kind: "none" },
+    ] as const) {
+      const regions = windowRegions(input({ state: state({ surface }) }));
+      expect(
+        regions.find((one) => one.identity.kind === "conversations")?.visible,
+      ).toBe(false);
     }
-  });
-
-  it("is not drawn for a terminal Agent, nor with no Agent on screen", () => {
-    const terminal = input({
-      state: state({ surface: { kind: "agent" }, keyboard: "agents" }),
-    });
-    expect(child(windowRegions(terminal), "conversations").visible).toBe(false);
-    expect(child(windowRegions(terminal), "agents").visible).toBe(true);
-    expect(keyboardChild(terminal)).toEqual({ kind: "agents" });
-    const editor = input({ state: state({ conversation: "whole" }) });
-    expect(child(windowRegions(editor), "conversations").visible).toBe(false);
-    expect(keyboardChild(editor)).toEqual({
-      kind: "workspaceTerminal",
-      editorKey: "/a",
-    });
-  });
-
-  it("stands right of the Orchestrator's board, which the Agents view still draws", () => {
-    const board = input({
-      state: state({
-        surface: { kind: "agent" },
-        keyboard: "agents",
-        conversation: "beside-board",
-      }),
-    });
-    const children = windowRegions(board);
-    const agents = child(children, "agents");
-    const conversations = child(children, "conversations");
-    expect(agents.visible).toBe(true);
-    expect(conversations.visible).toBe(true);
-    const width = orchestratorBoardWidth(agents.rect.width);
-    expect(conversations.rect).toEqual({
-      ...agents.rect,
-      x: agents.rect.x + width,
-      width: agents.rect.width - width,
-    });
-    // Above the Agents view, which it covers the right of.
-    expect(children.indexOf(conversations)).toBeGreaterThan(
-      children.indexOf(agents),
-    );
-    expect(keyboardChild(board)).toEqual({ kind: "conversations" });
-  });
-
-  it("says the board's width as its stylesheet does: its share (72% by default), never under 380, always 320 left for the conversation", () => {
-    expect(orchestratorBoardWidth(1000)).toBe(680);
-    expect(orchestratorBoardWidth(1000, 0.5)).toBe(500);
-    // The conversation keeps its 320.
-    expect(orchestratorBoardWidth(1000, 0.85)).toBe(680);
-    // The board keeps its 380, the conversation gives way.
-    expect(orchestratorBoardWidth(600)).toBe(380);
-    expect(orchestratorBoardWidth(2000, 0.3)).toBe(600);
-  });
-
-  it("follows the share the layout state carries, the conversation beside the board", () => {
-    const beside = state({
-      surface: { kind: "agent" },
-      keyboard: "agents",
-      conversation: "beside-board",
-      boardShare: 0.5,
-    });
-    const rect = conversationsRect(WINDOW, beside);
-    const agents = agentsRect(WINDOW, beside);
-    expect(rect.x - agents.x).toBe(orchestratorBoardWidth(agents.width, 0.5));
-    expect(rect.width).toBe(
-      agents.width - orchestratorBoardWidth(agents.width, 0.5),
-    );
+    expect(
+      keyboardChild(
+        input({
+          state: state({ surface: { kind: "agent" }, keyboard: "agents" }),
+        }),
+      ),
+    ).toEqual({ kind: "agents" });
   });
 });
 
@@ -388,9 +299,9 @@ describe("the Sidebar and the Agents as children of their own", () => {
   it("gives the Sidebar the leading column under the bar", () => {
     expect(sidebarRect(WINDOW, state())).toEqual({
       x: 0,
-      y: 33,
+      y: 32,
       width: 248,
-      height: 867,
+      height: 868,
     });
   });
 
@@ -424,7 +335,7 @@ describe("the Sidebar and the Agents as children of their own", () => {
   it("is always in the window, in every arrangement", () => {
     for (const arrangement of [
       input(),
-      input({ workspaceTerminals: [] }),
+      input({ trees: [] }),
       input({ state: state({ surface: { kind: "none" } }) }),
       input({ picker: true }),
     ]) {
@@ -435,24 +346,10 @@ describe("the Sidebar and the Agents as children of their own", () => {
   it("gives the Agents the whole content area when one covers it", () => {
     expect(agentsRect(WINDOW, state({ surface: { kind: "agent" } }))).toEqual({
       x: 248,
-      y: 33,
+      y: 32,
       width: 1192,
-      height: 867,
+      height: 844,
     });
-  });
-
-  it("gives the Agents the trailing share of a split, past the seam", () => {
-    const split = state({
-      surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-    });
-    const workbench = workbenchRect(WINDOW, split);
-    const agents = agentsRect(WINDOW, split);
-    // The seam belongs to neither: it is drawn on the window's own page,
-    // in the one pixel of the content area no child view covers — its
-    // line, and nothing else, so both are flush against it
-    // (project-items#190).
-    expect(agents.x - (workbench.x + workbench.width)).toBe(1);
-    expect(workbench.width + 1 + agents.width).toBe(1192);
   });
 
   it("draws exactly one of the Agents and an editor for a selection", () => {
@@ -460,22 +357,12 @@ describe("the Sidebar and the Agents as children of their own", () => {
       windowRegions(arrangement)
         .filter((child) => child.visible)
         .map((child) => child.identity.kind)
-        .filter((kind) => kind === "workspaceTerminal" || kind === "agents");
+        .filter((kind) => kind === "tree" || kind === "agents");
 
-    expect(onScreen(input())).toEqual(["workspaceTerminal"]);
+    expect(onScreen(input())).toEqual(["tree"]);
     expect(
       onScreen(input({ state: state({ surface: { kind: "agent" } }) })),
     ).toEqual(["agents"]);
-    // A split is the one arrangement with two, and that is what a split is.
-    expect(
-      onScreen(
-        input({
-          state: state({
-            surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-          }),
-        }),
-      ),
-    ).toEqual(["agents", "workspaceTerminal"]);
     expect(
       onScreen(input({ state: state({ surface: { kind: "none" } }) })),
     ).toEqual([]);
@@ -488,7 +375,7 @@ describe("the Sidebar and the Agents as children of their own", () => {
     expect(agents?.visible).toBe(false);
     // The whole content area — the size it will be shown at, so that being
     // shown is not also a resize.
-    expect(agents?.rect).toEqual({ x: 248, y: 33, width: 1192, height: 867 });
+    expect(agents?.rect).toEqual({ x: 248, y: 32, width: 1192, height: 844 });
   });
 });
 
@@ -639,200 +526,74 @@ describe("the title bar and the traffic lights", () => {
     expect(reach).toBeLessThan(span);
   });
 
-  it("starts the content area under the bar and its hairline, and the Sidebar under the bar alone without one", () => {
-    expect(surfaceRect(WINDOW, state()).y).toBe(bar + 1);
-    expect(sidebarRect(WINDOW, state()).y).toBe(bar + 1);
+  it("starts the content area and the Sidebar under the bar, with no line between: one chrome", () => {
+    expect(surfaceRect(WINDOW, state()).y).toBe(bar);
+    expect(sidebarRect(WINDOW, state()).y).toBe(bar);
     expect(sidebarRect(WINDOW, state({ titleBar: "hidden" })).y).toBe(bar);
     expect(surfaceRect(WINDOW, state({ titleBar: "hidden" })).y).toBe(0);
   });
 });
 
-describe("the right area beside a full Agent", () => {
+describe("a Workspace's Editor at its tree's place", () => {
   const W = "11111111-1111-4111-8111-111111111111";
-  const onTerminal = {
-    workspaceId: W,
-    share: 0.4,
-    tab: "terminal",
-    terminalKey: "/a",
-  } as const;
-  const onBrowser = {
-    workspaceId: W,
-    share: 0.4,
-    tab: "browser",
-  } as const;
-  const full = state({ surface: { kind: "agent" }, side: onTerminal });
-  const child = (
-    layoutState: LayoutState,
-    kind: "side" | "browserPage" | "workspaceTerminal",
-  ) =>
-    windowRegions(input({ state: layoutState, sides: [W] })).find(
-      (one) =>
-        one.identity.kind === kind &&
-        (kind !== "workspaceTerminal" ||
-          (one.identity as { editorKey: string }).editorKey === "/a"),
+  // An Editor window right of a terminal, the keys in it.
+  const layout = split(
+    single({ id: "t1", of: "terminal" }),
+    "t1",
+    "right",
+    { id: "e1", of: "editor", page: "1" },
+    { focus: true },
+  );
+  const withEditor = (more: Partial<LayoutInput> = {}): LayoutInput =>
+    input({
+      trees: [{ editorKey: "/a", workspaceId: W, layout }],
+      editors: [W],
+      ...more,
+    });
+  const editorOf = (children: ReturnType<typeof windowRegions>) =>
+    children.find((one) => one.identity.kind === "editor");
+
+  it("lays each Editor window as a page at its place, and the page over the whole tree", () => {
+    const children = windowRegions(withEditor());
+    const tree = children.find((one) => one.identity.kind === "tree")!;
+    const window = children.find(
+      (one) => one.identity.kind === "page" && one.identity.of === "editor",
     );
-
-  it("lays a full Agent inside the content, and the area right of it", () => {
-    const area = surfaceRect(WINDOW, full);
-    // Less one seam — its line, one pixel — the area taking 40% of what
-    // is left.
-    const sideWidth = Math.round((area.width - 1) * 0.4);
-    const contentWidth = area.width - 1 - sideWidth;
-    expect(agentsRect(WINDOW, full)).toEqual({ ...area, width: contentWidth });
-    expect(terminalExtent(WINDOW, full)).toEqual(area);
-    expect(terminalSeam(WINDOW, full)).toEqual({
-      ...area,
-      x: area.x + contentWidth,
-      width: 1,
-    });
-    const slot = {
-      x: area.x + contentWidth + 1,
-      y: area.y,
-      width: sideWidth,
-      height: area.height,
-    };
-    expect(child(full, "side")).toMatchObject({ visible: true, rect: slot });
-    // The Workspace's terminal is its editor page, under the strip.
-    expect(child(full, "workspaceTerminal")).toMatchObject({
+    expect(window).toEqual({
+      identity: {
+        kind: "page",
+        workspaceId: W,
+        of: "editor",
+        page: "1",
+      },
+      rect: treePanes(layout, tree.rect)[0]!.panes.get("e1"),
       visible: true,
-      rect: belowChrome(slot, SIDE_STRIP_HEIGHT),
     });
-    // The browser's page is no region: it is the area's slot's
-    // (`shell/side/webviewLayer.ts`).
-    expect(
-      kinds(windowRegions(input({ state: full, sides: [W] }))),
-    ).not.toContain("browserPage");
-  });
-
-  it("on ブラウザ, leaves the page to the area's slot, the terminal hidden", () => {
-    const browsing = state({ surface: { kind: "agent" }, side: onBrowser });
-    expect(child(browsing, "side")).toMatchObject({
+    expect(editorOf(children)).toEqual({
+      identity: { kind: "editor", workspaceId: W },
+      rect: tree.rect,
       visible: true,
-      rect: child(full, "side")!.rect,
     });
-    expect(child(browsing, "browserPage")).toBeUndefined();
-    // The editor page is not there: it is hidden like any other.
-    expect(child(browsing, "workspaceTerminal")?.visible).toBe(false);
-  });
-
-  it("fills the Workspace and is hidden in a split", () => {
-    const full = state({
-      surface: { kind: "editor", editorKey: "/a" },
-      side: onTerminal,
-    });
-    expect(terminalSeam(WINDOW, full)).toBeUndefined();
-    expect(child(full, "side")).toMatchObject({
-      visible: true,
-      rect: surfaceRect(WINDOW, full),
-    });
-    const split = state({
-      surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-      side: onTerminal,
-    });
-    expect(terminalSeam(WINDOW, split)).toBeUndefined();
-    expect(terminalExtent(WINDOW, split)).toBeUndefined();
-    expect(child(split, "side")?.visible).toBe(false);
-  });
-
-  it("is the whole area for the content when hidden", () => {
-    expect(terminalSeam(WINDOW, state())).toBeUndefined();
-    expect(contentRect(WINDOW, state())).toEqual(surfaceRect(WINDOW, state()));
-  });
-
-  it("gives the keyboard to the part of the area that has it", () => {
-    const keys = (
-      part: "terminal" | "page" | "chrome",
-      side = onTerminal as LayoutState["side"],
-    ) =>
-      keyboardChild(
-        input({
-          state: state({
-            surface: { kind: "agent" },
-            side,
-            keyboard: { side: W, part },
-          }),
-          sides: [W],
-        }),
-      );
-    expect(keys("terminal")).toEqual({
-      kind: "workspaceTerminal",
-      editorKey: "/a",
-    });
-    expect(keys("chrome")).toEqual({ kind: "side", workspaceId: W });
-    expect(keys("page", onBrowser)).toEqual({
-      kind: "browserPage",
-      workspaceId: W,
-    });
-    // The page part on ターミナル is the strip's.
-    expect(keys("page")).toEqual({ kind: "side", workspaceId: W });
-    // Its views not made yet: the Agent keeps it.
-    expect(
-      keyboardChild(
-        input({
-          state: state({
-            surface: { kind: "agent" },
-            side: onTerminal,
-            keyboard: { side: W, part: "terminal" },
-          }),
-        }),
-      ),
-    ).toEqual({ kind: "agents" });
-  });
-
-  it("stacks the area over the content's views and under every layer", () => {
-    const order = kinds(windowRegions(input({ state: full, sides: [W] })));
-    expect(order.indexOf("side")).toBeGreaterThan(order.indexOf("agents"));
-    expect(order.lastIndexOf("workspaceTerminal")).toBeGreaterThan(
-      order.indexOf("side"),
+    // Over its windows: what the page draws (a float) is over them.
+    expect(children.indexOf(editorOf(children)!)).toBeGreaterThan(
+      children.indexOf(window!),
     );
   });
 
-  describe("on エディタ", () => {
-    const onEditor = {
+  it("keeps an Editor page whose tree is not mounted hidden, at the content area's size", () => {
+    const children = windowRegions(withEditor({ trees: [] }));
+    expect(editorOf(children)?.visible).toBe(false);
+    expect(editorOf(children)?.rect).toEqual(
+      windowRegions(input()).find((one) => one.identity.kind === "tree")!.rect,
+    );
+  });
+
+  it("gives the keys at a window's place to that window, as to any page", () => {
+    expect(keyboardChild(withEditor())).toEqual({
+      kind: "page",
       workspaceId: W,
-      share: 0.4,
-      tab: "editor",
-    } as const;
-    const editing = state({ surface: { kind: "agent" }, side: onEditor });
-    const editorOf = (layoutState: LayoutState, editors = [W]) =>
-      windowRegions(input({ state: layoutState, sides: [W], editors })).find(
-        (one) => one.identity.kind === "editor",
-      );
-
-    it("lays the Editor page under the strip, above the area's own page", () => {
-      const slot = child(editing, "side")!.rect;
-      expect(editorOf(editing)).toMatchObject({
-        visible: true,
-        rect: belowChrome(slot, SIDE_STRIP_HEIGHT),
-      });
-      const order = kinds(
-        windowRegions(input({ state: editing, sides: [W], editors: [W] })),
-      );
-      expect(order.indexOf("editor")).toBeGreaterThan(order.indexOf("side"));
-    });
-
-    it("keeps the page hidden at the content's size on any other tab", () => {
-      expect(editorOf(full)).toMatchObject({
-        visible: false,
-        rect: surfaceRect(WINDOW, full),
-      });
-    });
-
-    it("gives the page the keys, once it has a view", () => {
-      const keys = (editors: string[]) =>
-        keyboardChild(
-          input({
-            state: state({
-              surface: { kind: "agent" },
-              side: onEditor,
-              keyboard: { side: W, part: "page" },
-            }),
-            sides: [W],
-            editors,
-          }),
-        );
-      expect(keys([W])).toEqual({ kind: "editor", workspaceId: W });
-      expect(keys([])).toEqual({ kind: "side", workspaceId: W });
+      of: "editor",
+      page: "1",
     });
   });
 });
@@ -842,56 +603,34 @@ describe("the editor area's terminal page", () => {
   // editor's rectangle (`docs/terminal-mode.md`).
   const showing = (overrides: Partial<LayoutState> = {}) =>
     input({ state: state(overrides) });
-  const splitTerminal = {
-    kind: "split" as const,
-    editorKey: "/a",
-    ratio: 0.5,
-  };
 
   it("lays the selected Workspace's terminal in the editor's rectangle", () => {
     const children = windowRegions(showing());
     const terminals = children.filter(
-      (child) => child.identity.kind === "workspaceTerminal",
+      (child) => child.identity.kind === "tree",
     );
     expect(terminals.map((child) => [child.identity, child.visible])).toEqual([
-      [{ kind: "workspaceTerminal", editorKey: "/a" }, true],
-      [{ kind: "workspaceTerminal", editorKey: "/b" }, false],
+      [{ kind: "tree", editorKey: "/a" }, true],
+      [{ kind: "tree", editorKey: "/b" }, false],
     ]);
     // Hidden ones are sized too, so coming back is a move, not a reflow.
     for (const child of terminals) {
       expect(child.rect).toEqual(workbenchRect(WINDOW, state()));
     }
     expect(keyboardChild(showing())).toEqual({
-      kind: "workspaceTerminal",
+      kind: "tree",
       editorKey: "/a",
     });
-  });
-
-  it("is the left half of a split, with the Agent beside it", () => {
-    const children = windowRegions(
-      showing({ surface: splitTerminal, keyboard: "agents" }),
-    );
-    const shown = children.find(
-      (child) => child.identity.kind === "workspaceTerminal" && child.visible,
-    );
-    expect(shown?.rect).toEqual(
-      workbenchRect(WINDOW, state({ surface: splitTerminal })),
-    );
-    const agents = children.find((child) => child.identity.kind === "agents");
-    expect(agents?.visible).toBe(true);
-    expect(agents?.rect.x).toBeGreaterThan(
-      (shown?.rect.x ?? 0) + (shown?.rect.width ?? 0),
-    );
   });
 
   it("is not drawn under a full Agent, but stays sized", () => {
     const children = windowRegions(showing({ surface: { kind: "agent" } }));
     expect(
       children.filter(
-        (child) => child.identity.kind === "workspaceTerminal" && child.visible,
+        (child) => child.identity.kind === "tree" && child.visible,
       ),
     ).toEqual([]);
-    expect(onScreenWorkspaceTerminal(showing())).toBe("/a");
+    expect(onScreenTree(showing())).toBe("/a");
   });
 
   it("draws nothing for a Workspace whose terminal has no view yet", () => {
@@ -901,33 +640,17 @@ describe("the editor area's terminal page", () => {
       }),
     );
     expect(
-      children.some(
-        (child) => child.identity.kind === "workspaceTerminal" && child.visible,
-      ),
+      children.some((child) => child.identity.kind === "tree" && child.visible),
     ).toBe(false);
   });
 
-  it("takes the keyboard as the editor half, in the split and alone", () => {
-    expect(keyboardChild(showing({ surface: splitTerminal }))).toEqual({
-      kind: "workspaceTerminal",
+  it("takes the keyboard, and gives none to an Agents view that is not drawn", () => {
+    expect(keyboardChild(showing())).toEqual({
+      kind: "tree",
       editorKey: "/a",
     });
-    expect(
-      keyboardChild(showing({ surface: splitTerminal, keyboard: "agents" })),
-    ).toEqual({ kind: "agents" });
-  });
-
-  it("falls back to the editor area from a right area that is not on screen", () => {
-    expect(
-      keyboardChild(
-        showing({
-          surface: splitTerminal,
-          keyboard: { side: "w1", part: "terminal" },
-        }),
-      ),
-    ).toEqual({
-      kind: "workspaceTerminal",
-      editorKey: "/a",
+    expect(keyboardChild(showing({ keyboard: "agents" }))).toEqual({
+      kind: "shell",
     });
   });
 });
@@ -959,9 +682,9 @@ describe("the floating Sidebar", () => {
   it("widens the Sidebar's view from the rail's own edge: expanded width, shadow", () => {
     expect(sidebarRect(WINDOW, floating())).toEqual({
       x: 0,
-      y: 33,
+      y: 32,
       width: 248 + shadow,
-      height: 867,
+      height: 868,
     });
   });
 
@@ -971,11 +694,11 @@ describe("the floating Sidebar", () => {
     expect(workbenchRect(WINDOW, floating())).toEqual(
       workbenchRect(WINDOW, rail),
     );
-    const split = { kind: "split", editorKey: "/a", ratio: 0.5 } as const;
-    expect(agentsRect(WINDOW, floating({ surface: split }))).toEqual(
+    const board = { kind: "agent" } as const;
+    expect(agentsRect(WINDOW, floating({ surface: board }))).toEqual(
       agentsRect(
         WINDOW,
-        state({ sidebar: { width: 248, collapsed: true }, surface: split }),
+        state({ sidebar: { width: 248, collapsed: true }, surface: board }),
       ),
     );
   });
@@ -987,11 +710,8 @@ describe("the floating Sidebar", () => {
     const order = kinds(
       windowRegions(
         input({
-          state: floating({
-            surface: { kind: "agent" },
-            side: { workspaceId: "w", share: 0.3, tab: "browser" },
-          }),
-          sides: ["w"],
+          state: floating({ surface: { kind: "agent" } }),
+          editors: ["w"],
         }),
       ),
     );
@@ -1153,177 +873,195 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
   });
 });
 
-describe("the Orchestrator's Terminal tab", () => {
-  const terminalPage = (
-    children: ReturnType<typeof windowRegions>,
-    key: string,
-  ) =>
-    children.find(
-      (one) =>
-        one.identity.kind === "workspaceTerminal" &&
-        one.identity.editorKey === key,
+describe("a Workspace's tree: its own UI, and each page at its live place", () => {
+  // Two terminals side by side on tab 1, a browser on tab 2 also shown,
+  // dimmed, at a place on tab 1 under them.
+  const base = split(
+    single({ id: "t1", of: "terminal" }),
+    "t1",
+    "right",
+    { id: "t2", of: "terminal" },
+    { focus: false },
+  );
+  const tabbed = newTab(base, { id: "p1", of: "browser", page: "b" }, false);
+  const layout = split(
+    tabbed,
+    "t1",
+    "down",
+    { id: "p2", of: "browser", page: "b" },
+    { focus: false },
+  );
+  const withTree = (
+    tree: WorkspaceLayout,
+    more: Partial<LayoutInput> = {},
+  ): LayoutInput =>
+    input({
+      trees: [{ editorKey: "/a", workspaceId: "wa", layout: tree }],
+      ...more,
+    });
+  const pages = (children: ReturnType<typeof windowRegions>) =>
+    children.filter((one) => one.identity.kind === "page");
+
+  it("lays each page at its live place, under the strip, by the one placement", () => {
+    const children = windowRegions(withTree(layout));
+    const treeRegion = children.find((one) => one.identity.kind === "tree")!;
+    expect(treeRegion.visible).toBe(true);
+    const places = treePanes(layout, treeRegion.rect);
+    const shown = pages(children);
+    // One region per page: the browser's once, at its live place.
+    expect(shown.map((one) => one.identity)).toEqual([
+      { kind: "page", workspaceId: "wa", of: "browser", page: "b" },
+      { kind: "page", workspaceId: "wa", of: "terminal", page: "t1" },
+      { kind: "page", workspaceId: "wa", of: "terminal", page: "t2" },
+    ]);
+    const [browser, t1, t2] = shown;
+    // The browser was given its rendering last at p2, on the tab on screen.
+    expect(browser!.rect).toEqual(places[0]!.panes.get("p2"));
+    expect(browser!.visible).toBe(true);
+    expect(t1!.rect).toEqual(places[0]!.panes.get("t1"));
+    expect(t1!.rect.y).toBe(treeRegion.rect.y + TAB_STRIP_HEIGHT);
+    // The gap: the inset from the body's edges, and between two panes.
+    expect(t1!.rect.x).toBe(treeRegion.rect.x + PANE_INSET);
+    expect(t2!.rect.x).toBe(t1!.rect.x + t1!.rect.width + PANE_SEAM);
+    expect(t2!.rect.x + t2!.rect.width).toBe(
+      treeRegion.rect.x + treeRegion.rect.width - PANE_INSET,
+    );
+    for (const one of [t1!, t2!])
+      expect(one.rect.y + one.rect.height).toBeLessThanOrEqual(
+        treeRegion.rect.y + treeRegion.rect.height - PANE_INSET,
+      );
+    expect(t2!.visible).toBe(true);
+  });
+
+  it("keeps a page on another tab hidden, at its place there", () => {
+    // Shown by no pane of the tab on screen: drawn by its pane on tab 2.
+    const children = windowRegions(withTree(tabbed));
+    const treeRect = children.find((one) => one.identity.kind === "tree")!.rect;
+    const browser = pages(children).find(
+      (one) => one.identity.kind === "page" && one.identity.of === "browser",
     )!;
-  const agentsOf = (children: ReturnType<typeof windowRegions>) =>
-    children.find((one) => one.identity.kind === "agents")!;
-
-  it("puts the terminal over the board, whose popovers stand over it by their tier", () => {
-    const tab = windowRegions(
-      input({
-        state: state({
-          surface: { kind: "agent" },
-          keyboard: "agents",
-          boardTerminal: "/b",
-        }),
-      }),
+    expect(browser.visible).toBe(false);
+    expect(browser.rect).toEqual(
+      treePanes(tabbed, treeRect)[1]!.panes.get("p1"),
     );
-    // A popover dropping from the board's header (statiolake/project-items#1)
-    // is over the terminal by its tier, not by the order
-    // (`shell/window/stacking.test.ts`).
-    expect(tab.indexOf(terminalPage(tab, "/b"))).toBeGreaterThan(
-      tab.indexOf(agentsOf(tab)),
-    );
-  });
-
-  it("lays the row's Workspace's terminal page over the board's body, under its tabs and inside its hairline", () => {
-    const tab = input({
-      state: state({
-        surface: { kind: "agent" },
-        keyboard: "agents",
-        boardTerminal: "/b",
-      }),
-    });
-    const children = windowRegions(tab);
-    const agents = agentsOf(children);
-    const terminal = terminalPage(children, "/b");
-    const board = orchestratorBoardWidth(agents.rect.width);
-    expect(terminal).toEqual({
-      identity: { kind: "workspaceTerminal", editorKey: "/b" },
-      rect: {
-        x: agents.rect.x,
-        y: agents.rect.y + ORCHESTRATOR_BOARD_HEADER,
-        // Short of the seam, so the divider is taken on this tab too.
-        width: board - BOARD_SEAM,
-        height: agents.rect.height - ORCHESTRATOR_BOARD_HEADER,
-      },
-      visible: true,
-    });
-    expect(boardTerminalRect(WINDOW, tab.state)).toEqual(terminal.rect);
-    // Over the Agents view, which goes on drawing the tabs and the
-    // orchestrator's pane; the other Workspace's stays hidden.
-    expect(agents.visible).toBe(true);
-    expect(children.indexOf(terminal)).toBeGreaterThan(
-      children.indexOf(agents),
-    );
-    expect(terminalPage(children, "/a").visible).toBe(false);
-    expect(onScreenWorkspaceTerminal(tab)).toBe("/b");
-  });
-
-  it("stays beside a GUI orchestrator's conversation, never under it", () => {
-    const tab = input({
-      state: state({
-        surface: { kind: "agent" },
-        keyboard: "agents",
-        conversation: "beside-board",
-        boardTerminal: "/b",
-      }),
-    });
-    const children = windowRegions(tab);
-    const terminal = terminalPage(children, "/b").rect;
-    const conversation = children.find(
-      (one) => one.identity.kind === "conversations",
-    )!.rect;
-    expect(terminal.x + terminal.width).toBeLessThanOrEqual(conversation.x);
-  });
-
-  it("takes the keys when the editor half has them, and gives them back to the board", () => {
-    const editor = input({
-      state: state({
-        surface: { kind: "agent" },
-        keyboard: "editor",
-        boardTerminal: "/b",
-      }),
-    });
-    expect(keyboardChild(editor)).toEqual({
-      kind: "workspaceTerminal",
-      editorKey: "/b",
-    });
+    // A pane in another tab given it last is no placeholder's rival: the
+    // pane on screen keeps the page.
+    const still = pages(windowRegions(withTree(takeRendering(layout, "p1"))));
     expect(
-      keyboardChild({
-        ...editor,
-        state: { ...editor.state, keyboard: "agents" },
-      }),
-    ).toEqual({ kind: "agents" });
+      still.find(
+        (one) => one.identity.kind === "page" && one.identity.of === "browser",
+      )!.visible,
+    ).toBe(true);
   });
 
-  it("is not drawn before its page exists, nor with anything but the row's Agent surface", () => {
-    const unmade = input({
-      workspaceTerminals: ["/a"],
-      state: state({
-        surface: { kind: "agent" },
-        keyboard: "editor",
-        boardTerminal: "/b",
+  it("shows only the zoomed place's page", () => {
+    const children = windowRegions(withTree(zoom(layout, "t2")));
+    const visible = pages(children)
+      .filter((one) => one.visible)
+      .map((one) => one.identity.kind === "page" && one.identity.page);
+    expect(visible).toEqual(["t2"]);
+  });
+
+  it("follows a seam being dragged", () => {
+    const children = windowRegions(
+      withTree(base, {
+        dividing: { workspaceId: "wa", tab: 0, path: "", shares: [0.25, 0.75] },
       }),
+    );
+    const treeRect = children.find((one) => one.identity.kind === "tree")!.rect;
+    const t1 = pages(children)[0]!;
+    expect(t1.rect.width).toBe(
+      Math.round((treeRect.width - 2 * PANE_INSET - PANE_SEAM) * 0.25),
+    );
+  });
+
+  it("gives the keys to the page of the focused place, or to the tree at a placeholder", () => {
+    expect(keyboardChild(withTree(base))).toEqual({
+      kind: "page",
+      workspaceId: "wa",
+      of: "terminal",
+      page: "t1",
     });
-    expect(onScreenWorkspaceTerminal(unmade)).toBeUndefined();
-    expect(keyboardChild(unmade)).toEqual({ kind: "shell" });
-    const editor = input({ state: state({ boardTerminal: "/b" }) });
-    expect(onScreenWorkspaceTerminal(editor)).toBe("/a");
-    expect(terminalPage(windowRegions(editor), "/b").visible).toBe(false);
+    // Two panes of the tab on screen show the browser: the one given it
+    // last draws it, the other is its placeholder.
+    const twice = split(
+      layout,
+      "t2",
+      "down",
+      { id: "p3", of: "browser", page: "b" },
+      { focus: false },
+    );
+    const atPlaceholder = focus(twice, "p2");
+    expect(keyboardChild(withTree(atPlaceholder))).toEqual({
+      kind: "tree",
+      editorKey: "/a",
+    });
   });
 });
 
-describe("the Orchestrator's Editor tab", () => {
-  const editorPage = (children: ReturnType<typeof windowRegions>, id: string) =>
-    children.find(
-      (one) =>
-        one.identity.kind === "editor" && one.identity.workspaceId === id,
-    )!;
-  const tab = (keyboard: "agents" | "editor") =>
-    input({
-      editors: ["w-orch", "w-other"],
-      state: state({
-        surface: { kind: "agent" },
-        keyboard,
-        boardEditor: "w-orch",
-      }),
-    });
-
-  it("lays the row's Workspace's Editor page where the Terminal tab lays its terminal, over the board", () => {
-    const children = windowRegions(tab("agents"));
-    const editor = editorPage(children, "w-orch");
-    expect(editor.visible).toBe(true);
-    expect(editor.rect).toEqual(boardTerminalRect(WINDOW, tab("agents").state));
-    const agents = children.find((one) => one.identity.kind === "agents")!;
-    expect(agents.visible).toBe(true);
-    expect(children.indexOf(editor)).toBeGreaterThan(children.indexOf(agents));
-    // Another Workspace's Editor page stays hidden, and no terminal is on
-    // the board.
-    expect(editorPage(children, "w-other").visible).toBe(false);
-    expect(onScreenWorkspaceTerminal(tab("agents"))).toBeUndefined();
+describe("the status bar", () => {
+  const state = (surface: LayoutState["surface"]): LayoutState => ({
+    titleBar: "shown",
+    density: "comfortable",
+    sidebar: { width: 240, collapsed: false },
+    surface,
+    keyboard: "editor",
+  });
+  const size = { width: 1200, height: 800 };
+  const layout = split(
+    single({ id: "a", of: "editor", page: "1" }),
+    "a",
+    "right",
+    { id: "t", of: "terminal" },
+    { focus: true },
+  );
+  const input = (keyboard: LayoutState["keyboard"], picker = false) => ({
+    windowSize: size,
+    state: { ...state({ kind: "editor", editorKey: "k" }), keyboard },
+    picker,
+    trees: [{ editorKey: "k", workspaceId: "w", layout }],
   });
 
-  it("takes the keys when the editor half has them, and gives them back to the board", () => {
-    expect(keyboardChild(tab("editor"))).toEqual({
-      kind: "editor",
-      workspaceId: "w-orch",
-    });
-    expect(keyboardChild(tab("agents"))).toEqual({ kind: "agents" });
+  it("is 24 across the content area, centred between the cards' bottom and the window's, whatever is shown", () => {
+    for (const surface of [
+      { kind: "editor", editorKey: "k" },
+      { kind: "agent" },
+      { kind: "none" },
+    ] as const) {
+      const content = surfaceRect(size, state(surface));
+      const bar = statusBarRect(size, state(surface));
+      expect(bar).toEqual({
+        x: content.x,
+        y: size.height - STATUS_BAR_HEIGHT - PANE_INSET / 2,
+        width: content.width,
+        height: STATUS_BAR_HEIGHT,
+      });
+      // As far under the lowest card (which ends the gap above the
+      // content area's foot) as over the window's edge.
+      const cards = content.y + content.height - PANE_INSET;
+      expect(bar.y - cards).toBe(size.height - (bar.y + bar.height));
+    }
   });
 
-  it("is not drawn before its page exists, nor with anything but the row's Agent surface", () => {
-    const unmade = input({
-      editors: ["w-other"],
-      state: state({
-        surface: { kind: "agent" },
-        keyboard: "editor",
-        boardEditor: "w-orch",
+  it("shows the top page of the pane with the keys, and keeps it while the Sidebar or a picker has them", () => {
+    expect(statusPage(input("editor"))).toBe("page:w:terminal:t");
+    expect(statusPage(input("sidebar"))).toBe("page:w:terminal:t");
+    expect(statusPage(input("editor", true))).toBe("page:w:terminal:t");
+    expect(
+      statusPage({
+        windowSize: size,
+        state: state({ kind: "none" }),
+        picker: false,
       }),
-    });
-    expect(keyboardChild(unmade)).toEqual({ kind: "shell" });
-    const onEditor = input({
-      editors: ["w-orch"],
-      state: state({ boardEditor: "w-orch" }),
-    });
-    expect(editorPage(windowRegions(onEditor), "w-orch").visible).toBe(false);
+    ).toBeUndefined();
+  });
+
+  it("lays every pane's card to end the gap above the bar: 32 from the window's edge", () => {
+    const rect = workbenchRect(size, state({ kind: "editor", editorKey: "k" }));
+    const panes = treePanes(layout, rect)[0]!.panes;
+    for (const one of panes.values())
+      expect(size.height - (one.y + one.height)).toBe(
+        STATUS_BAR_HEIGHT + PANE_INSET,
+      );
   });
 });

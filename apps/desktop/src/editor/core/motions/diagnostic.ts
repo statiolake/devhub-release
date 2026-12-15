@@ -60,10 +60,10 @@ function step(
   return at;
 }
 
-function relative(id: string, key: string, direction: 1 | -1) {
+function relative(id: string, keys: readonly string[], direction: 1 | -1) {
   return defineMotion({
     id,
-    keys: [key],
+    keys,
     type: "exclusive",
     jump: true,
     run(ctx, cursor, count) {
@@ -88,7 +88,15 @@ function end(id: string, key: string, last: boolean) {
   });
 }
 
-export const nextDiagnostic = relative("nextDiagnostic", "]d", 1);
-export const previousDiagnostic = relative("previousDiagnostic", "[d", -1);
+export const nextDiagnostic = relative(
+  "nextDiagnostic",
+  ["]d", "<M-n>", "<C-n>"],
+  1,
+);
+export const previousDiagnostic = relative(
+  "previousDiagnostic",
+  ["[d", "<M-p>", "<C-p>"],
+  -1,
+);
 export const lastDiagnostic = end("lastDiagnostic", "]D", true);
 export const firstDiagnostic = end("firstDiagnostic", "[D", false);

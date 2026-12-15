@@ -314,6 +314,8 @@ export function containerTerminalWindow(input: {
 	readonly toolchain: ToolchainRuntime;
 	/** The Workspace's folder on the machine. */
 	readonly folder: string;
+	/** A folder of the container's own to start in instead (a container file's). */
+	readonly inContainer?: string;
 	readonly home: string | undefined;
 }): ContainerTerminalWindow {
 	const { toolchain } = input;
@@ -322,7 +324,7 @@ export function containerTerminalWindow(input: {
 			detail: "The Workspace's toolchain is not a container.",
 		});
 	}
-	const folder = toolchain.paths.toToolchain(input.folder);
+	const folder = input.inContainer ?? toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
 		throw portFailure("unavailable", {
 			detail: `The container ${toolchain.containerName} on ${input.docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so there is no folder to open its terminal in.`,

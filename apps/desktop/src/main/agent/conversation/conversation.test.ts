@@ -8,6 +8,7 @@
  * fixture recorded. The adapter is the real Claude adapter.
  */
 
+import { noHostInPlace } from "./hostGroups.testKit.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,6 +85,8 @@ import type {
 	StreamEnd,
 	StreamRequest,
 } from "../../runtime/runtime.js";
+import { noticeAccount } from "./noticeAccount.testKit.js";
+import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 
 const FIXTURE = readFileSync(
 	join(
@@ -414,7 +417,10 @@ describe("a conversation followed live", () => {
 			(transcript, { event }) => applyEvent(transcript, event),
 			EMPTY_TRANSCRIPT,
 		);
-		expect(folded).toEqual(conversation.snapshot().transcript);
+		const { asOf, ...held } = conversation.snapshot().transcript;
+		// Stamped with when it was read, which no event says.
+		expect(asOf).toEqual(expect.any(Number));
+		expect(folded).toEqual(held);
 		expect(conversation.snapshot().revision).toBe(events.length);
 		await conversation.stop();
 	});
@@ -533,7 +539,12 @@ describe("a command", () => {
 				origin: "person",
 			}),
 		).rejects.toThrow(HostLinkFailure);
-		expect(conversation.snapshot()).toEqual(before);
+		// The same, but for when it was read.
+		const after = conversation.snapshot();
+		expect({
+			...after,
+			transcript: { ...after.transcript, asOf: before.transcript.asOf },
+		}).toEqual(before);
 		await conversation.stop();
 	});
 
@@ -669,19 +680,12 @@ describe("the account of what DevHub wrote, broken", () => {
 		const { entries } = conversation.reading().transcript;
 		const said = entries.flatMap((entry) =>
 			entry.kind === "notice" &&
-			entry.text.includes(
-				"に書き込んだメッセージの DevHub 側の記録が壊れました",
-			)
-				? [entry.text]
+			entry.text === NOTICE_WORDS.ledgerBroke("Claude").text
+				? [noticeAccount(entry)]
 				: [],
 		);
 		expect(said).toEqual(
-			logged.map((line) =>
-				line.replace(
-					/^\[devhub\] (claude [^:]*): /u,
-					"$1 に書き込んだメッセージの DevHub 側の記録が壊れました: ",
-				),
-			),
+			logged.map((line) => line.replace(/^\[devhub\] /u, "")),
 		);
 		// The lines went through: the answer and the turn's end are there.
 		expect(entries.map((entry) => entry.kind)).toEqual(
@@ -769,7 +773,7 @@ describe("a line the adapter cannot read", () => {
 		expect(transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "warning",
-			text: expect.stringContaining(
+			detail: expect.stringContaining(
 				"assistant.message.content: expected an array",
 			) as string,
 		});
@@ -1387,10 +1391,14 @@ describe("a command the machine did not answer", () => {
 		published: (event: ConversationEvent) => void = () => undefined,
 	): AgentConversation {
 		return new AgentConversation(
-			hostOn(new HostLink(machine, STATE, { pollTenths: 1 }), () => ({
-				file: "claude",
-				args: [],
-			})),
+			hostOn(
+				new HostLink(machine, STATE, { pollTenths: 1 }),
+				() => ({
+					file: "claude",
+					args: [],
+				}),
+				noHostInPlace,
+			),
 			new ClaudeAdapter("boot-a"),
 			(_revision, event) => published(event),
 			resumeOff(),

@@ -20,10 +20,8 @@ export interface ShellPalette {
 	readonly base: ShellPaletteBase;
 	/** The Workbench's editor background: the ground content is drawn on. */
 	readonly surface: string;
-	/** The Workbench's side bar: DevHub's Sidebar and titlebar band. */
+	/** The frame: the Sidebar, the title band and the window's ground. */
 	readonly chrome: string;
-	/** The Workbench's title bar: the window ground behind everything. */
-	readonly canvas: string;
 	/** The Workbench's foreground: every ink and hairline is derived from it. */
 	readonly ink: string;
 	/**
@@ -80,7 +78,6 @@ export function paletteVariables(
 ): ReadonlyArray<readonly [string, string]> {
 	return [
 		["color-scheme", palette.base],
-		["--canvas", palette.canvas],
 		["--chrome", palette.chrome],
 		["--surface", palette.surface],
 		["--primary", palette.ink],

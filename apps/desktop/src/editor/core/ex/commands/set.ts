@@ -27,6 +27,7 @@ import {
 } from "../../../../model/commandLine";
 import {
   SETTING_COMMANDS,
+  SETTING_ENGLISH,
   SETTING_TITLES,
   settingCommands,
   settingFile,
@@ -122,6 +123,7 @@ const define = (name: SettingCommand, abbrev: string): ExEntry =>
   defineEx({
     name,
     title: SETTING_TITLES[name],
+    english: SETTING_ENGLISH[name],
     abbrev,
     args: "raw",
     bar: true,

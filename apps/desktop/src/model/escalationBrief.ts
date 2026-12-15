@@ -1,6 +1,6 @@
 /**
- * The release checks (`docs/orchestrator.md`, "Screening: the leader's
- * turn"): what keeps a member's escalation from going to the board as it
+ * The release checks (`docs/orchestrator.md`, "Screening: the screener,
+ * then the leader"): what keeps a member's escalation from going to the board as it
  * was written. Nothing is checked when one is raised but an empty body;
  * here, when the leader's screening turn releases it, every kind needs a
  * report that stands on its own — no pointer outside itself (前回, 先ほど,

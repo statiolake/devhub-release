@@ -93,10 +93,8 @@ function snapshot(collapsed: boolean): AppSnapshot {
     layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
-      presentation: "full",
     },
     sidebar: { width: 248, collapsed },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -441,14 +439,48 @@ describe("the floating Sidebar", () => {
  * card's edge; a layer reaching further is cut off in a straight line.
  */
 describe("the floating Sidebar's shadow", () => {
+  it("shows only its trailing side for as long as it floats, not only while it grows", () => {
+    // The growth's clip alone let the ring and the shadow over the card's
+    // top in when the growth ended: a line across the title band after
+    // everything else had arrived (statiolake/project-items#224).
+    const css = readFileSync(
+      "src/shell/sidebar/sidebarPage.css",
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//gu, "");
+    const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].find(
+      ([, selector]) =>
+        selector?.trim() === ".sidebar-page > .sidebar[data-overlay]",
+    )?.[2];
+    expect(rule).toMatch(
+      /clip-path:\s*inset\(0 calc\(-1 \* var\(--sidebar-overlay-shadow\)\) 0 0\)/u,
+    );
+    // And the growth ends at that same clip: nothing changes when it does.
+    expect(css).toMatch(
+      /@keyframes sidebar-overlay-grow\s*\{[^}]*\}\s*to\s*\{\s*clip-path:\s*inset\(0 calc\(-1 \* var\(--sidebar-overlay-shadow\)\) 0 0\)/u,
+    );
+  });
+
   it("fits the room the layout leaves for it", () => {
-    const css = readFileSync("src/shell/sidebar/sidebarPage.css", "utf8");
-    const declaration = /--sidebar-overlay-elevation:([^;]+);/.exec(css)?.[1];
-    if (declaration === undefined) throw new Error("no overlay elevation");
+    // The overlay is a float: it takes the one float elevation.
+    expect(readFileSync("src/shell/sidebar/sidebarPage.css", "utf8")).toContain(
+      "box-shadow: var(--elevation-float);",
+    );
+    const css = readFileSync("src/shell/styles/tokens.css", "utf8");
+    const declaration = /--elevation-float:([^;]+);/.exec(css)?.[1];
+    if (declaration === undefined) throw new Error("no float elevation");
     const room = Number.parseFloat(
       new Map(chromeVariables()).get("--sidebar-overlay-shadow") ?? "",
     );
-    const layers = declaration.split(/,(?![^(]*\))/);
+    // The colours go first (a function may hold commas and numbers), then
+    // the layers part at the commas left.
+    let lengthsOnly = declaration;
+    for (
+      let next = lengthsOnly.replace(/[\w-]+\([^()]*\)/g, "");
+      next !== lengthsOnly;
+      next = lengthsOnly.replace(/[\w-]+\([^()]*\)/g, "")
+    )
+      lengthsOnly = next;
+    const layers = lengthsOnly.split(",");
     expect(layers.length).toBeGreaterThan(1);
     for (const layer of layers) {
       // `x y blur spread colour`: the lengths are the words before the colour.

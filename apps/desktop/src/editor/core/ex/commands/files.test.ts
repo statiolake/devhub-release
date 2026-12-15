@@ -1,7 +1,8 @@
+import { oneWindow } from "../../testing/tree";
 import { describe, expect, it } from "vitest";
 import { addBuffer, setModified, updateBuffer } from "../../../session/buffers";
 import { SessionStore } from "../../../session/host";
-import { emptySession, type Session } from "../../../session/model";
+import { type Session } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { defineEx } from "../../registry";
 import { jumpList } from "../../jumps";
@@ -9,7 +10,7 @@ import { vim } from "../../testing/vim";
 
 /** Buffer 1 as the file `/work/a.txt`, or untitled. */
 function store(file = true, patch?: (s: Session) => Session): SessionStore {
-  let s = emptySession("/work").session;
+  let s = oneWindow();
   if (file) s = openPath(s, { path: "a.txt" }).session;
   if (patch) s = patch(s);
   return new SessionStore({ session: s, effects: [] });
@@ -265,6 +266,7 @@ describe("ZZ and ZQ", () => {
     defineEx({
       name: "xit",
       title: "xit",
+      english: "test",
       abbrev: "x",
       bang: true,
       run: (ctx, command) => {
@@ -275,6 +277,7 @@ describe("ZZ and ZQ", () => {
     defineEx({
       name: "quit",
       title: "quit",
+      english: "test",
       abbrev: "q",
       bang: true,
       run: (_ctx, command) => {

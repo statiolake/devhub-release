@@ -41,6 +41,12 @@ export interface BrowserTab {
 	 * `model/browserContainer.ts`.
 	 */
 	readonly folder?: string;
+	/**
+	 * The Agent whose container it is in, as the Sidebar names it, and the
+	 * container's name in that Agent's namespace; absent: the person's.
+	 */
+	readonly owner?: string;
+	readonly containerName?: string;
 	/** The Agent acting on it last, while it does: the strip names it. */
 	actor?: string;
 	/**
@@ -67,6 +73,41 @@ export interface BrowserDownload {
 	readonly state: "progressing" | "completed" | "cancelled" | "interrupted";
 	readonly received: number;
 	readonly total: number;
+	/**
+	 * It began during an Agent's act (`WorkspaceBrowserImpl.agentActs`), or
+	 * in an Agent's container: saved in the Workspace's folder, and
+	 * `browser downloads` lists it. The person's own are no Agent's business.
+	 */
+	readonly agent: boolean;
+	/** Why it did not start, when it could not be saved at all. */
+	readonly failure?: string;
+}
+
+/**
+ * A page's file chooser (`<input type=file>`), opened during an Agent's
+ * act and held for it: no dialog is shown, the Agent names the file
+ * (`browser file-upload --path`).
+ */
+export interface BrowserFileChooser {
+	/** The input it is for. */
+	readonly backendNodeId: number;
+	/** The frame's session, when the input is in a frame of another process. */
+	readonly sessionId?: string;
+	readonly multiple: boolean;
+}
+
+/** Files an Agent names for a page's file input (`WorkspaceBrowser.sendFiles`). */
+export interface FileRequest {
+	/** Absolute paths on this Mac. */
+	readonly paths: readonly string[];
+	/**
+	 * The input, as CDP names a node (`backendNodeId`, `nodeId` or
+	 * `objectId`); absent: the file chooser the page holds open.
+	 */
+	readonly node?: Readonly<Record<string, unknown>>;
+	readonly sessionId?: string;
+	/** The asking command went away: the person's question is withdrawn. */
+	readonly gone?: AbortSignal;
 }
 
 /** One Workspace's browser, as the roads in see it. */
@@ -86,7 +127,13 @@ export interface WorkspaceBrowser {
 			readonly incognito?: boolean;
 			/** A container by number; absent, `incognito` or the front tab's. */
 			readonly container?: number;
+			/**
+			 * An Agent's own container by name (`AgentBrowser`): the person's
+			 * roads name none.
+			 */
+			readonly named?: string;
 			readonly actor?: string;
+			readonly id?: number;
 		},
 	): Promise<BrowserTab>;
 	activate(id: number): void;
@@ -95,12 +142,21 @@ export interface WorkspaceBrowser {
 	onTabAdded(listener: (tab: BrowserTab) => void): () => void;
 	onTabClosed(listener: (tab: BrowserTab) => void): () => void;
 	downloads(): readonly BrowserDownload[];
+	/** The file chooser a tab's page holds open for an Agent, if any. */
+	fileChooser(tab: BrowserTab): BrowserFileChooser | undefined;
+	/**
+	 * Send files to a tab's file input as the person allows
+	 * (`docs/browser.md`, "Files: downloads and uploads"): asked of them,
+	 * or inside the Workspace's folder when they left it to Agents. The
+	 * files sent; a refusal says why nothing was.
+	 */
+	sendFiles(tab: BrowserTab, request: FileRequest): Promise<readonly string[]>;
 	/** The kept profile's cookies, for `Storage.getCookies`. */
 	cookies(): Promise<readonly Electron.Cookie[]>;
 	setCookies(cookies: readonly Electron.CookiesSetDetails[]): Promise<void>;
 	clearCookies(): Promise<void>;
-	/** An Agent is acting on a tab (or stopped: `undefined`): the strip names it. */
-	setActor(tab: BrowserTab, agentId: string | undefined): void;
+	/** An Agent is acting on a tab, by its name (or stopped: `undefined`): the strip names it. */
+	setActor(tab: BrowserTab, name: string | undefined): void;
 }
 
 /** Chromium's own id for a tab, which Playwright keys its main frame by. */

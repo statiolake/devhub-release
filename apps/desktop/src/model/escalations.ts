@@ -16,7 +16,8 @@
  *    alike, so it is never shown while false (`standsForCondition`;
  *    `#closeGone` in the service, the one rule). Closed while it still
  *    holds, the next pass raises it again. What is raised for no condition
- *    — an agent's words — goes when its member runs, and at the hour; a
+ *    — an agent's words — goes when its member runs, and at the person's
+ *    re-check (「一括再確認」); a
  *    report of what happened (an agent's report, DevHub's own failure, a
  *    ladder run out, `BugReport.ladder`) is history and stands until the
  *    person handles it.
@@ -46,16 +47,15 @@
  *   about no task, or that cannot be shown on its own, is put on a tracking
  *   task made for it (`Task.tracking`), which closes with it. Constructing
  *   one with no task is a DevHub bug (`createEscalation` throws).
- * - **It ends by an answer, its condition read false, at the hour, with
- *   its member running, or with its task** — nothing else takes it off the
- *   board. What stands for a condition is ruled by it alone (principle 1);
+ * - **It ends by an answer, its condition read false, with its member
+ *   running, at the person's re-check, or with its task** — nothing else
+ *   takes it off the board; its age never does. What stands for a condition is ruled by it alone (principle 1);
  *   its member running withdraws the rest, an agent's words, which a run
  *   changes; its task closed or dropped withdraws it (a held draft too:
- *   what ends it shown ends it held). At the hour every
- *   shown kind is withdrawn (a draft, held or not, has no hour)
- *   (`THE_HOUR_MS`); whatever still needs the person is raised again by
- *   whoever raised it (an agent judging again, DevHub's rule reading its
- *   condition again).
+ *   what ends it shown ends it held). The person's re-check, back to work
+ *   (「一括再確認」, `OrchestratorService.recheck`), withdraws every shown
+ *   one an agent raised in its own words and tells its raiser to look
+ *   again; whatever still needs the person is raised again by its raiser.
  * - **Two slots per task**: one shown, one draft. What an agent raises is
  *   the task's draft (a second is refused, naming it), shown once its
  *   raiser stops and the slot is free; what DevHub raises (a member's live
@@ -67,9 +67,11 @@
  *   back to the task's draft (`held`), shown again by the same promotion
  *   once nothing stands there.
  *
- * A member's is held for a leader turn that screens it (`screening`):
- * sent back (withdrawn), answered by the leader, or released to the board
- * as written. Answered or withdrawn, it is closed for good: a follow-up is
+ * A member's is held for screening (`screening`): first the screener, a
+ * light model that sees only its text (`model/screener.ts`), which sends
+ * it back, releases it to the board, or hands it to a leader turn that
+ * screens it — sent back (withdrawn), answered by the leader, or released
+ * to the board as written. Answered or withdrawn, it is closed for good: a follow-up is
  * a new one, and a withdrawn one is raised again with `escalation
  * reraise`.
  *
@@ -177,8 +179,8 @@ export interface SpecialButton {
 /**
  * A kind's card ("The kinds"): the one place a kind is read from. A kind
  * is a label and two facts — whether it stands while its member runs, and
- * its special buttons; everything else about an escalation (the hour
- * included) is the same for every kind.
+ * its special buttons; everything else about an escalation is the same for
+ * every kind.
  */
 export interface KindCard {
   readonly kind: EscalationKind;
@@ -397,16 +399,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
   },
 };
 
-/**
- * The hour (`docs/orchestrator.md`, "The hour"): an escalation of any kind,
- * open this long of the orchestrator's
- * time from its raise (`createdAt`), is withdrawn by DevHub — what it asks
- * the person ("may I contact X?", "may I merge Y first?") is most often
- * settled outside DevHub within it, which DevHub cannot see. Whoever
- * raised it raises it again if it still needs the person.
- */
-export const THE_HOUR_MS = 60 * 60_000;
-
 /** The board's buttons of an `approval`: go ahead, or redo. */
 export const APPROVAL_OPTIONS = KIND_CARDS.approval.options!;
 /** The board's buttons of a `done`: close it, or redo. */
@@ -415,6 +407,32 @@ export const DONE_OPTIONS = KIND_CARDS.done.options!;
 export const APPROVE_YES = KIND_CARDS.approval.specials![0]!.button;
 /** A `done`'s 「完了」: the task closed at once. */
 export const DONE_YES = KIND_CARDS.done.specials![0]!.button;
+
+/**
+ * The screener's verdicts on a member's escalation (`Escalation.screener`,
+ * `SCREENER_CARDS` in `model/ruleCards.ts`): back to its raiser, straight
+ * to the person, or to the leader's screening turn.
+ */
+export const SCREENER_VERDICTS = ["return", "master", "leader"] as const;
+export type ScreenerVerdict = (typeof SCREENER_VERDICTS)[number];
+
+/**
+ * What the screener said of a member's escalation: its verdict and its
+ * one-sentence reason; `failed`: it gave none (an error, no answer, a
+ * reply that did not read), `reason` saying why — the escalation then
+ * goes to the leader's screening as before. `refused`: DevHub could not
+ * carry out a `master` verdict (the release checks), in words.
+ */
+export interface EscalationScreener {
+  readonly at: number;
+  readonly verdict: ScreenerVerdict | "failed";
+  readonly reason: string;
+  readonly refused?: string;
+}
+
+export function isScreenerVerdict(value: string): value is ScreenerVerdict {
+  return (SCREENER_VERDICTS as readonly string[]).includes(value);
+}
 
 export type EscalationState =
   | "draft"
@@ -538,6 +556,12 @@ export interface Escalation {
    * screens it (`escalation screen`). `by`: the agent that raised it.
    */
   readonly screening?: { readonly by: string };
+  /**
+   * The screener's verdict on a member's escalation, recorded once it gave
+   * one (or failed): kept when it is released, withdrawn or answered, so
+   * the person and the leader see how it was routed.
+   */
+  readonly screener?: EscalationScreener;
   /** An `approval`'s workflow step (`--step`): a state's `approval` or `exit_approval`; set exactly on that kind. */
   readonly step?: string;
   /** A `suppress_event`'s event and subject (`--event`, `--pr`). */
@@ -613,7 +637,7 @@ export function permissionRule(agentId: string, request: string): string {
  * reads true and goes when it reads false, whatever its member does; one
  * that stands for no condition — an agent's words, which nothing can read
  * again — goes when its member runs (the agent moved on: what it asked may
- * no longer be what it needs) and at the hour.
+ * no longer be what it needs) and at the person's re-check.
  */
 export function standsForCondition(
   one: Pick<Escalation, "condition" | "suppress">,
@@ -1145,6 +1169,28 @@ export function answerEscalation(
   };
 }
 
+/** The special effects that say yes to what an escalation asks. */
+const APPROVING: readonly SpecialEffect[] = ["approve", "close", "suppress"];
+
+/**
+ * The answer that approves what an escalation of `kind` asks, where its
+ * kind is an approval (`KindCard.specials`): 「すすめてよい」 on an
+ * `approval`, 「完了」 on a `done`, 「通知を止めてよい」 on a
+ * `suppress_event`; undefined: the kind asks no yes of its own.
+ */
+export function approveAnswer(kind: EscalationKind): string | undefined {
+  return (KIND_CARDS[kind].specials ?? []).find((one) =>
+    APPROVING.includes(one.effect),
+  )?.button;
+}
+
+/**
+ * The quick replies of an escalation: its options — its kind's own
+ * (`KIND_CARDS`, given when it is shown: `releaseScreened`, `onTheBoard`),
+ * or a plain question's (`--option`; the CLI gives no others to a kind
+ * that has its own) — with 「はい」 first where its recommendation names
+ * none of them.
+ */
 export function escalationQuickReplies(escalation: {
   readonly question: { readonly options?: readonly string[] };
   readonly recommendation?: { readonly option?: string };
@@ -1154,6 +1200,38 @@ export function escalationQuickReplies(escalation: {
     escalation.recommendation.option === undefined
     ? [YES_REPLY, ...options]
     : options;
+}
+
+/**
+ * An escalation's answers by their role (`docs/design-language.md`, "The
+ * order of answers"), the one definition every surface draws from: the
+ * answer that goes on is the recommended one, else the kind's approving
+ * answer (statiolake/project-items#244: 「すすめてよい」 was drawn as one
+ * alternative among others, never as the answer that goes on); every
+ * other quick reply is an alternative, in its own order.
+ */
+export function escalationAnswers(escalation: {
+  readonly kind?: EscalationKind;
+  readonly question: { readonly options?: readonly string[] };
+  readonly recommendation?: { readonly option?: string };
+}): {
+  readonly default: string | undefined;
+  readonly alternatives: readonly string[];
+} {
+  const replies = escalationQuickReplies(escalation);
+  const recommended =
+    escalation.recommendation === undefined
+      ? undefined
+      : (escalation.recommendation.option ?? YES_REPLY);
+  const approve =
+    escalation.kind === undefined ? undefined : approveAnswer(escalation.kind);
+  const goesOn = [recommended, approve].find(
+    (one) => one !== undefined && replies.includes(one),
+  );
+  return {
+    default: goesOn,
+    alternatives: replies.filter((one) => one !== goesOn),
+  };
 }
 
 /**
@@ -1470,6 +1548,7 @@ function ruleFieldsFrom(
     | "agentId"
     | "cause"
     | "screening"
+    | "screener"
     | "draft"
     | "screened"
     | "suppress"
@@ -1518,6 +1597,7 @@ function ruleFieldsFrom(
     typeof value["screening"]["by"] === "string"
       ? { screening: { by: value["screening"]["by"] } }
       : {}),
+    ...screenerFrom(value["screener"]),
     ...(isRecord(value["draft"]) ? { draft: draftFrom(value["draft"]) } : {}),
     ...suppressFrom(value["suppress"]),
     ...(isRecord(value["screened"]) &&
@@ -1536,6 +1616,23 @@ function ruleFieldsFrom(
       ? { agentId: value["agentId"] }
       : {}),
     ...causeFrom(value["cause"]),
+  };
+}
+
+/** The screener's verdict, read back; one that does not read is left out. */
+function screenerFrom(value: unknown): { screener?: EscalationScreener } {
+  if (!isRecord(value)) return {};
+  const { at, verdict, reason, refused } = value;
+  if (typeof at !== "number" || typeof reason !== "string") return {};
+  if (typeof verdict !== "string") return {};
+  if (verdict !== "failed" && !isScreenerVerdict(verdict)) return {};
+  return {
+    screener: {
+      at,
+      verdict,
+      reason,
+      ...(typeof refused === "string" ? { refused } : {}),
+    },
   };
 }
 

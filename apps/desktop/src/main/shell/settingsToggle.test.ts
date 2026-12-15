@@ -129,12 +129,12 @@ describe("the Settings window and the theme", () => {
 		// an open Settings window kept the old theme through a change of
 		// `appearance.mode`.
 		openSettingsWindow();
-		applySettingsWindowPalette({ canvas: "#123456" } as never);
+		applySettingsWindowPalette({ chrome: "#123456" } as never);
 		const [window] = FakeWindow.made;
 		expect(window.setBackgroundColor).toHaveBeenCalledWith("#123456");
 		expect(window.webContents.send).toHaveBeenCalledWith(
 			"devhub:theme-changed",
-			{ canvas: "#123456" },
+			{ chrome: "#123456" },
 		);
 	});
 });

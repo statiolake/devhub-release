@@ -29,7 +29,6 @@ import {
   usageLimitSaid,
   signInSaid,
   signInStop,
-  CREDIT_EXHAUSTED_NOTICE,
   creditRefusal,
   creditStop,
   usedUpReset,
@@ -50,6 +49,7 @@ import {
   type UserEntry,
   type Usage,
 } from "./conversation.js";
+import { NOTICE_WORDS } from "./noticeWords.js";
 
 const READY: ConversationEvent = {
   type: "state",
@@ -1241,13 +1241,13 @@ describe("what the CLI says that DevHub does not know", () => {
         parent: null,
         level: "warning",
         text: "DevHub does not know the event future_event",
-        raw,
+        detail: JSON.stringify(raw),
       },
     });
     expect(entry(noticed, "n1")).toMatchObject({
       kind: "notice",
       level: "warning",
-      raw,
+      detail: JSON.stringify(raw),
     });
     expect(conversationStatus(noticed)).toBe("working");
     const continued = applyEvent(
@@ -1270,7 +1270,7 @@ describe("what the CLI says that DevHub does not know", () => {
         parent: entryId("task1"),
         level: "warning",
         text: "unknown",
-        raw: null,
+        detail: undefined,
       },
     });
     expect(
@@ -1503,7 +1503,7 @@ describe("a request refused for want of API credit", () => {
       parent: null,
       level: "error",
       text,
-      raw: undefined,
+      detail: undefined,
     },
   });
 
@@ -1529,7 +1529,7 @@ describe("a request refused for want of API credit", () => {
       READY,
       user("u1", "go"),
       RUNNING,
-      notice("n1", CREDIT_EXHAUSTED_NOTICE),
+      notice("n1", NOTICE_WORDS.creditExhausted().text),
       turnEnd("t1", "failed"),
       READY,
     ];
@@ -1690,7 +1690,7 @@ describe("a conversation a usage limit stopped", () => {
             parent: null,
             level: "info",
             text: "Session restarted",
-            raw: undefined,
+            detail: undefined,
           },
         },
       ],

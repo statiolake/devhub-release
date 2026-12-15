@@ -60,7 +60,9 @@ const PAGE_DOMAINS: ReadonlySet<string> = new Set([
  * The methods of a page domain that are not the page's all the same: a
  * download behaviour and a window are the browser's, `Page.close` is the
  * person's tab (`close` closes it through DevHub), and a crash is DevHub's
- * renderer. `Page.bringToFront` is Chromium's activate-and-focus of the
+ * renderer. A page's file chooser and the files of an input are DevHub's:
+ * a file leaves this Mac for a site only as the person allows
+ * (`WorkspaceBrowser.sendFiles`, `FILES_MESSAGE`). `Page.bringToFront` is Chromium's activate-and-focus of the
  * web contents, which moves the keyboard into the page inside DevHub's
  * window, whatever the person was typing in: the CDP endpoint answers it
  * itself, as DevHub's tab in front (`cdpEndpoint.ts`), and it never reaches
@@ -70,6 +72,8 @@ const PAGE_REFUSED: ReadonlySet<string> = new Set([
 	"Page.bringToFront",
 	"Page.close",
 	"Page.crash",
+	"Page.setInterceptFileChooserDialog",
+	"DOM.setFileInputFiles",
 	"Page.setDownloadBehavior",
 	"Page.navigateToHistoryEntry",
 	"Page.resetNavigationHistory",
@@ -101,8 +105,13 @@ export function pageMethodAllowed(method: string): boolean {
  * one recognises the other.
  */
 export function refusedMethodMessage(method: string): string {
+	if (method === "DOM.setFileInputFiles") return FILES_MESSAGE;
 	return `${method} is not offered in DevHub's browser: only what acts inside your own pages is (docs/browser.md).`;
 }
+
+/** Why an input's files are not set by a command: what to do instead. */
+export const FILES_MESSAGE =
+	"files reach a page only through DevHub, as the person allows: 'devhub --tell browser file-upload --path F' (with --ref eN for an input, or for the file chooser the page opened).";
 
 /** A command an Agent named that the policy refuses. */
 export class PolicyRefusal extends Error {

@@ -1,29 +1,19 @@
 /**
- * How commands reach the session (`docs/editor.md` "Buffers, windows, tab
- * pages", the session port). The page owns the session and carries out
- * the effects; an engine is given a `SessionHost` (`createEngine`'s
+ * How commands reach the session (`docs/editor.md` "Buffers and windows",
+ * the session port). The page owns the session and carries out the
+ * effects; an engine is given a `SessionHost` (`createEngine`'s
  * `session`), and a command sees it as `ChangeContext.session`.
+ *
+ * A step's `pane` effect is a pane command of the Workspace's tree (a
+ * split, a close, the keyboard to another place): the page sends it, and
+ * the command that asked waits until the tree has answered and its reading
+ * is the page's, so what is typed after it acts on the window that results
+ * (`ChangeContext.session.apply`).
  */
 
-import type { Direction, Rect } from "./layout";
+import type { Pending } from "../core/pending";
 import type { Effect, Session, Step } from "./model";
-
-/**
- * Where the windows are laid and the size of their text (`CTRL-W h j k l`,
- * the resize keys, `:{N}sp`): the page's, in pixels, as `layoutRects` lays
- * the current tab page out. A window's rectangle is its text and its frame
- * (the status line under it, the separator right of it).
- */
-export interface WindowGeometry {
-  /** `pageFrames`' `windowArea`. */
-  readonly area: Rect;
-  /** One text line's height. */
-  readonly lineHeight: number;
-  /** One screen cell's width (a space). */
-  readonly cellWidth: number;
-  /** What a window takes besides its text: the status line's height, the separator's width. */
-  readonly frame: { readonly height: number; readonly width: number };
-}
+import { NO_TABS, type TreeTabs } from "./treeTabs";
 
 /** What an engine is given: the session now, and a way to carry out a step. */
 export interface SessionHost {
@@ -33,25 +23,27 @@ export interface SessionHost {
    * read when the session is.
    */
   readonly state: Session;
-  /** Take `step.session` and carry out `step.effects`, in order. Failing is the command's (`ChangeContext.session`). */
-  apply(step: Step): void;
-  /** The current tab page's geometry, as it is now (the tab line and the file tree change it). */
-  geometry(): WindowGeometry;
   /**
-   * `CTRL-W h j k l` found no window that way: whether something of the
-   * page past the windows' edge takes the focus instead (the file tree on
-   * the left, Wave P's FT1), once the command is done. False is a beep.
+   * Take `step.session` and carry out `step.effects`, in order. Failing is
+   * the command's (`ChangeContext.session`). With a `pane` effect: its
+   * answer, which the command waits for.
    */
-  pastEdge(direction: Direction): boolean;
+  apply(step: Step): Pending<void> | undefined;
+  /** The tree's tabs, as the page last heard them (`treeTabs.ts`). */
+  tabs(): TreeTabs;
 }
 
 export interface SessionStoreOptions {
   /** The session with what only the page knows brought up to date (each buffer's `modified`, from its model). */
   readonly live?: (session: Session) => Session;
-  /** `SessionHost.geometry`; without it, asking throws (a bug, as a missing session is). */
-  readonly geometry?: () => WindowGeometry;
-  /** `SessionHost.pastEdge`; default: nothing is past the edge. */
-  readonly pastEdge?: (direction: Direction) => boolean;
+  /**
+   * Send a pane command (`pane` effects): settled once the tree has
+   * answered and the page has its reading. Without it a `pane` effect is
+   * only recorded (the tests read `effects`).
+   */
+  readonly pane?: (words: readonly string[]) => Pending<void>;
+  /** `SessionHost.tabs`; default: none. */
+  readonly tabs?: () => TreeTabs;
 }
 
 /**
@@ -81,9 +73,13 @@ export class SessionStore implements SessionHost {
     return this.current;
   }
 
-  apply(step: Step): void {
+  apply(step: Step): Pending<void> | undefined {
     this.current = step.session;
-    this.carry(step.effects);
+    return this.carry(step.effects);
+  }
+
+  tabs(): TreeTabs {
+    return this.options.tabs?.() ?? NO_TABS;
   }
 
   /** Change the session without effects (`noteCursors`, `setModified`). */
@@ -91,20 +87,16 @@ export class SessionStore implements SessionHost {
     this.current = f(this.state);
   }
 
-  geometry(): WindowGeometry {
-    const geometry = this.options.geometry;
-    if (!geometry) {
-      throw new Error("session: no window geometry was given (SessionStore)");
-    }
-    return geometry();
-  }
-
-  pastEdge(direction: Direction): boolean {
-    return this.options.pastEdge?.(direction) ?? false;
-  }
-
-  private carry(effects: readonly Effect[]): void {
+  private carry(effects: readonly Effect[]): Pending<void> | undefined {
     this.effects.push(...effects);
     this.onEffects?.(effects, this.state);
+    let answer: Pending<void> | undefined;
+    for (const effect of effects) {
+      if (effect.type !== "pane") continue;
+      if (answer !== undefined)
+        throw new Error("session: a step sends one pane command at most");
+      answer = this.options.pane?.(effect.words);
+    }
+    return answer;
   }
 }

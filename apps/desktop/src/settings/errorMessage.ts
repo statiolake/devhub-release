@@ -96,18 +96,8 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return RESUME_MESSAGE_RULE;
     case "invalid_orchestrator":
       return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort は low、medium、high、xhigh、max のいずれか、orchestrator.purposes の各項目（${PURPOSES.join(", ")}）はプロファイル ID のリスト。${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
-    case "retired_orchestrator_profile":
-      return "orchestrator.profile は廃止: Orchestrator は常に Claude Code で動く。自身のセッションには orchestrator.model と orchestrator.effort を、環境には orchestrator.env を設定する（起動するセッションのプロファイルは orchestrator.purposes で指定する）。";
-    case "retired_orchestrator_tiers":
-      return `[orchestrator.tiers] と orchestrator.tier_limit_percent は廃止: 代わりに用途ごとにプロファイルを対応付ける。[orchestrator.purposes] に ${PURPOSES.join(", ")} を（それぞれプロファイル ID かその順序付きリスト、例: solver = ["claude-max", "codex-pro"]）、それと orchestrator.usage_limit_percent を使う。`;
-    case "retired_orchestrator_presentation":
-      return "orchestrator.presentation は廃止: Orchestrator は、それが起動するものすべてと同じく、常に GUI エージェントとして動く。";
-    case "retired_orchestrator_delivery":
-      return "orchestrator.delivery は廃止: 配信は常にリーダーのセッションのフォークになった（リーダーの Context、憲章、種類を共有する）。このキーを削除する。フォークは orchestrator.model と orchestrator.effort で動く。";
-    case "retired_orchestrator_handler":
-      return "orchestrator.purposes.handler と orchestrator.purposes.screener は廃止: リーダーのターン（メンバーのエスカレーションの審査を含む）はすべて、orchestrator.model と orchestrator.effort で動くリーダーのフォーク。このキーを削除する（そのモデルを使いたければそちらに移す）。";
-    case "retired_orchestrator_review":
-      return "orchestrator.review は廃止: フォークはすべて要約をメインリーダーに返し、それをレビューするものはありません。このキーを削除してください。";
+    case "retired_key":
+      return "DevHub は使われなくなったキーを、黙って無視せずに拒否します。";
     case "invalid_orchestrator_purpose":
       return `orchestrator.purposes に指定できるのは ${PURPOSES.join(", ")} だけで、それぞれ GUI で表示するエージェントプロファイルの ID か、その順序付きリスト: Orchestrator 側は GUI エージェントしか起動しないので、GUI で表示する Claude か Codex のプロファイルでなければならない（その presentation、または [agents] default_presentation）。`;
     case "invalid_orchestrator_text":
@@ -187,10 +177,14 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
   }
 }
 
-/** ` It moved to …`: what a moved key's refusal adds. */
+/**
+ * What a refusal adds: a retired key's sentences as they are (they name the
+ * keys), any other hint about the key at `path`.
+ */
 function hintOf(diagnostic: SettingsDiagnosticWire): string {
-  return diagnostic.hint === undefined
-    ? ""
+  if (diagnostic.hint === undefined) return "";
+  return diagnostic.code === "retired_key"
+    ? diagnostic.hint
     : ` そのキーは ${diagnostic.hint}。`;
 }
 
@@ -202,7 +196,9 @@ function where(diagnostic: SettingsDiagnosticWire): string {
       : diagnostic.column === undefined
         ? `${String(diagnostic.line)} 行目`
         : `${String(diagnostic.line)} 行目、${String(diagnostic.column)} 列目`;
-  return [diagnostic.code, diagnostic.path, at]
+  // A retired key's sentences name every key refused: the code alone.
+  const path = diagnostic.code === "retired_key" ? undefined : diagnostic.path;
+  return [diagnostic.code, path, at]
     .filter((part) => part !== undefined)
     .join(", ");
 }

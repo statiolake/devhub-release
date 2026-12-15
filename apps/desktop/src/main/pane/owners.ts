@@ -48,6 +48,15 @@ export class PaneOwners {
 		return entry?.owner === who || (entry?.granted ?? []).includes(who);
 	}
 
+	/**
+	 * Whether the person let `who` act in `pane` (`pane share`, "this pane"
+	 * to a question): what running something there needs, its own pane
+	 * included (`PaneService.mayAct`).
+	 */
+	granted(pane: string, who: string): boolean {
+		return (this.panes.get(pane)?.granted ?? []).includes(who);
+	}
+
 	setOwner(workspaceId: string, pane: string, owner: string): void {
 		this.panes.set(pane, { workspaceId, owner });
 		this.save();

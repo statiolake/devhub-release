@@ -102,7 +102,7 @@ function Row({
     <li>
       <button
         type="button"
-        className="orchestrator-pull"
+        className="mac-hit orchestrator-pull"
         data-kind={kind}
         data-tone={tone}
         title={url}
@@ -110,7 +110,10 @@ function Row({
         onContextMenu={menu.onContextMenu}
         onKeyDown={menu.onKeyDown}
       >
-        <Glyph name={glyph} className="orchestrator-pull-icon" />
+        <Glyph
+          name={glyph}
+          className="mac-item-link-glyph orchestrator-pull-icon"
+        />
         <span className="orchestrator-pull-ref">
           {repo}#{number}
         </span>
@@ -190,6 +193,7 @@ export function PullRowView({
   readonly menu?: ItemRowMenu;
 }) {
   const glyph = pullGlyph(pull);
+  const base = pullBase(pull);
   return (
     <Row
       kind="pull"
@@ -209,6 +213,11 @@ export function PullRowView({
             data-state={pull.state}
           >
             {PULL_STATE_WORDS[pull.state]}
+          </span>
+        ),
+        base === undefined ? null : (
+          <span key="base" className="orchestrator-pull-size" title="マージ先">
+            → {base}
           </span>
         ),
         pull.checks === undefined ? null : (
@@ -298,4 +307,178 @@ export function ItemRowsView({
       )}
     </>
   );
+}
+
+/** An item's state as an item link's glyph is coloured (`.mac-item-link`). */
+export type ItemLinkState = "open" | "done" | "closed" | undefined;
+
+/** An Issue's state for its link: open, closed as done; else quiet. */
+export function issueLinkState(issue: TaskIssueWire): ItemLinkState {
+  if (issue.state === "open") return "open";
+  if (issue.state === "closed")
+    return issue.reason === "not_planned" || issue.reason === "duplicate"
+      ? undefined
+      : "done";
+  return undefined;
+}
+
+/** A pull request's state for its link: a draft is quiet. */
+export function pullLinkState(pull: TaskPullWire): ItemLinkState {
+  switch (pull.state) {
+    case "open":
+      return "open";
+    case "merged":
+      return "done";
+    case "closed":
+      return "closed";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The item link (`docs/design-language.md`, "An item link"): the row set in
+ * a line of other things. Its state's glyph in the state's colour, its
+ * number, its title cut at its end; no meta line. The only form an Issue
+ * or a pull request reference takes outside a list of them. `state` is
+ * what DevHub already knows; unknown, the glyph is quiet (nothing is asked
+ * of GitHub for a link).
+ */
+export function ItemLink({
+  url,
+  glyph,
+  state,
+  number,
+  title,
+  names,
+  says,
+  menu,
+  children,
+}: {
+  /**
+   * What the item says after its title: an Issue's lanes and assignees, a
+   * pull request's base.
+   */
+  readonly children?: ReactNode;
+  /** Those facts in words, for the tooltip after the title. */
+  readonly says?: string;
+  readonly url: string;
+  readonly glyph: GlyphName;
+  readonly state: ItemLinkState;
+  /** As the line names it: `#12`, `repo#12`, or the words written there. */
+  readonly number: ReactNode;
+  readonly title: string | undefined;
+  /**
+   * `owner/repo#12`, first in the tooltip, where the line itself does not
+   * say the repository (a reference resolved from its context).
+   */
+  readonly names?: string;
+  readonly menu: ItemRowMenu;
+}) {
+  return (
+    <a
+      href={url}
+      className="mac-item-link"
+      title={[names, title, says, url]
+        .filter((part) => part !== undefined)
+        .join(" — ")}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        menu.open?.();
+      }}
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.onKeyDown}
+    >
+      <span className="mac-item-link-glyph" data-state={state}>
+        <Glyph name={glyph} />
+      </span>
+      {/* The link's label, the one part its underline marks: the title,
+          or the reference as written while no title is known. */}
+      <span
+        className={
+          title === undefined
+            ? "mac-item-link-number mac-item-link-label"
+            : "mac-item-link-number"
+        }
+      >
+        {number}
+      </span>
+      {title === undefined ? null : (
+        <span className="mac-item-link-title mac-item-link-label">{title}</span>
+      )}
+      {children}
+    </a>
+  );
+}
+
+/** A task's Issue or pull request as an item link, by what was last read. */
+export function IssueItemLink({
+  issue,
+  menu,
+}: {
+  readonly issue: TaskIssueWire;
+  readonly menu: ItemRowMenu;
+}) {
+  return (
+    <ItemLink
+      url={issue.url}
+      glyph={issueGlyph(issue)}
+      state={issueLinkState(issue)}
+      number={`#${String(issue.number)}`}
+      title={issue.title}
+      menu={menu}
+    >
+      {(issue.lanes ?? []).map((lane) => (
+        <span key={lane} className="mac-badge" data-lane="" title="レーン">
+          {lane}
+        </span>
+      ))}
+      {/* Its assignees as GitHub names them. Not read yet, nothing is said
+          of them: "nobody" is a fact too. */}
+      {issue.state === undefined ? null : (
+        <span className="orchestrator-item-assignees" title="担当者">
+          {issue.assignees === undefined || issue.assignees.length === 0
+            ? "未割り当て"
+            : issue.assignees.map((one) => `@${one}`).join(" ")}
+        </span>
+      )}
+    </ItemLink>
+  );
+}
+
+export function PullItemLink({
+  pull,
+  menu,
+}: {
+  readonly pull: TaskPullWire;
+  readonly menu: ItemRowMenu;
+}) {
+  const base = pullBase(pull);
+  return (
+    <ItemLink
+      url={pull.url}
+      glyph={pullGlyph(pull)}
+      state={pullLinkState(pull)}
+      number={`#${String(pull.number)}`}
+      title={pull.title}
+      says={base === undefined ? undefined : `マージ先: ${base}`}
+      menu={menu}
+    >
+      {base === undefined ? null : (
+        <span className="orchestrator-item-base">→ {base}</span>
+      )}
+    </ItemLink>
+  );
+}
+
+/**
+ * Where a pull request is to merge, as read: its base branch, led by the
+ * repository only when its head is in another one (a fork's).
+ */
+export function pullBase(pull: TaskPullWire): string | undefined {
+  if (pull.base === undefined) return undefined;
+  return pull.base.repo === undefined
+    ? pull.base.branch
+    : `${pull.base.repo}:${pull.base.branch}`;
 }

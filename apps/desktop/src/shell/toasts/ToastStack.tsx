@@ -12,6 +12,11 @@
  *
  * # Where it is drawn
  *
+ * A notice is drawn by what main's board says of it and nothing else: its
+ * level is the mark's icon and colour, an info with only its summary is one
+ * line, and one that shows progress is not put away by the clock. Its parts
+ * are `NoticeParts`, the same the notification history draws.
+ *
  * In the window's document, over every region and every browser's page
  * (`--z-toast`, `tokens.css`): the window is what it is drawn in, so a notice
  * can be anywhere in it and takes no room from anything under it.
@@ -20,12 +25,28 @@
  * stands is one toast while it stands, so the stack cannot flap, and what a
  * button does is a closure there. This draws the list it is given, and says
  * which button was pressed on which toast.
+ *
+ * # How one leaves
+ *
+ * A notice main has taken off the board (its time ran out, the close button,
+ * a fact that stopped standing: one way for all) stays drawn while it fades
+ * (`useLingering` and `useLeave`, `motion.tsx`: the one way anything stays
+ * for its leaving), taking no input; when it has gone the ones after it
+ * glide into its place (`glide.ts`). Where nothing can animate it is gone
+ * at once.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { ToastWire } from "../../ipc/contract";
 import { isImeComposing } from "../accessibility/ime";
+import { useGlide } from "../glide";
+import { useLeave, useLingering } from "../motion";
 import { useAutoHide } from "./autoHide";
+import { isOneLine, NoticeParts } from "./NoticeParts";
+
+function toastKey(element: HTMLElement): string | undefined {
+  return element.dataset.toast;
+}
 
 /** What Cmd+C puts on the clipboard with nothing selected: the whole notice. */
 export function noticeText(toast: ToastWire): string {
@@ -34,6 +55,7 @@ export function noticeText(toast: ToastWire): string {
 
 function Toast({
   toast,
+  leaving,
   hideAfterSeconds,
   onDismiss,
   onHide,
@@ -42,6 +64,8 @@ function Toast({
   onCopy,
 }: {
   readonly toast: ToastWire;
+  /** Off the board and fading. */
+  readonly leaving: boolean;
   readonly hideAfterSeconds: number;
   readonly onDismiss: () => void;
   readonly onHide: () => void;
@@ -51,22 +75,26 @@ function Toast({
 }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
-  // A notice waiting on the person is not the clock's to put away.
-  const clock = useAutoHide(toast.stays ? 0 : hideAfterSeconds, onHide);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = setTimeout(() => {
-      setCopied(false);
-    }, 1500);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [copied]);
+  // A notice that shows progress is not the clock's to put away: whoever
+  // raised it resolves it (`noticeBoard.ts`, rule 4).
+  const clock = useAutoHide(
+    toast.leaves && !leaving ? hideAfterSeconds : 0,
+    onHide,
+  );
+  const node = useRef<HTMLDivElement | null>(null);
+  useLeave(node, leaving);
   return (
     <div
-      ref={clock.ref}
-      className="toast"
+      ref={(element) => {
+        node.current = element;
+        clock.ref(element);
+      }}
+      className="toast notice"
+      data-toast={toast.id}
+      data-level={toast.level}
+      data-quiet={isOneLine(toast) ? "" : undefined}
+      data-leaving={leaving ? "" : undefined}
+      inert={leaving}
       // A failure interrupts, since the person may be waiting on what it is
       // about; a status does not.
       role={toast.level === "error" ? "alert" : "status"}
@@ -83,7 +111,7 @@ function Toast({
       onBlur={clock.onBlur}
       // In the focus order, because a notice that can only be reached with the
       // pointer is a notice a keyboard cannot answer. Escape closes the one
-      // that has the focus; `Cmd+Q D` closes the newest without going there.
+      // that has the focus; `Cmd+Q Shift+D` closes the newest without going there.
       tabIndex={0}
       // A press on the words focuses the notice natively (it is the nearest
       // focusable ancestor), so Cmd+C here answers the selection made there.
@@ -112,64 +140,30 @@ function Toast({
         }
       }}
     >
-      <span
-        className={`toast-mark mac-severity mac-severity-${toast.level}`}
-        aria-hidden="true"
+      <NoticeParts
+        notice={toast}
+        onAct={onAct}
+        end={
+          <button
+            type="button"
+            className="mac-icon-button toast-close"
+            aria-label="閉じる"
+            onClick={onDismiss}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              focusable="false"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            >
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+            </svg>
+          </button>
+        }
       />
-      <p className="toast-summary">{toast.summary}</p>
-      <button
-        type="button"
-        className="mac-icon-button toast-close"
-        aria-label="閉じる"
-        onClick={onDismiss}
-      >
-        <svg
-          viewBox="0 0 16 16"
-          aria-hidden="true"
-          focusable="false"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        >
-          <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-        </svg>
-      </button>
-      {/* The summary says what to do; the detail says what happened. */}
-      {toast.detail ? <p className="toast-detail">{toast.detail}</p> : null}
-      {/* The answers, at the foot: the first is the notice's own (the
-          default button); copying a failure's words is a plain one after. */}
-      {toast.actions.length === 0 && toast.level !== "error" ? null : (
-        <div className="toast-actions">
-          {toast.actions.map((label, index) => (
-            <button
-              // The labels are the toast's own, in its order.
-              key={`${String(index)}:${label}`}
-              type="button"
-              className={`mac-button toast-action${index === 0 ? " default" : ""}`}
-              onClick={() => {
-                onAct(index);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-          {toast.level === "error" ? (
-            <button
-              type="button"
-              className="mac-button toast-action"
-              aria-label="エラーメッセージをコピー"
-              onClick={() => {
-                void onCopy(noticeText(toast)).then(() => {
-                  setCopied(true);
-                });
-              }}
-            >
-              {copied ? "コピーしました" : "コピー"}
-            </button>
-          ) : null}
-        </div>
-      )}
     </div>
   );
 }
@@ -200,18 +194,24 @@ export function ToastStack({
   onAct,
   onCopy,
 }: ToastStackProps) {
+  // What is on the board, and what has left it and is still fading.
+  const drawn = useLingering(toasts, (toast) => String(toast.id));
+  const stack = useRef<HTMLDivElement | null>(null);
+  useGlide(stack, ".toast", toastKey, drawn.map((one) => one.item.id).join());
+
   // Nothing at all when there is nothing to say: no box over the window's
   // corner to take a click for nothing.
-  if (toasts.length === 0) return null;
+  if (drawn.length === 0) return null;
 
   return (
-    <div className="toast-stack">
-      {toasts.map((toast) => (
+    <div className="toast-stack" ref={stack}>
+      {drawn.map(({ item: toast, leaving }) => (
         <Toast
           // The entry's id: a fact standing is one entry, its words updated
           // in place, so the node that draws it stays.
           key={toast.id}
           toast={toast}
+          leaving={leaving}
           hideAfterSeconds={hideAfterSeconds}
           onDismiss={() => {
             onDismiss(toast.id);

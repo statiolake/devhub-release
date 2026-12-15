@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A narrow window — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>A narrow window</h1>
+      <p class="lead">At 720px the frame gives way before the content does: the Sidebar leaves, the title bar’s words leave, tabs shrink and then overflow. Heights, the gap and type do not change.</p>
+      <ul class="notes">
+        <li><b>Under 880px the Sidebar is hidden</b> (<kbd>⌘Q</kbd> <kbd>b</kbd> shows it over the body, as a float).</li>
+        <li><b>A lit control keeps its glyph and loses its word</b> when the bar is short of room.</li>
+        <li><b>Tabs shrink to 96px, then overflow</b> into a count at the strip’s end that opens the picker on the tabs. The current tab is never the one that leaves.</li>
+        <li><b>The gap stays 8px.</b> Two panes stacked lose 24px of 720 across and 16px down to gaps: one terminal column each side.</li>
+        <li><b>A split that would leave a pane under 240px wide stacks instead.</b></li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        width: 720,
+        height: 900,
+        sidebar: false,
+        status: DH.items.conversation(),
+        tabs: tabsWith(2).map((one) => ({ ...one, detail: undefined })).concat([{ icon: "terminal", label: "pnpm dev" }, { icon: "code", label: "tokens.css" }]),
+        stripOptions: { overflow: "2" },
+        body: split("column", [pane(conversation({ done: true }), { grow: 1.8, focused: true }), pane(term("git"))]),
+      });
+    </script>
+  </body>
+</html>

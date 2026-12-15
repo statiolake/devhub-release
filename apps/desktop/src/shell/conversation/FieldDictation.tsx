@@ -173,7 +173,9 @@ export function DictationTentative({
         {failed ? (
           <button
             type="button"
-            className="conversation-dictation-retry"
+            className="mac-button conversation-dictation-retry"
+            data-kind="quiet"
+            data-size="small"
             onClick={dictation.retry}
           >
             再試行
@@ -267,7 +269,9 @@ export function DictationControls({
       {phase !== "unavailable" && phase !== "setup" ? (
         <button
           type="button"
-          className="conversation-dictation-language"
+          className="mac-button conversation-dictation-language"
+          data-kind="quiet"
+          data-size="small"
           aria-label={`音声入力の言語: ${LANGUAGE_LABELS[language]}`}
           title="音声入力が聞き取る言語 — クリックで変更"
           disabled={phase !== "idle"}
@@ -278,7 +282,7 @@ export function DictationControls({
       ) : null}
       <button
         type="button"
-        className="conversation-dictation"
+        className="mac-icon-button conversation-dictation"
         data-phase={phase}
         aria-label={
           recording
@@ -305,7 +309,7 @@ export function DictationControls({
         onFocus={dictation.warm}
       >
         {waitingFor !== undefined || downloading ? (
-          <span className="conversation-dictation-spinner" aria-hidden="true" />
+          <span className="mac-spinner" aria-hidden="true" />
         ) : (
           <MicIcon />
         )}

@@ -1,24 +1,31 @@
 /**
  * A Workspace's Editor (`docs/editor.md` "The page"), mounted in its region
- * of the window's document: one per Workspace whose エディタ tab has been
- * shown, laid under the right area's strip (or over the Orchestrator's
- * board on its Editor tab).
+ * of the window's document: one per Workspace with an Editor window in its
+ * layout tree. Its windows are the tree's places (`docs/decisions/layout.md`,
+ * step 4): each is drawn in its place's slot (`window/slots.ts`), and the
+ * region itself is laid over the tree's area, drawing only what floats.
  *
  * It asks main where it starts (the Workspace's folder and its kept
  * session) and waits for the theme the document wears, defined before any
  * editor exists, so no frame is drawn in Monaco's default theme. Then the
- * controller (`controller.ts`) makes the windows, the region's listeners
+ * controller (`controller.ts`) makes the windows, each window's listeners
  * (`monaco/input.ts`) give every key to the current window's engine, and
- * React draws the chrome (`Chrome.tsx`).
+ * React draws the chrome (`Chrome.tsx`). It reads the tree (its tabs, the
+ * place with the keyboard) and answers its asks: a window for a new place,
+ * windows ended with theirs.
  *
- * Everything it hears, it hears on its own element: the document holds
+ * Everything it hears, it hears on its own elements: the document holds
  * every region, and a key, a paste or a composition in another region is
  * not the Editor's.
  */
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { EditorBridge, EditorThemeWire } from "../../ipc/contract";
+import type {
+  EditorBridge,
+  EditorPaneAskWire,
+  EditorThemeWire,
+} from "../../ipc/contract";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
 import { Chrome } from "./Chrome";
@@ -26,20 +33,17 @@ import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
 import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
 import { followOpens } from "./opens";
-import { openPage } from "../session/open";
-import { windowsOf } from "../session/layout";
 import {
   bufferOf,
-  currentTabPage,
-  currentWindow,
+  currentWindowIfAny,
   failed,
   machinePath,
 } from "../session/model";
+import type { TreeTabs } from "../session/treeTabs";
 import { isHtmlFile } from "../../model/fileOpeners";
 
-import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
+import { FileTreeWindows, TREE_FILTER_INPUT } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
-import { PageWindows } from "./extensionPage/PageWindows";
 import { listenDrops } from "./drops";
 import { MarkdownPreview } from "./markdownPreview/preview";
 import { LspTraceWindows } from "./lspTrace/TraceView";
@@ -91,6 +95,22 @@ export interface EditorMountOptions {
    * where the window's keyboard is (`window/keyboard.ts`, `mayTakeFocus`).
    */
   readonly mayFocus: (element: HTMLElement) => boolean;
+  /**
+   * Hear the Workspace's layout tree as the window reads it: now, then each
+   * change. The result stops hearing.
+   */
+  readonly tree: (listener: (tree: TreeTabs) => void) => () => void;
+  /**
+   * Read the tree now and hear it (`tree`'s listeners): after a pane
+   * command's answer, whose reading the page may not have heard yet.
+   */
+  readonly readTree: () => Promise<void>;
+  /** The key a window's status items are registered under (`Chrome`). */
+  readonly statusKey?: (window: number) => string;
+  /** Hear the slots of this Workspace's Editor windows (`watchSlots`). */
+  readonly slots: (
+    listener: (window: number, element: HTMLElement | undefined) => void,
+  ) => () => void;
 }
 
 /**
@@ -106,19 +126,23 @@ export async function mountEditor(
   const page = document.createElement("div");
   page.className = "devhub-editor-page devhub-editor-root";
   const windowsLayer = document.createElement("div");
+  windowsLayer.className = "devhub-editor-held";
   const chromeLayer = document.createElement("div");
   page.append(windowsLayer, chromeLayer);
   container.append(page);
 
-  /** The editor's background when its node first appeared, before any frame. */
+  /**
+   * The editor's background when its node first appeared, before any
+   * frame: in a window's frame, wherever its place holds it.
+   */
   let firstBackground: string | undefined;
   const watchFirst = new MutationObserver(() => {
-    const node = page.querySelector(".monaco-editor");
+    const node = document.querySelector(".devhub-editor-frame .monaco-editor");
     if (!node || firstBackground !== undefined) return;
     firstBackground = getComputedStyle(node).backgroundColor;
     watchFirst.disconnect();
   });
-  watchFirst.observe(page, { childList: true, subtree: true });
+  watchFirst.observe(document.body, { childList: true, subtree: true });
 
   let theme: EditorThemeWire | undefined;
   /** The controller, once made: a theme after the first is worn by it. */
@@ -149,6 +173,27 @@ export async function mountEditor(
     bridge.getEditorStart(),
     firstTheme,
   ]);
+  // Each window's keys are heard on its frame (`listenFrame`), as the
+  // page's on the page: from the controller's first window on, once the
+  // listener below is made.
+  const listened = new Map<HTMLElement, { dispose(): void } | undefined>();
+  const listening: {
+    on?: (element: HTMLElement) => { dispose(): void };
+  } = {};
+  const listenOn = (element: HTMLElement) => {
+    listened.set(element, listening.on?.(element));
+    return {
+      dispose: () => {
+        listened.get(element)?.dispose();
+        listened.delete(element);
+      },
+    };
+  };
+  // Settled at the page's first reading of the tree (`options.tree`).
+  let readTree = (): void => undefined;
+  const treeRead = new Promise<void>((resolve) => {
+    readTree = resolve;
+  });
   const controller = new EditorController(windowsLayer, where, worn, {
     report: (notice) => {
       bridge.reportEditorNotice(notice);
@@ -166,7 +211,6 @@ export async function mountEditor(
     cancelShell: (id) => {
       bridge.cancelShell(id);
     },
-    openContainerTerminal: () => bridge.openContainerTerminal(),
     openLink: (url) => bridge.openEditorLink(url),
     runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
     commandLineEntries: () =>
@@ -203,14 +247,18 @@ export async function mountEditor(
     createPath: (path, directory) => bridge.createEditorPath(path, directory),
     renamePath: (from, to) => bridge.renameEditorPath(from, to),
     removePath: (path) => bridge.deleteEditorPath(path),
+    runPane: (words, byKey) =>
+      bridge.runEditorPane(words, byKey).then(() => options.readTree()),
+    tellWindows: (windows) => {
+      bridge.tellEditorWindows(windows);
+    },
+    listenFrame: (frame) => listenOn(frame),
   });
   started.controller = controller;
   // A notice's button pressed: the page runs its closure (`notices.ts`).
   bridge.onEditorNoticeAction(({ handle, index }) => {
     controller.notices.act(handle, index);
   });
-  // Web frames of the Editor's extension pages: main asks for their files.
-  controller.pages.surface.useFrames(bridge.frames);
   // The extension hosts: the Editor's ends come as window messages from
   // the preload, the port transferred with each and marked with this
   // Editor's instance; then it asks for its Workspace's hosts, which ends
@@ -236,10 +284,9 @@ export async function mountEditor(
     controller.hosts.state(state);
   });
   bridge.startExtensionHosts();
-  // The file tree (FT1): a left pane; the windows are laid right of it.
+  // The file tree (FT1): drawn in its window (`session/fileTree.ts`).
   const tree = new FileTree(
     where.root,
-    where.tree,
     {
       list: (path) => bridge.listEditorDirectory(path),
       create: (path, directory) => bridge.createEditorPath(path, directory),
@@ -249,13 +296,9 @@ export async function mountEditor(
         bridge.watchEditorDirectories(paths);
       },
       ask: (request) => bridge.askEditor(request),
-      save: (place) => {
-        bridge.saveEditorTree(place);
-      },
     },
     controller,
   );
-  controller.leftOfWindows = tree;
   bridge.onEditorDirectoryChanged((change) => {
     tree.listingChanged(change);
   });
@@ -274,7 +317,7 @@ export async function mountEditor(
   bridge.onEditorSearch((event) => {
     pickers.searchEvent(event);
   });
-  controller.keysElsewhere = () => tree.focused || pickers.open;
+  controller.keysElsewhere = () => pickers.open;
   controller.symbolPicker = {
     open: (symbols) => {
       pickers.showSymbols(symbols);
@@ -295,22 +338,16 @@ export async function mountEditor(
     pathForFile: (file) => bridge.pathForFile(file),
     remote: where.remote,
   });
-  // The files main opens here, held until now (`opens.ts`).
-  void followOpens(controller, {
-    onOpen: (listener) => bridge.onEditorOpen(listener),
-    closed: (path) => {
-      bridge.tellEditorClosed(path);
-    },
-  });
-  // `show_page` of an Editor extension's page.
-  bridge.onEditorShowPage((show) => {
-    controller.apply(
-      openPage(controller.session, {
-        extension: show.extension,
-        title: show.title,
-      }),
-    );
-  });
+  // The files main opens here, held until now (`opens.ts`): once the
+  // page has read the tree, which says the window each opens in.
+  void treeRead.then(() =>
+    followOpens(controller, {
+      onOpen: (listener) => bridge.onEditorOpen(listener),
+      closed: (path) => {
+        bridge.tellEditorClosed(path);
+      },
+    }),
+  );
   // The Markdown preview (`toggle_markdown_preview`, the command line or a chord).
   const preview = new MarkdownPreview(controller);
   bridge.onEditorToggleMarkdownPreview(() => {
@@ -323,7 +360,8 @@ export async function mountEditor(
     "E: HTML ファイルではありません: ブラウザで開けるのは .html / .htm のファイルです";
   bridge.onEditorOpenInBrowser((where) => {
     const s = controller.session;
-    const path = machinePath(bufferOf(s, currentWindow(s).buffer));
+    const win = currentWindowIfAny(s);
+    const path = win && machinePath(bufferOf(s, win.buffer));
     if (path === undefined || !isHtmlFile(path)) {
       controller.runStep(failed(s, NOT_HTML));
       return;
@@ -355,22 +393,49 @@ export async function mountEditor(
     controller.flushSave();
     bridge.editorFlushed(controller.viewStates(), controller.settingLocals());
   });
-  let laid = "";
-  const measure = () => {
-    const width = page.clientWidth;
-    const height = page.clientHeight;
-    const windows = windowsOf(currentTabPage(controller.session).layout).length;
-    const left = tree.paneWidth(width, windows);
-    const key = `${String(width)}x${String(height)}+${String(left)}/${String(windows)}`;
-    if (key === laid) return;
-    laid = key;
-    tree.setPageWidth(width, windows);
-    controller.resize({ x: left, y: 0, width: width - left, height });
+  // The tree: its tabs and the place with the keyboard (`setTree`), and
+  // where this Workspace's windows are drawn (`setSlot`).
+  options.tree((now) => {
+    controller.setTree(now);
+    readTree();
+  });
+  options.slots((window, element) => {
+    controller.setSlot(window, element);
+    // The keyboard placed on its place before its frame was there
+    // (`window/keyboard.ts`): it lands now.
+    const m = controller.mountedWindows().get(window);
+    if (
+      element !== undefined &&
+      m !== undefined &&
+      controller.session.current === window &&
+      options.mayFocus(m.frame)
+    )
+      controller.focus();
+  });
+  // The tree's asks: a window for a place it makes, windows it ended.
+  const answerAsk = (ask: EditorPaneAskWire) => {
+    try {
+      if (ask.kind === "open") {
+        const window = controller.openWindowFor({
+          ...(ask.buffer === undefined ? {} : { buffer: ask.buffer }),
+          ...(ask.from === undefined ? {} : { from: Number(ask.from) }),
+          ...(ask.file === undefined ? {} : { file: ask.file }),
+        });
+        controller.reportWindows();
+        bridge.answerEditorPane(ask.id, { window: String(window) });
+      } else {
+        controller.closeWindowsFor(ask.windows.map(Number), ask.force);
+        controller.reportWindows();
+        bridge.answerEditorPane(ask.id, { done: true });
+      }
+    } catch (error) {
+      bridge.answerEditorPane(ask.id, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   };
-  new ResizeObserver(measure).observe(page);
-  tree.subscribe(measure);
-  controller.subscribe(measure);
-  measure();
+  bridge.onEditorPaneAsk(answerAsk);
+  controller.reportWindows();
 
   // A drop types through the current window's view, as an IME commit does.
   const insert: InsertPrimitives = {
@@ -396,31 +461,33 @@ export async function mountEditor(
     },
     cursors: () => controller.current().view.insert.cursors(),
   };
-  // The keys: the tree's while it has the focus. From the editor, `<C-b>`
-  // in normal mode (nothing pending, no command line) gives them
-  // to the tree; `CTRL-W h` at the windows' left edge does through the
-  // controller (`leftOfWindows`).
+  // The keys: the tree's while its window has the focus (DevHub's
+  // `<D-q>b` shows it, `<D-q>h` goes to it like any pane).
   const editorIdle = () => {
-    const engine = controller.current().engine;
+    const engine = controller.currentMounted()?.engine;
     return (
+      engine !== undefined &&
       engine.mode === "normal" &&
       !engine.pending &&
       engine.question === undefined &&
       engine.awaitedLine === undefined
     );
   };
+  // The file tree's window: every key the tree's but the window's own
+  // (the command line).
+  const toTree = (key: string) => tree.focused && editorIdle() && key !== ":";
   const target: InputTarget = {
     get mode() {
-      return tree.focused ? "normal" : controller.target.mode;
+      return controller.target.mode;
     },
     get awaitsChar() {
-      return tree.focused || pickers.open
+      return pickers.open || tree.focused
         ? false
         : controller.target.awaitsChar;
     },
     handleKey: (key) => {
       // A question (`:s///c`) or a shell command waits: the key is its,
-      // wherever the focus is (the tree's, `<C-b>`).
+      // wherever the focus is.
       if (controller.waitsForKey()) {
         controller.target.handleKey(key);
         return;
@@ -430,23 +497,8 @@ export async function mountEditor(
         pickers.strayKey();
         return;
       }
-      if (tree.focused) {
+      if (toTree(key)) {
         tree.handleKey(key);
-        return;
-      }
-      if (key === "<C-b>" && editorIdle()) {
-        tree.fromEditor();
-        return;
-      }
-      // An extension's page in the current window: its keys, before
-      // the engine's, as the tree's are; `CTRL-W` and `:` come back
-      // for the engine, and the key after `CTRL-W` is the engine's (it is
-      // pending then).
-      const extensionPage = controller.currentPage();
-      if (extensionPage !== undefined && editorIdle()) {
-        for (const back of extensionPage.key(key).engine) {
-          controller.target.handleKey(back);
-        }
         return;
       }
       // The Markdown preview's window: its scroll keys, the rest the engine's.
@@ -458,12 +510,13 @@ export async function mountEditor(
       if (!tree.focused && !pickers.open) controller.target.handleCommit(text);
     },
   };
-  const listen = () =>
-    listenInput({
-      // The region's element: a key with the focus on the region itself
-      // (the keyboard placed on it before anything in it had the focus)
-      // is the Editor's too.
-      root: container,
+  // What is heard on the page and on each window's frame: the keys, the
+  // pastes and drops, the compositions, the clipboard read again.
+  listening.on = (root: HTMLElement) => {
+    const input = listenInput({
+      // A key with the focus on the element itself (the keyboard placed on
+      // it before anything in it had the focus) is the Editor's too.
+      root,
       target,
       insert,
       // `[terminal] mac_option_is_meta` is the terminal's; the Editor's
@@ -482,41 +535,61 @@ export async function mountEditor(
       },
       clipboardText: () => controller.clipboard(),
     });
-  let input = listen();
-  page.addEventListener("compositionstart", () => {
-    controller.composing = true;
-  });
-  // After the input's own listener: the commit is heard first.
-  page.addEventListener("compositionend", () => {
-    controller.composing = false;
-  });
-  // The clipboard copy the engine reads synchronously is read again
-  // whenever the Editor gets the focus (another app may have copied), and
-  // whenever the window does while the focus is in it.
-  page.addEventListener("focusin", (event) => {
-    if (
-      !(
-        event.relatedTarget instanceof Node &&
-        page.contains(event.relatedTarget)
+    const composing = () => {
+      controller.composing = true;
+    };
+    // After the input's own listener: the commit is heard first.
+    const composed = () => {
+      controller.composing = false;
+    };
+    // The clipboard copy the engine reads synchronously is read again
+    // whenever the Editor gets the focus (another app may have copied).
+    const focusIn = (event: FocusEvent) => {
+      if (
+        !(
+          event.relatedTarget instanceof Node &&
+          controller.owns(event.relatedTarget)
+        )
       )
-    )
+        controller.refreshClipboard();
+    };
+    // The middle button pastes nothing anywhere in the Editor: Chromium on
+    // Linux pastes the X primary selection on its release into the focused
+    // input, which is the editor's even when the press was on the chrome,
+    // and would reach the engine as a GUI paste (`<D-v>`). A Mac has no
+    // such paste.
+    const middle = (event: MouseEvent) => {
+      if (event.button === 1) event.preventDefault();
+    };
+    root.addEventListener("compositionstart", composing);
+    root.addEventListener("compositionend", composed);
+    root.addEventListener("focusin", focusIn);
+    root.addEventListener("mouseup", middle, true);
+    return {
+      dispose: () => {
+        input.dispose();
+        root.removeEventListener("compositionstart", composing);
+        root.removeEventListener("compositionend", composed);
+        root.removeEventListener("focusin", focusIn);
+        root.removeEventListener("mouseup", middle, true);
+      },
+    };
+  };
+  const listenAll = (on: boolean) => {
+    for (const [element, input] of [...listened]) {
+      input?.dispose();
+      listened.set(element, on ? listening.on?.(element) : undefined);
+    }
+  };
+  listenAll(true);
+  listenOn(page);
+  // The window regaining the focus while it is in the Editor: the clipboard
+  // read again.
+  window.addEventListener("focus", () => {
+    const active = document.activeElement;
+    if (active !== null && controller.owns(active))
       controller.refreshClipboard();
   });
-  window.addEventListener("focus", () => {
-    if (page.contains(document.activeElement)) controller.refreshClipboard();
-  });
-  // The middle button pastes nothing anywhere in the Editor: Chromium on
-  // Linux pastes the X primary selection on its release into the focused
-  // input, which is the editor's even when the press was on the chrome
-  // (a tab closed by the middle button), and would reach the engine as a
-  // GUI paste (`<D-v>`). A Mac has no such paste.
-  page.addEventListener(
-    "mouseup",
-    (event) => {
-      if (event.button === 1) event.preventDefault();
-    },
-    true,
-  );
   // A change made just before the document goes is kept all the same.
   window.addEventListener("pagehide", () => {
     controller.flushSave();
@@ -524,8 +597,7 @@ export async function mountEditor(
 
   createRoot(chromeLayer).render(
     <StrictMode>
-      <FileTreePane tree={tree} />
-      <PageWindows controller={controller} tree={tree} />
+      <FileTreeWindows controller={controller} tree={tree} />
       <PreviewWindows
         controller={controller}
         preview={preview}
@@ -539,7 +611,7 @@ export async function mountEditor(
           reportFailure: controller.floatPorts.reportFailure,
         }}
       />
-      <Chrome controller={controller} />
+      <Chrome controller={controller} statusKey={options.statusKey} />
       <PickerLayer
         pickers={pickers}
         controller={controller}
@@ -547,18 +619,14 @@ export async function mountEditor(
       />
     </StrictMode>,
   );
-  // The page is its region's home (`window/keyboard.ts`): the keyboard
-  // placed on it goes on to the editor window that has it.
-  page.tabIndex = -1;
-  page.dataset["focusHome"] = "";
-  page.addEventListener("focus", () => {
-    controller.focus();
-  });
-  if (options.mayFocus(page)) controller.focus();
-  // `<D-q>:` with the keys in this Editor opens the line here, as `:` does.
-  registerLineOpener(page, () => {
-    controller.openCommandLine();
-  });
+  // `<D-q>:` with the keys in this Editor (its page, a window's frame at
+  // its place, or the place's region) opens the line here, as `:` does.
+  registerLineOpener(
+    (at) => controller.owns(at) || controller.drawnIn(at),
+    () => {
+      controller.openCommandLine();
+    },
+  );
 
   installProbe({
     controller,
@@ -570,8 +638,7 @@ export async function mountEditor(
     firstBackground: () => firstBackground,
     background: () => theme?.theme.monaco.colors["editor.background"],
     listen: (on) => {
-      input.dispose();
-      input = on ? listen() : { dispose: () => undefined };
+      listenAll(on);
     },
     holdReads: () => {
       let release = (): void => undefined;

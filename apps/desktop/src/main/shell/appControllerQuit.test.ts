@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TerminalFailure } from "../../ipc/terminal.js";
 import { intentId, operationId } from "../../model/intents.js";
 import { coordinatorFor, scratchModel } from "../../model/testWorkspaces.js";
-import { portFailure } from "../terminal/ports.js";
+import { CancellationToken, portFailure } from "../terminal/ports.js";
 import { refuse } from "../terminal/service.js";
 import { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { AppController } from "./appController.js";
@@ -275,18 +275,18 @@ describe("work in flight that fails as DevHub goes", () => {
 		expect(errors).not.toHaveBeenCalled();
 	});
 
-	// Seed 412: a create in flight as the process host was let go of failed,
+	// Seed 412: a start in flight as the process host was let go of failed,
 	// and so did the look after it, which said so as an error.
-	it("is the quit's in the look after a failed create, once the runtimes are let go of", async () => {
+	it("is the quit's in the look after a failed start, once the runtimes are let go of", async () => {
 		const look = () =>
 			Object.assign(Object.create(TmuxTerminalRuntime.prototype), {
 				host: { where: "" },
 				timeoutMs: 1_000,
-				listSessions: () =>
+				ptyWindows: () =>
 					Promise.reject(
 						new Error("tmux could not be started: DevHub is quitting"),
 					),
-			}).sessionThere("devhub", "ws-1", undefined);
+			}).ptyTaken("devhub", "rterm0001", new CancellationToken());
 		const errors = vi
 			.spyOn(console, "error")
 			.mockImplementation(() => undefined);
@@ -300,7 +300,7 @@ describe("work in flight that fails as DevHub goes", () => {
 		await look();
 		expect(errors).toHaveBeenCalledTimes(2);
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
-			"[devhub] quit: after a failed create, DevHub could not read whether ws-1 is there: ",
+			"[devhub] quit: after a failed start, DevHub could not read whether PTY rterm0001 is there: ",
 		);
 	});
 

@@ -137,10 +137,10 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
       "app | /work/app",
       // What can be done, then what the sources found — less /work/app,
       // which is the Sidebar entry above and is not listed twice.
-      "新規プロジェクト… | フォルダを作成して開く",
-      "プロジェクトをクローン… | Git リポジトリをクローンして開く",
-      "SSH: 接続… | 別のマシンのフォルダを開く",
-      "その他… | DevHub が把握していないフォルダを選択",
+      "新規プロジェクト… | New Project… · フォルダを作成して開く",
+      "プロジェクトをクローン… | Clone Project… · Git リポジトリをクローンして開く",
+      "SSH: 接続… | SSH: Connect… · 別のマシンのフォルダを開く",
+      "その他… | Other… · DevHub が把握していないフォルダを選択",
       "devhub | /work/src/devhub",
       "other | /work/src/other",
     ]);

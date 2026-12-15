@@ -42,6 +42,12 @@ export interface Candidate {
   readonly label: string;
   /** What the query matches: names, one per line (`searchText`). The label, when a row is only its name. */
   readonly searchText?: string;
+  /**
+   * The label in English, for a row whose label is DevHub's own words (a
+   * command, an action; never data such as a file or a branch): the row's
+   * second line, and matched as the label is.
+   */
+  readonly english?: string;
   /** A git worktree: after the checkout it was cut from, among rows the query scores the same. */
   readonly worktree?: boolean;
   /** Names something already open: leads every other row. */
@@ -71,8 +77,14 @@ export interface PickerState<T extends Candidate> {
   readonly chosen?: string;
 }
 
-export const textOf = (candidate: Candidate): string =>
-  candidate.searchText ?? candidate.label;
+export const textOf = (candidate: Candidate): string => {
+  const names = candidate.searchText ?? candidate.label;
+  // The English name leads, so the label is still the last of the names.
+  // A row matched by nothing (`searchText: ""`) stays so.
+  return candidate.english === undefined || candidate.searchText === ""
+    ? names
+    : `${candidate.english}\n${names}`;
+};
 
 const unranked = <T>(item: T): Ranked<T> => ({
   item,

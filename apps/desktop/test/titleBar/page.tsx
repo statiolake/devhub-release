@@ -50,8 +50,6 @@ createRoot(document.getElementById("root")!).render(
         sidebarCollapsed={false}
         canGoBack={true}
         canGoForward={true}
-        sideShown={true}
-        sideAvailable={true}
         keepAwake={awake}
         unreadNotifications={3}
         onDispatch={() => undefined}

@@ -72,9 +72,8 @@ function snapshot(
     readiness: "ready",
     editorHost: { status: "ready" },
     layout: { kind: "unavailable" },
-    selection: { context, presentation: "full" },
+    selection: { context },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     orchestratorAgentId: "orch",
@@ -193,7 +192,6 @@ describe("the Orchestrator row's Workspace", () => {
     expect(dispatch).toHaveBeenCalledWith({
       type: "select_context",
       context: { kind: "agent", agentId: "researcher" },
-      split: false,
     });
   });
 
@@ -207,13 +205,12 @@ describe("the Orchestrator row's Workspace", () => {
     ).toHaveAttribute("aria-current", "page");
   });
 
-  it("shows the folder's editor as the board's Terminal tab: Show Editor on the row, never the Workspace full", async () => {
+  it("offers the restarts on the row's menu, and no Show Editor: its Workspace's Editor is an ordinary tab", () => {
     const dispatch = mount(snapshot({ kind: "orchestrator" }));
     fireEvent.contextMenu(topRows()[0]!.querySelector(".orchestrator-row")!);
     expect(showContextMenu).toHaveBeenCalledWith(
       expect.objectContaining({
         items: [
-          { id: "show-editor", label: "エディタを表示" },
           { id: "restart-orchestrator", label: "Orchestrator を再起動" },
           {
             id: "clean-restart-orchestrator",
@@ -223,18 +220,8 @@ describe("the Orchestrator row's Workspace", () => {
         ],
       }),
     );
-    await vi.waitFor(() => {
-      expect(dispatch).toHaveBeenCalledWith({
-        type: "show_orchestrator_view",
-        view: { kind: "terminal" },
-        reason: "explicit",
-      });
-    });
     expect(dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "select_context",
-        context: { kind: "workspace", workspaceId: ROOT_ID },
-      }),
+      expect.objectContaining({ type: "show_orchestrator_view" }),
     );
   });
 

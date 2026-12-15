@@ -51,7 +51,7 @@ import { parentOf, routePath, type Route, type Router } from "./router";
 
 /**
  * A Workspace's browser from the phone (`docs/web-ui.md`, "The browser"):
- * the phone is no right area's page, so each call names its Workspace.
+ * the phone is no page host's page, so each call names its Workspace.
  */
 export interface WebBrowserApi {
   browser(workspaceId: string): Promise<BrowserChromeWire>;
@@ -295,20 +295,20 @@ export function createWebBridge(options: {
     const route = router.current();
     const context = contextOf(route) ?? lastAgent ?? snapshot.selection.context;
     if (context.kind === "agent") lastAgent = context;
+    // The Orchestrator's view is a layout (its board and its agent); an
+    // Agent on the phone is its own page, drawn from the route.
     const layout: AppSnapshot["layout"] =
-      context.kind === "agent"
-        ? { kind: "agent", agentKey: `agent:${context.agentId}` }
-        : context.kind === "orchestrator"
-          ? snapshot.orchestratorAgentId === undefined
-            ? { kind: "orchestrator" }
-            : {
-                kind: "orchestrator",
-                agentKey: `agent:${snapshot.orchestratorAgentId}`,
-              }
-          : snapshot.layout;
+      context.kind === "orchestrator"
+        ? snapshot.orchestratorAgentId === undefined
+          ? { kind: "orchestrator" }
+          : {
+              kind: "orchestrator",
+              agentKey: `agent:${snapshot.orchestratorAgentId}`,
+            }
+        : snapshot.layout;
     return {
       ...snapshot,
-      selection: { context, presentation: "full" },
+      selection: { context },
       layout,
       orchestratorView: {
         view:
@@ -583,7 +583,8 @@ export function createWebBridge(options: {
       });
     },
     onOpenOrchestratorRequest: never,
-    onFocusOrchestratorHalf: never,
+    onFocusStatusBar: never,
+    onResumePicker: never,
 
     conversation,
     voice,
@@ -658,6 +659,8 @@ export function createWebBridge(options: {
     resumeAgent: (agentId) => call("resumeAgent", agentId),
     startOrchestrator: () => call("startOrchestrator"),
     setOrchestratorMode: (mode) => call("setOrchestratorMode", mode),
+    recheckOrchestrator: () => call("recheckOrchestrator"),
+    readEndedConversation: (agentId) => call("readEndedConversation", agentId),
     routeOrchestratorFork: (key) => call("routeOrchestratorFork", key),
     // The person's own words are asked about, in a dialog on the desktop.
     dropOrchestratorFork: (key) =>

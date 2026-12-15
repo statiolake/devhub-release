@@ -237,6 +237,25 @@ describe("loopConditions", () => {
     );
   });
 
+  it("is not no_progress while the member's ended turn left background work: the watch's (#261)", () => {
+    for (const member of ["live", "resumable"] as const)
+      expect(
+        loopConditions({
+          member,
+          memberWorking: false,
+          memberBackground: true,
+        }),
+      ).toBeUndefined();
+    // No member is still the leader's to start.
+    expect(
+      loopConditions({
+        member: "none",
+        memberWorking: false,
+        memberBackground: true,
+      }),
+    ).toBe("start_member");
+  });
+
   it("is nothing while the member works, is unfollowed, or the task is held", () => {
     expect(
       loopConditions({ member: "live", memberWorking: true }),

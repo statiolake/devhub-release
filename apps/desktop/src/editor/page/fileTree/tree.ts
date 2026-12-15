@@ -1,40 +1,40 @@
 /**
- * The Editor page's file tree (`docs/editor-tasks.md` FT1): a left pane of
- * the page, in VS Code's Explorer look (`FileTree.tsx`), with nvim-tree's
- * keys as the master's Neovim has them (`model.ts`).
+ * The Editor page's file tree (`docs/editor-tasks.md` FT1): drawn in the
+ * window that shows the session's `files` buffer (`session/fileTree.ts`),
+ * at its place in the Workspace's tree like any window, in VS Code's
+ * Explorer look (`FileTree.tsx`), with nvim-tree's keys as the master's
+ * Neovim has them (`model.ts`).
  *
- * - **Opening and the keys.** `<C-b>` in normal mode opens the tree and
- *   gives it the keys, or gives it the keys when it is open; in the tree it
- *   closes it (as `q` does). `CTRL-W h` at the left edge of the windows
- *   gives the tree the keys, `CTRL-W l` in the tree gives them back to the
- *   current window (`page/main.tsx` routes the keys; the page's one
- *   keydown listener is the only one).
+ * - **Opening and the keys.** `<C-b>` in normal mode gives the tree the
+ *   keys, opening its window left of the current one first; in the tree it
+ *   closes it (as `q` does). The tree has the keys while its window is
+ *   current: the page gives them to it before the engine (`mount.tsx`),
+ *   all but `:`, which is the window's as in any window. Its width is
+ *   its pane's (`<D-q><Left>` / `<D-q><Right>`, the seam).
  * - **Listing** is lazy, on the Workspace's machine (`EditorBridge`
- *   `listEditorDirectory`): the root when the tree first opens, a
+ *   `listEditorDirectory`): the root when the tree is first shown, a
  *   directory when it is first expanded. The shown directories are
  *   followed (`watchEditorDirectories`, F10's watcher), and a change
  *   lists them again; `R` lists every one again.
- * - **Opening a file** is the session's `openPath` in the current window,
- *   which then has the keys (nvim-tree's `edit`).
+ * - **Opening a file** is the session's `openPath` in the window that was
+ *   current before the tree (a new place right of it, with none), which
+ *   then has the keys (nvim-tree's `edit`).
  * - **Create, rename, delete** ask in DevHub's quick pick (`askEditor`): a
  *   line to type (a trailing `/` makes a folder; `a/b/c.txt` makes the
  *   folders on the way), or a confirmation whose first row, the one Return
  *   takes, is Cancel. A rename moves the buffers of what it renamed to the
  *   new path, so they stay the same buffers, still modified or not.
- * - **Its place** (open, width) is kept per Workspace by main
- *   (`saveEditorTree`, `editor-sessions.json`).
  */
 
 import type {
   EditorDirectoryChangeWire,
   EditorListingWire,
   EditorPathDoneWire,
-  EditorTreeWire,
   QuickPickRequestWire,
 } from "../../../ipc/contract";
 import type { Key } from "../../core/types";
 import {
-  currentWindowId,
+  andThen,
   normalisePath,
   ok,
   type Session,
@@ -42,6 +42,8 @@ import {
   type WindowId,
 } from "../../session/model";
 import { openPath } from "../../session/open";
+import { closeWindow, goToWindow } from "../../session/windows";
+import { filesWindow } from "../../session/fileTree";
 import {
   baseName,
   cursorIndex,
@@ -70,7 +72,6 @@ export interface TreePorts {
   remove(path: string): Promise<EditorPathDoneWire>;
   watch(directories: readonly string[]): void;
   ask(request: QuickPickRequestWire): Promise<number | string>;
-  save(tree: EditorTreeWire): void;
 }
 
 /** What the tree needs of the editor (`EditorController`). */
@@ -79,6 +80,12 @@ export interface TreeEditor {
   apply(step: Step): void;
   /** Give the keys to the current window. */
   focus(): void;
+  /** Whether the page has the keys (the tree's window is current: it has them then). */
+  hasKeys(): boolean;
+  /** The window that was current before the tree's: a file opens there. */
+  textWindow(): WindowId | undefined;
+  /** Hear the session change. */
+  subscribe(listener: () => void): () => void;
   /** An error: DevHub's notice (`notices.ts`). */
   report(notice: EditorNotice): void;
   /** An open is a jump of `window`'s (`CTRL-O` comes back). */
@@ -87,22 +94,9 @@ export interface TreeEditor {
   waitsForKey(): boolean;
 }
 
-export const DEFAULT_WIDTH = 240;
-export const MIN_WIDTH = 120;
-/** The windows keep at least this much of the page. */
-export const MIN_EDITOR_WIDTH = 320;
-/**
- * Each window of the tab page keeps at least this much (some 25 columns):
- * narrower, its lines wrap every few characters. The tree gives way first —
- * it narrows, then folds away — so the windows keep it.
- */
-export const MIN_WINDOW_WIDTH = 200;
-
 /** What the pane draws. */
 export interface TreeView {
   readonly open: boolean;
-  /** The pane's width on the page now. */
-  readonly width: number;
   readonly root: string;
   readonly rows: readonly TreeRow[];
   /** The cursor's row, or -1 with none. */
@@ -118,18 +112,13 @@ export interface TreeView {
 
 export class FileTree {
   private state: TreeState;
-  private openNow: boolean;
-  private widthNow: number;
-  private pageWidth = Number.POSITIVE_INFINITY;
-  /** Windows in the tab page now: each wants `MIN_WINDOW_WIDTH`. */
-  private windowsNow = 1;
+  /** Whether its window was there when the session last changed. */
+  private openNow = false;
   private focusedNow = false;
   private filteringNow = false;
   private viewNow: TreeView | undefined;
   private readonly listeners = new Set<() => void>();
   private followed = "";
-  /** The pane's element, which takes the focus (`FileTree.tsx`). */
-  element: HTMLElement | null = null;
   /** The filter's field (`FileTree.tsx`). */
   filterElement: HTMLInputElement | null = null;
   /** A question is out in the quick pick: keys wait for its answer. */
@@ -137,14 +126,29 @@ export class FileTree {
 
   constructor(
     root: string,
-    kept: EditorTreeWire | undefined,
     private readonly ports: TreePorts,
     private readonly editor: TreeEditor,
   ) {
     this.state = initialTree(normalisePath("/", root));
-    this.openNow = kept?.open ?? false;
-    this.widthNow = Math.max(MIN_WIDTH, kept?.width ?? DEFAULT_WIDTH);
-    if (this.openNow) this.ensureRoot();
+    editor.subscribe(() => {
+      this.follow();
+    });
+    this.follow();
+  }
+
+  /** Its window came, went, or became current or not: listed once shown, followed while it is. */
+  private follow(): void {
+    const s = this.editor.session;
+    const window = filesWindow(s);
+    const open = window !== undefined;
+    const focused = open && s.current === window && this.editor.hasKeys();
+    if (open === this.openNow && focused === this.focusedNow) return;
+    if (open && !this.openNow) this.ensureRoot();
+    this.openNow = open;
+    this.focusedNow = focused;
+    if (!open) this.filteringNow = false;
+    this.followDirectories();
+    this.changed();
   }
 
   // ---- what the page reads ------------------------------------------------------
@@ -153,7 +157,7 @@ export class FileTree {
     return this.openNow;
   }
 
-  /** Whether the tree has the keys (its pane or its filter field has the focus). */
+  /** Whether the tree has the keys: its window is current, and the page has them. */
   get focused(): boolean {
     return this.focusedNow;
   }
@@ -168,21 +172,6 @@ export class FileTree {
     return () => this.listeners.delete(listener);
   }
 
-  /** The pane's width in a page `pageWidth` wide: 0 while closed. */
-  paneWidth(pageWidth: number, windows = this.windowsNow): number {
-    if (!this.openNow) return 0;
-    const need = Math.max(MIN_EDITOR_WIDTH, MIN_WINDOW_WIDTH * windows);
-    // Too narrow to have both: the windows keep the page, the pane folds
-    // away (it is still open, and shows again when there is room).
-    if (pageWidth - MIN_WIDTH < need) return 0;
-    return Math.min(pageWidth - need, Math.max(MIN_WIDTH, this.widthNow));
-  }
-
-  /** Whether the pane is open but folded away for want of room. */
-  get folded(): boolean {
-    return this.openNow && this.paneWidth(this.pageWidth) === 0;
-  }
-
   /** Make `directory` the root (listed now when the tree is open, else when it opens). */
   changeRoot(directory: string): void {
     const root = normalisePath("/", directory);
@@ -194,64 +183,23 @@ export class FileTree {
     this.changed();
   }
 
-  /** The page's width (its layout, `page/main.tsx`). */
-  setPageWidth(width: number, windows = 1): void {
-    if (width === this.pageWidth && windows === this.windowsNow) return;
-    this.pageWidth = width;
-    this.windowsNow = windows;
-    this.changed();
-  }
-
   // ---- opening, closing, the keys -----------------------------------------------
 
-  /** `<C-b>` from the editor: open the tree, or give it the keys when it is open. */
-  fromEditor(): void {
-    if (this.folded) return;
-    if (!this.openNow) {
-      this.openNow = true;
-      this.ensureRoot();
-      this.save();
-      this.changed();
-    }
-    this.focus();
-  }
-
-  /** `CTRL-W h` at the windows' left edge: the keys to the tree when it is open. */
-  takeFocus(): boolean {
-    if (!this.openNow || this.folded) return false;
-    this.focus();
-    return true;
-  }
-
+  /** Close its window. */
   close(): void {
-    if (!this.openNow) return;
-    const had = this.focusedNow;
-    this.openNow = false;
-    this.filteringNow = false;
-    this.followDirectories();
-    this.save();
-    this.changed();
-    if (had) this.editor.focus();
+    const window = filesWindow(this.editor.session);
+    if (window === undefined) return;
+    this.editor.apply(closeWindow(this.editor.session, { window }));
   }
 
-  /** The pane or its field took or lost the focus (`FileTree.tsx`). */
-  setFocused(focused: boolean): void {
-    // A click into the pane while the editor waits for its key: the
-    // focus goes back, the key is still the editor's.
-    if (focused && this.editor.waitsForKey()) {
-      this.editor.focus();
-      return;
-    }
-    if (this.focusedNow === focused) return;
-    this.focusedNow = focused;
-    this.changed();
-  }
-
+  /** The tree has the keys: its window is current, the page has them. */
   focus(): void {
-    // Drawn on the next frame when it was closed: focus once it is there.
-    const element = this.element;
-    if (element) element.focus();
-    else requestAnimationFrame(() => this.element?.focus());
+    const s = this.editor.session;
+    const window = filesWindow(s);
+    // From a press on it or its own field: its place has the keyboard already.
+    if (window !== undefined && s.current !== window)
+      this.editor.apply(goToWindow(s, window, { place: false }));
+    this.editor.focus();
   }
 
   /** A key while the tree has the keys. */
@@ -261,12 +209,6 @@ export class FileTree {
     this.state = step.state;
     this.changed();
     for (const effect of step.effects) this.carry(effect);
-  }
-
-  setWidth(width: number, save: boolean): void {
-    this.widthNow = Math.max(MIN_WIDTH, Math.round(width));
-    if (save) this.save();
-    this.changed();
   }
 
   /** The filter's text changed (`/`): live. */
@@ -302,7 +244,10 @@ export class FileTree {
   openRow(path: string): void {
     if (this.editor.waitsForKey()) return;
     const row = treeRows(this.state).find((one) => one.path === path);
-    if (row !== undefined && !row.directory) this.editor.focus();
+    const window = this.editor.textWindow();
+    if (row === undefined || row.directory || window === undefined) return;
+    this.editor.apply(goToWindow(this.editor.session, window));
+    this.editor.focus();
   }
 
   // ---- main's answers ----------------------------------------------------------
@@ -340,12 +285,6 @@ export class FileTree {
         break;
       case "close":
         this.close();
-        break;
-      case "focusEditor":
-        this.editor.focus();
-        break;
-      case "resize":
-        this.setWidth(this.widthNow + effect.by, true);
         break;
     }
   }
@@ -386,16 +325,31 @@ export class FileTree {
     this.ports.watch(directories);
   }
 
-  /** Open `path` in the current window; that window has the keys after, unless `focus` is false. */
+  /**
+   * Open `path` in the window that was current before the tree's; that
+   * window has the keys after, unless `focus` is false. With none, in a
+   * new place right of the tree's, which has them.
+   */
   private openFile(path: string, focus = true): void {
-    const step = openPath(this.editor.session, { path });
+    const s = this.editor.session;
+    const window = this.editor.textWindow();
+    const files = filesWindow(s);
+    const step =
+      window !== undefined
+        ? andThen(openPath(s, { path, window }), (t) =>
+            focus ? goToWindow(t, window) : ok(t),
+          )
+        : openPath(s, {
+            path,
+            ...(files === undefined ? {} : { window: files }),
+            split: "right",
+          });
     if (step.error !== undefined) {
       this.editor.report(errorNotice(step.error));
       return;
     }
-    this.editor.markJump(currentWindowId(this.editor.session));
+    if (window !== undefined) this.editor.markJump(window);
     this.editor.apply(step);
-    if (focus) this.editor.focus();
   }
 
   /** The cursor's path relative to the root, for a question's words. */
@@ -414,39 +368,69 @@ export class FileTree {
       return await this.ports.ask(request);
     } finally {
       this.asking = false;
-      if (this.openNow) this.focus();
+      if (this.focusedNow) this.editor.focus();
+    }
+  }
+
+  /**
+   * Ask for a name until one can be taken or the person gives up. What is
+   * wrong with a name (`refused`) is the field's error the next time it
+   * asks, on the name as typed.
+   */
+  private async askName(
+    title: string,
+    initial: string,
+    refused: (typed: string) => string | undefined,
+  ): Promise<string | undefined> {
+    let problem: string | undefined;
+    let typed = initial;
+    for (;;) {
+      const answer = await this.ask({
+        title,
+        question: "",
+        rows: [],
+        input: {
+          default: typed,
+          ...(problem === undefined ? {} : { problem }),
+        },
+      });
+      if (typeof answer !== "string" || answer.trim() === "") return undefined;
+      const why = refused(answer);
+      if (why === undefined) return answer;
+      problem = why;
+      typed = answer;
     }
   }
 
   private failed(what: string, done: EditorPathDoneWire): boolean {
     if (done.kind === "done") return false;
-    this.editor.report({ summary: what, detail: done.reason });
+    // The reason is the file system's own word: copied, not the sentence.
+    this.editor.report({ summary: what, technical: done.reason });
     return true;
   }
 
   private async create(directory: string): Promise<void> {
     const where =
       directory === this.state.root ? "" : `${this.shown(directory)}/`;
-    const answer = await this.ask({
-      title:
-        where === ""
-          ? "新しいファイルまたはフォルダ"
-          : `${where} に新しいファイルまたはフォルダ`,
-      question: "",
-      rows: [],
-      input: { default: "" },
-    });
-    if (typeof answer !== "string" || answer.trim() === "") return;
+    // A name that cannot be taken is said by the dialog that asked, with
+    // what was typed still in its field: asked again, not a notice.
+    const answer = await this.askName(
+      where === ""
+        ? "新しいファイルまたはフォルダ"
+        : `${where} に新しいファイルまたはフォルダ`,
+      "",
+      (typed) => {
+        const at = normalisePath(directory, typed);
+        return !isWithin(at, directory) || at === directory
+          ? `${typed} は ${baseName(directory)} の外になります。この中の名前を入力してください。`
+          : undefined;
+      },
+    );
+    if (answer === undefined) return;
     const folder = answer.endsWith("/");
     const path = normalisePath(directory, answer);
-    if (!isWithin(path, directory) || path === directory) {
-      this.editor.report({
-        summary: `作成しませんでした: ${answer} は ${baseName(directory)} の中にありません`,
-      });
-      return;
-    }
     const done = await this.ports.create(path, folder);
-    if (this.failed(`作成できませんでした`, done)) return;
+    if (this.failed("作成できませんでした。", done)) return;
     this.relistUpTo(directory, path);
     const shown = reveal(this.state, path);
     this.state = shown.state;
@@ -456,23 +440,21 @@ export class FileTree {
 
   private async rename(path: string): Promise<void> {
     const parent = parentOf(path);
-    const answer = await this.ask({
-      title: `${this.shown(path)} の名前を変更`,
-      question: "",
-      rows: [],
-      input: { default: baseName(path) },
-    });
-    if (typeof answer !== "string" || answer.trim() === "") return;
+    const answer = await this.askName(
+      `${this.shown(path)} の名前を変更`,
+      baseName(path),
+      (typed) => {
+        const at = normalisePath(parent, typed);
+        return at !== path && isWithin(at, path)
+          ? `${typed} は ${baseName(path)} 自身の中になります。別の名前を入力してください。`
+          : undefined;
+      },
+    );
+    if (answer === undefined) return;
     const to = normalisePath(parent, answer);
     if (to === path) return;
-    if (isWithin(to, path)) {
-      this.editor.report({
-        summary: `名前を変更しませんでした: ${answer} は ${baseName(path)} の中にあります`,
-      });
-      return;
-    }
     const done = await this.ports.rename(path, to);
-    if (this.failed("名前を変更できませんでした", done)) return;
+    if (this.failed("名前を変更できませんでした。", done)) return;
     this.moveBuffers(path, to);
     this.state = renamed(this.state, path, to);
     this.list(parent);
@@ -491,9 +473,10 @@ export class FileTree {
       title: `${this.shown(path)} を削除しますか？`,
       question: "",
       rows: [
-        { label: "キャンセル", detail: "削除しません。" },
+        { label: "キャンセル", english: "Cancel", detail: "削除しません。" },
         {
           label: "削除",
+          english: "Delete",
           detail:
             directory === true
               ? "フォルダとその中身をすべてディスクから削除します。元に戻せません。"
@@ -503,7 +486,7 @@ export class FileTree {
     });
     if (answer !== 1) return;
     const done = await this.ports.remove(path);
-    if (this.failed("削除できませんでした", done)) return;
+    if (this.failed("削除できませんでした。", done)) return;
     this.list(parentOf(path));
   }
 
@@ -521,10 +504,6 @@ export class FileTree {
     if (session !== this.editor.session) this.editor.apply(ok(session));
   }
 
-  private save(): void {
-    this.ports.save({ open: this.openNow, width: this.widthNow });
-  }
-
   private changed(): void {
     this.viewNow = undefined;
     for (const listener of [...this.listeners]) listener();
@@ -535,7 +514,6 @@ export class FileTree {
     const root = this.state.listings.get(this.state.root);
     return {
       open: this.openNow,
-      width: this.paneWidth(this.pageWidth),
       root: this.state.root,
       rows,
       cursor: cursorIndex(this.state, rows),

@@ -17,10 +17,16 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PickerContext, type PickerValue } from "./PickerContext";
-import { WorktreeCloseSheet } from "./WorktreeCloseSheet";
+import { WorktreeClose } from "./WorktreeClose";
 
 // jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
 // selected row visible is the picker's job, not this file's subject.
@@ -43,7 +49,7 @@ function mount(dirty: boolean | undefined) {
         } as unknown as PickerValue
       }
     >
-      <WorktreeCloseSheet
+      <WorktreeClose
         workspaceId={WORKSPACE_ID}
         label="widget_fix"
         root="/projects/widget_fix"
@@ -58,31 +64,26 @@ function mount(dirty: boolean | undefined) {
 
 /** The rows, in the order the arrows and Return walk them. */
 function rows(): string[] {
-  return screen
-    .getAllByRole("option")
-    .map((row) => row.querySelector(".mac-list-title")?.textContent ?? "");
+  return within(screen.getByRole("alertdialog"))
+    .getAllByRole("button")
+    .map((row) => row.textContent ?? "");
 }
 
 afterEach(cleanup);
 
 describe("closing a worktree with something in it to lose", () => {
-  it("offers three answers, with the safe one first", () => {
+  it("offers three answers, with the safe one last, under Return", () => {
     mount(true);
-    expect(rows()).toEqual([
-      "キャンセル",
-      "ワークスペースを閉じるだけ",
-      "ワークツリーを削除",
-    ]);
-    // First is what the picker starts on, and therefore what Return takes.
-    expect(screen.getAllByRole("option")[0]).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(rows()).toEqual(["削除して閉じる", "閉じるだけ", "キャンセル"]);
+    // Last is the default answer, and therefore what Return takes.
+    expect(
+      within(screen.getByRole("alertdialog")).getAllByRole("button").at(-1),
+    ).toHaveAttribute("data-kind", "primary");
   });
 
   it("does nothing at all on Return, because Cancel is the default", () => {
     const { dispatch, answerWorktreeClose, onDismiss } = mount(true);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
     expect(dispatch).not.toHaveBeenCalled();
     expect(answerWorktreeClose).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -90,7 +91,7 @@ describe("closing a worktree with something in it to lose", () => {
 
   it("does nothing at all on Escape, which means what Cancel means", () => {
     const { dispatch, answerWorktreeClose, onDismiss } = mount(true);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     expect(dispatch).not.toHaveBeenCalled();
     expect(answerWorktreeClose).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -104,7 +105,7 @@ describe("closing a worktree with something in it to lose", () => {
    */
   it("reports the second answer, and never dispatches a close itself", () => {
     const { dispatch, answerWorktreeClose, onDismiss } = mount(true);
-    fireEvent.click(screen.getByText("ワークスペースを閉じるだけ"));
+    fireEvent.click(screen.getByRole("button", { name: "閉じるだけ" }));
     expect(answerWorktreeClose).toHaveBeenCalledWith(WORKSPACE_ID, "close");
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -112,7 +113,7 @@ describe("closing a worktree with something in it to lose", () => {
 
   it("reports the third answer, and never decides --force itself", () => {
     const { dispatch, answerWorktreeClose, onDismiss } = mount(true);
-    fireEvent.click(screen.getByText("ワークツリーを削除"));
+    fireEvent.click(screen.getByRole("button", { name: "削除して閉じる" }));
     expect(answerWorktreeClose).toHaveBeenCalledWith(WORKSPACE_ID, "delete");
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -130,7 +131,7 @@ describe("closing a worktree with something in it to lose", () => {
     cleanup();
     mount(true);
     expect(
-      screen.getByText(/は未コミットの変更があるワークツリーです/u),
+      screen.getByText(/未コミットの変更があるワークツリーです/u),
     ).toBeInTheDocument();
   });
 
@@ -138,12 +139,10 @@ describe("closing a worktree with something in it to lose", () => {
     mount(true);
     // Two worktrees of one repository differ by one word in a sidebar and by
     // their whole path on disk, and the path is what can actually be checked.
-    expect(
-      screen.getByText("/projects/widget_fix をディスクに残す。"),
-    ).toBeInTheDocument();
+    // The one consequence, in the question: what deleting takes away.
     expect(
       screen.getByText(
-        "/projects/widget_fix と feature/128-tidy の未コミットの変更をすべて削除。",
+        /削除すると、\/projects\/widget_fix と feature\/128-tidy の未コミットの変更がすべて消えます。/u,
       ),
     ).toBeInTheDocument();
   });

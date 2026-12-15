@@ -62,7 +62,7 @@
   display: flex;
   flex: 0 0 var(--titlebar-bar);
   align-items: center;
-  padding: 0 var(--space-3) 0 var(--traffic-light-span);
+  padding: 0 var(--inset) 0 var(--traffic-light-span);
   height: var(--titlebar-bar);
   background: transparent;
   -webkit-app-region: drag;
@@ -92,16 +92,24 @@
   flex: none;
   align-items: center;
   padding-left: var(--space-2);
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
-/* The trailing end: Keep awake, then the right area's button at the far
-   edge as the Sidebar's is at the near one, spaced as the leading end is. */
+/* The trailing end: the bell, then Keep awake, spaced as the leading end
+   is. Its controls are the bar's own items (`display: contents`), so the
+   bar's one layout says what gives way when it is short of room: a
+   control's word first (`.title-bar-keep-awake`), then the name's head,
+   and a glyph never. */
 .title-bar-trailing {
-  display: flex;
+  display: contents;
+}
+
+.title-bar-trailing > * {
   flex: none;
-  align-items: center;
-  gap: var(--space-2);
+}
+
+.title-bar-trailing > :not(:first-child) {
+  margin-left: var(--space-1);
 }
 
 /*
@@ -123,8 +131,12 @@
  * text in this band.
  */
 .title-bar-name {
-  flex: 1 1 0;
+  /* As wide as its text and centred in the room the ends leave (the auto
+     margins); short of room it shrinks, after a control's word has gone
+     (`.title-bar-keep-awake`, whose factor dwarfs this one). */
+  flex: 0 1 auto;
   min-width: 0;
+  margin: 0 auto;
   padding: 0 var(--space-3);
   overflow: hidden;
   color: var(--primary);
@@ -163,7 +175,7 @@
    a bar too narrow even for the suffix, that is cut rather than run under the
    controls. */
 .title-bar-name-head {
-  flex: 0 1000 auto;
+  flex: 0 1000000 auto;
 }
 
 .title-bar-name-tail {
@@ -176,13 +188,13 @@
    pressed, as every small control in the window answers. */
 .title-bar-button {
   display: flex;
-  width: var(--titlebar-control-size);
-  height: var(--titlebar-control-size);
+  width: var(--control-height);
+  height: var(--control-height);
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--secondary);
   -webkit-app-region: no-drag;
@@ -193,19 +205,10 @@
   height: var(--icon-size);
 }
 
-.title-bar-button:hover:not(:disabled) {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.title-bar-button:active:not(:disabled) {
-  background: var(--wash-strong);
-}
-
 /* Back or Forward with nowhere to go: still there, so the bar does not
    reflow as history fills, and plainly not something to press. */
 .title-bar-button:disabled {
-  color: var(--disabled-ink);
+  color: var(--tertiary);
 }
 
 /* Pressed means the Sidebar is open — the state the button reports with
@@ -219,13 +222,32 @@
    not only by a shade of ink. */
 .title-bar-keep-awake {
   width: auto;
-  gap: var(--space-1);
+  column-gap: var(--space-1);
   padding: 0 var(--space-2);
+  /* A control with a word loses the word, not the glyph, when the bar is
+     short of room (the design language, "Title bar"): it gives way before
+     the name does (the name shrinks 1 to this one's million),
+     down to the icon button it is without its word. The word is whole or
+     not there: once it does not fit beside the glyph it wraps to a line
+     under the button's own height, which is cut. */
+  flex: 0 1000000 auto;
+  min-width: var(--control-height);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: hidden;
+}
+
+/* The glyph's line is the button's height, with the word beside it or
+   without. */
+.title-bar-keep-awake svg {
+  flex: none;
+  margin: calc((var(--control-height) - var(--icon-size)) / 2) 0;
 }
 
 .title-bar-keep-awake-label {
+  flex: none;
   font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-semibold);
   line-height: 1;
   white-space: nowrap;
   /* Both wordings share one cell: the label is as wide as the longer of
@@ -247,11 +269,11 @@
   visibility: hidden;
 }
 
-/* Lit: the selection's accent wash (`--select-wash`), the one way the
+/* Lit: the selection's accent wash (`--selection-focused`), the one way the
    window says "on" behind a control. */
 .title-bar-keep-awake[aria-pressed="true"],
 .title-bar-keep-awake[aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--select-wash);
+  background: var(--selection-focused);
   color: var(--accent);
 }
 
@@ -267,7 +289,7 @@
   width: auto;
   gap: var(--space-1);
   padding: 0 var(--space-2);
-  background: var(--select-wash);
+  background: var(--selection-focused);
   color: var(--accent);
 }
 
@@ -276,19 +298,15 @@
   font-weight: var(--weight-semibold);
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  /* From none to one the badge pops in; to none it fades (`Lingers`). */
+  animation: title-bar-count-pop var(--motion-slower) var(--ease-pop);
 }
 
-/*
- * The one hairline: where the chrome stops and the content begins.
- *
- * On the bar's bottom edge it would cut the chrome in half, drawing a line
- * between the bar and the Sidebar that are the same surface. So it is on the
- * content area's top edge instead — the exact counterpart of the border the
- * Sidebar carries on its trailing edge, and the same colour — and it runs
- * only across the width the content actually has.
- */
-.app-shell[data-title-bar="shown"] .app-shell-content .surface {
-  border-top: 1px solid var(--line-strong);
+@keyframes title-bar-count-pop {
+  from {
+    opacity: 0;
+    transform: scale(var(--motion-scale-pop));
+  }
 }
 
 /* --------------------------------------------------------------- sidebar */
@@ -301,7 +319,6 @@
   width: var(--sidebar-width);
   flex: 0 0 var(--sidebar-width);
   flex-direction: column;
-  border-right: var(--sidebar-edge) solid var(--line-strong);
   background: transparent;
 }
 
@@ -343,33 +360,34 @@
    that stopped existing would take the section with it — a screen reader would
    find one flat list of rows where there are two groups — so the `h2` keeps its
    text and gives up its box, which is the standard way of saying exactly that. */
+/* A section's heading: a row tall, `--space-3` above it, the section's
+   actions on the heading's row, at its end; never in the air between
+   rows (`docs/design-language.md`, "Sidebar"). */
 .sidebar-section-heading {
-  position: relative;
-  height: 1px;
-  margin: var(--sidebar-section-gap) var(--space-2);
+  display: flex;
+  align-items: center;
+  min-height: var(--row-height);
+  margin-top: var(--space-3);
+  padding-inline: var(--space-2) 2px;
 }
 
 .sidebar-section-heading h2 {
-  position: absolute;
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  clip-path: inset(50%);
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The two ways to start work stand at the air's trailing end, centred in it,
-   where the band's trailing edge had them. They are taller than the rule's air
-   by a pixel or two either side, which the rows' own block padding absorbs:
-   nothing is moved to make room for them. */
 .sidebar-section-actions {
-  position: absolute;
-  top: 50%;
-  right: calc(2px - var(--space-2));
   display: flex;
+  flex: none;
   align-items: center;
-  transform: translateY(-50%);
+  gap: 2px;
 }
 
 .workspace-tree,
@@ -396,30 +414,19 @@
  * itself by `1px 6px` where a div does not, and the inset below is stated so
  * that no row that is ever a button again can drift off the rail the other
  * rows sit on. */
-.sidebar-row {
+/* The Sidebar's row is the one row (`.mac-list-row`: its height, its
+   corner, its ink, its states), laid as a column: its first line, and its
+   second under it. Only that layout is here. */
+.mac-list-row.sidebar-row {
   position: relative;
-  display: flex;
   overflow: hidden;
-  width: 100%;
   flex-direction: column;
-  /* One value above the content and the same value below it, whatever the row
-     has to say. The row used to have no padding at all: a one-line row got its
-     breathing space from being centred inside `--row-height`, and a row with a
-     second line got that space above its text and nothing below it, because
-     the line stack simply ended. So a folder row and a repository row — the
-     two things sitting next to each other in this list — were padded
-     differently, and the difference was an accident of how many lines each
-     happened to have.
-
-     The floor is on the first line rather than here — see `.row-head`.
-
-     The inline half is zero and is *stated*: it is the user agent's `1px 6px`
-     on the Scratch row's button being taken back off. It was left unsaid while
-     `padding-block` alone was written here, which put Scratch's glyph and its
-     name six pixels to the right of every other row's — the one row in the list
-     that was not on the column, and measured in a browser to be exactly that.
-     There is one leading column now and it is the thing the whole arrangement
-     rests on, so nothing may quietly move a row off it.
+  align-items: stretch;
+  gap: 0;
+  /* One value above the content and the same value below it, whatever the
+     row has to say: `--row-height` is the first line's leading and this
+     above and below it, and a second line adds its own leading and nothing
+     else (`--row-height-double`).
 
      The leading half is the list's indent from the pane's edge — see
      `--sidebar-row-inset` in `tokens.css` — and it is padding on the row and
@@ -427,13 +434,8 @@
      width of the pane with the words inset inside them, which is how a source
      list draws a selected row. The rail takes it back off; it is one of the
      things the collapse subtracts. */
-  padding-block: var(--row-pad-block);
+  padding-block: var(--space-1);
   padding-inline: var(--sidebar-row-inset) 0;
-  border: 0;
-  border-radius: var(--radius-row);
-  background: transparent;
-  color: var(--primary);
-  text-align: left;
 }
 
 /*
@@ -467,35 +469,13 @@
 .row-head {
   display: flex;
   width: 100%;
-  min-height: calc(var(--row-height) - 2 * var(--row-pad-block));
+  min-height: var(--leading);
   align-items: center;
 }
 
-.sidebar-row:hover {
-  background: var(--wash);
-}
-
-/* A selected source-list row is a neutral fill with a semibold label — the
-   saturated accent fill with inverted text belongs to a table row, not to
-   navigation. The fill weakens when the window is not key, which is the only
-   cue that the selection is not live. */
-.sidebar-row.is-selected,
-.sidebar-row.is-selected:hover {
-  background: var(--selection);
-  color: var(--primary);
-  font-weight: var(--weight-semibold);
-}
-
-/* Keyed to whether the *window* is key, which is what AppKit dims a selection
-   on — not to where DOM focus sits. The two are different facts in DevHub:
-   the Editor is a sibling native WebView, so clicking into it takes focus out
-   of the shell's document entirely while the window stays perfectly active.
-   The attribute is absent until the native side reports otherwise, so a shell
-   rendered without it reads as active rather than permanently dimmed. */
-:root[data-window-active="false"] .sidebar-row.is-selected {
-  background: var(--selection-inactive);
-  color: var(--primary);
-}
+/* Hover, the selection (`aria-selected` on the row's tree item) and the
+   current one while the keys are in the Sidebar (`data-current` on it,
+   `Sidebar.tsx`) are the row primitive's (`macos.css`, "States, once"). */
 
 .sidebar-context-button {
   display: flex;
@@ -603,9 +583,9 @@
    Agent's. There is no second column before it and no depth in front of it, so
    every mark in the list is at one x whatever the row is — which is what makes
    the statuses a column a person can run an eye down, and what makes the rail
-   the same rows with their connectors and their words taken off.
+   the same rows with their indent and their words taken off.
 
-   Grey at rest with everything else — at `--row-glyph-ink`, the one
+   Grey at rest with everything else — at `--secondary`, the one
    ink every mark in a row rests at, so the folder on the left and GitHub's
    mark on the right weigh the same; the accent — Finder's own treatment for a
    source-list icon — is what hover restores.
@@ -619,20 +599,17 @@
   flex: 0 0 var(--sidebar-glyph-width);
   align-items: center;
   justify-content: center;
-  color: var(--row-glyph-ink);
+  color: var(--secondary);
   /* Level with the label, not with the label's box — see the token. */
   transform: translateY(var(--sidebar-glyph-optical-shift));
 }
 
-/* An Agent's mark is the exception, and for the reason the shift exists: it is
-   levelled against the *row*, not against a label beside it. An Agent's words
-   sit two columns to the right with a connector between them, and the elbow
-   that meets this mark is drawn at the row's own centre line
-   (`--row-height / 2`), so a mark nudged a pixel down would be a mark the
-   connector no longer points at. */
+/* An Agent's mark is the exception: it is a status mark, round, and it is
+   levelled against the *row* (`--row-height / 2`), not against a label's
+   baseline beside it. */
 .agent-row .row-glyph {
   transform: none;
-  /* Indented under its Workspace, right of the connector: the column starts at
+  /* Indented under its Workspace: the column starts at
      `--sidebar-agent-glyph-inset`, counted here from the end of the row's own
      inset, which is where this column would otherwise be. The rail takes the
      indent off; the Sidebar growing out of the rail grows it back in — see
@@ -878,19 +855,10 @@
   font-weight: var(--weight-medium);
 }
 
-.sidebar-row.is-selected .row-label {
-  font-weight: var(--weight-semibold);
-}
-
-/* The spinner that stands in for an Issue mark while the Issue is being read.
-   It sits in the mark group and is the size of the marks around it, so the
-   group does not change width when the answer arrives. */
-.row-issue-spinner {
-  width: 14px;
-  height: 14px;
-  flex: none;
+/* The spinner that stands in for an Issue mark while the Issue is being
+   read is the one spinner (`.mac-spinner`); only its place is here. */
+.row-marks > .mac-spinner {
   margin-inline: var(--space-1);
-  border-width: 1.5px;
 }
 
 /* A link out to GitHub. Shaped like the row's other trailing controls, but
@@ -899,22 +867,20 @@
    can scan a list for. */
 .row-link-button {
   display: flex;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  flex: 0 0 var(--control-height-small);
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 0;
-  border-radius: var(--radius-tag);
-  background: transparent;
+  border-radius: var(--radius-small);
   /* The state is carried as `color` on the button rather than as a fill on the
      paths, so one rule per state colours a mark whatever shape it turned out to
-     be. At rest that colour is `--row-glyph-ink`, the same ink the row's
+     be. At rest that colour is `--secondary`, the same ink the row's
      leading glyph takes, whatever the state is; each state names the colour it
      *would* wear in `--state-ink`, and the rule under them is the only thing
      that ever puts it on. */
-  color: var(--row-glyph-ink);
+  color: var(--secondary);
 }
 
 /* The same size a row's own controls take, so the trailing edge of a row is
@@ -966,7 +932,7 @@
 .sidebar-row:hover .row-link-button,
 .sidebar-row:focus-visible .row-link-button,
 .sidebar-row:has(:focus-visible) .row-link-button {
-  color: var(--state-ink, var(--row-glyph-ink));
+  color: var(--state-ink, var(--secondary));
 }
 
 /*
@@ -1071,8 +1037,8 @@
 /*
  * Where a row's words start.
  *
- * Every row clears the icon column; an Agent clears the connector column as
- * well, because that is where the guide that says whose Agent it is is drawn.
+ * Every row clears the icon column; an Agent clears its indent as well: the
+ * indent alone says whose Agent it is, and no guide is drawn.
  * Both are written as the button's whole leading padding rather than as an
  * addition to it, so there is one expression per row kind and not a calc that
  * has to be kept agreeing with another one. The numbers are in `tokens.css`,
@@ -1086,76 +1052,14 @@
 }
 
 /*
- * The connector: the bent guide from a Workspace down to each of its Agents.
- *
- * It is `tree`(1)'s drawing, and it is drawn here because the thing it says is
- * said by the indent as well: an Agent's status mark stands right of the
- * guide, under its Workspace's name, the way a file tree draws a child. The
- * connector is a vertical dropping from under the Workspace's folder through
- * the run, and an elbow turning right into each Agent's mark — `├` for every
- * Agent but the last, `└` for the last, which is the one thing that says where
- * a Workspace's Agents stop.
- *
- * Two pseudo-elements rather than an element. There is nothing to read here —
- * the tree is in the markup, where `aria-level` and the arrow-key walk are —
- * so a `span` would be a node the keyboard and the accessibility tree would
- * have to be taught to ignore.
- *
- * `--line` and not `--row-glyph-ink`: it is the Sidebar's hairline, the same
- * ink as the rule between Scratch and the workspaces, because that is what it
- * is. It does not light up on hover or on selection — the hierarchy is not a
- * thing you can point at.
- */
-
-/* The vertical. It runs the full height of the row so that it meets the one on
-   the row above and the row below — the rows sit flush — and it stops at the
-   row's own centre line on the last Agent, which is where the elbow turns and
-   is where a `└` ends. */
-.agent-row::before {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--sidebar-tree-line);
-  width: 1px;
-  background: var(--line);
-  content: "";
-}
-
-.agent-tree > li:last-child .agent-row::before {
-  bottom: auto;
-  /* Every row centres its first line's mark at exactly `--row-height / 2` from
-     its own top, whatever else it has to say — see `.row-head`. So the elbow
-     and the mark it points at are one term and not two. */
-  height: calc(var(--row-height) / 2);
-}
-
-/* The elbow's horizontal run, from the vertical to one gap short of the
-   Agent's mark. */
-.agent-row::after {
-  position: absolute;
-  top: calc(var(--row-height) / 2);
-  left: var(--sidebar-tree-line);
-  width: calc(
-    var(--sidebar-agent-glyph-inset) - var(--sidebar-tree-line) -
-      var(--sidebar-tree-gap)
-  );
-  height: 1px;
-  background: var(--line);
-  content: "";
-  transform-origin: left center;
-}
-
-/*
  * The tree growing in, and back out.
  *
- * The rail is one column: an Agent's mark stands at its Workspace's x and no
- * guide is drawn (below). The Sidebar growing out of the rail — the rail
+ * The rail is one column: an Agent's mark stands at its Workspace's x. The Sidebar growing out of the rail — the rail
  * floating out over the content under the pointer, or compact mode turned
  * off — grows the tree back in as its trailing edge slides out: the indent
  * opens from nothing to `--sidebar-agent-indent` (a translation from the
  * rail's x, so the words and the mark travel together and nothing is laid out
- * twice), the elbow draws out from the vertical, and both guides fade in, on
- * the width's own duration and easing. Retracting into the rail runs it
+ * twice), on the width's own duration and easing. Retracting into the rail runs it
  * backwards on the retract's.
  *
  * The page says when (`data-tree`, `useSidebarOverlay.ts`): `growing` for the
@@ -1167,26 +1071,8 @@
   animation: sidebar-tree-indent-in var(--motion-base) var(--ease-enter);
 }
 
-.sidebar[data-tree="growing"] .agent-row::before {
-  animation: sidebar-tree-guide-in var(--motion-base) var(--ease-enter);
-}
-
-.sidebar[data-tree="growing"] .agent-row::after {
-  animation: sidebar-tree-elbow-in var(--motion-base) var(--ease-enter);
-}
-
 .sidebar[data-tree="shrinking"] .agent-row .row-head {
   animation: sidebar-tree-indent-in var(--motion-exit) var(--ease-exit) reverse
-    forwards;
-}
-
-.sidebar[data-tree="shrinking"] .agent-row::before {
-  animation: sidebar-tree-guide-in var(--motion-exit) var(--ease-exit) reverse
-    forwards;
-}
-
-.sidebar[data-tree="shrinking"] .agent-row::after {
-  animation: sidebar-tree-elbow-in var(--motion-exit) var(--ease-exit) reverse
     forwards;
 }
 
@@ -1200,32 +1086,8 @@
   }
 }
 
-@keyframes sidebar-tree-guide-in {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes sidebar-tree-elbow-in {
-  from {
-    opacity: 0;
-    transform: scaleX(0);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .sidebar[data-tree] .agent-row .row-head,
-  .sidebar[data-tree] .agent-row::before,
-  .sidebar[data-tree] .agent-row::after {
+  .sidebar[data-tree] .agent-row .row-head {
     animation: none;
   }
 }
@@ -1267,7 +1129,8 @@
  * stop; a row nobody can click but everybody can Tab into is half-disabled.
  */
 .sidebar-tree-item.is-closing {
-  animation: row-closing-breathe 1.8s ease-in-out infinite;
+  animation: row-closing-breathe calc(10 * var(--motion-base))
+    var(--ease-standard) infinite;
   pointer-events: none;
 }
 
@@ -1311,7 +1174,7 @@
  */
 .sidebar-tree-item.is-exiting {
   overflow: hidden;
-  animation: row-exit 180ms ease-in forwards;
+  animation: row-exit var(--motion-base) var(--ease-exit) forwards;
   pointer-events: none;
 }
 
@@ -1364,19 +1227,12 @@
   opacity: 1;
 }
 
-/* A link button answers the pointer as the icon button does (a wash, a
-   stronger one pressed), so a control that is always visible does not read
-   as a mark that merely happens to be shaped like one. Its ink stays: a link
-   button's colour is what it is *saying* — green for open, purple for
-   closed — so brightening it on hover would have the pointer change the
-   state the mark reports. */
-.row-link-button:hover:not(:disabled) {
-  background: var(--wash);
-}
-
-.row-link-button:active:not(:disabled) {
-  background: var(--wash-strong);
-}
+/* A link button answers the pointer as every hit target does (`.mac-hit`:
+   a wash, a stronger one pressed), so a control that is always visible does
+   not read as a mark that merely happens to be shaped like one. Its ink
+   stays: a link button's colour is what it is *saying* — green for open,
+   purple for closed — so brightening it on hover would have the pointer
+   change the state the mark reports. */
 
 .row-action-button:disabled {
   opacity: 0;
@@ -1399,155 +1255,20 @@
   word-break: auto-phrase;
 }
 
-/* The drag target straddles the Sidebar's trailing edge and is wider than the
-   hairline it paints. It is positioned rather than laid out, so it cannot be
-   folded into the Sidebar's column flow. */
+/* The gap between the Sidebar and the panes (the inset): the resize handle
+   (`.mac-sash`, which draws it), hung past the Sidebar's trailing edge. */
 .sidebar-resize-handle {
   position: absolute;
   z-index: var(--z-chrome);
   top: 0;
-  right: -5px;
-  width: 10px;
+  left: 100%;
+  width: var(--inset);
   height: 100%;
-  background: transparent;
-  cursor: col-resize;
-}
-
-.sidebar-resize-handle::after {
-  display: block;
-  width: 1px;
-  height: 100%;
-  background: transparent;
-  content: "";
-  margin-inline: var(--space-1);
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.sidebar-resize-handle:hover::after,
-.sidebar-resize-handle.is-dragging::after,
-.sidebar-resize-handle:focus-visible::after {
-  background: var(--accent);
 }
 
 body.is-resizing-sidebar {
   cursor: col-resize;
   user-select: none;
-}
-
-/* ---------------------------------------------------------- status marks */
-
-/* The mark occupies the row's leading glyph column, so an Agent's status and a
-   Workspace's folder sit on one left edge and the rows still line up. */
-.status-mark {
-  display: flex;
-  width: var(--sidebar-glyph-width);
-  height: var(--sidebar-glyph-width);
-  flex: 0 0 var(--sidebar-glyph-width);
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  color: var(--status-idle);
-  /* The same drop the folder glyph takes: an Agent's status mark is a row's
-     leading glyph, and it sits level with the Agent's name for the same
-     reason. Carried here rather than on `.status-spin`, which is the element
-     the moving statuses turn — a transform there would be overwritten by the
-     animation on every frame. */
-  transform: translateY(var(--sidebar-glyph-optical-shift));
-}
-
-/* The status is a silhouette before it is a colour — a ring, a bubble, a
-   check, a triangle and a dash — so it survives greyscale, Increase Contrast
-   and a colour-blind reader, and the colour is the second telling and never
-   the only one. Weight, caps and colour come from `.sidebar-glyph`; what is
-   left here is the size. */
-.status-glyph {
-  width: var(--sidebar-glyph-ink);
-  height: var(--sidebar-glyph-ink);
-}
-
-/* The box the glyph turns in: as big as the glyph, so it turns about the
-   glyph's middle. An HTML element and not the svg, because Chromium 150
-   cannot run a transform animation of an svg on the compositor, and repaints
-   it on the main thread every frame (docs/motion.md). */
-.status-spin {
-  display: flex;
-}
-
-.status-mark-working {
-  color: var(--status-working);
-}
-
-.status-mark-background {
-  color: var(--status-background);
-}
-
-/*
- * Waiting is the loudest thing in the window, and it is meant to be.
- *
- * The five statuses are five silhouettes in four colours, and four of them
- * describe an Agent that is getting on with it or has finished. Exactly one is
- * about *you*: the Agent has stopped and cannot go on until you answer. In a
- * Sidebar where nothing else is coloured at all, that one has to be the first
- * thing found, so the bubble sits on a disc of its own colour at a sixteenth
- * strength — the same badge Mail puts a count in.
- *
- * A tint and not a fill: a solid blue disc at 16 pixels is a button, and a
- * mark that looks pressable in a list of rows is a mark somebody will try to
- * press. This reads as ground behind the bubble, which is what it is.
- */
-.status-mark-waiting {
-  background: color-mix(in srgb, var(--status-waiting) 16%, transparent);
-  color: var(--status-waiting);
-}
-
-.status-mark-idle {
-  color: var(--status-idle);
-}
-
-.status-mark-error {
-  color: var(--status-error);
-}
-
-/*
- * No detector for this Agent's kind. It is a permanent answer, not a pending
- * one, so it takes the row's secondary ink rather than a status colour: the
- * mark is legible, and it is visibly not one of the four verdicts.
- */
-.status-mark-unknown {
-  color: var(--secondary);
-}
-
-/* The two statuses in which something is still going are the two that move:
-   the codicon `loading` arc turning, the way VS Code turns it, and not at all
-   for a reader who asked for less motion. One turn, told at two speeds.
-   Working is the Agent's own turn and it is brisk; background is something
-   the turn left running, so its four quieter arcs go round at a walk — slow
-   enough that the two are told apart at a glance, by pace as well as by
-   silhouette and ink. */
-.status-mark-working {
-  --status-spin-period: 1.5s;
-}
-
-.status-mark-background {
-  --status-spin-period: 4.5s;
-}
-
-.status-mark-working .status-spin,
-.status-mark-background .status-spin {
-  animation: status-spin var(--status-spin-period) linear infinite;
-}
-
-@keyframes status-spin {
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-mark-working .status-spin,
-  .status-mark-background .status-spin {
-    animation: none;
-  }
 }
 
 /* --------------------------------------------------------------- surface */
@@ -1578,101 +1299,15 @@ body.is-resizing-sidebar {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  /* The content area is the workbench's ground. It used to be whichever of
-     three surfaces was selected, set per activity from the page; there is one
-     surface here now and `--surface` already carries the editor background out
-     of the theme's window splash. An Agent's pane paints its own terminal
-     ground inside itself, which is why it needs nothing from here. */
-  background: var(--surface);
+  /* The content area is the frame (`docs/design-language.md`, "Grounds"):
+     one chrome with the title bar, the Sidebar and the strip, and every
+     pane's page a card on it. */
+  --ground: var(--chrome);
+
+  background: var(--chrome);
 }
 
 /* ----------------------------------------------------------------- panes */
-
-/* The seam: one pixel of the content area between two regions, and that
-   pixel is its line. The layout reserves exactly that much — `SEAM_LINE` in
-   `model/windowLayout.ts` — so the regions either side are flush against
-   the line whatever they draw (project-items#190; the line against the
-   Agent's own region is #178's, and it still is).
-
-   What the hand finds is wider than the line all the same: the divider's
-   grab (`::before`) reaches `--seam-reach` past the line either side, over
-   the neighbours — a conversation, a terminal, a browser's page — because
-   the seam is drawn over every region (`--z-chrome`). A press takes the
-   pointer (`setPointerCapture`), so the drag follows it wherever it goes. */
-.split-seam {
-  position: fixed;
-  z-index: var(--z-chrome);
-  pointer-events: auto;
-  display: flex;
-  width: 1px;
-  /* Under the line, which is translucent: the colour it always was. */
-  background: var(--surface);
-}
-
-.split-divider {
-  position: relative;
-  display: flex;
-  width: 100%;
-  height: 100%;
-  background: transparent;
-  cursor: col-resize;
-}
-
-/* What the hand takes: the line and `--seam-reach` either side of it,
-   painting nothing. */
-.split-divider::before {
-  position: absolute;
-  top: 0;
-  right: calc(-1 * var(--seam-reach));
-  bottom: 0;
-  left: calc(-1 * var(--seam-reach));
-  content: "";
-}
-
-/* The line itself, and the only thing the seam paints: on hover, drag or keyboard focus it takes the accent, the same one
-   pixel. */
-.split-divider::after {
-  display: block;
-  flex: none;
-  width: 1px;
-  height: 100%;
-  background: var(--line-strong);
-  content: "";
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.split-divider:hover::after,
-.split-divider.is-dragging::after,
-.split-divider:focus-visible::after {
-  background: var(--accent);
-}
-
-.split-divider:focus-visible {
-  outline: none;
-}
-
-/* The divider between the Agent and its right area (its terminal, browser
-   and pages): the same line, sized by the owner — upright right of a full
-   Agent, level under a split's, where the area sits under the Agent. */
-.terminal-seam {
-  width: auto;
-}
-
-.terminal-seam.is-stacked .split-divider {
-  cursor: row-resize;
-}
-
-.terminal-seam.is-stacked .split-divider::before {
-  top: calc(-1 * var(--seam-reach));
-  right: 0;
-  bottom: calc(-1 * var(--seam-reach));
-  left: 0;
-}
-
-.terminal-seam.is-stacked .split-divider::after {
-  width: 100%;
-  height: 1px;
-}
 
 /* The Agent's pane. It carries the terminal's own ground, set from the same
    palette the emulator inside it is drawn with, so the pane and its cells are
@@ -1708,10 +1343,9 @@ body.is-resizing-sidebar {
   margin: 0;
   padding: var(--space-2) var(--space-3);
   overflow: hidden;
-  border-radius: var(--radius-card);
-  backdrop-filter: var(--material-blur);
-  background: var(--material-float);
-  box-shadow: var(--elevation-2);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
   color: var(--secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1757,12 +1391,14 @@ body.is-resizing-sidebar {
   text-align: right;
 }
 
-body.is-resizing-split {
+/* A tree's seam being dragged (`shell/pane/PaneApp.tsx`): its cursor
+   wherever the pointer goes, and no text selected on the way. */
+body.is-resizing-pane-row {
   cursor: col-resize;
   user-select: none;
 }
 
-body.is-resizing-rows {
+body.is-resizing-pane-column {
   cursor: row-resize;
   user-select: none;
 }
@@ -1798,12 +1434,12 @@ body.is-resizing-rows {
 .surface-discarded-scrim {
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--canvas) 72%, transparent);
+  background: color-mix(in srgb, var(--chrome) 72%, transparent);
   transition: background-color var(--motion-base) var(--ease-standard);
 }
 
 .surface-discarded:hover .surface-discarded-scrim {
-  background: color-mix(in srgb, var(--canvas) 64%, transparent);
+  background: color-mix(in srgb, var(--chrome) 64%, transparent);
 }
 
 .surface-discarded-message {
@@ -2018,41 +1654,6 @@ body.is-resizing-rows {
   -webkit-app-region: drag;
 }
 
-/* ------------------------------------------------------------- unread */
-
-/*
- * An Agent finished while nobody was watching.
- *
- * It was a second mark — a small filled disc in the row's leading rail, beside
- * the status glyph — and two marks about one Agent in a 16-pixel column is one
- * mark too many. The one that went is the right one: *unread* only adds
- * anything while the Agent is **idle**. Working, waiting, in error, unreadable
- * — each of those is already asking to be looked at and says so in its own
- * colour, and a dot beside it only said "and also look at it".
- *
- * So idle-and-unread is a status of its own drawing: the disc the rail used to
- * carry, at the glyph size, in the colour of the status the Agent went into
- * while you were away. The rule is one line of TypeScript (`unreadShows`) and
- * there is no second element anywhere that can disagree with it.
- *
- * Finishing and asking are different errands, so they are different colours:
- * the same four status tokens the marks themselves use, and no fifth colour
- * invented for this. Blue is the default only because a state file written by a
- * DevHub that could only mean "it asked" is loaded as `waiting`.
- */
-.status-mark.is-unread {
-  color: var(--status-waiting);
-  /* Idle is what the Agent is; unread is what the mark is drawing instead. The
-     waiting tint belongs to the bubble and would read as a second waiting
-     status here. */
-  background: transparent;
-}
-
-.agent-row.is-unread .row-label,
-.workspace-row.is-unread .row-label {
-  font-weight: var(--weight-semibold);
-}
-
 /* A Workspace's terminal activity: the Agents' status mark, never the part of
    the line that gives way. It has no hover of its own — the pointer on it is
    the pointer on its row. */
@@ -2121,7 +1722,7 @@ body.is-resizing-rows {
    redeclared, because redeclaring it here would reach this rule and nothing
    else: a custom property resolves its own `var()`s where it is *declared*, so
    the terms written past the inset on `.app-shell` already have the expanded
-   number substituted into them. The connector is not drawn here and the drop
+   number substituted into them. The drop
    line states its own rail value below, so this is the whole of it.
 
    What the row pads itself with instead is the rail's own: an entry is
@@ -2146,7 +1747,7 @@ body.is-resizing-rows {
  * left to choose: the rows keep their own layout exactly as the expanded
  * column has it, and the pane pads itself so that that one column lands in the
  * middle of the rail. Every row is padded the same, so no mark can step off
- * the column: the connector and the words come off, and what each row gets
+ * the column: the indent and the words come off, and what each row gets
  * back is the same square around its one mark.
  *
  * What the pane centres is the entry, not the glyph: the air either side of it
@@ -2161,8 +1762,7 @@ body.is-resizing-rows {
     (var(--sidebar-rail-collapsed-width) - var(--sidebar-rail-entry)) / 2
   );
 
-  padding-inline: var(--sidebar-rail-air)
-    calc(var(--sidebar-rail-air) - var(--sidebar-edge));
+  padding-inline: var(--sidebar-rail-air);
 }
 
 .sidebar[data-collapsed="true"] .sidebar-context-button {
@@ -2186,17 +1786,14 @@ body.is-resizing-rows {
    `Cmd+Q X` closes what is selected, `Cmd+Q F` opens the picker, `Cmd+Q I`
    takes an Issue. Nothing is lost by the collapse that the keyboard did not
    already reach. */
-.sidebar[data-collapsed="true"] .row-action-button,
-.sidebar[data-collapsed="true"] .sidebar-section-actions {
+.sidebar[data-collapsed="true"] .row-action-button {
   display: none;
 }
 
-/* The connector connects two columns that are one column here. Two rows one
-   above the other, both leading with the same mark at the same x, are already
-   as joined as they can be — and there is no text for an elbow to turn into. */
-.sidebar[data-collapsed="true"] .agent-row::before,
-.sidebar[data-collapsed="true"] .agent-row::after {
-  content: none;
+/* The heading keeps its line, unseen: the rows under it stay at the y they
+   have in the open Sidebar, so nothing moves down or up as it collapses. */
+.sidebar[data-collapsed="true"] .sidebar-section-heading {
+  visibility: hidden;
 }
 
 /* An Agent under the orchestrator's management: the whole row in a pale wash
@@ -2204,13 +1801,13 @@ body.is-resizing-rows {
    they made themselves from the ones the orchestrator made by the column's
    colour, at a glance. An image layer, so the hover wash (the colour, under
    it) still shows through and adds; a selected row is the selection fill
-   alone, the same as every other row's. After `.sidebar-row:hover`, whose
-   shorthand would otherwise clear the layer. */
-.agent-row.is-managed {
+   alone, the same as every other row's. Above the row primitive's hover,
+   whose shorthand would otherwise clear the layer. */
+.sidebar-row.agent-row.is-managed {
   background-image: linear-gradient(var(--managed-tint), var(--managed-tint));
 }
 
-.agent-row.is-managed.is-selected {
+[aria-selected="true"] > .sidebar-row.agent-row.is-managed {
   background-image: none;
 }
 
@@ -2252,9 +1849,24 @@ body.is-resizing-rows {
   margin-left: 0;
 }
 
+/* How near its end a measure of use is, in ink: every usage meter — this
+   column's rate-limit rows, the bars in their tooltip, the context under the
+   composer — sets `data-level` from the one threshold rule (`usageLevel.ts`)
+   and draws its bar and number in `--usage-ink`, falling back to its own quiet
+   ink while the measure is calm. Near the end is the warning's colour, at the
+   end the danger's; the two values are the usage meters' alone. */
+[data-level="near"] {
+  --usage-ink: var(--severity-warning);
+}
+
+[data-level="at"] {
+  --usage-ink: var(--severity-error);
+}
+
 /* Claude's and Codex's rate limits, at the foot of the column: a slim row per
-   CLI — name, bar, percentage, when it resets — in the column's quiet ink,
-   coloured only near the limit (`usageLevel.ts`), and a caption under the bar
+   CLI — name, bar, percentage, when it resets — in the column's quiet ink
+   until the share nears its limit, when the bar, the number and the caption
+   take the usage ink (above), and a caption under the bar
    when another window than the shown one is the reason; the detail in the
    tooltip. See `UsageLimits.tsx`. The rows are one grid, each row a subgrid of
    it, so every bar has the same edges however wide the words beside it are.
@@ -2292,8 +1904,8 @@ body.is-resizing-rows {
   position: relative;
   overflow: hidden;
   height: 3px;
-  border-radius: 2px;
-  background: var(--wash-strong);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
   grid-column: 2;
 }
 
@@ -2302,10 +1914,11 @@ body.is-resizing-rows {
   inset: 0 auto 0 0;
   width: var(--usage-fill);
   border-radius: inherit;
-  background: var(--secondary);
+  background: var(--usage-ink, var(--secondary));
 }
 
 .sidebar-usage-value {
+  color: var(--usage-ink, inherit);
   grid-column: 3;
   text-align: right;
 }
@@ -2321,22 +1934,11 @@ body.is-resizing-rows {
 /* Under the bar, from its left edge to the row's end. */
 .sidebar-usage-caption {
   overflow: hidden;
+  color: var(--usage-ink, inherit);
   font-size: var(--text-caption);
   grid-column: 2 / -1;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.sidebar-usage-cli[data-level="near"] {
-  color: var(--waiting);
-}
-
-.sidebar-usage-cli[data-level="at"] {
-  color: var(--severity-error);
-}
-
-.sidebar-usage-cli:not([data-level="calm"]) .sidebar-usage-fill {
-  background: currentcolor;
 }
 
 /* Its reader has not managed to read for a while: the number may be old.
@@ -2396,7 +1998,7 @@ body.is-resizing-rows {
   padding: 0 var(--space-1);
   border: 0;
   background: transparent;
-  color: var(--row-glyph-ink);
+  color: var(--secondary);
   gap: var(--space-1);
   white-space: nowrap;
 }
@@ -2418,7 +2020,7 @@ body.is-resizing-rows {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--badge-ink, currentColor);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-small);
   color: var(--badge-ink, currentColor);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
@@ -2429,7 +2031,7 @@ body.is-resizing-rows {
 .sidebar-row:hover .row-issue-title,
 .sidebar-row:focus-visible .row-issue-title,
 .sidebar-row:has(:focus-visible) .row-issue-title {
-  color: var(--state-ink, var(--row-glyph-ink));
+  color: var(--state-ink, var(--secondary));
 }
 
 .sidebar[data-collapsed="true"] .row-issue-title {
@@ -2474,78 +2076,4 @@ body.is-resizing-rows {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--accent, currentColor);
-}
-
-/* An Agent the orchestrator manages (`DirectModeBanner`): a band at the
-   top of its conversation, the direct-mode switch alone at its end (no
-   note: the switch already says it). Always one line: the band never grows
-   in the pane's column. */
-.conversation-direct {
-  display: flex;
-  flex: none;
-  white-space: nowrap;
-  gap: var(--space-2);
-  align-items: center;
-  justify-content: flex-end;
-  padding: var(--space-1) var(--space-3);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-  border-bottom: 1px solid var(--wash);
-}
-
-.conversation-direct[data-direct="true"] {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.direct-switch {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-}
-
-.direct-switch:hover {
-  background: var(--wash);
-}
-
-.direct-switch:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus-ring);
-}
-
-.direct-switch-track {
-  position: relative;
-  width: 26px;
-  height: 15px;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--primary) 22%, transparent);
-  transition: background var(--motion-fast) var(--ease-standard);
-}
-
-.direct-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--thumb);
-  box-shadow: 0 1px 2px var(--float-shadow-near);
-  transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-.direct-switch[aria-checked="true"] .direct-switch-track {
-  background: var(--accent);
-}
-
-.direct-switch[aria-checked="true"] .direct-switch-thumb {
-  transform: translateX(11px);
 }

@@ -1,39 +1,32 @@
 /**
  * `:sp :vs :new :vne :q :q! :clo :on :wq :x :qa :qa! :wqa :xa` through the
- * command line. `w` and `wa` are stand-ins for E3's under their exact ids.
+ * command line: each the tree's pane command (`docs/decisions/layout.md`,
+ * step 4), and what follows it — the rest of the line, the next line typed
+ * ahead, the rest of `:normal` — waiting for the tree's answer. `w` and
+ * `wa` are stand-ins for E3's under their exact ids.
  */
 
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../../session/host";
-import { layoutRects, windowsOf } from "../../../session/layout";
 import {
-  currentTabPage,
+  bufferOf,
   currentWindow,
-  currentWindowId,
-  emptySession,
   ok,
   type Session,
-  type Step,
 } from "../../../session/model";
 import { setModified } from "../../../session/buffers";
-import { openPath } from "../../../session/open";
-import { splitWindow } from "../../../session/windows";
+import { goToWindow, openWindow } from "../../../session/windows";
 import { defineEx } from "../../registry";
 import type { StringBuffer } from "../../stringBuffer";
+import { FakeTree, oneWindow } from "../../testing/tree";
 import { vim as harness } from "../../testing/vim";
+import { VIM_WINDOW_ENTRIES } from "../../testing/windowKeys";
 
-function must(step: Step): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
-
-const wins = (s: SessionStore) => windowsOf(currentTabPage(s.state).layout);
-
-/** One window on buffer 1 ("a"). */
-function one(modified = false): SessionStore {
-  let s = must(openPath(must(emptySession("/work")), { path: "a" }));
-  if (modified) s = setModified(s, 1, true);
-  return new SessionStore({ session: s, effects: [] });
+/** Window 1 on buffer 1 ("a"), in a fake tree. */
+function one(modified = false): FakeTree {
+  const t = new FakeTree(oneWindow("a"));
+  if (modified) t.store.update((s) => setModified(s, 1, true));
+  return t;
 }
 
 /** Records the lines of the writes and fails when told to. */
@@ -43,6 +36,7 @@ function writer(fail = false) {
     defineEx({
       name,
       title: name,
+      english: "test",
       abbrev: name === "write" ? "w" : "wa",
       bang: true,
       bar: true,
@@ -64,366 +58,262 @@ function writer(fail = false) {
 }
 
 function vim(text: string, s: SessionStore, w = writer()) {
-  return { v: harness(text, { session: s, entries: w.entries }), w };
+  // The window keys as Vim has them, for `:normal`: the Editor binds none.
+  return {
+    v: harness(text, {
+      session: s,
+      entries: [...VIM_WINDOW_ENTRIES, ...w.entries],
+    }),
+    w,
+  };
 }
 
+/** The words of a split of window 1's place on buffer `buffer`. */
+const splitOf = (direction: string, buffer: number, ...rest: string[]) => [
+  "split",
+  direction,
+  "--of",
+  "editor:1",
+  "--kind",
+  "editor",
+  "--buffer",
+  String(buffer),
+  "--focus",
+  ...rest,
+];
+
+/** The tree made window 2 from window 1 and gave it the keyboard. */
+const madeTwo = (s: Session) => {
+  const made = openWindow(s, { from: 1 });
+  return goToWindow(made.step.session, made.window, { place: false });
+};
+
 describe(":sp :vs :new :vne", () => {
-  it("split the window, on the same buffer", () => {
-    const s = one();
-    const { v } = vim("a‖bc", s);
-    v.keys(":sp<CR>");
-    expect(wins(s)).toHaveLength(2);
-    expect(currentWindow(s.state).buffer).toBe(1);
-    expect(s.effects).toEqual([{ type: "openWindow", window: 2, from: 1 }]);
-    v.keys(":vs<CR>");
-    const layout = currentTabPage(s.state).layout;
-    expect(wins(s)).toHaveLength(3);
-    expect(JSON.stringify(layout)).toContain('"row"');
-  });
-
-  it("with a file open it in the new window", () => {
-    const s = one();
-    const { v } = vim("a‖bc", s);
-    v.keys(":sp b.txt<CR>");
-    expect(wins(s)).toHaveLength(2);
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.path).toBe(
-      "/work/b.txt",
-    );
-    v.keys(":vs b.txt<CR>");
-    expect(s.state.buffers.size).toBe(2);
-  });
-
-  it(":new and :vne open an empty buffer", () => {
-    const s = one();
-    const { v } = vim("a‖bc", s);
-    v.keys(":new<CR>");
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.kind).toBe(
-      "untitled",
-    );
-    v.keys(":vne<CR>");
-    expect(wins(s)).toHaveLength(3);
-    expect(s.state.buffers.size).toBe(3);
-  });
-
-  it("a | ends the command", () => {
-    const s = one();
-    const { v } = vim("a‖bc", s);
-    v.keys(":sp|vs<CR>");
-    expect(wins(s)).toHaveLength(3);
-  });
-
-  it("run once with N cursors", () => {
-    const s = one();
-    const { v } = vim("|a|b|c", s);
-    v.keys(":sp<CR>");
-    expect(wins(s)).toHaveLength(2);
-    expect(v.cursors.cursors).toHaveLength(3);
-  });
-});
-
-describe(":q :q! :clo :on", () => {
-  function three(): SessionStore {
-    let s = must(openPath(must(emptySession("/work")), { path: "a" }));
-    s = must(splitWindow(s, { side: "right" }));
-    s = must(splitWindow(s, { side: "right" }));
-    return new SessionStore({ session: s, effects: [] });
-  }
-
-  it(":q and :clo close the window; in the last one :q closes its buffer", () => {
-    const s = three();
-    const { v } = vim("a‖bc", s);
-    v.keys(":q<CR>");
-    expect(wins(s)).toHaveLength(2);
-    v.keys(":clo<CR>");
-    expect(wins(s)).toHaveLength(1);
-    v.keys(":q<CR>");
-    expect(wins(s)).toHaveLength(1);
-    expect(v.engine.lastFailed).toBe(false);
-    expect(v.engine.message).toBeUndefined();
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.kind).toBe(
-      "untitled",
-    );
-  });
-
-  it(":q leaves a modified buffer hidden, :q! drops it", () => {
-    const s = one(true);
-    const { v } = vim("a‖bc", s);
-    v.keys(":new<CR>:q<CR>");
-    expect(s.state.buffers.get(1)).toMatchObject({
-      loaded: true,
-      modified: true,
-    });
-    v.keys(":q!<CR>");
-    expect(wins(s)).toHaveLength(1);
-  });
-
-  it(":q! of the only window showing a modified buffer unloads it", () => {
-    const s = one();
-    const { v } = vim("a‖bc", s);
-    v.keys(":new<CR>");
-    s.apply(ok(setModified(s.state, 2, true)));
-    v.keys(":q!<CR>");
-    expect(s.effects).toContainEqual({
-      type: "unloadBuffer",
-      buffer: 2,
-      discard: true,
-    });
-  });
-
-  it(":on closes the other windows, and says so with one", () => {
-    const s = three();
-    const { v } = vim("a‖bc", s);
-    v.keys(":on<CR>");
-    expect(wins(s)).toHaveLength(1);
-    v.keys(":only<CR>");
-    expect(JSON.stringify(v.engine.message)).toContain(
-      "既にウィンドウは 1 つしかありません",
-    );
-  });
-
-  it("run once with N cursors", () => {
-    const s = three();
-    const { v } = vim("|a|b|c", s);
-    v.keys(":q<CR>");
-    expect(wins(s)).toHaveLength(2);
-  });
-
-  it("an argument is E488", () => {
-    const s = three();
-    const { v } = vim("a‖bc", s);
-    v.keys(":q now<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-    expect(wins(s)).toHaveLength(3);
-  });
-});
-
-describe(":wq :x", () => {
-  function two(modified: boolean): SessionStore {
-    const s = one(modified);
-    s.apply(splitWindow(s.state, { side: "right" }));
-    return s;
-  }
-
-  it(":wq writes, then closes the window", () => {
-    const s = two(true);
-    const { v, w } = vim("a‖bc", s);
-    v.keys(":wq<CR>");
-    expect(w.calls).toEqual(["write"]);
-    expect(wins(s)).toHaveLength(1);
-  });
-
-  it(":wq! and :wq file pass them on", () => {
-    const s = two(true);
-    const { v, w } = vim("a‖bc", s);
-    v.keys(":wq! out.txt<CR>");
-    expect(w.calls).toEqual(["write! out.txt"]);
-  });
-
-  it(":x writes only a modified buffer", () => {
-    const clean = two(false);
-    const a = vim("a‖bc", clean);
-    a.v.keys(":x<CR>");
-    expect(a.w.calls).toEqual([]);
-    expect(wins(clean)).toHaveLength(1);
-    const dirty = two(true);
-    const b = vim("a‖bc", dirty);
-    b.v.keys(":x<CR>");
-    expect(b.w.calls).toEqual(["write"]);
-    expect(wins(dirty)).toHaveLength(1);
-  });
-
-  it("in the last window it writes, then closes the buffer", () => {
-    const s = one(true);
-    const { v, w } = vim("a‖bc", s);
-    v.keys(":wq<CR>");
-    expect(w.calls).toEqual(["write"]);
-    expect(v.engine.lastFailed).toBe(false);
-    expect(wins(s)).toHaveLength(1);
-    expect(s.state.buffers.get(1)?.loaded).toBe(false);
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.kind).toBe(
-      "untitled",
-    );
-  });
-
-  it("a write that fails closes nothing", () => {
-    const s = two(true);
-    const { v } = vim("a‖bc", s, writer(true));
-    v.keys(":wq<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-    expect(wins(s)).toHaveLength(2);
-  });
-
-  it("run once with N cursors", () => {
-    const s = two(true);
-    const { v, w } = vim("|a|b|c", s);
-    v.keys(":exit<CR>");
-    expect(w.calls).toEqual(["write"]);
-    expect(wins(s)).toHaveLength(1);
-  });
-});
-
-describe(":qa :qa! :wqa :xa", () => {
-  it(":qa returns to an empty editor, keeping the numbers going", () => {
-    const s = one();
-    const { v } = vim("a‖bc", s);
-    v.keys(":sp<CR>:tabnew<CR>:qa<CR>");
-    expect(s.state.tabPages).toHaveLength(1);
-    expect(wins(s)).toHaveLength(1);
-    expect(s.state.buffers.size).toBe(1);
-    const entry = [...s.state.buffers.values()][0];
-    expect(entry).toMatchObject({ kind: "untitled", modified: false });
-    expect(entry.number).toBeGreaterThan(2);
-  });
-
-  it(":qa stops on a modified buffer with E37 / E162 and makes it current", () => {
-    const s = one(true);
-    const { v } = vim("a‖bc", s);
-    v.keys(":new<CR>:qa<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-    expect(JSON.stringify(v.engine.message)).toContain("E162");
-    expect(currentWindow(s.state).buffer).toBe(1);
-    expect(wins(s)).toHaveLength(2);
-  });
-
-  it(":qa! and :quitall! drop the changes", () => {
-    const s = one(true);
-    const { v } = vim("a‖bc", s);
-    v.keys(":qa!<CR>");
-    expect(s.effects).toContainEqual({
-      type: "unloadBuffer",
-      buffer: 1,
-      discard: true,
-    });
-    expect(s.state.buffers.get(1)).toBeUndefined();
-    const t = one(true);
-    vim("a‖bc", t).v.keys(":quita!<CR>");
-    expect(t.state.buffers.get(1)).toBeUndefined();
-  });
-
-  it(":wqa and :xa write all first, then quit", () => {
-    for (const line of [":wqa<CR>", ":xa<CR>", ":wqall<CR>"]) {
-      const s = one(true);
-      const { v, w } = vim("a‖bc", s);
-      v.keys(line);
-      expect(w.calls).toEqual(["wall"]);
-      expect(s.state.buffers.get(1)).toBeUndefined();
+  it("split the window's place, on the same buffer or a new one", () => {
+    for (const [line, words] of [
+      [":sp<CR>", splitOf("down", 1)],
+      [":vs<CR>", splitOf("right", 1)],
+      [":new<CR>", splitOf("down", 2)],
+      [":vne<CR>", splitOf("right", 2)],
+    ] as const) {
+      const t = one();
+      vim("a‖bc", t.store).v.keys(line);
+      expect(t.sent).toEqual([words]);
     }
   });
 
-  it(":wqa! writes with !", () => {
-    const s = one(true);
-    const { v, w } = vim("a‖bc", s);
-    v.keys(":wqa!<CR>");
-    expect(w.calls).toEqual(["wall!"]);
+  it("with a file: the new window on it", () => {
+    const t = one();
+    vim("a‖bc", t.store).v.keys(":sp b.txt<CR>");
+    const buffer = Number(t.last?.[t.last.indexOf("--buffer") + 1]);
+    expect(bufferOf(t.store.state, buffer).path).toBe("/work/b.txt");
   });
 
-  it("a write that fails keeps the session", () => {
-    const s = one(true);
-    const { v } = vim("a‖bc", s, writer(true));
-    v.keys(":xa<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-    expect(s.state.buffers.get(1)).toBeDefined();
-  });
-
-  it("run once with N cursors", () => {
-    const s = one();
-    const { v } = vim("|a|b|c", s);
-    v.keys(":qa<CR>");
-    expect(s.state.buffers.size).toBe(1);
-    expect(v.cursors.cursors.length).toBeGreaterThan(0);
-  });
-});
-
-describe("a number before the name, file names", () => {
-  const AREA = { x: 0, y: 0, width: 80, height: 24 };
-  const geometry = () => ({
-    area: AREA,
-    lineHeight: 1,
-    cellWidth: 1,
-    frame: { height: 1, width: 1 },
-  });
-  function sized(): SessionStore {
-    const s = must(openPath(must(emptySession("/work")), { path: "a" }));
-    return new SessionStore({ session: s, effects: [] }, undefined, {
-      geometry,
-    });
-  }
-  const rect = (s: SessionStore) =>
-    layoutRects(currentTabPage(s.state).layout, AREA).get(
-      currentWindowId(s.state),
-    );
-
-  it(":3sp :20vs :2new :10vne: the new window's lines or columns", () => {
-    const s = sized();
-    const { v } = vim("a‖bc", s);
+  it(":3sp :20vs :2new: the new place's size; :4sp {file} too", () => {
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
     v.keys(":3sp<CR>");
-    expect(rect(s)?.height).toBe(4);
-    v.keys(":20vs<CR>");
-    expect(rect(s)?.width).toBe(21);
-    v.keys(":2new<CR>");
-    expect(rect(s)?.height).toBe(3);
-    v.keys(":10vne<CR>");
-    expect(rect(s)?.width).toBe(11);
-    expect(wins(s)).toHaveLength(5);
-  });
-
-  it(":4sp {file} opens it, sized", () => {
-    const s = sized();
-    const { v } = vim("a‖bc", s);
-    v.keys(":4sp b.txt<CR>");
-    expect(rect(s)?.height).toBe(5);
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.path).toBe(
-      "/work/b.txt",
-    );
+    expect(t.last).toEqual(splitOf("down", 1, "--size", "3"));
+    const u = one();
+    vim("a‖bc", u.store).v.keys(":20vs<CR>");
+    expect(u.last).toEqual(splitOf("right", 1, "--size", "20"));
+    const w = one();
+    vim("a‖bc", w.store).v.keys(":4sp b.txt<CR>");
+    expect(w.last?.slice(-2)).toEqual(["--size", "4"]);
   });
 
   it("a range that is not a number is E14", () => {
-    const s = sized();
-    const { v } = vim("a‖bc", s);
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
     v.keys(":.sp<CR>");
     expect(v.engine.message).toEqual({
       text: "E14: 行の指定が正しくありません",
       error: true,
     });
-    expect(wins(s)).toHaveLength(1);
+    expect(t.sent).toEqual([]);
   });
 
-  it("% # ~ expand in a file argument", () => {
-    const s = sized();
-    const { v } = vim("a‖bc", s);
-    v.keys(":sp %:r.txt<CR>");
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.path).toBe(
-      "/work/a.txt",
-    );
-    v.keys(":vs #<CR>");
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.path).toBe(
-      "/work/a",
-    );
-    v.keys(":new %:h/x/y<CR>");
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.path).toBe(
-      "/work/x/y",
-    );
-    v.keys(":vne ~/z<CR>");
-    expect(JSON.stringify(v.engine.message)).toContain("E474");
-    expect(wins(s)).toHaveLength(4);
+  it("% # expand in a file argument", () => {
+    const t = one();
+    vim("a‖bc", t.store).v.keys(":sp %:r.txt<CR>");
+    const buffer = Number(t.last?.[t.last.indexOf("--buffer") + 1]);
+    expect(bufferOf(t.store.state, buffer).path).toBe("/work/a.txt");
   });
 
   it("run once with N cursors", () => {
-    const s = sized();
-    const { v } = vim("|a|b|c", s);
-    v.keys(":5sp<CR>");
-    expect(wins(s)).toHaveLength(2);
-    expect(rect(s)?.height).toBe(6);
+    const t = one();
+    vim("|a|b|c", t.store).v.keys(":vs<CR>");
+    expect(t.sent).toHaveLength(1);
+  });
+});
+
+describe("what follows a window command waits for the tree", () => {
+  it("the rest of the line runs in the window that results", async () => {
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
+    v.keys(":vs | s/a/A/<CR>");
+    expect(v.buffer.getValue()).toBe("abc");
+    await t.answer(madeTwo);
+    expect(currentWindow(t.store.state).id).toBe(2);
+    expect(v.buffer.getValue()).toBe("Abc");
+  });
+
+  it("a line typed ahead (`:tabnew<CR>:e b<CR>`) runs after the answer", async () => {
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
+    v.keys(":tabnew<CR>:e b<CR>");
+    expect(t.sent).toHaveLength(1);
+    expect(currentWindow(t.store.state).buffer).toBe(1);
+    await t.answer((s) => {
+      const made = openWindow(s, { buffer: 2 });
+      return goToWindow(made.step.session, made.window, { place: false });
+    });
+    expect(
+      bufferOf(t.store.state, currentWindow(t.store.state).buffer).path,
+    ).toBe("/work/b");
+  });
+
+  it(":normal goes on after the answer", async () => {
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
+    v.keys(":normal <lt>C-w>lix<CR>");
+    expect(t.sent).toEqual([["go", "right"]]);
+    expect(v.buffer.getValue()).toBe("abc");
+    await t.answer();
+    expect(v.buffer.getValue()).toBe("axbc");
+  });
+});
+
+describe(":q :q! :clo :on", () => {
+  it("close the window's place through the one close rule; ! forces", () => {
+    for (const [line, words] of [
+      [":q<CR>", ["close", "editor:1", "--top"]],
+      [":clo<CR>", ["close", "editor:1", "--top"]],
+      [":q!<CR>", ["close", "editor:1", "--top", "--force"]],
+    ] as const) {
+      const t = one();
+      vim("a‖bc", t.store).v.keys(line);
+      expect(t.sent).toEqual([words]);
+    }
+  });
+
+  it("its window the last on a modified buffer: the Editor refuses :q itself (E37), nothing sent", () => {
+    const t = one(true);
+    const { v } = vim("a‖bc", t.store);
+    v.keys(":q<CR>");
+    expect(v.engine.message?.error).toBe(true);
+    expect(v.engine.message?.text).toMatch(/^E37: .*E162: /u);
+    expect(t.sent).toEqual([]);
+    v.keys(":q!<CR>");
+    expect(t.sent).toEqual([["close", "editor:1", "--top", "--force"]]);
+  });
+
+  it("the tree's refusal is the command's error", async () => {
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
+    v.keys(":q<CR>");
+    await t.refuse(
+      "nothing was closed: %2 (zsh): a command runs. --force closes it anyway.",
+    );
+    expect(v.engine.message?.error).toBe(true);
+    expect(v.engine.message?.text).toContain("--force");
+  });
+
+  it("an argument is E488", () => {
+    const t = one();
+    const { v } = vim("a‖bc", t.store);
+    v.keys(":q x<CR>");
+    expect(JSON.stringify(v.engine.message)).toContain("E488");
+    expect(t.sent).toEqual([]);
+  });
+});
+
+describe(":wq :x", () => {
+  it(":wq writes, then closes the window's place", () => {
+    const t = one(true);
+    const { v, w } = vim("a‖bc", t.store);
+    v.keys(":wq<CR>");
+    expect(w.calls).toEqual(["write"]);
+    expect(t.sent).toEqual([["close", "editor:1", "--top"]]);
+  });
+
+  it(":wq! and :wq file pass them on", () => {
+    const t = one(true);
+    const { v, w } = vim("a‖bc", t.store);
+    v.keys(":wq! out.txt<CR>");
+    expect(w.calls).toEqual(["write! out.txt"]);
+  });
+
+  it(":x writes only a modified buffer", () => {
+    const clean = one(false);
+    const a = vim("a‖bc", clean.store);
+    a.v.keys(":x<CR>");
+    expect(a.w.calls).toEqual([]);
+    expect(clean.sent).toEqual([["close", "editor:1", "--top"]]);
+    const dirty = one(true);
+    const b = vim("a‖bc", dirty.store);
+    b.v.keys(":x<CR>");
+    expect(b.w.calls).toEqual(["write"]);
+  });
+
+  it("a write that fails closes nothing", () => {
+    const t = one(true);
+    const { v } = vim("a‖bc", t.store, writer(true));
+    v.keys(":wq<CR>");
+    expect(v.engine.lastFailed).toBe(true);
+    expect(t.sent).toEqual([]);
+  });
+});
+
+describe(":qa :qa! :wqa :xa: every Editor window, all or none", () => {
+  it(":qa :quitall close every place of the Editor's kind; ! forces", () => {
+    for (const [line, words] of [
+      [":qa<CR>", ["close", "editor:1", "--scope", "kind", "--top"]],
+      [":quitall<CR>", ["close", "editor:1", "--scope", "kind", "--top"]],
+      [
+        ":qa!<CR>",
+        ["close", "editor:1", "--scope", "kind", "--top", "--force"],
+      ],
+    ] as const) {
+      const t = one();
+      vim("a‖bc", t.store).v.keys(line);
+      expect(t.sent).toEqual([words]);
+    }
+  });
+
+  it(":wqa and :xa write all first, then quit", () => {
+    for (const line of [":wqa<CR>", ":xa<CR>", ":wqall<CR>"]) {
+      const t = one(true);
+      const { v, w } = vim("a‖bc", t.store);
+      v.keys(line);
+      expect(w.calls).toEqual(["wall"]);
+      expect(t.sent).toEqual([
+        ["close", "editor:1", "--scope", "kind", "--top"],
+      ]);
+    }
+  });
+
+  it(":wqa! writes with !", () => {
+    const t = one(true);
+    const { v, w } = vim("a‖bc", t.store);
+    v.keys(":wqa!<CR>");
+    expect(w.calls).toEqual(["wall!"]);
+  });
+
+  it("a write that fails closes nothing", () => {
+    const t = one(true);
+    const { v } = vim("a‖bc", t.store, writer(true));
+    v.keys(":xa<CR>");
+    expect(v.engine.lastFailed).toBe(true);
+    expect(t.sent).toEqual([]);
   });
 });
 
 describe("the buffer's modified state as its text has it now", () => {
-  /** One window on buffer 1 (two with `split`), whose modified state is the harness buffer's. */
-  function live(split: boolean) {
+  it(":x writes a change made before it on the same line", () => {
     const ref: { buffer?: StringBuffer; saved?: number } = {};
-    let s = must(openPath(must(emptySession("/work")), { path: "a" }));
-    if (split) s = must(splitWindow(s, { side: "right" }));
-    const store = new SessionStore({ session: s, effects: [] }, undefined, {
+    const t = new FakeTree(oneWindow("a"));
+    const store = new SessionStore(ok(t.store.state), undefined, {
       live: (now) =>
         ref.buffer === undefined
           ? now
@@ -433,45 +323,24 @@ describe("the buffer's modified state as its text has it now", () => {
               ref.buffer.getAlternativeVersionId() !== ref.saved,
             ),
     });
-    const made = vim("a‖bc", store);
-    ref.buffer = made.v.buffer;
-    ref.saved = made.v.buffer.getAlternativeVersionId();
-    return { s: store, ...made };
-  }
-
-  it(":x writes a change made before it on the same line", () => {
-    const { s, v, w } = live(true);
+    const { v, w } = vim("a‖bc", store);
+    ref.buffer = v.buffer;
+    ref.saved = v.buffer.getAlternativeVersionId();
     v.keys(":s/a/A/ | x<CR>");
     expect(w.calls).toEqual(["write"]);
-    expect(wins(s)).toHaveLength(1);
-  });
-
-  it(":qa stops on a change made before it on the same line", () => {
-    const { s, v } = live(false);
-    v.keys(":s/a/A/ | qa<CR>");
-    expect(JSON.stringify(v.engine.message)).toContain("E37");
-    expect(s.state.buffers.get(1)?.modified).toBe(true);
-    expect(v.buffer.getValue()).toBe("Abc");
   });
 });
 
 describe(":restart", () => {
   it("restarts the Editor: one effect, the session kept as it is", () => {
-    const s = one(true);
-    const { v } = vim("a‖bc", s);
-    const before = s.state;
+    const t = one(true);
+    const { v } = vim("a‖bc", t.store);
+    const before = t.store.state;
     v.keys(":restart<CR>");
     expect(v.engine.lastFailed).toBe(false);
-    expect(s.effects).toEqual([{ type: "restartEditor" }]);
-    expect(s.state).toBe(before);
+    expect(t.store.effects).toEqual([{ type: "restartEditor" }]);
+    expect(t.store.state).toBe(before);
     v.keys(":restart x<CR>");
     expect(JSON.stringify(v.engine.message)).toContain("E488");
-  });
-
-  it("run once with N cursors", () => {
-    const s = one();
-    const { v } = vim("|a|b|c", s);
-    v.keys(":restart<CR>");
-    expect(s.effects).toEqual([{ type: "restartEditor" }]);
   });
 });

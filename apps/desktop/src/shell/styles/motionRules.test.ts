@@ -35,6 +35,10 @@ const EXCEPTIONS: readonly { file: RegExp; text: RegExp }[] = [
   // The Smart Buttons' box gliding onto the spot it was dropped near: it is
   // absolutely placed over the pane, so its own place moves nothing else.
   { file: /agents\/smartButtons\.css$/, text: /right var\(--motion-slow\)/ },
+  // A pane's handle widening from its mark: it is absolutely placed over
+  // the card's corner, its right edge fixed, and moves nothing else
+  // (`docs/design-language.md`, "The handle"; the decisions page).
+  { file: /pane\/panePage\.css$/, text: /width var\(--motion-fast\)/ },
 ];
 
 function stylesheets(directory: string): string[] {
@@ -108,15 +112,79 @@ describe("motion", () => {
 
   /*
    * A scrollbar never takes room it did not have: a list that can grow
-   * keeps the bar's gutter. The one list that gives up the gutter on
-   * purpose says so with `scrollbar-gutter: auto`, and only it may: the
-   * completion menu, whose rows are bands inset alike on both sides, and
-   * which narrows by the bar only past sixteen candidates.
+   * keeps the bar's gutter, and none gives it up (`scrollbar-gutter:
+   * auto`).
    */
-  it("gives up a scrollbar's gutter only in the written exception", () => {
+  it("never gives up a scrollbar's gutter", () => {
     const giving = sheets
       .filter(({ css }) => /scrollbar-gutter\s*:\s*auto\b/.test(css))
       .map(({ path }) => path);
-    expect(giving).toEqual(["shell/completion/completionMenu.css"]);
+    expect(giving).toEqual([]);
+  });
+
+  /*
+   * Motion made from script (the Web Animations API) is held to the same
+   * rule, where this can see it: only the named modules animate, and only
+   * the one that moves panes names a layout property or a clip in a
+   * keyframe (`docs/pane-motion.md`, "What is not transform and opacity").
+   */
+  describe("from script", () => {
+    const ANIMATORS = [
+      "shell/glide.ts",
+      "shell/motion.tsx",
+      "shell/conversation/followGlide.ts",
+      "shell/window/paneGlide.ts",
+    ];
+    /** The pane edge's box and a region's clip. */
+    const GEOMETRY = ["shell/window/paneGlide.ts"];
+    const KEYFRAME_LAYOUT =
+      /\b(?:width|height|left|top|right|bottom|inset|margin[A-Za-z]*|padding[A-Za-z]*|fontSize|lineHeight|clipPath)\s*:\s*(?:px\(|`|"|\d)/;
+
+    function sources(directory: string): string[] {
+      return readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
+        const path = join(directory, each.name);
+        if (each.isDirectory())
+          return each.name === "node_modules" ? [] : sources(path);
+        return /\.tsx?$/.test(each.name) && !/\.test\.tsx?$/.test(each.name)
+          ? [path]
+          : [];
+      });
+    }
+    const animating = sources(ROOT)
+      .map((path) => ({
+        path: path.slice(ROOT.length).replace(/^\//, ""),
+        text: readFileSync(path, "utf8"),
+      }))
+      .filter(({ text }) => /\.animate\(/.test(text));
+
+    it("is made only by the modules that own motion", () => {
+      expect(animating.map(({ path }) => path).sort()).toEqual(
+        [...ANIMATORS].sort(),
+      );
+    });
+
+    // Seen as a window that stopped for good on a split: an animation of
+    // `clip-path` beside one of transform or opacity hangs DevHub's
+    // Chromium. A clip that moves is written a frame at a time
+    // (`paneGlide.ts`, `clipWith`), and no keyframe a module hands to
+    // `animate` names one.
+    it("never animates a clip", () => {
+      const pane = animating.find(({ path }) => GEOMETRY.includes(path));
+      expect(pane?.text).toMatch(/const \{ clipPath: _clip, \.\.\.others \}/u);
+      for (const { path, text } of animating)
+        if (!GEOMETRY.includes(path)) expect(text).not.toMatch(/clipPath/u);
+    });
+
+    it("moves only transform and opacity outside the pane motion", () => {
+      const offending = animating
+        .filter(({ path }) => !GEOMETRY.includes(path))
+        .flatMap(({ path, text }) =>
+          text
+            .split("\n")
+            .filter((line) => KEYFRAME_LAYOUT.test(line))
+            .map((line) => `${path}: ${line.trim()}`),
+        );
+      expect(offending).toEqual([]);
+    });
   });
 });

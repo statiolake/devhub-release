@@ -13,12 +13,11 @@
    window says what it is drawn on and that it is dense (the details
    panel's size, `--text-small`). */
 body {
-  background: var(--canvas);
+  background: var(--chrome);
   font-size: var(--text-small);
 }
 
 .tm-window {
-  --tm-row: 24px;
   --tm-indent: 16px;
   --tm-columns: minmax(0, 1fr) 128px 68px 56px 64px;
   display: flex;
@@ -39,7 +38,6 @@ body {
   gap: var(--space-4);
   height: var(--inset-toolbar-height);
   padding: 0 var(--space-3) 0 var(--inset-lights-span);
-  border-bottom: 1px solid var(--line);
   background: var(--chrome);
   -webkit-app-region: drag;
 }
@@ -57,35 +55,6 @@ body {
   -webkit-app-region: no-drag;
 }
 
-.tm-segmented {
-  display: flex;
-  padding: 1px;
-  border-radius: var(--radius-control);
-  background: var(--wash);
-}
-
-.tm-segmented button {
-  min-width: 64px;
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: calc(var(--radius-control) - 1px);
-  background: none;
-  color: var(--secondary);
-  font: inherit;
-}
-
-.tm-segmented button[aria-checked="true"] {
-  background: var(--raised);
-  box-shadow: var(--elevation-1-shadow);
-  color: var(--primary);
-}
-
-.tm-segmented button:focus-visible,
-.tm-table:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
 /* -------------------------------------------------------------- header */
 
 .tm-header {
@@ -94,7 +63,7 @@ body {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hairline) solid var(--line-soft);
 }
 
 .tm-header-top {
@@ -129,7 +98,7 @@ body {
    laid end to end, what is free left as the track. */
 .tm-meter {
   display: flex;
-  height: 8px;
+  height: var(--space-2);
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--wash);
@@ -141,7 +110,7 @@ body {
 }
 
 .tm-meter > span + span {
-  box-shadow: inset 1px 0 0 var(--canvas);
+  box-shadow: inset 1px 0 0 var(--chrome);
 }
 
 [data-part="appBytes"] {
@@ -153,7 +122,7 @@ body {
 }
 
 [data-part="compressedBytes"] {
-  background: var(--waiting);
+  background: var(--status-working);
 }
 
 [data-part="cachedBytes"] {
@@ -184,16 +153,16 @@ body {
 
 .tm-devhub {
   padding-top: var(--space-2);
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 .tm-legend .tm-swatch {
   display: inline-block;
   flex: none;
   align-self: center;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-small);
 }
 
 .tm-facts {
@@ -225,9 +194,9 @@ body {
 
 .tm-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
 }
 
 .tm-pressure .tm-dot {
@@ -235,11 +204,11 @@ body {
 }
 
 .tm-pressure[data-pressure="warning"] {
-  color: var(--waiting);
+  color: var(--status-working);
 }
 
 .tm-pressure[data-pressure="warning"] .tm-dot {
-  background: var(--waiting);
+  background: var(--status-working);
 }
 
 .tm-pressure[data-pressure="critical"] {
@@ -268,14 +237,13 @@ body {
      the right-aligned figures do not step left when it starts to scroll
      (docs/motion.md). */
   scrollbar-gutter: stable;
-  outline: none;
 }
 
 .tm-row {
   display: grid;
   grid-template-columns: var(--tm-columns);
   align-items: stretch;
-  height: var(--tm-row);
+  height: var(--row-height);
   padding: 0 var(--space-3) 0 var(--space-2);
 }
 
@@ -289,29 +257,24 @@ body {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  height: 22px;
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--canvas);
+  height: var(--control-height);
+  border-bottom: var(--hairline) solid var(--line-soft);
+  background: var(--chrome);
   color: var(--secondary);
   font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
 }
 
 .tm-columns [aria-sort="descending"] {
   color: var(--primary);
-  font-weight: var(--weight-semibold);
 }
 
-.tm-row:not(.tm-columns):hover {
-  background: var(--wash);
-}
-
-.tm-row[aria-selected="true"] {
-  background: var(--selection);
-}
+/* A row is a hit target: its hover and its selection are the shared ones
+   (`macos.css`, "States, once"). */
 
 /* A top-level row starts a group: a hairline above it, its name in weight. */
 .tm-row[data-depth="0"]:not(.tm-columns) {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 .tm-row[data-depth="0"] .tm-label {
@@ -340,36 +303,6 @@ body {
   bottom: 0;
   left: 7px;
   border-left: 1px solid var(--line-soft);
-}
-
-.tm-disclosure {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--tertiary);
-}
-
-.tm-disclosure:disabled {
-  visibility: hidden;
-}
-
-.tm-disclosure svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-.tm-disclosure[data-open] svg {
-  transform: rotate(90deg);
 }
 
 .tm-label {
@@ -410,28 +343,6 @@ body {
   display: flex;
 }
 
-.tm-action {
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--wash-strong);
-  color: var(--primary);
-  font: inherit;
-  font-size: var(--text-caption);
-  line-height: 17px;
-}
-
-.tm-action:hover {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.tm-action[data-action="kill"]:hover,
-.tm-action[data-action="stop"]:hover {
-  background: var(--severity-error);
-  color: var(--ink-on-strong);
-}
-
 .tm-num {
   justify-content: flex-end;
   color: var(--secondary);
@@ -457,7 +368,7 @@ body {
   display: flex;
   flex: 1 1 auto;
   max-width: 56px;
-  height: 4px;
+  height: var(--space-1);
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--wash);
@@ -508,7 +419,7 @@ body {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line-soft);
   background: var(--chrome);
   color: var(--severity-error);
 }

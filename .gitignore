@@ -61,3 +61,6 @@ apps/desktop/.test-scratch/
 # quarter of a gigabyte each and would otherwise be one `git add .` from the
 # history.
 dist/
+
+# The Go command built in place by a bare `go build` in cli/.
+/cli/cli

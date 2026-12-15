@@ -13,7 +13,7 @@
  * (`codexDevhubInstructions`). `devhub --tell skill --config` prints it.
  */
 
-import { REFUSED_KEYS } from "../../model/config.js";
+import { REFUSED_KEYS, retiredKeySentences } from "../../model/config.js";
 import {
 	CONFIG_REFERENCE,
 	type ConfigKeyReference,
@@ -52,17 +52,7 @@ export function configSkillText(cli: string): string {
 		].join("\n");
 	});
 	const retired = [
-		...Object.entries(REFUSED_KEYS).map(([key, refused]) => {
-			if ("code" in refused)
-				return `- \`${key}\`: refused (\`${refused.code}\`)`;
-			const hint =
-				typeof refused.hint === "string"
-					? refused.hint
-					: refused.hint(
-							key.split(".").map((one) => (one === "*" ? "<name>" : one)),
-						);
-			return `- \`${key}\`: ${hint}`;
-		}),
+		...Object.keys(REFUSED_KEYS).map((key) => `- ${retiredKeySentences(key)}`),
 		...Object.entries(RETIRED_EVENT_TYPES).map(
 			([type, replacement]) =>
 				`- \`orchestrator.events\` pattern \`${type}\`: ${replacement}`,

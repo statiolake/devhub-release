@@ -1,8 +1,8 @@
 /**
  * Where a web page clicked in DevHub opens (`AppController.openLink`,
- * `docs/browser.md`): which Workspace's browser, and what the view selects
- * so that browser is on screen (`routePage`). Pure, over the model's and the
- * repository poll's answers, so the routing is tested without a window.
+ * `docs/browser.md`): which Workspace's browser — its tab shown at its pane
+ * in that Workspace's tree. Pure, over the model's and the repository
+ * poll's answers, so the routing is tested without a window.
  */
 
 import type {
@@ -24,41 +24,11 @@ import {
 	parseGitHubRepositoryOfPage,
 	sameRepositoryName,
 } from "../../model/github.js";
-import {
-	type PageRouteModel,
-	type PageSelect,
-	routePage,
-} from "./pageRoute.js";
-
 /** The model's answers a link's route is read from. */
-export type LinkRouteModel = PageRouteModel &
-	Pick<AppModel, "workspace" | "scratchWorkspaceId">;
-
-/**
- * Open in `workspaceId`'s browser after selecting `select` (nothing: that
- * Workspace's pages are the ones on screen already).
- */
-export interface LinkRoute {
-	readonly workspaceId: WorkspaceId;
-	readonly select?: PageSelect;
-}
-
-/**
- * A link's route: its Workspace (`linkWorkspace`), shown by `routePage`'s
- * one rule — beside the Agent it came from when that Agent is open there.
- */
-export function routeLink(
-	model: LinkRouteModel,
-	repositories: readonly WorkspaceRepositoryWire[],
-	url: string,
-	origin: LinkTarget,
-): LinkRoute {
-	const workspaceId = linkWorkspace(model, repositories, url, origin);
-	const asker =
-		origin.agentId === undefined ? undefined : parseAgentId(origin.agentId);
-	const select = routePage(model, workspaceId, asker);
-	return select === undefined ? { workspaceId } : { workspaceId, select };
-}
+export type LinkRouteModel = Pick<
+	AppModel,
+	"agent" | "orchestratorAgentId" | "workspace" | "scratchWorkspaceId"
+>;
 
 /**
  * The one answer to which Workspace a link belongs to, first that is open:

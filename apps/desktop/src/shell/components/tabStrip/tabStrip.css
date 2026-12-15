@@ -1,63 +1,126 @@
-/* The tab strip (`TabStrip.tsx`, docs/design-language.md "The tab strip"):
-   the Editor's tab pages and a Workspace's terminal layout. The current tab
-   is the ground of what it shows and opens into it; the others are the
-   theme's inactive tab (VS Code's `tab.inactiveBackground` /
-   `tab.inactiveForeground`).
+/* The tab strip (`TabStrip.tsx`, docs/design-language.md "Tab strip and
+   tab"): a switcher on the chrome, there with one tab too. `--strip-height`
+   tall: a row of `--row-height` at its top and under it the gap to the
+   panes (the inset). Everything in the strip is centred in that row: the
+   tabs, 2px apart, fill it, and the new-tab button and the count share
+   their centre line. No line under it or between tabs. A tab is the one row laid
+   sideways; the current one is filled with the neutral selection, because
+   the keys are in a pane, not in the strip.
    A modified tab shows a dot where its close button is, the button on
    hover and on the current tab. */
 .devhub-tabs {
   display: flex;
-  align-items: stretch;
+  flex: none;
+  align-items: center;
+  gap: 2px;
   overflow: hidden;
   box-sizing: border-box;
+  height: var(--strip-height);
+  padding: 0 var(--inset) var(--inset);
   font-size: var(--text-body);
   background: var(--chrome);
-  box-shadow: inset 0 -1px 0 var(--line);
   user-select: none;
 }
 
 .devhub-tab {
-  flex: none;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
+  box-sizing: border-box;
+  height: var(--row-height);
+  min-width: 96px;
   max-width: 220px;
   padding: 0 var(--space-1) 0 var(--space-2);
+  border-radius: var(--radius-medium);
   white-space: nowrap;
   color: var(--secondary);
-  border-right: 1px solid var(--line);
-  box-shadow: inset 0 -1px 0 var(--line);
 }
 
-.devhub-tab:hover {
-  background: color-mix(in srgb, var(--primary) 4%, var(--chrome));
-}
-
-.devhub-tab[aria-selected="true"] {
+/* Under the pointer and pressed it is the one hit target (`.mac-hit`); the
+   current one keeps its fill over both. Its ground and ink say it, never
+   its weight: a tab measures the same whichever is current. */
+.devhub-tabs .devhub-tab[aria-selected="true"] {
   color: var(--primary);
-  background: var(--surface);
-  box-shadow: none;
+  background: var(--selection);
 }
 
-/* A tab being dragged along the strip (`TabStrip.tsx`): faded, and
-   a 2px line in the accent where it would go. */
+/* A tab that has just opened arrives in its place and the tabs after one
+   that closed glide over it (`glide.ts`); the one that is closing fades in
+   its place first (`data-leaving`, `motion.tsx`). */
+.devhub-tab[data-leaving] {
+  animation: devhub-tab-out var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+@keyframes devhub-tab-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* An Agent acting on what the tab holds: a line in the Agent's colour
+   along its foot (`--touch`, one of the group colours), there from its
+   first act until its turn ends. It comes and goes with the tab's own
+   ground. */
+.devhub-tab {
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.devhub-tab[data-touched] {
+  box-shadow: inset 0 -2px 0 var(--touch);
+}
+
+/* A tab being dragged along the strip (`TabStrip.tsx`): dimmed in its
+   place, and a 2px bar in the accent where it would land. */
 .devhub-tab[data-dragged] {
   opacity: 0.6;
 }
 
-.devhub-tab[data-drop="before"] {
-  box-shadow: inset 2px 0 0 var(--accent);
+.devhub-tab[data-drop] {
+  position: relative;
 }
 
-.devhub-tab[data-drop="after"] {
-  box-shadow: inset -2px 0 0 var(--accent);
+/* A pane dragged onto the strip: the whole tab it would go to, or the
+   strip's free end where it would become a tab. */
+.devhub-tab[data-pane-drop],
+.devhub-tabs[data-pane-drop]::after {
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.devhub-tabs[data-pane-drop]::after {
+  content: "";
+  flex: none;
+  align-self: stretch;
+  width: var(--space-8);
+  border-radius: var(--radius-medium);
+}
+
+.devhub-tab[data-drop]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.devhub-tab[data-drop="before"]::before {
+  left: -2px;
+}
+
+.devhub-tab[data-drop="after"]::before {
+  right: -2px;
 }
 
 .devhub-tab-icon {
   flex: none;
   display: flex;
-  color: color-mix(in srgb, currentColor 80%, transparent);
+  color: var(--secondary);
 }
 
 /* A mark drawn without a size of its own (a Sidebar glyph) takes the icon's. */
@@ -67,6 +130,7 @@
 }
 
 .devhub-tab-label {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -76,23 +140,13 @@
 .devhub-tab-detail {
   flex: none;
   font-size: var(--text-small);
+  font-weight: var(--weight-regular);
   color: var(--secondary);
-  opacity: 0.85;
 }
 
+/* The close: the small icon button (`.mac-icon-button`), seen on the
+   current tab and under the pointer. */
 .devhub-tab-close {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  color: inherit;
-  background: transparent;
   visibility: hidden;
 }
 
@@ -102,15 +156,11 @@
   visibility: visible;
 }
 
-.devhub-tab-close:hover {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-}
-
 .devhub-tab-dot {
   display: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
   background: currentColor;
 }
 
@@ -122,16 +172,136 @@
   display: block;
 }
 
-/* A tab that cannot be closed (the Editor's last tab page, E784): its
-   button is only the dot. */
-.devhub-tab-close:disabled {
-  pointer-events: none;
+/* A locked tab: the lock where the close button would be. A key or a
+   press the tab refused is answered here (`data-refused`, on a new
+   element each time, so a second one starts over), not by a sentence:
+   the square takes the strong wash and the glyph the primary ink, and
+   the glyph nudges 2px left and right once (the design book, "Tab
+   strip": in, the nudge over two, out — four `--motion-fast` in all). */
+.devhub-tab-lock {
+  flex: none;
+  display: grid;
+  place-items: center;
+  /* The close button's square, and a 12 glyph. */
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  border-radius: var(--radius-small);
+  color: var(--secondary);
 }
 
-.devhub-tab-close:disabled svg {
-  display: none;
+/* A tab whose terminals take what is typed in any one of them
+   (`pane broadcast`): the mark in the warning tone, coming in and going
+   out as a state does (the design language, "Motion": a fade). */
+.devhub-tab-broadcast {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  color: var(--severity-warning);
+  animation: devhub-tab-broadcast-in var(--motion-fast) var(--ease-standard);
 }
 
-.devhub-tab[data-modified] .devhub-tab-close:disabled .devhub-tab-dot {
-  display: block;
+.devhub-tab-broadcast svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+@keyframes devhub-tab-broadcast-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.devhub-tab-lock svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.devhub-tab-lock[data-refused] {
+  animation: devhub-tab-lock-ground calc(var(--motion-fast) * 4)
+    var(--ease-standard);
+}
+
+.devhub-tab-lock[data-refused] svg {
+  animation: devhub-tab-lock-nudge calc(var(--motion-fast) * 4)
+    var(--ease-standard);
+}
+
+@keyframes devhub-tab-lock-ground {
+  0%,
+  100% {
+    background: transparent;
+    color: var(--secondary);
+  }
+  25%,
+  75% {
+    background: var(--wash-strong);
+    color: var(--primary);
+  }
+}
+
+@keyframes devhub-tab-lock-nudge {
+  0%,
+  25%,
+  75%,
+  100% {
+    transform: translateX(0);
+  }
+  42% {
+    transform: translateX(-2px);
+  }
+  58% {
+    transform: translateX(2px);
+  }
+}
+
+/* Reduced motion: no nudge; the ground and ink only, cut in and out and
+   held as long. */
+@media (prefers-reduced-motion: reduce) {
+  .devhub-tab-lock[data-refused] {
+    animation-timing-function: step-end;
+    animation-name: devhub-tab-lock-held;
+  }
+
+  .devhub-tab-lock[data-refused] svg {
+    animation: none;
+  }
+}
+
+@keyframes devhub-tab-lock-held {
+  0% {
+    background: var(--wash-strong);
+    color: var(--primary);
+  }
+  100% {
+    background: transparent;
+    color: var(--secondary);
+  }
+}
+
+/* Unread (the Sidebar's mark): an accent dot (8) before the close. */
+.devhub-tab-unread {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+/* New tab is the icon button (`.mac-icon-button`, 24) directly after the
+   last tab, at the strip's gap; it states nothing of its own.
+   Overflow: the tabs that left, as a count at the strip's end; pressed, it
+   opens the picker on the tabs. */
+/* The count stands at the strip's far end. */
+.devhub-tabs-more {
+  margin-left: auto;
+  flex: none;
+  height: var(--row-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  color: var(--secondary);
+  font: inherit;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
 }

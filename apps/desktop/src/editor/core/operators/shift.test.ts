@@ -70,9 +70,9 @@ describe("> and <", () => {
     vim("a[   | ]b", {}, "visualBlock").keys("<lt>").is("a|b");
   });
 
-  it("reports over two lines", () => {
+  it("says nothing of what it did: the lines are on screen", () => {
     const v = vim("|a\nb\nc").keys("3>>");
-    expect(v.engine.message?.text).toBe("3 行を > で 1 回処理しました");
+    expect(v.engine.message).toBeUndefined();
   });
 
   it("works at every cursor, a shared line once", () => {

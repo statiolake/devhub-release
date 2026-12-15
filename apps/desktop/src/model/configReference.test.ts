@@ -214,7 +214,7 @@ describe("the /devhub-config reference", () => {
       ).toBe(true);
     }
     for (const key of Object.keys(REFUSED_KEYS))
-      expect(text).toContain(`\`${key}\``);
+      expect(text).toContain(`\`${key.replaceAll("*", "<name>")}\``);
     expect(text).toContain('"/x/bin/devhub" --tell settings check');
   });
 
@@ -246,7 +246,7 @@ describe("the /devhub-config reference", () => {
         ).problem,
       ).toMatch(
         new RegExp(
-          `unknown_key at ${place.replace(".", "\\.")}\\.${key}: replaced by Project workflows: .*work = "${work}"`,
+          `retired_key at ${place.replace(".", "\\.")}\\.${key}: ${place.replace(".", "\\.")}\\.${key} の内容は別の場所に移りました。Project のワークフローに置き換わりました。.*work = "${work}"`,
           "u",
         ),
       );
@@ -255,14 +255,14 @@ describe("the /devhub-config reference", () => {
         'version = 4\n[orchestrator]\nin_progress_lane = "Doing"\n',
       ).problem,
     ).toMatch(
-      /unknown_key at orchestrator\.in_progress_lane: removed: DevHub no longer moves cards/u,
+      /retired_key at orchestrator\.in_progress_lane: .*DevHub はもうカードを動かしません/u,
     );
     expect(
       checkSettingsText(
         'version = 4\n[orchestrator.github]\nin_progress_lanes = [{ project = "my-org/7", status = "In Progress" }]\n',
       ).problem,
     ).toMatch(
-      /unknown_key at orchestrator\.github\.in_progress_lanes: removed: DevHub no longer moves cards/u,
+      /retired_key at orchestrator\.github\.in_progress_lanes: .*DevHub はもうカードを動かさない/u,
     );
   });
 
@@ -286,10 +286,12 @@ describe("settings check", () => {
     expect(
       checkSettingsText('version = 4\n[appearance]\nmode = "dim"\n').problem,
     ).toMatch(/^invalid_appearance at appearance/u);
-    // A retired key is refused, as an unknown one is, saying why it went.
+    // A retired key is refused by name, saying why it went and what to do.
     expect(
       checkSettingsText('version = 4\n[general]\neditor = "code"\n').problem,
-    ).toMatch(/^unknown_key at general\.editor: removed: .*; delete this key/u);
+    ).toMatch(
+      /^retired_key at general\.editor: general\.editor は使われなくなりました。.*このキーは削除してください。$/u,
+    );
     expect(checkSettingsText("[general\n").ok).toBe(false);
   });
 });

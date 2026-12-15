@@ -265,7 +265,7 @@ interface Tracked {
 
 /**
  * How one server stands for the buffer, as its status item shows it: an
- * icon, never words (`docs/design-language.md`, "Status bar and the message line").
+ * icon, never words (`docs/design-language.md`, "Status line").
  *
  * - `serving`: it serves the buffer;
  * - `busy`: starting, stopping, being installed, or at work (`$/progress`);

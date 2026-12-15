@@ -22,11 +22,7 @@
  * command. What went right (written, reloaded) is the status bar's.
  */
 
-import type {
-  EditorFileReadWire,
-  EditorFileWrittenWire,
-  FileRef,
-} from "../../ipc/contract";
+import type { EditorFileReadWire, FileRef } from "../../ipc/contract";
 
 /** A `FileRef` as one string (`machine:/a`, `toolchain:/usr/lib/x.rs`), for a list told only when it changes. */
 export function fileKey(file: FileRef): string {
@@ -154,23 +150,6 @@ export function lineCount(text: string): number {
   if (text === "") return 0;
   const breaks = text.match(/\n/gu)?.length ?? 0;
   return text.endsWith("\n") ? breaks : breaks + 1;
-}
-
-/** `"name" [New] 3L, 42B written`, as Vim says it (`[noeol]` without a final line end). */
-export function writtenMessage(
-  name: string,
-  written: Extract<EditorFileWrittenWire, { kind: "written" }>,
-  text: string,
-): string {
-  const flags = [
-    ...(written.created ? ["[New]"] : []),
-    ...(text !== "" && !text.endsWith("\n") ? ["[noeol]"] : []),
-  ];
-  return `"${name}" ${flags.map((f) => `${f} `).join("")}${String(lineCount(text))}L, ${String(written.bytes)}B 書込み`;
-}
-
-export function reloadedMessage(name: string): string {
-  return `"${name}" を再読込しました`;
 }
 
 /** The notices' keys of a buffer's facts (`notices.ts`). */

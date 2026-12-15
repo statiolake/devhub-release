@@ -35,6 +35,8 @@
  * its true place among the CLI's own lines, and it is when the turn starts.
  * An echo carries the UUID DevHub supplied on its input line. For older
  * journals without input UUIDs, a replay takes the first waiting prompt.
+ * The CLI also marks as echoes (`isReplay`) messages of its own, under its
+ * own UUIDs; those are read by what they are (`readsAsTyped`).
  * The words written before it that the CLI has not taken are passed over
  * (`passOver`). A turn's end answers what it took in (`answer`). A
  * user message DevHub did not send (`[Request interrupted by user]`, the text
@@ -43,6 +45,11 @@
  */
 
 import { randomUUID } from "node:crypto";
+import {
+	NOTICE_WORDS,
+	noticeDetail,
+	type NoticeWords,
+} from "../../../../model/noticeWords.js";
 import { foldWorkflow, isWorkflowEvent } from "./workflow.js";
 import {
 	answerTo,
@@ -86,13 +93,11 @@ import {
 	type Usage,
 	usedUpReset,
 	withRateLimits,
-	CREDIT_EXHAUSTED_NOTICE,
 	creditRefusal,
 	signInSaid,
 } from "../../../../model/conversation.js";
 import {
 	ProtocolMismatch,
-	RESTARTED,
 	RESTART_MARK,
 	requireStoppable,
 	type AdapterStep,
@@ -470,6 +475,30 @@ interface Permission {
 	readonly entry: EntryId | undefined;
 }
 
+/** The agent, as the transcript's sentences name it. */
+const AGENT = "Claude";
+
+/**
+ * Whether a user message the CLI printed reads as words a person typed: it
+ * has words or images of its own, and the CLI does not say otherwise. What
+ * the CLI writes itself it marks — by its fields (`isSynthetic`, an
+ * `origin` other than a person's) or by its form (a command it ran and what
+ * that printed, a task's notification, a teammate's message, a tool's
+ * result), which the decoder has read already — and an echo of those is the
+ * CLI speaking, not an echo of a message sent: a model picked here comes
+ * back so (`Set model to …`, as a local command's output, under a uuid of
+ * the CLI's own), and a notification queued with a prompt is echoed beside
+ * it.
+ */
+function readsAsTyped(line: Extract<ClaudeLine, { type: "user" }>): boolean {
+	return (
+		!line.authoredByCli &&
+		line.content.some(
+			(block) => block.kind === "text" || block.kind === "image",
+		)
+	);
+}
+
 /** A user message DevHub wrote, waiting for the end of the turn that answers it. */
 interface Unanswered {
 	readonly uuid: string | undefined;
@@ -562,8 +591,6 @@ function quoted(text: string): string {
 }
 
 /** Said after the `/compact` DevHub sent by itself (`CacheKeeper`). */
-const AUTO_COMPACTED =
-	"Auto-compacted to keep the prompt cache warm: the conversation was idle and its cache was about to expire.";
 
 export class ClaudeAdapter implements ProtocolAdapter {
 	/** The adapter's own fold of what it emits: what it reads its next steps from. */
@@ -794,7 +821,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	configure(which: SettingName, id: string): AdapterStep {
-		return this.step(() => {
+		return this.step(undefined, () => {
 			switch (which) {
 				case "model":
 					this.replies.push(
@@ -869,8 +896,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		};
 	}
 
-	sent(line: string): AdapterStep {
-		return this.step(() => {
+	sent(line: string, at?: number): AdapterStep {
+		return this.step(at, () => {
 			const sent = decodeSent(line);
 			switch (sent.type) {
 				case "user": {
@@ -938,8 +965,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		});
 	}
 
-	received(line: string): AdapterStep {
-		return this.step(() => {
+	received(line: string, at?: number): AdapterStep {
+		return this.step(at, () => {
 			// A line the CLI printed never stops the conversation. A protocol
 			// oddity — a shape DevHub does not read, events in an order it did
 			// not expect, an id it never saw — is the CLI being newer, or busier
@@ -954,6 +981,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				this.oddity(line, error);
 				decoded = fallbackLine(line);
 			}
+			if (decoded?.type === "assistant" && decoded.timestamp !== undefined)
+				this.lineAt = decoded.timestamp;
 			try {
 				if (decoded !== undefined) this.take(decoded);
 			} catch (error: unknown) {
@@ -979,11 +1008,20 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/** Runs one call. A throw leaves the adapter spent, since its bookkeeping may be half-updated. */
-	private step(work: () => void): AdapterStep {
+	/**
+	 * The instant of the line being folded, in ms since the epoch: the CLI's
+	 * own time for it if it gave one, else when DevHub read or wrote it;
+	 * undefined for a line read back that carries no time. What an instant in
+	 * the transcript is taken from, and nothing else is.
+	 */
+	private lineAt: number | undefined;
+
+	private step(at: number | undefined, work: () => void): AdapterStep {
 		this.refuseIfSpent();
 		this.spent = true;
 		this.events = [];
 		this.replies = [];
+		this.lineAt = at;
 		work();
 		this.publishMcp();
 		this.spent = false;
@@ -1027,12 +1065,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	/** The fold's ledger broke and was rebuilt (`ledgerBreakSaying`): logged and said every time. */
 	private ledgerBroke(cli: string, what: string): void {
-		console.warn(`[devhub] ${cli}: ${what}`);
-		this.notice(
-			"error",
-			`${cli} に書き込んだメッセージの DevHub 側の記録が壊れました: ${what}`,
-			undefined,
-		);
+		this.notice("error", NOTICE_WORDS.ledgerBroke(AGENT), `${cli}: ${what}`);
 	}
 
 	/** Whether `event` would draw on, or under, an entry the CLI took back. */
@@ -1467,7 +1500,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.foreground.clear();
 		this.dropUnanswered("restart");
 		this.emit({ type: "restarted" });
-		this.notice("info", RESTARTED, undefined);
+		this.notice("info", NOTICE_WORDS.restarted(), undefined);
 		this.newCli();
 		this.forgetEffort();
 		// Not `turn`, which never moves a broken conversation: a new CLI is
@@ -1510,14 +1543,29 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private turn(turn: "none" | "running" | "rewinding"): void {
 		const { state } = this.current;
 		if (state.phase === "broken") return;
-		if (state.phase === "ready" && state.turn === turn) return;
+		if (state.phase === "ready" && state.turn === turn) {
+			// A turn whose start nothing recorded (its message read back from
+			// the log): the first line of it that carries a time is the first
+			// instant known of it.
+			if (
+				turn === "running" &&
+				this.current.turnStartedAt === undefined &&
+				this.lineAt !== undefined
+			)
+				this.emit({ type: "state", state, at: this.lineAt });
+			return;
+		}
 		if (turn === "running") {
 			// A turn starts: what a limit said of the last one is over.
 			this.cli.limitAnswered = false;
 			this.cli.rejected = undefined;
 			this.unresetLimit = undefined;
 		}
-		this.emit({ type: "state", state: { phase: "ready", turn } });
+		this.emit({
+			type: "state",
+			state: { phase: "ready", turn },
+			...(this.lineAt === undefined ? {} : { at: this.lineAt }),
+		});
 	}
 
 	/**
@@ -1748,7 +1796,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (ran?.kind === "command" && ran.send === undefined) {
 			this.emit({ type: "entry", entry: { ...ran, send: message.id } });
 			if (message.origin === "auto-compact")
-				this.notice("info", AUTO_COMPACTED, undefined);
+				this.notice("info", NOTICE_WORDS.autoCompacted(), undefined);
 			return;
 		}
 		this.emit({
@@ -1768,7 +1816,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			},
 		});
 		if (message.origin === "auto-compact")
-			this.notice("info", AUTO_COMPACTED, undefined);
+			this.notice("info", NOTICE_WORDS.autoCompacted(), undefined);
 	}
 
 	/**
@@ -1795,26 +1843,47 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (this.find(id) !== undefined) return;
 		const said = `claude ${this.versionName()} ended a turn without taking ${due.message.id} (${quoted(due.message.text)}), next in line since the turn's end before it or written with nothing ahead: it still waits, and may never be answered`;
 		console.warn(`[devhub] ${said}`);
-		this.noticeOnce(id, "warning", said);
+		this.noticeOnce(id, "warning", NOTICE_WORDS.overdue(AGENT), said);
 	}
 
+	/**
+	 * Says `words` in the transcript. `said` is the program's account of it
+	 * (DevHub's own, or the CLI's text) and `raw` the event: the notice's
+	 * detail, never drawn; `said` is logged unless it is only information.
+	 */
 	private notice(
 		level: "info" | "warning" | "error",
-		text: string,
-		raw: JsonValue | undefined,
+		words: NoticeWords,
+		said: string | undefined,
+		raw?: JsonValue,
 		parent: EntryId | null = null,
 		folded: readonly TranscriptEntry[] = [],
 	): void {
-		this.notices += 1;
+		if (said !== undefined && level !== "info")
+			console.warn(`[devhub] ${said}`);
+		this.emitNotice(level, words, noticeDetail(said, raw), parent, folded);
+	}
+
+	/** The notice's entry: the one place a notice is made. */
+	private emitNotice(
+		level: "info" | "warning" | "error",
+		words: NoticeWords,
+		detail: string | undefined,
+		parent: EntryId | null = null,
+		folded: readonly TranscriptEntry[] = [],
+		id?: EntryId,
+	): void {
+		if (id === undefined) this.notices += 1;
 		this.emit({
 			type: "entry",
 			entry: {
 				kind: "notice",
-				id: entryId(`notice:${this.notices}`),
+				id: id ?? entryId(`notice:${this.notices}`),
 				parent,
 				level,
-				text,
-				raw,
+				text: words.text,
+				...(words.quoted === undefined ? {} : { quoted: words.quoted }),
+				detail,
 				...(folded.length === 0 ? {} : { folded }),
 			},
 		});
@@ -1827,13 +1896,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private noticeOnce(
 		id: EntryId,
 		level: "info" | "warning",
-		text: string,
+		words: NoticeWords,
+		said: string,
 	): void {
 		if (this.find(id) !== undefined) return;
-		this.emit({
-			type: "entry",
-			entry: { kind: "notice", id, parent: null, level, text, raw: undefined },
-		});
+		// Logged by the caller, which says when.
+		this.emitNotice(level, words, noticeDetail(said), null, [], id);
 	}
 
 	/**
@@ -1846,6 +1914,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.once(
 			key,
 			"warning",
+			NOTICE_WORDS.unread(AGENT),
 			`claude ${this.versionName()} printed a "${key}" event DevHub does not know`,
 			raw,
 		);
@@ -1855,6 +1924,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.once(
 			`system/${subtype}`,
 			"info",
+			NOTICE_WORDS.undrawn(AGENT),
 			`claude ${this.versionName()} reported "${subtype}"`,
 			raw,
 		);
@@ -1863,12 +1933,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private once(
 		key: string,
 		level: "info" | "warning",
-		text: string,
+		words: NoticeWords,
+		said: string,
 		raw: JsonObject,
 	): void {
 		if (this.unknownSeen.has(key)) return;
 		this.unknownSeen.add(key);
-		this.notice(level, text, raw);
+		this.notice(level, words, said, raw);
 	}
 
 	/**
@@ -1904,10 +1975,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				: [error.stack]),
 		);
 		if (seen) return;
-		this.notice(
+		// Logged above, every time.
+		this.emitNotice(
 			"warning",
-			`claude ${this.versionName()} printed a "${type}" line DevHub could not follow (${message}); DevHub skipped it`,
-			rawOf(line),
+			NOTICE_WORDS.skipped(AGENT),
+			noticeDetail(
+				`claude ${this.versionName()} printed a "${type}" line DevHub could not follow (${message}); DevHub skipped it`,
+				rawOf(line),
+			),
 		);
 	}
 
@@ -1962,6 +2037,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				);
 				return this.notice(
 					"warning",
+					NOTICE_WORDS.requestRefused(AGENT),
 					`claude asked DevHub for "${line.subtype}", which DevHub does not serve; DevHub refused it`,
 					line.raw,
 				);
@@ -2023,7 +2099,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			case "result":
 				return this.takeResult(line);
 			case "api_retry":
-				return this.notice("warning", retrySentence(line), line.raw);
+				return this.notice(
+					"warning",
+					NOTICE_WORDS.apiRetrying(),
+					retrySentence(line),
+					line.raw,
+				);
 			case "model_switch": {
 				// The session's model is the fallback from here: for the rest of
 				// the session, or for this turn (the next `system/init` names the
@@ -2035,6 +2116,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				const folded = this.retract(line.retracted);
 				return this.notice(
 					"warning",
+					switchWords(line),
 					switchSentence(line),
 					line.raw,
 					null,
@@ -2066,15 +2148,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				if (line.compactFailure !== undefined) {
 					this.notice(
 						"error",
-						`会話の Compact に失敗しました: ${line.compactFailure}`,
-						undefined,
+						NOTICE_WORDS.compactFailed(line.compactFailure),
+						`claude ${this.versionName()} failed to compact: ${line.compactFailure}`,
 					);
 				}
 				return;
 			case "permission_denied":
 				return this.takeDenial(line);
 			case "said":
-				return this.notice(line.level, line.text, undefined);
+				return this.notice(line.level, line.words, line.detail);
 			case "local_command":
 				return this.takeUser(
 					{
@@ -2082,6 +2164,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						parent: null,
 						uuid: undefined,
 						replay: false,
+						authoredByCli: true,
 						content: line.blocks,
 						toolResult: NO_TOOL_RESULT,
 					},
@@ -2143,8 +2226,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			}
 			return this.notice(
 				"error",
-				`${subtype} は拒否されました: ${line.outcome.error}`,
-				undefined,
+				NOTICE_WORDS.operationRefused(AGENT, line.outcome.error),
+				`claude ${this.versionName()} refused ${subtype}: ${line.outcome.error}`,
 			);
 		}
 		switch (subtype) {
@@ -2200,7 +2283,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				) {
 					return this.notice(
 						"info",
-						"バックグラウンドに移したものはありません: 呼び出しはすでに戻っていました。",
+						NOTICE_WORDS.nothingBackgrounded(),
 						undefined,
 					);
 				}
@@ -2526,9 +2609,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.notice(
 				"error",
 				creditRefusal(line.error, said)
-					? CREDIT_EXHAUSTED_NOTICE
-					: `API がリクエストを拒否しました: ${line.error}`,
-				undefined,
+					? NOTICE_WORDS.creditExhausted()
+					: NOTICE_WORDS.apiRefused(said),
+				`the API refused the request: ${line.error}`,
 			);
 		}
 	}
@@ -2755,11 +2838,20 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		let taken: Unanswered | undefined;
 		if (when === "live" && parent === null) {
 			taken = this.matchUser(line);
-			if (line.replay && taken === undefined) {
+			// An echo of nothing DevHub wrote that still reads as a person's
+			// own words: nobody typed them here, so they are not drawn as
+			// anybody's, and it is said (never the line itself: that is in
+			// the log).
+			if (line.replay && taken === undefined && readsAsTyped(line)) {
 				this.notice(
 					"warning",
-					"DevHub could not match a Claude user-message echo to a sent message.",
-					line.uuid === undefined ? undefined : { uuid: line.uuid },
+					NOTICE_WORDS.unsentEcho(AGENT),
+					`claude ${this.versionName()} echoed a user message (uuid ${line.uuid ?? "none"}) as typed by a person that DevHub did not write (waiting: ${
+						this.cli.unanswered
+							.filter((each) => !each.taken)
+							.map((each) => `${each.message.id} ${each.uuid ?? "no uuid"}`)
+							.join(", ") || "none"
+					}): not drawn`,
 				);
 				return;
 			}
@@ -2921,8 +3013,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.cli.unanswered.splice(this.cli.unanswered.indexOf(each), 1);
 		const whose = droppedByBug("passed_over") ? " — DevHub's bug" : "";
 		const said = `claude ${this.versionName()} took ${taken.message.id} before ${passed.map((each) => `${each.message.id} (${quoted(each.message.text)})`).join(", ")}, written earlier: it reads its input in order, so ${passed.length === 1 ? "that one" : "those"} will never be answered (passed over${whose})`;
-		console.warn(`[devhub] ${said}`);
-		this.notice("error", said, undefined);
+		this.notice("error", NOTICE_WORDS.passedOver(AGENT), said);
 	}
 
 	/**
@@ -2991,10 +3082,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.emitSending();
 			this.liveTurn();
 		}
-		if (automatic) this.notice("info", AUTO_COMPACTED, undefined);
+		if (automatic) this.notice("info", NOTICE_WORDS.autoCompacted(), undefined);
 		if (mismatch !== undefined) {
-			console.warn(`[devhub] ${mismatch}`);
-			this.notice("error", mismatch, undefined);
+			this.notice("error", NOTICE_WORDS.commandUnsent(AGENT), mismatch);
 		}
 	}
 
@@ -3037,7 +3127,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (block.signal === undefined) {
 			return this.notice(
 				"info",
-				`${block.from} から: ${block.text}`,
+				NOTICE_WORDS.teammateSaid(block.from, block.text),
 				undefined,
 			);
 		}
@@ -3323,8 +3413,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.turn(this.cli.unanswered.length > 0 ? "running" : "none");
 		}
 		if (problem !== undefined) {
-			console.warn(`[devhub] ${problem}`);
-			this.notice("error", problem, undefined);
+			this.notice("error", NOTICE_WORDS.turnEndOdd(AGENT), problem);
 		}
 		// Every result measured says how many turns it asked the model for:
 		// one that does not is unseen, said, and no command is guessed at.
@@ -3338,6 +3427,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.noticeOnce(
 				entryId(`notice:turns-unsaid:${String(this.launch)}`),
 				"warning",
+				NOTICE_WORDS.turnEndUnclear(AGENT),
 				said,
 			);
 		}
@@ -3380,11 +3470,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.denied.add(call.id);
 			return this.emit({ type: "entry", entry: { ...call, denial } });
 		}
-		const text =
+		this.notice(
+			"info",
 			line.toolName === undefined
-				? denial.summary
-				: `${line.toolName}: ${denial.summary}`;
-		this.notice("info", text, line.raw, this.callOfTask(line.agentId));
+				? NOTICE_WORDS.denied(line.reason ?? "")
+				: NOTICE_WORDS.toolDenied(line.toolName, line.reason ?? ""),
+			`${denial.summary}${denial.detail === undefined ? "" : `: ${denial.detail}`}`,
+			line.raw,
+			this.callOfTask(line.agentId),
+		);
 	}
 
 	/**
@@ -3435,7 +3529,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			if (line.subtype !== "task_notification") return;
 			return this.notice(
 				"info",
-				`バックグラウンドタスク ${line.status ?? "ended"}: ${line.text ?? ""}`,
+				NOTICE_WORDS.backgroundTaskEnded(line.text ?? ""),
+				`background task ${line.status ?? "ended"}`,
 				line.raw,
 			);
 		}
@@ -3445,7 +3540,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		// the background state below.
 		const workflow =
 			tool.workflow !== undefined || isWorkflowEvent(line.raw)
-				? foldWorkflow(tool.workflow, line.subtype, line.raw, Date.now())
+				? foldWorkflow(tool.workflow, line.subtype, line.raw, this.lineAt)
 				: undefined;
 		if (workflow !== undefined) {
 			const background =
@@ -3974,6 +4069,18 @@ function switchSentence(
 			return `Switched from ${from} to ${to}: ${declined}. The session continues on ${to}.`;
 		}
 	}
+}
+
+/** A model switch, as the person reads it; why is the detail's (`switchSentence`). */
+function switchWords(
+	line: Extract<ClaudeLine, { type: "model_switch" }>,
+): NoticeWords {
+	const { originalModel: from, fallbackModel: to } = line;
+	if (line.reason === "failure")
+		return NOTICE_WORDS.modelSwitchedForTurn(from, to);
+	return line.reason === "refusal" && line.scope === "local"
+		? NOTICE_WORDS.subagentModelSwitched(from, to)
+		: NOTICE_WORDS.modelSwitched(from, to);
 }
 
 function retrySentence(

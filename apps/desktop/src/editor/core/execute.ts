@@ -31,7 +31,6 @@ import {
   type ExShell,
   type ShellHost,
   type LspHost,
-  type TerminalHost,
   type SessionPort,
   type HookContext,
   type HookEvent,
@@ -122,7 +121,7 @@ import type {
 import { comparePos, posEquals } from "./types";
 import type { WindowView } from "./view";
 import { addBuffer, jumpToBuffer } from "../session/buffers";
-import type { Session } from "../session/model";
+import { currentWindowId, type Session } from "../session/model";
 import type { SessionHost } from "../session/host";
 
 /** The state features keep (`defineState`): per engine, and per buffer. */
@@ -253,8 +252,6 @@ export interface Services {
   readonly session?: SessionHost;
   /** The shell (`ExContext.shell`), when the engine has one. */
   readonly shell?: ShellHost;
-  /** The Workspace's terminal (`ExContext.terminal`), when the engine has one. */
-  readonly terminal?: TerminalHost;
   /** The Workspace's language servers (`ExContext.lsp`), when the engine has them. */
   readonly lsp?: LspHost;
   /** Where the rest of an ex line goes after a window change (`CreateEngine.elsewhere`). */
@@ -324,6 +321,10 @@ interface RunInit {
 const exDepth = new WeakMap<EngineCore, number>();
 
 /** One command's context: every context of `context.ts` at once. */
+/** A pane command while another one's answer is awaited (`:g` splitting per line). */
+export const PANE_WAITS =
+  "E: ペーンのコマンドの応答を待っている間は、次のペーンのコマンドを実行できません";
+
 class Run
   implements ChangeContext, InsertContext, ExContext, TextObjectContext
 {
@@ -545,14 +546,6 @@ class Run
       },
     };
   }
-  get terminal(): TerminalHost {
-    const host = this.services.terminal;
-    if (!host)
-      throw new Error(
-        "context: no terminal was given (createEngine's terminal)",
-      );
-    return host;
-  }
   get lsp(): LspHost {
     const host = this.services.lsp;
     if (!host)
@@ -570,17 +563,30 @@ class Run
         return host.state;
       },
       get window() {
-        return host.state.tabPages[host.state.currentTab].current;
+        return currentWindowId(host.state);
       },
       apply: (step) => {
-        host.apply(step);
+        // One wait at a time: a second pane command (`:g` making one per
+        // line) is refused before it is sent.
+        if (
+          this.core.suspended &&
+          step.effects.some((effect) => effect.type === "pane")
+        ) {
+          this.error(PANE_WAITS);
+          return false;
+        }
+        const answer = host.apply(step);
         if (step.error !== undefined) this.error(step.error);
         else if (step.beep === true) this.fail();
         else if (step.message !== undefined) this.message(step.message);
+        // The tree's answer: what follows (typed, fed, the rest of the
+        // line) waits for it, at any depth, and goes on in the window that
+        // results; a refusal fails the command, with the tree's words.
+        if (answer !== undefined)
+          this.core.suspendForResult(answer, "none", () => true, true);
         return step.error === undefined && step.beep !== true;
       },
-      geometry: () => host.geometry(),
-      pastEdge: (direction) => host.pastEdge(direction),
+      tabs: () => host.tabs(),
     };
   }
   get modifiable(): boolean {
@@ -635,7 +641,7 @@ class Run
   }
   private runLine(line: string, depth: number): boolean {
     const commands = parseExLine(line, this.services.registry);
-    return this.runCommands(this.core, this.services, commands, 0, depth);
+    return this.runCommands(this.core, this.services, line, commands, 0, depth);
   }
   /**
    * The commands of a line from `from` on, in `core` (one undo step there).
@@ -645,6 +651,7 @@ class Run
   private runCommands(
     core: EngineCore,
     services: Services,
+    line: string,
     commands: ReturnType<typeof parseExLine>,
     from: number,
     depth: number,
@@ -667,6 +674,7 @@ class Run
                 return this.runCommands(
                   next.core,
                   next.services,
+                  line,
                   commands,
                   index,
                   depth,
@@ -721,12 +729,18 @@ class Run
           );
           return false;
         }
-        // So does a command that waits (`:lsp format`): what follows would
-        // run before the answer.
+        // A command that waits (`:vs`, `:lsp format`): what follows runs
+        // after the answer, as typed, in the window current then
+        // (`:vs | e a`), and not if the answer failed.
         if (core.suspended && more) {
-          core.withdrawWait();
-          this.error(CANNOT_WAIT);
-          return false;
+          const rest = line.slice(commands[index + 1]!.start);
+          core.feedKeys([
+            ":",
+            "<C-u>",
+            ...graphemes(rest).map((g) => g.text),
+            "<CR>",
+          ]);
+          return true;
         }
       }
       return true;
@@ -1652,8 +1666,6 @@ export interface CreateEngine {
   readonly session?: SessionHost;
   /** The shell (`ExContext.shell`); without one, reading it throws. */
   readonly shell?: ShellHost;
-  /** The Workspace's terminal (`ExContext.terminal`); without one, reading it throws. */
-  readonly terminal?: TerminalHost;
   /** The Workspace's language servers (`ExContext.lsp`); without them, reading it throws. */
   readonly lsp?: LspHost;
   /**
@@ -1732,7 +1744,6 @@ export function createEngine(init: CreateEngine): {
     }),
     session: init.session,
     shell: init.shell,
-    terminal: init.terminal,
     lsp: init.lsp,
     elsewhere: init.elsewhere,
     window: init.window ?? 0,

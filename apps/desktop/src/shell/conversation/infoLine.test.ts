@@ -33,16 +33,16 @@ function declarations(selector: string): Readonly<Record<string, string>> {
 }
 
 describe("an information notice", () => {
-  it("is a quiet line: no box, the faintest ink, smaller than a tool row", () => {
+  it("is a quiet line: no box, the quiet ink, a size under a tool row", () => {
     expect(declarations('.conversation-notice[data-level="info"]')).toEqual({
-      padding: "0",
-      "border-radius": "0",
-      background: "none",
-      color: "var(--tertiary)",
-      "font-size": "0.8em",
+      color: "var(--secondary)",
+      "font-size": "var(--text-small)",
+      "line-height": "var(--leading-tight)",
     });
-    const tool = declarations(".conversation-tool-title");
-    expect(parseFloat(tool["font-size"]!)).toBeGreaterThan(0.8);
+    // A tool row's title is the row's own size: the body's.
+    expect(declarations(".conversation-tool-title")).not.toHaveProperty(
+      "font-size",
+    );
   });
 
   it("sits close to what comes before it", () => {
@@ -53,10 +53,13 @@ describe("an information notice", () => {
     ).toEqual({ "margin-top": "var(--space-1)" });
   });
 
-  it("leaves warnings and errors their weight", () => {
-    for (const level of ["warning", "error"])
-      expect(
-        declarations(`.conversation-notice[data-level="${level}"]`),
-      ).toHaveProperty("background");
+  it("marks warnings and errors with their severity, and gives no notice a ground", () => {
+    expect(declarations(".conversation-notice")).not.toHaveProperty(
+      "background",
+    );
+    // The mark is the severity's own (`mac-severity`): no rule colours it.
+    expect(CSS).not.toMatch(
+      /\.conversation-notice\[data-level="(?:warning|error)"\]/u,
+    );
   });
 });

@@ -114,7 +114,7 @@ describe("the forks line", () => {
     expect(row).toHaveTextContent("1m 5s");
     expect(row.querySelector("[data-status]")).toHaveAttribute(
       "data-status",
-      "running",
+      "working",
     );
     expect(screen.getByText("キュー待ち")).toBeInTheDocument();
     expect(forkWords({ ...working, state: "starting" })).toBe("開始中");
@@ -136,7 +136,7 @@ describe("the forks line", () => {
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(row.querySelector("[data-status]")).toHaveAttribute(
       "data-status",
-      "succeeded",
+      "done",
     );
     fireEvent.click(row);
     expect(row).toHaveAttribute("aria-expanded", "true");

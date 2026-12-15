@@ -156,11 +156,7 @@ export function openCloseQuestions(
 			why: `agents that stopping would interrupt (working, waiting or in the background): ${agents}; closing stops them`,
 		});
 	const terminals = (
-		[
-			["processes", inspection.terminalProcesses],
-			["panes", inspection.terminalPanes],
-			["windows", inspection.terminalWindows],
-		] as const
+		[["processes", inspection.terminalProcesses]] as const
 	).flatMap(([name, resource]) => {
 		const said = inspected(resource);
 		return said === undefined ? [] : [`${name} ${said}`];

@@ -59,6 +59,10 @@
 #               fell with the load of the suites beside it (115-131 events/s
 #               alone, 60-98 beside vitest, pty and app, where every failure
 #               was; docs/decisions/window.md, "The latency guard").
+#               Then, on Linux (xdotool), a pane key's way to the screen
+#               in the whole app (test/app/pane-latency.mjs: a split, a
+#               tab, the keyboard moved, a zoom, a close;
+#               docs/pane-motion.md, "The card first").
 #   quit        quitting the source build while it is busy: five seeds of
 #               test/app/quit-fuzz.mjs (every scenario once, every way of
 #               quitting once), one app at a time on an Xvfb display. Not in
@@ -806,7 +810,15 @@ stage_pty() {
 stage_latency() {
 	prepare_test_user || return 1
 	prepare_binaries || return 1
-	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" latency)
+	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" latency) || return 1
+	# The panes' keys, after it and alone: the whole app, as the `app`
+	# stage starts it (X input: Linux only).
+	[ "$OS" = Linux ] || return 0
+	local panes="$LOG_DIR/latency-panes.log" status=0
+	(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/pane-latency.mjs) >"$panes" 2>&1 || status=$?
+	echo "--- latency: panes ($panes)"
+	if [ "$status" -ne 0 ]; then cat "$panes"; else grep -E '^(ok|not ok|#) ' "$panes"; fi
+	return "$status"
 }
 
 # fmt and lint: what the package's `fmt:check` and `lint` check, prettier
@@ -953,9 +965,10 @@ stage_app() {
 		# before its runtimes are up, the command line, the one picker
 		# (Go to and the Editor's files, one component), the terminal's panes
 		# through `devhub --tell pane|term` (and a question to the person
-		# answered from the CLI), and the smoke test of the packaged app's
-		# own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" paned="$LOG_DIR/app-pane-cli.log" started=$SECONDS
+		# answered from the CLI), the title bar's Back and Forward pressed
+		# for as long as each is enabled, and the smoke test of the packaged
+		# app's own tree, run by npm's Electron.
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" paned="$LOG_DIR/app-pane-cli.log" walked="$LOG_DIR/app-history-back.log" started=$SECONDS
 		(
 			cd apps/desktop || exit 1
 			reaped ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
@@ -978,9 +991,11 @@ stage_app() {
 			lined=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/pane-cli.mjs >"$paned" 2>&1
 			paned_=$?
+			reaped ../../scripts/with-xvfb.sh node test/app/history-back.mjs >"$walked" 2>&1
+			walked_=$?
 			../../scripts/with-xvfb.sh node test/app/pickers.mjs >"$picked" 2>&1
 			picked_=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ] && [ "$paned_" = 0 ] && [ "$picked_" = 0 ]
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ] && [ "$paned_" = 0 ] && [ "$walked_" = 0 ] && [ "$picked_" = 0 ]
 		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
@@ -994,8 +1009,8 @@ stage_app() {
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line" "$paned" "$picked"
-		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, the command line, the terminal's panes from the CLI, and the one picker: exit $scrolled)"
+		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line" "$paned" "$walked" "$picked"
+		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, the command line, the terminal's panes from the CLI, Back and Forward pressed, and the one picker: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1

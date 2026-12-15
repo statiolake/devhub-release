@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
 import { parseTellArguments } from "../cli/tell/command.js";
 import {
+	DEVHUB_SKILLS,
 	codexDevhubInstructions,
 	configSkillAnswer,
 	codexGuiInstructions,
@@ -91,18 +92,23 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("term run --detach");
 		expect(text).toContain("term wait r1a2b3c4d --text");
 		expect(text).toContain("pane show terminal");
-		expect(text).toContain("pane hide");
+		expect(text).not.toContain("pane hide");
 		expect(text).toContain("devhub --tell pane list");
 		expect(text).toContain("term keys r1a2b3c4d '<CR>'");
 		// Where an agent is told to build and test: the toolchain, by the CLI.
 		expect(text).toContain(`"${skill.cli}" toolchain -- cargo test`);
-		// "The terminal on the right" is the workspace's, in the right area.
+		// "The terminal on the right" is a terminal pane of the workspace's layout.
 		expect(text).toContain("右のターミナル");
-		expect(text).toContain("Cmd+Q V");
+		expect(text).not.toMatch(/right area|Cmd\+Q V/u);
 		// A pane the person split inside it is found by position.
 		expect(text).toContain("右下のペーン");
 		expect(text).toContain("bottom-right");
 		expect(text).toContain("ask which one");
+		// The pane beside the agent, from finding it to running in it, first.
+		expect(text).toContain("## The pane the master names, in four steps");
+		expect(text).toContain("devhub --tell term keys bottom '<CR>'");
+		expect(text).toContain("the ones you opened included");
+		expect(DEVHUB_SKILLS["devhub-terminal"]!.when).toContain("下のターミナル");
 		// The master's panes: what asks first, and that no answer is no.
 		expect(text).toContain("asks the master");
 		expect(text).toContain("no answer is no");

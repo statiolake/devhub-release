@@ -106,7 +106,8 @@ export function Lightbox({
         {children}
         <button
           type="button"
-          className="conversation-copy conversation-lightbox-close"
+          className="mac-icon-button conversation-copy conversation-lightbox-close"
+          data-size="small"
           aria-label="閉じる"
           title="閉じる"
           onClick={onClose}

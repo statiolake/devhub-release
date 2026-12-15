@@ -34,7 +34,7 @@
 // ---- the module a part exports ---------------------------------------------------------
 
 /** The extension API version this file describes: a manifest's `apiVersion`. */
-export declare const apiVersion: 3;
+export declare const apiVersion: 4;
 
 /** What a part's bundled file exports. */
 export interface PartModule {
@@ -63,6 +63,7 @@ export type Capability =
   | "editor.read"
   | "editor.write"
   | "terminal"
+  | "layout"
   | "languages"
   | "clipboard.write"
   | "browser.open"
@@ -260,6 +261,8 @@ export interface ExtensionContext {
   readonly secrets: Secrets;
   /** The commands of the manifest's `command.palette` (each id one palette entry; decision 15). */
   readonly commands: Commands;
+  /** The panes of the Workspace on screen. */
+  readonly layout: Layout;
   /** The extension's page (`page`, a `ui` part's). */
   readonly pages: Pages;
   /** A web frame's files served from this part's place. */
@@ -358,6 +361,29 @@ export interface Commands {
   ): Disposable;
 }
 
+/**
+ * The layout of the Workspace on screen: its tabs and panes, through the
+ * `pane` command (`devhub --tell pane --help` lists its forms; a key bound
+ * to a `pane …` line runs the same).
+ */
+export interface Layout {
+  /**
+   * Run one `pane` command, given as its words after `pane`, as the person:
+   * `["list"]`, `["split", "right", "--size", "40%"]`, `["zoom", id]`,
+   * `["focus", id]`. Answers what it said and its data (what `--json`
+   * prints: for `list`, `panes`, each with its `id`, `kind`, `tab`,
+   * `onScreen`, `focused`, `zoomed`, `width` and `height`). A command
+   * that is refused rejects with its reason. `layout`.
+   */
+  pane(words: readonly string[]): Promise<PaneResult>;
+}
+
+/** What a `pane` command answered. */
+export interface PaneResult {
+  readonly message: string;
+  readonly data: Json;
+}
+
 /** What a registered command says of itself, and how it completes. */
 export interface CommandOptions {
   /**
@@ -405,10 +431,9 @@ export interface Pages {
    */
   onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable;
   /**
-   * Shows the extension's page in `workspace` where its pages are shown
-   * (beside its Agent, or in its own view), opening it if it was not
-   * (`onOpen` is told then); as the person's `show_page:<owner/repo>`,
-   * which gives a page the person set `on_demand` its tab there.
+   * Shows the extension's page in `workspace`: its pane there, else a new
+   * pane right of the focused one, opening the page if it was not
+   * (`onOpen` is told then); as the person's `show_page:<owner/repo>`.
    * `page`; a Workspace other than a part's own also needs `workspaces`.
    */
   show(workspace: string): Promise<void>;
@@ -830,13 +855,6 @@ export interface ListBuffer {
  * (`docs/editor-extensions.md`, "The page"). Every member needs `page`.
  */
 export interface Page {
-  /**
-   * Where the page is shown: `side`, a view of the right area's activity bar,
-   * or `editor`, a split of the Editor (an Editor extension only: the manifest's
-   * `"editor": true`). The person shows and hides it with the command
-   * `show_page:<owner/repo>`; the manifest names no key.
-   */
-  readonly placement: "editor" | "side";
   /** Replaces the page's tree; DevHub diffs it. The regions are drawn top to bottom, `<Tab>` moves between them. */
   render(regions: readonly PageNode[]): void;
   /** A node's action was taken: a key, a click, a menu entry, a field's change. */

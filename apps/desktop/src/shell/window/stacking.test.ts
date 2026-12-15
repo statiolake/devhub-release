@@ -19,7 +19,9 @@ function rule(file: string, selector: string): string {
 }
 
 const POPUPS: readonly (readonly [string, string, string])[] = [
-  ["src/shell/agents/orchestrator.css", ".orchestrator-github-card", "popover"],
+  // An item's own card over the bar (GitHub's, among them): the bar hangs
+  // it; what the card holds (`.orchestrator-github-card`) is not positioned.
+  ["src/shell/statusBar/statusBar.css", ".status-bar-card", "popover"],
   [
     "src/shell/agents/orchestrator.css",
     ".orchestrator-graph-popover",
@@ -67,10 +69,9 @@ describe("what is over a browser's page", () => {
       "pointer-events: none;",
     );
     // What it draws for the person takes the pointer back.
-    for (const selector of [".surface", ".split-seam"])
-      expect(rule("src/shell/styles/shell.css", selector)).toContain(
-        "pointer-events: auto;",
-      );
+    expect(rule("src/shell/styles/shell.css", ".surface")).toContain(
+      "pointer-events: auto;",
+    );
     const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
     const tier = (name: string) =>
       Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
@@ -83,6 +84,39 @@ describe("what is over a browser's page", () => {
         "#webviews > .browser-page[data-hidden]",
       ),
     ).toContain("z-index: var(--z-page-kept);");
+  });
+
+  it("is never a tree's ground: the tree, a browser's pane and the Editor's region paint nothing under their places and take no pointer there, and what they draw takes it back", () => {
+    const passThrough = rule(
+      "src/shell/window/document.css",
+      `.region[data-region="tree"],\n.region[data-region="page"][data-of="browser"],\n.region[data-region="editor"]`,
+    );
+    expect(passThrough).toContain("pointer-events: none;");
+    // A pane is a card: its page paints the card's ground, and a browser's
+    // pane takes that back (below), by a rule that is the more specific one.
+    // What is inside the card paints no ground of its own under a place.
+    expect(rule("src/shell/pane/panePage.css", ".pane-body")).not.toContain(
+      "background",
+    );
+    expect(
+      rule("src/shell/pane/panePage.css", `.pane-page[data-of="browser"]`),
+    ).toContain("background: transparent;");
+    expect(
+      rule(
+        "src/shell/pane/panePage.css",
+        ".pane-tree .devhub-tabs,\n.pane-placeholder,\n.pane-border,\n.pane-handle",
+      ),
+    ).toContain("pointer-events: auto;");
+    expect(
+      rule("src/shell/pageHost/pageHost.css", ".browser-pane"),
+    ).not.toContain("background");
+    // The Editor's page over the tree: the pointer through, but to what it draws.
+    expect(rule("src/editor/page/editor.css", ".devhub-editor-root")).toContain(
+      "pointer-events: none;",
+    );
+    expect(
+      rule("src/editor/page/editor.css", ".devhub-editor-root > * > *"),
+    ).toContain("pointer-events: auto;");
   });
 
   it("is never the window's drag band on macOS: a shown region's empty cover says no-drag", () => {

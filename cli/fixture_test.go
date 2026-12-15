@@ -43,7 +43,7 @@ func TestRequestFixture(t *testing.T) {
 	tell, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "send", "A1", "-"}}, "/srv/app", "/home/u", "", caller)
 	tell.Stdin = &piped
 	add(tell)
-	bug, _ := RequestFor(Command{Kind: KindTell, Args: []string{"bug", "Wrong pane", "--body", "-"}}, "/srv/app", "/home/u", "", caller)
+	bug, _ := RequestFor(Command{Kind: KindTell, Args: []string{"bug", "new", "Wrong pane", "--body", "-"}}, "/srv/app", "/home/u", "", caller)
 	report := "what I saw\n"
 	bug.Stdin = &report
 	add(bug)
@@ -55,9 +55,11 @@ func TestRequestFixture(t *testing.T) {
 	ask, _ := RequestFor(Command{Kind: KindTell, Args: []string{"group", "ask", "codex-b", "claude-a"}}, "/srv/app", "/home/u", "", caller)
 	add(ask)
 	inPane := caller
-	inPane.Pane = "%7"
+	inPane.Tty = func() string { return "/dev/pts/7" }
 	capture, _ := RequestFor(Command{Kind: KindTell, Args: []string{"term", "capture", "self"}}, "/srv/app", "/home/u", "", inPane)
 	add(capture)
+	empty, _ := RequestFor(Command{Kind: KindActivate}, "/srv/app", "/home/u", "/tmp/devhub-wait-0b/marker", inPane)
+	add(empty)
 	add(Request{Kind: "wait-ended", WaitMarkerPath: "/tmp/devhub-wait-0a/marker"})
 	add(Request{Kind: "ping"})
 	copied := "yanked\n"

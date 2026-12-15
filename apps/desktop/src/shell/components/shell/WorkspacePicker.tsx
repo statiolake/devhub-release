@@ -156,6 +156,7 @@ export function typedPathItem(
   return {
     id: `${TYPED_PATH_ROW}${path}`,
     label: `${path} を開く`,
+    english: "Open This Folder as a Workspace",
     detail: "このフォルダをワークスペースとして開く",
     searchText: typed,
     glyph: <FolderGlyph />,
@@ -290,18 +291,21 @@ const ACTIONS: readonly PickerItem[] = [
   {
     id: NEW_PROJECT,
     label: "新規プロジェクト…",
+    english: "New Project…",
     detail: "フォルダを作成して開く",
     glyph: <PlusGlyph />,
   },
   {
     id: CLONE_PROJECT,
     label: "プロジェクトをクローン…",
+    english: "Clone Project…",
     detail: "Git リポジトリをクローンして開く",
     glyph: <CloneGlyph />,
   },
   {
     id: SSH_CONNECT,
     label: "SSH: 接続…",
+    english: "SSH: Connect…",
     detail: "別のマシンのフォルダを開く",
     glyph: <HostGlyph />,
   },
@@ -320,6 +324,7 @@ const ACTIONS: readonly PickerItem[] = [
   {
     id: OTHER_FOLDER,
     label: "その他…",
+    english: "Other…",
     detail: "DevHub が把握していないフォルダを選択",
     glyph: <EllipsisGlyph />,
   },
@@ -586,7 +591,6 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
                 type: "request_create_agent",
                 workspaceId: row.workspaceId,
                 profileId: agent.profileId,
-                split: false,
                 presentation: agent.presentation,
               });
           });

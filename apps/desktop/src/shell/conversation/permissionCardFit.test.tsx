@@ -219,9 +219,6 @@ describe("the stylesheet", () => {
     const band = rule(".conversation-request-scroll");
     expect(band).toContain("max-height: max(3lh, min(40vh, 100vh - 320px))");
     expect(band).toContain("overflow: auto");
-    expect(rule(".conversation-request-scroll:focus-visible")).toContain(
-      "outline: 2px solid var(--focus-ring)",
-    );
   });
 
   it("wraps what the band holds, a token with no break included", () => {
@@ -241,13 +238,14 @@ describe("the stylesheet", () => {
     expect(rule(".conversation-request-choices")).toContain("flex-wrap: wrap");
   });
 
-  it("gives the answers' room to their padding, and keeps a gap between them", () => {
+  it("leaves the answers' look to the one button, and sets them a button's gap apart", () => {
     const button = rule(".conversation-request-choice");
-    expect(button).toContain(
-      "padding: calc(var(--space-1) + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2)",
-    );
+    for (const property of ["padding", "background", "border", "box-shadow"])
+      expect(button, property).not.toMatch(
+        new RegExp(`(?:^|\\s)${property}:`, "u"),
+      );
     const row = rule(".conversation-request-choices");
-    expect(row).toContain("gap: var(--space-1)");
-    expect(row).toContain("margin-top: var(--space-1)");
+    expect(row).toContain("gap: var(--space-2)");
+    expect(row).toContain("justify-content: flex-end");
   });
 });

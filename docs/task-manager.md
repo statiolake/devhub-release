@@ -32,7 +32,7 @@ total, and DevHub's own total: footprint, in RAM, CPU, processes.
 
 **The table** is a tree, heaviest first at every level by Footprint, In RAM
 or CPU (the segmented control, or a column heading). A Workspace is open down to its
-terminal's and Agents' processes, and DevHub, tmux and Other are
+terminals' and Agents' processes, and DevHub, the PTY server and Other are
 folded; ↑ ↓ ← → walk and fold it as the Sidebar's tree is walked,
 and Escape closes the window. Numbers are right-aligned tabular figures with
 their unit. Each row has two memory figures, each summed over its subtree:
@@ -68,14 +68,15 @@ most specific owner wins.
 
 ```text
 Workspace
-├─ Terminal ─ every pane of its ws- session, with its tree (zsh, nvim, …),
-│             and the clients showing it
-└─ Agent ─ its session's pane tree (the CLI, or a GUI Agent's host and
-           app-server), the clients showing it, its own Terminal (tm-), and
-           a GUI Agent's Journal stream
+├─ Terminal ─ every terminal of its layout: its PTY's tree (zsh, nvim, …)
+└─ Agent ─ its PTY's tree (the CLI, or a GUI Agent's host and app-server),
+           and a GUI Agent's Journal stream
 DevHub ─ Main, GPU, every utility process, DevHub's own pages, a journal
          stream no Agent here owns (a far Agent's)
-tmux ─ the server, and any pane no Workspace or Agent owns (the anchor session)
+PTY server ─ the server (tmux) with whatever else runs on it (another
+             DevHub's PTYs, an older build's session not taken in yet), its
+             clients (DevHub's machine stream), and a PTY whose Workspace or
+             Agent has gone
 Other ─ whatever an Electron process started that none of the above accounts
         for (a git, an ssh), said with what started it
 ```
@@ -85,11 +86,11 @@ Other ─ whatever an Electron process started that none of the above accounts
   DevHub's own processes are shown without what they started — main starts
   everything — and what they started is attributed by the anchors below it,
   or is Other.
-- **tmux**: one `tmux` client per refresh (`TmuxTerminalRuntime.processPanes`)
-  reads every marked pane's `#{pane_pid}` with its markers (context,
-  Workspace, Agent), every client's `#{client_pid}` and session, and the
-  server's `#{pid}`. Only sessions DevHub marked are named; an Agent's own
-  terminal (`tm-<id>`) is matched by its session name.
+- **The PTY server**: one look per refresh (`PtyServer.processes`; on tmux
+  one client, `TmuxTerminalRuntime.ptyProcesses`) reads the server's pid,
+  every client's, and every PTY of this DevHub's with its pid, its kind and
+  its Workspace (`PtyInfo`). A terminal is its Workspace's; an Agent's PTY
+  carries the Agent's id.
 - **A GUI Agent's journal** is followed by a shell main starts (`sh -c …
 devhub-agent-stream <dir> <offset>`, `hostLink.ts`) with a `tail -f`, its
   watchdog's `cat` and a `sleep 1` under it. It is the Agent's whose host
@@ -108,7 +109,7 @@ devhub-agent-stream <dir> <offset>`, `hostLink.ts`) with a `tail -f`, its
   what a package runner was asked for (`npm exec @playwright/mcp`).
 - **Left out**: a zombie, a process macOS prints as `(name)` because it is
   ending, and every process the reading itself started (the `ps` runs,
-  `devhub-footprint`, `sysctl`, `vm_stat`, its `tmux` client).
+  `devhub-footprint`, `sysctl`, `vm_stat`, its client of the PTY server).
 
 **Memory**, per process (`TaskSnapshotWire.memoryMetric` says which):
 
@@ -173,15 +174,15 @@ PageTables`), Compressed zswap's pool (`Zswap`, holding `Zswapped`), Cached
 Main keeps no timer. The page asks for a snapshot while it is visible —
 `document.visibilityState`, which a minimised, hidden or covered window loses —
 one request at a time, the next two seconds after the last answered. A refresh
-is two `ps`, one `tmux`, on macOS one `devhub-footprint`, one `sysctl` and
+is two `ps`, one look at the PTY server (one `tmux` client), on macOS one `devhub-footprint`, one `sysctl` and
 one `vm_stat`, on Linux a read of `/proc/meminfo` and of each DevHub
 process's `/proc/<pid>/status`, and `getAppMetrics`. A window nobody can see costs nothing.
 
 ## Ending a process
 
 End… is offered only on a process that is not one of DevHub's own — never
-main, the GPU, a utility, a renderer, the tmux
-server or a tmux client. Main asks first, as a sheet on the window, saying
+main, the GPU, a utility, a renderer, the PTY
+server or one of its clients. Main asks first, as a sheet on the window, saying
 what it is, its pid and its memory. It then checks the pid is a row the last
 snapshot offered End on and still runs the command line that row showed — a
 pid reused in between is somebody else's process and is left alone — and

@@ -9,7 +9,7 @@ function opener(): CliOpener & { calls: ControlOpenRequest[] } {
 		calls,
 		openFromCli(request) {
 			calls.push(request);
-			return Promise.resolve("open");
+			return Promise.resolve({ message: "open" });
 		},
 	};
 }

@@ -21,7 +21,7 @@ body,
 }
 
 body {
-  background: var(--canvas);
+  background: var(--chrome);
   color: var(--primary);
   font-family: var(--font-ui);
   -webkit-text-size-adjust: 100%;
@@ -72,7 +72,7 @@ body {
   min-height: var(--web-bar-height);
   padding: 0 var(--space-2);
   background: var(--chrome);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--level-edge);
 }
 
 .web-heading {
@@ -132,7 +132,7 @@ body {
 .web-menu-item:focus-visible,
 .web-menu-cancel:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+  outline-offset: -2px;
 }
 
 .web-button {
@@ -140,7 +140,7 @@ body {
   min-height: calc(var(--space-8) + var(--space-1));
   padding: 0 var(--space-3);
   border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: none;
   color: var(--accent);
   font: inherit;
@@ -184,12 +184,10 @@ body {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: var(--hairline) solid
-    color-mix(in oklab, var(--severity-error) 38%, transparent);
-  border-radius: var(--radius-panel);
-  background: var(--material-float);
+  border-radius: var(--radius-large);
+  background: var(--raised);
   font-size: var(--text-body);
-  box-shadow: var(--float-shadow);
+  box-shadow: var(--elevation-float);
 }
 
 .web-failure span {
@@ -224,10 +222,6 @@ body {
   width: 100%;
 }
 
-.web-body .orchestrator-board-divider {
-  display: none;
-}
-
 .web-body .orchestrator-board-header {
   flex-wrap: wrap;
   height: auto;
@@ -254,7 +248,7 @@ body {
 }
 
 .web-browser-button[data-using] .web-browser-mode-tag {
-  color: var(--waiting);
+  color: var(--status-working);
 }
 
 .web-browser-panel {
@@ -268,10 +262,9 @@ body {
   max-width: 420px;
   margin-left: auto;
   padding: var(--space-3);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--material-float);
-  box-shadow: var(--float-shadow);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
 }
 
 .web-modes {
@@ -280,7 +273,7 @@ body {
   margin: 0;
   padding: var(--space-2) var(--space-3) var(--space-3);
   border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
 }
 
 .web-modes legend {
@@ -298,7 +291,7 @@ body {
 
 .web-mode input:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+  outline-offset: -2px;
 }
 
 .web-browser-note,
@@ -336,7 +329,7 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: var(--scrim-strong);
+  background: var(--scrim);
 }
 
 /* The sheet: the desktop's menu at the phone's bottom edge — a float with
@@ -351,9 +344,9 @@ body {
   overflow: auto;
   padding: var(--space-2) var(--space-2)
     calc(var(--space-2) + env(safe-area-inset-bottom));
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
-  background: var(--material-float);
-  box-shadow: var(--float-shadow);
+  border-radius: var(--radius-large) var(--radius-large) 0 0;
+  background: var(--raised);
+  box-shadow: var(--elevation-modal);
   box-sizing: border-box;
 }
 
@@ -363,7 +356,7 @@ body {
   min-height: var(--touch-target);
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: var(--radius-row);
+  border-radius: var(--radius-medium);
   background: none;
   color: var(--primary);
   font: inherit;
@@ -454,11 +447,10 @@ body {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--material-float);
+  border-radius: var(--radius-large);
+  background: var(--raised);
   font-size: var(--text-body);
-  box-shadow: var(--float-shadow);
+  box-shadow: var(--elevation-float);
 }
 
 .web-desktop-notice span {
@@ -482,8 +474,7 @@ body {
 
 /* A touch device has no keys to hint at: the key labels beside actions go. */
 @media (pointer: coarse) {
-  .web-body kbd,
-  .web-body .conversation-request-key {
+  .web-body kbd {
     display: none;
   }
 }

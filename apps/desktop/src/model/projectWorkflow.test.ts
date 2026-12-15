@@ -88,9 +88,14 @@ describe("Project workflow snapshots", () => {
     expect(
       workflowEntries(states, { ...facts, "pull.authored_by_me": true }),
     ).toEqual([]);
+    // Someone else's assignment is no rule of the engine: the entry is
+    // offered whenever its changes make the state true. A workflow that
+    // leaves such an Issue alone has a state for it (below).
     expect(
-      workflowEntries(states, { ...facts, "issue.assigned": true }),
-    ).toEqual([]);
+      workflowEntries(states, { ...facts, "issue.assigned": true }).map(
+        (one) => one.name,
+      ),
+    ).toEqual(["reader"]);
   });
 
   it("keeps ambiguity explicit and round-trips a named entry in settings", () => {
@@ -110,6 +115,214 @@ describe("Project workflow snapshots", () => {
       kind: "ambiguous",
       candidates: [{ name: "closed" }, { name: "another" }],
     });
+  });
+});
+
+describe("an Issue's assignment, as a workflow's conditions say it", () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path) => {
+      throw new Error(path);
+    });
+  const open = { fact: "issue.state", equals: "open" };
+  const theirs = {
+    name: "担当が他の人",
+    work: "paused",
+    when: [
+      open,
+      { fact: "issue.assigned", equals: true },
+      { fact: "issue.assigned_to_me", equals: false },
+    ],
+  };
+  const unassigned = {
+    name: "未アサイン",
+    work: "waiting",
+    when: [open, { fact: "issue.assigned", equals: false }],
+  };
+  const mine = {
+    name: "作業",
+    work: "active",
+    primary_entry_point: true,
+    entry: { assign_to_me: true },
+    when: [open, { fact: "issue.assigned_to_me", equals: true }],
+  };
+  const facts = (assignees: readonly string[], me: boolean) => ({
+    "issue.state": "open",
+    "issue.assigned": assignees.length > 0,
+    "issue.assigned_to_me": me,
+    "issue.assignees": assignees,
+  });
+
+  it("reads each fact: assigned to the viewer, to someone else, to nobody", () => {
+    const states = parse({ "acme/7": [theirs, unassigned, mine] })["acme/7"]!;
+    expect(readWorkflow(states, facts(["alice"], true))).toMatchObject({
+      kind: "matched",
+      state: { name: "作業", work: "active" },
+    });
+    expect(readWorkflow(states, facts(["alice", "bob"], true))).toMatchObject({
+      kind: "matched",
+      state: { name: "作業" },
+    });
+    expect(readWorkflow(states, facts(["bob"], false))).toMatchObject({
+      kind: "matched",
+      state: { name: "担当が他の人", work: "paused" },
+    });
+    expect(readWorkflow(states, facts([], false))).toMatchObject({
+      kind: "matched",
+      state: { name: "未アサイン", work: "waiting" },
+    });
+    // Not read: no state is guessed.
+    expect(readWorkflow(states, { "issue.state": "open" })).toEqual({
+      kind: "notRead",
+    });
+  });
+
+  it("holds nothing by assignment in a workflow that does not ask", () => {
+    const states = parse({
+      "acme/7": [
+        {
+          name: "作業",
+          work: "active",
+          primary_entry_point: true,
+          entry: { lane: "Todo" },
+          when: [open],
+        },
+      ],
+    })["acme/7"]!;
+    for (const one of [facts(["bob"], false), facts([], false)])
+      expect(readWorkflow(states, one)).toMatchObject({
+        kind: "matched",
+        state: { name: "作業", work: "active" },
+      });
+  });
+
+  it("names a login with issue.assignees (contains), negated or combined", () => {
+    const states = parse({
+      "acme/7": [
+        {
+          name: "レビュー担当待ち",
+          work: "paused",
+          when: [
+            open,
+            { fact: "issue.assignees", contains: "bob" },
+            { fact: "issue.assigned_to_me", equals: false },
+          ],
+        },
+        {
+          name: "作業",
+          work: "active",
+          primary_entry_point: true,
+          entry: { lane: "Todo" },
+          when: [open, { fact: "issue.assignees", contains: "bob", not: true }],
+        },
+      ],
+    })["acme/7"]!;
+    expect(readWorkflow(states, facts(["bob"], false))).toMatchObject({
+      kind: "matched",
+      state: { name: "レビュー担当待ち" },
+    });
+    expect(readWorkflow(states, facts(["carol"], false))).toMatchObject({
+      kind: "matched",
+      state: { name: "作業" },
+    });
+    // With the viewer beside bob neither holds: unmatched, said as such.
+    expect(readWorkflow(states, facts(["alice", "bob"], true))).toEqual({
+      kind: "unmatched",
+    });
+    expect(() =>
+      parse({
+        "acme/7": [
+          {
+            ...mine,
+            when: [{ fact: "issue.assignees", equals: "bob" }],
+          },
+        ],
+      }),
+    ).toThrow(/when\[0\]/u);
+  });
+
+  it("offers an entry by assign_to_me for a state said with issue.assigned_to_me, not one that names a login", () => {
+    const states = parse({ "acme/7": [theirs, mine] })["acme/7"]!;
+    expect(
+      workflowEntries(states, facts([], false)).map((one) => one.name),
+    ).toEqual(["作業"]);
+    const named = parse({
+      "acme/7": [
+        {
+          ...mine,
+          when: [open, { fact: "issue.assignees", contains: "alice" }],
+        },
+      ],
+    })["acme/7"]!;
+    expect(workflowEntries(named, facts([], false))).toEqual([]);
+  });
+});
+
+describe("a state's mute: the observed events not said while the task is in it", () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path, hint) => {
+      throw new Error(`${path}${hint === undefined ? "" : `: ${hint}`}`);
+    });
+  const theirs = (mute: unknown) => ({
+    "acme/7": [
+      {
+        name: "担当が他の人",
+        work: "paused",
+        mute,
+        when: [
+          { fact: "issue.state", equals: "open" },
+          { fact: "issue.assigned_to_me", equals: false },
+        ],
+      },
+      {
+        name: "work",
+        work: "active",
+        primary_entry_point: true,
+        entry: { assign_to_me: true },
+        when: [
+          { fact: "issue.state", equals: "open" },
+          { fact: "issue.assigned_to_me", equals: true },
+        ],
+      },
+    ],
+  });
+
+  it("is read on the state its conditions match, and kept through the settings", () => {
+    const states = parse(theirs(["ci_failing", "review_comments"]))["acme/7"]!;
+    const read = readWorkflow(states, {
+      "issue.state": "open",
+      "issue.assigned_to_me": false,
+    });
+    expect(read).toMatchObject({
+      kind: "matched",
+      state: { mute: ["ci_failing", "review_comments"] },
+    });
+    expect(
+      readWorkflow(states, {
+        "issue.state": "open",
+        "issue.assigned_to_me": true,
+      }),
+    ).toMatchObject({ kind: "matched", state: { name: "work" } });
+    expect(states[1]!.mute).toBeUndefined();
+    const config = interpretConfig({
+      version: 4,
+      orchestrator: {
+        github: {
+          projects: ["acme/7"],
+          workflows: theirs(["ci_failing", "review_comments"]),
+        },
+      },
+    });
+    expect(
+      interpretConfig(configDocument(config)).orchestrator.github.workflows,
+    ).toEqual({ "acme/7": states });
+  });
+
+  it("takes only events observed on the cards, each once, and at least one: anything else is refused naming them", () => {
+    for (const bad of [[], "ci_failing", ["ci"], ["no_progress"], [1]])
+      expect(() => parse(theirs(bad))).toThrow(
+        /acme\/7\[0\]\.mute: mute takes a list of the events observed .*ci_failing, review_comments/u,
+      );
+    expect(() => parse(theirs(["ci_failing", "ci_failing"]))).toThrow(/mute/u);
   });
 });
 

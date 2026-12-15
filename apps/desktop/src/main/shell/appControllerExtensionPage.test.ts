@@ -33,6 +33,7 @@ function controller(local: Local | undefined, runs = false) {
 	const board = new NoticeBoard({
 		changed: () => undefined,
 		journal: new NoticeJournal({ write: () => undefined }),
+		copy: () => undefined,
 	});
 	const app = Object.assign(Object.create(AppController.prototype), {
 		pageExtensionsValue: runs
@@ -74,7 +75,7 @@ describe("show_page of a declared extension that is not installed", () => {
 		expect(opened).toEqual(["Extensions"]);
 		// The notice goes with the press.
 		expect(board.toasts()).toEqual([]);
-		expect(board.history()[0]?.open).toBe(false);
+		expect(board.history()[0]?.actions).toEqual([]);
 	});
 
 	it("says one installed and not allowed as that, and again on each press", () => {

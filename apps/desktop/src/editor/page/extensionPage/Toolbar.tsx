@@ -35,7 +35,13 @@ function StripButton({
       aria-disabled={disabled === undefined ? undefined : true}
       aria-haspopup={item.kind === "select" ? "listbox" : undefined}
       data-focused={focused ? "" : undefined}
-      title={disabled}
+      // The key is told in the tooltip, after the name; the face is the name.
+      title={
+        disabled ??
+        (item.key === undefined
+          ? undefined
+          : `${item.label} (${keyLabels(item.key).join(" ")})`)
+      }
       onPointerDown={(event) => {
         // The page keeps the keys; the press is the model's.
         event.preventDefault();
@@ -54,11 +60,6 @@ function StripButton({
         </>
       ) : (
         <span>{item.label}</span>
-      )}
-      {item.key === undefined ? null : (
-        <kbd className="devhub-extension-page-kbd">
-          {keyLabels(item.key).join(" ")}
-        </kbd>
       )}
     </button>
   );

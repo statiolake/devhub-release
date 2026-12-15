@@ -61,7 +61,7 @@ import type { NavigationDirection } from "../../model/navigationHistory.js";
  * (`AppModel.noteInteraction`): the Agents, the conversations, a terminal, and
  * any page that is not DevHub's own (a browser tab's). Not the Sidebar — a
  * click there is choosing where to go, not being somewhere — nor the title
- * bar (the Back and Forward live there), the modals, the right area's chrome,
+ * bar (the Back and Forward live there), the modals, the page host's chrome,
  * the Editor, the Settings window, or a Web Inspector.
  */
 export function isDestinationSurface(surface: KeySurface): boolean {
@@ -82,6 +82,33 @@ const DESTINATION_REGIONS: readonly DocumentRegion[] = [
 	"conversations",
 	"terminal",
 ];
+
+/**
+ * Whose history Back and Forward walk from a surface: the one place that
+ * says so, for every way they are asked without the prefix (the key, the
+ * trackpad's swipe, the mouse's side buttons, a toolbar's button).
+ *
+ * - `page`: a browser tab's page, and its pane's own chrome (the address,
+ *   the strip, the toolbar). The tab's own web history
+ *   (`BrowserHost.history`), and nothing else: a tab with nowhere to go
+ *   back to stays, it does not fall through to the window's.
+ * - `window`: the regions whose only history is the app's
+ *   (`APP_HISTORY_REGIONS`).
+ * - neither: the Editor (its own keys), a modal, the Settings window.
+ *
+ * `Cmd+Q ,` / `.` are the window's from anywhere: the prefix is how the
+ * window is reached from a page or an Editor.
+ */
+export type HistoryOwner = "page" | "window";
+
+export function historyOwner(surface: KeySurface): HistoryOwner | undefined {
+	const region = regionOf(surface);
+	if (region === "pageHost") return "page";
+	if (region !== undefined)
+		return APP_HISTORY_REGIONS.includes(region) ? "window" : undefined;
+	// Not the document: a page of somebody else's is a browser tab's.
+	return isDestinationSurface(surface) ? "page" : undefined;
+}
 
 /** Whether this surface is one of DevHub's own that walk app history. */
 export function isAppHistorySurface(surface: KeySurface): boolean {

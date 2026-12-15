@@ -87,7 +87,9 @@ const { DEVHUB_THEMES } = await import(
 const { shellPaletteOfTheme } = await import(
   new URL("main-out/model/themes/theme.js", OUT).href
 );
-
+const { answerTheTree } = await import(
+  new URL("tree.mjs", import.meta.url).href
+);
 /** How long a write takes (a slow disk or SSH): the quit after it waits. */
 let writeDelay = 0;
 
@@ -127,10 +129,20 @@ const abort = (error) => {
 };
 process.on("unhandledRejection", abort);
 process.on("uncaughtException", abort);
-setTimeout(
-  () => abort(new Error("the run took over 3 minutes")),
-  180_000,
-).unref();
+/**
+ * What runs outside a case (the page loading, the steps between two cases)
+ * has three minutes each time; a case has its own half minute (`test`). One
+ * bound over the whole run was the sum of every case's time, which grew
+ * with the suite to within seconds of it.
+ */
+let outside;
+function outsideACase() {
+  outside = setTimeout(
+    () => abort(new Error("3 minutes passed outside a case")),
+    180_000,
+  ).unref();
+}
+outsideACase();
 
 /** The page's text (`src/editor/page/main.tsx`). */
 const TEXT = [
@@ -154,11 +166,14 @@ let failed = 0;
  * names, separated by `|`, as the browser suite's `DEVHUB_BROWSER_TESTS`.
  * A test left out may leave out what a later one starts from.
  */
-const ONLY = process.env.DEVHUB_EDITOR_TESTS?.split("|").filter(Boolean);
+const NAMED = process.env.DEVHUB_EDITOR_TESTS?.split("|").filter(Boolean);
+// Set but empty names no test: that is every test, not none.
+const ONLY = NAMED === undefined || NAMED.length === 0 ? undefined : NAMED;
 async function test(name, run) {
   if (ONLY !== undefined && !ONLY.some((part) => name.includes(part))) return;
   let timer;
   const started = Date.now();
+  clearTimeout(outside);
   try {
     await Promise.race([
       run(),
@@ -177,6 +192,7 @@ async function test(name, run) {
     );
   } finally {
     clearTimeout(timer);
+    outsideACase();
   }
 }
 
@@ -209,6 +225,11 @@ const failures = [];
  * closes one), as main's notice board keeps them.
  */
 const notices = [];
+/**
+ * The files main wrote for the page (`writeEditorFile`), each as it
+ * answered: a write is not said to the person, so a test waits on this.
+ */
+const writes = [];
 const openNotices = new Map();
 /** The right-click menus the page asked for, and the id the test "chooses". */
 const menus = [];
@@ -453,16 +474,14 @@ function startFakeHost(contents) {
   });
 }
 /**
- * The UI host's broker for the extension pages, faked: `ext/info`
- * names one extension, `pager`, whose page is an Editor page; `page/open`,
- * `page/event` and `ext/activate` (an activation event, `language:<id>`)
- * are kept as the page sent them.
+ * The UI host's broker for the Editor, faked: `ext/info` names one
+ * extension, `pager`; `ext/activate` (an activation event,
+ * `language:<id>`) is kept as the page sent it. The Editor opens no page:
+ * a page is a pane of its own.
  */
 const fakeUi = {
   generation: 0,
   rpc: undefined,
-  opened: [],
-  events: [],
   activated: [],
 };
 function startFakeUi(contents) {
@@ -488,16 +507,11 @@ function startFakeUi(contents) {
       version: "1.0.0",
       tag: "v1.0.0",
       bundled: false,
-      page: { title: "Pager", placement: "editor" },
+      page: { title: "Pager" },
       parts: [],
       grants: [],
     };
   });
-  rpc.handle("page/open", (params) => {
-    fakeUi.opened.push(params);
-    return null;
-  });
-  rpc.on("page/event", (params) => fakeUi.events.push(params));
   const generation = fakeUi.generation;
   rpc.handle("ext/activate", ({ event }) => {
     fakeUi.activated.push({ generation, event });
@@ -572,6 +586,7 @@ function answerTheEditorPage() {
     else values[key] = value;
   };
   ipcMain.handle(CHANNELS.getEditorSettings, () => wire());
+  ipcMain.handle(CHANNELS.getEditorKeybindings, () => personBindings);
   ipcMain.on(CHANNELS.setEditorSetting, (event, key, value, language) => {
     write(editorSettings.run, key, value, language);
     publishSettings(event.sender);
@@ -663,12 +678,14 @@ function answerTheEditorPage() {
     const full = (request.bom ? "\uFEFF" : "") + request.text;
     writeFileSync(path, full);
     known.set(fileKey(request.file), hash(full));
-    return {
+    const written = {
       kind: "written",
       hash: hash(full),
       bytes: Buffer.byteLength(full),
       created: was === null,
     };
+    writes.push({ path, ...written });
+    return written;
   });
   let followed = [];
   ipcMain.on(CHANNELS.watchEditorFiles, (event, files) => {
@@ -767,9 +784,6 @@ function answerTheEditorPage() {
   ipcMain.handle(CHANNELS.askEditor, (_event, request) => {
     treeAsked.push(request);
     return treeAnswers.shift() ?? -1;
-  });
-  ipcMain.on(CHANNELS.saveEditorTree, (_event, place) => {
-    treePlaces.push(place);
   });
   setInterval(() => {
     if (directoryEvents === undefined || directoryEvents.isDestroyed()) return;
@@ -877,7 +891,6 @@ function answerSearches() {
 let fileEvents;
 const treeAnswers = [];
 const treeAsked = [];
-const treePlaces = [];
 const modifiedNames = [];
 /** Hot exit's backups, by buffer number, and how many times each was sent. */
 const backups = new Map();
@@ -895,6 +908,11 @@ let flushedSettings;
 /** The Editor's settings layers main holds, and how they are published to the page. */
 let editorSettingsHeld;
 let editorSettingsTo;
+/**
+ * The person's bindings in the Editor's modes, as main sends them
+ * (`EditorKeybindingsWire`): none, until a test binds some (`bindKeys`).
+ */
+let personBindings = { bindings: [], taken: [] };
 /** Each `--persist` the page asked: `[key, value, language]`. */
 const persistedSettings = [];
 /** The bound commands the page asked main to run (`runBoundCommand`). */
@@ -915,6 +933,8 @@ async function main() {
   registerShellPageProtocol(new URL("page/", OUT).pathname, () => undefined);
   answerTheEditorPage();
   answerSearches();
+  /** The Workspace's layout tree the page's windows are places of. */
+  const workspaceTree = await answerTheTree(ipcMain, new URL("main-out/", OUT));
 
   const win = new BrowserWindow({
     width: 1000,
@@ -950,7 +970,71 @@ async function main() {
   });
 
   const page = (js) => win.webContents.executeJavaScript(js);
-  const probe = (call) => page(`window.devhubEditorProbe.${call}`);
+  /** The items the window's status bar shows (the current window's), as a selector. */
+  const STATUS_ITEMS = ".status-bar .status-bar-items:not([data-leaving])";
+  /**
+   * One item of the window's status bar as it is drawn (`StatusBar`'s
+   * `data-item`): its words, its tooltip, its tone, its icon's class and
+   * whether it is pressed; null when the bar has none of that id.
+   */
+  const statusItem = (id) =>
+    page(`(() => {
+      const one = document.querySelector(${JSON.stringify(STATUS_ITEMS)} + ' [data-item=${JSON.stringify(id)}]');
+      return one === null ? null : {
+        text: one.textContent,
+        tooltip: one.title,
+        tone: one.dataset.tone ?? "",
+        icon: one.querySelector(".status-bar-icon > *")?.className ?? "",
+        pressable: one.tagName === "BUTTON",
+      };
+    })()`);
+  const pressStatusItem = (id) =>
+    page(
+      `document.querySelector(${JSON.stringify(STATUS_ITEMS)} + ' [data-item=${JSON.stringify(id)}]').click()`,
+    );
+  /**
+   * A call of the page's probe, awaited there; what it threw is this
+   * test's failure, with the page's stack, in place of Electron's "Script
+   * failed to execute" (and not an error of the page's own).
+   */
+  /** The person binds keys in the Editor's modes (`[[keybindings]]`): the page hears it. */
+  const bindKeys = async (bindings) => {
+    personBindings = {
+      bindings: bindings.map((one, index) => ({
+        args: [],
+        source: `keybindings[${String(index)}]`,
+        ...one,
+      })),
+      taken: [],
+    };
+    win.webContents.send(CHANNELS.editorKeybindingsChanged, personBindings);
+    // The page hears it in order with what is asked of it next.
+    await page("0");
+  };
+  /**
+   * A pane command as the workspace's key runs it (`<D-q>` and a key: the
+   * Editor has no window keys of its own), once the page has heard where
+   * the keyboard went.
+   */
+  const pane = async (...words) => {
+    await workspaceTree.act(words);
+    const { active, tabs } = workspaceTree.layout;
+    await until(`the page heard pane ${words.join(" ")}`, async () => {
+      const heard = await probe("tabs()");
+      return (
+        heard.active === active &&
+        heard.tabs[active]?.focused === tabs[active].focused
+      );
+    });
+  };
+  const probe = async (call) => {
+    const got = await page(`(async () => {
+      try { return { value: await window.devhubEditorProbe.${call} }; }
+      catch (error) { return { thrown: String(error?.stack ?? error) }; }
+    })()`);
+    if ("thrown" in got) throw new Error(`${call} threw: ${got.thrown}`);
+    return got.value;
+  };
   /**
    * Wear a theme as DevHub does: the Editor's theme and the window's
    * palette, both from it, so the page's tokens are the theme's too.
@@ -1007,6 +1091,9 @@ async function main() {
       win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
     });
     await sleep(40);
+    // A window key's pane command answered, as the person sees it before
+    // the next key (which would be held until then).
+    await probe("paneSettled()");
   }
 
   /** Count every event that reaches Monaco's textarea itself. */
@@ -1019,6 +1106,22 @@ async function main() {
   })()`;
   const reached = () => page("window.reached");
   const RESET = `Object.keys(window.reached).forEach((k) => { window.reached[k] = 0; })`;
+  /**
+   * An empty Editor, as a test starts from: `:qa!` closes every window
+   * (its buffers dropped where modified), and the person shows the Editor
+   * again: one window, on a new empty buffer.
+   */
+  const emptied = async () => {
+    if ((await probe("session()")).windows > 0) await probe(`ex("qa!")`);
+    await until(
+      "every window closed",
+      async () => (await probe("session()")).windows === 0,
+    );
+    await workspaceTree.showEditor();
+    await until("the Editor shown again", async () =>
+      (await probe("windows()")).some((one) => one.current),
+    );
+  };
 
   await win.loadURL(`${SHELL_ORIGIN}/test/editor/page.html`);
   // A page that never mounts says why: what it raised, logged or failed to load.
@@ -1140,12 +1243,18 @@ async function main() {
       for (const k of ["f", "a", "d", "h"]) {
         await key(k, [modifier]);
         if (modifier !== "meta" || k !== "f") continue;
-        // `<D-f>` is `/`: the search line, which owns the keys until it is
-        // closed (`docs/keybindings.md` "It owns the keys"); `<C-c>` closes
-        // it, and the keys after are the engine's again.
-        assert.equal((await probe("cmdline()")).awaited, "/");
-        await key("c", ["control"]);
-        assert.equal((await probe("cmdline()")).awaited, null);
+        // `<D-f>` in normal mode is the page's: live grep in the picker,
+        // which owns the keys until it is closed; `<Esc>` closes it, and
+        // the keys after are the engine's again.
+        await until(
+          "<D-f>: the grep picker",
+          async () => (await probe("picker()"))?.source === "grep",
+        );
+        await key("Escape");
+        await until(
+          "the picker closed",
+          async () => (await probe("picker()")) === undefined,
+        );
       }
     }
     await key("F1");
@@ -1787,37 +1896,56 @@ async function main() {
 
   // ---- the session: windows, tab pages, the theme, the shared registers ------
 
-  await test("two windows of a :vs side by side, each its own editor, the keys the current one's", async () => {
+  await test("two windows of a :vs side by side, each its own editor at its place, the keys the current one's", async () => {
     await page(RESET);
     await probe("layout(1000, 700)");
     await probe(`setValue("one\\ntwo\\n")`);
     await probe(`split("left")`);
-    const windows = await probe("windows()");
+    // The split is the tree's: one pane command, its new place the window.
+    assert.deepEqual(workspaceTree.commands.at(-1).words.slice(0, 2), [
+      "split",
+      "left",
+    ]);
+    const windows = (await probe("windows()")).sort(
+      (a, b) => a.editor.x - b.editor.x,
+    );
     assert.equal(windows.length, 2);
     const [left, right] = windows;
     assert.equal(left.current, true);
     assert.ok(left.editor.x + left.editor.width < right.editor.x);
-    assert.equal(right.editor.x + right.editor.width, 1000);
+    assert.ok(right.editor.x + right.editor.width <= 1000);
+    // Each window is drawn at its place's slot: the slots the tree laid.
+    const slots =
+      await page(`[...document.querySelectorAll(".editor-test-place")].map((place) => {
+      const r = place.getBoundingClientRect();
+      return { x: r.x, width: r.width, frames: place.querySelectorAll(".devhub-editor-frame").length };
+    })`);
+    assert.equal(slots.length, 2);
+    assert.deepEqual(
+      slots.map((one) => one.frames),
+      [1, 1],
+    );
     assert.equal(
       await page(`document.querySelectorAll(".monaco-editor").length`),
       2,
     );
+    // One path line per window and no status line in any: the window's
+    // one status bar shows the current window's items. No title of the
+    // page's own (the tree draws the places' titles).
     assert.equal(
-      await page(`document.querySelectorAll(".devhub-editor-title").length`),
+      await page(`document.querySelectorAll(".devhub-editor-path").length`),
       2,
     );
-    // one status bar for the page, in the UI font
     assert.equal(
       await page(
-        `document.querySelectorAll(".devhub-editor-statusbar").length`,
+        `document.querySelectorAll(${JSON.stringify(STATUS_ITEMS)} + ' [data-item="editor.mode"]').length`,
       ),
       1,
     );
-    assert.doesNotMatch(
-      await page(
-        `getComputedStyle(document.querySelector(".devhub-editor-statusbar")).fontFamily`,
-      ),
-      /monospace/u,
+    assert.equal((await statusItem("editor.mode")).text, "ノーマル");
+    assert.equal(
+      await page(`document.querySelectorAll(".devhub-editor-title").length`),
+      0,
     );
     // One buffer, two windows: both show its text.
     assert.equal(left.value, "one\ntwo\n");
@@ -1832,123 +1960,91 @@ async function main() {
     await noLeak("two windows");
   });
 
-  await test("a tab strip, one tab per tab page; coming back restores the page's windows", async () => {
+  // The Editor has no window keys of its own (`<C-w>` is free there, the
+  // workspace's `<D-q>` keys move between panes): the move is the tree's
+  // `pane focus`, as the key runs it.
+  await test("latency: pane focus right and left between two editor windows, from the command to the frame that draws the other window current", async () => {
+    await probe(`split("right")`);
+    await until(
+      "two windows",
+      async () => (await probe("windows()")).length === 2,
+    );
+    const currentId = () =>
+      probe("windows()").then((all) => all.find((one) => one.current)?.window);
+    // In the page: from the call (made as the command is sent) to the first
+    // frame whose callback sees the other window current (the frame that
+    // paints it).
+    await page(`(() => {
+      window.latencyRun = (target) => new Promise((resolve) => {
+        const start = performance.now();
+        const frame = () => {
+          const now = performance.now();
+          const current = window.devhubEditorProbe.windows().find((one) => one.current)?.window;
+          if (current === target) resolve(now - start);
+          else if (now - start > 2000) resolve(-1);
+          else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      });
+    })()`);
+    const times = [];
+    for (let i = 0; i < 20; i++) {
+      const from = await currentId();
+      const all = await probe("windows()");
+      const there = all.find((one) => one.window !== from);
+      const here = all.find((one) => one.window === from);
+      const target = there.window;
+      const direction = there.editor.x > here.editor.x ? "right" : "left";
+      const measured = page(`window.latencyRun(${JSON.stringify(target)})`);
+      await workspaceTree.act(["focus", direction]);
+      times.push(await measured);
+      await sleep(120);
+    }
+    const sorted = [...times].sort((a, b) => a - b);
+    console.log(
+      `# latency pane focus right/left: median ${sorted[10].toFixed(1)} ms, max ${sorted.at(-1).toFixed(1)} ms, all ${times.map((t) => t.toFixed(1)).join(" ")}`,
+    );
+    assert.ok(sorted[0] >= 0, "every switch was drawn");
+    await probe("close()");
+  });
+
+  await test("tab pages are the tree's: a new one, and coming back shows the first's windows again", async () => {
     await probe(`split("above")`);
     await probe("tabNew()");
-    assert.deepEqual(
-      (await probe("tabs()")).map((tab) => [
-        tab.label,
-        tab.windows,
-        tab.current,
-      ]),
-      [
-        ["[無名]", 2, false],
-        ["[無名]", 1, true],
-      ],
-    );
-    assert.equal(
-      await page(`document.querySelectorAll(".devhub-tab").length === 2`),
-      true,
-    );
+    const shape = async () =>
+      (await probe("tabs()")).tabs.map(
+        (tab) => tab.panes.filter((pane) => pane.of === "editor").length,
+      );
+    assert.deepEqual(await shape(), [2, 1]);
+    assert.equal((await probe("session()")).currentTab, 1);
     assert.equal(
       await page(`document.querySelectorAll(".monaco-editor").length`),
       1,
     );
     assert.equal(await probe("value()"), "");
+    assert.equal(await probe("currentFocused()"), true);
     await probe("nextTab()");
+    assert.equal((await probe("session()")).currentTab, 0);
     assert.equal(
       await page(`document.querySelectorAll(".monaco-editor").length`),
       2,
     );
     assert.equal(await probe("value()"), "one\none\ntwo\n");
-    // The pointer: a press on a tab goes to its tab page, one on its close
-    // button is :tabclose; the editor keeps the keys either way.
-    const centre = (selector) =>
-      page(`(() => {
-        const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-      })()`);
-    const press = async (at) => {
-      await mouse("mouseDown", at);
-      await mouse("mouseUp", at);
-    };
-    await press(await centre(".devhub-tab:nth-child(2) .devhub-tab-label"));
-    assert.equal((await probe("session()")).currentTab, 1);
     assert.equal(await probe("currentFocused()"), true);
-    await press(await centre(".devhub-tab:nth-child(2) .devhub-tab-close"));
-    assert.equal((await probe("session()")).tabs, 1);
-    assert.equal(await probe("currentFocused()"), true);
-    assert.equal(await probe("value()"), "one\none\ntwo\n");
-    // as it was: a second tab page, the first current
-    await probe("tabNew()");
-    await probe("nextTab()");
     assert.deepEqual(await probe("errors()"), []);
+    assert.deepEqual(workspaceTree.anomalies, []);
   });
 
-  await test("the pointer on the chrome: a border dragged and double-clicked, the strip's new tab page, a scrollbar, a tab closed by the middle button with a question, a tab dragged", async () => {
-    // As the test before left it: two tab pages, the first current, its
-    // two windows one above the other.
+  await test("a window's scrollbar takes the pointer: a press in its track pages, its slider dragged", async () => {
+    // In a tab page of its own, closed after: the test after starts where
+    // the test before left it.
+    await probe("tabNew()");
     const rectOf = (selector, i = 0) =>
       page(`(() => {
         const r = document.querySelectorAll(${JSON.stringify(selector)})[${String(i)}]?.getBoundingClientRect();
         return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
       })()`);
     const centreOf = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
-    const twice = async (at) => {
-      await mouse("mouseDown", at, [], 1);
-      await mouse("mouseUp", at, [], 1);
-      await mouse("mouseDown", at, [], 2);
-      await mouse("mouseUp", at, [], 2);
-    };
-    const heights = async () =>
-      (await probe("geometry()")).map((g) => g.frame.height);
-    // the border: a sash across it, with the resize pointer
-    assert.equal(
-      await page(`document.querySelectorAll(".devhub-editor-sash").length`),
-      1,
-    );
-    assert.equal(
-      await page(
-        `getComputedStyle(document.querySelector(".devhub-editor-sash")).cursor`,
-      ),
-      "row-resize",
-    );
-    const [top0, bottom0] = await heights();
-    const from = centreOf(await rectOf(".devhub-editor-sash"));
-    const to = { x: from.x, y: from.y + 80 };
-    await mouse("mouseDown", from);
-    await mouse("mouseMove", { x: from.x, y: from.y + 40 }, ["leftButtonDown"]);
-    await mouse("mouseMove", to, ["leftButtonDown"]);
-    await mouse("mouseUp", to);
-    const [top1, bottom1] = await heights();
-    assert.ok(top1 >= top0 + 60, `${String(top0)} → ${String(top1)}`);
-    assert.equal(top1 + bottom1, top0 + bottom0);
-    assert.equal(await probe("currentFocused()"), true);
-    // double-clicked: equal again (CTRL-W =)
-    await twice(centreOf(await rectOf(".devhub-editor-sash")));
-    const [top2, bottom2] = await heights();
-    assert.ok(
-      Math.abs(top2 - bottom2) <= 30,
-      `${String(top2)} / ${String(bottom2)}`,
-    );
-    assert.equal(await probe("currentFocused()"), true);
-
-    // a double-click on the strip's empty part: a new tab page at the end
-    const strip = await rectOf(".devhub-tabs");
-    const last = await rectOf(".devhub-tab", 1);
-    const empty = {
-      x: last.x + last.width + 40,
-      y: strip.y + strip.height / 2,
-    };
-    assert.ok(empty.x < strip.x + strip.width);
-    await twice(empty);
-    assert.deepEqual(await probe("session()"), {
-      windows: 4,
-      tabs: 3,
-      currentTab: 2,
-    });
-    assert.equal(await probe("currentFocused()"), true);
-
     // the scrollbar: over the text at the window's right edge, 10px wide;
     // a press in its track below the slider pages down
     await probe(
@@ -1993,94 +2089,19 @@ async function main() {
     await press("mouseMove", { x: grip.x, y: grip.y + 60 }, ["leftButtonDown"]);
     await press("mouseUp", { x: grip.x, y: grip.y + 60 });
     await until("dragged", async () => (await probe("scrollTop()")) > paged);
-
-    // its buffer changed, the middle button on its tab: a question that
-    // stays until it is answered; 破棄して閉じる closes it. Text selected
-    // by a drag first (X's primary selection on Linux): the middle button
-    // on the strip pastes none of it.
-    const dragLine = await page(`(() => {
-      const lines = [...document.querySelectorAll(".monaco-editor .view-line")]
-        .map((one) => one.getBoundingClientRect())
-        .filter((r) => r.width > 40 && r.height > 0);
-      const r = lines[0];
-      return r ? { x: r.x, y: r.y + r.height / 2, width: r.width } : null;
-    })()`);
-    assert.ok(dragLine, "a line of text on screen");
-    await mouse("mouseDown", { x: dragLine.x + 2, y: dragLine.y });
-    await mouse("mouseMove", { x: dragLine.x + 20, y: dragLine.y }, [
-      "leftButtonDown",
-    ]);
-    await mouse(
-      "mouseMove",
-      { x: dragLine.x + dragLine.width - 2, y: dragLine.y },
-      ["leftButtonDown"],
-    );
-    await mouse("mouseUp", {
-      x: dragLine.x + dragLine.width - 2,
-      y: dragLine.y,
-    });
-    await until("the drag's visual mode", async () =>
-      (await probe("mode()")).startsWith("visual"),
-    );
-    await key("Escape");
-    await key("i");
-    await key("x");
-    await key("Escape");
-    const unpasted = await probe("value()");
-    const before = notices.length;
-    const third = centreOf(await rectOf(".devhub-tab-label", 2));
-    await mouse("mouseDown", third, [], 1, "middle");
-    await mouse("mouseUp", third, [], 1, "middle");
-    await until("the question", async () =>
-      notices
-        .slice(before)
-        .some((one) => /に保存していない変更があります$/u.test(one.summary)),
-    );
-    await sleep(200);
-    assert.equal(await probe("value()"), unpasted);
-    const asked = notices
-      .slice(before)
-      .find((one) => /に保存していない変更があります$/u.test(one.summary));
-    assert.equal(asked.stays, true);
-    assert.deepEqual(asked.actions, ["保存して閉じる", "破棄して閉じる"]);
-    assert.equal((await probe("session()")).tabs, 3);
-    pressNotice(asked, 1);
-    await until("closed", async () => (await probe("session()")).tabs === 2);
-    assert.equal(openNotice(asked.key), undefined);
-
-    // a tab dragged past the other moves its tab page (:tabmove), and back
-    await probe("nextTab()");
-    assert.equal((await probe("session()")).currentTab, 0);
-    const ids = async () => (await probe("tabs()")).map((tab) => tab.id);
-    const order = await ids();
-    const dragTab = async (fromIndex, toX) => {
-      const at = centreOf(await rectOf(".devhub-tab", fromIndex));
-      await mouse("mouseDown", at);
-      await mouse("mouseMove", { x: at.x + (toX > at.x ? 10 : -10), y: at.y }, [
-        "leftButtonDown",
-      ]);
-      await mouse("mouseMove", { x: toX, y: at.y }, ["leftButtonDown"]);
-      await mouse("mouseUp", { x: toX, y: at.y });
-    };
-    const second = await rectOf(".devhub-tab", 1);
-    await dragTab(0, second.x + second.width - 4);
-    assert.deepEqual(await ids(), [order[1], order[0]]);
-    assert.equal((await probe("session()")).currentTab, 1);
-    const first = await rectOf(".devhub-tab", 0);
-    await dragTab(1, first.x + 4);
-    assert.deepEqual(await ids(), order);
-    assert.equal((await probe("session()")).currentTab, 0);
     assert.equal(await probe("currentFocused()"), true);
     assert.deepEqual(await probe("errors()"), []);
+    await probe(`ex("q!")`);
+    await probe(`ex("tabfirst")`);
+    assert.equal((await probe("session()")).currentTab, 0);
   });
 
-  await test("a key that changes the session: gt and CTRL-^ from inside a command", async () => {
+  await test("a change of the session: :tabnext (the Editor has no gt), and CTRL-^ from inside a command", async () => {
     await page(RESET);
     const editors = () =>
       page(`document.querySelectorAll(".monaco-editor").length`);
     assert.equal((await probe("session()")).currentTab, 0);
-    await probe(`key("g")`);
-    await probe(`key("t")`);
+    await probe(`ex("tabnext")`);
     assert.equal((await probe("session()")).currentTab, 1);
     assert.equal(await editors(), 1);
     // The keys follow the current window.
@@ -2090,8 +2111,7 @@ async function main() {
     await probe(`key("<C-^>")`);
     assert.equal(await probe("value()"), "one\none\ntwo\n");
     assert.equal(await probe("currentFocused()"), true);
-    await probe(`key("g")`);
-    await probe(`key("T")`);
+    await probe(`ex("tabprevious")`);
     assert.equal((await probe("session()")).currentTab, 0);
     assert.equal(await editors(), 2);
     assert.equal(await probe("currentFocused()"), true);
@@ -2102,6 +2122,8 @@ async function main() {
   await test("a file: read, written at its hash, reloaded, a conflict, deleted", async () => {
     const path = join(scratch, "notes.txt");
     writeFileSync(path, "one\ntwo\n");
+    // What the tests before this one were told is theirs.
+    const saidBefore = notices.length;
     const value = () => probe("value()");
     const message = () => probe("message()");
     await probe(`open(${JSON.stringify(path)})`);
@@ -2119,10 +2141,17 @@ async function main() {
     );
     await probe(`ex("w")`);
     await until("the write", () => readFileSync(path, "utf8") === "ne\ntwo\n");
-    await until("the written message", async () =>
-      /^"[^"]*notes\.txt" 2L, 7B 書込み$/u.test((await message()) ?? ""),
+    // A write says nothing: the buffer is no longer modified.
+    await until(
+      "the buffer saved",
+      async () => !(await probe("buffer()")).modified,
     );
-    assert.equal((await probe("buffer()")).modified, false);
+    assert.equal(writes.at(-1).bytes, 7);
+    // Nothing is said of a write the person asked for and sees done.
+    assert.deepEqual(
+      notices.slice(saidBefore).filter((one) => one.level === "info"),
+      [],
+    );
     assert.equal(
       modifiedNames.at(-1).some((name) => name.endsWith("notes.txt")),
       false,
@@ -2131,7 +2160,11 @@ async function main() {
     // Unmodified: reloaded at once, one undo step.
     writeFileSync(path, "ne\nTWO\nthree\n");
     await until("the reload", async () => (await value()) === "ne\nTWO\nthree");
-    assert.match(await message(), /^"[^"]*notes\.txt" を再読込しました$/u);
+    // A reload says nothing: the text is on screen.
+    assert.deepEqual(
+      notices.slice(saidBefore).filter((one) => one.level === "info"),
+      [],
+    );
     assert.equal((await probe("buffer()")).modified, false);
     await probe(`key("u")`);
     assert.equal(await value(), "ne\ntwo");
@@ -2158,10 +2191,10 @@ async function main() {
     // The status bar marks it, in the warning role.
     await until(
       "the status bar's conflict flag, in the warning role",
-      async () =>
-        (await page(
-          `document.querySelector(".devhub-editor-statusbar-flag[data-warn]")?.textContent ?? null`,
-        )) === "競合",
+      async () => {
+        const flags = await statusItem("editor.flags");
+        return flags?.tone === "warning" && /競合/u.test(flags.text);
+      },
     );
     const beforeWrite = notices.length;
     await probe(`ex("w")`);
@@ -2287,8 +2320,9 @@ async function main() {
       "the write",
       () => readFileSync(path, "utf8") === `${ten}eleven\n`,
     );
-    await until("the written message", async () =>
-      /ten\.txt" 11L, \d+B 書込み$/u.test((await message()) ?? ""),
+    await until(
+      "the buffer saved",
+      async () => !(await probe("buffer()")).modified,
     );
 
     // A file read without one is written with one (editor.fix_end_of_line),
@@ -2304,10 +2338,10 @@ async function main() {
       ),
     );
     await probe(`ex("set editor.fix_end_of_line false")`);
+    const beforeBare = writes.length;
     await probe(`ex("w")`);
-    await until("[noeol]", async () =>
-      /bare\.txt" \[noeol\] 2L, 3B 書込み$/u.test((await message()) ?? ""),
-    );
+    await until("bare.txt written", () => writes.length > beforeBare);
+    assert.equal(writes.at(-1).bytes, 3);
     assert.equal(readFileSync(bare, "utf8"), "a\nb");
     await probe(`ex("set editor.fix_end_of_line true")`);
     await probe(`ex("w")`);
@@ -2324,29 +2358,29 @@ async function main() {
     writeFileSync(inside, "127.0.0.1 localhost\n");
     // The machine's /etc/hosts is not it: nothing of it is read here.
     const value = () => probe("value()");
-    const message = () => probe("message()");
     await probe(`ex("tabe container:/etc/hosts")`);
     await until(
       "the container file's text",
       async () => (await value()) === "127.0.0.1 localhost",
     );
-    await until("the marks", async () =>
-      (
-        await page(
-          `document.querySelector(".devhub-editor-statusbar-name")?.textContent`,
-        )
-      )?.startsWith("api:/etc/hosts"),
-    );
-    const tab = await page(
-      `[...document.querySelectorAll(".devhub-tab")].find((t) => t.getAttribute("aria-selected") === "true").textContent`,
-    );
-    assert.match(tab, /hosts\[コンテナ\]/u);
-    assert.match(
-      await page(
-        `document.querySelector(".devhub-editor-statusbar-name").textContent`,
+    // The name is the window's path line's; what holds of it, the bar's.
+    await until("the marks", () =>
+      page(
+        `[...document.querySelectorAll(".devhub-editor-path")].some((line) => line.title.startsWith("api:/etc/hosts"))`,
       ),
-      /コンテナ/u,
     );
+    // Its place is named for the tree's title and tab as a container's.
+    const focusedLabel = () => {
+      const shown = workspaceTree.layout?.tabs[workspaceTree.layout.active];
+      return shown === undefined
+        ? undefined
+        : workspaceTree.labels[shown.focused];
+    };
+    await until(
+      "the place's label",
+      () => focusedLabel() === "[コンテナ] /etc/hosts",
+    );
+    assert.match((await statusItem("editor.flags")).text, /コンテナ/u);
     // Changed in the container: reloaded, as a machine file is.
     writeFileSync(inside, "127.0.0.1 localhost api\n");
     await until(
@@ -2359,12 +2393,11 @@ async function main() {
       "the write in the container",
       () => readFileSync(inside, "utf8") === "27.0.0.1 localhost api\n",
     );
-    // The file is written before the page hears that it was: until then
-    // its message is still the reload's.
-    await until("the write said", async () =>
-      (await message()).endsWith(" 書込み"),
+    await until(
+      "the buffer saved",
+      async () => !(await probe("buffer()")).modified,
     );
-    assert.match(await message(), /^"container:\/etc\/hosts" 1L, 23B 書込み$/u);
+    assert.equal(writes.at(-1).bytes, 23);
     await probe(`ex("tabclose")`);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -2374,7 +2407,6 @@ async function main() {
     const other = join(scratch, "files-b.txt");
     writeFileSync(path, "one\ntwo\n");
     const value = () => probe("value()");
-    const message = () => probe("message()");
     await probe(`ex("e ${path}")`);
     await until("the file's text", async () => (await value()) === "one\ntwo");
     // :w {file}: a copy, this buffer is not saved by it.
@@ -2384,7 +2416,10 @@ async function main() {
       "the copy",
       () => existsSync(other) && readFileSync(other, "utf8") === "ne\ntwo\n",
     );
-    assert.match(await message(), /files-b\.txt" \[New\] 2L, 7B 書込み$/u);
+    assert.deepEqual(
+      { created: writes.at(-1).created, bytes: writes.at(-1).bytes },
+      { created: true, bytes: 7 },
+    );
     assert.equal((await probe("buffer()")).modified, true);
     assert.equal(readFileSync(path, "utf8"), "one\ntwo\n");
     // The file is there: asked, as Save As asks; 上書き overwrites.
@@ -2394,11 +2429,11 @@ async function main() {
     await until("the question", () =>
       notices
         .slice(beforeExists)
-        .some((one) => /files-b\.txt は既にあります$/u.test(one.summary)),
+        .some((one) => /files-b\.txt は既にあります。$/u.test(one.summary)),
     );
     const exists = notices
       .slice(beforeExists)
-      .find((one) => /files-b\.txt は既にあります$/u.test(one.summary));
+      .find((one) => /files-b\.txt は既にあります。$/u.test(one.summary));
     assert.equal(exists.key, undefined);
     assert.deepEqual(exists.actions, ["上書き"]);
     assert.equal(readFileSync(other, "utf8"), "theirs\n");
@@ -2426,7 +2461,7 @@ async function main() {
     await until("the missing file's notice", () =>
       notices
         .slice(beforeNope)
-        .some((one) => /nope\.txt はありません$/u.test(one.summary)),
+        .some((one) => /nope\.txt はありません。$/u.test(one.summary)),
     );
     // :sav: the buffer is that file, saved.
     const saved = join(scratch, "files-c.txt");
@@ -2470,22 +2505,23 @@ async function main() {
     // a line that says nothing leaves nothing: what was typed is not echoed
     line = await probe("cmdline()");
     assert.equal(line.awaited, null);
-    assert.equal(line.row, "");
     assert.equal(await probe("currentFocused()"), true);
     // the lines run before are the lines above: <Up> is the one before;
     // CTRL-W and CTRL-U edit as in insert mode; <Esc> is normal mode, and
     // <Esc> there leaves
     await type(":");
     await key("Up");
+    // chosen in the list under the line, typed text as it was; <Tab> puts
+    // the chosen row in the line
+    assert.equal((await probe("cmdline()")).value, "");
+    await key("Tab");
     assert.equal((await probe("cmdline()")).value, "3");
     await key("End");
     await type(" foo");
     await key("w", ["control"]);
     assert.equal((await probe("cmdline()")).value, "3 ");
-    // CTRL-U deletes what this insert typed, and then the rest before the
-    // cursor (Vim's i_CTRL-U)
-    await key("u", ["control"]);
-    assert.equal((await probe("cmdline()")).value, "3");
+    // CTRL-U deletes what is before the cursor: the row <Tab> put in the
+    // line is this insert's own text, as what was typed after it
     await key("u", ["control"]);
     assert.equal((await probe("cmdline()")).value, "");
     await key("Escape");
@@ -2527,7 +2563,6 @@ async function main() {
     assert.equal(line.value, "frob");
     assert.equal(line.focused, true);
     assert.equal(line.note, "そのコマンドはありません: frob");
-    assert.equal(line.row, "");
     assert.deepEqual(notices.slice(beforeFrob), []);
     // the line edited: the note is about another text, and goes
     await type("x");
@@ -2568,7 +2603,6 @@ async function main() {
     await type("/needle");
     await key("Enter");
     assert.deepEqual((await probe("cursors()")).cursors, [[151, 1, 151, 1]]);
-    assert.equal((await probe("cmdline()")).row, "");
   });
 
   await test("a search says what it finds in its field (3/17, 0/0); finding nothing says nothing else", async () => {
@@ -2590,13 +2624,11 @@ async function main() {
     await key("Enter");
     line = await probe("cmdline()");
     assert.equal(line.awaited, null);
-    assert.equal(line.row, "");
     assert.equal(line.float, null);
     assert.deepEqual((await probe("cursors()")).cursors, [[1, 1, 1, 1]]);
     // n with no match: nothing moves, nothing is said.
     await key("n");
     line = await probe("cmdline()");
-    assert.equal(line.row, "");
     assert.equal(line.float, null);
     assert.deepEqual((await probe("cursors()")).cursors, [[1, 1, 1, 1]]);
     // A pattern that does not compile: said in the field.
@@ -2611,7 +2643,6 @@ async function main() {
     await key("'");
     await key("z");
     line = await probe("cmdline()");
-    assert.equal(line.row, "");
     assert.equal(line.float, null);
     assert.deepEqual(notices.slice(beforeSearch), []);
     assert.deepEqual(await probe("errors()"), []);
@@ -2699,8 +2730,7 @@ async function main() {
     assert.deepEqual(await here(), before.where);
     assert.deepEqual(await probe("cursors()"), before.cursors);
     // The person goes there with the window commands: it is a buffer.
-    await key("w", ["control"]);
-    await key("j");
+    await pane("go", "down");
     const there = await probe("where()");
     assert.equal(there.name, ":jumps");
     assert.equal(there.readOnly, true);
@@ -2730,24 +2760,39 @@ async function main() {
     );
     await type("u");
     assert.equal(await probe("value()"), mine);
-    // One line stays on the message line: no window.
+    // One line is an info notice: no window.
     await type(":=");
     await key("Enter");
     assert.equal((await probe("windows()")).length, windowsBefore);
+    await until("the line count as an info notice", () =>
+      notices.some(
+        (one) => one.level === "info" && /^全 \d+ 行$/u.test(one.summary),
+      ),
+    );
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("each window's editor fills its frame: no band under its title", async () => {
+  await test("each window's editor fills its frame under its path line: no band, no status line", async () => {
     await probe("layout(innerWidth, innerHeight)");
     await probe(`split("left")`);
     for (const g of await probe("geometry()")) {
-      assert.deepEqual(g.host, g.frame);
-      assert.deepEqual(g.monaco, g.frame);
+      // its path line across the frame's top, the editor right under it
+      assert.deepEqual(
+        { x: g.path.x, y: g.path.y, width: g.path.width },
+        { x: g.frame.x, y: g.frame.y, width: g.frame.width },
+      );
+      assert.ok(g.path.height > 0);
+      assert.deepEqual(
+        { x: g.host.x, y: g.host.y, width: g.host.width },
+        { x: g.frame.x, y: g.path.y + g.path.height, width: g.frame.width },
+      );
+      assert.deepEqual(g.monaco, g.host);
       assert.deepEqual(g.layout, {
-        width: g.frame.width,
-        height: g.frame.height,
+        width: g.host.width,
+        height: g.host.height,
       });
-      assert.equal(g.title.y + g.title.height, g.frame.y);
+      // to the frame's foot: the window has no status line of its own
+      assert.equal(g.host.y + g.host.height, g.frame.y + g.frame.height);
     }
     // no band for a scrollbar either: a window's scrollbar is drawn over
     // its text, at its right edge, 10px wide
@@ -2818,6 +2863,8 @@ async function main() {
     for (let i = 0; i < 8 && (await value()) !== "hello"; i++)
       await probe("nextTab()");
 
+    // The tree's tabs, which the page's windows are places of again after.
+    const tabsBefore = (await probe("session()")).tabs;
     // DevHub is gone a while: an Agent edits agent.txt meanwhile.
     writeFileSync(agent, "an Agent's\n");
     restarting = true;
@@ -2831,7 +2878,7 @@ async function main() {
     win.webContents.focus();
 
     // The untitled buffer: its text, modified; undo goes back to empty.
-    assert.equal((await probe("session()")).tabs, 4);
+    assert.equal((await probe("session()")).tabs, tabsBefore);
     assert.equal(await value(), "hello");
     assert.equal((await probe("buffer()")).modified, true);
     await until("the conflict's notice for agent.txt", () =>
@@ -2907,11 +2954,11 @@ async function main() {
       `document.querySelector(".devhub-picker-preview .view-lines")?.textContent.replaceAll("\\u00a0", " ") ?? ""`,
     );
 
-  await test("files: <C-e> lists the folder, typing ranks it, the preview shows the file, <CR> opens it", async () => {
+  await test("files: <D-e> lists the folder, typing ranks it, the preview shows the file, <CR> opens it", async () => {
     try {
       const windows = await textareas();
       await key("Escape");
-      await key("e", ["control"]);
+      await key("e", ["meta"]);
       await until("the files listed", async () => {
         const p = await picker();
         return p?.source === "files" && !p.status.loading;
@@ -2955,9 +3002,9 @@ async function main() {
     }
   });
 
-  await test("the picker's keys: <C-n> <C-p> move, <C-w> edits the query, <Esc> closes, <C-s> resumes it", async () => {
+  await test("the picker's keys: <C-n> <C-p> move, <C-w> edits the query, <Esc> closes, <D-s> resumes it", async () => {
     try {
-      await key("e", ["control"]);
+      await key("e", ["meta"]);
       await until("the files listed", async () => {
         const p = await picker();
         return p?.source === "files" && !p.status.loading;
@@ -2979,7 +3026,7 @@ async function main() {
       const chosen = (await picker()).rows[1];
       await key("Escape");
       assert.equal(await picker(), undefined);
-      await key("s", ["control"]);
+      await key("s", ["meta"]);
       p = await picker();
       assert.equal(p.source, "files");
       assert.equal(p.query, "ed ");
@@ -2990,13 +3037,13 @@ async function main() {
     }
   });
 
-  await test("buffers: <C-t> lists them, the alternate first; <C-v> opens one in a split", async () => {
+  await test("buffers: <D-t> lists them, the alternate first; <D-CR> opens one in a split", async () => {
     try {
       await probe(`open("/work/README.md")`);
       await until("README open", async () =>
         (await probe("value()")).includes("A folder to search"),
       );
-      await key("t", ["control"]);
+      await key("t", ["meta"]);
       let p = await picker();
       assert.equal(p.source, "buffers");
       // the alternate (fuzzy.ts) first, the current one (README.md) last
@@ -3006,7 +3053,7 @@ async function main() {
       assert.equal(names[0], "fuzzy.ts");
       assert.equal(names.at(-1), "README.md");
       const before = (await probe("session()")).windows;
-      await key("v", ["control"]);
+      await key("Enter", ["meta"]);
       assert.equal(await picker(), undefined);
       await until(
         "a split",
@@ -3025,9 +3072,9 @@ async function main() {
     }
   });
 
-  await test("live grep: <C-f> searches as the query changes, <CR> opens at the match", async () => {
+  await test("live grep: <D-f> searches as the query changes, <CR> opens at the match", async () => {
     try {
-      await key("f", ["control"]);
+      await key("f", ["meta"]);
       let p = await picker();
       assert.equal(p.source, "grep");
       assert.equal(p.count, 0);
@@ -3075,11 +3122,11 @@ async function main() {
     }
   });
 
-  await test("live grep: `pattern -- -g glob`, and <C-q> sends it to a result list where <CR> jumps", async () => {
+  await test("live grep: `pattern -- -g glob`, and <D-l> sends it to a result list where <CR> jumps", async () => {
     try {
       const windows = (await probe("session()")).windows;
       const origin = (await probe("where()")).path;
-      await key("f", ["control"]);
+      await key("f", ["meta"]);
       await type("a -- -g *.md");
       await until("the grep's rows", async () => {
         const now = await picker();
@@ -3093,7 +3140,7 @@ async function main() {
         ),
         true,
       );
-      await key("q", ["control"]);
+      await key("l", ["meta"]);
       assert.equal(await picker(), undefined);
       await until(
         "the result list",
@@ -3159,8 +3206,7 @@ async function main() {
       await key("g");
       await key("g");
       assert.deepEqual((await probe("where()")).cursor, [1, 1]);
-      await key("w", ["control"]);
-      await key("j");
+      await pane("go", "down");
       assert.equal((await probe("where()")).kind, "list");
       await key("Enter");
       await until("the match again, in the window that showed it", async () => {
@@ -3171,8 +3217,7 @@ async function main() {
       assert.deepEqual((await probe("where()")).cursor, [1, 1]);
       assert.equal((await probe("where()")).path, `/work/${path}`);
       // The list stays, below; close it.
-      await key("w", ["control"]);
-      await key("j");
+      await pane("go", "down");
       assert.equal((await probe("where()")).readOnly, true);
       await probe("close()");
       assert.deepEqual(await probe("errors()"), []);
@@ -3181,7 +3226,7 @@ async function main() {
     }
   });
 
-  await test("the file tree: <C-b>, its keys, opening a file, CTRL-W h and l, create, rename, delete", async () => {
+  await test("the file tree: shown by the workspace (<D-q>b), its keys, opening a file, pane focus left and right, create, rename, delete", async () => {
     const root = mkdtempSync(join(scratch, "tree-"));
     mkdirSync(join(root, "src"));
     writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
@@ -3191,7 +3236,7 @@ async function main() {
     const focusedEditor = () => probe("currentFocused()");
     await probe(`treeRoot(${JSON.stringify(root)})`);
     assert.equal((await tree()).open, false);
-    await key("b", ["control"]);
+    await workspaceTree.toggleFileTree();
     await until(
       "the tree listed",
       async () => (await tree()).rows.length === 3,
@@ -3200,9 +3245,16 @@ async function main() {
     assert.equal(t.open, true);
     assert.equal(t.focused, true);
     assert.deepEqual(t.rows, ["src", ".env", "README.md"]);
-    assert.ok(t.windowsLeft >= 120, "the windows are laid right of the tree");
-    assert.equal(Math.round(t.width), t.windowsLeft);
-    assert.deepEqual(treePlaces.at(-1), { open: true, width: 240 });
+    // Its window is a place of the tree, at the left edge at its width,
+    // and drawn there, left of the windows.
+    const [files, text] =
+      await page(`[...document.querySelectorAll(".editor-test-place")]
+      .map((place) => place.getBoundingClientRect())
+      .sort((a, b) => a.x - b.x)
+      .map((r) => ({ x: r.x, width: r.width }))`);
+    assert.ok(t.width >= 120, "the tree is as wide as its place");
+    assert.ok(Math.abs(files.width - t.width) <= 1);
+    assert.ok(text.x >= files.x + files.width);
     // l opens the folder, j l on the file opens it in the current window.
     await key("l");
     await until("src listed", async () => (await tree()).rows.length === 4);
@@ -3221,19 +3273,20 @@ async function main() {
     assert.equal(await probe("bufferPath()"), join(root, "src", "a.ts"));
     assert.equal((await tree()).focused, false);
     assert.equal(await focusedEditor(), true);
-    // CTRL-W h at the left edge: the tree; CTRL-W l: back.
-    await key("w", ["control"]);
-    await key("h");
+    // The pane at the left is the tree; the one at the right, back.
+    await workspaceTree.act(["focus", "left"]);
+    await until("the tree has the keys", async () => (await tree()).focused);
     t = await tree();
     assert.equal(t.focused, true);
     assert.equal(t.cursor, join(root, "src", "a.ts"));
-    await key("w", ["control"]);
-    await key("l");
-    assert.equal((await tree()).focused, false);
+    await workspaceTree.act(["focus", "right"]);
+    await until("the window has the keys", async () => !(await tree()).focused);
     assert.equal(await focusedEditor(), true);
-    // <C-b> again gives the open tree the keys.
-    await key("b", ["control"]);
-    assert.equal((await tree()).focused, true);
+    await workspaceTree.act(["focus", "left"]);
+    await until(
+      "the tree has the keys again",
+      async () => (await tree()).focused,
+    );
     // A file made on disk shows up (the open directories are followed).
     writeFileSync(join(root, "src", "z.ts"), "");
     await until("z.ts shown", async () =>
@@ -3263,8 +3316,10 @@ async function main() {
       (await tree()).rows.includes("  main.ts"),
     );
     assert.equal(treeAsked.at(-1).input.default, "a.ts");
-    assert.equal(await probe("bufferPath()"), join(root, "src", "main.ts"));
-    assert.equal((await probe("buffer()")).modified, false);
+    // (The tree's window is current: the buffer is seen in the list.)
+    const paths = (await probe("bufferPaths()")).map((one) => one.path);
+    assert.ok(paths.includes(join(root, "src", "main.ts")));
+    assert.ok(!paths.includes(join(root, "src", "a.ts")));
     // d asks, Cancel first; Delete deletes.
     await type("G");
     assert.equal((await tree()).cursor, join(root, "README.md"));
@@ -3281,13 +3336,14 @@ async function main() {
     );
     assert.equal(existsSync(join(root, "README.md")), false);
     assert.equal((await tree()).cursor, join(root, ".env"));
-    // q closes it; the windows have the page again, and the keys.
+    // q closes its window, its place with it; the keys are the window's again.
     await key("q");
-    t = await tree();
-    assert.equal(t.open, false);
-    assert.equal(t.windowsLeft, 0);
+    await until("the tree closed", async () => !(await tree()).open);
+    assert.equal(
+      await page(`document.querySelectorAll(".editor-test-place").length`),
+      1,
+    );
     assert.equal(await focusedEditor(), true);
-    assert.deepEqual(treePlaces.at(-1), { open: false, width: 240 });
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
     assert.deepEqual(failures, []);
@@ -3343,7 +3399,7 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("keys fed after a window change go on in the new window: :b N | %s, :sp | b M, a macro's <C-w>j dd", async () => {
+  await test("keys fed after a window change go on in the new window: :b N | %s, :sp | b M, a macro's window key (the person's binding) then dd", async () => {
     const value = () => probe("value()");
     const before = await probe("session()");
     await probe("tabNew()");
@@ -3368,25 +3424,32 @@ async function main() {
     assert.equal((await probe("where()")).number, m);
     assert.deepEqual((await probe("where()")).cursor, [2, 1]);
     assert.equal((await probe("session()")).windows, before.windows + 2);
-    // A macro: <C-w>j then dd, replayed, deletes in the lower window.
+    // A macro: the window above (the one split from: `:sp`'s is below)
+    // then dd, replayed, deletes there. The Editor has no window keys by
+    // default: these are the person's (`[[keybindings]]`, `action:windowUp`).
+    await bindKeys([
+      { keys: "<C-w>j", place: "normal", command: "action:windowDown" },
+      { keys: "<C-w>k", place: "normal", command: "action:windowUp" },
+    ]);
     await probe(`key("q")`);
     await probe(`key("a")`);
     await probe(`key("<C-w>")`);
-    await probe(`key("j")`);
+    await probe(`key("k")`);
     await probe(`key("d")`);
     await probe(`key("d")`);
     await probe(`key("q")`);
     assert.equal((await probe("where()")).number, n);
     await probe(`key("<C-w>")`);
-    await probe(`key("k")`);
+    await probe(`key("j")`);
     assert.equal((await probe("where()")).number, m);
     await probe(`key("@")`);
     await probe(`key("a")`);
     assert.equal((await probe("where()")).number, n);
     assert.equal((await value()).split("\n").length, 1);
     await probe(`key("<C-w>")`);
-    await probe(`key("k")`);
+    await probe(`key("j")`);
     assert.equal(await value(), "a\nb\nc");
+    await bindKeys([]);
     await probe(`ex("bw! ${n} ${m}")`);
     while ((await probe("session()")).tabs > before.tabs)
       await probe("close()");
@@ -3435,8 +3498,8 @@ async function main() {
     assert.equal(await opt("cursorSurroundingLines"), 5);
     await probe(`ex("set editor.wrap true")`);
     assert.equal(await opt("wordWrap"), "on");
-    await probe(`key("<C-w>")`);
-    await probe(`key("j")`);
+    // (`:sp`'s window is below the one it split.)
+    await pane("go", "up");
     assert.equal(await opt("wordWrap"), "off");
     await probe(`ex("set editor.line_ending")`);
     assert.equal(
@@ -3647,7 +3710,7 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("while :s///c asks, <C-b> and a click into the file tree leave the key to it", async () => {
+  await test("while :s///c asks, a click into the file tree leaves the key to it", async () => {
     const before = await probe("session()");
     const tree = () => probe("tree()");
     const asked = () =>
@@ -3659,10 +3722,9 @@ async function main() {
     await probe("tabNew()");
     await probe(`setValue("x x")`);
     await probe("setCursors([[1, 1]])");
-    await key("b", ["control"]);
+    await workspaceTree.toggleFileTree();
     await until("the tree listed", async () => (await tree()).rows.length > 0);
-    await key("w", ["control"]);
-    await key("l");
+    await pane("go", "right");
     // A key is taken when the page gets to it: on a loaded machine, later
     // than the 40 ms `key` waits.
     await until("the editor focused", async () => !(await tree()).focused);
@@ -3680,17 +3742,13 @@ async function main() {
     assert.equal((await tree()).focused, false);
     assert.equal((await tree()).cursor, cursorBefore);
     assert.equal(await asked(), true);
-    await key("b", ["control"]);
-    await sleep(50);
-    assert.equal((await tree()).focused, false);
-    assert.equal(await asked(), true);
     await key("y");
     assert.equal(await probe("value()"), "y x");
     await key("n");
     assert.equal(await asked(), false);
     assert.equal(await probe("value()"), "y x");
-    // Now <C-b> gives the tree the keys again; q closes it.
-    await key("b", ["control"]);
+    // Now the tree takes the keys again; q closes it.
+    await pane("go", "left");
     await until("the tree has the keys", async () => (await tree()).focused);
     await key("q");
     assert.equal((await tree()).open, false);
@@ -3760,8 +3818,9 @@ async function main() {
     let f = await open(1, 1);
     placed(f, "below");
     // the anchor is the cell the caret is drawn at
+    const shown = (await probe("windows()")).find((one) => one.current).window;
     const caret = await page(
-      `(() => { const r = document.querySelector(".devhub-caret").getBoundingClientRect(); const p = document.documentElement.getBoundingClientRect(); return { x: r.left - p.left, y: r.top - p.top, height: r.height }; })()`,
+      `(() => { const r = document.querySelector('.devhub-editor-window[data-window="${String(shown)}"] .devhub-caret').getBoundingClientRect(); const p = document.documentElement.getBoundingClientRect(); return { x: r.left - p.left, y: r.top - p.top, height: r.height }; })()`,
     );
     assert.ok(
       Math.abs(caret.x - f.anchor.x) <= 1.5,
@@ -3937,12 +3996,16 @@ async function main() {
   });
 
   await test("the session is sent to main to keep, and nothing failed", async () => {
-    // Debounced: the last one sent is the session as it stands.
+    // Debounced: the last one sent is the session as it stands: its
+    // windows, and no layout (where they are is the tree's).
+    const windows = (await probe("session()")).windows;
     await until(
-      "the session with two tab pages",
+      "the session with its windows",
       async () =>
-        sessions.length > 0 && JSON.parse(sessions.at(-1)).tabs.length === 2,
+        sessions.length > 0 &&
+        JSON.parse(sessions.at(-1)).windows.length === windows,
     );
+    assert.equal("tabs" in JSON.parse(sessions.at(-1)), false);
     assert.deepEqual(failures, []);
   });
 
@@ -3960,7 +4023,7 @@ async function main() {
     // a is hidden and modified, b is shown and modified.
     const twoModified = async () => {
       reset();
-      await probe(`ex("qa!")`);
+      await emptied();
       await probe(`ex("e ${a}")`);
       await until("a's text", async () => (await value()) === "one\ntwo");
       await probe(`key("x")`);
@@ -3969,19 +4032,21 @@ async function main() {
       await probe(`key("x")`);
       assert.equal((await probe("buffer()")).modified, true);
     };
-    const emptyEditor = async () =>
-      (await probe("buffer()")).path === undefined &&
-      (await probe("session()")).windows === 1;
+    const emptyEditor = async () => (await probe("session()")).windows === 0;
 
     for (const line of ["wqa", "xa"]) {
       for (const delay of [0, 150]) {
         writeDelay = delay;
         await twoModified();
+        const noticed = notices.length;
         await probe(`ex("${line}")`);
-        await until(`:${line} (${delay} ms): the editor is empty`, emptyEditor);
+        await until(`:${line} (${delay} ms): every window closed`, emptyEditor);
         assert.equal(readA(), "ne\ntwo\n");
         assert.equal(readB(), "ne\ntwo\n");
-        assert.doesNotMatch((await message()) ?? "", /E37|E162/u);
+        assert.equal(
+          notices.slice(noticed).some((one) => /E37|E162/u.test(one.summary)),
+          false,
+        );
       }
     }
     writeDelay = 0;
@@ -3991,7 +4056,7 @@ async function main() {
       for (const delay of [0, 150]) {
         writeDelay = delay;
         reset();
-        await probe(`ex("qa!")`);
+        await emptied();
         await probe(`ex("e ${a}")`);
         await until("a's text", async () => (await value()) === "one\ntwo");
         await probe(`ex("sp")`);
@@ -4003,9 +4068,13 @@ async function main() {
         } else {
           await probe(`ex(${JSON.stringify(keys.slice(3))})`);
         }
+        // The window closed, then the tree's reading gives the other the
+        // keyboard: no window is current between the two.
         await until(
-          `${keys} (${delay} ms): one window`,
-          async () => (await probe("where()")).windows === 1,
+          `${keys} (${delay} ms): one window, current`,
+          async () =>
+            (await probe("session()")).windows === 1 &&
+            (await probe("windows()")).some((one) => one.current),
         );
         assert.equal(readA(), "ne\ntwo\n");
         assert.equal((await probe("buffer()")).modified, false);
@@ -4016,7 +4085,7 @@ async function main() {
     // A write that fails (the file changed on disk meanwhile: E949) stops the quit.
     for (const keys of ["ex:wq", "ex:w | q", "ZZ", "ex:wqa", "ex:xa"]) {
       reset();
-      await probe(`ex("qa!")`);
+      await emptied();
       await probe(`ex("e ${a}")`);
       await until("a's text", async () => (await value()) === "one\ntwo");
       await probe(`ex("sp")`);
@@ -4049,40 +4118,50 @@ async function main() {
       assert.equal((await probe("where()")).path, a, keys);
       assert.doesNotMatch((await message()) ?? "", /E37|E162/u);
     }
-    await probe(`ex("qa!")`);
+    await emptied();
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test(":q in the editor's only window closes its buffer; a modified one asks (保存して閉じる / 破棄して閉じる)", async () => {
+  await test(":q in the editor's only window closes its place, its buffer kept; a modified one asks first, from the : line and from a key", async () => {
     const value = () => probe("value()");
     const file = join(scratch, "only.txt");
     const fresh = async () => {
       writeFileSync(file, "one\ntwo\n");
-      await probe(`ex("qa!")`);
+      await emptied();
       await probe(`ex("e ${file}")`);
       await until("only.txt", async () => (await value()) === "one\ntwo");
     };
-    const closedToEmpty = async () =>
-      (await probe("buffer()")).path === undefined &&
-      (await probe("session()")).windows === 1 &&
-      (await value()) === "";
-    // Clean: :q, ZQ and CTRL-W q close it; the window stays, on an empty buffer.
+    const closed = async () => (await probe("session()")).windows === 0;
+    const kept = async () =>
+      (await probe("bufferPaths()")).find((one) => one.path === file);
+    // Clean: :q, ZQ and a key the person bound to the window's quit
+    // (`action:quitThisWindow`; none by default) close its place; the
+    // buffer stays, hidden.
+    await bindKeys([
+      { keys: "<C-w>q", place: "normal", command: "action:quitThisWindow" },
+    ]);
     for (const how of ["ex:q", "ZQ", "<C-w>q"]) {
       await fresh();
       if (how.startsWith("ex:")) await probe(`ex("q")`);
       else
         for (const k of how.match(/<[^>]+>|./gu))
           await probe(`key(${JSON.stringify(k)})`);
-      await until(`${how}: the buffer closed`, closedToEmpty);
+      await until(`${how}: the place closed`, closed);
+      assert.equal((await kept())?.listed, true, how);
+      assert.equal(
+        await page(`document.querySelectorAll(".editor-test-place").length`),
+        0,
+      );
     }
     // :wq writes, then closes it.
     await fresh();
     await probe(`key("x")`);
     await probe(`ex("wq")`);
-    await until(":wq: the buffer closed", closedToEmpty);
+    await until(":wq: the place closed", closed);
     assert.equal(readFileSync(file, "utf8"), "ne\ntwo\n");
-    // Modified: :q asks, nothing closes until an answer.
+    // Modified: the Editor refuses it (E37), said as the unsaved
+    // question; nothing closes until an answer.
     for (const answer of [0, 1]) {
       await fresh();
       await probe(`key("x")`);
@@ -4096,50 +4175,71 @@ async function main() {
         .find((one) => one.actions?.length === 2);
       assert.match(asked.summary, /only\.txt に保存していない変更があります$/u);
       assert.deepEqual(asked.actions, ["保存して閉じる", "破棄して閉じる"]);
-      // No Vim code, which is written `E37:` (not an `E7` inside the
-      // random directory name).
-      assert.doesNotMatch(asked.summary, /\bE\d+:/u);
-      assert.equal((await probe("buffer()")).path, file);
+      assert.equal((await probe("session()")).windows, 1);
       pressNotice(asked, answer);
-      await until(`answer ${String(answer)}: the buffer closed`, closedToEmpty);
+      await until(`answer ${String(answer)}: the place closed`, closed);
       assert.equal(
         readFileSync(file, "utf8"),
         answer === 0 ? "ne\ntwo\n" : "one\ntwo\n",
       );
     }
+    // Modified, from a key: the same question; 破棄して閉じる closes it
+    // (as :q!), its changes dropped.
+    await fresh();
+    await probe(`key("x")`);
+    const beforeKey = notices.length;
+    await probe(`key("<C-w>")`);
+    await probe(`key("q")`);
+    await until("<C-w>q: the question", () =>
+      notices.slice(beforeKey).some((one) => one.actions?.length === 2),
+    );
+    assert.equal((await probe("session()")).windows, 1);
+    pressNotice(
+      notices.slice(beforeKey).find((one) => one.actions?.length === 2),
+      1,
+    );
+    await until("discarded: the place closed", closed);
+    assert.equal((await kept())?.loaded, false);
+    await bindKeys([]);
     // :q! drops the changes and closes it.
     await fresh();
     await probe(`key("x")`);
     await probe(`ex("q!")`);
-    await until(":q!: the buffer closed", closedToEmpty);
+    await until(":q!: the place closed", closed);
     assert.equal(readFileSync(file, "utf8"), "one\ntwo\n");
-    // An empty untitled buffer has nothing to close: :q says nothing.
-    const before = notices.length;
-    await probe(`ex("q")`);
-    await sleep(100);
-    assert.equal(notices.length, before);
-    assert.equal(await probe("outsideChanges()"), 0);
+    assert.equal((await kept())?.loaded, false);
+    await workspaceTree.showEditor();
+    await until("the Editor shown again", async () =>
+      (await probe("windows()")).some((one) => one.current),
+    );
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test(":bd! drops a modified buffer's changes: :qa then empties the editor", async () => {
+  await test(":bd! drops a modified buffer's changes: :qa then closes every window, nothing refused", async () => {
     // from an empty editor (what the cases before left is dropped)
-    await probe(`ex("qa!")`);
+    await emptied();
     await probe(`ex("new")`);
     await probe(`ex("norm ichanged")`);
     assert.equal((await probe("buffer()")).modified, true);
     await probe(`ex("bd!")`);
+    // The windows that showed it show another; it is gone with its changes.
+    assert.equal((await probe("session()")).windows, 2);
+    assert.equal((await probe("buffer()")).modified, false);
+    const before = notices.length;
     await probe(`ex("qa")`);
-    assert.doesNotMatch((await probe("message()")) ?? "", /E37|E162/u);
-    assert.deepEqual(
-      [(await probe("session()")).tabs, (await probe("session()")).windows],
-      [1, 1],
+    await until(
+      "every window closed",
+      async () => (await probe("session()")).windows === 0,
     );
-    assert.equal(await probe("value()"), "");
+    assert.equal(
+      notices.slice(before).some((one) => /E37|E162/u.test(one.summary)),
+      false,
+    );
+    await emptied();
   });
 
   await test("X4: a buffer goes to the host whose server takes its language; K asks it; the status bar shows it; a dropped host is asked for again", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     assert.ok(fakeHost.starts >= 1, "the page asked for its hosts");
     const file = join(scratch, "hosted.rs");
     writeFileSync(file, "fn main() {}\n");
@@ -4179,11 +4279,7 @@ async function main() {
     assert.equal(sent.text, "fn main() {}\n");
     assert.equal(sent.language, "rust");
     await until("the server in the status bar", async () =>
-      /fake-ls/u.test(
-        (await page(
-          `document.querySelector(".devhub-editor-statusbar-server[data-name='fake-ls']")?.textContent`,
-        )) ?? "",
-      ),
+      /fake-ls/u.test((await statusItem("editor.server.fake-ls"))?.text ?? ""),
     );
     await probe(`key("K")`);
     await until("the hover in a float", async () =>
@@ -4212,20 +4308,14 @@ async function main() {
         },
       ],
     });
-    // Counted as VS Code counts them: each severity's icon and its count.
-    await until("the error counted in the status bar", async () =>
-      /^1 error$/u.test(
-        (await page(
-          `document.querySelector(".devhub-editor-statusbar-diagnostics")?.getAttribute("aria-label")`,
-        )) ?? "",
-      ),
+    // Counted as VS Code counts them: each severity's icon and its count,
+    // an item each.
+    await until(
+      "the error counted in the status bar",
+      async () => (await statusItem("editor.errors"))?.text === "1",
     );
-    assert.equal(
-      await page(
-        `document.querySelector(".devhub-editor-statusbar-diagnostics").textContent`,
-      ),
-      "10",
-    );
+    assert.equal((await statusItem("editor.errors")).tone, "error");
+    assert.equal((await statusItem("editor.warnings")).text, "0");
     await until(
       "its squiggle",
       async () => (await probe("squiggles()")).length === 1,
@@ -4252,11 +4342,7 @@ async function main() {
       message: "the link dropped",
     });
     await until("the disconnected host in the status bar", async () =>
-      /切断/u.test(
-        (await page(
-          `document.querySelector(".devhub-editor-statusbar-hosts")?.textContent`,
-        )) ?? "",
-      ),
+      /切断/u.test((await statusItem("editor.hosts"))?.text ?? ""),
     );
     await probe(`key("K")`);
     assert.equal(
@@ -4274,10 +4360,7 @@ async function main() {
     );
     await until(
       "no disconnected host in the status bar",
-      async () =>
-        (await page(
-          `document.querySelector(".devhub-editor-statusbar-hosts")`,
-        )) === null,
+      async () => (await statusItem("editor.hosts")) === null,
     );
     fakeHost.servers = [];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
@@ -4286,12 +4369,12 @@ async function main() {
       failures.filter((one) => String(one).startsWith("fake host")),
       [],
     );
-    await probe(`ex("qa!")`);
+    await emptied();
     assert.deepEqual(await probe("errors()"), []);
   });
 
   await test("LSP info: `:lsp info` and the status item say every server for the buffer and why it is not serving it (no program, no root, a folder not trusted, settings refused), live, the focus never moving", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     const folder = join(scratch, "lsp-info");
     mkdirSync(folder, { recursive: true });
     const file = join(folder, "main.go");
@@ -4345,12 +4428,13 @@ async function main() {
     );
     const item = () =>
       page(`(() => {
-        const servers = [...document.querySelectorAll(".devhub-editor-statusbar-server")];
+        const servers = [...document.querySelectorAll(${JSON.stringify(STATUS_ITEMS)} + ' [data-item^="editor.server"]')];
         return servers.length === 0 ? null : {
           label: servers.map((one) => one.textContent).join("|"),
-          state: servers.map((one) => one.dataset.state).join("|"),
+          // A server's state is its item's icon.
+          icon: servers.map((one) => one.querySelector(".status-bar-icon > *")?.className ?? "").join("|"),
           tone: servers.map((one) => one.dataset.tone ?? "").join("|"),
-          detail: document.querySelector(".devhub-editor-statusbar-language").title,
+          detail: document.querySelector(${JSON.stringify(STATUS_ITEMS)} + ' [data-item="editor.language"]').title,
         };
       })()`);
     // The status item: every server configured for Go, not running ones
@@ -4361,7 +4445,7 @@ async function main() {
     );
     const shown = await item();
     assert.equal(shown.label, "言語サーバー 3");
-    assert.equal(shown.state, "error");
+    assert.match(shown.icon, /^mac-severity mac-severity-error$/u);
     assert.equal(shown.tone, "error");
     assert.match(
       shown.detail,
@@ -4383,9 +4467,7 @@ async function main() {
       mode: await probe("mode()"),
     };
     // Pressed, the item opens what `:lsp info` opens.
-    await page(
-      `document.querySelector(".devhub-editor-statusbar-server").click()`,
-    );
+    await pressStatusItem("editor.servers");
     const info = async () =>
       (await probe("windows()")).find((one) =>
         /^言語サーバー: (?:\S+\/)?main\.go \(go\)\n/u.test(one.value ?? ""),
@@ -4461,7 +4543,7 @@ async function main() {
       const now = await item();
       return (
         now?.label === "言語サーバー 3" &&
-        now.state === "error" &&
+        now.icon === "mac-severity mac-severity-error" &&
         /^gopls（(?!未起動)/mu.test(now.detail)
       );
     });
@@ -4478,12 +4560,12 @@ async function main() {
     fakeHost.standings = {};
     fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
     await until("the documents closed", () => fakeHost.docs.size === 0);
-    await probe(`ex("qa!")`);
+    await emptied();
     assert.deepEqual(await probe("errors()"), []);
   });
 
   await test("an extension's setting in the Editor: :set and :setlanguage on it, its language value said and persisted; the server it gates is withheld the buffer where it is false, and given it again", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     // As main declares them from a manifest (`settings.enabled` with the
     // scopes global, language, buffer; its server's `enabledBy`).
     editorSettingsHeld.declarations = [
@@ -4517,21 +4599,16 @@ async function main() {
     );
     assert.equal(sent.withheld, undefined);
     const withheld = () => fakeHost.docs.get(number)?.withheld;
+    // Each server's item says its state first in its tooltip.
     const serversItem = async () =>
       (await page(
-        `[...document.querySelectorAll(".devhub-editor-statusbar-server")].map((one) => one.dataset.name + ": " + one.dataset.state).join(", ")`,
+        `[...document.querySelectorAll(${JSON.stringify(STATUS_ITEMS)} + ' [data-item^="editor.server."]')].map((one) => one.title.split("。")[0]).join(", ")`,
       )) ?? "";
     // Its word in the status bar runs the command its part declared.
     await until("its word is a button", async () =>
-      Boolean(
-        await page(
-          `document.querySelector(".devhub-editor-statusbar-command")?.textContent === "fake-ls"`,
-        ),
-      ),
+      Boolean((await statusItem("editor.server.fake-ls"))?.pressable),
     );
-    await page(
-      `document.querySelector(".devhub-editor-statusbar-command").click()`,
-    );
+    await pressStatusItem("editor.server.fake-ls");
     await until("the status command run", () =>
       boundCommandsRun.some(
         ([command]) => command === "ext:octo/fake.devhub:dashboard",
@@ -4557,7 +4634,7 @@ async function main() {
       () => JSON.stringify(withheld()) === JSON.stringify(["fake-ls"]),
     );
     await until("the status bar says it is off", async () =>
-      /fake-ls: off/u.test(await serversItem()),
+      /fake-ls: オフ/u.test(await serversItem()),
     );
     // This buffer's own value goes before its language's.
     await probe(`ex("setbuffer fake.enabled true")`);
@@ -4608,12 +4685,12 @@ async function main() {
     fakeHost.servers = [];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
     await until("the documents closed", () => fakeHost.docs.size === 0);
-    await probe(`ex("qa!")`);
+    await emptied();
     assert.deepEqual(await probe("errors()"), []);
   });
 
   await test("LT1: `:lsp trace` opens the trace view, asks for the trace, shows the live conversation as a chat, pairs, filters and copies it; the setting keeps it on", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     fakeHost.servers = [
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
@@ -4766,9 +4843,16 @@ async function main() {
     await until("the host cleared", () => fakeHost.traceCleared > 0);
     // Closing the view asks the host to stop; `editor.lsp_trace` keeps it
     // on, and a new end hears it before it is asked anything. `:bd` closes
-    // its split, as Neovim's closes every window on the buffer.
+    // no place (its window shows another buffer); `:q` closes the split.
     assert.equal((await probe("windows()")).length, windowsBefore + 1);
     await probe(`ex("bd")`);
+    await until(
+      "the trace's view gone, its window kept",
+      async () =>
+        !(await page(`!!document.querySelector(".lsp-trace")`)) &&
+        (await probe("windows()")).length === windowsBefore + 1,
+    );
+    await probe(`ex("q")`);
     await until(
       "the trace's split closed",
       async () => (await probe("windows()")).length === windowsBefore,
@@ -4808,12 +4892,12 @@ async function main() {
       failures.filter((one) => String(one).startsWith("fake host")),
       [],
     );
-    await probe(`ex("qa!")`);
+    await emptied();
     assert.deepEqual(await probe("errors()"), []);
   });
 
   await test("a large file opens in Monaco's large-file mode, said in the status bar, with no folds; one past the confirmation limit is asked about", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     const big = join(scratch, "big.ts");
     const lines = 310_000;
     writeFileSync(
@@ -4826,11 +4910,7 @@ async function main() {
     await until("big.ts", async () => (await probe("size()")).lines === lines);
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     await until("the status bar's note", async () =>
-      /大きなファイル/u.test(
-        (await page(
-          `document.querySelector(".devhub-editor-statusbar-large")?.textContent`,
-        )) ?? "",
-      ),
+      /大きなファイル/u.test((await statusItem("editor.large"))?.text ?? ""),
     );
     // Monaco has no folding for it: no folds, as Vim says.
     await probe(`key("z")`);
@@ -4883,11 +4963,11 @@ async function main() {
     );
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     assert.equal((await probe("buffer()")).modified, false);
-    await probe(`ex("qa!")`);
+    await emptied();
   });
 
   await test("a reload keeps its one undo step unless it crosses the large-file threshold; :r past it makes a large model", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     const grows = join(scratch, "grows.txt");
     writeFileSync(grows, "a\nb\n");
     await probe(`open(${JSON.stringify(grows)})`);
@@ -4931,12 +5011,16 @@ async function main() {
     await until("the :r", async () => (await probe("size()")).lines > 300_000);
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     assert.equal((await probe("buffer()")).modified, true);
-    assert.match(
-      (await probe("message()")) ?? "",
-      /アンドゥはここから始まります/u,
+    // Said once, as an info notice: what was there before cannot be undone.
+    await until("the undo boundary said", () =>
+      notices.some(
+        (one) =>
+          one.level === "info" &&
+          /ここより前の変更は元に戻せません/u.test(one.summary),
+      ),
     );
     assert.deepEqual(await probe("errors()"), []);
-    await probe(`ex("qa!")`);
+    await emptied();
   });
 
   // ---- no caret but DevHub's outside insert mode ------------------------------
@@ -5125,10 +5209,16 @@ async function main() {
   }
   /**
    * Every window's caret as it should be: the filled block in the current
-   * window while the page has the keys, a hollow one elsewhere.
+   * window while the page has the keys, a hollow one elsewhere. The file
+   * tree's window draws the tree, no caret: it is left out.
    */
   async function caretsLookRight(what, pageHasKeys = true) {
-    const windows = await probe("windows()");
+    const trees = await page(
+      `[...document.querySelectorAll(".devhub-editor-window")].filter((h) => h.querySelector(".devhub-editor-tree")).map((h) => h.dataset.window)`,
+    );
+    const windows = (await probe("windows()")).filter(
+      (one) => !trees.includes(String(one.window)),
+    );
     await until(`${what}: the classes`, async () =>
       (
         await page(
@@ -5136,7 +5226,7 @@ async function main() {
         )
       ).every(([id, active]) => {
         const w = windows.find((x) => String(x.window) === id);
-        return active === (w.current && pageHasKeys);
+        return w === undefined || active === (w.current && pageHasKeys);
       }),
     );
     for (const w of windows) {
@@ -5187,7 +5277,7 @@ async function main() {
   };
 
   await test("outside insert mode no caret but DevHub's: <Esc>, visual mode, a click, a window switch", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     await probe(`setValue(${JSON.stringify(TEXT)})`);
     await probe("setCursors([[2, 9]])");
     await onlyDevHubCarets("normal mode");
@@ -5222,32 +5312,27 @@ async function main() {
     await caretsLookRight("one window, page focused again");
   });
 
-  await test("outside insert mode no caret but DevHub's: splits, <C-w>, tab pages", async () => {
+  await test("outside insert mode no caret but DevHub's: splits, pane focus, tab pages", async () => {
     await probe(`ex("vsplit")`);
     await onlyDevHubCarets("a new split");
     await caretsLookRight("a new split");
     await key("i");
     await key("Escape");
-    await key("w", ["control"]);
-    await key("l");
-    await onlyDevHubCarets("<C-w>l");
-    await caretsLookRight("<C-w>l");
-    await key("w", ["control"]);
-    await key("h");
-    await onlyDevHubCarets("<C-w>h");
-    await caretsLookRight("<C-w>h");
-    await key("w", ["control"]);
-    await key("w");
-    await caretsLookRight("<C-w>w");
-    await key("w", ["control"]);
-    await key("p");
-    await caretsLookRight("<C-w>p");
-    await key("w", ["control"]);
-    await key("j");
-    await caretsLookRight("<C-w>j (no window below)");
-    await key("w", ["control"]);
-    await key("k");
-    await caretsLookRight("<C-w>k (no window above)");
+    // (`:vsplit`'s window is right of the one it split, and current.)
+    await pane("go", "left");
+    await onlyDevHubCarets("pane go left");
+    await caretsLookRight("pane go left");
+    await pane("go", "right");
+    await onlyDevHubCarets("pane go right");
+    await caretsLookRight("pane go right");
+    await pane("focus", "next");
+    await caretsLookRight("pane focus next");
+    await pane("focus", "back");
+    await caretsLookRight("pane focus back");
+    await assert.rejects(pane("go", "down"), /no pane is down/u);
+    await caretsLookRight("pane go down (no pane below)");
+    await assert.rejects(pane("go", "up"), /no pane is up/u);
+    await caretsLookRight("pane go up (no pane above)");
     // a click into the other window
     const other = (await probe("windows()")).find((w) => !w.current);
     const where = await page(`(() => {
@@ -5262,7 +5347,11 @@ async function main() {
           .current,
     );
     await caretsLookRight("a click into the other window");
-    // a second cursor in each window: the same rule for every cursor
+    // a second cursor in each window: the same rule for every cursor (on
+    // text of its own, typed: this test does not lean on what one before
+    // left, and the other window's carets ride the edit)
+    await probe(`ex("norm iabcdef")`);
+    await probe(`ex("norm oabcdef")`);
     await probe("setCursors([[1, 3], [2, 5]])");
     await caretsLookRight("two cursors");
     const count = async (id) =>
@@ -5271,8 +5360,7 @@ async function main() {
       );
     const current = (await probe("windows()")).find((w) => w.current);
     assert.equal(await count(current.window), 2);
-    await key("w", ["control"]);
-    await key("w");
+    await pane("focus", "next");
     // the two carets of the window that lost the keys are both hollow
     assert.equal(await count(current.window), 2);
     assert.equal(
@@ -5282,37 +5370,45 @@ async function main() {
       true,
     );
     await caretsLookRight("two cursors, the other window current");
-    await key("w", ["control"]);
-    await key("w");
+    await pane("focus", "next");
     await probe("setCursors([[1, 1]])");
     await pageBlur();
     await caretsLookRight("two windows, page unfocused", false);
     await pageFocus();
     await caretsLookRight("two windows, page focused again");
-    // the file tree takes the keys and gives them back
+    // the file tree takes the keys and gives them back: it is shown at
+    // the left edge, with the keys
     const root = mkdtempSync(join(scratch, "caret-tree-"));
     writeFileSync(join(root, "a.txt"), "a\n");
     await probe(`treeRoot(${JSON.stringify(root)})`);
-    await key("b", ["control"]);
+    await workspaceTree.toggleFileTree();
     await until(
       "the tree listed",
       async () => (await probe("tree()")).rows.length > 0,
     );
-    await key("w", ["control"]);
-    await key("h");
     await until(
       "the tree has the keys",
       async () => (await probe("tree()")).focused,
     );
-    await caretsLookRight("the file tree has the keys", false);
-    await key("w", ["control"]);
-    await key("l");
+    await caretsLookRight("the file tree has the keys");
+    await pane("go", "right");
     await until(
       "the tree gave them back",
       async () => !(await probe("tree()")).focused,
     );
     await caretsLookRight("the file tree gave the keys back");
-    await key("b", ["control"]);
+    await pane("go", "left");
+    await until(
+      "the tree has the keys by pane go left",
+      async () => (await probe("tree()")).focused,
+    );
+    await caretsLookRight("the file tree has the keys by pane go left");
+    await pane("go", "right");
+    await until(
+      "the tree gave them back again",
+      async () => !(await probe("tree()")).focused,
+    );
+    await pane("go", "left");
     await until(
       "the tree has the keys again",
       async () => (await probe("tree()")).focused,
@@ -5324,11 +5420,9 @@ async function main() {
     await probe(`setValue("x x\\nx\\n")`);
     await probe("setCursors([[1, 1]])");
     // the other window's cursor is a valid place in the shorter text too
-    await key("w", ["control"]);
-    await key("w");
+    await pane("focus", "next");
     await probe("setCursors([[1, 1]])");
-    await key("w", ["control"]);
-    await key("w");
+    await pane("focus", "next");
     await type(":s/x/y/gc");
     await key("Enter");
     await until("asked", () =>
@@ -5365,7 +5459,7 @@ async function main() {
 
   await test("outside insert mode no caret but DevHub's: the picker and its preview", async () => {
     try {
-      await key("e", ["control"]);
+      await key("e", ["meta"]);
       await until(
         "the picker",
         async () => (await probe("picker()")) !== undefined,
@@ -5521,8 +5615,8 @@ async function main() {
       assert.equal(await probe("mode()"), "insert");
       await noLeak("the widget by commands");
       // <CR>, <Tab> and <Down> with the widget open are the engine's: <CR>
-      // with an item selected (the command focused foo) accepts it, as Vim's
-      // popupmenu keys do, through the engine (one change counted inside it).
+      // with an item selected (the command focused foo) accepts it, and
+      // <Tab> the selected item or the first (`completion`'s default), through the engine (one change counted inside it).
       await key("Escape");
       await openSuggest();
       await key("Enter");
@@ -5534,7 +5628,11 @@ async function main() {
       await key("Escape");
       await openSuggest();
       await key("Tab");
-      assert.match(await probe("value()"), /^fo(\t| +)\n$/u, "<Tab> is a tab");
+      assert.equal(
+        await probe("value()"),
+        "foo\n",
+        "<Tab> accepts the item while the menu shows",
+      );
       await key("Escape");
       await openSuggest();
       await key("Down");
@@ -5734,7 +5832,7 @@ async function main() {
       await noLeak("two windows");
     } finally {
       await featuresOff();
-      await probe(`ex("only")`);
+      await probe("close()");
     }
   });
 
@@ -5832,8 +5930,8 @@ async function main() {
     }
   });
 
-  await test("`:w<CR>` writes this buffer as typed while the menu offers wall, write, …; <Tab> and <C-n> put the item they select in the line, one <CR> runs it", async () => {
-    await probe(`ex("qa!")`);
+  await test("`:w<CR>` writes this buffer as typed while the menu offers wall, write, …; <Tab> takes the first item and closes the menu; <C-n> selects, <CR> takes, <CR> runs", async () => {
+    await emptied();
     const a = join(scratch, "wa.txt");
     const b = join(scratch, "wb.txt");
     writeFileSync(a, "a\n");
@@ -5870,23 +5968,24 @@ async function main() {
       assert.equal((await probe("cmdline()")).awaited, null);
       await sleep(300);
       assert.equal(readFileSync(a, "utf8"), "a\n", ":w ran as :wall");
-      // <Tab> selects the first item and puts it in the line, as Neovim's
-      // wildmenu does; one <CR> runs the line as it reads.
+      // <Tab> takes the first item when none is selected: it is in the
+      // line and the menu is closed; <CR> runs the line as it reads.
       await type(":wal");
       await until("the menu offers wall again", async () =>
         (await menu()).labels.includes("wall"),
       );
       await key("Tab");
       await until(
-        "wall selected, and the line reads wall",
+        "wall taken: the line reads wall, the menu closed",
         async () =>
-          (await menu()).focused === "wall" &&
+          (await menu()).labels.length === 0 &&
           (await probe("cmdline()")).value === "wall",
       );
       await key("Enter");
       await until("wa.txt written", () => readFileSync(a, "utf8") === "xa\n");
       assert.equal((await probe("cmdline()")).awaited, null);
-      // <C-n> the same: the item it selects is in the line, one <CR> runs it.
+      // <C-n> selects: the item is in the line, the menu still open. <CR>
+      // takes it (the menu closes) and the next <CR> runs the line.
       await type("iz");
       await key("Escape");
       await type(":wal");
@@ -5901,6 +6000,13 @@ async function main() {
           (await probe("cmdline()")).value === "wall",
       );
       await key("Enter");
+      await until(
+        "wall taken by <CR>: the menu closed, the line still open",
+        async () =>
+          (await menu()).labels.length === 0 &&
+          (await probe("cmdline()")).value === "wall",
+      );
+      await key("Enter");
       await until("wb.txt written", () => readFileSync(b, "utf8") === "zyb\n");
       assert.equal((await probe("cmdline()")).awaited, null);
       // <C-e> puts back what was typed and closes the menu, as the
@@ -5909,7 +6015,7 @@ async function main() {
       await until("the menu offers wall a fourth time", async () =>
         (await menu()).labels.includes("wall"),
       );
-      await key("Tab");
+      await key("n", ["control"]);
       await until(
         "the line reads wall",
         async () => (await probe("cmdline()")).value === "wall",
@@ -5928,12 +6034,12 @@ async function main() {
       );
     } finally {
       await probe(`ex("setglobal editor.completion.auto --unset")`);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("the completion menu: rows in the code's font, a short detail at the right, the description in the details panel beside it", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     try {
       await type(":set editor.diagnostics.sig");
       await key("Tab");
@@ -6028,12 +6134,12 @@ async function main() {
         async () => (await probe("cmdline()")).awaited === null,
       );
     } finally {
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("LS10: a server's items in Monaco's widget: as typed, <C-n> <C-y>, `.`, a trigger character, <C-e>, <Esc>, <C-x><C-o>, <CR> with and without a selection, editor.completion.auto false", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     fakeHost.provides = {
       name: "fake-ls",
       features: ["hover", "completion"],
@@ -6140,12 +6246,12 @@ async function main() {
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("LS10: the focused item resolved: its docs beside the menu (editor.completion.documentation), its import applied on accept, or when the resolve answers after it", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     fakeHost.provides = {
       name: "fake-ls",
       features: ["hover", "completion", "completionResolve"],
@@ -6231,12 +6337,12 @@ async function main() {
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("LS2: diagnostics drawn as editor.diagnostics.* say (underline and signs by default, virtual text), and :diagnostics lists the Workspace's", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     const file = join(scratch, "diagnosed.rs");
     writeFileSync(file, "fn main() {}\nlet x = 1;\n");
     await probe(`open(${JSON.stringify(file)})`);
@@ -6400,12 +6506,12 @@ async function main() {
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("an inline diagnostic is one row over the view: in a narrow window it is cut with an ellipsis at the edge, never wrapped, and the text keeps its lines", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     const file = join(scratch, "narrow.rs");
     writeFileSync(file, "let a = 1;\nlet b = 2;\nlet c = 3;\n");
     await probe(`open(${JSON.stringify(file)})`);
@@ -6476,12 +6582,12 @@ async function main() {
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("CP1: a server's ghost text: asked after typing, drawn in the theme, <Tab> and `.`, <D-Right>, <C-]>, cancelled by <Esc>", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     fakeHost.provides = {
       name: "fake-ls",
       features: ["hover", "inlineCompletion", "executeCommand"],
@@ -6601,12 +6707,12 @@ async function main() {
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
   await test("LS12: a server's semantic tokens are drawn in the theme's rules, by type and modifier", async () => {
-    await probe(`ex("qa!")`);
+    await emptied();
     fakeHost.provides = {
       name: "fake-ls",
       features: ["hover", "semanticTokens"],
@@ -6672,7 +6778,7 @@ async function main() {
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
-      await probe(`ex("qa!")`);
+      await emptied();
     }
   });
 
@@ -6704,19 +6810,20 @@ async function main() {
           `${name}: labels clipped in the UI font`,
         );
         // The design language's float and its quiet selected row
-        // (`docs/design-language.md`, "Completion menu"): the tokens as the
-        // page resolves them, under the widget.
+        // (`docs/design-language.md`, "Completion menu"): the raised
+        // ground under `--elevation-float`, no line around it; the tokens
+        // as the page resolves them, under the widget.
         const want = await page(`(() => {
           const host = document.querySelector(".suggest-widget.visible").parentElement;
           const probe = document.createElement("div");
           host.append(probe);
-          const read = (property, value) => {
+          const read = (property, value, as = "backgroundColor") => {
             probe.style.cssText = property + ": " + value;
-            return getComputedStyle(probe)[property === "border-color" ? "borderTopColor" : "backgroundColor"];
+            return getComputedStyle(probe)[as];
           };
           const out = {
-            background: read("background-color", "var(--material-float)"),
-            border: read("border-color", "var(--line)"),
+            background: read("background-color", "var(--raised)"),
+            shadow: read("box-shadow", "var(--elevation-float)", "boxShadow"),
             selected: read("background-color", "var(--vscode-editorSuggestWidget-selectedBackground)"),
             accent: read("background-color", "var(--accent)"),
           };
@@ -6724,7 +6831,9 @@ async function main() {
           return out;
         })()`);
         assert.equal(s.background, want.background, name);
-        assert.equal(s.border, want.border, name);
+        assert.equal(s.edge, "0px", `${name}: no line around a float`);
+        assert.notEqual(want.shadow, "none", name);
+        assert.equal(s.shadow, want.shadow, name);
         assert.equal(s.selected, want.selected, name);
         assert.notEqual(s.selected, want.accent, `${name}: a wash, not a fill`);
         assert.notEqual(s.cursor, "pointer", "no pointing hand");
@@ -6788,132 +6897,22 @@ async function main() {
     }
   });
 
-  await test("XT6: an extension's page beside the buffer, which keeps the keys; its keys, CTRL-W in, out and back", async () => {
-    // Only what this case causes: the cases before it are not its.
-    const failedBefore = failures.length;
-    const noticedBefore = notices.length;
-    console.log(`# failures before the XT6 case: ${String(failedBefore)}`);
-    await key("Escape");
-    await type(":only");
-    await key("Enter");
-    const before = await probe("session()");
-    win.webContents.send(CHANNELS.editorShowPage, {
-      extension: "me/pager",
-      title: "Pager",
-    });
-    await until("the page's window", async () =>
-      page(`!!document.querySelector(".devhub-extension-page")`),
-    );
-    assert.equal((await probe("session()")).windows, before.windows + 1);
-    // Starting… until the part draws; the broker was asked once.
-    assert.match(
-      await page(
-        `document.querySelector(".devhub-extension-page-status")?.textContent ?? ""`,
-      ),
-      /Pager を起動中/u,
-    );
-    await until("opened", async () => fakeUi.opened.length > 0);
-    const { pageId } = fakeUi.opened.at(-1);
-    assert.deepEqual(fakeUi.opened.at(-1), {
-      extension: "me/pager",
-      pageId,
-      placement: "editor",
-    });
-    // The page window is right of the file's, which keeps the keys.
-    const windows = await probe("windows()");
-    const right = windows.reduce((a, b) => (b.editor.x > a.editor.x ? b : a));
-    assert.equal(right.current, false);
-    assert.equal(
-      await page(
-        `!!document.querySelector(".devhub-extension-page[data-keys]")`,
-      ),
-      false,
-    );
-    await until("shown", async () =>
-      fakeUi.events.some((e) => e.pageId === pageId && e.event === "show"),
-    );
-    fakeUi.rpc.notify("page/render", {
-      pageId,
-      regions: [
-        {
-          type: "list",
-          id: "files",
-          rows: [
-            { id: "a", label: "a.ts", description: "src" },
-            { id: "b", label: "b.ts", badge: 2 },
-          ],
-        },
-      ],
-    });
-    const selected = () =>
-      page(
-        `[...document.querySelectorAll(".devhub-extension-page-row")].findIndex((r) => r.getAttribute("aria-selected") === "true")`,
-      );
-    await until("the rows", async () => (await selected()) === 0);
-    // CTRL-W l: the Editor's, into the page.
-    await key("w", ["control"]);
-    await key("l");
-    await until("in the page", async () =>
-      page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
-    );
-    await key("j");
-    await until("j", async () => (await selected()) === 1);
-    await key("Enter");
-    await until("activated", async () =>
-      fakeUi.events.some(
-        (e) =>
-          e.event === "action" && e.name === "activate" && e.item.row === "b",
-      ),
-    );
-    // CTRL-W h: the Editor's, into the file's window; CTRL-W l: back.
-    await key("w", ["control"]);
-    await key("h");
-    await until("out of the page", async () =>
-      page(`!document.querySelector(".devhub-extension-page[data-keys]")`),
-    );
-    assert.equal(
-      (await probe("windows()")).find((w) => w.window === right.window).current,
-      false,
-    );
-    // Shown again while its window is there: that window, nothing moves.
-    const shownBefore = await probe("session()");
-    win.webContents.send(CHANNELS.editorShowPage, {
-      extension: "me/pager",
-      title: "Pager",
-    });
-    await probe("session()");
-    assert.equal((await probe("session()")).windows, shownBefore.windows);
-    assert.equal(
-      (await probe("windows()")).find((w) => w.window === right.window).current,
-      false,
-    );
-    await key("w", ["control"]);
-    await key("l");
-    await until("back in the page", async () =>
-      page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
-    );
-    await key("k");
-    await until("k", async () => (await selected()) === 0);
-    // :q is the engine's window close, not a page command: the window goes (the page is hidden), its buffer kept.
-    await type(":q");
-    await key("Enter");
-    await until("hidden", async () =>
-      fakeUi.events.some((e) => e.pageId === pageId && e.event === "hide"),
-    );
-    assert.equal(
-      await page(`!!document.querySelector(".devhub-extension-page")`),
-      false,
-    );
-    assert.deepEqual(failures.slice(failedBefore), []);
-    assert.deepEqual(notices.slice(noticedBefore), []);
-  });
-
   await test("Markdown preview: beside the buffer, drawn from unsaved text, a picture beside it, nothing run, links routed, scroll keys, closed again", async () => {
     const failedBefore = failures.length;
     const noticedBefore = notices.length;
     await key("Escape");
-    await type(":only");
-    await key("Enter");
+    // One window, whatever the tests before left: every other pane of the
+    // tab on screen is closed.
+    {
+      const shown = workspaceTree.layout?.tabs[workspaceTree.layout.active];
+      const ids = (node) =>
+        node.kind === "pane"
+          ? [node.id]
+          : node.children.flatMap((child) => ids(child.node));
+      for (const id of shown === undefined ? [] : ids(shown.root))
+        if (id !== shown.focused)
+          await workspaceTree.act(["close", id, "--force"]);
+    }
     // A one-pixel PNG beside the file, found relative to its folder.
     mkdirSync(join(WORK, "notes", "img"), { recursive: true });
     writeFileSync(
@@ -7031,8 +7030,7 @@ async function main() {
         )) > 0,
     );
     // In the preview's window, its keys scroll it; CTRL-W is still the engine's.
-    await key("w", ["control"]);
-    await key("l");
+    await pane("go", "right");
     await until(
       "in the preview",
       async () =>
@@ -7074,301 +7072,13 @@ async function main() {
     );
   });
 
-  await test("XT9: a codeView and an inline diffView in the theme, a thread and the composer placed, a copy without numbers", async () => {
-    const failedBefore = failures.length;
-    const noticedBefore = notices.length;
-    await key("Escape");
-    win.webContents.send(CHANNELS.editorShowPage, {
-      extension: "me/pager",
-      title: "Pager",
-    });
-    await until("the page's window again", async () =>
-      page(`!!document.querySelector(".devhub-extension-page")`),
-    );
-    // Beside the file's window, which kept the keys: CTRL-W l into it.
-    await key("w", ["control"]);
-    await key("l");
-    await until("in the page", async () =>
-      page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
-    );
-    const { pageId } = fakeUi.opened.at(-1);
-    const colors = editorTheme(worn).monaco.colors;
-    fakeUi.rpc.notify("page/render", {
-      pageId,
-      regions: [
-        {
-          type: "split",
-          direction: "vertical",
-          panes: [
-            {
-              type: "codeView",
-              id: "code",
-              source: { text: "one\ntwo\nthree\nfour\n" },
-              language: "typescript",
-              lines: { from: 2, to: 4 },
-              marks: [{ line: 3, glyph: "•", tone: "accent" }],
-            },
-            {
-              type: "diffView",
-              id: "diff",
-              layout: "inline",
-              old: { text: "alpha\nbeta\ngamma\n" },
-              new: { text: "alpha\nBETA\ngamma\ndelta\n" },
-              marks: [{ line: 2, side: "new", glyph: "•" }],
-              actions: [{ name: "comment", label: "Comment", key: "c" }],
-              threads: [
-                {
-                  id: "t1",
-                  line: 2,
-                  side: "old",
-                  comments: [{ author: "me", markdown: "Why **beta**?" }],
-                },
-              ],
-              composer: {
-                id: "c1",
-                line: 4,
-                side: "new",
-                value: "",
-                placeholder: "Comment",
-                change: "draft",
-                submit: { name: "send", label: "Send" },
-                cancel: { name: "drop", label: "Cancel" },
-              },
-            },
-          ],
-        },
-      ],
-    });
-    await until("both views drawn", async () =>
-      page(
-        `document.querySelectorAll(".devhub-view-editor .monaco-editor").length === 2 && !!document.querySelector("[data-thread='t1']") && !!document.querySelector(".devhub-view-composer-input")`,
-      ),
-    );
-    const sameColor = (selector, hex) =>
-      page(`(() => {
-        const probe = document.createElement("div");
-        probe.style.background = ${JSON.stringify(hex)};
-        document.body.append(probe);
-        const want = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        const got = getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor;
-        return got === want ? true : got + " != " + want;
-      })()`);
-    // The theme: the Editor's ground, and the diff's grounds its roles.
-    assert.equal(
-      await sameColor(
-        "[data-view='code'] .monaco-editor-background",
-        colors["editor.background"],
-      ),
-      true,
-    );
-    assert.equal(
-      await sameColor(
-        "[data-layout='inline'] .view-overlays .devhub-view-removed",
-        colors["diffEditor.removedLineBackground"],
-      ),
-      true,
-    );
-    assert.equal(
-      await sameColor(
-        "[data-layout='inline'] .view-overlays .devhub-view-added",
-        colors["diffEditor.insertedLineBackground"],
-      ),
-      true,
-    );
-    // The numbers: a range's from its first line; a diff's both, each side's.
-    const numbers = (layout) =>
-      page(
-        `[...document.querySelectorAll("[data-${layout}] .line-numbers")].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((n) => n.textContent.trim().replace(/\\s+/g, " "))`,
-      );
-    assert.deepEqual(await numbers("view='code'"), ["2", "3", "4"]);
-    assert.deepEqual(await numbers("layout='inline'"), [
-      "1 1",
-      "2",
-      "2",
-      "3 3",
-      "4",
-    ]);
-    assert.equal(
-      await page(
-        `document.querySelectorAll("[data-view='code'] .devhub-view-mark").length + document.querySelectorAll("[data-layout='inline'] .devhub-view-mark").length`,
-      ),
-      2,
-    );
-    // The thread under the removed line (the merged model's line 2), the
-    // composer under the last, both in the UI font.
-    const under = (zone, line) =>
-      page(`(() => {
-        const zone = document.querySelector(${JSON.stringify(zone)}).getBoundingClientRect();
-        const rows = [...document.querySelectorAll("[data-layout='inline'] .line-numbers")]
-          .map((n) => n.getBoundingClientRect())
-          .sort((a, b) => a.top - b.top);
-        return Math.abs(zone.top - rows[${String(line - 1)}].bottom) <= 8 ? true : [zone.top, rows.map((r) => r.bottom)];
-      })()`);
-    assert.equal(await under("[data-thread='t1']", 2), true);
-    assert.equal(await under("[data-composer='c1']", 5), true);
-    assert.equal(
-      await page(
-        `getComputedStyle(document.querySelector("[data-thread='t1']")).fontFamily === getComputedStyle(document.querySelector(".devhub-extension-page")).fontFamily && getComputedStyle(document.querySelector("[data-thread='t1']")).fontFamily !== getComputedStyle(document.querySelector("[data-layout='inline'] .view-line")).fontFamily`,
-      ),
-      true,
-    );
-    // The new composer has the keys; leaving it reports its text.
-    await until("the composer focused", async () =>
-      page(
-        `document.activeElement?.classList.contains("devhub-view-composer-input")`,
-      ),
-    );
-    await win.webContents.insertText("looks fine");
-    await key("Escape");
-    await until("the draft reported", async () =>
-      fakeUi.events.some(
-        (e) =>
-          e.event === "action" &&
-          e.name === "draft" &&
-          e.item.field?.value === "looks fine",
-      ),
-    );
-    // A drag over the diff's first two lines, then the copy: their text,
-    // never the gutter's numbers.
-    await key("Tab");
-    const at = await page(`(() => {
-      const lines = document.querySelector("[data-layout='inline'] .view-lines").getBoundingClientRect();
-      const row = document.querySelector("[data-layout='inline'] .view-line").getBoundingClientRect().height;
-      return { x: lines.left + 1, y: lines.top + row / 2, right: lines.left + 300, row };
-    })()`);
-    await mouse("mouseDown", { x: at.x, y: at.y });
-    await mouse("mouseMove", { x: at.x + 40, y: at.y }, ["leftButtonDown"]);
-    await mouse("mouseMove", { x: at.right, y: at.y + at.row }, [
-      "leftButtonDown",
-    ]);
-    await mouse("mouseUp", { x: at.right, y: at.y + at.row });
-    await clipboard.writeText("");
-    win.webContents.copy();
-    await until("copied", async () => (await clipboard.readText()) !== "");
-    assert.equal(await clipboard.readText(), "alpha\nbeta");
-    // The drag is the diff's engine's visual selection and gives the
-    // diff the keys; `c` hands it over in the view's lines with both
-    // numbers, and `x` says under the view that it is read-only.
-    const current = () =>
-      page(
-        `document.querySelector(".devhub-extension-page-region[data-current]")?.dataset.type ?? ""`,
-      );
-    // The drag gave the diff the page's keys.
-    assert.equal(await current(), "diffView");
-    await type("c");
-    await until("the comment action", async () =>
-      fakeUi.events.some((e) => e.event === "action" && e.name === "comment"),
-    );
-    const comment = fakeUi.events.find(
-      (e) => e.event === "action" && e.name === "comment",
-    );
-    assert.equal(comment.item.node, "diff");
-    assert.deepEqual(
-      {
-        start: { ...comment.item.view.range.start, column: 0 },
-        end: { ...comment.item.view.range.end, column: 0 },
-      },
-      {
-        start: { line: 1, column: 0, old: 1, new: 1 },
-        end: { line: 2, column: 0, old: 2 },
-      },
-    );
-    await type("x");
-    await until("read-only, said under the view", async () =>
-      page(
-        `document.querySelector("[data-type='diffView'] .devhub-view-message")?.textContent === "読み取り専用のため変更できません"`,
-      ),
-    );
-    // `/` in the view is the Editor's `/`: the one command line
-    // (`CommandLine.tsx`) under the view, in the Editor's font, its keys,
-    // what it finds counted as it is typed; <CR> moves the view's cursor
-    // there, <Esc> leaves it where it was. Either gives the page its keys.
-    const cursorLine = async (n) => {
-      const before = fakeUi.events.length;
-      await type("c");
-      await until(`c, the ${String(n)}th`, async () =>
-        fakeUi.events
-          .slice(before)
-          .some((e) => e.event === "action" && e.name === "comment"),
-      );
-      return fakeUi.events
-        .slice(before)
-        .find((e) => e.event === "action" && e.name === "comment").item.view
-        .cursor.line;
-    };
-    await key("Escape");
-    await type("/");
-    await until("the view's / line", async () =>
-      page(
-        `!!document.querySelector(".devhub-command-line-layer > .devhub-editor-cmdline[data-kind='search'] .devhub-editor-cmdline-field .devhub-line-editor")`,
-      ),
-    );
-    await until(
-      "the line has the keys",
-      async () => (await probe("cmdline()")).focused,
-    );
-    assert.equal(
-      await page(
-        `getComputedStyle(document.querySelector(".devhub-command-line-layer .devhub-line-editor .view-lines")).fontFamily === getComputedStyle(document.querySelector("[data-layout='inline'] .view-lines")).fontFamily`,
-      ),
-      true,
-    );
-    await type("gamma");
-    await until(
-      "what it finds, counted as typed",
-      async () => (await probe("cmdline()")).count === "1/1",
-    );
-    await key("Enter");
-    await until("closed", async () =>
-      page(`!document.querySelector(".devhub-editor-cmdline")`),
-    );
-    // gamma is the merged model's 4th line
-    assert.equal(await cursorLine(1), 4);
-    await type("/");
-    await until(
-      "the line again",
-      async () => (await probe("cmdline()")).focused,
-    );
-    await type("delta");
-    await until(
-      "delta found",
-      async () => (await probe("cmdline()")).count === "1/1",
-    );
-    // <Esc> is the line's normal mode, as in the Editor's; again, it cancels.
-    await key("Escape");
-    await key("Escape");
-    await until("cancelled", async () =>
-      page(`!document.querySelector(".devhub-editor-cmdline")`),
-    );
-    assert.equal(await cursorLine(2), 4);
-    assert.deepEqual(failures.slice(failedBefore), []);
-    assert.deepEqual(notices.slice(noticedBefore), []);
-    await type(":q");
-    await key("Enter");
-  });
-
   // ---- files dropped from the OS (Chromium's own drag path, through CDP) ------
 
-  await test("files dropped from the OS open in the window they were dropped on, a folder is said in place, the tab strip takes a new tab page", async () => {
-    // A probe that says what the page threw, in place of Electron's
-    // "Script failed to execute".
-    const probe = async (call) => {
-      const got = await page(`(() => {
-        try { return { value: window.devhubEditorProbe.${call} }; }
-        catch (error) { return { thrown: String(error?.stack ?? error) }; }
-      })()`);
-      if ("thrown" in got) throw new Error(`${call} threw: ${got.thrown}`);
-      return got.value;
-    };
+  await test("files dropped from the OS open in the window they were dropped on, a folder is said in place", async () => {
     const failedBefore = failures.length;
     const noticedBefore = notices.length;
     await key("Escape");
-    while (
-      (await probe("session()")).tabs > 1 ||
-      (await probe("session()")).windows > 1
-    )
-      await probe("close()");
+    await emptied();
     await probe("layout(1000, 700)");
     // Files on this machine's disk, outside the Workspace folder (/work),
     // as Finder hands them: `webUtils.getPathForFile` reads their paths.
@@ -7378,7 +7088,8 @@ async function main() {
     writeFileSync(join(dropped, "d.ts"), "const d = 2;\n");
     writeFileSync(join(dropped, "e.md"), "# e\n");
     await probe(`split("left")`);
-    const [left, right] = await probe("windows()");
+    const byX = (windows) => windows.sort((a, b) => a.editor.x - b.editor.x);
+    const [left, right] = byX(await probe("windows()"));
     assert.equal(left.current, true);
     const leftBuffer = left.status?.name ?? null;
     const centreOf = (frame) => ({
@@ -7405,7 +7116,7 @@ async function main() {
         const el = document.querySelector(".devhub-editor-drop");
         if (!el || el.hidden) return { heard: heardDrags.slice(-6) };
         const r = el.getBoundingClientRect();
-        return { place: el.dataset.place, x: r.x, width: r.width, heard: heardDrags.slice(-6) };
+        return { shown: true, x: r.x, width: r.width, heard: heardDrags.slice(-6) };
       })()`);
     // A wait that, on timing out, says what the page showed.
     const showing = (what, check, shown) =>
@@ -7427,7 +7138,7 @@ async function main() {
       "the left window outlined",
       async () => {
         const box = await outline();
-        return box?.place === "window" && Math.abs(box.x - left.editor.x) <= 1;
+        return box?.shown === true && Math.abs(box.x - left.editor.x) <= 1;
       },
       outline,
     );
@@ -7440,7 +7151,7 @@ async function main() {
       async () => {
         const box = await outline();
         return (
-          box?.place === "window" &&
+          box?.shown === true &&
           Math.abs(box.x - right.editor.x) <= 1 &&
           Math.abs(box.width - right.editor.width) <= 1
         );
@@ -7453,7 +7164,7 @@ async function main() {
     await showing(
       "c.ts in the right window",
       async () => {
-        const [l, r] = await probe("windows()");
+        const [l, r] = byX(await probe("windows()"));
         // The final line end is the file's 'eol', not the model's text.
         return r.current && r.value === "const c = 1;" && !l.current;
       },
@@ -7463,11 +7174,11 @@ async function main() {
       }),
     );
     assert.equal(
-      (await probe("windows()"))[0].status?.name ?? null,
+      byX(await probe("windows()"))[0].status?.name ?? null,
       leftBuffer,
     );
     assert.equal(await probe("bufferPath()"), join(dropped, "c.ts"));
-    assert.equal((await outline()).place, undefined);
+    assert.equal((await outline()).shown, undefined);
     // The rest: a listed buffer, read when shown; the folder is not one.
     const buffers = await probe("bufferPaths()");
     assert.deepEqual(
@@ -7488,41 +7199,6 @@ async function main() {
       () => probe("float()"),
     );
     assert.equal(await probe("currentFocused()"), true);
-    // The tab strip (shown with two tab pages) takes a new tab page.
-    // The strip as editor.show_tab_line draws it by default: with two tab pages.
-    await probe(`ex("set editor.show_tab_line 1")`);
-    await key("Escape");
-    await probe(`ex("tabnew")`);
-    assert.equal((await probe("session()")).tabs, 2);
-    const strip = await page(`(() => {
-      const r = document.querySelector(".devhub-tabs")?.getBoundingClientRect();
-      return r && { x: Math.round(r.right - 40), y: Math.round(r.y + r.height / 2) };
-    })()`);
-    assert.ok(strip, "the tab strip is drawn with two tab pages");
-    const md = [join(dropped, "e.md")];
-    await drag("dragEnter", strip, md);
-    await drag("dragOver", strip, md);
-    await showing(
-      "the strip outlined",
-      async () => (await outline())?.place === "tabStrip",
-      outline,
-    );
-    await drag("drop", strip, md);
-    await showing(
-      "e.md in a new tab page",
-      async () => {
-        const session = await probe("session()");
-        return (
-          session.tabs === 3 &&
-          session.currentTab === 2 &&
-          (await probe("bufferPath()")) === join(dropped, "e.md")
-        );
-      },
-      async () => ({
-        session: await probe("session()"),
-        path: await probe("bufferPath()"),
-      }),
-    );
     debug.detach();
     assert.deepEqual(failures.slice(failedBefore), []);
     assert.deepEqual(notices.slice(noticedBefore), []);
@@ -7542,14 +7218,7 @@ async function main() {
       "}",
       "",
     ].join("\n");
-    const fresh = async () => {
-      while (
-        (await probe("session()")).tabs > 1 ||
-        (await probe("session()")).windows > 1
-      ) {
-        await probe("close()");
-      }
-    };
+    const fresh = emptied;
     await probe("layout(innerWidth, innerHeight)");
     for (const name of ["DevHub Light", "DevHub Dark"]) {
       wear(name);
@@ -7558,7 +7227,7 @@ async function main() {
       await probe(`setValue(${JSON.stringify(TS)})`);
       await probe("setCursors([[3, 9]])");
       const base = name.endsWith("Light") ? "light" : "dark";
-      // Two tab pages, the first current: the tab strip has two tabs.
+      // Two tab pages of the tree, the first current.
       mkdirSync(join(WORK, "src"), { recursive: true });
       writeFileSync(join(WORK, "src/greet.ts"), TS);
       writeFileSync(join(WORK, "README.md"), "# Greet\n");
@@ -7681,9 +7350,11 @@ async function main() {
         );
       });
       await shot(`${base}-shell-output`);
-      await probe(`ex("only")`);
+      // The output is the window below: closed.
+      await pane("go", "down");
+      await probe("close()");
       await fresh();
-      await key("e", ["control"]);
+      await key("e", ["meta"]);
       await until("the files listed", async () => {
         const p = await probe("picker()");
         return p?.source === "files" && !p.status.loading;
@@ -7692,7 +7363,7 @@ async function main() {
       await key("Down");
       await shot(`${base}-picker-files`);
       await key("Escape");
-      await key("f", ["control"]);
+      await key("f", ["meta"]);
       await type("fuzzy");
       await until("the grep's rows", async () => {
         const p = await probe("picker()");
@@ -7727,7 +7398,7 @@ async function main() {
       await fresh();
       const base = name.endsWith("Light") ? "light" : "dark";
       if (!(await probe("tree()")).open) {
-        await key("b", ["control"]);
+        await workspaceTree.toggleFileTree();
         await until(
           "listed",
           async () => (await probe("tree()")).rows.length > 0,
@@ -7752,15 +7423,12 @@ async function main() {
         }
         await probe(`setLanguage("typescript")`);
         await probe("setCursors([[3, 9]])");
-        await key("w", ["control"]);
-        await key("h");
+        await pane("go", "left");
       }
       await shot(`${base}-file-tree`);
-      await key("w", ["control"]);
-      await key("l");
+      await pane("go", "right");
       await shot(`${base}-file-tree-editor-focused`);
-      await key("w", ["control"]);
-      await key("h");
+      await pane("go", "left");
     }
   }
 

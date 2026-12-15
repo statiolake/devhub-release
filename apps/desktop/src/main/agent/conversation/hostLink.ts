@@ -34,12 +34,15 @@ import type {
 import {
 	argvWords,
 	ENDING_SCRIPT,
+	REPLACE_SCRIPT,
+	REPLACED,
 	RESTART_SCRIPT,
 	SENT_LOG_SCRIPT,
 	STREAM_EXIT,
 	STREAM_NAME,
 	STREAM_POLL_TENTHS,
 	STREAM_SCRIPT,
+	UNREPLACE_SCRIPT,
 	WRITE_EXIT,
 	WRITE_SCRIPT,
 } from "./hostScript.js";
@@ -122,12 +125,35 @@ export type HostLinkFailureCode =
 	 * A restart stopped the CLI and set the next one going, but not every
 	 * process the old CLI started could be stopped (`processTree.ts`).
 	 */
-	| "left_running";
+	| "left_running"
+	/**
+	 * The host cannot start its CLI again itself: an earlier DevHub's, whose
+	 * records do not say which process its CLI is, or which does not take a
+	 * restart's argv (`RESTART_SCRIPT`, `WRITE_EXIT.notInPlace`). Nothing was
+	 * signalled; a host started in its place is the remedy (`hostOn`).
+	 */
+	| "not_in_place"
+	/**
+	 * No host could be started in the place of one that cannot start its CLI
+	 * again (`AgentWiring`, `replaceHost`). Whoever started none has said so
+	 * to the person, with the program's own words as the notice's detail to
+	 * copy; this failure's message is that sentence, in the person's words,
+	 * so a caller that shows a failure's message shows nothing else, and one
+	 * that raises a notice of its own for a failure raises none for this.
+	 */
+	| "not_replaced";
 
 /** The CLI a host is started again as: the whole of its argv. */
 export interface RestartedCli {
 	readonly file: string;
 	readonly args: readonly string[];
+	/**
+	 * The CLI's own variables, as its launch composed them. A host that
+	 * starts its CLI again keeps the environment it was started with, so this
+	 * is read only by a host started in the place of one that cannot
+	 * (`hostOn`).
+	 */
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 export class HostLinkFailure extends Error {
@@ -512,14 +538,14 @@ export class HostLink {
 		if (!Number.isSafeInteger(afterOffset) || afterOffset < 0) {
 			throw new Error(`${String(afterOffset)} is not a journal offset`);
 		}
-		const next = this.#writes.then(() =>
-			this.#input(
+		const next = this.#writes.then(async () => {
+			await this.#input(
 				WRITE_SCRIPT,
 				"devhub-agent-write",
 				`${String(afterOffset)} ${line}\n`,
 				"did not take a line",
-			),
-		);
+			);
+		});
 		// Only the order is kept here; the failure itself is `next`'s, and it
 		// goes to the caller that asked for this write.
 		this.#writes = next.then(
@@ -548,19 +574,71 @@ export class HostLink {
 		}
 		const argv = [cli.file, ...cli.args];
 		const words = argvWords(argv);
-		const next = this.#writes.then(() =>
-			this.#input(
+		const next = this.#writes.then(async () => {
+			await this.#input(
 				RESTART_SCRIPT,
 				"devhub-agent-restart",
 				`${String(argv.length)}\n${words}${mark.map((line) => `${line}\n`).join("")}`,
 				"did not start its CLI again",
-			),
-		);
+			);
+		});
 		this.#writes = next.then(
 			() => undefined,
 			() => undefined,
 		);
 		return next;
+	}
+
+	/**
+	 * Make ready for a host started in this one's place (`REPLACE_SCRIPT`,
+	 * "Replacing a host" in `hostScript.ts`): the mark is left for the next
+	 * host to put in the journal, and the old host's processes are written
+	 * down for it to stop — when the system names the process at the recorded
+	 * pid as this directory's host (`identified`); otherwise nothing will be
+	 * signalled (`unidentified`). In order with the writes. Signals nothing
+	 * itself: whoever starts the next host closes this one's pane.
+	 */
+	beginReplacement(
+		mark: readonly string[],
+	): Promise<(typeof REPLACED)[keyof typeof REPLACED]> {
+		if (mark.length === 0) throw new Error("a restart's mark has no line");
+		if (mark.some((line) => line.includes("\n"))) {
+			throw new Error("a restart's mark line must not contain a newline");
+		}
+		const next = this.#writes.then(async () => {
+			const said = (
+				await this.#input(
+					REPLACE_SCRIPT,
+					"devhub-agent-replace",
+					mark.map((line) => `${line}\n`).join(""),
+					"could not be made ready for a host in its place",
+				)
+			)
+				.toString("utf8")
+				.trim();
+			if (said === REPLACED.identified || said === REPLACED.unidentified)
+				return said;
+			throw new HostLinkFailure(
+				"unreadable",
+				`the Agent host in ${this.#directory}${this.#runtime.where} did not say whose process its recorded pid is: ${JSON.stringify(said)}`,
+				undefined,
+			);
+		});
+		this.#writes = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	}
+
+	/** The host was not replaced after all: it is as it was (`UNREPLACE_SCRIPT`). */
+	async abandonReplacement(): Promise<void> {
+		await this.#input(
+			UNREPLACE_SCRIPT,
+			"devhub-agent-unreplace",
+			"",
+			"could not be left as it was",
+		);
 	}
 
 	/** Run one of the host's input scripts with `stdin`; its refusals are `HostLinkFailure`s. */
@@ -569,7 +647,7 @@ export class HostLink {
 		name: string,
 		stdin: string,
 		refused: string,
-	): Promise<void> {
+	): Promise<Buffer> {
 		const result = await this.#exec(
 			{
 				argv: ["/bin/sh", "-c", script, name, this.#directory],
@@ -581,7 +659,7 @@ export class HostLink {
 			"write_failed",
 			`the Agent host in ${this.#directory}${this.#runtime.where} ${refused}`,
 		);
-		if (result.code === 0) return;
+		if (result.code === 0) return result.stdout;
 		const said = `${lastLine(result.stderr)}${this.#runtime.where}`;
 		if (result.code === REAP_EXIT.leftRunning) {
 			throw new HostLinkFailure(
@@ -592,6 +670,9 @@ export class HostLink {
 		}
 		if (result.code === WRITE_EXIT.hostGone) {
 			throw new HostLinkFailure("host_gone", said, undefined);
+		}
+		if (result.code === WRITE_EXIT.notInPlace) {
+			throw new HostLinkFailure("not_in_place", said, undefined);
 		}
 		if (result.code === WRITE_EXIT.stateMissing) {
 			throw new HostLinkFailure(

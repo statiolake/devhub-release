@@ -9,7 +9,8 @@ contexts), F5 (change transactions, undo, insert sessions, `.`), F6 (the
 registers and the clipboard port), F7 (the Monaco adapter: `MonacoBuffer`,
 `MonacoView`, the key, clipboard, IME and mouse input; the page runs the
 real engine on a constant text until F9), F8 (the session: buffers,
-windows, the layout tree, tab pages, and the session port), F9 (the page
+windows, and the session port; where the windows are became the
+Workspace's layout tree's in step 4 of `docs/decisions/layout.md`), F9 (the page
 in DevHub: the エディタ tab, the session rendered and kept per Workspace,
 the theme), F10 (files on the Workspace's machine: read, written at the
 hash they were read at, followed for changes on disk, the external-change
@@ -18,7 +19,9 @@ policy, the close and quit questions about modified buffers).
 The Editor is a new page, separate from the terminal. It has a Monaco view
 and a Vim of DevHub's own, a "GUI-era Vim reimplemented". It keeps Vim's
 mental model: an ex command line, numbered buffers that do not depend on
-windows, windows (splits), and tab pages (each its own layout of windows). It
+windows, windows (splits), and tab pages (each its own layout of windows:
+here the tabs of the Workspace's layout tree, which the windows are places
+of). It
 does not try to cover every Vim feature. Where a modern reading is better,
 it takes that one. The main case is **multiple cursors**, which are part of
 the core from the first commit: every motion, operator and text object
@@ -60,11 +63,11 @@ devhubVim](#what-changes-against-devhubvim).
 | Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                                                                                                    |
 | Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                                                                                           |
 | Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                                                                                     |
-| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`). A tab page is a layout tree of windows. Monaco editors are created to match it                                                                                                                                                                                                                                                                                                                |
+| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`) of buffers and windows; a window is a place of the Workspace's layout tree, which keeps where it is and the tabs. Monaco editors are created to match it                                                                                                                                                                                                                                       |
 | Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                                                                                               |
 | Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` for a model of up to 2,000 lines and 256 KB ([Large files](#large-files)) |
 | Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                                                                                                        |
-| Placement                            | A region of the window's one document per Workspace (`data-region="editor"`), shown as the right area's fourth tab, **エディタ**, opened with `Cmd+Q Cmd+E`. This is the long-term placement (decision 1)                                                                                                                                                                                                                                  |
+| Placement                            | A region of the window's one document per Workspace (`data-region="editor"`), laid at its place in the Workspace's layout tree, a pane like any other, brought with `Cmd+Q Cmd+E`. Its windows become panes of the tree themselves ([decisions/layout.md](decisions/layout.md))                                                                                                                                                            |
 | LSP, extensions                      | Phase 2: [`editor-extensions.md`](editor-extensions.md) (servers, the extension mechanism, Copilot) and [`container-workspaces.md`](container-workspaces.md) (a container as the toolchain)                                                                                                                                                                                                                                                |
 
 ## Where it lives
@@ -84,19 +87,15 @@ chunk of its own, loaded when the first Editor region mounts:
 - One region per Workspace whose Editor was shown most recently, kept like a
   terminal's region while it lives ([Pages kept](#pages-kept)).
 
-**The slot: the right area, as a fourth tab** (decision 1). `SideTab` gets
-`"editor"` next to `terminal` and `browser` (and `review`, until RV4 made
-it the Review extension's page; `model/sideArea.ts`).
-The right area's tabs are **the Workspace's pages**: the same pages beside
-a full Agent or filling the Workspace's own view (the Workspace selected).
-The page is laid under the strip, as the terminal page is
-(`LayoutState.side`). `keyboardChild` gives it the keys while it is drawn.
-`Cmd+Q Cmd+E` (`show_editor`) shows the tab (it never hides:
-`toggle_side_area`, `Cmd+Q V`, does beside an Agent), as `show_page:`
-does for an extension's page, with or without an Agent. The Workspace's own
-editor area (its terminal) is not touched. That keeps the change
-additive, and it is where the Editor stays: it does not become the
-Workspace's editor area later.
+**The slot: a pane of the Workspace's tree** (decision 1, superseded by
+[decisions/layout.md](decisions/layout.md)). The Workspace's pages are the
+panes of its one layout tree — its terminals, Agents, browser tabs, pages
+and Editor — and the Editor's region is laid at its place there
+(`windowLayout.ts`, `editorPages.ts`). Owned by its place: it is made
+for a place (`Cmd+Q Cmd+E`, `show_editor`, or the picker's "new エディタ"),
+never shown twice, and closing its pane ends that place's Editor while the
+buffers stay the Workspace's ([Pages kept](#pages-kept)). `keyboardChild`
+gives it the keys at its place once its region is in the window.
 
 ### Opening a file from outside
 
@@ -105,22 +104,12 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
 `handToEditor` hands the file over (`main/editorHost/opens.ts`,
 `editor/page/opens.ts`):
 
-- **Where.** The Workspace's エディタ page, the keys in the Editor, where
-  every Workspace page is shown (`routePage`, `main/shell/pageRoute.ts`,
-  the one rule): where the Workspace's pages are on screen already (beside
-  its full Agent, or in its own view); else beside the Agent whose open it
-  is (a `devhub <file>` from its pane, a link in its conversation, the
-  Review tab's), that Agent selected full; else beside the Workspace's
-  paired Agent (`pairedAgentIn`); else in the Workspace's own view, the
-  Workspace selected. A Workspace with no Agent — Scratch, usually — opens
-  its file in its own view; nothing is refused for want of an Agent (this
-  supersedes the first reading of decision 1, "only beside an Agent",
-  which predates the Workspace view). The reply says which: "beside the
-  Agent …" or "in its Workspace view". The
-  one Workspace shown elsewhere is the Orchestrator row's: its files open
-  in the board's Editor tab, the same page laid over the board's body
-  (`showOrchestratorEditor`, `docs/orchestrator.md`, "Editor: the
-  orchestrator's files").
+- **Where.** The Workspace's Editor at its pane, the keys in the Editor,
+  the Workspace selected — where every Workspace page is shown
+  (`TreeLayout.show`, the one rule): its pane, else a new one right of the
+  pane with the keys. Nothing is refused for want of an Agent. The
+  Orchestrator row's Workspace is no exception: its files open in an
+  ordinary tab of it (`docs/orchestrator.md`).
 - **The bridge.** `EditorHost.open(workspaceId, EditorOpenWire, marker?)`.
   An open is held for its Workspace until the page takes it: the first open
   is what creates the page, before it has a session. The page calls
@@ -137,13 +126,12 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
   statiolake/project-items#184). The `devhub` command raises DevHub when
   another app is in front (`ShellWindow.raise`), as any `devhub` command
   line does: it is the person's own command.
-- **`devhub --wait`.** The open goes to a tab page of its own (`tab: true`),
-  so `:wq` closing it leaves the person's windows as they were. That is
-  for the layout only: in the Editor's only window `:q` closes the buffer
-  (and the window shows a new empty one), which ends the wait as well. The
-  page follows the file until no window shows its buffer or the
-  buffer is unloaded or wiped (`:q`, `:wq`, `:x`, `ZZ`, `:bd`, `:bw`) and
-  says so once (`tellEditorClosed`); main removes the wait marker on the
+- **`devhub --wait`.** The open goes to a tab of the Workspace's tree of
+  its own (`tab: true`, `pane tab new`), so `:wq` closing its place leaves
+  the person's places as they were. An open with no Editor window at all
+  goes to a new tab the same way. The page follows the file from when a
+  window shows it until no window does or its buffer is unloaded or wiped
+  (`:q`, `:wq`, `:x`, `ZZ`, `:bw`) and says so once (`tellEditorClosed`); main removes the wait marker on the
   Workspace's machine, and the waiting `devhub` returns. A page loaded
   again is told the files still waited on (`EditorOpensWire.waited`). A page
   that goes — its Workspace closed — ends every wait it held.
@@ -163,9 +151,8 @@ the Editor opens **where it was dropped** (the owner: 「特定のウィンド�
 - **Several files**: the first in that window; the others become listed
   buffers, read when first shown (as `:badd`): `:ls`, `:bn` and the buffer
   picker reach them.
-- **On the tab strip** (drawn with two tab pages or more): the first file in
-  a new tab page after the current one (`:tabe {file}`), the others as
-  above. The file tree and the status bar take nothing.
+- The file tree and the status line take nothing; the tree's tab strip is
+  not the Editor's.
 - **A folder** is not opened: `フォルダは開けません: lib` at the cursor of
   the window it was dropped on (the feedback's "where it happened"); files
   dropped with it still open.
@@ -216,10 +203,10 @@ apps/desktop/src/editor/
     ex/commands/*.ts one file per ex family
     options/*.ts
     testing/         StringBuffer, FakeView, the cursor notation, `vim("…").keys("…")`
-  session/         pure: buffers, windows, layout tree, tab pages, `:q` rules
+  session/         pure: buffers, windows, the pane commands they send, `:q` rules
   monaco/          the adapter: MonacoBuffer, MonacoView, key interception, IME, theme;
                    load.ts (the one import of monaco-editor), options.ts (creation options)
-  page/            the page: React chrome, layout of windows, tab strip, status bar, command input, messages
+  page/            the page: React chrome, windows at their places, status lines, command input, messages
 apps/desktop/src/main/editorHost/   main: files, watches, `:!` on the Workspace's machine
 ```
 
@@ -728,10 +715,9 @@ widget is never created ([Keys](#keys-what-reaches-monaco)).
 interface Session {
   readonly root: string; // the Workspace's folder (`:ls` names)
   readonly buffers: ReadonlyMap<BufferNumber, BufferEntry>; // numbered from 1, never reused
-  readonly windows: ReadonlyMap<WindowId, Win>; // each in exactly one tab page's layout
-  readonly tabPages: readonly TabPage[];
-  readonly currentTab: number;
-  readonly next: { buffer; window; tab }; // never lowered, not even by `:qa`
+  readonly windows: ReadonlyMap<WindowId, Win>; // each the subject of one place of the layout tree
+  readonly current?: WindowId; // the window of the tree's focused place; none while no window is
+  readonly next: { buffer; window }; // never lowered, not even by `:qa`
 }
 interface BufferEntry {
   number;
@@ -745,18 +731,6 @@ interface BufferEntry {
   lastCursor?: Pos;
   list?: { title; text; from?: WindowId }; // kind "list" alone
 }
-interface TabPage {
-  id;
-  layout: LayoutNode;
-  current: WindowId;
-  previous?: WindowId;
-}
-type LayoutNode =
-  | { kind: "window"; window: WindowId }
-  | {
-      kind: "row" | "column";
-      children: readonly { node: LayoutNode; size: number }[];
-    };
 interface Win {
   id;
   buffer: BufferNumber;
@@ -780,27 +754,63 @@ mode, `u`, `CTRL-R` and `:r` are refused with `E21: Cannot make changes,
 command's edits before they are applied), while motions, yanks and search
 work; `:w` of it is `E45` without `!`.
 
+**Where the windows are is the tree's** (`docs/decisions/layout.md`,
+step 4, rule B). A window is the subject of a place of the Workspace's
+layout tree, as a terminal pane is: where it is, its size, which tab it is
+in and which place has the keyboard are the tree's, drawn by the tree (its
+tab strip, its titles, its sashes), and changed by the one `pane` command
+set every kind of pane shares (`model/paneCommands.ts`; `devhub pane`,
+`<D-q>w`, the pointer). The session keeps what is the Editor's: the
+buffers, each window's buffer, alternate and cursors, and which window is
+current, as the tree last said. There is no layout in the session, no tab
+page and no `'showtabline'`.
+
 Each operation is a function `(session, args) → Step`, and
 `Step = { session, effects, error?, beep?, message? }`: an error fails the
-command with its message (the session may still change: `:qa` stopped by a
-modified buffer makes it current), a beep fails it without one.
-Effects are what the page carries out and cannot see by comparing two
-sessions: `loadBuffer` (make the text model), `unloadBuffer` (with
-`discard` when changes are dropped), `wipeBuffer`, `openWindow` (with the
-window it was split from, whose view state the new editor copies) and
-`closeWindow`. The current tab page and window, the layouts and the
-buffer each window shows the page reads from the session itself; going to
-another tab page has no effect of its own. An engine is bound to one
-`TextBuffer`, so a window whose buffer changed gets a new engine, and so do
-the windows of a buffer that is unloaded and loaded again in one step
-(the `[No Name]` reuse below: a new text model under the same number). `layoutRects(layout, area)` gives every window's rectangle in
-`area` (whole units, sharing it exactly), and the page lays editors out
-from it. This is DevHub's one-layout-owner rule applied inside the page
-(`docs/window-and-pages.md`). `area` leaves room for Wave P's file tree, and
-`neighbour` (`CTRL-W h j k l`) answers nothing at the layout's edge, where
-the page can give the focus to the tree. A layout child's `size` is a
-weight; 'equalalways' is on, so every split and close makes the windows
-equal again, and only the resize keys give one a size of its own.
+command with its message, a beep fails it without one. Effects are what
+the page carries out and cannot see by comparing two sessions:
+`loadBuffer` (make the text model), `unloadBuffer` (with `discard` when
+changes are dropped), `wipeBuffer`, `openWindow` (with the window it was
+made from, whose view state the new editor copies), `closeWindow`, and
+`pane`: a pane command's words for the tree (`session/model.ts` `pane`,
+`paneOf(window)` naming a window's place `editor:N`). A step sends at
+most one. The window commands are those words: `:sp` is `pane split up
+--of editor:N --kind editor --buffer B --focus`, `CTRL-W l` is `pane go
+right`, `:q` is `pane close editor:N` (the table in
+[Window commands are pane commands](#window-commands-are-pane-commands)).
+The tree answers through the Editor's port (`main/pane/editorPages.ts`,
+`main/editorHost/panes.ts`): it asks the page for a window when it makes
+an `editor` place (`openWindow`, the subject it names) and tells it which
+windows' places ended (`closeWindows`), and its reading (the app's
+snapshot, `shell/window/editorTree.ts`) says which place is focused, which
+the page makes current. A window the tree does not know and a place whose
+window the page does not have are reconciled level-triggered, as PTYs are:
+the page says its windows (`tellEditorWindows`) and the tree agrees with
+them.
+
+**Keys wait for the tree.** A pane command is a round trip, but what was
+typed after it lands where it would have synchronously: while a pane
+command sent from the Editor is unsettled, the engine holds the keys (the
+one queue that already serialises them: `suspendForResult`, the same wait
+a language server's answer uses), and the rest of an ex line waits too
+(`:vs | e a`); they go on once the tree's reading that carries the result
+has come, or are dropped with the refusal's error. That reading is the one
+the page asks for after the answer (`getSnapshot`): a snapshot main sent
+is not ordered before an invoke's answer, so the one it sent may come
+later (seen after a page reload, a macro's `dd` landing in the window it
+left). `:vs<CR>ifoo`,
+a macro's move to another window then `dd`, and `:normal`, act on the window
+that results. There is no timeout that drops or reorders a key; a command
+that never settles says so in the status bar, as any wait does.
+
+An engine is bound to one `TextBuffer`, so a window whose buffer changed
+gets a new engine, and so do the windows of a buffer that is unloaded and
+loaded again in one step (the `[No Name]` reuse below: a new text model
+under the same number). A window is drawn at its place's slot
+(`shell/window/slots.ts`, the one mechanism the browser's pages use too):
+its frame, its editor over its own status line, moved into the slot the
+tree's region lays at the place's rectangle; a window whose place is not
+on screen is held out of sight, its editor still running.
 
 The page notes each window's cursors (`noteCursors`) after each command;
 they are where the window comes back to in a buffer (`cursorsFor`) and the
@@ -813,27 +823,19 @@ current one, and `apply(step)`). The page gives each engine a
 `SessionHost` (`createEngine({ session })`; `session/host.ts`, whose
 `SessionStore` keeps the state and hands the effects on), and `apply`
 fails the command on a step's error or beep. So `CTRL-W`, `gt`, `CTRL-^`,
-`:sp`, `:b` and the pickers are ordinary registry entries. The port also
-gives `geometry()`: the windows' area (`pageFrames`' `windowArea`), a text
-line's height, a cell's width and a window's frame (its title, with
-splits, and separator), read when asked, for `CTRL-W h j k l`, the resize keys and
-`:{N}sp`; and `pastEdge(direction)`: `CTRL-W h j k l` found no window that
-way, and the page says whether something past the edge takes the focus
-once the command is done (FT1's file tree at the left edge; the hook is
-`EditorController.pastEdge`), else it is a beep. Each buffer's `modified`
+`:sp`, `:b` and the pickers are ordinary registry entries. Each buffer's `modified`
 in `state` is its model's now, not the last command's: the page's
 `SessionStore` brings it up to date whenever the state is read, so `:s/a/b/
 | x` writes and `… | qa` stops. Without a
 session, reaching it throws (a bug, as `"+` without a clipboard is). The
 test harness takes one too (`vim(…, { session })`). Keys fed after a step
-that changes the current window (a macro's `<C-w>j` then `dd`, `:normal`)
+that changes the current window (a macro's window move then `dd`, `:normal`)
 and the rest of an ex line after one (`:sp | s/a/b/`, `:b 2 | %s/x/y/`) go
 on in the new current window's engine (`createEngine({ elsewhere })`,
 asked between whole commands), fed there as they were where they started
-(`continueFrom`: a macro's `:s///c` cannot ask there either). The page
-then carries out the session at once, mid-command, so a split's window has
-its engine; the editors and models it leaves are disposed only once the
-outermost command is done. A window whose file is still being read takes
+(`continueFrom`: a macro's `:s///c` cannot ask there either). They go on once the tree has answered
+(above), so a split's window has its engine; the editors and models a step
+leaves are disposed only once the outermost command is done. A window whose file is still being read takes
 none of them: the rest fails, with a message, rather than run on a text
 the read is about to replace. The page otherwise carries out a step's
 effects once the engine call that applied it returns (`page/controller.ts`).
@@ -847,15 +849,13 @@ every write in flight, and only if all of them landed does it run the
 quit on the session as it is then (`:qa` may still stop on another
 modified buffer, which asks). A write that fails (changed meanwhile, the
 disk refusing, a file already there) has said so in a notice, and the
-quit does not happen: nothing closes, no change is dropped. `:wq` in the
-editor's only window waits the same way and then closes the buffer. A
+quit does not happen: nothing closes, no change is dropped. A
 write typed earlier that is still in
 flight makes a later `:qa` wait the same way. All
 the engines of one page share one register, option and state store
 (`createEngine({ shared })`): engine-scope state (file marks, the last
 search, the registers) is the editor's, buffer-scope state is per buffer.
-An engine lives while its window's Monaco editor does (the current tab
-page's windows). The engines also share an `EditorHub` (`execute.ts`):
+An engine lives while its window does. The engines also share an `EditorHub` (`execute.ts`):
 `.`'s last change, what the last insert typed (`".`) and the macro being
 recorded are the editor's (`EngineShared`), as Vim has one of each, so `.`
 in one window repeats a change made in another and a recording goes on
@@ -871,45 +871,46 @@ change list follow an edit once.
 window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
 `52e5608f`, `efe1067d`, `6dca3630`):
 
-- **`:q` closes the window, not the buffer.** The buffer becomes hidden:
-  Neovim's default 'hidden' applies, so nothing asks and nothing is lost.
-  Closing the last window of a tab page closes the tab page. In the last
-  window of the last tab page — the editor's only window — `:q` closes the
-  buffer instead, as a modern editor closes its last editor: the buffer is
-  unloaded and unlisted as `:bd` leaves it, and the window shows a new
-  empty untitled buffer (one already showing an empty untitled buffer has
-  nothing to close). A modified buffer is not closed without `!`: the
-  editor asks, 保存して閉じる / 破棄して閉じる
-  ([Feedback](#feedback-what-a-modern-editor-says-and-where)); `:q!` drops
-  its changes and closes it. `:wq` `:x` `ZZ` write first, then close it
-  the same way; `:clo` and `CTRL-W q c` are `:q`. Elsewhere `:q!` unloads the
-  buffer and drops its changes only if no other window of any tab page
-  shows it. The focus goes to the previous window (`CTRL-W p`'s), else to
-  the window that gets the space. `:wq` `:x` `ZZ` `ZQ`
-  `:clo` `CTRL-W q c` work as devhubVim's table says.
-- **`:qa` stops on a modified buffer, in Neovim's order.** The order is: the
-  current buffer, then those shown in the tab page's other windows, then
-  in other tab pages' windows, then hidden ones by number. The message is `E37` / `E162`, and the modified buffer is made
-  current. `:qa!` drops everything. Once nothing stops it, `:qa` closes the
-  Editor's session and returns to an **empty editor**: every buffer, window
-  and tab page is dropped and one window shows an empty untitled buffer. It
-  never closes the Workspace, which still has its terminal and Agents
-  (decision 2). Restarting the Editor itself (the page, and later its
-  language servers) is `:restart`, which keeps the session and its unsaved
-  buffers ([Hot exit](#hot-exit)).
+- **`:q` closes the window's place, not the buffer.** The buffer becomes
+  hidden: Neovim's default 'hidden' applies, so nothing is lost. Every
+  close goes through the tree's one close rule (`pane close`): a place
+  whose subject would lose something refuses, and nothing of a multi-close
+  closes (all or none). The Editor's refusal is its last window on a
+  modified buffer (`model/editorSession.ts` `closeRefusal`): then the
+  changes would be out of reach. The Editor checks its own `:q`, `:clo`,
+  `CTRL-W q c` and `:qa` by that rule before it sends them, as Vim checks
+  `:q` (`session/windows.ts` `closing`): `E37` / `E162`, said as the
+  unsaved question, 保存して閉じる / 破棄して閉じる
+  ([Feedback](#feedback-what-a-modern-editor-says-and-where)); `!`
+  (`--force`) closes it anyway and unloads the buffer, its changes
+  dropped. A close the tree refuses (`:on` past a terminal that runs a
+  command, the pointer on a place's close button) is the person's own
+  close, from the `:` line and from a key alike: the tree's own question
+  (close anyway / cancel), which says what would be lost. `:wq` `:x` `ZZ` write first, then
+  close it. Closing the last window leaves the buffers: the Editor has no
+  window until the person shows it again (a new place, on a new empty
+  buffer). The keys go to the place the tree focuses next.
+- **`:qa` is "close this set of places"**: every place of the Editor's kind
+  in the Workspace (`pane close editor:N --scope kind`), the same close
+  `:tabclose` (`--scope tab`) sends,
+  all or none; `:qa!` forces it. A modified buffer only those windows show
+  stops it (`E37` / `E162`, the unsaved question). It never closes the
+  Workspace, which still has its terminal and Agents (decision 2).
+  Restarting the Editor itself (the page, and later its language servers)
+  is `:restart`, which keeps the session and its unsaved buffers
+  ([Hot exit](#hot-exit)).
 - **Buffer numbers** are given when a buffer is first seen and are never
   reused. Opening the same path again gives the same buffer. The first
   file opened in a window on an empty, unmodified `[No Name]` buffer that
   no other window shows takes that buffer and its number, as Vim's
   buflist_new does, so no `[No Name]` is left behind.
-- **`:bd`** closes every window that shows the buffer, the current one
-  first, in every tab page, as Neovim's does (`:help :bdelete`: "Any
-  windows for this buffer are closed"; `do_buffer()` closes the current
-  window "unless it's the only non-floating window"). This is one rule for
-  every buffer: a file's, the LSP trace's, a result list's, a `--help`
-  pane's. The session's last window stays and shows its alternate buffer
-  if it is listed, else the next listed one, else the one before, else a
-  new empty buffer. `:bd` unlists and unloads and keeps the number and
+- **`:bd`** closes no place: every window that shows the buffer shows
+  another, its alternate buffer if it is listed, else the next listed
+  one, else the one before, else a new empty buffer. This is a deliberate
+  difference from Neovim, which closes those windows (`:help :bdelete`):
+  a window is a place of the Workspace's tree, and where places are is
+  the tree's, changed by pane commands only. It is one rule for every
+  buffer: a file's, the LSP trace's, a result list's, a `--help` pane's. `:bd` unlists and unloads and keeps the number and
   last cursor; `:bw` forgets the buffer.
 - `:ls[!] [flags]` uses the flags `u % # a h - +`, the same flags devhubVim
   had. `:b {N|name}` matches names Vim's way (`E93` / `E94`). `:bn` `:bp`
@@ -917,39 +918,77 @@ window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
   (`E89`). Each window has its own alternate buffer, and a split starts with
   the alternate of the window it was split from. `:ls` is the `:ls` output
   buffer ([Command output](#command-output)) instead of a quick pick.
-- **CTRL-W** keys work between this page's windows: `h j k l` (by the
-  geometry of `layoutRects`), `w W p t b`, `s v n`, `c q o`, `= _ | + - < >`,
-  `H J K L`, `T`, and `x r`. `x` and `r` were gaps in devhubVim. In insert
-  mode `CTRL-W` deletes a word.
-- **Tab pages** support `:tabnew [file]`, `:tabe`, `gt` / `{N}gt` / `gT`,
-  `:tabn` / `:tabp`, `:tabfir` / `:tabl`, `:tabc[!] [N]`, `:tabo`, `:tabm`
-  and `:tabs`. The tab strip is drawn by `'showtabline'` (`stal`, as Vim's: 0 never,
-  1 only with two or more tab pages, the default, 2 always), one tab per tab
-  page, as VS Code draws its tabs; the windows take its row while it is
-  hidden. `:tabnew` opens an empty untitled buffer.
+- **`CTRL-W` and the window and tab commands are pane commands**, for
+  editor windows and every other place alike
+  ([Window commands are pane commands](#window-commands-are-pane-commands)).
+  In insert mode `CTRL-W` deletes a word.
 
 **What Monaco changes here.** devhubVim's tab pages were VS Code editor
 working sets. Switching pages closed and reopened editors, and some editors
-could not be held. Here a tab page is just a layout in the model. Every
-buffer keeps its `ITextModel` while it is loaded, whichever page it is on. A
-window's Monaco editor exists while its tab page is current. Leaving the page
-saves each editor's `ICodeEditorViewState` and disposes the editor; coming
-back creates the editors again and restores their view state. Nothing is
-lost, and nothing "follows you" into another page. The comment widgets,
-webview normal mode and empty-editor-group rules of devhubVim have no
-counterpart here.
+could not be held. Here a tab is the tree's, and every buffer keeps its
+`ITextModel` while it is loaded, whichever tab its windows are in. The
+comment widgets, webview normal mode and empty-editor-group rules of
+devhubVim have no counterpart here.
 
-**Persistence.** The session (tab pages, layouts, the buffer list with paths,
+**Persistence.** The session (its windows, the buffer list with paths,
 numbers and last cursors) is kept per Workspace by main (`editorHost`, in
 `<userData>/editor-sessions.json`). It is saved, debounced, when it changes
-and restored when the page loads. Registers, histories and uppercase marks
+and restored when the page loads. Where its windows are is the tree's,
+kept with the Workspace's layout; a window the tree has no place for when
+the page says its windows leaves the session, as a PTY with no place does. Registers, histories and uppercase marks
 are kept once for all Workspaces (`editor-shada.json`, Neovim's ShaDa). The
 editing state itself lives in the renderer, so no keystroke waits for a round
 trip. CONTRIBUTING's "frontend code consumes immutable snapshots" has a
 stated exception here: main owns files, persistence and the external-change
 policy's inputs, and the page owns the editing state.
 
-## The chrome: tab strip, status bar, command input, messages
+### Window commands are pane commands
+
+Each `CTRL-W` key and `:` window command is the one pane command it names
+(`core/actions/windows.ts`, `core/ex/commands/windows.ts`,
+`core/ex/commands/tabs.ts`), sent about the current window's place. `!` is
+`--force`.
+
+| Editor                                                       | Pane command                                           |
+| ------------------------------------------------------------ | ------------------------------------------------------ |
+| `CTRL-W w` `W` `t` `b` `p`                                   | `pane focus next` / `prev` / `first` / `last` / `back` |
+| `CTRL-W h` `j` `k` `l`                                       | `pane go left` / `down` / `up` / `right`               |
+| `CTRL-W H` `J` `K` `L`                                       | `pane move editor:N left` / `down` / `up` / `right`    |
+| `CTRL-W T`                                                   | `pane move editor:N new-tab`                           |
+| `CTRL-W x`                                                   | `pane swap`                                            |
+| `CTRL-W r` `R`                                               | `pane rotate`, `pane rotate --reverse`                 |
+| `CTRL-W =`                                                   | `pane equalize`                                        |
+| `CTRL-W +` `-` `<` `>` `_` `\|`                              | `pane resize`                                          |
+| `CTRL-W s` `v` `n`, `:sp` `:vs` `:new` `:vne`                | `pane split … --kind editor --buffer B --focus`        |
+| `CTRL-W c` `q`, `:q` `:clo`                                  | `pane close editor:N`                                  |
+| `:qa` `:quitall` `:wqa` `:xa`                                | `pane close editor:N --scope kind`                     |
+| `:tabnew` `:tabe`                                            | `pane tab new --kind editor --buffer B --focus`        |
+| `:tabc`                                                      | `pane close editor:N --scope tab`                      |
+| `:tabn` `:tabp` `:tabN` `:tabfir` `:tabr` `:tabl`, `gt` `gT` | `pane tab N` / `next` / `prev`                         |
+| `:tabm`                                                      | `pane tab move N`                                      |
+| `:tabs`                                                      | the tree's tabs, listed by the Editor                  |
+
+Gone, each with its reason: `{N}CTRL-W w` (the places are not numbered),
+`:{N}tabnew`'s position (the tree adds a tab at the end), the page's own
+sashes, tab strip and window titles (the tree's draw them),
+`editor.show_tab_line` (the tree's strip is always drawn), the file tree's
+remembered width (its window is a place, sized as any), and `:bd` closing
+windows (above).
+
+## The file tree
+
+The Workspace's file tree is a pane of its layout tree, shown and hidden
+by DevHub's `toggle_file_tree` (`<D-q>b`) from any pane of any tab, a tab
+of terminals alone included: at the left edge of the tab on screen, full
+height, with the keyboard; the key again takes it away. Its width is its
+place's, kept with the tree. It is drawn by the Workspace's Editor (a
+window on the session's `files` buffer, `session/fileTree.ts`,
+`page/fileTree/`), so its keys are nvim-tree's and `q` closes it; the
+Editor binds no key to show it. A file chosen opens in the window that
+had the keyboard before the tree, or with none in a new pane right of
+the tree.
+
+## The chrome: status lines, command input, messages
 
 DevHub draws all of these, none of them a Monaco widget, and draws them as
 VS Code draws its chrome (decision 9): DevHub's UI font, laid out as UI.
@@ -957,22 +996,13 @@ Monospace is only for buffer text, quoted buffer text (a register's
 contents, a line in `:marks`) and terminal output (`:!`). The layout is
 `page/frames.ts`; the components are `page/Chrome.tsx` and its neighbours.
 
-- **The tab strip** (`Chrome.tsx` `TabStrip`): drawn along the top when
-  `editor.show_tab_line` says (0 never, 1 with two or more tab
-  pages, the default, 2 always; hidden, the windows take its row), one tab
-  per tab page (Vim's model), labelled by the base name of its
-  current window's buffer (its folder too when two tabs share a base
-  name, and the number of windows when it is split). A modified tab page
-  shows a dot where its close button is. A press on a tab goes to that tab
-  page, a press on the close button or the middle button on the tab is
-  `:tabclose {N}`, a tab dragged along the strip is `:tabmove`, and a
-  double-click on the strip's empty part is `:$tabnew`; none takes the
-  focus from the editor ([The mouse](#the-mouse)). From the keyboard they
-  are `{N}gt`, `gt` / `gT`, `:tabclose {N}` (the button's label says so),
-  `:tabmove` and `:tabnew`.
-- **The status bar** (`StatusBar`): one for the page, along the bottom,
-  about the current window, on the chrome's ground, its items the design
-  language's status item (`docs/design-language.md`, "Status bar and the message line"): an
+- **The tab strip, the titles, the sashes** are the tree's, as for every
+  pane (`docs/decisions/layout.md`): a place's title and its tab's label
+  are its window's buffer name (`page/frames.ts` `placeLabel`), told to
+  the tree with the windows.
+- **The status line** (`StatusBar`): one for each window, along its
+  frame's foot; the current window's is the whole bar, on the chrome's ground, its items the design
+  language's status item (`docs/design-language.md`, "Status line"): an
   icon and a word or a count, a state shown by its icon and tone, never a
   sentence. On the left the mode (`ノーマル`, `挿入`, `ビジュアル 行` …),
   `記録中 @q` while a macro is recorded, the buffer name with `変更あり`,
@@ -986,16 +1016,12 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   state's icon when there are more than two. Their reasons, capabilities
   and a part's word are the tooltip's and `:lsp info`'s, never the
   bar's.
-- **The message line** (`MessageLine`): a command's one-line result or
-  message, as Vim's last line, drawn just above the status bar's left end
-  as a float that fades after a while (`--message-linger`); the next
-  message replaces it, a line that runs clears it. An error is DevHub's
-  notice instead (`docs/design-language.md`, "Status bar and the message
-  line").
-- **A window's title**: only when the tab page has two or more windows,
-  a slim row above each window with its file as a breadcrumb and a dot when
-  modified. The current window's is in the text's ink, the others' dimmed;
-  a press on it makes that window current.
+- **There is no message line.** DevHub tells the person something in one
+  way, its notices. What a command says in one line is sorted
+  (`page/messages.ts`, "What a command says" below): a confirmation of
+  what the person just did and can see is not said at all; an answer the
+  person asked for, or a result the screen does not show, is an info
+  notice; an error goes where `feedback.ts` puts it.
 - **The command line** (`CommandLine.tsx`): there only while `:`, `/` or
   `?` is being typed, at the top of the window where every command line
   is (`lineLayer.ts`). It is the one command line (`docs/keybindings.md`
@@ -1013,7 +1039,7 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   keybinding label and what it does, as VS Code shows one
   (`page/Question.tsx`); the match is highlighted. Every key goes to the
   asking engine until one of the answers is typed (others are dropped), and
-  no other window takes the focus: nor does the file tree (`<C-b>` and a
+  no other window takes the focus: nor does the file tree (a key and a
   click into it give it nothing while a question or a shell command waits,
   `EditorController.waitsForKey`), and a picker does not open. The command and all its answers are one
   undo step. A command that asks ends its line: more commands after it on
@@ -1048,22 +1074,53 @@ and `:q` / `:bd` work on it as on any buffer, and the one binding table
 applies: it has no keys of its own. Running the command again replaces the
 text of the buffer it made, in the window that shows it (one buffer per
 command); `:lsp info`'s is kept up to date while it is open. One line is
-not output: it stays the message line.
+not output: it is an info notice.
 
 **The focus never moves to a command's output.** Running a command whose
 output opens or updates its buffer leaves the focus, the cursor and the
 mode exactly where they were, in every case: the first run, a run again,
 from the Editor's `:` and from `Cmd+Q :` elsewhere. The person goes into
 the output with the window commands (`CTRL-W j`, a click) and closes it
-with `:q`, `:bd` or the window commands. There is no exception per
+with `:q` or the window commands (`:bd` leaves its place, showing another
+buffer). There is no exception per
 command and no setting for it.
 
 The command line elsewhere (`Cmd+Q :`, `CommandLineSheet.tsx`) has no
-window of its own to split: its message line is the note under the line
-it opens again (a refusal, `--help`'s usage). A command it runs that
+window of its own to split: a refusal is the note under the line it
+opens again, where it was typed, and `--help`'s usage is an info notice
+(its summary the command, its detail the usage). A command it runs that
 writes output of more than one line in the Editor (`extension_info:`,
 `extension_log:`) writes the output buffer of the Workspace's Editor,
 shown below its current window, and the keys stay where they were.
+
+## What a command says
+
+There is no message line, in the Editor or anywhere else. Each thing a
+command used to say there is one of:
+
+- **Not said.** It confirms what the person just did and can see: a file
+  written, read or reloaded, lines shifted, moved, copied, deleted or
+  yanked, undo and redo at their end (the key does nothing), a language
+  server restarted or stopped (the status bar shows it), a grep's count
+  (the list is on screen).
+- **An info notice** (`EditorController.say`, `level: "info"`): an answer
+  the person asked for (`:=`, `:set key`, `:s///n`, a one-line `:g/…/p`
+  or `:!`, a one-line output of any command) or a result the screen does
+  not show (a search that went round the end of the file, a substitution's
+  count, a `:g` that matched nothing, no code action, no diagnostic, no
+  hover text, no server to restart, a grep with no result or cut short, a
+  file that became too large for its undo, what a language server tells
+  the person). It is shown and not kept: off the screen it is gone from
+  the notification history, and it never counts on the bell
+  (`NOTICE_LEVELS` in `main/shell/noticeBoard.ts`, one line to change).
+- **A state**, which is the status bar's, not a message: a macro being
+  recorded and a pending operator or count (the mode item), a file that
+  is new on disk (the file item).
+- **An error**, which goes where "Feedback" below puts it.
+
+A view of an extension page (`codeView`, `diffView`) says its engine's
+words the same way (`ViewKeys`, `PageSurface.say`): nothing is drawn under
+the view.
 
 ## Feedback: what a modern editor says, and where
 
@@ -1132,8 +1189,6 @@ What each says, by Vim's code (the core's wording, its code dropped;
 | E662, E663, E664                                                                                  | the change list's start, end, empty                                                           | nothing                                                                | under the line                                 |
 | E748                                                                                              | the register is empty / no previous register (`@@`)                                           | nothing                                                                | under the line                                 |
 | E85, E86, E23                                                                                     | no listed buffer, no such buffer, no alternate file                                           | nothing                                                                | under the line                                 |
-| E443                                                                                              | cannot rotate with another window split                                                       | nothing                                                                | under the line                                 |
-| E784                                                                                              | the last tab page cannot close                                                                | nothing                                                                | under the line                                 |
 | E21                                                                                               | a change in a read-only buffer                                                                | at the cursor, `読み取り専用のため変更できません`                      | under the line                                 |
 | E353                                                                                              | a block register put / replace outside block visual mode                                      | at the cursor **?**                                                    | under the line                                 |
 | E354                                                                                              | an invalid register name                                                                      | at the cursor **?**                                                    | under the line                                 |
@@ -1222,10 +1277,12 @@ gets to Monaco anyway: F0's Electron test (`test/editor/`) counts zero events
 at Monaco's textarea for every normal-mode key, and shows that with the
 listener removed the same key (`Ctrl/Cmd+A`) does reach Monaco's core.
 
-**Cmd keys the editor owns** (all modes unless noted): `<D-s>` (`:w`),
+**Cmd keys the editor owns** (all modes unless noted): `<D-s>` (`:w` in
+visual and insert mode; in normal mode the last picker again),
 `<D-z>` / `<D-S-z>` (undo / redo), `<D-c>` `<D-x>` `<D-v>` (the GUI
 clipboard, [Registers](#registers)), `<D-a>` (the whole buffer in visual line
-mode), `<D-f>` (`/`), `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>` (cursors). Any
+mode), `<D-f>` (`/` in visual and insert mode; in normal mode live grep),
+`<D-e>` `<D-t>` (the files, the buffers, in the picker), `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>` (cursors). Any
 other Cmd key is swallowed by the editor, so later commands of main's can
 take it without colliding with anything.
 
@@ -1297,15 +1354,15 @@ engine's own commands, so the keyboard and the mouse cannot disagree.
   too short to reach the column, so the block's extent is not known).
 - The middle button does nothing in the text (no X primary-selection paste,
   no column selection): a Mac has neither. Nor does it paste anywhere else
-  on the page: on Linux Chromium would paste the primary selection into the
-  editor's input after a middle click on the tab strip (`main.tsx`).
+  in the Editor: on Linux Chromium would paste the primary selection into
+  the editor's input after a middle click elsewhere (`mount.tsx`).
 - The wheel and a trackpad scroll the window under the pointer, without
   making it current.
 - A right-click opens the edit menu (`page/editMenu.ts`), outside the
   selection after moving the cursor there (Vim's `popup_setpos`): 切り取り,
   コピー, 貼り付け, すべて選択 (`<D-x>` `<D-c>` `<D-v>` `<D-a>`), then
-  定義へ移動, 参照を検索, 名前の変更, コードアクション (`<C-]>` `grr` `grn`
-  `gra`, as a normal-mode command from any mode). An item is the keys it
+  定義へ移動, 参照を検索, 名前の変更, コードアクション (`<C-]>` `gr` `gR`
+  `g.`, as a normal-mode command from any mode). An item is the keys it
   types, greyed when it could not work: cutting, pasting and renaming in a
   read-only buffer, a language server's item when no server of the buffer
   provides it. It is a native menu (`showContextMenu`, as the Sidebar's
@@ -1313,24 +1370,12 @@ engine's own commands, so the keyboard and the mouse cannot disagree.
   separator (`editMenu`'s `extra`, decision 26), though the manifest has no
   such contribution yet.
 
-**Between windows** (`page/frames.ts` `sashes`, `Chrome.tsx` `Sash`): a
-6px handle straddles each border between windows, with the resize pointer
-(`col-resize` / `row-resize`) and the accent line VS Code's sash shows on
-hover. Dragged, it moves that border (`session/layout.ts` `moveBorder`,
-`dragBorder`), in whole columns and rows, neither neighbour below its
-minimum, as `CTRL-W < >` / `+ -` would; double-clicked, every window is
-made equal (`CTRL-W =`). A press on a window or its title makes it current.
-The editor keeps the focus throughout.
-
-**The tab strip**: a press on a tab goes to it; its close button, or the
-middle button on the tab, closes the tab page; a tab dragged along the
-strip moves its tab page (`tabMoveFrom`, a 4px threshold, the accent line
-where it would land); a double-click on the strip's empty part opens a new
-tab page at the end. The last tab page has no close button, only its dot
-(E784). A tab page closed by the mouse whose buffers have unsaved changes
-that no other tab page shows (`unsavedIn`) asks first, as a notice that
-stays: 保存して閉じる (written, then closed) or 破棄して閉じる (closed,
-those buffers deleted). The strip is still shown as 'showtabline' says.
+**Between windows, on the tab strip, on a title**: the tree's, as for
+every pane (`docs/decisions/layout.md`): a border dragged or
+double-clicked, a tab pressed, closed or dragged are pane commands, and a
+press on a window makes its place the focused one. A tab closed by the
+pointer that would lose an Editor buffer's changes is refused by the
+close rule and asked about, as any refused close by the person is.
 
 **Scrollbars** (`monaco/options.ts`): each window has a vertical scrollbar
 over the text at its right edge, 10px, that shows while the window scrolls
@@ -1761,8 +1806,7 @@ An Editor region holds a Monaco editor per window and a model per buffer
 in the window's document, so one per Workspace ever shown grew with every
 Workspace looked at. Only the regions (still called pages in the code) of
 the Workspaces whose エディタ was shown most recently live,
-`LIVE_EDITOR_PAGES` (3) of them, plus every one on screen (the right area's
-tab, the Orchestrator's Editor tab) whatever the count
+`LIVE_EDITOR_PAGES` (3) of them, plus every one on screen (at its pane) whatever the count
 (`main/shell/editorPages.ts`, followed by `AppController.followEditorPages`).
 
 An older page is discarded only once it has sent everything
@@ -2081,7 +2125,6 @@ an unknown key. Each option is now:
 | `scrolloff` (`so`)        | `editor.scroll_off`                                                                     | global, window                  |
 | `invisibles`              | `editor.mark_invisibles`                                                                | global                          |
 | `scrollanimation`         | `editor.scroll_animation`                                                               | global                          |
-| `showtabline` (`stal`)    | `editor.show_tab_line`                                                                  | global                          |
 | `ignorecase` (`ic`)       | `editor.ignore_case`                                                                    | global                          |
 | `smartcase` (`scs`)       | `editor.smart_case`                                                                     | global                          |
 | `wrapscan` (`ws`)         | `editor.wrap_scan`                                                                      | global                          |
@@ -2221,8 +2264,7 @@ extension carries a renderer of its own for it.
   `command = "toggle_markdown_preview"`, `keybindings.md`). It acts on the Workspace in view: its
   Editor is shown with the keys (as `show_editor`), and the page
   (`CHANNELS.editorToggleMarkdownPreview`) opens the preview right of the
-  current window, which keeps the keys, or closes the current tab page's
-  preview window. The current window must show Markdown to open it, else
+  current window, which keeps the keys, or closes the preview window. The current window must show Markdown to open it, else
   `E: Not a Markdown buffer` and nothing opens.
 - **An HTML file is not previewed here**: `open_in_builtin_browser` and
   `open_in_system_browser` (the command line, no key shipped) send the Editor's
@@ -2233,19 +2275,26 @@ extension carries a renderer of its own for it.
   file on disk is what is shown, not unsaved changes. Another buffer says
   `E: HTML ファイルではありません: …`; a Workspace on another machine is
   refused by main, said as a notice.
-- **The window.** The session has one `preview` buffer
-  (`session/preview.ts`: `togglePreview`), read-only, named `Markdown
-Preview`, shown in an ordinary window: split, resized, closed (`:q`),
-  reached by `CTRL-W`, kept by the session and restored with it, as a
-  `page` buffer is. Its Monaco draws nothing there; the drawing is laid
-  over it in the window's element (`page/markdownPreview/PreviewWindows.tsx`).
-  In it `j k <C-d> <C-u> <C-f> gg G`, the arrows, `<PageDown>` and
-  `<PageUp>` scroll the drawing; every other key is the engine's.
-- **What it draws** (`page/markdownPreview/preview.ts`). It follows the
-  file being edited: the buffer of the window last current whose model's
-  language is `markdown` (a `.md` file, or any buffer after `:set
-ft=markdown`); with none yet, or that one gone, the first Markdown buffer
-  the tab page shows, else a line saying there is none. It draws the
+- **The page.** A preview is a pane **bound** to the Editor window it was
+  opened from, right of it (`decisions/layout.md`, bound panes;
+  `session/preview.ts`: `togglePreview`, `BufferEntry.previewOf`). It is a
+  read-only `preview` buffer, named `Markdown プレビュー`, shown in an
+  Editor window made with `pane split --bound`: the two close together
+  (`:q`, `<D-q>x` on either), move, swap and rotate as one, the share
+  between them resizes, and their seam carries the link mark. It belongs
+  to no buffer and does not end with one. It is kept by the session and
+  restored with it. Its Monaco draws nothing; the drawing is laid over it
+  in the window's element (`page/markdownPreview/PreviewWindows.tsx`). In
+  it `j k <C-d> <C-u> <C-f> gg G`, the arrows, `<PageDown>` and `<PageUp>`
+  scroll the drawing; every other key is the engine's.
+- **What it draws** (`page/markdownPreview/preview.ts`): the buffer its
+  bound window shows, while that buffer's language is `markdown` (a `.md`
+  file, or any buffer after `:set ft=markdown`), following the window to
+  another Markdown buffer; on a buffer it cannot draw it keeps the last
+  one; with none yet, a line saying there is nothing to draw. The toggle
+  in the preview's own window, or in its bound window, takes the preview
+  away alone (`pane close --alone`): the Editor window stays, an ordinary
+  pane again. Closing either pane any other way closes both. It draws the
   buffer's text, saved or not, again 150 ms after the text stops changing,
   and puts the block the cursor's line is in a third of the way down its
   window whenever that line changes or the text is drawn again.
@@ -2255,7 +2304,7 @@ ft=markdown`); with none yet, or that one gone, the first Markdown buffer
   in this Workspace's Editor (`openEditorLink`, main's link routing for
   the Workspace). A relative link or picture is looked for in the file's
   folder on the Workspace's machine (`resolveEditorPaths`), a file opens in
-  the window of the buffer drawn, a picture is read from there
+  the bound Editor window (the pair's own ordinary open), a picture is read from there
   (`readEditorEmbed`, the conversation's embed reader and its limits) and
   drawn again when it changes. Pictures from the web are not fetched: the
   page may not, and opening a file is not a request to fetch what it
@@ -2284,7 +2333,7 @@ registered (they were not).
 | Search shared with VS Code's find widget, both ways                                                                       | The engine's own search; no find widget                                                                                                  |
 | Jump list and change list were VS Code's navigation history                                                               | Vim's own                                                                                                                                |
 | Macros recorded commands                                                                                                  | Macros record keys (Vim's model; `"ap` works)                                                                                            |
-| Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                                 |
+| Tab pages were editor working sets; some editors could not be kept                                                        | A tab is the layout tree's; models are kept, editors made again                                                                          |
 | Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor region; across DevHub it is `Cmd+Q`                                                     |
 | `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (in the only one, its buffer). `:qa` returns to an empty editor; `:restart` restarts the Editor                     |
 | `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in its output buffer; filters as before, through `Runtime.exec`                                                           |
@@ -2350,12 +2399,10 @@ under the window's CSP), built by Vite and served by main's
 
 The design's open questions, as the master answered them:
 
-1. **Placement**: the right area's エディタ tab (`Cmd+Q Cmd+E`), and that
-   stays the placement for good. **Superseded in part**: it was read as
-   "the Editor is only on screen beside an Agent", and a Workspace without
-   one refused its opens. The right area's tabs are the Workspace's pages,
-   shown beside its Agent or in the Workspace's own view, so a Workspace
-   with no Agent opens its files in its own view (`routePage`).
+1. **Placement**: the right area's エディタ tab (`Cmd+Q Cmd+E`).
+   **Superseded**: the right area is gone; the Editor is a pane of the
+   Workspace's layout tree, and so will each of its windows be
+   ([decisions/layout.md](decisions/layout.md)).
 2. **`:qa`** returns to an empty editor and never closes the Workspace.
    Restarting the Editor (and later its language servers) is `:restart`.
 3. **After a block insert** the N cursors stay after `<Esc>`; a further

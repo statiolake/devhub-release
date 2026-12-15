@@ -6,28 +6,28 @@ describe("a region a request names", () => {
 
 	it("is its instance while main keeps it", () => {
 		const regions = new RegionInstances(contents);
-		regions.sync("side", ["w1"]);
-		const side = regions.of("side", "w1")!;
-		expect(regions.get(side.id, "side")).toBe(side);
+		regions.sync("pageHost", ["w1"]);
+		const side = regions.of("pageHost", "w1")!;
+		expect(regions.get(side.id, "pageHost")).toBe(side);
 	});
 
 	it("is gone, not unknown, once main ended it: its Workspace closed, or the document started over", () => {
 		const regions = new RegionInstances(contents);
-		regions.sync("side", ["w1", "w2"]);
+		regions.sync("pageHost", ["w1", "w2"]);
 		regions.sync("editor", ["w1"]);
-		const closed = regions.of("side", "w2")!.id;
-		regions.sync("side", ["w1"]);
-		expect(() => regions.get(closed, "side")).toThrow(RegionGone);
-		const before = regions.of("side", "w1")!.id;
+		const closed = regions.of("pageHost", "w2")!.id;
+		regions.sync("pageHost", ["w1"]);
+		expect(() => regions.get(closed, "pageHost")).toThrow(RegionGone);
+		const before = regions.of("pageHost", "w1")!.id;
 		const editor = regions.of("editor", "w1")!.id;
 		regions.restart();
-		expect(() => regions.get(before, "side")).toThrow(RegionGone);
+		expect(() => regions.get(before, "pageHost")).toThrow(RegionGone);
 		expect(() => regions.get(editor, "editor")).toThrow(RegionGone);
 		// The same Workspaces, by new instances.
-		expect(regions.of("side", "w1")!.id).not.toBe(before);
-		expect(regions.get(regions.of("side", "w1")!.id, "side").workspaceId).toBe(
-			"w1",
-		);
+		expect(regions.of("pageHost", "w1")!.id).not.toBe(before);
+		expect(
+			regions.get(regions.of("pageHost", "w1")!.id, "pageHost").workspaceId,
+		).toBe("w1");
 	});
 
 	it("is a bug when main never made it, or made it of another kind", () => {
@@ -35,9 +35,9 @@ describe("a region a request names", () => {
 		regions.sync("editor", ["w1"]);
 		const editor = regions.of("editor", "w1")!.id;
 		for (const [id, kind] of [
-			[17, "side"],
-			["17", "side"],
-			[editor, "side"],
+			[17, "pageHost"],
+			["17", "pageHost"],
+			[editor, "pageHost"],
 		] as const) {
 			let thrown: unknown;
 			try {
@@ -47,7 +47,7 @@ describe("a region a request names", () => {
 			}
 			expect(thrown).toBeInstanceOf(Error);
 			expect(thrown).not.toBeInstanceOf(RegionGone);
-			expect(String(thrown)).toMatch(/there is no side region/u);
+			expect(String(thrown)).toMatch(/there is no pageHost region/u);
 		}
 	});
 
@@ -60,10 +60,10 @@ describe("a region a request names", () => {
 					send: (...args: unknown[]) => sent.push(args),
 				}) as unknown as Electron.WebContents,
 		);
-		regions.sync("side", ["w1"]);
-		const side = regions.of("side", "w1")!;
+		regions.sync("pageHost", ["w1"]);
+		const side = regions.of("pageHost", "w1")!;
 		side.send("x", 1);
-		regions.sync("side", []);
+		regions.sync("pageHost", []);
 		side.send("x", 2);
 		expect(sent).toEqual([["x", side.id, 1]]);
 	});

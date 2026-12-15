@@ -4,8 +4,8 @@
  * rows, its ranking — the same control as every list in DevHub. What is
  * the Editor's here is only the edge:
  *
- * - **where it is drawn**: a panel over the windows (`rect`), centred at
- *   their top as VS Code's Quick Open is, a press outside it closing it;
+ * - **where it is mounted**: in the Editor's own region (`inPlace`), which
+ *   keeps the keys; the panel is the one picker's, in its one place;
  * - **the rows**: a file glyph, the base name, and its folder dimmed after
  *   it (a symbol: its kind and containers; a grep match: the line's text
  *   in the editor font under it, the match marked as the editor marks a
@@ -13,8 +13,8 @@
  * - **the aside**: a preview of the row the person is on, in the editor
  *   font, beside the list when the panel is wide enough;
  * - **what choosing does**: `<CR>` opens in the current window, to the
- *   side (`<C-v>`, Option-Return) in a split to the left, the other way
- *   (`<C-x>`, Command-Return) in one above; `<C-q>` sends a grep's query to
+ *   side (`<D-CR>`) in a split to the right, or (`<D-S-CR>`) in one
+ *   below; `<D-l>` sends a grep's query to
  *   a result list (`pickers.ts`).
  */
 
@@ -31,7 +31,6 @@ import {
   type PickerItem as Row,
 } from "../../../shell/components/shell/Picker";
 import { bufferForPath } from "../../session/buffers";
-import type { Rect } from "../../session/layout";
 import type { EditorController } from "../controller";
 import { FileGlyph, SymbolGlyph } from "./icons";
 import { rowExcerpt } from "./grep";
@@ -50,7 +49,7 @@ import {
 } from "./pickers";
 import { Preview } from "./preview";
 
-/** Below this width the preview is left out. */
+/** In a window narrower than this the preview is left out. */
 const PREVIEW_MIN_WIDTH = 720;
 
 /** What each picker asks, as the one picker's title. */
@@ -78,18 +77,6 @@ const EMPTY: Record<
   grep: { noMatch: "結果なし" },
   symbols: { noMatch: "一致するシンボルがありません" },
 };
-
-/** The panel's place in the windows' area. */
-export function panelRect(area: Rect): Rect {
-  const width = Math.min(area.width - 24, Math.max(560, area.width * 0.8));
-  const height = Math.min(area.height - 24, Math.max(240, area.height * 0.75));
-  return {
-    x: Math.round(area.x + (area.width - width) / 2),
-    y: area.y + 8,
-    width: Math.round(width),
-    height: Math.round(height),
-  };
-}
 
 /** A candidate as the one picker's row. */
 function rowOf(item: PickerItem): Row {
@@ -216,10 +203,6 @@ export function PickerLayer({
     (listener) => pickers.subscribe(listener),
     () => pickers.state,
   );
-  const chrome = useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome(),
-  );
   if (state === undefined) return null;
   return (
     <PickerPanel
@@ -229,7 +212,6 @@ export function PickerLayer({
       controller={controller}
       ports={ports}
       state={state}
-      rect={panelRect(chrome.frames.windowArea)}
     />
   );
 }
@@ -239,17 +221,15 @@ function PickerPanel({
   controller,
   ports,
   state,
-  rect,
 }: {
   readonly pickers: Pickers;
   readonly controller: EditorController;
   readonly ports: PickerPorts;
   readonly state: OpenPicker;
-  readonly rect: Rect;
 }) {
   const items = useRows(state.items);
   const panel = useRef<HTMLDivElement>(null);
-  const withPreview = rect.width >= PREVIEW_MIN_WIDTH;
+  const withPreview = window.innerWidth >= PREVIEW_MIN_WIDTH;
   const grep = state.source === "grep";
   const empty = EMPTY[state.source];
   const status = state.status;
@@ -321,7 +301,7 @@ function PickerPanel({
         onSend={(query) => {
           pickers.send(query);
         }}
-        rect={rect}
+        inPlace
         lineEnv={lineEnv}
         {...(withPreview
           ? {

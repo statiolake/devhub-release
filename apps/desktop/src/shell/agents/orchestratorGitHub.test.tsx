@@ -8,7 +8,6 @@
 
 import "@testing-library/jest-dom/vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -18,10 +17,13 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
-import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
-import { clockTime, GITHUB_CARD_LINGER_MS } from "./OrchestratorGitHub";
+import { AgentsValueProvider } from "./AgentsContext";
+import { clockTime } from "./OrchestratorGitHub";
+import { StatusBar } from "../statusBar/StatusBar";
+import { resetStatus, StatusPage } from "../statusBar/registry";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
+import { agentsValue } from "./agentsFixture";
 
 const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
@@ -30,39 +32,56 @@ window.devhub = {
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
 
+// jsdom lays nothing out, so there is nothing for the board to watch its
+// controls' width by.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
 afterEach(() => {
   cleanup();
   forgetOrchestratorMemory();
+  resetStatus();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
 
 function mount(board: Partial<OrchestratorBoardWire>) {
   render(
-    <AgentsValueProvider
-      value={
-        {
+    <StatusPage.Provider value="agents">
+      <StatusBar
+        rect={{ x: 0, y: 0, width: 800, height: 24 }}
+        page="agents"
+        back={() => {}}
+      />
+      <AgentsValueProvider
+        value={agentsValue({
           board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
           dispatch: vi.fn().mockResolvedValue(undefined),
           reportFailure: vi.fn(),
-        } as unknown as AgentsValue
-      }
-    >
-      <OrchestratorBoard
-        snapshot={
-          {
-            workspaces: [
-              {
-                id: "o",
-                label: "orchestrator",
-                root: "/o",
-                agents: [{ id: "orch" }],
-              },
-            ],
-          } as unknown as AppSnapshot
-        }
-      />
-    </AgentsValueProvider>,
+        })}
+      >
+        <OrchestratorBoard
+          snapshot={
+            {
+              workspaces: [
+                {
+                  id: "o",
+                  label: "orchestrator",
+                  root: "/o",
+                  agents: [{ id: "orch" }],
+                },
+              ],
+            } as unknown as AppSnapshot
+          }
+        />
+      </AgentsValueProvider>
+    </StatusPage.Provider>,
   );
 }
 
@@ -70,27 +89,14 @@ function pill(): HTMLElement {
   return screen.getByRole("button", { name: /^GitHub/u });
 }
 
+/** The item's own card, opened by a press (`StatusBar`). */
 function card(): HTMLElement {
-  fireEvent.mouseEnter(pill().parentElement!);
-  return screen.getByRole("dialog", { name: "GitHub の取得" });
+  if (pill().getAttribute("aria-expanded") !== "true") fireEvent.click(pill());
+  return screen.getByRole("dialog", { name: /^GitHub/u });
 }
 
 const LAST = Date.UTC(2026, 10, 5, 3, 0, 0);
 const NEXT = LAST + 90_000;
-
-describe("the mode control", () => {
-  it("names the modes in words, with no pending count: nothing waits", () => {
-    mount({ mode: "full", paused: false });
-    expect(
-      screen.getByRole("radiogroup", { name: "Orchestrator のモード" }),
-    ).toHaveTextContent(/^FullSavingOff$/u);
-    expect(screen.getByRole("radio", { name: "Full" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    expect(screen.queryByText(/pending/u)).toBeNull();
-  });
-});
 
 describe("the GitHub pill", () => {
   it.each([
@@ -127,8 +133,10 @@ describe("the GitHub pill", () => {
     // Spelled as the product is, in what the person reads.
     expect(pill()).toHaveTextContent(/^GitHub$/u);
     expect(pill()).toHaveAccessibleName(/^GitHub: /u);
-    expect(pill()).toHaveAttribute("data-health", health);
-    expect(pill()).not.toHaveAttribute("title");
+    expect(pill().querySelector(".orchestrator-github-dot")).toHaveAttribute(
+      "data-health",
+      health,
+    );
     expect(screen.queryByText(/polling/u)).toBeNull();
   });
 
@@ -438,87 +446,15 @@ describe("the GitHub pill", () => {
     expect(card()).toHaveTextContent("待機: Orchestrator は停止中");
   });
 
-  it("stays while the pointer moves into it, and goes once it has left both", () => {
-    vi.useFakeTimers();
+  it("is its item's own card: a press opens it, a press or Escape closes it", () => {
     mount({ github: { state: "active", boards: [{ ref: "acme/7" }] } });
-    const wrap = pill().parentElement!;
-    fireEvent.mouseEnter(wrap);
-    fireEvent.mouseLeave(pill());
-    // The card is inside the same hover area: still there.
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.mouseLeave(wrap);
-    fireEvent.mouseEnter(wrap);
-    act(() => {
-      vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
-    });
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.mouseLeave(wrap);
-    act(() => {
-      vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
-    });
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("shows one header card at a time: the one left goes as the next opens", () => {
-    vi.useFakeTimers();
-    // The mode card has something to say: when the nightly switch next is.
-    mount({
-      github: { state: "active", boards: [] },
-      autoOff: { nextAt: NEXT },
-    });
-    const mode = screen.getByRole("radio", { name: "Off" });
-    // A click on the mode control focuses it: its card shows.
-    fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
-    fireEvent.focus(mode);
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    // Then a click on the pill beside it: focus and pointer move there.
-    fireEvent.mouseLeave(mode.closest(".orchestrator-delivery-wrap")!);
-    fireEvent.blur(mode, { relatedTarget: pill() });
-    fireEvent.mouseEnter(pill().parentElement!);
-    fireEvent.focus(pill());
-    // Not both, one over the other, while the first lingers.
-    const shown = screen.getAllByRole("dialog");
-    expect(shown).toHaveLength(1);
-    expect(shown[0]).toHaveAccessibleName("GitHub の取得");
-    // And from the keyboard back: the GitHub card goes at once.
-    fireEvent.blur(pill(), { relatedTarget: mode });
-    fireEvent.focus(mode);
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog")).toHaveAccessibleName(
-      "Orchestrator のモード",
-    );
-  });
-
-  it("is a popup at its tier while it shows, over the terminal region under it (`stacking.test.ts`)", () => {
-    vi.useFakeTimers();
-    // The mode card has something to say: when the nightly switch next is.
-    mount({
-      github: { state: "active", boards: [] },
-      autoOff: { nextAt: NEXT },
-    });
+    fireEvent.click(pill());
+    expect(screen.getByRole("dialog")).toHaveClass("status-bar-card");
+    fireEvent.click(pill());
     expect(screen.queryByRole("dialog")).toBeNull();
-    const mode = screen.getByRole("radio", { name: "Off" });
-    fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
-    fireEvent.focus(mode);
-    // The mode card, then the GitHub card: each a popup, one at a time.
-    expect(screen.getByRole("dialog")).toHaveClass("orchestrator-github-card");
-    fireEvent.mouseLeave(mode.closest(".orchestrator-delivery-wrap")!);
-    fireEvent.blur(mode, { relatedTarget: pill() });
-    fireEvent.mouseEnter(pill().parentElement!);
-    fireEvent.focus(pill());
-    expect(screen.getByRole("dialog")).toHaveClass("orchestrator-github-card");
-    fireEvent.mouseLeave(pill().parentElement!);
-    fireEvent.blur(pill());
-    act(() => {
-      vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
-    });
+    fireEvent.click(pill());
+    fireEvent.keyDown(pill(), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("opens from the keyboard too", () => {
-    mount({ github: { state: "active", boards: [] } });
-    fireEvent.focus(pill());
-    expect(screen.getByRole("dialog")).toHaveTextContent("稼働中");
   });
 });

@@ -9,6 +9,7 @@ import { parseGlobal } from "./global";
 const del = defineEx({
   name: "delete",
   title: "delete",
+  english: "test",
   abbrev: "d",
   range: true,
   args: "none",

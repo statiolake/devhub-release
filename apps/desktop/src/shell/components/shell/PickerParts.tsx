@@ -1,29 +1,19 @@
 /**
  * The quick pick's look, in parts: the header band, the search glyph and a
  * row's text. `Picker` is drawn from them, and so is every question DevHub
- * draws where the state is someone else's — tmux's choose-tree in control
- * mode (`shell/terminal/control/ChooserSheet.tsx`), whose filter, rows and
- * keys are tmux's semantics kept in the pty host. One look, whoever decides
+ * draws where the state is someone else's. One look, whoever decides
  * (`docs/native-picker.md`, "Quick pick").
  */
 
 import type { ReactNode } from "react";
 
-/**
- * What is being asked, and why: one band, the title over its sentence. On
- * a grid of cells (`row`: tmux's chooser) the band is a title band as every
- * floating surface's is (`tokens.css`, "Floating surfaces"): one
- * row tall, the title and its sentence on that one line in the bands' type
- * (`--float-header-*`), so the band keeps room above and below its text
- * instead of two lines squeezed into two rows.
- */
+/** What is being asked, and why: one band, the title over its sentence. */
 export function PickerHeader({
   title,
   question,
   step,
   headingId,
   questionId,
-  row,
 }: {
   readonly title: string;
   /** Absent where the title is itself the question. */
@@ -31,16 +21,9 @@ export function PickerHeader({
   readonly step?: number;
   readonly headingId?: string;
   readonly questionId?: string;
-  /** A row's height in pixels: the header is one such row, a band. */
-  readonly row?: number;
 }) {
   return (
-    <header
-      className={
-        row === undefined ? "picker-header" : "picker-header picker-band"
-      }
-      style={row === undefined ? undefined : { height: `${String(row)}px` }}
-    >
+    <header className="picker-header">
       <div className="picker-heading">
         <h2 className="picker-title" id={headingId}>
           {title}
@@ -88,17 +71,23 @@ export function PickerRowText({
 }) {
   return (
     <>
-      {glyph ? <span className="mac-list-glyph">{glyph}</span> : null}
+      {/* The glyph's column is there with no glyph too: every row's label
+          starts on the one line, the query's (the design language, "Picker
+          and command line"). */}
+      <span className="mac-list-glyph" aria-hidden={glyph ? undefined : true}>
+        {glyph}
+      </span>
       <span className="mac-list-text">
         <span className="mac-list-title">{label}</span>
-        {detail ? (
-          <span className="mac-list-subtitle mac-caption">{detail}</span>
-        ) : null}
-        {unavailable === undefined ? null : (
-          <span className="mac-list-subtitle mac-caption picker-unavailable">
+        {/* A row that cannot be chosen says why on its second line, in
+            place of what else it would say: a row is never three lines. */}
+        {unavailable !== undefined ? (
+          <span className="mac-list-subtitle picker-unavailable">
             {unavailable}
           </span>
-        )}
+        ) : detail ? (
+          <span className="mac-list-subtitle">{detail}</span>
+        ) : null}
       </span>
     </>
   );

@@ -10,6 +10,21 @@ import type {
 } from "../ipc/appShell.js";
 
 /**
+ * No host could be started in the place of an Agent's, which cannot start
+ * its CLI again itself (`main/shell/agentWiring.ts`, `replaceHost`): what
+ * happened to the Agent, whoever needed the CLI started (Restart Session, a
+ * rewind, `/resume`, a message that wakes it, the idle sleep, a move to
+ * another account). Said once, here, for all of them.
+ */
+export function hostNotReplacedSummary(name: string): string {
+  return `「${name}」の CLI を起動し直せませんでした。`;
+}
+
+/** What the person can do about it (`hostNotReplacedSummary`). */
+export const HOST_NOT_REPLACED_ADVICE =
+  "このエージェントを閉じて、新しいエージェントの「セッションを再開」から同じ会話を続けられます。";
+
+/**
  * The failure's name, as its toast and its pane's line head it: a few words
  * for what failed, before the sentence (`agentFailureSummary`) and the
  * detail say what happened and what to do.
@@ -49,13 +64,13 @@ export function agentFailureTitle(code: AgentFailureWire): string {
 export function agentFailureSummary(code: AgentFailureWire): string {
   switch (code) {
     case "agent_runtime_unavailable":
-      return "エージェントのランタイムに接続できませんでした。";
+      return "このエージェントのターミナルに接続できませんでした。";
     case "tmux_command_failed":
-      return "エージェントのランタイムが要求を拒否しました。";
+      return "このエージェントのターミナルが操作を受け付けませんでした。";
     case "tmux_command_timed_out":
-      return "エージェントのランタイムが時間内に応答しませんでした。";
+      return "このエージェントのターミナルが時間内に応答しませんでした。";
     case "tmux_session_conflict":
-      return "このエージェントが必要とするセッションと、実際にあるセッションが一致しません。";
+      return "このエージェントのセッションが、DevHub の記録と一致しません。";
     case "agent_profile_unavailable":
       return "このエージェントのプロファイルは使用できません。";
     case "workspace_unavailable":

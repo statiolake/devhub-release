@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A zoomed pane — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>A zoomed pane</h1>
+      <p class="lead">Zoom (<kbd>⌘Q</kbd> <kbd>z</kbd>) gives one pane the whole body. It stays a card with the same gap around it, and its edge wears the focus colour: the focused pane, grown to the whole tab.</p>
+      <ul class="notes">
+        <li><b>The focus edge says it is zoomed.</b> A lone pane shows no focus edge (compare <a href="window-tabs.html">One pane</a>); a zoomed pane does. Nothing in the strip changes.</li>
+        <li><b>The mark at the top right says it too</b>: the zoom glyph in the accent, beside the stack’s. Near the pointer it widens into the handle, whose zoom button is on; pressing it, or <kbd>⌘Q</kbd> <kbd>z</kbd> again, leaves the zoom.</li>
+        <li><b>The card keeps its gap and corners</b>: 1176 × 794, a terminal of 148 × 43 cells. Edge to edge would be 2 columns and 1 row more, and a second geometry for every page.</li>
+        <li><b>The other panes keep their sizes</b> and come back as they were.</li>
+      </ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        tabs: tabsWith(1),
+        status: DH.items.editor({ problems: 1 }),
+        body: pane(editor({ diagnostic: 14 }), { zoomed: true, handle: { at: "rest", under: "terminal", zoomed: true } }),
+      });
+    </script>
+  </body>
+</html>

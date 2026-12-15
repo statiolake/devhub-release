@@ -127,10 +127,12 @@ function wired(options: WiredOptions = {}) {
 						kind: "agent-host",
 						workspaceId: WORKSPACE,
 						pid: 4242,
+						tty: "/dev/pts/4",
 						cols: 80,
 						rows: 24,
 						activity: "1",
 						command: "node",
+						written: "0:0:0",
 						cwd: "/",
 						title: "",
 					},
@@ -246,7 +248,7 @@ function wired(options: WiredOptions = {}) {
 		model: () => model,
 		machineOf: () => "local",
 		machineRuntime: () => machine,
-		report: (message) => reports.push(message),
+		report: (said) => reports.push(said.summary),
 		clientVersion: "0.0.0-test",
 		profileTag: "0123456789ab",
 		settings: AGENTS_OFF,
@@ -338,7 +340,7 @@ describe("closing a GUI Agent", () => {
 		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
 
 		expect(reports).toEqual([
-			"The session of “Codex 1” was ended outside DevHub",
+			"「Codex 1」のセッションが DevHub の外で終了されました。",
 		]);
 		expect(removals).toHaveLength(1);
 	});
@@ -370,7 +372,7 @@ describe("an Agent whose machine does not answer as it ends", () => {
 
 		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
 		expect(reports).toEqual([
-			"The session of “Codex 1” was ended outside DevHub",
+			"「Codex 1」のセッションが DevHub の外で終了されました。",
 		]);
 		expect(removals).toHaveLength(1);
 	});
@@ -392,7 +394,7 @@ describe("an Agent whose machine does not answer as it ends", () => {
 		}
 		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
 		expect(reports).toEqual([
-			"The session of “Codex 1” was ended outside DevHub",
+			"「Codex 1」のセッションが DevHub の外で終了されました。",
 		]);
 		expect(removals).toHaveLength(1);
 	});
@@ -418,7 +420,7 @@ describe("an Agent whose machine waits on its sign-in as it ends", () => {
 		}
 		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
 		expect(reports).toEqual([
-			"The session of “Codex 1” was ended outside DevHub",
+			"「Codex 1」のセッションが DevHub の外で終了されました。",
 		]);
 		expect(removals).toHaveLength(1);
 	});

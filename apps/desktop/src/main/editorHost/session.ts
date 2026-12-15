@@ -13,7 +13,6 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { EditorTreeWire } from "../../ipc/contract.js";
 
 const FILE = "editor-sessions.json";
 /** How long the file waits after the last change: the page sends on every cursor move. */
@@ -23,8 +22,6 @@ interface Stored {
 	readonly version: 1;
 	/** By `sessionKey`: the session as `serializeSession` wrote it. */
 	readonly sessions: Record<string, string>;
-	/** By `sessionKey`: the file tree's place (FT1). */
-	trees?: Record<string, EditorTreeWire>;
 }
 
 /** Which session a Workspace has: its folder, on its machine. */
@@ -56,21 +53,6 @@ export class EditorSessions {
 	set(key: string, session: string): void {
 		if (this.stored.sessions[key] === session) return;
 		this.stored.sessions[key] = session;
-		this.changed();
-	}
-
-	/** The file tree's place for `key`, if it was ever kept. */
-	tree(key: string): EditorTreeWire | undefined {
-		return this.stored.trees?.[key];
-	}
-
-	setTree(key: string, tree: EditorTreeWire): void {
-		const was = this.stored.trees?.[key];
-		if (was?.open === tree.open && was.width === tree.width) return;
-		this.stored.trees = {
-			...this.stored.trees,
-			[key]: { open: tree.open, width: tree.width },
-		};
 		this.changed();
 	}
 
@@ -114,15 +96,11 @@ function load(path: string): { stored: Stored; refused?: string } {
 			Object.values(sessions).some((one) => typeof one !== "string")
 		)
 			throw new Error("it is not version 1 of the Editor's sessions");
-		const trees = (value as { trees?: unknown }).trees;
-		if (
-			trees !== undefined &&
-			(typeof trees !== "object" ||
-				trees === null ||
-				Object.values(trees).some((one) => !isTree(one)))
-		)
-			throw new Error("it is not version 1 of the Editor's sessions");
-		return { stored: value as Stored };
+		// Only the sessions: a file tree's place an older DevHub kept
+		// (`trees`) is the layout tree's now, and is not read.
+		return {
+			stored: { version: 1, sessions: sessions as Record<string, string> },
+		};
 	} catch (error: unknown) {
 		const aside = `${path}.unreadable-${String(Date.now())}`;
 		renameSync(path, aside);
@@ -131,15 +109,4 @@ function load(path: string): { stored: Stored; refused?: string } {
 			refused: `${path} could not be read (${error instanceof Error ? error.message : String(error)}); it was moved to ${aside} and the Editor starts empty.`,
 		};
 	}
-}
-
-function isTree(value: unknown): value is EditorTreeWire {
-	const v = value as Partial<EditorTreeWire> | null;
-	return (
-		typeof v === "object" &&
-		v !== null &&
-		typeof v.open === "boolean" &&
-		typeof v.width === "number" &&
-		Number.isFinite(v.width)
-	);
 }

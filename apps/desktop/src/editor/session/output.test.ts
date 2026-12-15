@@ -1,20 +1,17 @@
 /** A command's output buffer (`output.ts`, `docs/editor.md` "Command output"). */
 
 import { describe, expect, it } from "vitest";
-import { windowsOf } from "./layout";
+import { oneWindow } from "../core/testing/tree";
 import {
   bufferName,
   bufferOf,
-  currentTabPage,
   currentWindow,
-  emptySession,
-  windowOf,
   type Session,
   type Step,
 } from "./model";
 import { openPath } from "./open";
 import { outputBuffer, refreshOutput, showOutput } from "./output";
-import { closeWindow, splitWindow } from "./windows";
+import { closeWindows, openWindow } from "./windows";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -22,13 +19,34 @@ function must(step: Step): Session {
 }
 
 function withFile(): Session {
-  return must(openPath(emptySession("/work").session, { path: "main.go" }));
+  return must(openPath(oneWindow(), { path: "main.go" }));
+}
+
+/** The pane command that shows output buffer `buffer` of `lines` lines below window 1. */
+const below = (buffer: number, lines: number) => ({
+  type: "pane",
+  words: [
+    "split",
+    "down",
+    "--of",
+    "editor:1",
+    "--kind",
+    "editor",
+    "--buffer",
+    String(buffer),
+    "--size",
+    String(lines + 1),
+  ],
+});
+
+/** The tree made the output's window (not given the keyboard). */
+function shownIn(s: Session, buffer: number): Session {
+  return must(openWindow(s, { buffer, from: 1 }).step);
 }
 
 describe("a command's output buffer", () => {
-  it("opens below the current window, read-only and named by its command, the focus where it was", () => {
+  it("opens in a place below the current window's, read-only and named by its command, the keyboard where it was", () => {
     const s = withFile();
-    const from = currentWindow(s).id;
     const step = showOutput(s, {
       command: ":lsp info",
       text: "a\nb",
@@ -43,40 +61,21 @@ describe("a command's output buffer", () => {
       list: { title: ":lsp info", text: "a\nb", output: ":lsp info", about: 1 },
     });
     expect(bufferName(t, entry)).toBe(":lsp info");
-    const windows = windowsOf(currentTabPage(t).layout);
-    expect(windows[0]).toBe(from);
-    expect(windowOf(t, windows[1]!).buffer).toBe(buffer);
-    // The focus never moves: the window, and CTRL-W p's window, as before.
-    expect(currentWindow(t).id).toBe(from);
-    expect(currentTabPage(t).previous).toBe(currentTabPage(s).previous);
+    // No --focus: the keyboard stays.
+    expect(step.effects).toContainEqual(below(buffer, 2));
+    expect(currentWindow(t).id).toBe(1);
   });
 
-  it("keeps CTRL-W p's window as it was", () => {
-    const s = must(splitWindow(withFile(), { side: "right" }));
-    const before = currentTabPage(s);
-    expect(before.previous).toBeDefined();
-    const t = must(showOutput(s, { command: ":ls", text: "1\n2" }));
-    expect(currentTabPage(t).current).toBe(before.current);
-    expect(currentTabPage(t).previous).toBe(before.previous);
-  });
-
-  it("is one buffer per command: run again, its text is replaced where it is shown, no second window", () => {
+  it("is one buffer per command: run again, its text is replaced where it is shown, no second place", () => {
     const s = withFile();
     const first = must(showOutput(s, { command: ":ls", text: "1\n2" }));
     const buffer = outputBuffer(first, ":ls")!;
-    const loaded = {
-      ...first,
-      buffers: new Map(first.buffers).set(buffer, {
-        ...bufferOf(first, buffer),
-        loaded: true,
-      }),
-    };
-    const step = showOutput(loaded, { command: ":ls", text: "1\n2\n3" });
+    const shown = shownIn(first, buffer);
+    const step = showOutput(shown, { command: ":ls", text: "1\n2\n3" });
     const again = must(step);
     expect(outputBuffer(again, ":ls")).toBe(buffer);
     expect(bufferOf(again, buffer).list?.text).toBe("1\n2\n3");
-    expect(windowsOf(currentTabPage(again).layout)).toHaveLength(2);
-    expect(step.effects).toContainEqual({ type: "listText", buffer });
+    expect(step.effects).toEqual([{ type: "listText", buffer }]);
     // Another command's output is its own buffer.
     const other = must(showOutput(again, { command: ":reg", text: "x\ny" }));
     expect(outputBuffer(other, ":reg")).not.toBe(buffer);
@@ -86,12 +85,11 @@ describe("a command's output buffer", () => {
     const s = withFile();
     const first = must(showOutput(s, { command: ":ls", text: "1\n2" }));
     const buffer = outputBuffer(first, ":ls")!;
-    const [, shown] = windowsOf(currentTabPage(first).layout);
-    const closed = must(closeWindow(first, { window: shown! }));
-    const again = must(showOutput(closed, { command: ":ls", text: "1\n2" }));
-    expect(outputBuffer(again, ":ls")).toBe(buffer);
-    expect(windowsOf(currentTabPage(again).layout)).toHaveLength(2);
-    expect(currentWindow(again).id).toBe(currentWindow(s).id);
+    const shown = shownIn(first, buffer);
+    const closed = must(closeWindows(shown, [2], false));
+    const step = showOutput(closed, { command: ":ls", text: "1\n2" });
+    expect(outputBuffer(must(step), ":ls")).toBe(buffer);
+    expect(step.effects).toContainEqual(below(buffer, 2));
   });
 
   it("is refreshed in place, live, and left alone when nothing changed or it is gone", () => {

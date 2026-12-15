@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The notification history as the person meets it: the toasts this run,
- * newest first as main sent the rows — what each said, when, and what
- * choosing it does — with no sentence above them, and every row answering
- * when chosen.
+ * The notification history as the person meets it: the bell's float, every
+ * notice this run newest first as main sent them, each with what the notice
+ * had — its mark, its words, its buttons — and when.
  */
 
 import { readFileSync } from "node:fs";
@@ -16,134 +15,154 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotificationHistoryRowWire } from "../../ipc/contract";
-import { NotificationHistorySheet } from "./NotificationHistorySheet";
-
-beforeAll(() => {
-  // jsdom lays nothing out; keeping a row in view is not this file's subject.
-  Element.prototype.scrollIntoView = () => {};
-});
+import {
+  historyPress,
+  NOTIFICATION_HISTORY_CLEARED,
+} from "../../model/notificationHistory";
+import { NotificationHistory } from "./NotificationHistory";
 
 afterEach(cleanup);
 
 const ROWS: readonly NotificationHistoryRowWire[] = [
   {
     message: "DevHub could not save.",
-    detail: "たった今 · disk full",
-    target: "再試行",
+    detail: "disk full",
+    level: "error",
+    when: "たった今",
+    actions: ["設定を開く", "再試行"],
+    unread: true,
   },
   {
-    message: "`gh` is not on the PATH.",
-    detail: "5 分前",
+    message: "コピーしました: devhub://x",
+    level: "info",
+    when: "5 分前",
+    actions: [],
+    unread: false,
   },
 ];
 
-function rows(): HTMLElement[] {
-  return screen.getAllByRole("option");
+function entries(): HTMLElement[] {
+  return screen.getAllByRole("listitem");
 }
 
 describe("the notification history", () => {
-  it("lists the toasts newest first: the message, when, and what choosing it does", () => {
-    render(<NotificationHistorySheet rows={ROWS} onDismiss={() => {}} />);
-    expect(screen.getByRole("dialog")).toHaveAccessibleName(/通知履歴/);
-    expect(rows()).toHaveLength(2);
-    expect(rows()[0]).toHaveTextContent("DevHub could not save.");
-    expect(rows()[0]).toHaveTextContent("たった今 · disk full");
-    expect(rows()[0]).toHaveTextContent("再試行");
-    expect(rows()[1]).toHaveTextContent("`gh` is not on the PATH.");
-    expect(rows()[1]).toHaveTextContent("5 分前");
-    expect(rows()[1]).not.toHaveTextContent("再試行");
-  });
-
-  it("has no sentence above the rows, and no New marks", () => {
-    render(<NotificationHistorySheet rows={ROWS} onDismiss={() => {}} />);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).not.toHaveTextContent("DevHub が送った通知");
-    expect(dialog).not.toHaveTextContent("選ぶとその対象に移動します");
-    expect(dialog).not.toHaveTextContent("新着");
-    expect(dialog).not.toHaveAttribute("aria-describedby");
-  });
-
-  it("answers with the chosen row's index, whether it offers an action or not", () => {
-    const onDismiss = vi.fn();
-    render(<NotificationHistorySheet rows={ROWS} onDismiss={onDismiss} />);
-    fireEvent.click(within(rows()[0]!).getByText("DevHub could not save."));
-    expect(onDismiss).toHaveBeenCalledWith(0);
-    cleanup();
-    const second = vi.fn();
-    render(<NotificationHistorySheet rows={ROWS} onDismiss={second} />);
-    fireEvent.click(within(rows()[1]!).getByText("`gh` is not on the PATH."));
-    expect(second).toHaveBeenCalledWith(1);
-  });
-
-  it("drops from the bell as a popover pointing at it, and closes on a click outside or Escape", () => {
-    const onDismiss = vi.fn();
-    const bell = { x: 900, y: 6, width: 28, height: 26 };
-    render(
-      <NotificationHistorySheet
-        rows={ROWS}
-        anchor={bell}
-        onDismiss={onDismiss}
-      />,
+  it("lists the notices newest first, each as it was: its mark, its words, its buttons, and when", () => {
+    render(<NotificationHistory rows={ROWS} onDismiss={() => {}} />);
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("通知履歴");
+    expect(entries()).toHaveLength(2);
+    const [failed, copied] = entries() as [HTMLElement, HTMLElement];
+    expect(
+      failed.querySelector(".toast-mark.mac-severity-error"),
+    ).not.toBeNull();
+    expect(failed.querySelector(".toast-summary")).toHaveTextContent(
+      "DevHub could not save.",
     );
-    const popover = screen.getByRole("dialog");
-    expect(popover).toHaveAccessibleName(/通知履歴/);
-    expect(popover).toHaveClass("is-popover");
-    const scrim = popover.parentElement!;
-    expect(scrim).toHaveClass("is-popover");
-    // Laid by the bell's middle and foot; the arrow is drawn over its edge.
-    expect(scrim.style.getPropertyValue("--anchor-x")).toBe("914px");
-    expect(scrim.style.getPropertyValue("--anchor-bottom")).toBe("32px");
-    expect(scrim.querySelector(".picker-popover-arrow")).not.toBeNull();
-    // The same control as every list: the keys reach the rows.
-    expect(screen.getByRole("textbox")).toHaveFocus();
-    fireEvent.keyDown(popover, { key: "ArrowDown" });
-    fireEvent.keyDown(popover, { key: "Enter" });
-    expect(onDismiss).toHaveBeenLastCalledWith(1);
-    cleanup();
+    expect(failed.querySelector(".toast-detail")).toHaveTextContent(
+      "disk full",
+    );
+    // The same buttons in the same order: the notice's own answer last.
+    expect(
+      within(failed)
+        .getAllByRole("button")
+        .map((one) => one.textContent),
+    ).toEqual(["設定を開く", "再試行"]);
+    // The time is where the close was: an entry has no close.
+    expect(failed.querySelector(".notice-history-when")).toHaveTextContent(
+      "たった今",
+    );
+    expect(failed.querySelector(".toast-close")).toBeNull();
+    expect(
+      copied.querySelector(".toast-mark.mac-severity-info"),
+    ).not.toBeNull();
+    expect(copied).toHaveTextContent("コピーしました: devhub://x");
+    expect(copied).toHaveTextContent("5 分前");
+    expect(within(copied).queryAllByRole("button")).toEqual([]);
+  });
 
+  it("marks the unseen ones, for their summary's weight", () => {
+    render(<NotificationHistory rows={ROWS} onDismiss={() => {}} />);
+    expect(entries()[0]).toHaveAttribute("data-unread");
+    expect(entries()[1]).not.toHaveAttribute("data-unread");
+    const css = readFileSync("src/shell/styles/toast.css", "utf8");
+    expect(css).toMatch(
+      /\.notice-history-entry:not\(\[data-unread\]\) > \.toast-summary \{\s*font-weight: var\(--weight-regular\);/,
+    );
+  });
+
+  it("a notice's button is pressed here as on the notice", () => {
+    const onDismiss = vi.fn();
+    render(<NotificationHistory rows={ROWS} onDismiss={onDismiss} />);
+    fireEvent.click(
+      within(entries()[0]!).getByRole("button", { name: "再試行" }),
+    );
+    expect(onDismiss).toHaveBeenCalledWith(historyPress(0, 1));
+  });
+
+  it("is not a list to choose from: pressing an entry's words does nothing", () => {
+    const onDismiss = vi.fn();
+    render(<NotificationHistory rows={ROWS} onDismiss={onDismiss} />);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("option")).toBeNull();
+    fireEvent.click(screen.getByText("DevHub could not save."));
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("has one control of its own, clear all, and none when there is nothing to clear", () => {
+    const onDismiss = vi.fn();
+    render(<NotificationHistory rows={ROWS} onDismiss={onDismiss} />);
+    fireEvent.click(screen.getByRole("button", { name: "すべて消す" }));
+    expect(onDismiss).toHaveBeenCalledWith(NOTIFICATION_HISTORY_CLEARED);
+    cleanup();
+    render(<NotificationHistory rows={[]} onDismiss={() => {}} />);
+    expect(screen.queryByRole("button", { name: "すべて消す" })).toBeNull();
+  });
+
+  it("hangs under the bell as a float with no arrow, and closes on a press outside or Escape", () => {
+    const bell = { x: 900, y: 6, width: 28, height: 26 };
     const outside = vi.fn();
     render(
-      <NotificationHistorySheet
-        rows={ROWS}
-        anchor={bell}
-        onDismiss={outside}
-      />,
+      <NotificationHistory rows={ROWS} anchor={bell} onDismiss={outside} />,
     );
-    fireEvent.mouseDown(screen.getByRole("dialog").parentElement!);
+    const float = screen.getByRole("dialog");
+    expect(float).toHaveClass("is-popover");
+    const layer = float.parentElement!;
+    expect(layer).toHaveClass("is-popover");
+    // Laid by the bell's middle and foot.
+    expect(layer.style.getPropertyValue("--anchor-x")).toBe("914px");
+    expect(layer.style.getPropertyValue("--anchor-bottom")).toBe("32px");
+    expect(layer.querySelector(".picker-popover-arrow")).toBeNull();
+    // The keys are the float's, so Escape reaches it.
+    expect(float).toHaveFocus();
+    fireEvent.mouseDown(layer);
     expect(outside).toHaveBeenCalledWith();
     cleanup();
 
     const escape = vi.fn();
     render(
-      <NotificationHistorySheet rows={ROWS} anchor={bell} onDismiss={escape} />,
+      <NotificationHistory rows={ROWS} anchor={bell} onDismiss={escape} />,
     );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(escape).toHaveBeenCalledWith();
   });
 
-  it("draws no dim of its own around the popover", () => {
-    // The scrim is portalled to the body, out of reach of the picker page's
-    // `#root .mac-scrim` rule, and paints the sheet's dim unless the popover
-    // clears it: seen in a simulated run as the whole window greyed around
-    // the bubble. jsdom does not cascade, so the rule itself is read.
+  it("draws no dim of its own around the float", () => {
+    // A float's layer is clear: only a dialog dims the window. jsdom does
+    // not cascade, so the rule itself is read.
     const css = readFileSync("src/shell/styles/macos.css", "utf8");
-    const rule = /\.mac-scrim\.is-popover \{([^}]*)\}/.exec(css)?.[1];
-    expect(rule).toMatch(/background: transparent;/);
+    const rule = /\.picker-layer \{([^}]*)\}/.exec(css)?.[1];
+    expect(rule).toBeDefined();
+    expect(rule).not.toMatch(/background/);
   });
 
-  it("is a sheet like every other list when there is no bell to point at", () => {
-    render(<NotificationHistorySheet rows={ROWS} onDismiss={() => {}} />);
-    const sheet = screen.getByRole("dialog");
-    expect(sheet).not.toHaveClass("is-popover");
-    expect(
-      sheet.parentElement!.querySelector(".picker-popover-arrow"),
-    ).toBeNull();
+  it("hangs where every sheet does when there is no bell", () => {
+    render(<NotificationHistory rows={ROWS} onDismiss={() => {}} />);
+    expect(screen.getByRole("dialog")).not.toHaveClass("is-popover");
   });
 
-  it("says so when nothing has been shown", () => {
-    render(<NotificationHistorySheet rows={[]} onDismiss={() => {}} />);
+  it("says so when nothing has been raised", () => {
+    render(<NotificationHistory rows={[]} onDismiss={() => {}} />);
     expect(screen.getByText("通知はありません。")).toBeInTheDocument();
   });
 });

@@ -50,7 +50,7 @@ async function openFontField(client: SettingsClient) {
   // General, not Terminal: the field styles the Agent pane, which is the one
   // text surface DevHub still draws for itself.
   fireEvent.click(await screen.findByRole("tab", { name: "一般" }));
-  return screen.getByLabelText("エージェントペインのフォントファミリー");
+  return screen.getByLabelText("エージェントペーンのフォントファミリー");
 }
 
 const type = (field: HTMLElement, value: string) => {
@@ -108,7 +108,7 @@ describe("the agent pane font family field", () => {
     // The refusal is visible and the typing is kept — nothing is silently
     // reverted behind the person's back.
     expect(
-      screen.getByLabelText("エージェントペインのフォントファミリー"),
+      screen.getByLabelText("エージェントペーンのフォントファミリー"),
     ).toHaveValue("");
   });
 
@@ -153,7 +153,7 @@ describe("the agent pane font family field", () => {
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
     expect(
-      screen.getByLabelText("エージェントペインのフォントファミリー"),
+      screen.getByLabelText("エージェントペーンのフォントファミリー"),
     ).toHaveValue("SF Mono");
   });
 });

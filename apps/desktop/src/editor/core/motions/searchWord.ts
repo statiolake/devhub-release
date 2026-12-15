@@ -246,10 +246,14 @@ function declarationStart(
   return l;
 }
 
-function defineDeclaration(id: string, keys: string, local: boolean) {
+function defineDeclaration(
+  id: string,
+  keys: readonly string[],
+  local: boolean,
+) {
   return defineMotion({
     id,
-    keys: [keys],
+    keys,
     type: "exclusive",
     jump: true,
     run(ctx, cursor): MotionResult | undefined {
@@ -288,13 +292,9 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
   });
 }
 
-export const localDeclaration = defineDeclaration(
-  "localDeclaration",
-  "gd",
-  true,
-);
+export const localDeclaration = defineDeclaration("localDeclaration", [], true);
 export const globalDeclaration = defineDeclaration(
   "globalDeclaration",
-  "gD",
+  ["gD"],
   false,
 );

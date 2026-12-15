@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -144,6 +145,16 @@ class Patches(unittest.TestCase):
 			with mock.patch("build_tmux.TMUX_PATCHES", ()):
 				patch_tmux(tree, dict(os.environ))
 			self.assertIn(f"\n VERSION='{VERSION}'\n", (tree / "configure").read_text())
+
+	def test_a_patch_that_no_longer_applies_stops_the_build(self) -> None:
+		# The real patches, on a tree whose control.c is not the release's.
+		with tempfile.TemporaryDirectory() as tmp:
+			tree = Path(tmp)
+			(tree / "control.c").write_text("ignore:\n\treturn;\n")
+			(tree / "configure").write_text(f"\n VERSION='{TMUX.version}'\n")
+			with self.assertRaises(subprocess.CalledProcessError):
+				patch_tmux(tree, dict(os.environ))
+			self.assertNotIn(VERSION, (tree / "configure").read_text())
 
 	def test_a_configure_that_does_not_set_the_version_once_is_refused(self) -> None:
 		with tempfile.TemporaryDirectory() as tmp:

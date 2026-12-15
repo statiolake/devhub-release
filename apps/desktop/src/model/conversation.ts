@@ -35,6 +35,7 @@
 
 import type { AgentStatus } from "./domain.js";
 import type { FormField } from "./elicitationForm.js";
+import { NOTICE_WORDS } from "./noticeWords.js";
 import {
   SendLedger,
   type SendAccount,
@@ -507,9 +508,21 @@ export interface NoticeEntry {
   readonly id: EntryId;
   readonly parent: EntryId | null;
   readonly level: "info" | "warning" | "error";
+  /** A sentence for the person, one of `NOTICE_WORDS` (`noticeWords.ts`). */
   readonly text: string;
-  /** The event as the CLI printed it, when the notice is about an event. */
-  readonly raw: JsonValue | undefined;
+  /**
+   * What the program said of it (DevHub's technical account, the agent's
+   * error text, the event as it came), as text: never drawn, offered only
+   * as 「詳細をコピー」.
+   */
+  readonly detail: string | undefined;
+  /**
+   * The provider's own words to the person that the sentence is about (a
+   * usage limit and its reset, a refusal's reason), as they came: drawn
+   * under the sentence as a quotation. Which notices carry them is the
+   * table's to say (`noticeWords.ts`, `quote`).
+   */
+  readonly quoted?: string;
   /**
    * What the CLI took back from the conversation and this notice keeps
    * folded away, as it stood (`retracted`): a refused partial answer that
@@ -798,6 +811,39 @@ export interface Setting {
   readonly unchangeable?: string;
 }
 
+/**
+ * How a setting's value reads: its choice's label, and a value the choices
+ * do not name as it is. The one reading — the composer's pickers and an
+ * Agent's pill say the same word. Undefined while the session has said none.
+ */
+export function settingSaid(setting: Setting): string | undefined {
+  const current = setting.current;
+  if (current === undefined) return undefined;
+  return (
+    setting.choices.find((choice) => choice.id === current)?.label ?? current
+  );
+}
+
+/**
+ * The model and the effort a session runs on, as its pickers say them
+ * (`settingSaid`). A CLI or a model with no effort has none; one that has
+ * said neither yet has neither.
+ */
+export interface SessionRuns {
+  readonly model?: string;
+  readonly effort?: string;
+}
+
+export function sessionRuns(session: SessionFacts): SessionRuns | undefined {
+  const model = settingSaid(session.model);
+  const effort = settingSaid(session.effort);
+  if (model === undefined && effort === undefined) return undefined;
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
 export interface SlashCommand {
   /**
    * The character the composer offers it after, which is typed before its
@@ -987,6 +1033,19 @@ export interface PromptCache {
    * not. Main's, added to the reading, never the adapter's.
    */
   readonly autoCompactAt?: number | undefined;
+}
+
+/**
+ * When the last response that wrote or read the cache came, in ms since the
+ * epoch (the start of its TTL: `expiresAt` less `ttlSeconds`); undefined
+ * while no response has, or the last one reported no cache tokens.
+ */
+export function promptCacheWrittenAt(
+  cache: PromptCache | undefined,
+): number | undefined {
+  return cache?.expiresAt === undefined
+    ? undefined
+    : cache.expiresAt - cache.ttlSeconds * 1000;
 }
 
 export interface RateLimit {
@@ -1204,6 +1263,22 @@ export interface Transcript {
    * compaction's divider, or with the turn. Only ever true while a turn runs.
    */
   readonly compacting: boolean;
+  /**
+   * When the turn running now started, in ms since the epoch: the first
+   * instant the adapter knows of it (`state`'s `at`). The one thing a
+   * readout of how long the turn has run counts from. Undefined while no
+   * turn runs, and for a turn whose start nothing recorded (a journal read
+   * back whose lines carry no time): no readout then, never a time counted
+   * from when it was read.
+   */
+  readonly turnStartedAt: number | undefined;
+  /**
+   * The moment this snapshot was read from the conversation, by the clock
+   * the instants in it are of (`Conversation.snapshot`). A page whose own
+   * clock differs (a phone) counts durations by this one (`sourceClock`).
+   * Absent on a transcript nothing read from a conversation.
+   */
+  readonly asOf?: number;
 }
 
 /**
@@ -1304,7 +1379,16 @@ export type ConversationEvent =
   | { readonly type: "request-closed"; readonly request: RequestId }
   /** Replaces the session facts whole. */
   | { readonly type: "session"; readonly session: SessionFacts }
-  | { readonly type: "state"; readonly state: ConversationState }
+  /**
+   * `at`: the instant of the line that moved the state, in ms since the
+   * epoch — the CLI's own time for it if it gave one, else when DevHub read
+   * or wrote the line; absent for a line read back that carries no time.
+   */
+  | {
+      readonly type: "state";
+      readonly state: ConversationState;
+      readonly at?: number;
+    }
   /** Replaces the conversation's usage whole. */
   | { readonly type: "usage"; readonly usage: Usage }
   /** Replaces the messages DevHub holds whole. DevHub's own, not an adapter's. */
@@ -1439,6 +1523,7 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   mcpSignIn: undefined,
   limitResume: undefined,
   compacting: false,
+  turnStartedAt: undefined,
 };
 
 /**
@@ -1585,17 +1670,21 @@ export class TranscriptFold {
       case "session":
         this.#transcript = { ...transcript, session: event.session };
         return;
-      case "state":
-        // A compaction is part of a turn: no turn running, none going on.
+      case "state": {
+        const running =
+          event.state.phase === "ready" && event.state.turn === "running";
         this.#transcript = {
           ...transcript,
           state: event.state,
-          compacting:
-            event.state.phase === "ready" && event.state.turn === "running"
-              ? transcript.compacting
-              : false,
+          // A compaction is part of a turn: no turn running, none going on.
+          compacting: running ? transcript.compacting : false,
+          // The first instant known of the turn, kept while it runs.
+          turnStartedAt: running
+            ? (transcript.turnStartedAt ?? event.at)
+            : undefined,
         };
         return;
+      }
       case "usage":
         this.#transcript = { ...transcript, usage: event.usage };
         return;
@@ -2498,8 +2587,6 @@ export function limitResetAt(
  * The notice an adapter writes when the API refused a request because the
  * organization has no credit left (`creditRefusal`): what `creditStop` reads.
  */
-export const CREDIT_EXHAUSTED_NOTICE =
-  "API がリクエストを拒否しました: クレジット残高不足";
 
 /**
  * Whether an API error is Anthropic's "no credit left": a 400
@@ -2526,7 +2613,10 @@ export function creditStop(transcript: Transcript): boolean {
     if (parentOf(entry) !== null) continue;
     if (entry.kind === "turn-end" && entry.outcome === "completed")
       return false;
-    if (entry.kind === "notice" && entry.text === CREDIT_EXHAUSTED_NOTICE)
+    if (
+      entry.kind === "notice" &&
+      entry.text === NOTICE_WORDS.creditExhausted().text
+    )
       return true;
   }
   return false;

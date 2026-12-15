@@ -104,7 +104,7 @@ describe.skipIf(layoutCommand === undefined)(
             variants: Object.fromEntries(
               (["light", "dark"] as const).map((scheme) => [
                 scheme,
-                `<div data-shot="${scheme}" style="color-scheme:${scheme};background:var(--canvas);padding:16px;width:fit-content"><div class="orchestrator-graph-popover" style="position:static;width:360px"><div data-measure="">${renderToStaticMarkup(
+                `<div data-shot="${scheme}" style="color-scheme:${scheme};background:var(--chrome);padding:16px;width:fit-content"><div class="orchestrator-graph-popover" style="position:static;width:360px"><div data-measure="">${renderToStaticMarkup(
                   <ItemRowsView issues={ISSUES} pulls={PULLS} />,
                 )}</div></div></div>`,
               ]),

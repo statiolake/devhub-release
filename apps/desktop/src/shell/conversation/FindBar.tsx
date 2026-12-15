@@ -229,12 +229,16 @@ export const FindBar = forwardRef<
   const count = countText(query, status);
   const none = status.total === 0;
   return (
-    <div className="conversation-find" role="search" aria-label="会話内を検索">
+    <div
+      className="conversation-find mac-float"
+      role="search"
+      aria-label="会話内を検索"
+    >
       <div className="conversation-find-row">
         <input
           ref={field}
           type="text"
-          className="conversation-find-field"
+          className="mac-field conversation-find-field"
           aria-label="検索"
           placeholder="検索"
           spellCheck={false}
@@ -251,7 +255,8 @@ export const FindBar = forwardRef<
         </span>
         <button
           type="button"
-          className="conversation-find-button conversation-find-case"
+          className="mac-icon-button conversation-find-case"
+          data-size="small"
           aria-label="大文字と小文字を区別"
           title="大文字と小文字を区別"
           aria-pressed={caseSensitive}
@@ -261,7 +266,8 @@ export const FindBar = forwardRef<
         </button>
         <button
           type="button"
-          className="conversation-find-button"
+          className="mac-icon-button"
+          data-size="small"
           aria-label="前の一致"
           title={`前の一致 (${displayKeys("⇧↩, ⇧F3")})`}
           disabled={none}
@@ -271,7 +277,8 @@ export const FindBar = forwardRef<
         </button>
         <button
           type="button"
-          className="conversation-find-button"
+          className="mac-icon-button"
+          data-size="small"
           aria-label="次の一致"
           title="次の一致 (Return, F3)"
           disabled={none}
@@ -281,7 +288,8 @@ export const FindBar = forwardRef<
         </button>
         <button
           type="button"
-          className="conversation-find-button"
+          className="mac-icon-button"
+          data-size="small"
           aria-label="閉じる"
           title="閉じる (⎋)"
           onClick={onClose}

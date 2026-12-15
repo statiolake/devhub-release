@@ -1,8 +1,7 @@
 /**
  * The clipboard tools on a DevHub pane's PATH: `pbcopy`, `pbpaste`, `xclip`,
- * `xsel`, `wl-copy` and `wl-paste`, each a small script beside DevHub's
- * `tmux` (`paneTools.ts`), in the directory in front of
- * every pane's PATH, that runs `devhub clipboard --as <tool>` (`cli/
+ * `xsel`, `wl-copy` and `wl-paste`, each a small script among the pane
+ * tools (`paneTools.ts`), in the directory in front of every pane's PATH, that runs `devhub clipboard --as <tool>` (`cli/
  * clipboard.go`): this Mac's clipboard, over DevHub's control socket — the
  * one forwarded onto a host, on a host (`docs/clipboard.md`).
  *

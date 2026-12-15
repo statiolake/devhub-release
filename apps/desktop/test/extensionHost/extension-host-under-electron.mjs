@@ -23,29 +23,24 @@
  *   the runner's renderer crashed and made again; and through the real UI
  *   host, a `ui` part activated by the page's event, and again after the
  *   UI host was made again.
- * - a right area alone in a page (`page.html`, drawn as the window's
- *   document draws a side region, built by `build-side-page.mjs`)
- *   with an extension's side tab, its `ui` part in the runner through the
- *   real UI host drawing a side-by-side `diffView` with the Editor's Monaco,
- *   in the Editor's theme, its thread in a view zone in the UI font.
- * - a web frame in that side tab, served by a machine part from its
+ * - an extension's page alone in a document (`page.html`, drawn as the
+ *   window's document draws a page page, built by
+ *   `build-page-host-page.mjs`), its `ui` part in the runner through the real
+ *   UI host drawing a side-by-side `diffView` with the Editor's Monaco, in
+ *   the Editor's theme, its thread in a view zone in the UI font; and, on a
+ *   broker of the test's own, a `codeView` and an inline `diffView`: the
+ *   composer, a copy without numbers, the view's read-only keys and its
+ *   `/` line.
+ * - a web frame in that page, served by a machine part from its
  *   folder (`frames.serve`) through main's `devhub-frame:` handler: the
  *   theme's variables, messages both ways, `<CR>` into it and `<Esc><Esc>`
- *   and `<C-w>` out of it, and no network (a local server never reached by
+ *   out of it, and no network (a local server never reached by
  *   its fetch, image, beacon or navigation), no other frame's files, no
  *   parent document, no WebRTC.
  */
 
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
   identify,
   signalProcess,
@@ -159,7 +154,15 @@ const { DEVHUB_THEMES } = await import(
   new URL("model/themes/devhubThemes.js", OUT).href
 );
 
-const scratch = mkdtempSync(join(tmpdir(), "devhub-extension-host-test-"));
+// Made, and removed once Electron has gone, by run-under-electron.sh: it
+// holds Electron's own profile, which Chromium still writes while it quits,
+// so removing it from in here raced those writes (ENOTEMPTY).
+const scratch = process.env.DEVHUB_TEST_SCRATCH;
+if (!scratch) {
+  throw new Error(
+    "DEVHUB_TEST_SCRATCH is unset: run this through run-under-electron.sh",
+  );
+}
 app.setPath("userData", join(scratch, "profile"));
 app.on("window-all-closed", () => undefined);
 
@@ -308,7 +311,7 @@ export function deactivate() { saved.log.info("deactivated"); }
       name: "ui",
       title: "UI",
       version: "1.0.0",
-      apiVersion: 3,
+      apiVersion: 4,
       activation: [],
       command: { ex: "Ui", part: "ui", palette: [] },
       parts: { ui: { main: "dist/ui.js", capabilities: [], servers: [] } },
@@ -374,7 +377,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     const part = await startPart();
     assert.equal(await part.call("add", 2, 3), 5);
     await until("its log", () =>
-      part.seen.some((line) => line.includes("ui part up, api 3, function")),
+      part.seen.some((line) => line.includes("ui part up, api 4, function")),
     ).catch((failure) => {
       throw new Error(`${failure.message}: ${JSON.stringify(part.seen)}`);
     });
@@ -548,7 +551,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     ]);
     await until("the ui part's log line", async () => {
       const { lines } = await ui.request("ext/log", { name: "ui" });
-      return lines.some((line) => line.includes("ui part up, api 3"));
+      return lines.some((line) => line.includes("ui part up, api 4"));
     });
   }
 
@@ -579,7 +582,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "sample",
                 title: "Sample",
                 version: "1.0.0",
-                apiVersion: 3,
+                apiVersion: 4,
                 activation: ["startup"],
                 parts: {
                   machine: {
@@ -665,7 +668,7 @@ exports.activate = (ctx) => ctx.log.info(
           .catch(() => ({ lines: [] }));
         return lines.some((line) =>
           line.includes(
-            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 3`,
+            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 4`,
           ),
         );
       });
@@ -733,7 +736,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "ghost",
                 title: "Ghost",
                 version: "1.0.0",
-                apiVersion: 3,
+                apiVersion: 4,
                 activation: [],
                 parts: {
                   ui: {
@@ -1119,7 +1122,7 @@ exports.activate = (ctx) => ctx.log.info(
     }
   });
 
-  await test("XT9: a side tab's ui part draws a side-by-side diffView with the Editor's Monaco, in its theme", async () => {
+  await test("XT9: a page page's ui part draws a side-by-side diffView with the Editor's Monaco, in its theme", async () => {
     const review = join(scratch, "review-extension");
     mkdirSync(join(review, "dist"), { recursive: true });
     writeFileSync(
@@ -1164,9 +1167,9 @@ exports.activate = (ctx) => ctx.log.info(
         name: "review",
         title: "Review",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
-        page: { title: "Review", placement: "side", chord: "Cmd+y" },
+        page: { title: "Review" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
         },
@@ -1224,7 +1227,7 @@ exports.activate = (ctx) => ctx.log.info(
       copied.push(text);
     });
     registerShellPageProtocol(
-      new URL("../../side-page/", OUT).pathname,
+      new URL("../../page-host-page/", OUT).pathname,
       () => undefined,
     );
     ipcMain.on("side-test:channels", (event) => {
@@ -1234,45 +1237,6 @@ exports.activate = (ctx) => ctx.log.info(
       };
     });
     ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
-    // The area's グループ tab reads its group while it draws any tab.
-    ipcMain.removeHandler("side-test:group");
-    ipcMain.handle("side-test:group", () => ({
-      workspaceId: "w1",
-      members: [],
-      others: [],
-      log: [],
-      queue: [],
-      held: [],
-      left: 2,
-      budget: 2,
-      unread: false,
-    }));
-    ipcMain.handle("side-test:side", () => ({
-      workspaceId: "w1",
-      tab: "page:me/review",
-      pages: [
-        {
-          tab: "page:me/review",
-          repository: "me/review",
-          title: "Review",
-          chord: "Cmd+y",
-        },
-      ],
-      terminal: true,
-      browser: {
-        mode: "secret",
-        holder: "agent",
-        driving: false,
-        connections: 0,
-        tabs: [],
-        url: "",
-        title: "",
-        loading: false,
-        canGoBack: false,
-        canGoForward: false,
-        downloads: [],
-      },
-    }));
     ipcMain.handle(CHANNELS.getEditorTheme, () => ({
       theme,
       fontFamily: "monospace",
@@ -1285,7 +1249,7 @@ exports.activate = (ctx) => ctx.log.info(
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
-        preload: new URL("side-preload.cjs", import.meta.url).pathname,
+        preload: new URL("page-host-preload.cjs", import.meta.url).pathname,
       },
     });
     // The area's instance in the window (`RegionInstance`): one, for w1.
@@ -1299,12 +1263,14 @@ exports.activate = (ctx) => ctx.log.info(
     });
     const page = (js) => win.webContents.executeJavaScript(js);
     try {
-      await win.loadURL(`${SHELL_ORIGIN}/test/extensionHost/page.html`);
+      await win.loadURL(
+        `${SHELL_ORIGIN}/test/extensionHost/page.html?page=me/review&title=Review`,
+      );
       await until(
         "the diff editor and its thread",
         () =>
           page(
-            `document.querySelectorAll(".side-page [data-layout='sideBySide'] .monaco-editor").length >= 2 && !!document.querySelector("[data-thread='t1']")`,
+            `document.querySelectorAll(".page-host-page [data-layout='sideBySide'] .monaco-editor").length >= 2 && !!document.querySelector("[data-thread='t1']")`,
           ),
         40_000,
       ).catch(async (error) => {
@@ -1328,7 +1294,7 @@ exports.activate = (ctx) => ctx.log.info(
       for (const view of ["[data-view='code']", "[data-layout='sideBySide']"]) {
         assert.equal(
           await sameColor(
-            `.side-page ${view} .monaco-editor-background`,
+            `.page-host-page ${view} .monaco-editor-background`,
             theme.monaco.colors["editor.background"],
           ),
           true,
@@ -1348,11 +1314,11 @@ exports.activate = (ctx) => ctx.log.info(
         1,
       );
       await until("the diff computed", () =>
-        page(`!!document.querySelector(".side-page .line-insert")`),
+        page(`!!document.querySelector(".page-host-page .line-insert")`),
       );
       assert.equal(
         await sameColor(
-          ".side-page .modified-in-monaco-diff-editor .line-insert",
+          ".page-host-page .modified-in-monaco-diff-editor .line-insert",
           theme.monaco.colors["diffEditor.insertedLineBackground"],
         ),
         true,
@@ -1366,7 +1332,7 @@ exports.activate = (ctx) => ctx.log.info(
       );
       assert.equal(
         await page(
-          `getComputedStyle(document.querySelector("[data-thread='t1']")).fontFamily !== getComputedStyle(document.querySelector(".side-page .view-line")).fontFamily`,
+          `getComputedStyle(document.querySelector("[data-thread='t1']")).fontFamily !== getComputedStyle(document.querySelector(".page-host-page .view-line")).fontFamily`,
         ),
         true,
       );
@@ -1428,7 +1394,7 @@ exports.activate = (ctx) => ctx.log.info(
     }
   });
 
-  await test("XT14: a machine part's served directory in a side tab's web frame: keys in and out, no network", async () => {
+  await test("XT14: a machine part's served directory in a page page's web frame: keys in and out, no network", async () => {
     let reached = 0;
     const server = createServer((_request, response) => {
       reached += 1;
@@ -1518,9 +1484,9 @@ window.addEventListener("load", async () => {
         name: "vis",
         title: "Visualizer",
         version: "1.0.0",
-        apiVersion: 3,
+        apiVersion: 4,
         activation: [],
-        page: { title: "Visualizer", placement: "side" },
+        page: { title: "Visualizer" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
           machine: {
@@ -1582,49 +1548,14 @@ window.addEventListener("load", async () => {
     });
     // The code view test's main is replaced by this one's.
     for (const channel of [
-      CHANNELS.startSidePages,
+      CHANNELS.startPageHostPages,
       CHANNELS.startExtensionHosts,
       "side-test:failure",
     ]) {
       ipcMain.removeAllListeners(channel);
     }
-    ipcMain.removeHandler("side-test:side");
     const failures = [];
     ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
-    // The area's グループ tab reads its group while it draws any tab.
-    ipcMain.removeHandler("side-test:group");
-    ipcMain.handle("side-test:group", () => ({
-      workspaceId: "w1",
-      members: [],
-      others: [],
-      log: [],
-      queue: [],
-      held: [],
-      left: 2,
-      budget: 2,
-      unread: false,
-    }));
-    ipcMain.handle("side-test:side", () => ({
-      workspaceId: "w1",
-      tab: "page:me/vis",
-      pages: [
-        { tab: "page:me/vis", repository: "me/vis", title: "Visualizer" },
-      ],
-      terminal: true,
-      browser: {
-        mode: "secret",
-        holder: "agent",
-        driving: false,
-        connections: 0,
-        tabs: [],
-        url: "",
-        title: "",
-        loading: false,
-        canGoBack: false,
-        canGoForward: false,
-        downloads: [],
-      },
-    }));
     installWebFrames(() => ({
       base: "dark",
       surface: "#111111",
@@ -1644,7 +1575,7 @@ window.addEventListener("load", async () => {
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
-        preload: new URL("side-preload.cjs", import.meta.url).pathname,
+        preload: new URL("page-host-preload.cjs", import.meta.url).pathname,
       },
     });
     // The area's instance in the window (`RegionInstance`): one, for w1.
@@ -1706,7 +1637,9 @@ window.addEventListener("load", async () => {
     const lastTyped = async () =>
       (await said()).filter((m) => m.typed !== undefined).at(-1)?.typed ?? [];
     try {
-      await win.loadURL(`${SHELL_ORIGIN}/test/extensionHost/page.html`);
+      await win.loadURL(
+        `${SHELL_ORIGIN}/test/extensionHost/page.html?page=me/vis&title=Visualizer`,
+      );
       const hello = await until(
         "the frame's first message",
         async () => (await said()).find((m) => m.hello),
@@ -1737,7 +1670,7 @@ window.addEventListener("load", async () => {
       // not.
       const thrown = () =>
         page(
-          `[...document.querySelectorAll(".side-page .devhub-extension-page-thrown li")].map((li) => li.textContent)`,
+          `[...document.querySelectorAll(".page-host-page .devhub-extension-page-thrown li")].map((li) => li.textContent)`,
         );
       const shown = await until(
         "the frame's errors over it",
@@ -1761,21 +1694,21 @@ window.addEventListener("load", async () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
       assert.equal((await thrown()).length, 2);
       await page(
-        `document.querySelector(".side-page .devhub-extension-page-thrown button").click()`,
+        `document.querySelector(".page-host-page .devhub-extension-page-thrown button").click()`,
       );
       assert.deepEqual(await thrown(), []);
       // The navigation (after 200 ms) was refused: the frame is still there.
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(
         await page(
-          `document.querySelector(".side-page iframe")?.src.startsWith("devhub-frame://")`,
+          `document.querySelector(".page-host-page iframe")?.src.startsWith("devhub-frame://")`,
         ),
         true,
       );
 
       // `<CR>` on the frame's region gives it the keys.
       await until("the tab has the keys", () =>
-        page(`document.activeElement?.classList.contains("side-page")`),
+        page(`document.activeElement?.classList.contains("page-host-page")`),
       );
       await key("Return");
       await until("the frame has the keys", () =>
@@ -1796,23 +1729,26 @@ window.addEventListener("load", async () => {
       await key("Escape");
       await key("Escape");
       await until("the tab has the keys again", () =>
-        page(`document.activeElement?.classList.contains("side-page")`),
+        page(`document.activeElement?.classList.contains("page-host-page")`),
       );
       await key("c");
       await new Promise((resolve) => setTimeout(resolve, 300));
       assert.deepEqual(await lastTyped(), ["a", "b", "Escape"]);
-      // In again, and `<C-w>` out: the frame never sees it.
+      // In again: `<C-w>` is the frame's, as every key but the second
+      // `<Esc>` is. It does not give the keys back.
       await key("Return");
       await until("the frame has the keys again", () =>
         page(`document.activeElement?.tagName === "IFRAME"`),
       );
       await key("d");
       await key("w", ["control"]);
-      await until("the tab has the keys after <C-w>", () =>
-        page(`document.activeElement?.classList.contains("side-page")`),
-      );
       await new Promise((resolve) => setTimeout(resolve, 300));
-      assert.deepEqual(await lastTyped(), ["a", "b", "Escape", "d"]);
+      assert.equal(
+        await page(`document.activeElement?.tagName`),
+        "IFRAME",
+        "the frame keeps the keys after <C-w>",
+      );
+      assert.deepEqual(await lastTyped(), ["a", "b", "Escape", "d", "w"]);
 
       assert.equal(reached, 0, "the frame reached the network");
       assert.deepEqual(
@@ -1832,11 +1768,379 @@ window.addEventListener("load", async () => {
     }
   });
 
-  rmSync(scratch, { recursive: true, force: true });
+  await test("XT9: a page page's codeView and inline diffView: the theme, a thread and the composer placed, a copy without numbers, the view's keys and its / line", async () => {
+    // A broker of the test's own on the Workspace's port: it opens the page,
+    // hears its events and draws what the test renders.
+    for (const channel of [CHANNELS.startPageHostPages, "side-test:failure"])
+      ipcMain.removeAllListeners(channel);
+    for (const channel of [
+      "side-test:clipboard",
+      "side-test:said",
+      CHANNELS.getEditorTheme,
+    ])
+      ipcMain.removeHandler(channel);
+    // What the page tells the person: the window's notices, in the app.
+    const told = [];
+    ipcMain.handle("side-test:said", (_event, said) => {
+      told.push(said);
+    });
+    const failures = [];
+    ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
+    const copied = [];
+    ipcMain.handle("side-test:clipboard", (_event, text) => {
+      copied.push(text);
+    });
+    const theme = editorTheme(
+      DEVHUB_THEMES.find((one) => one.name === "DevHub Dark"),
+    );
+    ipcMain.handle(CHANNELS.getEditorTheme, () => ({
+      theme,
+      fontFamily: "monospace",
+      fontSize: 13,
+    }));
+    const opened = [];
+    const events = [];
+    let broker;
+    const win = new BrowserWindow({
+      width: 1000,
+      height: 700,
+      show: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        preload: new URL("page-host-preload.cjs", import.meta.url).pathname,
+      },
+    });
+    ipcMain.on(CHANNELS.startPageHostPages, (_event, instance) => {
+      const { port1, port2 } = new MessageChannelMain();
+      broker = new RpcPeer(channelOfPort(port2), {
+        name: "the page",
+        anomaly: (text) => failures.push(`fake broker: ${text}`),
+      });
+      broker.handle("page/open", (params) => {
+        opened.push(params);
+        return null;
+      });
+      broker.on("page/event", (params) => events.push(params));
+      win.webContents.postMessage(
+        CHANNELS.extensionHostPort,
+        [instance, { generation: 1, peer: { kind: "ui" } }],
+        [port1],
+      );
+    });
+    win.webContents.on("console-message", (event) => {
+      if (event.level === "error") failures.push(event.message);
+    });
+    const page = (js) => win.webContents.executeJavaScript(js);
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const key = async (keyCode, modifiers = []) => {
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
+      if ([...keyCode].length === 1 && !modifiers.some((m) => m !== "shift"))
+        win.webContents.sendInputEvent({ type: "char", keyCode, modifiers });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+      await sleep(40);
+    };
+    const type = async (text) => {
+      for (const ch of text)
+        await key(ch, /[A-Z:?"]/u.test(ch) ? ["shift"] : []);
+    };
+    const mouse = (type, at, modifiers = []) =>
+      win.webContents.sendInputEvent({
+        type,
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        button: "left",
+        clickCount: 1,
+        modifiers,
+      });
+    /** The one command line's state, as the window's document draws it. */
+    const line = () =>
+      page(`(() => {
+        const field = document.querySelector(".devhub-command-line-layer .devhub-line-editor");
+        return {
+          drawn: !!document.querySelector(".devhub-editor-cmdline"),
+          focused: !!field && field.contains(document.activeElement),
+          count: document.querySelector(".devhub-editor-cmdline-count")?.textContent ?? null,
+        };
+      })()`);
+    try {
+      await win.loadURL(
+        `${SHELL_ORIGIN}/test/extensionHost/page.html?page=me/pager&title=Pager`,
+      );
+      await until("opened", () => opened.length > 0, 20_000).catch(
+        async (error) => {
+          throw new Error(
+            `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
+          );
+        },
+      );
+      const { pageId } = opened[0];
+      assert.deepEqual(opened, [{ extension: "me/pager", pageId }]);
+      await until("shown", () =>
+        events.some((e) => e.pageId === pageId && e.event === "show"),
+      );
+      const colors = theme.monaco.colors;
+      broker.notify("page/render", {
+        pageId,
+        regions: [
+          {
+            type: "split",
+            direction: "vertical",
+            panes: [
+              {
+                type: "codeView",
+                id: "code",
+                source: { text: "one\ntwo\nthree\nfour\n" },
+                language: "typescript",
+                lines: { from: 2, to: 4 },
+                marks: [{ line: 3, glyph: "•", tone: "accent" }],
+              },
+              {
+                type: "diffView",
+                id: "diff",
+                layout: "inline",
+                old: { text: "alpha\nbeta\ngamma\n" },
+                new: { text: "alpha\nBETA\ngamma\ndelta\n" },
+                marks: [{ line: 2, side: "new", glyph: "•" }],
+                actions: [{ name: "comment", label: "Comment", key: "c" }],
+                threads: [
+                  {
+                    id: "t1",
+                    line: 2,
+                    side: "old",
+                    comments: [{ author: "me", markdown: "Why **beta**?" }],
+                  },
+                ],
+                composer: {
+                  id: "c1",
+                  line: 4,
+                  side: "new",
+                  value: "",
+                  placeholder: "Comment",
+                  change: "draft",
+                  submit: { name: "send", label: "Send" },
+                  cancel: { name: "drop", label: "Cancel" },
+                },
+              },
+            ],
+          },
+        ],
+      });
+      await until(
+        "both views drawn",
+        () =>
+          page(
+            `document.querySelectorAll(".devhub-view-editor .monaco-editor").length === 2 && !!document.querySelector("[data-thread='t1']") && !!document.querySelector(".devhub-view-composer-input")`,
+          ),
+        40_000,
+      );
+      const sameColor = (selector, hex) =>
+        page(`(() => {
+          const probe = document.createElement("div");
+          probe.style.background = ${JSON.stringify(hex)};
+          document.body.append(probe);
+          const want = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          const got = getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor;
+          return got === want ? true : got + " != " + want;
+        })()`);
+      // The theme: the Editor's ground, and the diff's grounds its roles.
+      assert.equal(
+        await sameColor(
+          "[data-view='code'] .monaco-editor-background",
+          colors["editor.background"],
+        ),
+        true,
+      );
+      assert.equal(
+        await sameColor(
+          "[data-layout='inline'] .view-overlays .devhub-view-removed",
+          colors["diffEditor.removedLineBackground"],
+        ),
+        true,
+      );
+      assert.equal(
+        await sameColor(
+          "[data-layout='inline'] .view-overlays .devhub-view-added",
+          colors["diffEditor.insertedLineBackground"],
+        ),
+        true,
+      );
+      // The numbers: a range's from its first line; a diff's both, each side's.
+      const numbers = (layout) =>
+        page(
+          `[...document.querySelectorAll("[data-${layout}] .line-numbers")].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((n) => n.textContent.trim().replace(/\\s+/g, " "))`,
+        );
+      assert.deepEqual(await numbers("view='code'"), ["2", "3", "4"]);
+      assert.deepEqual(await numbers("layout='inline'"), [
+        "1 1",
+        "2",
+        "2",
+        "3 3",
+        "4",
+      ]);
+      assert.equal(
+        await page(
+          `document.querySelectorAll("[data-view='code'] .devhub-view-mark").length + document.querySelectorAll("[data-layout='inline'] .devhub-view-mark").length`,
+        ),
+        2,
+      );
+      // The thread under the removed line (the merged model's line 2), the
+      // composer under the last, both in the UI font.
+      const under = (zone, n) =>
+        page(`(() => {
+          const zone = document.querySelector(${JSON.stringify(zone)}).getBoundingClientRect();
+          const rows = [...document.querySelectorAll("[data-layout='inline'] .line-numbers")]
+            .map((n) => n.getBoundingClientRect())
+            .sort((a, b) => a.top - b.top);
+          return Math.abs(zone.top - rows[${String(n - 1)}].bottom) <= 8 ? true : [zone.top, rows.map((r) => r.bottom)];
+        })()`);
+      assert.equal(await under("[data-thread='t1']", 2), true);
+      assert.equal(await under("[data-composer='c1']", 5), true);
+      assert.equal(
+        await page(
+          `getComputedStyle(document.querySelector("[data-thread='t1']")).fontFamily === getComputedStyle(document.querySelector(".devhub-extension-page")).fontFamily && getComputedStyle(document.querySelector("[data-thread='t1']")).fontFamily !== getComputedStyle(document.querySelector("[data-layout='inline'] .view-line")).fontFamily`,
+        ),
+        true,
+      );
+      // The new composer has the keys; leaving it reports its text.
+      await until("the composer focused", () =>
+        page(
+          `document.activeElement?.classList.contains("devhub-view-composer-input")`,
+        ),
+      );
+      await win.webContents.insertText("looks fine");
+      await key("Escape");
+      await until("the draft reported", () =>
+        events.some(
+          (e) =>
+            e.event === "action" &&
+            e.name === "draft" &&
+            e.item.field?.value === "looks fine",
+        ),
+      );
+      // A drag over the diff's first two lines, then the copy: their text,
+      // never the gutter's numbers.
+      await key("Tab");
+      const at = await page(`(() => {
+        const lines = document.querySelector("[data-layout='inline'] .view-lines").getBoundingClientRect();
+        const row = document.querySelector("[data-layout='inline'] .view-line").getBoundingClientRect().height;
+        return { x: lines.left + 1, y: lines.top + row / 2, right: lines.left + 300, row };
+      })()`);
+      mouse("mouseDown", { x: at.x, y: at.y });
+      await sleep(50);
+      mouse("mouseMove", { x: at.x + 40, y: at.y }, ["leftButtonDown"]);
+      mouse("mouseMove", { x: at.right, y: at.y + at.row }, ["leftButtonDown"]);
+      await sleep(50);
+      mouse("mouseUp", { x: at.right, y: at.y + at.row });
+      await sleep(100);
+      await key("c", ["meta"]);
+      await until("copied", () => copied.length > 0, 5_000);
+      assert.deepEqual(copied, ["alpha\nbeta"]);
+      // The drag is the diff's engine's visual selection and gives the
+      // diff the keys; `c` hands it over in the view's lines with both
+      // numbers, and `x` says under the view that it is read-only.
+      const current = () =>
+        page(
+          `document.querySelector(".devhub-extension-page-region[data-current]")?.dataset.type ?? ""`,
+        );
+      assert.equal(await current(), "diffView");
+      await type("c");
+      await until("the comment action", () =>
+        events.some((e) => e.event === "action" && e.name === "comment"),
+      );
+      const comment = events.find(
+        (e) => e.event === "action" && e.name === "comment",
+      );
+      assert.equal(comment.item.node, "diff");
+      assert.deepEqual(
+        {
+          start: { ...comment.item.view.range.start, column: 0 },
+          end: { ...comment.item.view.range.end, column: 0 },
+        },
+        {
+          start: { line: 1, column: 0, old: 1, new: 1 },
+          end: { line: 2, column: 0, old: 2 },
+        },
+      );
+      await type("x");
+      await until("read-only, said as a notice", () =>
+        told.some(
+          (said) =>
+            said.level === "error" &&
+            said.summary === "読み取り専用のため変更できません",
+        ),
+      );
+      assert.equal(
+        await page(`document.querySelector(".devhub-view-message")`),
+        null,
+      );
+      // `/` in the view: the one command line (`CommandLine.tsx`) in the
+      // window's layer, in the Editor's font, its keys, what it finds
+      // counted as it is typed; <CR> moves the view's cursor there, <Esc>
+      // leaves it where it was. Either gives the page its keys.
+      const cursorLine = async (n) => {
+        const before = events.length;
+        await type("c");
+        await until(`c, the ${String(n)}th`, () =>
+          events
+            .slice(before)
+            .some((e) => e.event === "action" && e.name === "comment"),
+        );
+        return events
+          .slice(before)
+          .find((e) => e.event === "action" && e.name === "comment").item.view
+          .cursor.line;
+      };
+      await key("Escape");
+      await type("/");
+      await until("the view's / line", () =>
+        page(
+          `!!document.querySelector(".devhub-command-line-layer > .devhub-editor-cmdline[data-kind='search'] .devhub-editor-cmdline-field .devhub-line-editor")`,
+        ),
+      );
+      await until("the line has the keys", async () => (await line()).focused);
+      assert.equal(
+        await page(
+          `getComputedStyle(document.querySelector(".devhub-command-line-layer .devhub-line-editor .view-lines")).fontFamily === getComputedStyle(document.querySelector("[data-layout='inline'] .view-lines")).fontFamily`,
+        ),
+        true,
+      );
+      await type("gamma");
+      await until(
+        "what it finds, counted as typed",
+        async () => (await line()).count === "1/1",
+      );
+      await key("Enter");
+      await until("closed", async () => !(await line()).drawn);
+      // gamma is the merged model's 4th line
+      assert.equal(await cursorLine(1), 4);
+      await type("/");
+      await until("the line again", async () => (await line()).focused);
+      await type("delta");
+      await until("delta found", async () => (await line()).count === "1/1");
+      // <Esc> is the line's normal mode, as in the Editor's; again, it cancels.
+      await key("Escape");
+      await key("Escape");
+      await until("cancelled", async () => !(await line()).drawn);
+      assert.equal(await cursorLine(2), 4);
+      assert.deepEqual(failures, []);
+    } finally {
+      win.destroy();
+    }
+  });
+
   console.log(failed === 0 ? "# all passed" : `# ${failed} failed`);
   app.exit(failed === 0 ? 0 : 1);
 }
 
 // Not `await app.whenReady()` at the top: Electron emits `ready` only once
 // the main module has finished evaluating.
-app.whenReady().then(main);
+// A throw outside a test ends the run, failed: never a process left waiting.
+app
+  .whenReady()
+  .then(main)
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });

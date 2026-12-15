@@ -19,6 +19,15 @@
   height: 100%;
 }
 
+/* The resize handle is the gap past the column's trailing edge (`shell.css`,
+   `.sidebar-resize-handle`), outside this page's box. A page clips what it
+   holds (`.app-shell`), which would cut it off, so a press on it would reach
+   nothing. This page does not clip; the Sidebar scrolls inside its own
+   region. */
+.app-shell.sidebar-page {
+  overflow: visible;
+}
+
 /*
  * One pane, filling the region. The trailing hairline stays: it is inside this
  * column's width — every pane is `border-box` — which is why the content area
@@ -48,30 +57,34 @@
  * The card is the Sidebar's own colour, opaque: translucent, the editor's
  * text would show through the rows.
  *
- * Its shadow is on the trailing side only — the rail is growing, not lifting
- * off the window's edge — and it is held inside `--sidebar-overlay-shadow`,
+ * It is a float and takes the float's elevation (`--elevation-float`,
+ * `tokens.css`), of which the window shows the trailing side: the others
+ * fall outside its region. It is held inside `--sidebar-overlay-shadow`,
  * the room main leaves for it: each layer reaches its x offset plus its blur
  * plus its spread, and `sidebarOverlay.test.tsx` checks the sum against the
  * room. A shadow wider than the room is a shadow cut off in a straight line.
  */
-.app-shell {
-  --sidebar-overlay-elevation:
-    1px 0 0 var(--edge), 4px 0 12px -4px var(--shadow-mid),
-    8px 0 20px -8px var(--shadow-deep);
-}
 
 .sidebar-page > .sidebar[data-overlay] {
   width: var(--sidebar-width);
   flex: 1 1 auto;
   align-self: flex-start;
+  /* Only the trailing side of the float is the window's to show: the card
+     stands against the title band, the window's leading edge and its foot.
+     Its region does not clip (the resize handle straddles its edge), so the
+     card does, for as long as it floats and not only while it grows: left to
+     the growth's own clip alone, the ring and the shadow over its top came
+     when the growth ended, a line across the band after everything else
+     had arrived (statiolake/project-items#224). */
+  clip-path: inset(0 calc(-1 * var(--sidebar-overlay-shadow)) 0 0);
 }
 
 .sidebar-page > .sidebar[data-overlay="open"],
 .sidebar-page > .sidebar[data-overlay="closing"] {
   border-right: 0;
-  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+  border-radius: 0 var(--radius-large) var(--radius-large) 0;
   background: var(--chrome);
-  box-shadow: var(--sidebar-overlay-elevation);
+  box-shadow: var(--elevation-float);
 }
 
 /* Growing: the trailing edge runs out from the rail's to the card's, and on
@@ -121,9 +134,9 @@
 
 @keyframes sidebar-overlay-land {
   from {
-    border-radius: 0 var(--radius-card) var(--radius-card) 0;
+    border-radius: 0 var(--radius-large) var(--radius-large) 0;
     background: var(--chrome);
-    box-shadow: var(--sidebar-overlay-elevation);
+    box-shadow: var(--elevation-float);
   }
 }
 
@@ -207,16 +220,12 @@
   min-width: 14px;
   height: 13px;
   padding: 0 2px;
-  font-size: var(--text-micro);
+  font-size: var(--text-caption);
   pointer-events: none;
 }
 
 .orchestrator-row .row-label {
   font-weight: var(--weight-medium);
-}
-
-.orchestrator-row.is-selected .row-label {
-  font-weight: var(--weight-semibold);
 }
 
 /*

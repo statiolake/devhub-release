@@ -104,6 +104,11 @@ export interface Projection {
   readonly applySnapshot: (snapshot: AppSnapshot) => void;
 }
 
+/** The last snapshot each document's bridge delivered (`useProjection`). */
+const told = new WeakMap<object, AppSnapshot>();
+/** And the last appearance (`useAppearance`). */
+const toldAppearance = new WeakMap<object, AppAppearance>();
+
 /**
  * The model, and the one way to ask for a change to it.
  *
@@ -124,16 +129,31 @@ export function useProjection(
    */
   onConfirmationRequired: (confirmation: PendingConfirmation) => void,
 ): Projection {
-  const [state, setState] = useState<AppLoadState>({ status: "loading" });
+  // What this document was last told, if anything of it drew before: a part
+  // drawn later (a new pane's page, a sheet) starts from it in its first
+  // commit, and does not stand empty for a round trip to main for what the
+  // document already holds. It still subscribes and asks, as below.
+  const [state, setState] = useState<AppLoadState>(() => {
+    const known = told.get(bridge);
+    return known === undefined
+      ? { status: "loading" }
+      : { status: "ready", snapshot: known };
+  });
   const lastRevision = useRef(-1);
   const lastEventCursor = useRef(0);
   const generation = useRef(0);
 
-  const applySnapshot = useCallback((snapshot: AppSnapshot) => {
-    if (snapshot.revision < lastRevision.current) return;
-    lastRevision.current = snapshot.revision;
-    setState({ status: "ready", snapshot });
-  }, []);
+  const applySnapshot = useCallback(
+    (snapshot: AppSnapshot) => {
+      if (snapshot.revision < lastRevision.current) return;
+      lastRevision.current = snapshot.revision;
+      const known = told.get(bridge);
+      if (known === undefined || snapshot.revision >= known.revision)
+        told.set(bridge, snapshot);
+      setState({ status: "ready", snapshot });
+    },
+    [bridge],
+  );
 
   useEffect(() => {
     const currentGeneration = ++generation.current;
@@ -217,7 +237,11 @@ export function useAppearance(
   bridge: AppearanceBridge,
   raiseFailure: (error: unknown) => void,
 ): AppAppearance | undefined {
-  const [appearance, setAppearance] = useState<AppAppearance>();
+  // As `useProjection`: a part drawn later starts from the appearance the
+  // document was last told, not from none and a round trip.
+  const [appearance, setAppearance] = useState<AppAppearance | undefined>(() =>
+    toldAppearance.get(bridge),
+  );
   const lastSequence = useRef(-1);
 
   useEffect(() => {
@@ -226,6 +250,9 @@ export function useAppearance(
     const apply = (next: AppAppearance) => {
       if (!active || next.sequence < lastSequence.current) return;
       lastSequence.current = next.sequence;
+      const known = toldAppearance.get(bridge);
+      if (known === undefined || next.sequence >= known.sequence)
+        toldAppearance.set(bridge, next);
       setAppearance(next);
     };
     const dispose = bridge.onAppearance(apply);

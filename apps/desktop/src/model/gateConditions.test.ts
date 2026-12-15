@@ -40,7 +40,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("refuses the checks, listing the kinds a gate takes", () => {
     for (const text of ["checks-passed:acme/web#7", "checks-failed:acme/web#7"])
       expect(() => condition(text)).toThrow(
-        /is gone\. A pull request's checks .*A gate takes cmd:, external:, time: and changed: \(changed: only on an Issue or pull request outside the task's own cards\)/u,
+        /is gone\. A pull request's checks .*A gate takes cmd:, external:, time: and changed:\./u,
       );
   });
 

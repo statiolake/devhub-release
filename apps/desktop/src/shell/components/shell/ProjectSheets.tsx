@@ -200,6 +200,7 @@ export function NewProjectSheet({
         {
           id: CREATE_TYPED,
           label: "このフォルダを作成して開く",
+          english: "Create This Folder and Open It",
           needsQuery: true,
         },
       ]}
@@ -314,6 +315,7 @@ export function CloneProjectSheet({
                 {
                   id: CLONE_TYPED_SPEC,
                   label: "クローンする",
+                  english: "Clone",
                   detail: `${previewed.url} を ${previewed.name} としてクローン`,
                   needsQuery: true,
                 },

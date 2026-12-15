@@ -35,6 +35,7 @@
  * Pure.
  */
 
+import { clockTime } from "./clockTime.js";
 import { formatDevhubLink } from "./devhubLink.js";
 import { taskSubject } from "./subject.js";
 
@@ -67,6 +68,7 @@ export const STANDING_KINDS_LIST = [
   "conflict",
   "mention",
   "pr_closed",
+  "cards_closed",
 ] as const;
 
 export type StandingKind = (typeof STANDING_KINDS_LIST)[number];
@@ -137,7 +139,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   gate_overdue: { title: "ゲートが予定を過ぎた", first: "leader", via: "own" },
   direct_talk: leaderOneOff("マスターとの直接対話が終わった", "event"),
   report_withdrawn: leaderOneOff(
-    "リーダーの報告を取り下げた (1 時間たった、またはメンバーが動き出した)",
+    "リーダーの報告を取り下げた (マスターが一括で再確認した、またはメンバーが動き出した)",
     "event",
   ),
   card_held: leaderOneOff("カードが保留・外す工程に移った", "event"),
@@ -192,6 +194,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   conflict: memberEvent("PR が衝突している"),
   mention: memberEvent("メンション・レビュー依頼", true),
   pr_closed: memberEvent("PR が閉じた・マージされた", true),
+  cards_closed: memberEvent("カードがすべて閉じた", true),
 };
 
 /**
@@ -207,6 +210,7 @@ export const OBSERVED_KINDS: ReadonlySet<StandingKind> = new Set<StandingKind>([
   "conflict",
   "mention",
   "pr_closed",
+  "cards_closed",
 ]);
 
 export function isStandingKind(value: string): value is StandingKind {
@@ -270,9 +274,17 @@ export interface RungTold {
    * then — read from the agent's conversation when needed.
    */
   readonly said?: string;
+  /**
+   * What that turn did — its words and its calls, in order
+   * (`accountAfter`) — read with `said`, for the same reason: a fork's
+   * conversation closes with its turn, so the account cannot be read when
+   * the ladder runs out (statiolake/devhub#253). Absent: not read then —
+   * read from the agent's conversation when needed, up to that moment.
+   */
+  readonly did?: string;
 }
 
-/** The most of a told agent's last words a rung keeps (`RungTold.said`). */
+/** The most of a told agent's last words, and of its account, a rung keeps (`RungTold.said`, `did`). */
 export const SAID_KEPT_CHARS = 20_000;
 
 /** Whether `row` was told at all. */
@@ -319,15 +331,19 @@ export function withRung(
         ...(by?.said === undefined
           ? {}
           : { said: by.said.slice(0, SAID_KEPT_CHARS) }),
+        ...(by?.did === undefined
+          ? {}
+          : { did: by.did.slice(-SAID_KEPT_CHARS) }),
       },
     ],
   };
 }
 
-/** Who took a rung, and what its turn said if that is known already (`RungTold`). */
+/** Who took a rung, and what its turn said and did if that is known already (`RungTold`). */
 export interface RungTaker {
   readonly agentId: string;
   readonly said?: string;
+  readonly did?: string;
 }
 
 /** `row` without the rungs a failed leader turn recorded (`RungTold.failed`): told on that rung again. */
@@ -584,6 +600,9 @@ function standingFrom(one: unknown): Standing | undefined {
                 ...(typeof rung["said"] === "string"
                   ? { said: rung["said"] }
                   : {}),
+                ...(typeof rung["did"] === "string"
+                  ? { did: rung["did"] }
+                  : {}),
               },
             ]
           : [];
@@ -630,35 +649,47 @@ export function unsettledEvent(
   facts: readonly string[],
   /** What each rung's agent said back (`lastWordsSection`); absent: not quoted. */
   words?: readonly (ToldWords | undefined)[],
+  shown: ReportWords = { now: Date.now(), name: () => undefined },
 ): { readonly title: string; readonly markdown: string } {
   const rule = STANDING_KINDS[row.kind];
   const about = row.subject.startsWith("task ")
     ? `%${row.subject.slice("task ".length)} の `
-    : `${row.subject} の `;
-  const iso = (at: number) => new Date(at).toISOString();
+    : "";
+  const when = (at: number) => clockTime(at, shown.now);
   return {
-    title: `誰も解消できなかった: ${about}${row.kind} (${rule.title})`.slice(
-      0,
-      200,
-    ),
+    title: `誰も解消できなかった: ${about}${rule.title}`.slice(0, 200),
     markdown: [
       "## 問題",
       "メンバーもリーダーもこれを解消しなかった。DevHub の事実認識が誤っている可能性がある。",
       "",
       "## DevHub が見ている事実",
-      `- ${row.kind}: ${row.text}`,
+      `- ${rule.title}: ${row.text}`,
       ...facts.map((one) => `- ${one}`),
       "",
+      // What each was told, its first line, without the kind's id that
+      // heads a line to an agent.
       "## 通知",
       ...(row.rungs ?? []).map(
         (one) =>
-          `- ${RUNG_WORDS[one.to]} (${iso(one.at)}): ${one.text.split("\n")[0] ?? ""}`,
+          `- ${RUNG_WORDS[one.to]} (${when(one.at)}): ${(one.text.split("\n")[0] ?? "").replace(/^\[[a-z_.]+\] /u, "")}`,
       ),
       ...(words === undefined
         ? []
-        : ["", lastWordsSection(row.rungs ?? [], words)]),
+        : ["", lastWordsSection(row.rungs ?? [], words, shown)]),
     ].join("\n"),
   };
+}
+
+/**
+ * What a report's words to the person need of the moment it is written:
+ * when "now" is (times are said on the person's clock, `clockTime`) and
+ * what an agent is called. The report is the person's to read: no kind's
+ * id, no agent's id, no UTC stamp in it — those are the journal's.
+ */
+export interface ReportWords {
+  readonly now: number;
+  /** An agent's name; undefined: not known any more (closed, never named). */
+  readonly name: (agentId: string) => string | undefined;
 }
 
 /**
@@ -670,14 +701,32 @@ export function unsettledEvent(
  * could not be read (`unread`).
  */
 export type ToldWords =
-  | { readonly kind: "said"; readonly text: string }
-  | { readonly kind: "no_turn" }
+  | { readonly kind: "said"; readonly text: string; readonly did?: string }
+  | { readonly kind: "no_turn"; readonly did?: string }
   | { readonly kind: "not_found" }
   | { readonly kind: "gone" }
   | { readonly kind: "unread"; readonly why: string };
 
 /** The most of one agent's last words quoted where its rung is (the rest at the report's end). */
 export const QUOTED_WORDS_CHARS = 2_000;
+
+/** The most of one agent's account a report carries: its end, where the ladder ran out. */
+export const ACCOUNT_CHARS = 6_000;
+
+/** An agent's account (`TurnWords.did`) as a report carries it: fenced, its end kept. */
+function accountBlock(did: string | undefined): readonly string[] {
+  if (did === undefined) return [];
+  const kept =
+    did.length > ACCOUNT_CHARS ? `…${did.slice(-ACCOUNT_CHARS)}` : did;
+  return [
+    "",
+    "伝えてからしたこと (伝えた後に受けた語・発言・実行した操作。この報告を上げた時点まで):",
+    "",
+    "```text",
+    kept.replace(/```/gu, "ʼʼʼ"),
+    "```",
+  ];
+}
 
 /**
  * The section a report raised when the ladder ran out carries
@@ -691,8 +740,9 @@ export const QUOTED_WORDS_CHARS = 2_000;
 export function lastWordsSection(
   rungs: readonly RungTold[],
   words: readonly (ToldWords | undefined)[],
+  shown: ReportWords = { now: Date.now(), name: () => undefined },
 ): string {
-  const iso = (at: number) => new Date(at).toISOString();
+  const when = (at: number) => clockTime(at, shown.now);
   const whole: string[] = [];
   const quote = (text: string) =>
     text
@@ -702,11 +752,15 @@ export function lastWordsSection(
   const parts = rungs.flatMap((rung, index) => {
     if (rung.to === "master") return [];
     const who = RUNG_WORDS[rung.to];
+    // Named by its name, a link to it; one whose name is not known any
+    // more is its role alone (never its id).
+    const name =
+      rung.agentId === undefined ? undefined : shown.name(rung.agentId);
     const agent =
-      rung.agentId === undefined
+      rung.agentId === undefined || name === undefined
         ? ""
-        : ` [${rung.agentId.slice(0, 8)}](${formatDevhubLink({ kind: "agent", agent: rung.agentId })})`;
-    const head = `### ${who}${agent} (${iso(rung.at)} に伝えた)`;
+        : ` [${name.replace(/[[\]]/gu, "")}](${formatDevhubLink({ kind: "agent", agent: rung.agentId })})`;
+    const head = `### ${who}${agent} (${when(rung.at)} に伝えた)`;
     const said = words[index];
     const body = ((): string => {
       if (rung.failed === true)
@@ -729,11 +783,16 @@ export function lastWordsSection(
           return `(会話を読めなかった: ${said.why})`;
       }
     })();
-    return [head, "", body, ""];
+    const did =
+      rung.failed !== true &&
+      (said?.kind === "said" || said?.kind === "no_turn")
+        ? accountBlock(said.did)
+        : [];
+    return [head, "", body, ...did, ""];
   });
   return [
     "## 最後のセリフ",
-    "伝えた相手が、それを受けたターンの最後に言ったこと (本人の言葉のまま)。",
+    "伝えた相手が、それを受けたターンの最後に言ったこと (本人の言葉のまま) と、伝えてからしたこと。",
     "",
     ...parts,
     ...(whole.length === 0 ? [] : ["## 全文", "", ...whole]),

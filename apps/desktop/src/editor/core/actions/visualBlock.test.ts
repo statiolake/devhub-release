@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vimWithVimKeys as vim } from "../testing/vimKeys";
 
 describe("<C-v>", () => {
   it("starts, switches and leaves blockwise visual mode", () => {

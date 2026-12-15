@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import type { TableNode } from "../../../../../../packages/extension-api/devhub";
 import { Chevron } from "../fileTree/icons";
 import { sortedRows, type TableState } from "./tableModel";
+import { rowsInSight } from "./rowsInSight";
 import type { ExtensionPage } from "./surface";
 
 export function TableView({
@@ -38,7 +39,7 @@ export function TableView({
     const element = body.current;
     if (element === null || !focused) return;
     const measure = () => {
-      page.setHalfPage(element.clientHeight / 22 / 2);
+      page.setHalfPage(rowsInSight(element) / 2);
     };
     measure();
     const observer = new ResizeObserver(measure);

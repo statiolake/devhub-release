@@ -1,28 +1,31 @@
 /**
  * The window's document as far as a browser draws in it, for
  * `browser-under-electron.mjs`: the browsers' pages in their layer under
- * everything (`shell/side/webviewLayer.ts`, as the window's document holds
- * it) and, for each Workspace whose right area is on screen, its page slot
- * with what is drawn over the page (`BrowserOverlay`). Where each slot is,
- * the test's main says (`window.testSlot`).
+ * everything (`shell/pageHost/webviewLayer.ts`, as the window's document holds
+ * it) and, for each Workspace with a pane on screen, the page slot of the
+ * tab that pane shows, with what is drawn over the page
+ * (`BrowserOverlay`). Where each slot is and which tab it shows, the test's
+ * main says (`window.testSlot`, `window.testFront`).
  */
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  TerminalSeam,
-  type TerminalSeamArea,
-} from "../../src/shell/components/shell/SurfaceViewport";
-import { BrowserOverlay } from "../../src/shell/side/BrowserOverlay";
-import { WebviewLayer } from "../../src/shell/side/webviewLayer";
+import type { PixelSeam } from "../../src/model/layoutTree";
+import { STATUS_BAR_HEIGHT } from "../../src/model/windowLayout";
+import { PaneSeam } from "../../src/shell/pane/PaneSeam";
+import { BrowserOverlay } from "../../src/shell/pageHost/BrowserOverlay";
+import { WebviewLayer } from "../../src/shell/pageHost/webviewLayer";
 import { shellBridge } from "../../src/shell/window/bridge";
 import "../../src/shell/styles/tokens.css";
 import "../../src/shell/window/document.css";
-import "../../src/shell/side/side.css";
+import "../../src/shell/pageHost/pageHost.css";
+import "../../src/shell/pane/panePage.css";
 import "../../src/shell/styles/shell.css";
 
 interface Slot {
   readonly workspaceId: string;
+  /** The tab its pane shows: the browser's tab in front, as main says. */
+  readonly tab: number | undefined;
   readonly rect: {
     readonly x: number;
     readonly y: number;
@@ -33,16 +36,15 @@ interface Slot {
 
 declare global {
   interface Window {
-    testSlot?: (
-      workspaceId: string,
-      slot: Omit<Slot, "workspaceId"> | null,
-    ) => void;
+    testSlot?: (workspaceId: string, slot: Pick<Slot, "rect"> | null) => void;
+    /** The tab a Workspace's pane shows, or none. */
+    testFront?: (workspaceId: string, tab: number | null) => void;
     /**
-     * The right area's divider (`TerminalSeam`) at `seam`, with a
-     * conversation's stand-in left of it, or neither (`null`). What it
-     * previews and commits is kept in `seamMoves`.
+     * A tree's seam (`PaneSeam`) at `seam`, with a conversation's stand-in
+     * left of it, or neither (`null`). The first share of what it previews
+     * and commits is kept in `seamMoves`.
      */
-    testSeam?: (seam: TerminalSeamArea | null) => void;
+    testSeam?: (seam: PixelSeam | null) => void;
     seamMoves?: { previews: number[]; commits: number[] };
   }
 }
@@ -52,17 +54,35 @@ const root = document.getElementById("root");
 if (layerElement === null || root === null)
   throw new Error("the browser's test document has no #webviews or #root");
 
-const slots = new Map<string, Slot>();
-const layer = new WebviewLayer(layerElement, { bridge: shellBridge() });
+const slots = new Map<string, Pick<Slot, "rect">>();
+const fronts = new Map<string, number>();
+const layer = new WebviewLayer(layerElement, {
+  bridge: shellBridge(),
+  // As the window's document: the ground is the content area, which stops
+  // over the band the status bar stands in (`surfaceRect`, with no title
+  // bar and no Sidebar here).
+  ground: () => ({
+    x: 0,
+    y: 0,
+    width: window.innerWidth,
+    height: window.innerHeight - STATUS_BAR_HEIGHT,
+  }),
+});
+// The window's size is the layout's: every page is placed again.
+window.addEventListener("resize", () => {
+  layer.place();
+});
 
 function SlotView({ slot }: { readonly slot: Slot }) {
   const element = useRef<HTMLDivElement>(null);
+  const { workspaceId, tab } = slot;
   useLayoutEffect(() => {
-    layer.slot(slot.workspaceId, element.current ?? undefined);
+    if (tab === undefined) return undefined;
+    layer.slot(workspaceId, tab, element.current ?? undefined);
     return () => {
-      layer.slot(slot.workspaceId, undefined);
+      layer.slot(workspaceId, tab, undefined);
     };
-  }, [slot.workspaceId]);
+  }, [workspaceId, tab]);
   useLayoutEffect(() => {
     layer.place();
   });
@@ -70,7 +90,7 @@ function SlotView({ slot }: { readonly slot: Slot }) {
   return (
     <div
       ref={element}
-      data-side-page=""
+      data-page-host-page=""
       data-workspace={slot.workspaceId}
       style={{
         position: "absolute",
@@ -91,10 +111,21 @@ function SlotView({ slot }: { readonly slot: Slot }) {
 function Slots() {
   const [shown, setShown] = useState<readonly Slot[]>([]);
   useLayoutEffect(() => {
+    const drawn = () =>
+      [...slots].map(([workspaceId, slot]) => ({
+        workspaceId,
+        tab: fronts.get(workspaceId),
+        ...slot,
+      }));
     window.testSlot = (workspaceId, slot) => {
       if (slot === null) slots.delete(workspaceId);
-      else slots.set(workspaceId, { workspaceId, ...slot });
-      setShown([...slots.values()]);
+      else slots.set(workspaceId, slot);
+      setShown(drawn());
+    };
+    window.testFront = (workspaceId, tab) => {
+      if (tab === null) fronts.delete(workspaceId);
+      else fronts.set(workspaceId, tab);
+      setShown(drawn());
     };
   }, []);
   return (
@@ -107,11 +138,11 @@ function Slots() {
 }
 
 /**
- * The right area's divider between a conversation and the page beside it:
- * the conversation's stand-in is selectable text, as a transcript is.
+ * A tree's seam between a conversation and a page beside it: the
+ * conversation's stand-in is selectable text, as a transcript is.
  */
 function Seam() {
-  const [seam, setSeam] = useState<TerminalSeamArea | null>(null);
+  const [seam, setSeam] = useState<PixelSeam | null>(null);
   useLayoutEffect(() => {
     window.testSeam = (next) => {
       window.seamMoves = { previews: [], commits: [] };
@@ -125,10 +156,10 @@ function Seam() {
         id="conversation-stand-in"
         style={{
           position: "absolute",
-          left: seam.extent.x,
-          top: seam.extent.y,
-          width: seam.x - seam.extent.x,
-          height: seam.extent.height,
+          left: seam.split.x,
+          top: seam.split.y,
+          width: seam.line.x - seam.split.x,
+          height: seam.split.height,
           overflow: "auto",
           background: "#fff",
         }}
@@ -137,11 +168,20 @@ function Seam() {
           <p key={i}>A line of the conversation, number {i}.</p>
         ))}
       </div>
-      <TerminalSeam
-        seam={seam}
-        onPreview={(share) => window.seamMoves?.previews.push(share)}
-        onCommit={(share) => window.seamMoves?.commits.push(share)}
-      />
+      {/* As the tree's region holds its seams: over the regions. */}
+      <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+        <div style={{ pointerEvents: "auto" }}>
+          <PaneSeam
+            seam={seam}
+            dragging={false}
+            least={0}
+            onPreview={(shares) => window.seamMoves?.previews.push(shares[0]!)}
+            onCommit={(shares) => window.seamMoves?.commits.push(shares[0]!)}
+            onCancel={() => undefined}
+            onEqualize={() => undefined}
+          />
+        </div>
+      </div>
     </>
   );
 }

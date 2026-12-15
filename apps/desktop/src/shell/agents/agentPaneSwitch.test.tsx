@@ -92,12 +92,14 @@ describe("switching Agents", () => {
     const pane = (activeKey: string | undefined) => (
       <>
         <AgentPane
+          holds={() => true}
           snapshot={snapshot()}
           appearance={undefined}
           activeKey={activeKey}
           presentation="tui"
         />
         <AgentPane
+          holds={() => true}
           snapshot={snapshot()}
           appearance={undefined}
           activeKey={activeKey}
@@ -130,6 +132,7 @@ describe("the two pages", () => {
       mounts.length = 0;
       const { unmount, container } = render(
         <AgentPane
+          holds={() => true}
           snapshot={snapshot()}
           appearance={undefined}
           activeKey="agent:gui-1"

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Space, grid and heights — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Space, grid and heights</h1>
+      <p class="lead">A 4px grid, two alignment lines that every region shares, and a short list of heights from which every padding follows.</p>
+      <h2>The scale</h2>
+      <table class="spec">
+        <tr><th>Token</th><th>Length</th><th>Use</th></tr>
+        <tr><td><code>--space-1</code></td><td class="num">4</td><td>Inside a control: glyph to word; a row’s block padding; the gap between a pane’s handle and its corner.</td></tr>
+        <tr><td><code>--space-2</code></td><td class="num">8</td><td><b>The inset.</b> A region’s edge to a box; a box’s edge to its ink; a row’s glyph to its label.</td></tr>
+        <tr><td><code>--space-3</code></td><td class="num">12</td><td>Inside a panel: a notice’s and a card’s padding; between a section and the next.</td></tr>
+        <tr><td><code>--space-4</code></td><td class="num">16</td><td><b>The gutter.</b> A region’s edge to ink. Always inset + a box’s own padding.</td></tr>
+        <tr><td><code>--space-5</code>, <code>-6</code></td><td class="num">20, 24</td><td>A dialog’s padding; between a page’s sections; between turns of a conversation.</td></tr>
+        <tr><td><code>--space-8</code></td><td class="num">32</td><td>Between a page’s heading and its body; an inline diagnostic’s distance from code.</td></tr>
+      </table>
+      <p>Outside the scale only 1px (a line) and 2px (a focus mark, the gap between two tabs or two rows) are written.</p>
+
+      <h2>Two alignment lines</h2>
+      <p>In every region, boxes start at the <b>inset</b> (8) and ink starts at the <b>gutter</b> (16). A Sidebar row’s hover shape and a tab’s shape start on the same line in their regions; the Sidebar’s glyphs and the strip’s icons start on the same line; so do the status bar’s words, a conversation’s text and Settings’ labels. A terminal’s cells are boxes: they start at the inset.</p>
+      <div class="stage"><div style="position:relative"><script>DH.put(DH.win({ width: 880, height: 400, tabs: DH.tabsWith(0).slice(0, 3), status: DH.items.terminal(), body: DH.split("row", [DH.pane(DH.term("git"), { focused: true }), DH.pane(DH.term("logs"))]) }))</script>
+        <div class="guide" style="left:8px"></div><div class="guide" style="left:16px"></div><div class="guide" style="left:40px" data-soft></div>
+        <div class="guide" style="left:256px"></div><div class="guide" style="left:264px"></div>
+      </div></div>
+      <p class="caption">Solid guides: the inset and the gutter of the Sidebar and of the body. A tab’s box, a pane’s card and a Sidebar row’s box start on the inset; a tab’s icon and the terminal’s first cell start on the gutter. Dotted: the Sidebar’s label line, one glyph and one gap further (16 + 16 + 8 = 40).</p>
+
+      <h2>Insets, once</h2>
+      <p>Each kind of surface has one inset and each kind of box one padding. A component does not choose its own; if two things of one kind differ, one of them is wrong.</p>
+      <table class="spec">
+        <tr><th>Surface</th><th>Boxes start at</th><th>Ink starts at</th><th>Where</th></tr>
+        <tr><td>The frame (title bar, Sidebar, strip, body)</td><td class="num">8</td><td class="num">16</td><td>Title bar controls, Sidebar rows, tabs, panes, status items. The title bar’s last control, the last pane and the last status item end 8 from the window’s edge.</td></tr>
+        <tr><td>A card (a pane’s page)</td><td class="num">8</td><td class="num">16</td><td>A terminal’s cells, tabs inside a page, a toolbar’s buttons, the handle. Path line, code and prose start at 16.</td></tr>
+        <tr><td>A float with a list (picker, menu, completion, notice history)</td><td class="num">4</td><td class="num">12</td><td>Rows at 4; the input’s glyph, headings, row glyphs, the foot’s keycaps at 12. The same on the right.</td></tr>
+        <tr><td>A float without a list (notice, details, an in-flow card)</td><td class="num">12</td><td class="num">12</td><td>Padded 12 on every side.</td></tr>
+        <tr><td>A dialog</td><td class="num">20</td><td class="num">20</td><td>Padded 20 on every side.</td></tr>
+        <tr><td>A chip of one line (a tooltip)</td><td class="num">—</td><td class="num">8</td><td>Padded 4 by 8.</td></tr>
+      </table>
+      <table class="spec">
+        <tr><th>Box</th><th>Height</th><th>Padding</th><th>Inside</th></tr>
+        <tr><td>Row</td><td class="num">28 / 44</td><td>0 by 8</td><td>Glyph box 16, 8 to the label, accessory ending at the padding.</td></tr>
+        <tr><td>Tab</td><td class="num">28</td><td>8 before, 4 after</td><td>Icon 16, 8 to the label, the close a 20 box.</td></tr>
+        <tr><td>Tab inside a page</td><td class="num">20</td><td>8 before</td><td>Icon 12, 4 to the label, the close a 20 box.</td></tr>
+        <tr><td>Button</td><td class="num">24</td><td>0 by 12 (a chip, a quiet button in a bar: 0 by 8)</td><td>A glyph 4 from the word.</td></tr>
+        <tr><td>Icon button</td><td class="num">24 / 20</td><td>none</td><td>The glyph (16 / 12) in the centre of the box, both ways.</td></tr>
+        <tr><td>Field</td><td class="num">24</td><td>0 by 8</td><td>A 12 glyph 8 from the text.</td></tr>
+        <tr><td>Bar (title bar 38, toolbar 36, status bar 24)</td><td class="num">—</td><td>0 by 8</td><td>Controls centred: equal room above and below. Controls 4 apart; a field 8 from its neighbours.</td></tr>
+        <tr><td>Keycap, badge</td><td class="num">20 / 16</td><td>0 by 4</td><td>Text centred.</td></tr>
+      </table>
+      <ul>
+        <li><b>A glyph is centred in its box</b>, and boxes are what align: two icon buttons line up by their boxes, not by their ink.</li>
+        <li><b>Text in a row or a bar has equal room above and below</b>: the box’s height less the line, halved.</li>
+        <li><b>Two sizes of text on one line</b> (a tab’s label and detail, a row’s label and its time) are centred on the same line height, so their baselines agree to within half a pixel.</li>
+        <li><b>The right edge mirrors the left</b>: whatever ends a row, a bar or a float ends on the same line as what starts it.</li>
+      </ul>
+
+      <h2>Heights</h2>
+      <p>Every bar and row is its text’s line height plus twice a padding from the scale. Nothing is given a height of its own.</p>
+      <table class="spec">
+        <tr><th>Token</th><th>Height</th><th>= line + padding</th><th>What</th></tr>
+        <tr><td><code>--titlebar-height</code></td><td class="num">38</td><td class="num">platform</td><td>The title bar. The one height the platform gives (the lights are centred in it).</td></tr>
+        <tr><td><code>--strip-height</code></td><td class="num">36</td><td class="num">28 + 8 under</td><td>The tab strip (a tab and the gap under it); a page’s own toolbar (a browser’s).</td></tr>
+        <tr><td><code>--row-height</code></td><td class="num">28</td><td class="num">20 + 2 × 4</td><td>A row of any list: Sidebar, picker, menu, tool row, the Editor’s path line.</td></tr>
+        <tr><td><code>--row-height-double</code></td><td class="num">44</td><td class="num">20 + 16 + 2 × 4</td><td>A row with a second line; the picker’s input.</td></tr>
+        <tr><td><code>--control-height</code></td><td class="num">24</td><td class="num">20 + 2 × 2</td><td>A button, a field, an icon button in a bar.</td></tr>
+        <tr><td><code>--control-height-small</code></td><td class="num">20</td><td class="num">—</td><td>An icon button inside a row or a tab; a status item; a keycap.</td></tr>
+        <tr><td><code>--statusline-height</code></td><td class="num">24</td><td class="num">16 + 2 × 4</td><td>The window’s status bar.</td></tr>
+      </table>
+      <div class="rule"><b>One density.</b><span>Every list has one row height. A compact density, if one is ever wanted, is one switch that changes <code>--row-height</code> (24) and <code>--row-height-double</code> (40) for every list at once, and nothing else.</span></div>
+
+      <h2>Shape</h2>
+      <div class="grid" data-cols="4">
+        <figure><div class="stage"><div style="width:64px;height:40px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong);border-radius:var(--radius-small)"></div></div><figcaption><b>--radius-small · 4</b> A tag, a keycap, a mark’s ground, a small icon button, a float over code.</figcaption></figure>
+        <figure><div class="stage"><div style="width:64px;height:40px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong);border-radius:var(--radius-medium)"></div></div><figcaption><b>--radius-medium · 6</b> A row, a control, a tab, a menu.</figcaption></figure>
+        <figure><div class="stage"><div style="width:64px;height:40px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong);border-radius:var(--radius-large)"></div></div><figcaption><b>--radius-large · 10</b> A panel: a pane, a picker, a dialog, a notice, a card, the composer.</figcaption></figure>
+        <figure><div class="stage"><div style="width:64px;height:24px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong);border-radius:var(--radius-pill)"></div></div><figcaption><b>--radius-pill</b> A badge, a switch, a status mark.</figcaption></figure>
+      </div>
+      <p>A shape inside another is rounded by the outer radius less the padding between them: a row (6) in a panel (10) padded 4. A pane is a panel (10). The Sidebar and the bars are the chrome and have no shape of their own.</p>
+
+      <h2>Measure</h2>
+      <p>Prose is never set wider than <code>--measure</code> (720px): a conversation’s column, Settings’ form and a dialog’s text are centred columns of at most that width, with the gutter either side. A terminal and the Editor fill their pane.</p>
+    </main>
+  </body>
+</html>

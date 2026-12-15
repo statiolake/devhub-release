@@ -1,7 +1,7 @@
 /**
  * Live grep (`docs/editor-tasks.md` P2): the query as the dotfiles'
  * `lib/grep.lua` reads it, P0's matches as picker items, and the result
- * list `<C-q>` sends a whole grep to. Pure: `pickers.ts` runs the search.
+ * list `<D-l>` sends a whole grep to. Pure: `pickers.ts` runs the search.
  *
  * - **The query**: `pattern -- -g glob`. What comes before the first
  *   ` -- ` (blanks around it) is the pattern, as typed; after it, `-g glob`
@@ -14,7 +14,7 @@
  *   JavaScript regex at that column (smart case as ripgrep's); a pattern
  *   JavaScript does not read leaves the length 0: the row and the preview
  *   then mark nothing but the line.
- * - **The result list** (`<C-q>`) is a read-only buffer of `rg --vimgrep`
+ * - **The result list** (`<D-l>`) is a read-only buffer of `rg --vimgrep`
  *   lines, `path:line:column:text`, as the dotfiles' quickfix list was fed;
  *   `<CR>` on one opens its file at the match (`resultLine`).
  */

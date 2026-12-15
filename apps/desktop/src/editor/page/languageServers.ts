@@ -56,13 +56,19 @@ export interface ServersTarget {
 export function pageServerPorts(target: ServersTarget): PageServerPorts {
   return {
     message: ({ server, severity, text }) => {
+      // The server's words are the sentence; whose they are is under it.
+      // Only its error is a failure; what else it says is one line.
       if (severity === "error" || severity === "warning")
-        target.report({ summary: `${server}: ${text}` });
-      else target.say(`${server}: ${text}`);
+        target.report({
+          ...(severity === "warning" ? { level: "info" as const } : {}),
+          summary: text,
+          detail: `言語サーバー ${server} からの通知です。`,
+        });
+      else target.say(text);
     },
     ask: async ({ server, text, actions }) => {
       if (actions.length === 0) {
-        target.say(`${server}: ${text}`);
+        target.say(text);
         return null;
       }
       const answer = await target.ask({
@@ -82,7 +88,10 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
           () => true,
           (failure: unknown) => {
             target.report({
-              summary: `${server} が ${shown.uri} を開くよう求めました: ${failure instanceof Error ? failure.message : String(failure)}`,
+              summary: `言語サーバー ${server} が求めたリンクを開けませんでした。`,
+              detail: shown.uri,
+              technical:
+                failure instanceof Error ? failure.message : String(failure),
             });
             return false;
           },
@@ -113,7 +122,9 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
       const failure = await target.applyEdit(edit as unknown as WorkspaceEdit);
       if (failure === undefined) return { applied: true };
       target.report({
-        summary: `${server}${label === undefined ? "" : ` (${label})`}: ${failure}`,
+        summary: `言語サーバー ${server} の編集を適用できませんでした。`,
+        ...(label === undefined ? {} : { detail: label }),
+        technical: failure,
       });
       return { applied: false, failureReason: failure };
     },

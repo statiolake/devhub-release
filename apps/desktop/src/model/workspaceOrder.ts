@@ -72,12 +72,21 @@ export interface OrderableWorkspace {
   readonly key: string;
 }
 
-/** Names sort the way the reader's language sorts them, digits included. */
+/**
+ * Names sort the way the reader's language sorts them, digits included.
+ *
+ * One collator for every comparison: `localeCompare` with options builds a
+ * collator per call, and the order is worked out for every snapshot main
+ * projects (`model/wire.ts`), so with 33 Workspaces that was 14 ms of main's
+ * thread per Workspace switch, and more each time an Agent's status moved.
+ */
+const NAMES = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 function byName(left: string, right: string): number {
-  return left.localeCompare(right, undefined, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  return NAMES.compare(left, right);
 }
 
 /**

@@ -1,6 +1,6 @@
 /*
- * The seams between the window's panes are one line, and the right area's
- * extension page has no frame round it (project-items#141). Painted by
+ * The seams between a tree's panes are one line (`PaneSeam.tsx`), and an
+ * extension page's pane has no frame round it (project-items#141). Painted by
  * DevHub's own Electron from the real stylesheets, and read off the pixels:
  * what the eye sees, not what a rule says. The seam used to be the chrome's
  * colour either side of its hairline, a band of a second colour six pixels
@@ -23,7 +23,7 @@ import { layOut, layoutCommand, type Painted } from "./layoutPage";
 
 /**
  * The Agent's ground (`.agents-main`), the seam — as wide as main lays it,
- * `SEAM_LINE` in `model/windowLayout.ts` — and the neighbour's.
+ * `PANE_SEAM` in `model/windowLayout.ts` — and the neighbour's.
  */
 const AGENT = 27;
 const SEAM = 1;
@@ -31,22 +31,17 @@ const SEAM = 1;
 const PAGE = "#fafafa";
 
 /**
- * A seam between the Agent and a page. The right area's seam is as wide as
- * main says (`style`); a split's is as wide as the stylesheet makes it, so it
- * is given none.
+ * A seam between the Agent and a page, as the tree lays them: the places
+ * `SEAM` apart, the seam's grab at its line (`PaneSeam`).
  */
-const seam = (
-  name: string,
-  scheme: string,
-  classes: string,
-  width = `width:${String(SEAM)}px;`,
-) =>
-  `<div data-measure data-pixels="${name}" data-shot="${name}" style="color-scheme:${scheme};display:flex;width:60px;height:40px">
-    <div style="width:${AGENT}px;flex:none;background:var(--surface)"></div>
-    <div class="split-seam terminal-seam" style="position:static;${width}height:40px;flex:none">
-      <div class="split-divider${classes}" role="separator" tabindex="0"></div>
-    </div>
-    <div style="flex:1;background:${PAGE}"></div>
+const paneSeam = (dragging: boolean) =>
+  `<div class="mac-sash pane-border" data-axis="row"${dragging ? ' data-dragging=""' : ""} style="left:${String(AGENT)}px;top:0;height:40px"></div>`;
+
+const seam = (name: string, scheme: string, dragging: boolean) =>
+  `<div data-measure data-pixels="${name}" data-shot="${name}" style="color-scheme:${scheme};position:relative;width:60px;height:40px;background:var(--surface)">
+    <div style="position:absolute;left:0;top:0;width:${String(AGENT)}px;height:40px;background:var(--surface)"></div>
+    <div style="position:absolute;left:${String(AGENT + SEAM)}px;right:0;top:0;height:40px;background:${PAGE}"></div>
+    ${paneSeam(dragging)}
   </div>`;
 
 /**
@@ -60,12 +55,10 @@ const themedSeam = (name: string, theme: Theme) => {
     .map(([property, value]) => `${property}:${value}`)
     .join(";");
   const ground = terminalPaletteOfTheme(theme).background;
-  return `<div data-measure data-pixels="${name}" data-shot="${name}" style="${palette};display:flex;width:60px;height:40px">
-    <div style="width:${AGENT}px;flex:none;background:${ground}"></div>
-    <div class="split-seam terminal-seam" style="position:static;width:${SEAM}px;height:40px;flex:none">
-      <div class="split-divider" role="separator" tabindex="0"></div>
-    </div>
-    <div style="flex:1;background:var(--surface)"></div>
+  return `<div data-measure data-pixels="${name}" data-shot="${name}" style="${palette};position:relative;width:60px;height:40px;background:var(--surface)">
+    <div style="position:absolute;left:0;top:0;width:${String(AGENT)}px;height:40px;background:${ground}"></div>
+    <div style="position:absolute;left:${String(AGENT + SEAM)}px;right:0;top:0;height:40px;background:var(--surface)"></div>
+    ${paneSeam(false)}
   </div>`;
 };
 
@@ -78,21 +71,12 @@ const theme = (name: string): Theme => {
 /** Themes far from the stylesheet's defaults, one of each kind. */
 const THEMED = ["Atom One Light", "Gruvbox Dark", "Nord"] as const;
 
-const stacked = (name: string, scheme: string) =>
-  `<div data-measure data-pixels="${name}" data-shot="${name}" style="color-scheme:${scheme};display:flex;flex-direction:column;width:40px;height:60px">
-    <div style="height:${AGENT}px;flex:none;background:var(--surface)"></div>
-    <div class="split-seam terminal-seam is-stacked" style="position:static;width:40px;height:${SEAM}px;flex:none">
-      <div class="split-divider" role="separator" tabindex="0"></div>
-    </div>
-    <div style="flex:1;background:var(--surface)"></div>
-  </div>`;
-
 /** What the frame's document paints: anything else at its edge is a frame. */
 const INSIDE = "#123456";
 const frame = `<iframe srcdoc="<html style='background:${INSIDE}'></html>"></iframe>`;
 
 const lonePage = (name: string, scheme: string) =>
-  `<div data-measure class="side-page" style="color-scheme:${scheme};height:60px;width:80px">
+  `<div data-measure class="page-host-page" style="color-scheme:${scheme};height:60px;width:80px">
     <div class="devhub-extension-page" data-keys="">
       <div class="devhub-extension-page-region" data-type="frame" data-current="">
         <div class="devhub-extension-page-frame" data-pixels="${name}" data-shot="${name}">${frame}</div>
@@ -101,7 +85,7 @@ const lonePage = (name: string, scheme: string) =>
   </div>`;
 
 const splitPage = (name: string, scheme: string) =>
-  `<div data-measure class="side-page" style="color-scheme:${scheme};height:60px;width:160px">
+  `<div data-measure class="page-host-page" style="color-scheme:${scheme};height:60px;width:160px">
     <div class="devhub-extension-page" data-keys="">
       <div class="devhub-extension-page-split" data-direction="horizontal">
         <div class="devhub-extension-page-pane">
@@ -145,14 +129,16 @@ describe("the seam's ground", () => {
 });
 
 describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
-  it("draws each seam as one line on the Agent's ground, and no frame round a lone page", async () => {
+  it("draws nothing in the gap between panes until it is dragged, and no frame round a lone page", async () => {
     const schemes = ["light", "dark"] as const;
     const { pixels, log } = await layOut(
       "divider",
       [
         "shell/styles/tokens.css",
         "shell/styles/shell.css",
-        "shell/side/side.css",
+        "shell/styles/macos.css",
+        "shell/pane/panePage.css",
+        "shell/pageHost/pageHost.css",
         "editor/page/extensionPage/page.css",
       ],
       schemes
@@ -160,18 +146,8 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
           {
             name: `seam-${scheme}`,
             variants: {
-              rest: seam(`terminal-${scheme}`, scheme, ""),
-              dragged: seam(`dragged-${scheme}`, scheme, " is-dragging"),
-              stacked: stacked(`stacked-${scheme}`, scheme),
-            },
-          },
-          {
-            name: `split-${scheme}`,
-            variants: {
-              rest: seam(`split-${scheme}`, scheme, "", "").replace(
-                "split-seam terminal-seam",
-                "split-seam",
-              ),
+              rest: seam(`terminal-${scheme}`, scheme, false),
+              dragged: seam(`dragged-${scheme}`, scheme, true),
             },
           },
           {
@@ -203,28 +179,15 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
       return one!;
     };
     for (const scheme of schemes) {
-      // Beside a full Agent: the line is the Agent's own edge — one pixel
-      // right where the Agent's view ends, so a band across the Agent
-      // (the direct-talk one) reaches it with no gap
-      // (project-items#178) — and the page beside it starts on the next
-      // pixel, with no ground between (project-items#190). At rest and
-      // while dragged.
-      for (const name of [`terminal-${scheme}`, `dragged-${scheme}`]) {
-        const { row } = shot(name);
-        expect(marks(row).slice(0, 2), name).toEqual([AGENT, AGENT + 1]);
-        expect(row[AGENT + 1], name).toBe(PAGE);
-      }
-      expect(shot(`dragged-${scheme}`).row[AGENT]).not.toBe(
-        shot(`terminal-${scheme}`).row[AGENT],
+      // Between two panes there is the gap and nothing drawn in it: at rest
+      // the seam's grab paints no pixel, so the row changes only where the
+      // page beside begins. Dragged, the grab draws its line in the gap.
+      const rest = shot(`terminal-${scheme}`).row;
+      expect(marks(rest)[0], `terminal-${scheme}`).toBe(AGENT + SEAM);
+      expect(rest[AGENT + SEAM], `terminal-${scheme}`).toBe(PAGE);
+      expect(shot(`dragged-${scheme}`).row, `dragged-${scheme}`).not.toEqual(
+        rest,
       );
-      // Under a split's Agent: the same, level.
-      expect(marks(shot(`stacked-${scheme}`).column)).toEqual([AGENT]);
-      // A split's seam, as wide as the stylesheet makes it: the line alone,
-      // flush against the workbench on its left and the Agent on its right
-      // — no strip of ground on either side (project-items#190).
-      const split = shot(`split-${scheme}`).row;
-      expect(marks(split).slice(0, 2)).toEqual([AGENT, AGENT + 1]);
-      expect(split[AGENT + 1]).toBe(PAGE);
       // A page that is one frame: the frame's own pixels to its edges.
       expect(edges(shot(`lone-${scheme}`))).toEqual([
         INSIDE,
@@ -236,13 +199,14 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
       expect(shot(`paned-${scheme}`).row[0]).not.toBe(INSIDE);
     }
     // Beside an Agent's terminal, in a theme: the terminal's ground runs up
-    // to the one line, which is the Agent's own edge.
+    // to the gap.
     for (const name of THEMED) {
       const { row } = shot(`themed-${name}`);
       expect(row[0], name).toBe(
         terminalPaletteOfTheme(theme(name)).background.toLowerCase(),
       );
-      expect(marks(row), name).toEqual([AGENT]);
+      // And no line at its edge: the gap beside it is the same ground here.
+      expect(marks(row), name).toEqual([]);
     }
   }, 150_000);
 });

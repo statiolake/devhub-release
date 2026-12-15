@@ -1,8 +1,10 @@
 /**
- * `gd` `gD` `CTRL-]` `CTRL-W ]` `grt` `gri` `declarationJump` through the
+ * `gd` `gD` `CTRL-]` `CTRL-W ]` `gy` `gI` `declarationJump` through the
  * fake port.
  */
 
+import { VIM_WINDOW_ENTRIES } from "../testing/windowKeys";
+import { FakeTree, oneWindow } from "../testing/tree";
 import { describe, expect, it } from "vitest";
 import type { Feature, Location } from "../languageFeatures";
 import { SessionStore } from "../../session/host";
@@ -10,7 +12,6 @@ import { editBuffer } from "../../session/buffers";
 import {
   currentBuffer,
   currentWindow,
-  emptySession,
   type Session,
   type Step,
 } from "../../session/model";
@@ -20,17 +21,22 @@ import {
   fakeLanguages,
 } from "../testing/languageFeatures";
 import { vim } from "../testing/vim";
+import { localDeclaration } from "../motions/searchWord";
 import { declarationJump } from "./definition";
+import { diagnosticFloat } from "./diagnostic";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
+function start(): Session {
+  const s = must(openPath(oneWindow(undefined, "/w"), { path: "a.rs" }));
+  return must(editBuffer(s, { buffer: 1 }));
+}
+
 function store(): SessionStore {
-  let s = must(openPath(must(emptySession("/w")), { path: "a.rs" }));
-  s = must(editBuffer(s, { buffer: 1 }));
-  return new SessionStore({ session: s, effects: [] });
+  return new SessionStore({ session: start(), effects: [] });
 }
 
 function setup(notation: string, provided: Feature[], session?: SessionStore) {
@@ -40,7 +46,14 @@ function setup(notation: string, provided: Feature[], session?: SessionStore) {
     options: { "editor.language": "rust" },
     session,
     // `declarationJump` has no key of its own; a binding gives it one.
-    entries: [{ ...declarationJump, keys: ["<F2>"] }],
+    // `definitionSplit` on Vim's `<C-w>]`: the Editor binds none by default.
+    // `gd` as Vim's text search: the Editor's `gd` is the diagnostics.
+    entries: [
+      ...VIM_WINDOW_ENTRIES,
+      { ...declarationJump, keys: ["<F2>"] },
+      { ...localDeclaration, keys: ["gd"] },
+      { ...diagnosticFloat, keys: [] },
+    ],
   });
   return { v, features };
 }
@@ -122,21 +135,24 @@ describe("without a provider", () => {
   });
 });
 
-describe("grt and gri", () => {
+describe("gy and gI", () => {
   it("one answer is a jump", async () => {
     const { v, features } = setup("fo|o\nbar", ["implementation"], store());
-    v.keys("gri");
+    v.keys("gI");
     features.requests[0].resolve([at(2, 3)]);
     await flush();
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 2, column: 3 });
   });
 
   it("several answers open a result list below", async () => {
-    const session = store();
+    const tree = new FakeTree(start());
+    const session = tree.store;
     const { v, features } = setup("fo|o\nbar", ["typeDefinition"], session);
-    v.keys("grt");
+    v.keys("gy");
     features.requests[0].resolve([at(2, 1), at(1, 2, "/w/b.rs")]);
     await flush();
+    expect(tree.last?.slice(0, 2)).toEqual(["split", "down"]);
+    await tree.made();
     const s = session.state;
     const list = currentBuffer(s).list;
     expect(list?.title).toBe("型定義: 2 箇所");
@@ -145,12 +161,15 @@ describe("grt and gri", () => {
 });
 
 describe("CTRL-W ]", () => {
-  it("opens the file in a split above", async () => {
-    const session = store();
+  it("opens the file in a split below", async () => {
+    const tree = new FakeTree(start());
+    const session = tree.store;
     const { v, features } = setup("fo|o", ["definition"], session);
     v.keys("<C-w>]");
     features.requests[0].resolve([at(4, 2, "/w/other.rs")]);
     await flush();
+    expect(tree.last?.slice(0, 2)).toEqual(["split", "down"]);
+    await tree.made();
     const s = session.state;
     expect(s.windows.size).toBe(2);
     const win = currentWindow(s);

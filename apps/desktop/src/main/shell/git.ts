@@ -1139,7 +1139,21 @@ export async function findBranch(
 	branch: string,
 ): Promise<BranchWhereabouts | undefined> {
 	const local = `refs/heads/${branch}`;
-	const refs = new Set(
+	const refs = await branchRefs(command, directory);
+	if (refs.has(local)) return { kind: "local", ref: local };
+	for (const remote of await remoteNames(command, directory)) {
+		const ref = `refs/remotes/${remote}/${branch}`;
+		if (refs.has(ref)) return { kind: "remote", ref };
+	}
+	return undefined;
+}
+
+/** Every branch ref of the clone, its own and its remotes'. */
+async function branchRefs(
+	command: GitCommand,
+	directory: string,
+): Promise<ReadonlySet<string>> {
+	return new Set(
 		(
 			await runGit(
 				command,
@@ -1151,12 +1165,32 @@ export async function findBranch(
 			.map((line) => line.trim())
 			.filter((line) => line.length > 0),
 	);
-	if (refs.has(local)) return { kind: "local", ref: local };
-	for (const remote of await remoteNames(command, directory)) {
-		const ref = `refs/remotes/${remote}/${branch}`;
-		if (refs.has(ref)) return { kind: "remote", ref };
+}
+
+/**
+ * The names of the branches `findBranch` would find: the clone's own and
+ * those of each of its remotes. What a listing asks once, to say which
+ * removed worktrees still have a branch to be made again from.
+ */
+export async function visibleBranches(
+	command: GitCommand,
+	directory: string,
+): Promise<ReadonlySet<string>> {
+	const refs = await branchRefs(command, directory);
+	const prefixes = [
+		"refs/heads/",
+		...(await remoteNames(command, directory)).map(
+			(remote) => `refs/remotes/${remote}/`,
+		),
+	];
+	const names = new Set<string>();
+	for (const ref of refs) {
+		// A remote may be named `my/fork`: a ref is read under every remote
+		// it is under, as `findBranch` would find it.
+		for (const prefix of prefixes)
+			if (ref.startsWith(prefix)) names.add(ref.slice(prefix.length));
 	}
-	return undefined;
+	return names;
 }
 
 /** The remotes this clone has, in git's order. */

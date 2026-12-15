@@ -280,12 +280,13 @@ export const conversationApi: ConversationApi = {
 			agentId,
 			path,
 		) as ReturnType<ConversationApi["embedSignature"]>,
-	openFile: (agentId, path, range) =>
+	openFile: (agentId, path, range, over) =>
 		ipcRenderer.invoke(
 			CONVERSATION_CHANNELS.openFile,
 			agentId,
 			path,
 			range,
+			over === true,
 		) as Promise<void>,
 	cliDefaults: (agentId) =>
 		ipcRenderer.invoke(

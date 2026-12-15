@@ -138,7 +138,7 @@ describe("the charter, by role", () => {
 				"同じ段に 2 度は届かない",
 				"「再試行」(失敗したことをもう一度する: 通知なら事実を読み直して最初の受け手から、止まったメンバーなら同じセッションで起動し直して続けさせる",
 				"**システム通知は DevHub が見ている事実を述べる**",
-				"**そして 1 時間たったとき**",
+				"**そしてマスターが作業を再開して一括で再確認したとき**",
 				"decisions search <語> (マスターの答え・訂正・指示",
 				"ほかの開いている件にも同じ番で当てはめる",
 			])
@@ -187,7 +187,7 @@ describe("the charter, by role", () => {
 		);
 		// A bug report, separate by default: a task of its own naming T.
 		expect(text).toContain(
-			'devhub --tell bug "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
+			'devhub --tell bug new "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
 		);
 		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
 	});
@@ -202,7 +202,7 @@ describe("the charter, by role", () => {
 		);
 		expect(text).toContain("(2) マスターの手が要る認証情報");
 		expect(text).toContain(
-			"(3) DevHub 自身の不具合 (エスカレーションではなく、メンバーに devhub --tell bug で報告させる)",
+			"(3) DevHub 自身の不具合 (エスカレーションではなく、メンバーに devhub --tell bug new で報告させる)",
 		);
 		expect(text).toContain(
 			"それ以外はマスターに上げずあなたが判断して answer する",
@@ -222,7 +222,7 @@ describe("the charter, by role", () => {
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
 				"実作業は担当の メンバー に任せるのが既定",
-				'devhub --tell bug "<題>" --body -',
+				'devhub --tell bug new "<題>" --body -',
 				"decisions search",
 				"1 タスク 1 エスカレーション",
 				"回答なしに決して先へ進めない",

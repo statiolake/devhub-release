@@ -17,18 +17,13 @@
  * - One line is not output: it stays the message line (`messages.ts`).
  */
 
-import type { WindowGeometry } from "./host";
-import { resizeWindowBy, splitWindow } from "./windows";
+import { splitWindow } from "./windows";
 import {
   addEntry,
   andThen,
-  currentTabPage,
-  isFailed,
+  isShown,
   ok,
-  tabWindows,
-  windowOf,
   withBuffer,
-  withTab,
   type BufferNumber,
   type Effect,
   type Session,
@@ -51,9 +46,9 @@ export function outputBuffer(
 
 /**
  * `command`'s output `text` (more than one line): its buffer's text
- * replaced, or a new buffer; shown below the current window when no
- * window of the current tab page shows it; the current window, and the
- * tab page's previous one, as they were.
+ * replaced, or a new buffer; shown in a new place below the current
+ * window's when no window shows it, its height its lines (at most
+ * `OUTPUT_HEIGHT`), the keyboard left where it was.
  */
 export function showOutput(
   session: Session,
@@ -63,7 +58,6 @@ export function showOutput(
     /** The buffer it is about (`:lsp info`'s), whose state it follows. */
     readonly about?: BufferNumber;
   },
-  geometry?: WindowGeometry,
 ): Step {
   const known = outputBuffer(session, output.command);
   let s = session;
@@ -93,30 +87,12 @@ export function showOutput(
     s = withBuffer(s, { ...entry, list });
     if (entry.loaded) effects.push({ type: "listText", buffer });
   }
-  const tab = currentTabPage(s);
-  const shown = tabWindows(tab).some(
-    (window) => windowOf(s, window).buffer === buffer,
+  if (isShown(s, buffer)) return ok(s, effects);
+  // Its lines, and the window's status line.
+  const lines = Math.min(output.text.split("\n").length, OUTPUT_HEIGHT) + 1;
+  return andThen(ok(s, effects), (next) =>
+    splitWindow(next, { side: "below", buffer, size: lines, focus: false }),
   );
-  if (shown) return ok(s, effects);
-  const lines = output.text.split("\n").length;
-  const opened = andThen(splitWindow(s, { side: "below", buffer }), (next) =>
-    geometry === undefined
-      ? ok(next)
-      : resizeWindowBy(next, geometry, "height", {
-          to: Math.min(lines, OUTPUT_HEIGHT),
-        }),
-  );
-  if (isFailed(opened)) return opened;
-  // The split made the output's window current: the focus goes back.
-  const after = opened.session;
-  const index = after.currentTab;
-  const { previous: _split, ...made } = after.tabPages[index]!;
-  const back = withTab(after, index, {
-    ...made,
-    current: tab.current,
-    ...(tab.previous === undefined ? {} : { previous: tab.previous }),
-  });
-  return { ...opened, session: back, effects: [...effects, ...opened.effects] };
 }
 
 /** `text` as an output of `command` replaced where it is, when the buffer is there (a live output: `:lsp info`). */

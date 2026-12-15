@@ -1,6 +1,6 @@
 /**
  * The words trust is shown in, the same on the trust question
- * (`TrustReviewSheet`) and in Settings ▸ Trust.
+ * (`TrustReview`) and in Settings ▸ Trust.
  */
 
 import { localMachineLabel } from "../../ipc/trust";

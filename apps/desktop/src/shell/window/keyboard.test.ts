@@ -10,12 +10,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { KeyboardPlacementWire } from "../../ipc/contract";
 import type { ChildIdentity } from "../../model/windowLayout";
 import {
+  browserPageShown,
   installKeyboard,
   mayTakeFocus,
   place,
   regionShown,
   registerRegion,
   resetKeyboardForTests,
+  setBrowserPages,
 } from "./keyboard";
 
 beforeAll(() => {
@@ -44,9 +46,9 @@ function input(home = false): HTMLTextAreaElement {
   return field;
 }
 
-const at = (identity: ChildIdentity): KeyboardPlacementWire => ({
+const at = (identity: ChildIdentity, sequence = 0): KeyboardPlacementWire => ({
   identity,
-  onBoard: false,
+  sequence,
 });
 
 describe("placing the keyboard", () => {
@@ -66,6 +68,7 @@ describe("placing the keyboard", () => {
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
       contentFocused: () => undefined,
+      keyboardLanded: () => undefined,
     });
     other.focus();
     place(at({ kind: "agents" }));
@@ -98,10 +101,10 @@ describe("placing the keyboard", () => {
   });
 
   it("lands when the placed region comes on screen", () => {
-    const side = input(true);
-    regionOf({ kind: "side", workspaceId: "w" }, side);
-    place(at({ kind: "side", workspaceId: "w" }));
-    expect(document.activeElement).toBe(side);
+    const composer = input(true);
+    regionOf({ kind: "conversations" }, composer);
+    place(at({ kind: "conversations" }));
+    expect(document.activeElement).toBe(composer);
     const editorInput = input(true);
     const { element } = regionOf(
       { kind: "editor", workspaceId: "w" },
@@ -111,7 +114,7 @@ describe("placing the keyboard", () => {
     place(at({ kind: "editor", workspaceId: "w" }));
     // Hidden: the home is not drawn, the region itself took it.
     expect(document.activeElement).not.toBe(editorInput);
-    side.focus();
+    composer.focus();
     element.hidden = false;
     regionShown(element);
     expect(document.activeElement).toBe(editorInput);
@@ -124,6 +127,73 @@ describe("placing the keyboard", () => {
     second.focus();
     place(at({ kind: "conversations" }));
     expect(document.activeElement).toBe(second);
+  });
+});
+
+describe("the keyboard placed on a browser tab's pane (#216)", () => {
+  const tab: ChildIdentity = {
+    kind: "page",
+    workspaceId: "w1",
+    of: "browser",
+    page: "7",
+  };
+  /** The pane (a tab of its strip, its address) and its page in the layer under the regions. */
+  function pane() {
+    const strip = document.createElement("button");
+    const address = document.createElement("input");
+    const { element } = regionOf(tab, strip, address);
+    const page = document.createElement("webview");
+    page.tabIndex = 0;
+    page.setAttribute("data-hidden", "");
+    document.body.append(page);
+    setBrowserPages((workspaceId, id) =>
+      workspaceId === "w1" && id === 7 ? page : undefined,
+    );
+    return { element, strip, address, page };
+  }
+
+  it("lands in the page, from wherever in the pane the keys were, and leaves an address being typed in", () => {
+    const { strip, address, page } = pane();
+    page.removeAttribute("data-hidden");
+    strip.focus();
+    place(at(tab));
+    expect(document.activeElement).toBe(page);
+    address.focus();
+    place(at(tab));
+    expect(document.activeElement).toBe(address);
+  });
+
+  it("lands in the address of a blank tab, which its pane names the keys' home", () => {
+    const { strip, address, page } = pane();
+    page.removeAttribute("data-hidden");
+    address.dataset["focusHome"] = "";
+    strip.focus();
+    place(at(tab));
+    expect(document.activeElement).toBe(address);
+  });
+
+  it("lands on the pane while its page is not on screen, and in the page as it comes", () => {
+    const { element, page } = pane();
+    place(at(tab));
+    expect(document.activeElement).toBe(element);
+    // Another tab's page coming is not this pane's.
+    browserPageShown("w1", 8);
+    expect(document.activeElement).toBe(element);
+    page.removeAttribute("data-hidden");
+    browserPageShown("w1", 7);
+    expect(document.activeElement).toBe(page);
+  });
+
+  it("a page coming on screen never takes the keys from another region", () => {
+    const { page } = pane();
+    const composer = input(true);
+    regionOf({ kind: "conversations" }, composer);
+    place(at(tab));
+    // The person went to the conversation meanwhile.
+    composer.focus();
+    page.removeAttribute("data-hidden");
+    browserPageShown("w1", 7);
+    expect(document.activeElement).toBe(composer);
   });
 });
 
@@ -167,6 +237,7 @@ describe("what main is told", () => {
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
       contentFocused: told,
+      keyboardLanded: () => undefined,
     });
     a.focus();
     a2.focus();
@@ -186,6 +257,7 @@ describe("what main is told", () => {
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
       contentFocused: told,
+      keyboardLanded: () => undefined,
     });
     place(at({ kind: "conversations" }));
     row.focus();
@@ -205,11 +277,40 @@ describe("what main is told", () => {
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
       contentFocused: () => undefined,
+      keyboardLanded: () => undefined,
     });
     place(at({ kind: "conversations" }));
     row.focus();
     row.dispatchEvent(new Event("pointerup", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(document.activeElement).toBe(composer);
+  });
+});
+
+describe("a placement landing", () => {
+  it("is said to main once the focus is in its region, as that comes", () => {
+    const landed: number[] = [];
+    installKeyboard({
+      onPlaceKeyboard: () => () => undefined,
+      contentFocused: () => undefined,
+      keyboardLanded: (sequence) => landed.push(sequence),
+    });
+    const pane: ChildIdentity = {
+      kind: "page",
+      workspaceId: "w",
+      of: "terminal",
+      page: "9",
+    };
+    place(at(pane, 4));
+    // Its region is not drawn yet: the keys go on waiting in main.
+    expect(landed).toEqual([]);
+    const element = document.createElement("div");
+    document.body.append(element);
+    registerRegion(pane, element);
+    return Promise.resolve().then(() => {
+      expect(landed).toEqual([4]);
+      expect(document.activeElement).toBe(element);
+      element.remove();
+    });
   });
 });

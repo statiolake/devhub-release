@@ -1,6 +1,6 @@
 /**
- * The pickers (`docs/editor-tasks.md` Wave P, P1): files (`<C-e>`), the
- * buffers (`<C-t>`), and the last picker again (`<C-s>`), in normal mode
+ * The pickers (`docs/editor-tasks.md` Wave P, P1): files (`<D-e>`), the
+ * buffers (`<D-t>`), live grep (`<D-f>`), and the last picker again (`<D-s>`), in normal mode
  * with nothing pending: the dotfiles' keys, which replace Vim's there
  * (`CTRL-E` scrolls in Vim; U1 leaves it to Wave P).
  *
@@ -10,25 +10,26 @@
  * the one picker (`shell/components/shell/Picker.tsx`), its keys the one
  * table's: typing edits the query with the command line's input keys,
  * `<C-n> <C-p> <Down> <Up>` move, `<CR>` opens in the current window,
- * `<C-v>` (Option-Return, "to the side") in a split to the left (`:vs`),
- * `<C-x>` (Command-Return, "the other way") in one above (`:sp`), `<Esc>`
+ * `<D-CR>` in a split to the right (`:vs`),
+ * `<D-S-CR>` in one below (`:sp`), `<Esc>`
  * closes.
  *
  * The files come from main's search on the Workspace's machine (P0,
  * `main/editorHost/search.ts`): one search per page, so events of another
  * search id are not this picker's. A closed picker is kept as it was
- * (query, items, the row it was on) for `<C-s>`.
+ * (query, items, the row it was on) for `<D-s>`.
  *
- * **Live grep** (P2, `<C-f>`): each change of the query runs P0's grep
+ * **Live grep** (P2, `<D-f>`): each change of the query runs P0's grep
  * again, 120 ms after the last keystroke (the one picker's pause before
  * `onQueryChange`; the run before it cancelled);
  * the old rows stay until the new search answers. `<CR>` opens at the
- * match. `<C-q>` sends the query as a whole grep to a result list: a
+ * match. `<D-l>` sends the query as a whole grep to a result list: a
  * read-only buffer of `rg --vimgrep` lines in a split below, in which
  * `<CR>` opens the line's match in the window the list was sent from
  * (`resultKey`). The quickfix list itself is later.
  */
 
+import { pickerClosed } from "../../../shell/picker/resume";
 import type {
   EditorFileReadWire,
   EditorGrepMatchWire,
@@ -73,7 +74,7 @@ import type { PreviewTarget } from "./preview";
 /** How long the live grep waits after a keystroke before it searches. */
 export const GREP_DEBOUNCE = 120;
 
-/** `<C-q>`'s whole grep: its search, the query, where it was sent from, the matches so far. */
+/** `<D-l>`'s whole grep: its search, the query, where it was sent from, the matches so far. */
 interface Collecting {
   readonly id: number;
   readonly query: GrepQuery;
@@ -91,12 +92,12 @@ export interface PickerPorts {
 /** Where `<CR>`, `<C-v>` and `<C-x>` open. */
 export type OpenIn = "window" | Side;
 
-/** What a choice's modifiers open in: to the side is a split to the left, the other way one above. */
+/** What a choice's modifiers open in: Command a split to the right (`:vs`), Command with Shift one below (`:sp`). */
 export function openIn(choice: {
   readonly split: boolean;
   readonly alternate: boolean;
 }): OpenIn {
-  return choice.split ? "left" : choice.alternate ? "above" : "window";
+  return choice.alternate ? "right" : choice.split ? "below" : "window";
 }
 
 /**
@@ -120,10 +121,10 @@ const DONE: PickerStatus = { loading: false, capped: false };
 
 /** The keys of normal mode that open a picker. */
 const OPENERS: ReadonlyMap<Key, PickerSource | "resume"> = new Map([
-  ["<C-e>", "files"],
-  ["<C-f>", "grep"],
-  ["<C-t>", "buffers"],
-  ["<C-s>", "resume"],
+  ["<D-e>", "files"],
+  ["<D-f>", "grep"],
+  ["<D-t>", "buffers"],
+  ["<D-s>", "resume"],
 ]);
 
 export class Pickers {
@@ -144,7 +145,7 @@ export class Pickers {
   /** grep: the query's regex (a match's length), the debounce, and whether the rows await a new search. */
   private grepRegex: RegExp | undefined;
   private replacing = false;
-  /** `<C-q>`'s whole grep, while it runs. */
+  /** `<D-l>`'s whole grep, while it runs. */
   private collecting: Collecting | undefined;
 
   constructor(
@@ -201,7 +202,7 @@ export class Pickers {
   // ---- opening -------------------------------------------------------------------
 
   /**
-   * A key typed in a window: `<C-e>` `<C-t>` `<C-s>` open a picker when the
+   * A key typed in a window: `<D-e>` `<D-t>` `<D-f>` `<D-s>` open a picker when the
    * window is in normal mode with nothing pending (no count, no operator,
    * no question of `:s///c`), no command line. True when it was taken.
    */
@@ -327,6 +328,10 @@ export class Pickers {
         : now.status,
     };
     this.now = undefined;
+    // The window's resume key reopens it too (`shell/picker/resume.ts`).
+    pickerClosed(() => {
+      this.resume();
+    });
     this.changed();
     this.controller.focus();
   }
@@ -417,7 +422,7 @@ export class Pickers {
   }
 
   /**
-   * `<C-q>`: the query as a whole grep, its matches to a result list. An
+   * `<D-l>`: the query as a whole grep, its matches to a result list. An
    * empty query does nothing (`lib/grep.lua`'s `send_to_rg`).
    */
   send(typed: string): void {
@@ -460,7 +465,7 @@ export class Pickers {
   private showList(sent: Collecting, capped: boolean): void {
     const { matches, query } = sent;
     if (matches.length === 0) {
-      this.controller.say("結果が見つかりません");
+      this.controller.say("一致する結果はありませんでした。");
       return;
     }
     const s = this.controller.session;
@@ -481,8 +486,11 @@ export class Pickers {
       if (step.error !== undefined) this.controller.stepFailed(step.error);
       return;
     }
-    const count = `${String(matches.length)}${capped ? "+" : ""}`;
-    this.controller.say(`rg ${query.pattern}${glob}: ${count} 件一致`);
+    // The list is on screen; that it was cut short is not.
+    if (capped)
+      this.controller.say(
+        `一致が多いため、最初の ${String(matches.length)} 件だけを表示しています。`,
+      );
   }
 
   /**
@@ -510,7 +518,7 @@ export class Pickers {
             openPath(s, { path: target.path, window: into, at }),
             (next) => goToWindow(next, into),
           )
-        : openPath(s, { path: target.path, split: "above", at });
+        : openPath(s, { path: target.path, split: "below", at });
     // The jump is the window's the match opens in: `CTRL-O` there comes back.
     if (!isFailed(step)) this.controller.markJump(into ?? win.id);
     this.controller.apply(step);
@@ -564,8 +572,8 @@ export class Pickers {
 }
 
 /**
- * The buffers `<C-t>` lists: the listed ones, the current window's
- * alternate first (so `<C-t><CR>` is `CTRL-^`), then the others by number,
+ * The buffers `<D-t>` lists: the listed ones, the current window's
+ * alternate first (so `<D-t><CR>` is `CTRL-^`), then the others by number,
  * the current buffer last.
  */
 export function bufferItems(session: Session): PickerItem[] {

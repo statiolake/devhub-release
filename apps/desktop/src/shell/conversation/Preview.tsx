@@ -98,7 +98,8 @@ export const FencePreview = memo(function FencePreview({
   const toggle = (
     <button
       type="button"
-      className="conversation-copy conversation-preview-toggle"
+      className="mac-icon-button conversation-copy conversation-preview-toggle"
+      data-size="small"
       aria-label={label}
       title={label}
       aria-pressed={showSource}

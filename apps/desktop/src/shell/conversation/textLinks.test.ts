@@ -24,7 +24,7 @@ function spans(text: string) {
     if (span.kind !== "issue") throw new Error(`unasked for: ${span.kind}`);
     const where = span.repository;
     return {
-      issue: `${where ? `${where.owner}/${where.repository}` : ""}#${span.number}`,
+      issue: `${where ? `${where.owner === undefined ? "" : `${where.owner}/`}${where.repository}` : ""}#${span.number}`,
       text: shown,
     };
   });
@@ -66,8 +66,12 @@ describe("linkSpans: references", () => {
     ).toEqual([]);
   });
 
-  it("does not run one on from a word, an entity or another hash", () => {
+  it("does not run one on from an entity or another hash, and reads a word before it as a repository's name", () => {
     expect(spans("PR#12 a.ts#12 &#12; ##12 #12a #0 #1.5x x@#9")).toEqual([
+      // Spelled as `repo#12`: links only when a clone of that name is known
+      // (`model/issueReferences.ts`).
+      { issue: "PR#12", text: "PR#12" },
+      { issue: "a.ts#12", text: "a.ts#12" },
       // `#1.5x`: the number ends at the full stop.
       { issue: "#1", text: "#1" },
     ]);

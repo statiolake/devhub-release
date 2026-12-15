@@ -4,7 +4,7 @@ import {
   PANE_DECLARATION,
   PANE_DECLARATIONS,
   TERM_DECLARATION,
-  mintResidentId,
+  mintPageId,
   paneRequest,
   paneWhere,
   readSelector,
@@ -102,7 +102,7 @@ describe("pane", () => {
       of: { kind: "focused" },
       size: { kind: "percent", percent: 30 },
       focus: true,
-      resident: {
+      page: {
         kind: "terminal",
         command: ["npm", "run", "dev"],
         keep: false,
@@ -114,7 +114,7 @@ describe("pane", () => {
     expect(
       told("pane", "split", "down", "--keep", "--", "pnpm", "test", "--watch"),
     ).toMatchObject({
-      resident: {
+      page: {
         kind: "terminal",
         command: ["pnpm", "test", "--watch"],
         keep: true,
@@ -122,23 +122,80 @@ describe("pane", () => {
     });
   });
 
-  it("reads a split's other residents, one at a time and without a terminal's flags", () => {
+  it("reads what goes in a new pane: a terminal, a kind, or the picker, never two and never a terminal's flags with another", () => {
+    expect(told("pane", "split", "right")).toMatchObject({
+      page: { kind: "terminal", command: [], keep: false },
+    });
+    expect(told("pane", "split", "right", "--kind", "browser")).toMatchObject({
+      page: { kind: "browser" },
+    });
+    expect(told("pane", "split", "left", "--choose")).toMatchObject({
+      page: { kind: "choose" },
+    });
+    expect(told("pane", "tab", "new", "--choose")).toMatchObject({
+      kind: "tab-new",
+      page: { kind: "choose" },
+    });
     expect(
-      told("pane", "split", "right", "--browser", "http://x"),
-    ).toMatchObject({ resident: { kind: "browser", what: "http://x" } });
-    expect(
-      told("pane", "split", "right", "--browser", "a", "--editor", "b"),
-    ).toMatch(/one thing goes in a pane/);
-    expect(told("pane", "split", "right", "--editor", "a.ts", "vim")).toMatch(
+      told("pane", "split", "right", "--kind", "editor", "--choose"),
+    ).toMatch(/one of them/);
+    expect(told("pane", "split", "right", "--choose", "vim")).toMatch(
       /puts no terminal/,
     );
+    expect(
+      told("pane", "split", "right", "--kind", "editor", "--keep"),
+    ).toMatch(/puts no terminal/);
+    expect(typeof told("pane", "split", "right", "--kind", "chart")).toBe(
+      "string",
+    );
+  });
+
+  it("reads a new Agent's start as agent new's flags, and only with --kind agent", () => {
+    expect(told("pane", "split", "right", "--kind", "agent")).toMatchObject({
+      page: { kind: "agent" },
+    });
+    expect(
+      told(
+        "pane",
+        "tab",
+        "new",
+        "--kind",
+        "agent",
+        "--profile",
+        "codex",
+        "--tui",
+        "--name",
+        "fix",
+        "--model",
+        "m1",
+      ),
+    ).toMatchObject({
+      page: {
+        kind: "agent",
+        start: {
+          profile: "codex",
+          presentation: "tui",
+          name: "fix",
+          model: "m1",
+        },
+      },
+    });
+    expect(
+      told("pane", "split", "right", "--kind", "agent", "--gui", "--tui"),
+    ).toMatch(/one of them/);
+    expect(told("pane", "split", "right", "--profile", "codex")).toMatch(
+      /go with --kind agent/,
+    );
+    expect(
+      told("pane", "split", "right", "--choose", "--profile", "codex"),
+    ).toMatch(/go with --kind agent/);
   });
 
   it("reads every tab form", () => {
     expect(told("pane", "tab", "new")).toEqual({
       kind: "tab-new",
       focus: false,
-      resident: { kind: "terminal", command: [], keep: false },
+      page: { kind: "terminal", command: [], keep: false },
     });
     expect(told("pane", "tab", "next")).toEqual({
       kind: "tab-select",
@@ -148,6 +205,14 @@ describe("pane", () => {
     expect(told("pane", "tab", "move", "1")).toEqual({
       kind: "tab-move",
       to: 1,
+    });
+    expect(told("pane", "tab", "rename", "build", "logs")).toEqual({
+      kind: "tab-rename",
+      name: "build logs",
+    });
+    expect(told("pane", "tab", "rename")).toEqual({
+      kind: "tab-rename",
+      name: "",
     });
     expect(typeof told("pane", "tab", "0")).toBe("string");
   });
@@ -163,6 +228,45 @@ describe("pane", () => {
       pane: { kind: "id", id: "rab12cd34" },
       to: { tab: 2 },
     });
+    // Beside a pane named, on that side of it (a drag's drop on its half).
+    expect(
+      told("pane", "move", "rab12cd34", "down", "--of", "rcd34ef56"),
+    ).toEqual({
+      kind: "move",
+      pane: { kind: "id", id: "rab12cd34" },
+      to: { beside: { kind: "id", id: "rcd34ef56" }, side: "down" },
+    });
+    expect(
+      told("pane", "move", "rab12cd34", "new-tab", "--of", "rcd34ef56"),
+    ).toBe("--of goes with a side: left, right, up or down");
+    // Along a whole edge of another tab (a drag's drop on that tab's edge).
+    expect(told("pane", "move", "rab12cd34", "left", "--tab", "2")).toEqual({
+      kind: "move",
+      pane: { kind: "id", id: "rab12cd34" },
+      to: { tab: 2, side: "left" },
+    });
+    expect(
+      told("pane", "move", "rab12cd34", "left", "--tab=2", "--of=rcd34ef56"),
+    ).toBe("--of names a pane and --tab a tab: give one");
+    expect(told("pane", "move", "rab12cd34", "left", "--tab", "x")).toBe(
+      "--tab: a tab's number, 1 first",
+    );
+  });
+
+  it("reads a whole tab put into another", () => {
+    expect(told("pane", "tab", "join", "2", "left")).toEqual({
+      kind: "tab-join",
+      tab: 2,
+      side: "left",
+    });
+    expect(
+      told("pane", "tab", "join", "2", "down", "--of", "rcd34ef56"),
+    ).toEqual({
+      kind: "tab-join",
+      tab: 2,
+      side: "down",
+      of: { kind: "id", id: "rcd34ef56" },
+    });
   });
 
   it("reads resize and needs a size", () => {
@@ -172,6 +276,14 @@ describe("pane", () => {
       width: { kind: "step", cells: 4 },
     });
     expect(told("pane", "resize", "self")).toMatch(/--width or --height/);
+  });
+
+  it("switches what a view shows: the pane and the thing by its id", () => {
+    expect(told("pane", "switch", "focused", "12")).toEqual({
+      kind: "switch",
+      pane: { kind: "focused" },
+      to: "12",
+    });
   });
 
   it("zooms the focused pane when none is named", () => {
@@ -191,7 +303,12 @@ describe("pane", () => {
       ask: "a1",
       answer: "pane",
     });
-    expect(typeof told("pane", "answer", "a1", "yes")).toBe("string");
+    // Any word reads: the question says which of its words answer it.
+    expect(told("pane", "answer", "a1", "terminal")).toEqual({
+      kind: "answer",
+      ask: "a1",
+      answer: "terminal",
+    });
   });
 
   it("takes --workspace on every form", () => {
@@ -330,9 +447,35 @@ describe("where a pane is in its tab", () => {
   });
 });
 
-describe("resident ids", () => {
+describe("page ids", () => {
   it("are what a selector reads as an id", () => {
     for (let i = 0; i < 50; i++)
-      expect(readSelector(mintResidentId())).toMatchObject({ kind: "id" });
+      expect(readSelector(mintPageId())).toMatchObject({ kind: "id" });
+  });
+});
+
+describe("pane broadcast", () => {
+  it("reads on, off and toggle, for the tab on screen or the one --tab names", () => {
+    expect(told("pane", "broadcast", "on")).toEqual({
+      kind: "broadcast",
+      to: "on",
+    });
+    expect(told("pane", "broadcast", "off", "--tab", "2")).toEqual({
+      kind: "broadcast",
+      to: "off",
+      tab: 2,
+    });
+    expect(typed("pane broadcast toggle")).toEqual({
+      kind: "broadcast",
+      to: "toggle",
+    });
+  });
+
+  it("refuses another word, and none", () => {
+    expect(told("pane", "broadcast", "all")).toEqual(expect.any(String));
+    expect(told("pane", "broadcast")).toEqual(expect.any(String));
+    expect(told("pane", "broadcast", "on", "--tab", "0")).toEqual(
+      expect.any(String),
+    );
   });
 });

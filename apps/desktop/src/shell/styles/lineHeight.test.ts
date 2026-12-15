@@ -100,15 +100,13 @@ const SAMPLES: Record<string, (text: string) => string> = {
   chip: (text) =>
     `<button class="orchestrator-chip" data-measure>${text}</button>`,
   tab: (text) =>
-    `<div class="control-tabs"><div class="control-tabs-list"><button class="control-tab" data-measure>${text}</button></div></div>`,
+    `<div class="devhub-tabs"><div class="devhub-tab"><span class="devhub-tab-label" data-measure>${text}</span></div></div>`,
   "popover body, two lines": (text) =>
     `<div class="orchestrator-popover-body" data-measure><p>${text}<br>${text}</p></div>`,
   "prompt button": (text) =>
-    `<button class="mac-button default" data-measure>${text}</button>`,
+    `<button class="mac-button" data-kind="primary" data-measure>${text}</button>`,
   "question button": (text) =>
     `<button class="orchestrator-request-button" data-measure>${text}</button>`,
-  "prompt hint": (text) =>
-    `<span class="control-prompt-hint" data-measure style="display:block">${text}</span>`,
 };
 
 const SHEETS = [
@@ -119,8 +117,7 @@ const SHEETS = [
   "shell/agents/agentsPage.css",
   "shell/agents/orchestrator.css",
   "shell/conversation/conversation.css",
-  "shell/terminal/control/tabs.css",
-  "shell/terminal/control/prompt.css",
+  "shell/components/tabStrip/tabStrip.css",
 ];
 
 describe.skipIf(layoutCommand === undefined)(

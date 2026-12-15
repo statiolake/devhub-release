@@ -1,6 +1,6 @@
-/* The control-mode terminal (`ControlTerminalSurface.tsx`). The panes are
-   the grid painter's canvases (`.grid-surface`); what is drawn here is only
-   what sits between and over them. */
+/* The terminal surface (`ControlTerminalSurface.tsx`). The cells are the
+   grid painter's canvases (`.grid-surface`); what is drawn here is only
+   what sits over them. */
 
 .control-terminal {
   position: relative;
@@ -13,111 +13,12 @@
 }
 
 /* Connecting, or failed: the state covers every layer of the dead
-   terminal, its hairlines and cursor included (`terminal.css`). */
+   terminal, its cursor included (`terminal.css`). */
 .control-terminal-shell.terminal-surface-shell > .mac-empty {
   z-index: var(--control-z-state);
 }
 
-/* The boundary a drag resizes, lit as VS Code's sash (`placeSash`): under
-   the pointer after a moment, and while dragged at the pointer at once,
-   ahead of tmux's layout, which lands under it. Over the hairlines. */
-.control-sash {
-  position: absolute;
-  z-index: var(--control-z-borders);
-  pointer-events: none;
-  background: var(--accent);
-  opacity: 0;
-  transition: opacity var(--motion-fast, 120ms) ease;
-}
-
-.control-sash-on {
-  opacity: 1;
-  transition-delay: 250ms;
-}
-
-.control-sash-dragged {
-  transition: none;
-}
-
-/* Between two panes tmux leaves one cell: a hairline down its middle says
-   where one pane ends, and nothing else is drawn there. */
-.control-borders {
-  position: absolute;
-  z-index: var(--control-z-borders);
-  inset: 0;
-  pointer-events: none;
-}
-
-/* The hairlines and outlines are opaque mixes on the terminal's ground, not
-   translucent ink: where two cross (a +, an outline's corner) a translucent
-   colour would be laid twice and show a darker dot. On the surface, so
-   that a moving pane's own edges (`.control-motion-edge`) have them too. */
-.control-terminal {
-  --control-hairline: color-mix(
-    in srgb,
-    var(--terminal-foreground, var(--text)) 22%,
-    var(--terminal-background, transparent)
-  );
-  --control-outline: color-mix(
-    in srgb,
-    var(--control-active-border, var(--terminal-foreground, var(--text))) 60%,
-    var(--terminal-background, transparent)
-  );
-}
-
-.control-border-v,
-.control-border-h {
-  position: absolute;
-  background: var(--control-hairline);
-}
-
-.control-border-v {
-  width: 1px;
-}
-
-/* A moving pane's own edges (docs/pane-motion.md): the hairline, the active
-   pane's outline, as the resting boundaries draw them. */
-.control-motion-edge {
-  background: var(--control-hairline);
-}
-
-.control-motion-edge[data-active="true"] {
-  background: var(--control-outline);
-}
-
-.control-border-h {
-  height: 1px;
-}
-
-/* The active pane's outline: the separators on its sides, in the colour
-   tmux gives its border (pane-active-border-style: yellow in a mode, red
-   while the panes are synchronized; at rest the theme's accent where tmux
-   would say its default green, `statusLine.ts`) and 2px, square where
-   they meet (`paneOutlines`). While synchronize-panes is on, the other panes
-   that take the keys are outlined dashed: what is typed reaches all of
-   them. */
-.control-outline {
-  position: absolute;
-  background: var(--control-outline);
-}
-
-.control-outline:not([data-active="true"])[data-vertical="true"] {
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--control-outline) 0 4px,
-    var(--control-hairline) 4px 7px
-  );
-}
-
-.control-outline:not([data-active="true"])[data-vertical="false"] {
-  background: repeating-linear-gradient(
-    to right,
-    var(--control-outline) 0 4px,
-    var(--control-hairline) 4px 7px
-  );
-}
-
-/* The active pane's cursor, in the program's colour (OSC 12) or the
+/* The cursor, in the program's colour (OSC 12) or the
    theme's `cursor`. Its shape is the program's (`DECSCUSR`): 0 bar, 1 block,
    2 underline, 3 hollow block. A block shows the text under it painted as the
    row paints it, in the theme's `cursor_text` (`paintCursorInk`), as Ghostty
@@ -126,7 +27,7 @@
    grey). Without the keyboard any shape is a hollow block, as in Ghostty. */
 .control-cursor {
   position: absolute;
-  /* Over the panes' canvases, which the painter stacks at their z. */
+  /* Over the grid's canvas, which the painter stacks at its z. */
   z-index: var(--control-z-cursor);
   pointer-events: none;
   box-sizing: border-box;
@@ -173,7 +74,7 @@
   display: none;
 }
 
-/* An IME's preedit: a canvas the painter draws as it draws the panes, at
+/* An IME's preedit: a canvas the painter draws as it draws the cells, at
    the cursor, over it. */
 .control-preedit {
   position: absolute;
@@ -202,8 +103,8 @@
   caret-color: transparent;
 }
 
-/* What DevHub did not do, said quietly (`keyGuard.ts`), as DevHub's other
-   notices are said: a line of text at the
+/* What the terminal says of itself (a link it will not open), said
+   quietly, as DevHub's other notices are said: a line of text at the
    bottom right, no card and no edge, in the terminal's own ink a step down.
    A halo of the terminal's ground keeps it legible over the text it lies
    on without a box. It rises in and fades out in place (docs/motion.md). */
@@ -225,7 +126,7 @@
     0 0 4px var(--terminal-background, Canvas);
   pointer-events: none;
   animation: control-notice-enter var(--motion-slow) var(--ease-enter);
-  transition: opacity 600ms ease-in;
+  transition: opacity var(--motion-exit) var(--ease-exit);
 }
 
 .control-notice[data-leaving="true"] {
@@ -239,7 +140,17 @@
   }
 }
 
-/* The prompt's completion menu (`completionMenu.css`), over the prompt. */
-.control-terminal-shell .completion-menu {
-  z-index: var(--control-z-completion);
+/* The scrollback mode (`scrollMode.ts`): said at the top right, over the
+   cells, while the keys are DevHub's and not the program's. */
+.control-terminal[data-scroll-mode]::after {
+  content: "さかのぼり中: q で戻る";
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: var(--control-z-notice);
+  padding: 0 0.5em;
+  color: var(--terminal-background, Canvas);
+  background: var(--terminal-foreground, CanvasText);
+  font: inherit;
+  pointer-events: none;
 }

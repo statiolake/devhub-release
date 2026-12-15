@@ -40,7 +40,6 @@ describe("the page as it is served", () => {
 	it("carries it beside the palette with one", () => {
 		const html = served(PAGE, {
 			base: "dark",
-			canvas: "#101010",
 		} as ShellPalette);
 		expect(html).toContain(chromeStyleSheet());
 		expect(html).toContain('<style id="devhub-palette">');

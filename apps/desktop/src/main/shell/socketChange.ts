@@ -2,7 +2,9 @@
  * A change of the terminal socket: every machine's DevHub sessions move from
  * the socket being left to the new one, and that socket becomes DevHub's.
  *
- * A move closes every DevHub session on the socket being left.
+ * A move closes every DevHub session on the socket being left: the PTYs
+ * there end with it (a process cannot move to another server). The new
+ * socket's server and PTY session are made when a PTY is next spawned.
  */
 
 import { hostname } from "node:os";
@@ -12,7 +14,6 @@ import {
 	socketName,
 	type OwnedSessionRecord,
 	type SocketName,
-	type TerminalTarget,
 } from "../terminal/ports.js";
 
 /**
@@ -37,11 +38,6 @@ export interface SocketTransition {
 		session: OwnedSessionRecord,
 		cancel: CancellationToken,
 	): Promise<void>;
-	transitionEnsureOnSocket(
-		socket: SocketName,
-		target: TerminalTarget,
-		cancel: CancellationToken,
-	): Promise<void>;
 }
 
 export interface SocketChangeWorld {
@@ -52,8 +48,6 @@ export interface SocketChangeWorld {
 	/** Every machine with sessions to move. */
 	machines(): readonly RuntimeId[];
 	runtimeFor(machine: RuntimeId): Promise<SocketTransition>;
-	/** What must be on the new socket on `machine`. */
-	targets(machine: RuntimeId): readonly TerminalTarget[];
 	/** Make `next` DevHub's socket, and save it. */
 	adopt(next: SocketName): Promise<void>;
 }
@@ -83,9 +77,6 @@ export async function changeSocket(
 			const owned = await runtime.transitionInspectOwnedSessions(old, cancel);
 			for (const record of owned.sessions) {
 				await runtime.transitionCloseOwnedSession(old, record, cancel);
-			}
-			for (const target of world.targets(machine)) {
-				await runtime.transitionEnsureOnSocket(next, target, cancel);
 			}
 		} finally {
 			release();

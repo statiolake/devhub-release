@@ -205,7 +205,8 @@ export const DiffPreview = memo(function DiffPreview({
           {toggle}
           <button
             type="button"
-            className="conversation-copy conversation-preview-toggle"
+            className="mac-icon-button conversation-copy conversation-preview-toggle"
+            data-size="small"
             aria-label={layout}
             title={layout}
             aria-pressed={split}

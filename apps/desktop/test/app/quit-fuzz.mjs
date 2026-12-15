@@ -239,26 +239,23 @@ async function startWork(scenario, app, paths, next) {
       inFlight.push(cliAsync(app, [paths.workspaceA], paths.workspaceA));
       const burst = (async () => {
         for (let i = 0; i < 60; i++) {
-          let sessions = "";
-          try {
-            sessions = app.tmux("list-sessions", "-F", "#{session_name}");
-          } catch {
-            // no server yet
-          }
-          // The Workspace's own session (`ws-`), not the server's anchor.
-          const session = sessions.split("\n").find((s) => s.startsWith("ws-"));
-          if (session !== undefined) {
+          // The Workspace's terminal: a window of the PTY session, of kind
+          // terminal (an Agent's are its others).
+          const pty = ptyWindows(app).find(
+            (window) => window.kind === "terminal",
+          )?.id;
+          if (pty !== undefined) {
             // Output until the quit, whenever it comes, from one process
             // (a loop would have the shell in front between its rounds):
             // the terminal is busy then, and `busyAtQuit` checks it is.
-            app.tmux("send-keys", "-t", session, "seq 1 1000000000", "Enter");
+            app.tmux("send-keys", "-t", pty, "seq 1 1000000000", "Enter");
             for (let j = 0; j < 50; j++) {
               const command = app
                 .tmux(
                   "display-message",
                   "-p",
                   "-t",
-                  session,
+                  pty,
                   "#{pane_current_command}",
                 )
                 .trim();
@@ -283,7 +280,7 @@ async function startWork(scenario, app, paths, next) {
         return {
           args: ["burst"],
           code: 1,
-          out: "no terminal session appeared in 6 s",
+          out: "no terminal PTY appeared in 6 s",
           endedAt: Date.now(),
         };
       })();
@@ -343,33 +340,46 @@ const SHELLS = new Set(["bash", "sh", "zsh", "fish", "dash"]);
  */
 function busyAtQuit(scenario, app, requests) {
   if (requests > 0) return `${requests} request(s) in flight`;
-  let sessions = [];
-  try {
-    sessions = app
-      .tmux("list-sessions", "-F", "#{session_name}")
-      .split("\n")
-      .filter((name) => name !== "");
-  } catch {
-    // no tmux server: nothing runs there
-  }
+  const windows = ptyWindows(app);
   if (["agents", "orchestrator", "github"].includes(scenario)) {
     // An Agent is a window of the PTY session, named by its id.
-    if (!sessions.includes("devhub-pty")) return undefined;
-    const agent = app
-      .tmux("list-windows", "-t", "=devhub-pty", "-F", "#{window_name}")
-      .split("\n")
-      .find((name) => name !== "");
-    return agent === undefined ? undefined : `an Agent running (${agent})`;
+    const agent = windows.find((window) => window.kind !== "terminal");
+    return agent === undefined ? undefined : `an Agent running (${agent.name})`;
   }
   if (scenario === "terminal") {
-    for (const session of sessions.filter((name) => name.startsWith("ws-"))) {
-      const command = app
-        .tmux("display-message", "-p", "-t", session, "#{pane_current_command}")
-        .trim();
-      if (!SHELLS.has(command)) return `the terminal running ${command}`;
+    for (const window of windows.filter((one) => one.kind === "terminal")) {
+      if (!SHELLS.has(window.command))
+        return `the terminal running ${window.command}`;
     }
   }
   return undefined;
+}
+
+/**
+ * The PTY session's windows: one per PTY (`pty/tmux/names.ts`), each with
+ * its kind (`@devhub-pty-kind`: agent, agent-host or terminal) and the
+ * program in front. None when there is no server or no session.
+ */
+function ptyWindows(app) {
+  let listing = "";
+  try {
+    listing = app.tmux(
+      "list-windows",
+      "-t",
+      "=devhub-pty",
+      "-F",
+      "#{window_id}\t#{window_name}\t#{@devhub-pty-kind}\t#{pane_current_command}",
+    );
+  } catch {
+    // no tmux server, or no PTY session yet: nothing runs there
+  }
+  return listing
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => {
+      const [id, name, kind, command] = line.split("\t");
+      return { id, name, kind, command: command.trim() };
+    });
 }
 
 /** Ask the app to quit the way `how` names. */

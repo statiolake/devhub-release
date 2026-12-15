@@ -770,23 +770,21 @@ export function GeneralSection({
           />
         </Row>
         <Row label="メンバーの指針" help="リーダーの憲章に入る。">
-          <WideRow>
-            <TextArea
-              label="Orchestrator のメンバーの指針"
-              rows={5}
-              value={config.orchestrator.workerGuide ?? ""}
-              placeholder="実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は…"
-              onCommit={(next) => {
-                update({
-                  ...config,
-                  orchestrator: {
-                    ...config.orchestrator,
-                    workerGuide: next.trim() === "" ? undefined : next,
-                  },
-                });
-              }}
-            />
-          </WideRow>
+          <TextArea
+            label="Orchestrator のメンバーの指針"
+            rows={5}
+            value={config.orchestrator.workerGuide ?? ""}
+            placeholder="実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は…"
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  workerGuide: next.trim() === "" ? undefined : next,
+                },
+              });
+            }}
+          />
         </Row>
         <Row
           label="開始メッセージ"
@@ -1105,12 +1103,12 @@ export function GeneralSection({
       </Group>
 
       <Group
-        heading="エージェントペイン"
+        heading="エージェントペーン"
         note="このフォントは DevHub 全体の等幅フォントにもなる。"
       >
         <Row label="フォント">
           <TextField
-            label="エージェントペインのフォントファミリー"
+            label="エージェントペーンのフォントファミリー"
             value={config.appearance.terminalFontFamily}
             placeholder="ui-monospace"
             mono
@@ -1127,7 +1125,7 @@ export function GeneralSection({
         </Row>
         <Row label="サイズ">
           <NumberField
-            label="エージェントペインのフォントサイズ"
+            label="エージェントペーンのフォントサイズ"
             value={config.appearance.terminalFontSize}
             min={9}
             max={24}
@@ -1142,7 +1140,7 @@ export function GeneralSection({
         </Row>
         <Row label="行の高さ" help="フォント本来の行の高さに対する倍率。">
           <NumberField
-            label="エージェントペインの行の高さ"
+            label="エージェントペーンの行の高さ"
             value={config.appearance.terminalLineHeight}
             min={1}
             max={2}
@@ -1167,7 +1165,7 @@ export function GeneralSection({
         />
         <Row label="スクロール速度">
           <NumberField
-            label="エージェントペインのスクロール速度"
+            label="エージェントペーンのスクロール速度"
             value={config.appearance.terminalScrollSensitivity}
             min={0.1}
             max={20}
@@ -1182,7 +1180,7 @@ export function GeneralSection({
         </Row>
         <Row label="余白">
           <NumberField
-            label="エージェントペインの余白"
+            label="エージェントペーンの余白"
             value={config.appearance.terminalMargin}
             min={0}
             max={64}
@@ -1776,8 +1774,8 @@ export function AgentsSection({
             </Row>
             {profile.kind === "claude" || profile.kind === "codex" ? (
               <SwitchRow
-                label="素の起動 (bare)"
-                help="ツールなし・最小のシステムプロンプトで GUI セッションを起動する。設定・MCP・スキル・フック・DevHub の指示を読まない。文章だけの短い問い (quick_text) 向け。"
+                label="素の起動"
+                help="ツールなし・最小のシステムプロンプトで GUI セッションを起動する。設定・MCP・スキル・フック・DevHub の指示を読まない。文章だけの短い問い向け。"
                 checked={profile.bare}
                 onChange={(bare) => {
                   replace({ ...profile, bare });
@@ -1785,10 +1783,7 @@ export function AgentsSection({
               />
             ) : null}
             {profile.kind === "claude" ? (
-              <Row
-                label="Advisor"
-                help="--advisor として渡すモデル。空: なし。"
-              >
+              <Row label="Advisor" help="Advisor に使うモデル。空ならなし。">
                 <TextField
                   label="プロファイルの Advisor"
                   value={profile.advisor}
@@ -1932,7 +1927,8 @@ function EnvironmentList({
       ) : null}
       <button
         type="button"
-        className="mac-button plain sf-token-add"
+        className="mac-button sf-token-add"
+        data-kind="quiet"
         onClick={() => {
           commit([...entries, [freeEnvName(Object.keys(env)), ""]]);
         }}
@@ -2027,6 +2023,7 @@ export function TerminalSection({
             <label className="sf-check">
               <input
                 type="checkbox"
+                className="mac-checkbox"
                 checked={args.includes("-u")}
                 onChange={(event) => {
                   setArgs("-u", event.target.checked);
@@ -2039,6 +2036,7 @@ export function TerminalSection({
             <label className="sf-check">
               <input
                 type="checkbox"
+                className="mac-checkbox"
                 checked={args.includes("-2")}
                 onChange={(event) => {
                   setArgs("-2", event.target.checked);
@@ -2108,7 +2106,7 @@ function ResolvedValue({
     // the program nor the search. The sentence is composed in one place for
     // every surface that reports a missing runtime.
     return (
-      <span className="sf-badge warning sf-resolved-missing">
+      <span className="sf-resolved-missing">
         {runtimeUnavailableMessage(value)}
       </span>
     );
@@ -2446,7 +2444,7 @@ export function ActionsSection({
             {isSmartButtonTrigger(action.trigger) ? (
               <SwitchRow
                 label="Smart Buttons として表示"
-                help="条件を満たす間、待機中のエージェントのペインに出す。"
+                help="条件を満たす間、待機中のエージェントのペーンに出す。"
                 checked={action.button}
                 onChange={(button) => {
                   replace({ ...action, button });
@@ -2630,7 +2628,6 @@ const NEEDS_NOTE: Readonly<Record<CommandNeeds, string>> = {
   nothing: "",
   workspace: "ワークスペースの選択が必要。",
   agent: "エージェントの選択が必要。",
-  split: "エディタとエージェントを並べて表示している必要がある。",
 };
 
 /** A binding as the row says it: its keys, and where unless that is everywhere. */
@@ -2741,11 +2738,8 @@ function KeyboardRow({
         >
           リセット
         </button>
-        <code className="keyboard-id">{command.id}</code>
+        {conflict ? <p className="mac-field-note">{conflict}</p> : null}
       </div>
-      {conflict ? (
-        <p className="sf-field-note mac-caption">{conflict}</p>
-      ) : null}
     </Row>
   );
 }
@@ -2803,7 +2797,7 @@ export function KeyboardSection({
 
       <Group
         heading="コマンド"
-        note="キーは Vim の書き方の列（`<D-q>N` は ⌘Q のあと N）。ここで記録したキーはどこでも（global）効く。エディタのモード、拡張機能や自分のコマンドの割り当ては settings.toml の [[keybindings]] に書く。"
+        note="ここで記録したキーはどこでも効く。エディタのモード、拡張機能や自分のコマンドの割り当ては settings.toml に書く。"
       >
         {rows.map(({ command, bindings, defaults }) => (
           <KeyboardRow
@@ -2886,20 +2880,13 @@ function CliStartRows({
   readonly onChange: (start: CliStart) => void;
 }) {
   const words = CLI_WORDS[cli];
-  const flags =
-    cli === "claude"
-      ? "--model / --effort"
-      : "-c model= / -c model_reasoning_effort=";
   const problem = (next: CliStart, key: "model" | "effort") =>
     cliStartProblem(cli, next) === key
       ? `${words} は ${key} に ${JSON.stringify(next[key])} を受け付けません`
       : undefined;
   return (
     <>
-      <Row
-        label={`${words} のモデル`}
-        help={`プロファイルの引数（${flags}）が優先する。`}
-      >
+      <Row label={`${words} のモデル`} help="プロファイルの引数が優先する。">
         <TextField
           label={`${words} のモデル`}
           value={start.model}
@@ -2993,7 +2980,7 @@ export function EditorSection({
     <Form reset={<ResetLink what="エディタの設定" onReset={onReset} />}>
       <Group
         heading="設定"
-        note="settings.toml の [editor]。エディタの :set で変えられるのはこの実行のあいだだけで、:set --persist はここと同じ書き込みをする。"
+        note="エディタの :set で変えられるのはこの実行のあいだだけで、:set --persist はここと同じ書き込みをする。"
       >
         {FILE_SETTINGS.map((setting) => (
           <EditorSettingRow
@@ -3010,7 +2997,7 @@ export function EditorSection({
         <Group
           key={language}
           heading={`言語: ${language}`}
-          note={`settings.toml の [language.${language}.editor]。${language} のバッファでは、ここにある値が [editor] の値より優先される（:setlanguage --persist はここに書く）。`}
+          note={`${language} のバッファでは、ここにある値が上の設定より優先される（:setlanguage --persist はここに書く）。`}
         >
           {LANGUAGE_FILE_SETTINGS.map((setting) => (
             <EditorSettingRow
@@ -3075,7 +3062,7 @@ export function EditorSection({
       </Group>
       <Group
         heading="言語サーバー"
-        note="settings.toml の [editor.language_servers.<name>] で設定する。次のホスト起動時に反映。"
+        note="settings.toml で設定する。次のホスト起動時に反映。"
       >
         {servers.length === 0 ? (
           <Row label="なし">

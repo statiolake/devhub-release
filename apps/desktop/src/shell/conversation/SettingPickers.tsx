@@ -46,12 +46,16 @@ import {
   type CliDefault,
   type CliDefaults,
 } from "../../model/cliDefaults";
-import type { Setting, SessionFacts } from "../../model/conversation";
+import {
+  settingSaid,
+  type Setting,
+  type SessionFacts,
+} from "../../model/conversation";
 import {
   useConversationActions,
   type SettingName,
 } from "./ConversationContext";
-import { CheckIcon, ChevronDownIcon } from "./icons";
+import { ChevronDownIcon } from "./icons";
 import { displayKeys } from "../../model/keyNotation";
 
 const SETTING_NAMES = ["model", "effort", "mode"] as const;
@@ -196,12 +200,11 @@ function SettingWords({
 }) {
   return (
     <>
-      <span className="conversation-setting-label" id={labelId}>
+      <span className="mac-sr-only conversation-setting-label" id={labelId}>
         {SETTING_LABELS[name]}
       </span>
       <span className="conversation-setting-value">
-        {rowsOf(setting).find((row) => row.id === setting.current)?.label ??
-          UNKNOWN_VALUE[name]}
+        {settingSaid(setting) ?? UNKNOWN_VALUE[name]}
       </span>
     </>
   );
@@ -239,9 +242,7 @@ function SettingPicker({
         >
           <SettingWords name={name} setting={setting} />
           {setting.unchangeable === undefined ? null : (
-            <span className="conversation-setting-note">
-              {setting.unchangeable}
-            </span>
+            <span className="mac-sr-only">{setting.unchangeable}</span>
           )}
         </span>
       </span>
@@ -381,7 +382,8 @@ function ChoosableSetting({
         ref={button}
         type="button"
         role="combobox"
-        className="conversation-setting-face"
+        className="mac-button conversation-setting-face"
+        data-kind="quiet"
         aria-labelledby={`${id}-label`}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -409,11 +411,11 @@ function ChoosableSetting({
         </span>
       </button>
       {open ? (
-        <div className="conversation-setting-menu mac">
+        <div className="conversation-setting-menu mac mac-float">
           <ul
             ref={list}
             id={`${id}-list`}
-            className="mac-list conversation-setting-list"
+            className="mac-list mac-menu conversation-setting-list"
             role="listbox"
             aria-labelledby={`${id}-label`}
           >
@@ -423,6 +425,7 @@ function ChoosableSetting({
                 id={optionId(index)}
                 role="option"
                 aria-selected={index === highlighted}
+                data-current={index === highlighted ? "" : undefined}
                 aria-checked={index === currentIndex}
                 className="mac-list-row conversation-setting-choice"
                 title={row.detail}
@@ -433,9 +436,10 @@ function ChoosableSetting({
                 }}
                 onClick={() => choose(row)}
               >
-                <span className="mac-list-glyph" aria-hidden="true">
-                  {index === currentIndex ? <CheckIcon /> : null}
-                </span>
+                <span
+                  className="mac-list-glyph mac-menu-check"
+                  aria-hidden="true"
+                />
                 <span className="mac-list-title">{row.label}</span>
                 {offer === undefined ? null : row === byDefault ? (
                   <span

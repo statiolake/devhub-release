@@ -42,12 +42,14 @@ function editorOf(
 }
 
 /** A page that records what a view hands it. */
-function fakePage(placement: "editor" | "side") {
+function fakePage() {
   const acted: { name: string; item: ActionItem }[] = [];
   const helps: unknown[] = [];
   const views = new Map<string, PageView>();
+  const said: { summary: string; level: "error" | "info" }[] = [];
   const page = {
-    state: { placement },
+    say: (one: { summary: string; level: "error" | "info" }) => said.push(one),
+    state: {},
     attachView: (region: string, view: PageView) => {
       views.set(region, view);
       return () => views.delete(region);
@@ -57,7 +59,7 @@ function fakePage(placement: "editor" | "side") {
     writeClipboard: () => undefined,
     clickView: () => undefined,
   } as unknown as ExtensionPage;
-  return { page, acted, helps, views };
+  return { page, acted, helps, views, said };
 }
 
 const node = (layout: "inline" | "sideBySide"): DiffViewNode => ({
@@ -86,7 +88,7 @@ describe("a view's keys", () => {
   it("hands an inline diff's action both numbers, and a visual range", () => {
     const lines = mergeDiff("a\nb\nc\n", "a\nB\nc\n");
     const editor = editorOf(lines.map((l) => l.text).join("\n"));
-    const { page, acted } = fakePage("side");
+    const { page, acted } = fakePage();
     const keys = new ViewKeys({
       page,
       region: "r",
@@ -120,7 +122,7 @@ describe("a view's keys", () => {
 
   it("moves over a view drawn with folding off, as viewParts draws it: no folds", () => {
     const editor = editorOf("a\nb\nc", { folding: false });
-    const { page } = fakePage("side");
+    const { page, said } = fakePage();
     const keys = new ViewKeys({
       page,
       region: "r",
@@ -130,14 +132,14 @@ describe("a view's keys", () => {
     keys.update(node("inline"));
     expect(keys.key("j")).toBe("done");
     expect(keys.key("G")).toBe("done");
-    expect(keys.message).toBeUndefined();
+    expect(said).toEqual([]);
     expect(editor.getPosition()?.lineNumber).toBe(3);
     keys.dispose();
   });
 
-  it("enters the composer by a, beeps on a changing key, gives the Editor its keys", () => {
+  it("enters the composer by a, beeps on a changing key", () => {
     const editor = editorOf("a\nb");
-    const { page } = fakePage("editor");
+    const { page, said } = fakePage();
     let composed = 0;
     const keys = new ViewKeys({
       page,
@@ -152,9 +154,11 @@ describe("a view's keys", () => {
     expect(keys.key("a")).toBe("done");
     expect(composed).toBe(1);
     expect(keys.key("x")).toBe("beep");
-    expect(keys.message?.text).toMatch(/^E21: /u);
-    expect(keys.key(":")).toBe("editor");
-    expect(keys.key("<C-w>")).toBe("editor");
+    // Said as a notice, in plain words without Vim's code; there is no
+    // message line under the view.
+    expect(said).toEqual([
+      { summary: "読み取り専用のため変更できません", level: "error" },
+    ]);
     // `q` is no macro in a view (the page's own, unbound here).
     expect(keys.key("q")).toBe("beep");
     // `m` waits for its mark: `:` is no mark, and not the Editor's then.
@@ -178,10 +182,10 @@ describe("a view's keys", () => {
     keys.dispose();
   });
 
-  it("moves between a side by side diff's sides by CTRL-W h and l", () => {
+  it("moves between a side by side diff's sides by <Tab>", () => {
     const old = editorOf("a\nb\nc");
     const now = editorOf("a\nB\nc");
-    const { page, acted } = fakePage("side");
+    const { page, acted } = fakePage();
     const keys = new ViewKeys({
       page,
       region: "r",
@@ -200,8 +204,7 @@ describe("a view's keys", () => {
       new: 2,
       side: "new",
     });
-    expect(keys.key("<C-w>")).toBe("done");
-    expect(keys.key("h")).toBe("done");
+    expect(keys.key("<Tab>")).toBe("done");
     keys.key("G");
     keys.key("c");
     expect(acted[1].item.view?.cursor).toEqual({
@@ -215,7 +218,7 @@ describe("a view's keys", () => {
 
   it("keeps its cursor in the text when the part gives a shorter one", () => {
     const editor = editorOf("a\nb\nc");
-    const { page, acted } = fakePage("side");
+    const { page, acted } = fakePage();
     const keys = new ViewKeys({
       page,
       region: "r",

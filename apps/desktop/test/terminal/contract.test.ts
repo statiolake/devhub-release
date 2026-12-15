@@ -23,14 +23,10 @@ const ATTACHMENT_ID = fixture.receipt.attachmentId;
 describe("terminal request validation", () => {
   it("accepts exactly the surfaces DevHub has", () => {
     expect(
-      validateSurfaceKey(
-        "workspace-terminal:00000000-0000-4000-8000-00000000005c",
-      ),
-    ).toBe("workspace-terminal:00000000-0000-4000-8000-00000000005c");
+      validateSurfaceKey("page:00000000-0000-4000-8000-00000000005c:rpane0001"),
+    ).toBe("page:00000000-0000-4000-8000-00000000005c:rpane0001");
     expect(
-      validateSurfaceKey(
-        "workspace-terminal:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      ),
+      validateSurfaceKey("page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:rpane0001"),
     ).toBeTruthy();
     // An Agent is a tmux session like the other two, so its key is one this
     // channel answers about rather than a channel of its own.
@@ -42,9 +38,13 @@ describe("terminal request validation", () => {
       "/var/folders/session",
       "workspace terminal",
       "workspace-terminal:not-a-uuid",
+      // The Workspace's one terminal before its layout of PTYs: gone.
+      "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+      "page:00000000-0000-4000-8000-00000000005c:notapane",
+      "page:not-a-uuid:rpane0001",
       "agent:not-a-uuid",
       "agent:",
-      "workspace-terminal:00000000-0000-4000-8000-00000000005c\0",
+      "page:00000000-0000-4000-8000-00000000005c:rpane0001\0",
       "x".repeat(MAX_SURFACE_KEY_BYTES + 1),
       42,
     ]) {
@@ -75,7 +75,7 @@ describe("terminal request validation", () => {
 
   it("takes the fixture's requests and refuses anything extra", () => {
     expect(validateAttachRequest(fixture.requests.attach).surfaceKey).toBe(
-      "workspace-terminal:00000000-0000-4000-8000-00000000005c",
+      "page:00000000-0000-4000-8000-00000000005c:rpane0001",
     );
     expect(validateDetachRequest(fixture.requests.detach).attachmentId).toBe(
       ATTACHMENT_ID,

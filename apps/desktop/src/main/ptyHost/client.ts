@@ -2,17 +2,17 @@
  * Main's side of the pty host (`host.ts`, `entry.ts`): the utility process,
  * each page's port to it, and the ledger's view of it (`HostedPtys`).
  *
- * Main resolves which tmux session a surface attaches to and keeps who owns
- * which client (`terminal/attachments.ts`); the host runs the control client
- * and its data path with the page directly. A page gets a `MessagePort` to
- * the host the first time it attaches a client there
- * (`TERMINAL_CHANNELS.port`), one per page per host; what the client and the
- * page say to each other never passes main.
+ * Main resolves which PTY a surface shows and keeps who owns which view
+ * (`terminal/attachments.ts`); the host runs the view and its data path with
+ * the page directly. A page gets a `MessagePort` to the host the first time
+ * it attaches a view there (`TERMINAL_CHANNELS.port`), one per page per
+ * host; what the view and the page say to each other never passes main.
  *
- * **When the host is gone.** Its clients end with it — the kernel ends each
- * control client with the host that started it (`devhub-exec-clean
- * --die-with`, `ptyHost/entry.ts`), as its pipes closing alone did not
- * always; the sessions are the tmux server's and are not touched. A start it had not answered fails as `host_restarted`, every
+ * **When the host is gone.** Its views end with it, and so do the machines'
+ * streams it ran — the kernel ends each stream's control client with the
+ * host that started it (`devhub-exec-clean --die-with`,
+ * `ptyHost/entry.ts`), as its pipes closing alone did not always; the PTYs
+ * are the tmux server's and are not touched. A start it had not answered fails as `host_restarted`, every
  * client it held is ended in the ledger, and every page that had a port to it
  * is told (`TERMINAL_CHANNELS.restarted`), so its surfaces show that they are
  * reconnecting and attach again; the next start starts a new host. A host
@@ -34,13 +34,14 @@ import {
 } from "../../ipc/terminal.js";
 import { electron } from "../electron.js";
 import { APP_ROOT } from "../shell/appRoot.js";
-import type {
-	HostedOpen,
-	HostedPtys,
-	HostedWarm,
-} from "../terminal/attachments.js";
+import type { HostedOpen, HostedPtys } from "../terminal/attachments.js";
 import type { PtyLaunch } from "../terminal/pty.js";
-import type { FromPtyHost, MachinePtyEvent, ToPtyHost } from "./protocol.js";
+import type {
+	BroadcastSet,
+	FromPtyHost,
+	MachinePtyEvent,
+	ToPtyHost,
+} from "./protocol.js";
 
 export const MAX_RESTARTS = 3;
 const RESTART_WINDOW_MS = 60_000;
@@ -128,11 +129,9 @@ export class PtyHostClient implements HostedPtys {
 	/** Every client the host of this generation was asked to start and has not ended. */
 	readonly #clients = new Set<string>();
 	readonly #ended = new Set<(id: string, reason: ExitReason) => void>();
-	readonly #poolEnded = new Set<
-		(pool: string, surfaceKey: string, reason: ExitReason) => void
-	>();
 	/** The machines watched in the host of this generation (`watchMachine`). */
 	readonly #watching = new Set<string>();
+	#broadcast: readonly BroadcastSet[] = [];
 	readonly #ptyEvents = new Set<
 		(stream: string, event: MachinePtyEvent) => void
 	>();
@@ -172,6 +171,18 @@ export class PtyHostClient implements HostedPtys {
 		if (!this.available || this.#watching.has(stream)) return;
 		this.#watching.add(stream);
 		this.#hostNow().postMessage({ type: "watch-machine", stream, launch });
+	}
+
+	/**
+	 * Which PTYs receive each other's typing now (a tab that broadcasts):
+	 * the whole of it, said again to a host started later.
+	 */
+	setBroadcast(sets: readonly BroadcastSet[]): void {
+		const said = JSON.stringify(sets);
+		if (said === JSON.stringify(this.#broadcast)) return;
+		this.#broadcast = sets;
+		// With no host there is no view to type in: it is said when one starts.
+		this.#host?.postMessage({ type: "broadcast", sets });
 	}
 
 	onPtyEvent(
@@ -215,6 +226,8 @@ export class PtyHostClient implements HostedPtys {
 			if (started === this.#host) this.#lost(code);
 		});
 		this.#host = started;
+		if (this.#broadcast.length > 0)
+			started.postMessage({ type: "broadcast", sets: this.#broadcast });
 		return started;
 	}
 
@@ -266,7 +279,7 @@ export class PtyHostClient implements HostedPtys {
 				);
 				pending?.reject(
 					new TerminalFailure("pty_unavailable", {
-						summary: `ターミナルのクライアントを接続できませんでした: ${message.message}`,
+						summary: "ターミナルを表示できませんでした。",
 						cause: new Error(message.message),
 					}),
 				);
@@ -278,10 +291,6 @@ export class PtyHostClient implements HostedPtys {
 				return;
 			case "machine-ended":
 				this.#unwatched(message.stream, message.reason);
-				return;
-			case "pool-ended":
-				for (const listener of this.#poolEnded)
-					listener(message.pool, message.surfaceKey, message.reason);
 				return;
 			case "ended":
 				if (!this.#clients.delete(message.id)) return;
@@ -311,8 +320,6 @@ export class PtyHostClient implements HostedPtys {
 		for (const id of clients) {
 			for (const listener of this.#ended) listener(id, "detached");
 		}
-		// The pool went with the host: whoever keeps it warm starts it again.
-		for (const listener of this.#poolEnded) listener("*", "*", "detached");
 		const pages = [...this.#ports.entries()];
 		this.#ports.clear();
 		for (const [page, port] of pages) {
@@ -394,40 +401,11 @@ export class PtyHostClient implements HostedPtys {
 					page: pageId,
 					channelId: spec.route.channelId,
 					launch: spec.launch,
-					...(spec.popupLaunch === undefined
-						? {}
-						: { popupLaunch: spec.popupLaunch }),
-					...(spec.pty === undefined ? {} : { pty: spec.pty }),
-					...(spec.pool === undefined ? {} : { pool: spec.pool }),
+					pty: spec.pty,
+					pool: spec.pool,
 				},
 			});
 		});
-	}
-
-	/** Start a pooled client with no page, if the host has none for `pool`. */
-	warmPool(spec: HostedWarm): Promise<void> {
-		if (!this.available) {
-			return Promise.reject(new TerminalFailure("host_restarted"));
-		}
-		const host = this.#hostNow();
-		const rid = this.#nextRequest++;
-		return new Promise<void>((resolve, reject) => {
-			this.#pending.set(rid, { resolve: () => resolve(), reject });
-			host.postMessage({ type: "warm", rid, spec });
-		});
-	}
-
-	/** End a pooled client. */
-	coolPool(pool: string): void {
-		this.#host?.postMessage({ type: "cool", pool });
-	}
-
-	/** A pooled client ended: its session did, it was cooled, or the host went. */
-	onPoolEnded(
-		listener: (pool: string, surfaceKey: string, reason: ExitReason) => void,
-	): () => void {
-		this.#poolEnded.add(listener);
-		return () => this.#poolEnded.delete(listener);
 	}
 
 	stop(id: string, reason: ExitReason): void {

@@ -41,6 +41,8 @@ import {
 } from "../../../model/escalations.js";
 import { decoyAnswer } from "../../../model/decoys.js";
 import {
+	BUG_REPORT_IS,
+	ESCALATION_IS,
 	askHow,
 	helpColumn,
 	type DecoyName,
@@ -376,9 +378,12 @@ export type TellCommand =
 	| {
 			/** The earlier sessions the agent picker offers to resume. */
 			readonly verb: "sessions";
+			/**
+			 * A Workspace as every `--workspace` names one, or a folder that is
+			 * not open, by its path on the caller's machine (made absolute by
+			 * the CLI).
+			 */
 			readonly workspace?: string;
-			/** A folder, open or not, on the caller's machine (made absolute by the CLI). */
-			readonly folder?: string;
 			/** Every folder's, newest first (bounded by each CLI's listing). */
 			readonly all?: true;
 			readonly profile?: string;
@@ -421,9 +426,11 @@ export type TellCommand =
 			 * loop's only: no flag sets it.
 			 */
 			readonly pictures?: readonly string[];
+			/**
+			 * Where it is looked up (and resumed): a Workspace, or a folder
+			 * that is not open, by its path.
+			 */
 			readonly workspace?: string;
-			/** The folder it is looked up (and resumed) in, open or not. */
-			readonly folder?: string;
 			readonly profile?: string;
 			readonly name?: string;
 			/**
@@ -443,8 +450,11 @@ export type TellCommand =
 			readonly words: readonly string[];
 			/** What a `-` in the words read from stdin (`term type|paste <p> -`). */
 			readonly stdin?: string;
-			/** The backend's name for the pane the asking `devhub` runs in (`self`). */
-			readonly self?: string;
+			/**
+			 * The asking `devhub`'s controlling terminal: the pane whose PTY's
+			 * terminal it is, is `self`.
+			 */
+			readonly tty?: string;
 			/** Where the asking `devhub` ran: a new terminal's folder, unless `--cwd` says. */
 			readonly cwd?: string;
 	  }
@@ -480,6 +490,15 @@ export type TellCommand =
 	  }
 	| { readonly verb: "secrets-list" }
 	| { readonly verb: "secrets-delete"; readonly name: string }
+	/**
+	 * A Workspace's ファイル送信 (`model/browserFiles.ts`): said, or set to
+	 * `ask` (毎回選ぶ) or `agent` (エージェントに任せる). The person's.
+	 */
+	| {
+			readonly verb: "file-sending";
+			readonly sending?: "ask" | "agent";
+			readonly workspace?: string;
+	  }
 	/**
 	 * Extensions (`docs/editor-extensions.md`, "Packaging, versions,
 	 * updates"): `list` the configured and bundled ones, `update` asks GitHub
@@ -538,7 +557,7 @@ export type TellCommand =
 	  }
 	| {
 			/**
-			 * `bug "TITLE" [--body -] [--blocking] [--task T]`
+			 * `bug new "TITLE" [--body -] [--blocking] [--task T]`
 			 * (`docs/orchestrator.md`, "Bug reports"): DevHub is wrong — no
 			 * draft, no screening. Separate unless `--blocking`.
 			 */
@@ -548,6 +567,16 @@ export type TellCommand =
 			readonly blocking: boolean;
 			/** The task it came from: the caller's own when absent. */
 			readonly task?: number;
+	  }
+	| {
+			/** `bug list [--task T]`: the open bug reports, a line each. */
+			readonly verb: "bug-list";
+			readonly task?: number;
+	  }
+	| {
+			/** `bug show N`: one open bug report, whole. */
+			readonly verb: "bug-show";
+			readonly id: number;
 	  }
 	| {
 			/** `bug separate N [--reason R]`: a blocking report moved to a task of its own. */
@@ -602,7 +631,7 @@ export type TellCommand =
 	| {
 			/**
 			 * The screening leader turn's verdict on a member's escalation
-			 * (`docs/orchestrator.md`, "Screening: the leader's turn"):
+			 * (`docs/orchestrator.md`, "Screening: the screener, then the leader"):
 			 * released as written, sent back, or answered by the leader
 			 * (`--text`: its words for the member).
 			 */
@@ -749,8 +778,14 @@ export type TellCommand =
 	  }
 	| { readonly verb: "task-gate-remove"; readonly id: number }
 	| {
-			/** `task link T <url>`: a pull request GitHub relates to T's Issue. */
+			/** `task link T <url>`: a pull request of T's work, on its record. */
 			readonly verb: "task-link";
+			readonly id: number;
+			readonly url: string;
+	  }
+	| {
+			/** `task unlink T <url>`: a pull request taken off T's record. */
+			readonly verb: "task-unlink";
 			readonly id: number;
 			readonly url: string;
 	  }
@@ -816,6 +851,8 @@ export type TellCommand =
 			readonly verb: "orchestrator-mode";
 			readonly mode?: "full" | "saving" | "off";
 	  }
+	/** 「一括再確認」: every escalation an agent raised re-checked, and the plan reviewed. */
+	| { readonly verb: "orchestrator-recheck" }
 	/** The forks: waiting, running, the last few that ended. */
 	| { readonly verb: "orchestrator-forks"; readonly json?: true }
 	/** Drop waiting deliveries (or a failed one held): `forks drop`. */
@@ -871,6 +908,9 @@ const PANE_USAGE = [
 		]),
 	),
 ].join("\n");
+
+const BUG_LIST_HELP = `the open bug reports, a line each (${BUG_REPORT_IS}; questions to the master are escalation list)`;
+const ESCALATION_LIST_HELP = `the pending escalations (${ESCALATION_IS}; reports that DevHub is wrong are bug list)`;
 
 export const TELL_USAGE = `devhub --tell — ask the running DevHub to do what its window does.
 
@@ -1032,6 +1072,15 @@ agents
                                    refused in any other Workspace; DevHub
                                    names nothing itself). The person may
                                    give both for a main checkout too.
+                                   <w> may be the path of a folder that is
+                                   not open: a clone's main checkout takes
+                                   --branch and --worktree-name the same way
+                                   (the worktree is made and opened, not the
+                                   clone); any other folder is opened as a
+                                   workspace, unselected and unfocused, and
+                                   the agent starts there. The answer says
+                                   what was opened. The person is asked to
+                                   trust a folder at the start, as always.
                                    --model runs it on that model in place of
                                    any --model in the profile's arguments
                                    (Claude profiles only; an alias or a full
@@ -1109,7 +1158,7 @@ agents
                                    it, and its terminal moves to the editor
   agent restart <a>                Restart Session, as the row menu does
                                    (an agent cannot stop or restart itself)
-  sessions [--workspace <w> | --folder <path> | --all] [--profile <p>]
+  sessions [--workspace <w> | --all] [--profile <p>]
            [--limit <n>] [--meta KEY=VALUE]...
                                    earlier Claude/Codex sessions to resume, as
                                    the agent picker lists them: id, profile,
@@ -1119,8 +1168,9 @@ agents
                                    running it now, and the metadata of the
                                    agent that ran it, kept after it is
                                    stopped or closed (default: your
-                                   workspace, 20). --folder: a folder that
-                                   need not be open; --all: every folder's on
+                                   workspace, 20). <w> may also be the path
+                                   of a folder that is not open (see <w>
+                                   below); --all: every folder's on
                                    this machine, newest first (each CLI's
                                    newest 50 are read). --meta keeps only the
                                    sessions carrying every pair
@@ -1131,7 +1181,7 @@ agents
                                    session an agent runs is that agent's.
                                    Kept for the 500 most recently changed
                                    sessions, 180 days each
-  agent resume <session> [--workspace <w> | --folder <path>] [--profile <p>]
+  agent resume <session> [--workspace <w>] [--profile <p>]
                [--name <n>] [--prompt <text>|-] [--model <m>]
   agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
                                    bring back the latest agent bound to a
@@ -1153,13 +1203,14 @@ agents
                                    worktree (opened, or checked out again);
                                    a folder that is not open is opened as a
                                    workspace, unselected and unfocused.
-                                   --workspace / --folder is where it is
-                                   looked up (default: yours, then every
+                                   --workspace is where it is looked up: a
+                                   workspace, or the path of a folder that
+                                   is not open (default: yours, then every
                                    folder's as 'sessions --all' lists them;
                                    a fact of where you run, not a setting).
                                    When more than one folder could take it,
                                    nothing is opened and they are listed:
-                                   give --folder. --profile is required only
+                                   give --workspace <path>. --profile is required only
                                    when two profiles run the session's CLI.
                                    Always GUI: there is no --tui here. The
                                    new agent gets the session's metadata and
@@ -1290,6 +1341,14 @@ app
                                    never printed: devhub --tell secrets set
                                    anthropic-api-key < key.txt
   secrets list                     the names in the store, never a value
+  file-sending [ask|agent] [--workspace <w>]
+                                   the person only: whether a file an Agent
+                                   names for a page in the workspace's
+                                   browser is sent as you approve each time
+                                   (ask, 毎回選ぶ: the default at every
+                                   start) or as the Agent says, from inside
+                                   the workspace's folder only (agent,
+                                   エージェントに任せる); no word says it
   secrets delete <name>            take one out of the store
   extensions list                  the installed extensions: version, state,
                                    enabled, problems
@@ -1327,7 +1386,13 @@ app
 
 <w> is a workspace id, its folder, its name, "scratch", or "orchestrator"
 (the orchestrator's folder, the Orchestrator row's workspace). A folder is a
-folder on the machine devhub runs on: on an SSH host, the host's.
+folder on the machine devhub runs on: on an SSH host, the host's. Spelled
+as a path (/x, ./x, ../x, ~/x) it is only ever a folder: the workspace that
+has it open, and for 'agent new', 'sessions' and 'agent resume' that folder
+itself when none has (agent new opens it, unselected and unfocused, or makes
+the worktree of --branch from it when it is a clone's main checkout, the
+clone itself left unopened). Every other command acts on an open workspace
+and says to open the folder first ('workspace open <path>').
 <a> is an agent id (or a unique prefix of one) or its name. <session> is a
 session id from 'sessions' (or a unique prefix of one).
 
@@ -1455,9 +1520,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    "deferred" — or that has no card at
                                    all. A gate on a task no longer
                                    blocked is removed by DevHub, and so is
-                                   one with checks-*:/lane-left:, a changed:
-                                   on what became the task's own card, or a
-                                   --by loop (logged and notified); a task
+                                   one with checks-*:/lane-left: or a
+                                   --by loop (logged and notified). Do not
+                                   wait with changed: on the task's own
+                                   Issue or pull request for a change you
+                                   or its member will make: that is work,
+                                   not a wait, and the gate opens on your
+                                   own push or comment; a task
                                    blocked with no gate raises
                                    wait_unrecorded to the leader.
                                    --by is required (a time alone is the
@@ -1489,12 +1558,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    an id. sure runs it as asked, checked
                                    again now; only the agent given the id,
                                    once, before its turn ends
-  task link <t> <pr>               a pull request GitHub relates to the
-                                   task's Issue (it closes the Issue, or is
-                                   linked under its Development), attached
-                                   now; DevHub attaches them by itself as it
-                                   reads the Issue. Nothing else is linked:
-                                   no other Issue, no other URL, no label
+  task link <t> <pr>               a pull request of the task's work,
+                                   attached to the task: this is what makes
+                                   it the task's (DevHub also attaches the
+                                   ones GitHub relates to its Issue as it
+                                   reads it). Nothing else is linked: no
+                                   other Issue, no other URL, no label
+  task unlink <t> <pr>             a pull request taken off the task
   task bind <t> <a>... | task unbind <t> <a>
                                    the agents working on it (an agent is on
                                    one open task: binding moves it)
@@ -1547,8 +1617,12 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                  [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
                  [--link <url>[=<label>]]...
 ${helpColumn(`ask the master about your task: ${askHow("en")}. With neither it records nothing, whatever the answer; every answer goes to the leader. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. The work done is task done's; --to-master is a decoy`)}
-  bug <title> [--body <text>|-] [--blocking] [--task <t>]
+  bug new <title> [--body <text>|-] [--blocking] [--task <t>]
 ${helpColumn("DevHub is wrong (a システム通知 that is not true, a command that should work and does not): a bug report, raised at once, no draft and no screening; go on with your work. Separate by default: a task of its own, naming yours. --blocking: you cannot go on until it is fixed — your task waits for the master. --task: the task it came from (the leader's; a member's is its own); needed only with --blocking, the task it holds")}
+  bug list [--task <t>]
+${helpColumn(BUG_LIST_HELP)}
+  bug show <n>                     one open bug report, whole: its task,
+                                   its words, the master's buttons
   bug edit <n> [--title <t>] [--body <text>|-]
 ${helpColumn("revise an open bug report's words into a better one (anyone may: its raiser, another agent, the leader, the person): it stays standing as it was, the same number; the master sees the new words, and the words it had are kept on it with who revised it and when")}
   bug separate <n> [--reason <r>]
@@ -1566,11 +1640,11 @@ ${helpColumn("a blocking bug report moved to a task of its own (anyone may): the
                                    answer is for, required on a task with
                                    agents
   escalation reraise <id> [--add <text>|-] [--body <text>|-] [--title <t>]
-${helpColumn("raise a withdrawn escalation again (the hour, the member running, sent back): everything it carried is kept (kind, step or event, title, body, buttons, recommendation, links, attachments, contact); --add appends to its body, --body and --title replace that field whole (--body is the full new text, not what changed). It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
+${helpColumn("raise a withdrawn escalation again (the person's re-check, the member running, sent back): everything it carried is kept (kind, step or event, title, body, buttons, recommendation, links, attachments, contact); --add appends to its body, --body and --title replace that field whole (--body is the full new text, not what changed). It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
   escalation show <id> [--body]    the question (--body: Markdown only)
   escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
                 [--cause <kind>]
-${helpColumn(`every pending one of every kind, its state shown (screening: waiting for the leader's screening turn, on no board yet) unless --state (draft: raised, not shown until its raiser's turn ends); --kind: ${ESCALATION_KINDS.join(", ")}; --cause: raised in that kind of delivery (gate.check, timer.review_plan, router, unknown …); each shows 起票のきっかけ`)}
+${helpColumn(`${ESCALATION_LIST_HELP}: every pending one of every kind, its state shown (screening: waiting for the leader's screening turn, on no board yet) unless --state (draft: raised, not shown until its raiser's turn ends); --kind: ${ESCALATION_KINDS.join(", ")}; --cause: raised in that kind of delivery (gate.check, timer.review_plan, router, unknown …); each shows 起票のきっかけ`)}
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
                 [--kind answer|correction|instruction|bug_report] [--last <n>]
                                    the master's decisions, newest first:
@@ -1626,6 +1700,12 @@ ${helpColumn("--title, --body, --add: your draft amended as reraise amends (only
   orchestrator pause | resume      mode off / mode full: off sends only the
                                    person's words and keeps nothing for
                                    later; turning on says what still stands
+  orchestrator recheck             back to work: withdraw every escalation
+                                   an agent raised in its own words and
+                                   tell its raiser to look again (raise it
+                                   again only if still needed), and send
+                                   the plan review now; the board's
+                                   一括再確認 does the same
   orchestrator forks [--json]      the forks of its session for each delivery:
                                    waiting, running, the last few that
                                    ended (failed ones say why)
@@ -1833,23 +1913,15 @@ function metaPairs(flags: Flags): readonly AgentMetaPair[] | undefined {
 
 const NO_FLAGS: FlagSpec = { values: [], switches: [] };
 
-/** `--workspace W`, `--folder PATH` (and `--all`, where given): one at most. */
+/** `--workspace W` (and `--all`, where given): one at most. */
 function oneWhere(
 	flags: Flags,
 	all: boolean,
-): { workspace: string | undefined; folder: string | undefined } {
+): { workspace: string | undefined } {
 	const workspace = one(flags, "--workspace");
-	const folder = one(flags, "--folder");
-	const given = [
-		...(workspace === undefined ? [] : ["--workspace"]),
-		...(folder === undefined ? [] : ["--folder"]),
-		...(all ? ["--all"] : []),
-	];
-	if (given.length > 1)
-		throw new Refusal(
-			`${given.join(" and ")} name different places: give one.`,
-		);
-	return { workspace, folder };
+	if (workspace !== undefined && all)
+		throw new Refusal("--workspace and --all name different places: give one.");
+	return { workspace };
 }
 
 /**
@@ -2080,7 +2152,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 			return parseSessionMeta(rest);
 		case "sessions": {
 			const flags = readFlags(args.slice(1), {
-				values: ["--workspace", "--folder", "--profile", "--limit", "--meta"],
+				values: ["--workspace", "--profile", "--limit", "--meta"],
 				switches: ["--all"],
 			});
 			positionals(flags, []);
@@ -2202,6 +2274,25 @@ function parseVerb(args: readonly string[]): TellCommand {
 						`secrets takes set <name>, list or delete <name>; not ${String(what)}.`,
 					);
 			}
+		}
+		case "file-sending": {
+			const flags = readFlags(args.slice(1), {
+				values: ["--workspace"],
+				switches: [],
+			});
+			if (flags.positional.length > 1)
+				throw new Refusal(`unexpected ${JSON.stringify(flags.positional[1])}.`);
+			const sending = flags.positional[0];
+			if (sending !== undefined && sending !== "ask" && sending !== "agent")
+				throw new Refusal(
+					`file-sending takes ask (毎回選ぶ) or agent (エージェントに任せる); not ${sending}.`,
+				);
+			const workspace = one(flags, "--workspace");
+			return {
+				verb: "file-sending",
+				...(sending === undefined ? {} : { sending }),
+				...(workspace === undefined ? {} : { workspace }),
+			};
 		}
 		case "extensions": {
 			const what = args[1];
@@ -2649,7 +2740,7 @@ export function splitLink(value: string): {
 
 /** `task new --link`: gone (`docs/orchestrator.md`, "One controlling Issue"). */
 const TASK_NEW_LINK_GONE =
-	"task new --link is gone: a task is made for one Issue, its controlling Issue — task new --title … --issue <Issue URL> — or for none (work before its Issue). Its pull requests are the ones GitHub relates to that Issue, attached by DevHub; nothing else is linked (no other URLs, no labels). Nothing was made.";
+	"task new --link is gone: a task is made for one Issue, its controlling Issue — task new --title … --issue <Issue URL> — or for none (work before its Issue). Its pull requests are attached with task link (DevHub also attaches the ones GitHub relates to that Issue); nothing else is linked (no other URLs, no labels). Nothing was made.";
 
 function linkFlags(flags: Flags): {
 	readonly links: readonly string[];
@@ -2723,22 +2814,41 @@ function refuseRetiredRaise(flags: Flags): void {
 	);
 }
 
-/** `bug <title> …`, `bug edit <n>` and `bug separate <n>` (`docs/orchestrator.md`, "Bug reports"). */
+/** The verbs of `bug`, as every record noun has them: `new`, `list`, `show`, and its own. */
+const BUG_VERBS = "new|list|show|edit|separate";
+
+/** A bug report's number, as `bug show|edit|separate` take it. */
+function bugId(verb: string, id: string | undefined): number {
+	const n = Number(id);
+	if (!Number.isInteger(n) || n < 1)
+		throw new Refusal(
+			`bug ${verb} takes a report's number, not ${JSON.stringify(id)} (bug list shows them).`,
+		);
+	return n;
+}
+
+/** `bug new|list|show|edit|separate` (`docs/orchestrator.md`, "Bug reports"). */
 function parseBug(
 	sub: string | undefined,
 	rest: readonly string[],
 ): TellCommand {
+	if (sub === "list") {
+		const flags = readFlags(rest, { values: ["--task"], switches: [] });
+		positionals(flags, []);
+		return { verb: "bug-list", ...defined({ task: taskFlag(flags) }) };
+	}
+	if (sub === "show") {
+		const flags = readFlags(rest, { values: [], switches: [] });
+		const [id] = positionals(flags, ["<n>"]);
+		return { verb: "bug-show", id: bugId("show", id) };
+	}
 	if (sub === "edit") {
 		const flags = readFlags(rest, {
 			values: ["--title", "--body"],
 			switches: [],
 		});
 		const [id] = positionals(flags, ["<n>"]);
-		const n = Number(id);
-		if (!Number.isInteger(n) || n < 1)
-			throw new Refusal(
-				`bug edit takes a report's number, not ${JSON.stringify(id)}.`,
-			);
+		const n = bugId("edit", id);
 		const title = one(flags, "--title");
 		const body = one(flags, "--body");
 		if (title === undefined && body === undefined)
@@ -2750,27 +2860,30 @@ function parseBug(
 	if (sub === "separate") {
 		const flags = readFlags(rest, { values: ["--reason"], switches: [] });
 		const [id] = positionals(flags, ["<n>"]);
-		const n = Number(id);
-		if (!Number.isInteger(n) || n < 1)
-			throw new Refusal(
-				`bug separate takes a report's number, not ${JSON.stringify(id)}.`,
-			);
+		const n = bugId("separate", id);
 		return {
 			verb: "bug-separate",
 			id: n,
 			...defined({ reason: one(flags, "--reason") }),
 		};
 	}
+	// Every record is made with `new`, as a task and an escalation are: a
+	// bare `bug "<title>"` is gone, said to whoever wrote one with what to
+	// write. `bug` alone names no retired form: it wants its verb.
+	if (sub !== "new")
+		throw new Refusal(
+			`bug takes a verb (${BUG_VERBS})${sub === undefined ? "" : `, not ${JSON.stringify(sub)}`}: raise a report with devhub --tell bug new "<what DevHub got wrong>" [--body -] [--blocking]${sub === undefined ? "" : ' (bug "<title>" without new is gone)'}; see the open ones with bug list. ${BUG_REPORT_IS}; ${ESCALATION_IS} (escalation new, escalation list).`,
+		);
 	// The title is a word like any other (`readFlags`): an option's shape is
 	// never one.
-	const flags = readFlags([...(sub === undefined ? [] : [sub]), ...rest], {
+	const flags = readFlags(rest, {
 		values: ["--body", "--task"],
 		switches: ["--blocking"],
 	});
 	const [title] = flags.positional;
 	if (title === undefined || title.trim() === "")
 		throw new Refusal(
-			'bug takes the report\'s title: devhub --tell bug "<what DevHub got wrong>" [--body -] [--blocking].',
+			'bug new takes the report\'s title: devhub --tell bug new "<what DevHub got wrong>" [--body -] [--blocking].',
 		);
 	positionals(flags, ["<title>"]);
 	return {
@@ -2815,7 +2928,7 @@ function parseEscalation(
 			if (title === undefined) throw new Refusal("--title is required.");
 			if (task === undefined)
 				throw new Refusal(
-					"--task is required: an escalation is about a task (a member's is its own task). That DevHub is wrong is no escalation: devhub --tell bug <title>.",
+					"--task is required: an escalation is about a task (a member's is its own task). That DevHub is wrong is no escalation: devhub --tell bug new <title>.",
 				);
 			const event = one(flags, "--event");
 			const pr = one(flags, "--pr");
@@ -2958,7 +3071,7 @@ function parseEscalation(
 		}
 		case "recheck":
 			throw new Refusal(
-				"escalation recheck is gone: DevHub withdraws a report when its premise moves (its task delivered to its member again, its workflow step changed, the task closed) or once it is an hour old, and tells whoever raised it to look again. Withdrawn and still stuck: raise it again (escalation reraise ID) with what has changed.",
+				"escalation recheck is gone: DevHub withdraws an escalation when its member runs, when its task closes, or when the person re-checks them all (orchestrator recheck), and tells whoever raised it to look again. Withdrawn and still stuck: raise it again (escalation reraise ID) with what has changed.",
 			);
 		case "withdraw": {
 			const flags = readFlags(rest, { values: ["--note"], switches: [] });
@@ -3272,12 +3385,12 @@ function parseTask(
 			});
 			if (flags.values.has("--under") || flags.values.has("--not-under"))
 				throw new Refusal(
-					"task link --under / --not-under are gone: a task's pull requests are its one Issue's, the ones GitHub relates to it (a closing reference, or a Development link), and there is nothing to place. A pull request under another Issue belongs to that Issue's task. Nothing was linked.",
+					"task link --under / --not-under are gone: a task's pull requests are its one Issue's, and there is nothing to place. A pull request under another Issue belongs to that Issue's task. Nothing was linked.",
 				);
 			const [id, ...urls] = flags.positional;
 			if (urls.length !== 1)
 				throw new Refusal(
-					"task link takes <task> <pull request>: one pull request GitHub relates to the task's Issue.",
+					"task link takes <task> <pull request>: one pull request of the task's work.",
 				);
 			const { url, label } = splitLink(urls[0]!);
 			if (label !== undefined)
@@ -3286,10 +3399,14 @@ function parseTask(
 				);
 			return { verb: "task-link", id: taskId(id), url };
 		}
-		case "unlink":
-			throw new Refusal(
-				"task unlink is gone: a task's Issue is set when it is made and never changes, and its pull requests are the ones GitHub relates to that Issue — DevHub attaches and detaches them as it reads GitHub. To take a pull request off, remove its closing reference (Fixes #n) or its Development link on GitHub; work that is not this Issue's is a task of its own (task new --issue). Nothing was changed.",
-			);
+		case "unlink": {
+			const [id, ...urls] = readFlags(rest, NO_FLAGS).positional;
+			if (urls.length !== 1)
+				throw new Refusal(
+					"task unlink takes <task> <pull request>: one pull request of the task's, taken off it.",
+				);
+			return { verb: "task-unlink", id: taskId(id), url: urls[0]! };
+		}
 		case "bind": {
 			const [id, ...agents] = readFlags(rest, NO_FLAGS).positional;
 			if (agents.length === 0)
@@ -3526,6 +3643,7 @@ function parseOrchestrator(
 		case "restart":
 		case "pause":
 		case "resume":
+		case "recheck":
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: `orchestrator-${sub}` };
 		case "request":
@@ -3786,14 +3904,7 @@ function parseAgent(
 		}
 		case "resume": {
 			const flags = readFlags(rest, {
-				values: [
-					"--workspace",
-					"--folder",
-					"--profile",
-					"--name",
-					"--prompt",
-					"--model",
-				],
+				values: ["--workspace", "--profile", "--name", "--prompt", "--model"],
 				switches: [],
 			});
 			const [session] = positionals(flags, ["<session|agent|subject>"]);

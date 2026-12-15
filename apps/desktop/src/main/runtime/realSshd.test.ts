@@ -26,6 +26,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
+	realpath,
 	rm,
 	writeFile,
 } from "node:fs/promises";
@@ -53,6 +54,13 @@ import {
 	sshClientReady,
 } from "./sshClient.js";
 import { readTailscaleCheck } from "./tailscaleCheck.js";
+import { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { socketName } from "../terminal/ports.js";
+import { controlArgv } from "../terminal/attachments.js";
+import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
+import { TmuxMachineStream } from "../pty/tmux/machineStream.js";
+import { PTY_SESSION } from "../pty/tmux/names.js";
+import { bundledTmux } from "../terminal/bundledTmux.js";
 
 const SSHD = "/usr/sbin/sshd";
 const SSH = bundledSshPath();
@@ -355,6 +363,130 @@ describe.runIf(BUNDLED)("DevHub's own ssh, against a real sshd", () => {
 		expect(runtime.reading().lastFailure).toBeUndefined();
 		const after = await run(wrapper, [...options, "-O", "check", "real"]);
 		expect(after.code).toBe(255);
+	}, 60_000);
+
+	// The PTY server on a host (`docs/remote-ssh.md`): its tmux driven over
+	// this ssh, and the machine's stream one control client on an ssh
+	// session's pipes, as `machineWatch.ts` opens it.
+	it("runs the PTY server on a host: a PTY spawned, typed to, read, streamed and killed over ssh", async () => {
+		const tmux = bundledTmux();
+		if (tmux === undefined)
+			throw new Error("no bundled tmux to run on the host");
+		const wrapper = await client("pty", hosts());
+		const { runtime: host } = runtimeOver(wrapper, "real");
+		const environment = await host.environment();
+		const root = await realpath(await mkdtemp(join(scratch, "pty-root-")));
+		const socket = `dhsshpty${String(process.pid)}`;
+		const runtime = new TmuxTerminalRuntime({
+			owner: "0123456789abcdef0123456789abcdef",
+			named: () => ({ workspaces: new Set(), agents: new Set() }),
+			context: { home: await host.home(), environment },
+			tmux: { kind: "resolved", value: { path: tmux, basename: "tmux" } },
+			// This run's socket directory, on the host as here
+			// (`test/tmuxSockets.ts`): the server's socket goes with the run.
+			tmuxEnvironment: { TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? "" },
+			shell: { path: "/bin/sh", basename: "sh" },
+			tmuxArgs: [],
+			effectiveSocketName: socketName(socket),
+			timeoutMs: 20_000,
+			scratchDirectory: root,
+			host,
+		});
+		const server = new TmuxPtyServer(runtime);
+		try {
+			await server.spawn({
+				id: "rssh00001",
+				owner: { kind: "terminal" },
+				workspaceId: "550e8400-e29b-41d4-a716-446655440000",
+				root,
+				command: {
+					file: "/bin/sh",
+					args: ["-c", 'while read line; do echo "heard: $line"; done'],
+					env: {},
+				},
+				keepAfterExit: false,
+			});
+			const listed = await server.list();
+			expect(listed.ptys.map((one) => [one.id, one.kind, one.cwd])).toEqual([
+				["rssh00001", "terminal", root],
+			]);
+
+			const plan = runtime.ptyPlan({
+				file: runtime.tmuxPath(),
+				args: controlArgv(runtime.attachArgv(`=${PTY_SESSION}`)),
+				pipes: true,
+				cwd: runtime.contextHome,
+				cols: 80,
+				rows: 24,
+				pixelWidth: 0,
+				pixelHeight: 0,
+				env: { ...runtime.tmuxEnv() },
+			});
+			if (plan === undefined) throw new Error("no plan for the host's stream");
+			const child = spawn(plan.launch.file, [...plan.launch.args], {
+				cwd: plan.launch.cwd,
+				env: plan.launch.env as NodeJS.ProcessEnv,
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+			const anomalies: string[] = [];
+			const stream = new TmuxMachineStream({
+				process: {
+					write: (text) => child.stdin.write(text),
+					onData: (listener) =>
+						child.stdout.on("data", (chunk: Buffer) =>
+							listener(new Uint8Array(chunk)),
+						),
+					onExit: (listener) =>
+						child.on("exit", (code) => listener(code ?? undefined)),
+					kill: () => child.kill(),
+				},
+				ended: () => undefined,
+				anomaly: (text) => anomalies.push(text),
+			});
+			try {
+				let seen = "";
+				const watched = await stream.watch("rssh00001", (event) => {
+					if (event.kind === "output")
+						seen += new TextDecoder().decode(event.bytes);
+				});
+				stream.input("rssh00001", { kind: "text", text: "over ssh\r" });
+				const started = Date.now();
+				while (!seen.includes("heard: over ssh")) {
+					if (Date.now() - started > 10_000)
+						throw new Error(`no echo over the host's stream; saw ${seen}`);
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+				expect((await server.text("rssh00001", "screen")).screen).toContain(
+					"heard: over ssh",
+				);
+				watched.dispose();
+				await server.kill("rssh00001");
+				expect((await server.list()).ptys).toEqual([]);
+				expect(anomalies).toEqual([]);
+			} finally {
+				child.kill();
+				plan.ended();
+			}
+		} finally {
+			// tmux leaves its socket file however its server ends; the run's
+			// directory must be empty after it (`test/tmuxSockets.ts`).
+			await runtime.runTmux(
+				socketName(socket),
+				["kill-server"],
+				root,
+				new CancellationToken(),
+				OperationDeadline.in(20_000),
+			);
+			await rm(
+				join(
+					process.env.TMUX_TMPDIR ?? "",
+					`tmux-${String(process.getuid?.() ?? 0)}`,
+					socket,
+				),
+				{ force: true },
+			);
+			await host.dispose();
+		}
 	}, 60_000);
 
 	it("carries a host's banner to stderr, where the Tailscale check is read", async () => {

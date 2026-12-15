@@ -54,11 +54,8 @@ const tree = [
   row("c"),
 ];
 
-function page(
-  regions: readonly PageNode[] = [files(tree)],
-  placement: "editor" | "side" = "editor",
-) {
-  return renderPage(initialPage(placement), regions);
+function page(regions: readonly PageNode[] = [files(tree)]) {
+  return renderPage(initialPage(), regions);
 }
 
 describe("the page's keys", () => {
@@ -129,71 +126,54 @@ describe("the page's keys", () => {
   });
 
   it("reads an action's key in the Editor's notation (<Space> is the space typed), and refuses one that is no key", () => {
-    const s = page(
-      [
-        files([row("a")], {
-          actions: [
-            { name: "viewed", label: "Viewed", key: "<Space>" },
-            { name: "typo", label: "Typo", key: "<Ecs>" },
-          ],
-        }),
-      ],
-      "side",
-    );
+    const s = page([
+      files([row("a")], {
+        actions: [
+          { name: "viewed", label: "Viewed", key: "<Space>" },
+          { name: "typo", label: "Typo", key: "<Ecs>" },
+        ],
+      }),
+    ]);
     expect(keys(s, [" "]).effects).toEqual([
       { type: "action", name: "viewed", item: { node: "files", row: "a" } },
     ]);
     expect(refusedActions(s)).toEqual(["typo (<Ecs>)"]);
     // A toolbar's button is pressed by the space typed too.
-    const bar = page(
-      [
-        {
-          type: "toolbar",
-          id: "bar",
-          items: [{ kind: "button", action: "go", label: "Go" }],
-        },
-      ],
-      "side",
-    );
+    const bar = page([
+      {
+        type: "toolbar",
+        id: "bar",
+        items: [{ kind: "button", action: "go", label: "Go" }],
+      },
+    ]);
     expect(keys(bar, [" "]).effects).toEqual([
       { type: "action", name: "go", item: { node: "bar" } },
     ]);
   });
 
-  it("leaves CTRL-W and : to the Editor around it, and q is the page's own, and gives them to the page in the side area", () => {
+  it("gives CTRL-W, : and q to the page: the panes' keys are DevHub's chords", () => {
     const actions = [
       { name: "quit", label: "Quit", key: "q" },
       { name: "split", label: "Split", key: "<C-w>" },
       { name: "colon", label: "Colon", key: ":" },
       { name: "leave", label: "Leave", key: "<Esc>" },
     ];
-    const editor = page([files([row("a")], { actions })]);
-    // An action may not take the Editor's keys, nor <Esc>: refused, and said.
-    expect(keys(editor, ["q"]).effects).toEqual([
-      { type: "action", name: "quit", item: { node: "files", row: "a" } },
-    ]);
-    expect(keys(editor, ["<C-w>"]).effects).toEqual([
-      { type: "engine", key: "<C-w>" },
-    ]);
-    expect(refusedActions(editor)).toEqual([
-      "split (<C-w>)",
-      "colon (:)",
-      "leave (<Esc>)",
-    ]);
-    const sided = page([files([row("a")], { actions })], "side");
-    expect(keys(sided, ["q"]).effects).toEqual([
-      { type: "action", name: "quit", item: { node: "files", row: "a" } },
-    ]);
-    expect(keys(sided, ["<Esc>"]).effects).toEqual([]);
-    expect(refusedActions(sided)).toEqual(["leave (<Esc>)"]);
+    const s = page([files([row("a")], { actions })]);
+    for (const [key, name] of [
+      ["q", "quit"],
+      ["<C-w>", "split"],
+      [":", "colon"],
+    ] as const)
+      expect(keys(s, [key]).effects).toEqual([
+        { type: "action", name, item: { node: "files", row: "a" } },
+      ]);
+    // `<Esc>` alone is refused: it leaves a field and a filter.
+    expect(keys(s, ["<Esc>"]).effects).toEqual([]);
+    expect(refusedActions(s)).toEqual(["leave (<Esc>)"]);
     const plain = page();
-    expect(keys(plain, [":"]).effects).toEqual([{ type: "engine", key: ":" }]);
-    expect(keys(plain, ["<C-w>"]).effects).toEqual([
-      { type: "engine", key: "<C-w>" },
-    ]);
-    const side = page(undefined, "side");
-    expect(keys(side, ["q"]).beep).toBe(true);
-    expect(keys(side, [":"]).effects).toEqual([]);
+    expect(keys(plain, ["q"]).beep).toBe(true);
+    expect(keys(plain, [":"]).effects).toEqual([]);
+    expect(keys(plain, ["<C-w>"]).effects).toEqual([]);
   });
 
   it("filters with /, keeping the rows a match is under", () => {
@@ -422,19 +402,25 @@ describe("sections, menus, toolbars and g?", () => {
       detail: "x",
     });
     expect(asked.question.choices.map((c) => c.label)).toContain("絞り込み");
-    expect(asked.question.choices.map((c) => c.label)).toContain(
+    expect(asked.question.choices.map((c) => c.label)).not.toContain(
       "エディタのキー",
     );
   });
 
-  it("refuses a toolbar key the Editor keeps", () => {
-    const refused = page([
+  it("gives a toolbar the keys an Editor kept, and refuses <Esc>", () => {
+    const s = page([
       {
         type: "toolbar",
-        items: [{ kind: "button", action: "a", label: "A", key: ":" }],
+        items: [
+          { kind: "button", action: "a", label: "A", key: ":" },
+          { kind: "button", action: "b", label: "B", key: "<Esc>" },
+        ],
       },
     ]);
-    expect(refusedActions(refused)).toEqual(["a (:)"]);
+    expect(refusedActions(s)).toEqual(["b (<Esc>)"]);
+    expect(keys(s, [":"]).effects).toEqual([
+      { type: "action", name: "a", item: { node: undefined } },
+    ]);
   });
 
   it("an empty region's buttons take keys too", () => {
@@ -660,6 +646,18 @@ describe("a code or diff view's keys (XT9, XV1)", () => {
     expect(keys(inCode, ["<S-Tab>"]).state.region).toBe("file");
   });
 
+  it("gives <Tab> to a side by side diff (its other side); <S-Tab> leaves it", () => {
+    const twoSided: PageNode = { ...diff, layout: "sideBySide" };
+    const inDiff = keys(page([files(tree), twoSided, code]), ["<Tab>"]).state;
+    expect(inDiff.region).toBe("file");
+    const step = pageKey(inDiff, "<Tab>");
+    expect(step.state.region).toBe("file");
+    expect(step.effects).toEqual([
+      { type: "view", region: "file", key: "<Tab>" },
+    ]);
+    expect(keys(inDiff, ["<S-Tab>"]).state.region).toBe("files");
+  });
+
   it("lists a view's own keys on g?, then the page's around it", () => {
     const s = keys(page([files(tree), diff]), ["<Tab>"]).state;
     const question = helpQuestion(s, [{ label: "Comment", detail: "c" }]);
@@ -667,7 +665,6 @@ describe("a code or diff view's keys (XT9, XV1)", () => {
       "c",
       "<D-c>",
       "<Tab> <S-Tab>",
-      "<C-w> :",
     ]);
   });
 });
@@ -679,16 +676,13 @@ describe("a web frame's region (XT14)", () => {
     source: { served: "f1", path: "index.html" },
   };
 
-  it("is entered by <CR>, not by being the region; the Editor's keys stay the Editor's", () => {
+  it("is entered by <CR>, not by being the region", () => {
     const s = keys(page([files(tree), frame]), ["<Tab>"]).state;
     expect(s.region).toBe("vis");
     expect(pageKey(s, "<CR>").effects).toEqual([
       { type: "frame", region: "vis" },
     ]);
     expect(pageKey(s, "j").beep).toBe(true);
-    expect(pageKey(s, "<C-w>").effects).toEqual([
-      { type: "engine", key: "<C-w>" },
-    ]);
     expect(keys(s, ["<Tab>"]).state.region).toBe("files");
   });
 });

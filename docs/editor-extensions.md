@@ -70,9 +70,9 @@ The rules of DevHub hold throughout:
 | What a part may read                  | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities))                                                                                                                                                                                                                                                                       |
 | Shared code                           | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library))                                                                                                                                                                                                                                                                                                                                                              |
 | WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                                                                                                     |
-| Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, a pane of its own in its Workspace's layout tree. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                                                                                                |
 | What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                                                                                                    |
-| When its UI is shown                  | When the person says: a page's tab is always in the right area, or only once opened by its command, per extension in `settings.toml` (`page = "always" \| "on_demand"`); a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                                                                                                              |
+| When its UI is shown                  | When the person says: a page is opened by its command (`show_page:<owner/repo>`), as a pane right of the focused one, and closed as that pane is; a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                                                                                                                                     |
 | Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                                                                                                   |
 | Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
@@ -433,8 +433,8 @@ starting`), and a tooltip of each server, its state, its host and its
 - **Hosts follow the Workspace, not the page.** `ExtensionHosts.sync(open,
 active)` (`main/extensionHosts/hosts.ts`), called from
   `AppController.publishLayoutState` with every open Workspace (not
-  closing) and the active ones: `model.selectedWorkspaceId()` and the
-  Orchestrator's Editor tab's Workspace. A Workspace opened has its hosts
+  closing) and the active one, `model.selectedWorkspaceId()` (the
+  Orchestrator row's own Workspace on that row). A Workspace opened has its hosts
   (and the UI host) started; one closed has them ended. A host started
   with no Editor page keeps its end of the page port unstarted
   (`Run.pageEnd`, queued as a port is) and hands it, with each host's
@@ -1471,7 +1471,7 @@ server is named … here`. New rows: `host/configuration`, `lsp/info`,
   `$/progress`), off, a warning (`none`, a part's warning), an error
   (`failed`, a part's error); the language item warns while something
   keeps servers away. The words are the tooltip's and `:lsp info`'s, which
-  a press on the item opens (`docs/design-language.md`, "Status bar and the message line").
+  a press on the item opens (`docs/design-language.md`, "Status line").
 
 - **Settings reach every host at once.** A change of
   `[editor.language_servers]` (or of the extensions) is sent to every
@@ -2463,7 +2463,7 @@ library](#the-standard-library)). The manifest:
   "name": "docker",
   "title": "Docker",
   "version": "1.2.0",
-  "apiVersion": 3,
+  "apiVersion": 4,
   "activation": ["startup", "language:rust"],
   "command": {
     "palette": [{ "id": "open", "title": "Docker: Show Containers" }]
@@ -2517,11 +2517,11 @@ Notes on the manifest:
     `command.ex` starts with an upper-case letter (a Vim user command);
   - `command.part` names the part that registers the subcommands, the one
     `command` activates (default: the `ui` part, else the first part);
-  - `page.placement` is `side` (default) or `editor`; `editor` needs the
-    manifest's top-level `"editor": true`, an Editor extension, else it
-    is refused. There is no `chord`: a page is the command
-    `show_page:<owner/repo>`, bound by the person. A
-    page needs a `ui` part with `page`, and `page` needs a page;
+  - `page` is `{ title, icon? }`. It says no placement: a page has one,
+    a pane of its own, and `page.placement` is refused with that reason
+    (`docs/decisions/layout.md`). There is no `chord`: a page is the
+    command `show_page:<owner/repo>`, bound by the person. A page needs a
+    `ui` part with `page`, and `page` needs a page;
   - `node` (`machine`/`toolchain` only) is `{ fs: { read, write }, exec,
 worker, net }`, its paths absolute or starting with `${root}` or
     `${extension}` (no other variable), a program a bare name or such a
@@ -2598,6 +2598,50 @@ for API M`. One installed before is not run, and that is said (in the
   (`github:statiolake/devhub#<tag>&path:/packages/extension-api`), not
   from npm, for its types and tests; at run time the hosts provide it.
 
+#### API 3 → 4: what an extension author changes
+
+API 4 is the extension API after pages became panes of a Workspace's
+layout tree (`docs/decisions/layout.md`, Step 4). A version written for
+API 3 is not run and not installed; Settings ▸ Extensions labels it
+「API が古い」 and says, once, 「<owner/repo> <tag> は拡張 API 3 向けです。この
+DevHub は API 4 です。API 4 向けの版に上げてください。」 (one written for a newer
+API: 「API が新しい」, and to update DevHub). 「破損」 is only what is on disk
+and cannot be read as it was installed. A release for API 4 changes:
+
+1. **`manifest.json`: `"apiVersion": 4`**, and `@devhub/api` taken at a
+   DevHub tag that has API 4 (`devhub.d.ts` says `apiVersion: 4`).
+2. **`page.placement` is gone.** Remove the key (it is refused, naming
+   the fix). A page has one placement: a pane of its own in the
+   Workspace's layout tree, opened right of the focused pane by
+   `show_page:<owner/repo>`, by the extension's own ex command, or by
+   `ctx.pages.show(workspace)`. The person moves, resizes, zooms and
+   closes it as any pane; closing the pane does not end the extension.
+3. **`Page.placement` is gone from the API.** Code that read
+   `page.placement` (`"editor" | "side"`) must not: there is one place.
+4. **A page that was an Editor split (`placement: "editor"`, an Editor
+   extension: copilot's `:Copilot`)** is its pane now. Keep the ex
+   command (`command.ex`, an Editor extension's) and have it call
+   `ctx.pages.show(workspace)` for the Workspace it runs in; the page
+   opens in a pane right of the focused one (the Editor's window, when
+   the command was typed there), and `onOpen` is told as before.
+5. **A page that follows the Editor's file (swagger-viewer's preview)**
+   reads it as before: `ctx.ui.active()` and
+   `ctx.ui.onDidChangeActive(fn)` (`ui.read`) say the file the person is
+   in, whichever pane the page is in. Nothing about where the page is
+   changes what it reads.
+6. **`ctx.commands.register(id, run, complete?)` is
+   `register(id, run, options?)`**: a third argument that was the
+   completion function is now `{ complete }`, and `title` says the
+   command in one line for the command line's completion and `--help`.
+7. **No `when` and no file kinds**: `files`, `page.when` and a palette
+   entry's `when` are refused; remove them (what is shown is the
+   person's).
+
+Nothing else changed: no capability was added, removed or renamed, the
+`std` modules are as they were, and `ctx.settings.get(name, at?)`,
+`ctx.settings.set`, `ctx.languages.ignoreNotifications` are additions an
+API 3 extension did not use.
+
 ### Settings
 
 ```toml
@@ -2605,7 +2649,6 @@ for API M`. One installed before is not run, and that is said (in the
 version = "v1.2.0"                        # a release tag; required: there is no "latest"
 enabled = true
 secrets = { token = "docker-hub-token" }  # slot → a name in DevHub's secret store
-page = "on_demand"                        # its right-area tab: "always" (absent) or "on_demand"
 
 [extensions."statiolake/docker.devhub".hosts]   # per-host grants for remote parts (Capabilities)
 "build-box" = ["clipboard.read"]                # the machine part on the SSH host build-box
@@ -2765,7 +2808,7 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   `.vscode/settings.json` as what DevHub does not read; in the two TOML
   files as a key it does not take).
 - **Out of `settings.toml`.** `[editor.language_servers.<name>] settings`
-  is refused on load (`unknown_key`, the hint naming
+  is refused on load (`retired_key`, the sentence naming
   `editor-settings.toml` and its spelling), never read: one fact in one
   place, and no shim. What says how a server is run stays there:
   `command`, `package`, `version`, `languages`, `root_markers`,
@@ -3388,9 +3431,8 @@ its palette entries carry no condition: a manifest with `files` (file
 kinds), `page.when` or a palette entry's `when` is refused at install,
 saying to remove it.
 
-- **Why.** Whether a tab is in the right area is the person's choice,
-  made once per extension in `settings.toml` (`page`, [Settings](#settings);
-  [Placements](#placements-the-right-area-and-the-editor)). Activation is a
+- **Why.** Whether a page is shown is the person's choice: they open it in
+  a pane, and close it there. Activation is a
   tool for the cost of starting a part, not for what is shown: a page that
   is never opened starts nothing. Deciding by the Workspace's files would
   mean walking and watching every Workspace's tree for every extension's
@@ -3693,7 +3735,7 @@ no dependencies, not a pnpm workspace member: an extension takes it at a
 DevHub tag), its `exports` `.` → `devhub.d.ts` and `./std/*` →
 `std/<module>/index.ts` (XS1's layout). The d.ts:
 
-- **Its only values are `apiVersion` (`2`) and `PermissionError`**
+- **Its only values are `apiVersion` (`4`) and `PermissionError`**
   (`capability`, and `hostsLine` for a remote part: the line under
   `[extensions."o/r".hosts]` that would grant it); the hosts and the UI
   part runner provide them at run time (XT3, XT4). Everything else is
@@ -3757,9 +3799,9 @@ commands are palette entries (below).
   id (`Broker.ask`; `Subscription` gained `args` and `workspace`, the
   `publish` filter sees both). An unknown id is refused naming the ids
   registered; the part's own failure is the error, in its words.
-  `:Name` alone opens its Editor page (`showPage`, `editorPages.ts`;
-  a side page is refused, it is a tab of the right area) or, with no
-  page, is refused with the list of subcommands.
+  `:Name` alone opens its page in a pane right of the focused one (or
+  brings the pane that shows it), or, with no page, is refused with the
+  list of subcommands.
 - **Completion.** `ExSpec.complete` gained `"extension"` (`CompletionSite`
   `command`/`before`, `CompletionSource.extension`, `extensionKey`,
   `extensionNeeded`): the first word completes to the registered ids, the
@@ -3892,17 +3934,18 @@ UI services and UI state.
   Workspace must be in `reach`, as for `agents.beside`) is the browser's
   comment picker for one element (`BrowserComments.pickFor`;
   [`browser.md`](browser.md), "Comments on a page", "For an extension"):
-  the Workspace's right area shown on ブラウザ, the drawer saying the
+  the tab in front brought to its pane, the drawer saying the
   extension's name with Cancel, and the first click answered, named in
   DevHub's isolated world; Esc, Cancel, the drawer's own picking, another
   pick and the tab in front changing answer `null` (`undefined` to the
   part). Refused with the reason: no web page in front, a tab in a secret
   container, an element that cannot be named. No picture is taken and
   nothing is added to the drawer or pinned: the comment is the extension's,
-  in its own list. The area stays on ブラウザ; the extension shows its
-  page again with `pages.show` (its side tab drawn anew, so what was picked
-  is kept in the part, not in the frame). `workspace.terminal.run` opens a window in
-  the Workspace's tmux session (`openWorkspaceWindow`): `in: "machine"`
+  in its own list. The tab's pane keeps the keys; the extension shows its
+  page again with `pages.show` (its pane's page drawn anew if it was
+  closed, so what was picked is kept in the part, not in the frame). `workspace.terminal.run` opens a tab of
+  the Workspace's terminal, a page of its layout (`docs/decisions/layout.md`,
+  step 3), labelled `title` until the program sets its own: `in: "machine"`
   (default) runs `argv` in the folder; `in: "toolchain"` with a container
   runs it as `docker exec -it -u … -w <folder> <id> argv…`
   (`containerRunWindow`), without one is the machine. Never a shell string.
@@ -4284,41 +4327,24 @@ them, and never installs one.
 
 ### The page
 
-**Where.** A page has one of two placements, by the manifest's
-`page.placement`:
+**Where.** A page has one placement: a pane of its own, a page of its
+Workspace's layout tree (`docs/decisions/layout.md`), beside the
+Workspace's terminals, Agents and Editor windows. Its subject is the
+extension: one page per extension in a Workspace. It is not owned by its
+place: it has one live place, and any other place of it is a dimmed
+placeholder that takes it back when focused.
 
-- `side` (the default): a view of the right area's activity bar beside a
-  full Agent, next to ターミナル, ブラウザ and エディタ (`model/sideArea.ts`),
-  with its title and a badge (`page.setBadge`, as the Review tab carries
-  the number still to view). The Review extension is the first;
-- `editor`, for an Editor extension only (`"editor": true`): a buffer of
-  kind `page`, below.
+The page is the command `show_page:<owner/repo>` (or an Editor
+extension's `:{Ex}` with no arguments): it focuses the place the page
+has, or, with none, opens it right of the focused pane, with the keys.
+Closing its pane (`pane close`, `:q` is the Editor's) leaves the page
+open in its Workspace, its part still running, listed in the pane picker
+until it is opened again. There is no default key and no manifest chord:
+the person binds the command in `[[keybindings]]` (`docs/keybindings.md`).
 
-Either way the page is the command `show_page:<owner/repo>`: it shows
-the page, or switches to it, and never hides it: hiding is the right
-area's toggle (`toggle_side_area`), as for every tab (`show_terminal`,
-`show_browser`, `show_editor`). Hidden is not closed. An `always` page (the default)
-has no close; an `on_demand` one (`[extensions."owner/repo"] page`) has
-no tab until the command opens it, then a close and the command
-`close_page:<owner/repo>` ([Pages as an activity bar](#pages-as-an-activity-bar)).
-There is no default key and no manifest chord: the person binds the
-commands in `[[keybindings]]` (`docs/keybindings.md`).
-
-In both, the page is drawn by the same renderer and key model, and
-`onDidShow`/`onDidHide` tell the part when it is on screen (to follow or
-poll only then).
-
-An `editor` page is a buffer of kind `page`
-(`BufferEntry.page: { extension }`, a kind `BufferEntry.kind` reserved) in
-a Workspace's Editor. The `ui` part draws it for that Workspace
-(`pages.onOpen(page, workspace)`). The command `show_page:<owner/repo>` (or an Editor
-extension's `:{Ex}` with no arguments) opens it beside the current
-window, in a vertical split right of it, as the Markdown preview opens,
-and the current window keeps the keys; a window of the tab page already
-showing it is used, and nothing moves. It can also be `:tabnew`'d, `:b`'d or `CTRL-W`'d like any
-buffer. The session keeps it, and after a restart it is drawn again
-("Starting…" until the part answers). A page about DevHub as a whole is
-still shown in some Editor, a `page` buffer in whichever Editor opens it.
+`onDidShow`/`onDidHide` tell the part when its pane is on screen (to
+follow or poll only then); `page.setBadge` is kept for the part, and
+drawn where the page's pane is named.
 
 **What.** The `ui` part sends whole trees (`page.render(tree)`), and the
 page diffs them. A node is data: its actions are names that come back as
@@ -4352,14 +4378,12 @@ as FT1's tree is (`page/main.tsx`), with the pure model in
 - `i` enters a field, and `<Esc>` leaves it;
 - in a `codeView` or `diffView`, the Editor's own keys, read-only
   ([Code in a page](#code-in-a-page));
-- `CTRL-W` and `:` are the Editor's; `q` is the page's own key (no macro
-  recording on a page, and no close).
+- `CTRL-W`, `:` and `q` are the page's own keys: there is no Editor
+  around it, and the panes' keys are DevHub's `Cmd+Q` chords.
 
-An extension's keys may not take `CTRL-W`, `:` or `<Esc>`. The registry's
-checks apply to a page's keymap too: no key twice, prefix free. In the
-`side` placement there is no Editor around the page: `CTRL-W` and `:`
-are free for the page there, `Cmd+Q` chords stay DevHub's, and `<Tab>`
-walks the toolbar as the Review tab's does today.
+An extension's keys may not take `<Esc>` (it leaves a field and a
+filter). The registry's checks apply to a page's keymap too: no key
+twice, prefix free.
 
 **Web frames.** A `frame` is a sandboxed iframe
 (`sandbox="allow-scripts allow-same-origin"`, a CSP with no network)
@@ -4378,7 +4402,7 @@ DevHub prepends a frame script to each HTML file. It:
 
 - gives the theme's CSS variables;
 - carries `frame.post`/`onMessage`;
-- returns `<C-w>` and `<Esc><Esc>` to the Editor. While focused, the frame
+- returns `<Esc><Esc>` to the Editor. While focused, the frame
   takes every other key, as the Neovim era's `keyboard = 'content'` did;
 - says to the page every error the frame's scripts throw or reject and do
   not handle themselves (`preventDefault` on the `error` or
@@ -4390,7 +4414,7 @@ DevHub prepends a frame script to each HTML file. It:
 - **The messages** (`src/ipc/extensionBroker.ts`). A page's _surface_ is
   the Editor page (its port to the UI host, peer `page`) or a Workspace's
   right area (a new peer, `{ kind: "side", workspace }`, its own port to
-  the UI host: `startSidePages` from `side.html`'s preload, main's
+  the UI host: `startPageHostPages` from `side.html`'s preload, main's
   `ExtensionHosts.attachSide`, made again when the UI host restarts). The
   surface → the broker: `page/open` (`{ extension, pageId, placement }`, a
   long wait: a part starting) and `page/event` (`action` with `name` and
@@ -4439,7 +4463,7 @@ DevHub prepends a frame script to each HTML file. It:
   shown (`onDidShow`). `PageHosts` gains the `ui` option (each new end to
   the UI host).
 - **`side` placement.** `SideTab` gains `` `page:${repository}` ``
-  (`model/sideArea.ts`, persisted as `side_tab`); `SideWire.pages` lists
+  (`model/sideArea.ts`, persisted as `side_tab`); `PageHostWire.pages` lists
   each configured side page (`SidePageWire`: title) after DevHub's
   tabs. The area opens every side page while it lives (its badge is on the
   strip), shows the one in front and gives it the keys (all of them: no
@@ -4468,7 +4492,7 @@ DevHub prepends a frame script to each HTML file. It:
   waiting meanwhile (`ExtensionPage.asking`) and does the chosen
   choice's effect; cancel and an `unavailable` row do nothing. The surface's
   `ask` is the Editor's `askEditor` (the controller sets it) or, new, the
-  right area's `SideBridge.askPage` (`CHANNELS.askSidePage`, answered in
+  right area's `PageHostBridge.askPage` (`CHANNELS.askPageHostPage`, answered in
   `appController` through the shell's picker; `askRequest` of
   `editorHost.ts` is exported for it and now carries `unavailable`).
 - **Row menu.** `m` and `<S-F10>` on a row with a `menu`: one choice per
@@ -4540,7 +4564,7 @@ DevHub prepends a frame script to each HTML file. It:
 
 - **Placements.** The views are drawn the same in the right area (the
   `side` placement, the one extension pages have
-  ([Pages as an activity bar](#pages-as-an-activity-bar)), checked first in Electron with a
+  ([A page is a pane](#a-page-is-a-pane)), checked first in Electron with a
   real `ui` part) and in an Editor's `page` window (kept working as XT6
   built it, for Editor extensions).
 - **The views** (`editor/page/extensionPage/`). `CodeView.tsx` and
@@ -4584,8 +4608,8 @@ DevHub prepends a frame script to each HTML file. It:
   textarea: it takes the keys when a new composer id comes (its zone
   scrolled into sight first: Monaco draws only the zones in sight) and on
   `i` in the view (effect `compose`); its text is reported on leaving
-  (`<Esc>`, a blur) as `onAction(change, { node, field })`; `<D-CR>`,
-  `<C-CR>` or the submit's key submit (the text reported first), the
+  (`<Esc>`, a blur) as `onAction(change, { node, field })`; `<D-CR>`
+  or the submit's key submit (the text reported first), the
   cancel's key cancels, each with `{ node, field }`; its keys never reach
   Monaco's keybinding service (a native listener stops them).
 - **Keys** (`model.ts`): a view region takes the keys by `<Tab>`; in it
@@ -4595,84 +4619,31 @@ DevHub prepends a frame script to each HTML file. It:
   so the copy event's text agrees, or the area's bridge), `i` is `compose`,
   and every other key beeps. **Read-only Vim, the cursor, and the view's
   `actions` (bound and given `view`) are XV1's.** The right area's
-  `SidePage` now takes keys in the capture phase (`onKeyDownCapture`,
+  `PageHostPage` now takes keys in the capture phase (`onKeyDownCapture`,
   stopped), so a view's Monaco, focused by a click, never hears one.
 - **The theme in both placements** (`monaco/theme.ts`, new): `THEME_NAME`
   and `wearEditorTheme` (Monaco's theme, the root's properties, the font,
   `useEditorTheme` for the views), moved out of `controller.ts`/`main.tsx`.
-  `SideBridge` gains `onEditorTheme` (the same `getEditorTheme`/
+  `PageHostBridge` gains `onEditorTheme` (the same `getEditorTheme`/
   `editorThemeChanged` channels) and `writeClipboard`; main's
   `EditorHost.publishTheme` tells the right areas too
-  (`EditorHostPorts.sidePages`). The area imports `monaco/theme.ts` (and so
+  (`EditorHostPorts.pageHostPages`). The area imports `monaco/theme.ts` (and so
   Monaco) once it has a side page.
 - **Sizing**: a view's region and Monaco's host are sized by the page
   (`flex: 1 1 0`, `overflow: hidden`), never by Monaco's own size, and a
   zone is laid out on the frame after its content resized: either way round
   Chromium says "ResizeObserver loop".
 
-#### Pages as an activity bar
+#### A page is a pane
 
-Pages as an activity bar, with no default keys. Whether a page's tab is
-there is the person's, per extension: `[extensions."owner/repo"] page`.
-
-- **Presence** (`model/config.ts`: `PagePresence`, `pagePresence`;
-  `AppController.sidePages`). `always` (absent: `always`, so no tab
-  vanishes): the tab is in every Workspace's right area and has no close;
-  the extension still starts only when the tab is first in front (the area
-  opens a page then, `useSidePages`). `on_demand`: no tab until
-  `show_page:<owner/repo>` (or the part's `pages.show`) opens it in that
-  Workspace; then its tab has a close (`SidePageWire.closable`, the tab's
-  ✕ and a middle click: the area's `close-page` action) and the command
-  `close_page:<owner/repo>` closes it, bindable and in the command line (`Page:
-Close <title>`) while it is open in the Workspace in view
-  (`AppController.closePage`). Closing it while it is in front shows
-  ターミナル; the page's part runs on under the usual lifecycle. Which
-  `on_demand` pages are open is kept per Workspace in memory
-  (`openedPages`): after a restart such a page has no tab until it is
-  opened again, and a stored `side_tab` naming it draws ターミナル (the
-  stored tab is kept, `BrowserHostPorts.sideTab`). `close_page` of an
-  `always` page, or of one not open, is refused saying why. An Editor
-  page is a buffer, shown by its command and closed as a window (`:q`),
-  so `page` on an extension whose page is placed in the Editor, or that
-  has none, is a settings diagnostic (`checkPagePresence`). Settings ▸
-  Extensions shows and sets it for each installed extension with a right-area
-  page.
-- **The command.** `show_page:<owner/repo>` and `close_page:<owner/repo>`
-  (`model/commands.ts`: `PageCommandId`, `isPageCommandId`,
-  `pageCommandId`, `pageCommand`; `BoundCommandId` = `CommandId | PageCommandId`,
-  what `KeyBinding`, the router's `run` and `runCommand` carry). It is not
-  in `COMMANDS` (installs make them): the person binds it in
-  `[[keybindings]]` by text, and `checkKeybindings` (`model/keybindings.ts`)
-  accepts the id by its shape, so a repeated key or a bad id is a problem as
-  for any binding. A chord whose extension has no page (not installed, off)
-  raises an error when pressed. The command line names each enabled extension's
-  page as `Page: <title>` (`commandLineEntries({ pages })`); the
-  Settings window's keyboard list and `--tell commands` stay the static
-  registry (left).
-- **Where.** `runCommand` sends it to the Workspace in view, as
-  エディタ's chord goes (`ChordHost.showPage(workspaceId, repository)`;
-  `AppController.showPage`), shown where every Workspace page is
-  (`showWorkspacePage`, `routePage`): beside its Agent, or in the
-  Workspace's own view when it has none. It shows and never hides (hiding is
-  `toggle_side_area`, which keeps the page and its part). A `side` page:
-  its tab shown or switched to (`showSideArea`). An `editor` page: the
-  エディタ tab is shown and the Editor shows the split (`openPage`):
-  `CHANNELS.editorShowPage` (`EditorShowPageWire`, `EditorHost.showPage`,
-  `bridge.onEditorShowPage`). An Editor not ready to hear it says so as an
-  error. The command was `toggle_page:` before, which hid the page on
-  screen; no alias is kept.
-- **The manifest.** `page.chord` is gone (an unknown key is refused as any
-  is); top-level `"editor": true` marks an Editor extension, and
-  `page.placement: "editor"` is refused without it (`page.placement`),
-  so the placement defaults to `side`, not `editor`. `devhub.d.ts`
-  documents it. `SidePageWire.chord` is gone and the tab's title is its name.
-- **Removed.** `pageChordProblem`, `pageChords`, `PageChordBinding`,
-  `ChordLayout.pages`, `InstallEnvironment`/`ExtensionServiceOptions`'
-  `chords`, the router's `page` decision.
-- **Keys.** `q` is no longer an engine key on a page window (`ENGINE_KEYS`
-  is `CTRL-W` and `:`); a page's action may bind it. `:q` is the engine's
-  window close like any window's: it is not a page command, and the page
-  part runs on.
+A page is a pane of the layout tree (`docs/decisions/layout.md`), its
+subject the extension: `show_page:<owner/repo>` (or an Editor extension's
+`:{Ex}`) opens it right of the focused pane, or shows the one there is,
+and it closes as any pane does (`main/pane/extensionPages.ts`,
+`TreeLayout.show`, `shell/pageHost/PageHostPages.tsx` `ExtensionPageFrame`). The keys
+in it are the page's own, `CTRL-W`, `:` and `q` included. The setting
+`[extensions."owner/repo"] page` and the manifest's `page.placement` are
+refused, naming the fix.
 
 #### A view's keys: the view mode
 
@@ -4832,7 +4803,7 @@ Web frames, as "Web frames" above says, with these facts settled:
   `frameAnswer` from that page alone; 45 s, then an error), and an unknown
   token is a 404; a token unregistered (or its page gone) has what its
   origin stored cleared (`session.clearStorageData({ origin })`), as no
-  frame will have that origin again. `EditorBridge.frames` and `SideBridge.frames`
+  frame will have that origin again. `EditorBridge.frames` and `PageHostBridge.frames`
   (`preload/bridge.ts`, `webFramesBridge`); `PageSurface.useFrames(bridge)`
   answers main's reads. Every answer, a refusal too, carries `frameCsp`:
   `default-src 'none'`, scripts, styles, images, fonts and media from the
@@ -4847,7 +4818,7 @@ Web frames, as "Web frames" above says, with these facts settled:
   token that page registered). `editor.html`'s CSP gains
   `frame-src devhub-frame:`.
 - **The frame script** (`FRAME_SCRIPT`, after the HTML's doctype, so the
-  document keeps its mode, with the palette as `--devhub-canvas`,
+  document keeps its mode, with the palette as
   `--devhub-chrome`, `--devhub-surface`, `--devhub-primary`,
   `--devhub-accent`, `--devhub-accent-ink`, the four severities
   `--devhub-severity-error`, `-warning`, `-info`, `-hint`
@@ -4861,10 +4832,9 @@ Web frames, as "Web frames" above says, with these facts settled:
 - **Keys** (`Frame.tsx`, `model.ts`): a frame's region is entered by `<CR>`
   on it or a click, never by being the current region, so `<Esc><Esc>`
   out of it leaves the keys on the page. In the frame, a capture listener on
-  `window`, ahead of the frame's own: `<C-w>` goes back with the key
-  (`PageSurface.onLeaveFrame`: the Editor gives it to the engine, the right
-  area to the page); `<Esc>` is the frame's, and a second `<Esc>` with no
-  other key between goes back without reaching it. Every other key the
+  `window`, ahead of the frame's own: `<Esc>` is the frame's, and a second
+  `<Esc>` with no other key between goes back without reaching it
+  (`PageSurface.onLeaveFrame`). Every other key the
   page would see is the frame's while it has the focus (main's chords were
   not checked with a frame focused).
 - **A file that could not be had** is said over the frame ("This frame
@@ -4884,8 +4854,7 @@ Web frames, as "Web frames" above says, with these facts settled:
   file outside the directory a 404, another token's file and a local
   server refused by CSP, an image, a beacon and a navigation to that server
   never reaching it; `frame.post` answered; `<CR>` in, keys typed in it,
-  `<Esc><Esc>` and `<C-w>` out, neither the second `<Esc>` nor `<C-w>`
-  reaching it; an error its listener threw and a promise it rejected said
+  `<Esc><Esc>` out, the second `<Esc>` not reaching it; an error its listener threw and a promise it rejected said
   over it with their stacks (`app.js:<line>:<column>`, not "Script
   error."), one it handled (`preventDefault`) not, and Dismiss clearing
   them. Electron's `sendInputEvent` reaches the page's main frame
@@ -5000,6 +4969,7 @@ how each is granted:
 | `editor.read`         | `documents`, `read` of its Workspace's buffers                                                                                                                        | at approval | at approval    |
 | `editor.write`        | `open`, `edit`, `decorations`, `diagnostics`, `listBuffer` in its Workspace                                                                                           | at approval | at approval    |
 | `terminal`            | `terminal.run` in its Workspace's machine or toolchain                                                                                                                | at approval | at approval    |
+| `layout`              | `layout.pane`: the `pane` commands on the Workspace on screen (list, split, focus, move, zoom, close), as the person                                                  | at approval | at approval    |
 | `languages`           | its own declared servers                                                                                                                                              | at approval | at approval    |
 | `clipboard.write`     | write the Mac's clipboard                                                                                                                                             | at approval | at approval    |
 | `browser.open`        | open an `http`/`https` URL on the Mac                                                                                                                                 | at approval | at approval    |
@@ -5211,7 +5181,7 @@ placement, workspace]` (`WorkspaceInfo`), and a page's members carry
 ## The Review extension: the API's proving ground
 
 The first extension carved out was the built-in レビュー tab (`review.md`;
-it was `shell/side/ReviewTab.tsx`, `main/review/reviewHost.ts`,
+it was `shell/pageHost/ReviewTab.tsx`, `main/review/reviewHost.ts`,
 `model/review.ts`), before Pahcer and Docker. It is moved onto the
 extension API whole, and the in-tree tab is then removed: there is no
 coexistence. It is the API's proving ground: it uses only `@devhub/api`,
@@ -5324,7 +5294,7 @@ review-relay release built against it, and the person moves `version`
 (the settings window's Update) when they take it; an `apiVersion` that is
 not DevHub's is refused at install.
 
-**The in-tree tab is gone** (RV4): `shell/side/ReviewTab.tsx`,
+**The in-tree tab is gone** (RV4): `shell/pageHost/ReviewTab.tsx`,
 `main/review/*`, `model/review.ts` and the side pieces are removed, there
 is no coexistence, and `<userData>/review.json` is converted once
 (`main/extensions/reviewMigration.ts`; [`review.md`](review.md), "From the
@@ -5676,7 +5646,7 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   client (`LspPartHooks.status`) puts it in `LspServerInfo.status`, so the
   server's status item shows its tone as its icon (`data-state`,
   `data-tone`) and its text and detail in its tooltip, never in the bar
-  (`docs/design-language.md`, "Status bar and the message line").
+  (`docs/design-language.md`, "Status line").
 - **A click on a server's word**: a part's server may name one of its
   extension's `command.palette` ids as `statusCommand` (Copilot's
   `"statusCommand": "dashboard"`); main gives it to the host as a binding

@@ -10,10 +10,10 @@
   123   122  60000   0.0 /Users/me/.rustup/toolchains/stable/libexec/rust-analyzer-proc-macro-srv /Users/me/.rustup/toolchains/stable/libexec/rust-analyzer-proc-macro-srv
   124   121 380000   3.0 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Plugin).app/Contents/MacOS/DevHub Helper (Plugin) /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Plugin).app/Contents/MacOS/DevHub Helper (Plugin) --max-old-space-size=3072 /Applications/DevHub.app/Contents/Resources/app/extensions/node_modules/typescript/lib/tsserver.js --serverMode partialSemantic
   130   100  50000   0.1 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper.app/Contents/MacOS/DevHub Helper /Applications/DevHub.app/Contents/Frameworks/DevHub Helper.app/Contents/MacOS/DevHub Helper --type=utility --utility-sub-type=node.mojom.NodeService
-  131   130   4000   0.0 /opt/homebrew/bin/tmux tmux -L devhub attach-session -t ws-0123456789abcdef0123
+  131   130   4000   0.0 /opt/homebrew/bin/tmux tmux -L devhub -C attach-session -t devhub-pty
   140   100   9000   1.0 /usr/bin/git git status --porcelain=v2
   150   100   4000   0.0 /opt/homebrew/bin/tmux tmux -L devhub attach-session -t ag-a1
-  200     1  30000   0.4 /opt/homebrew/bin/tmux tmux -L devhub new-session -d -s scratch
+  200     1  30000   0.4 /opt/homebrew/bin/tmux tmux -L devhub new-session -d -s devhub-pty
   201   200   7000   0.0 /bin/zsh -zsh
   202   201 140000   0.8 /opt/homebrew/bin/nvim nvim --listen /tmp/devhub-nvim.sock
   210   200 520000  15.0 /Users/me/.local/bin/claude claude --resume 1234

@@ -121,8 +121,6 @@ export interface TerminalAdapter {
 	/** What a close confirmation should say about this workspace's terminals. */
 	inspect(workspaceId: WorkspaceId): Promise<{
 		readonly processes: ResourceInspection;
-		readonly panes: ResourceInspection;
-		readonly windows: ResourceInspection;
 	}>;
 }
 
@@ -163,12 +161,10 @@ export async function inspectWorkspaceResources(
 	const terminal = terminals();
 	const terminalInspection = terminal
 		? await terminal.inspect(workspaceId)
-		: { processes: CLEAN, panes: CLEAN, windows: CLEAN };
+		: { processes: CLEAN };
 	return {
 		agents,
 		terminalProcesses: terminalInspection.processes,
-		terminalPanes: terminalInspection.panes,
-		terminalWindows: terminalInspection.windows,
 		unsavedEditors,
 	};
 }

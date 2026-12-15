@@ -54,7 +54,7 @@ app), not a substitute for the full run.
   (`test/app/terminal-scroll.mjs`) against the source build, not a bundle,
   beside the smoke test, and then, on Linux, where the keys go after
   `devhub FILE` from a terminal that had them, or with them in an Agent's
-  composer and the right area put away (`test/app/cli-open-focus.mjs`:
+  composer (`test/app/cli-open-focus.mjs`:
   typed as X input with `xdotool`, so they go where the window and Chromium
   put the focus; statiolake/project-items#184), and then the window's
   document's renderer killed with an Agent's answer, an unsaved Editor change
@@ -62,7 +62,10 @@ app), not a substitute for the full run.
   again with all three, the terminal taking keys), and a launch that
   restores an Agent with a notice to say before the runtimes are up
   (`test/app/restored-agents-start.mjs`: it comes up and stays up, no
-  reconcile round asked before the Agent adapter is wired). The local `quit` stage runs after the suites, on
+  reconcile round asked before the Agent adapter is wired), and the title
+  bar's Back and Forward clicked for as long as each is enabled
+  (`test/app/history-back.mjs`: every press changes the place on screen).
+  The local `quit` stage runs after the suites, on
   its own: quitting DevHub while it is busy (`test/app/quit-fuzz.mjs`, five
   seeds: Agents starting, the Orchestrator and a fake GitHub, a terminal
   burst, `devhub` commands in flight, each quit by a signal, twice, after

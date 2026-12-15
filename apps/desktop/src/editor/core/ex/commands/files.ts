@@ -28,8 +28,8 @@ import {
   addUntitled,
   editBuffer,
 } from "../../../session/buffers";
+import { CONTAINER_PREFIX } from "../../../../model/editorSession";
 import {
-  CONTAINER_PREFIX,
   bufferName,
   bufferOf,
   currentWindow,
@@ -228,6 +228,7 @@ function write(ctx: ExContext, command: ExCommand): void {
 export const writeCommand = defineEx({
   name: "write",
   title: "ファイルに書き込む",
+  english: "Write to the file",
   abbrev: "w",
   range: true,
   bang: true,
@@ -244,6 +245,7 @@ export const writeCommand = defineEx({
 export const update = defineEx({
   name: "update",
   title: "変更があればファイルに書き込む",
+  english: "Write to the file if changed",
   abbrev: "up",
   range: true,
   bang: true,
@@ -261,6 +263,7 @@ export const update = defineEx({
 export const writeAll = defineEx({
   name: "wall",
   title: "変更のあるバッファをすべて書き込む",
+  english: "Write every changed buffer",
   abbrev: "wa",
   bang: true,
   bar: true,
@@ -292,6 +295,7 @@ export const writeAll = defineEx({
 export const saveAs = defineEx({
   name: "saveas",
   title: "別のファイルに書き込み、以後そのファイルを編集する",
+  english: "Write to another file and edit it from now on",
   abbrev: "sav",
   bang: true,
   bar: true,
@@ -327,6 +331,7 @@ export const saveAs = defineEx({
 export const read = defineEx({
   name: "read",
   title: "ファイルの内容を行の下に読み込む",
+  english: "Read a file's contents below the line",
   abbrev: "r",
   range: true,
   zero: true,
@@ -399,6 +404,7 @@ function reedit(ctx: ExContext, command: ExCommand, state: Session): void {
 export const edit = defineEx({
   name: "edit",
   title: "ファイルを開く（名前がなければ読み直す）",
+  english: "Open a file (no name: reload)",
   abbrev: "e",
   bang: true,
   bar: true,
@@ -428,6 +434,7 @@ export const edit = defineEx({
 export const enew = defineEx({
   name: "enew",
   title: "新しい空のバッファを開く",
+  english: "Open a new empty buffer",
   abbrev: "ene",
   bang: true,
   bar: true,

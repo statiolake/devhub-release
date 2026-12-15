@@ -21,16 +21,10 @@ const MAIN = fileURLToPath(new URL("..", import.meta.url));
  * says the same, file by file).
  */
 const NOT_YET_MOVED = [
-	// Step 3. The Task Manager's reading of the tmux server's own
-	// processes (the server, its clients, its panes), by type.
-	"diagnostics/taskTree.ts",
-	"shell/taskManagerReading.ts",
-	// Step 3. Workspace terminals as `ws-` sessions: made, attached, read
-	// for what runs before a quit, moved across a socket change.
+	// The composition root: it builds each machine's runtime and hands it to
+	// the PTY server (`TmuxPtyServer`) and the views, by type only. It stays
+	// until Step 4, which builds the PTY server per machine behind the port.
 	"shell/terminalWiring.ts",
-	// Step 3. The same, and the startup sweep, and the layout seam's host
-	// (`pane/tmuxLayout.ts`).
-	"shell/appController.ts",
 ];
 
 function sources(dir: string): string[] {

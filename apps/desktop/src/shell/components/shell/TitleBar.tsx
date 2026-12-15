@@ -47,15 +47,7 @@
  * Each is disabled when there is nowhere it would go, which the model answers
  * with the same rule the move itself obeys, skipped places and all.
  *
- * At the trailing end is the right area's button, the Sidebar's mirrored:
- * it shows and hides the area beside a full Agent — its Workspace's
- * terminal and browser (`model/sideArea.ts`) — and dispatches what
- * `Cmd+Q V` does. It is there whatever is selected, so the bar does not
- * reflow; it is disabled where there is no area to show (the workbench, a
- * split, the Orchestrator row, whose right half is the orchestrator's
- * conversation), and says so in its tooltip.
- *
- * Left of it is Keep awake: while pressed, the Mac does not idle into sleep,
+ * At the trailing end is Keep awake: while pressed, the Mac does not idle into sleep,
  * so Agents left running keep running (`main/shell/keepAwake.ts`). It is about
  * the machine, not about any place in the window, so it is always enabled.
  * It starts off at every launch.
@@ -76,6 +68,7 @@ import { useShellPage } from "../../ShellPageContext";
 import type { AppIntent } from "../../../ipc/appShell";
 import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
 import type { PopoverAnchorWire } from "../../../ipc/contract";
+import { Count, Lingers } from "../../motion";
 
 export interface TitleBarProps {
   /** Whether the Sidebar is a rail right now — what the button reports. */
@@ -84,10 +77,6 @@ export interface TitleBarProps {
   readonly canGoBack: boolean;
   /** Whether Forward would go anywhere. */
   readonly canGoForward: boolean;
-  /** Whether the right area is shown — what its button reports. */
-  readonly sideShown: boolean;
-  /** Whether a full Agent is selected, beside which the right area is drawn. */
-  readonly sideAvailable: boolean;
   /** Whether the Keep awake switch is on — what its button reports. */
   readonly keepAwake: boolean;
   /** Notifications in the history not seen yet: the bell's count. */
@@ -114,21 +103,6 @@ function SidebarMark() {
     >
       <rect x="2" y="3" width="12" height="10" rx="2" />
       <path d="M6.5 3v10" />
-    </svg>
-  );
-}
-
-/** The right area's mark: the sidebar mark, mirrored. */
-function SideAreaMark() {
-  return (
-    <svg
-      className="sidebar-glyph"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <rect x="2" y="3" width="12" height="10" rx="2" />
-      <path d="M9.5 3v10" />
     </svg>
   );
 }
@@ -266,8 +240,6 @@ export function TitleBar({
   sidebarCollapsed,
   canGoBack,
   canGoForward,
-  sideShown,
-  sideAvailable,
   keepAwake,
   unreadNotifications,
   onDispatch,
@@ -280,7 +252,7 @@ export function TitleBar({
       <div className="title-bar-leading">
         <button
           type="button"
-          className="title-bar-button"
+          className="mac-hit title-bar-button"
           aria-label="サイドバーの表示切替"
           aria-pressed={!sidebarCollapsed}
           title={displayKeys("サイドバーの表示切替 (Cmd+Q B)")}
@@ -292,7 +264,7 @@ export function TitleBar({
         </button>
         <button
           type="button"
-          className="title-bar-button"
+          className="mac-hit title-bar-button"
           aria-label="戻る"
           title={BACK_TITLE}
           disabled={!canGoBack}
@@ -304,7 +276,7 @@ export function TitleBar({
         </button>
         <button
           type="button"
-          className="title-bar-button"
+          className="mac-hit title-bar-button"
           aria-label="進む"
           title={FORWARD_TITLE}
           disabled={!canGoForward}
@@ -325,7 +297,7 @@ export function TitleBar({
       <div className="title-bar-trailing">
         <button
           type="button"
-          className="title-bar-button title-bar-notifications"
+          className="mac-hit title-bar-button title-bar-notifications"
           aria-label={notificationsTitle(unreadNotifications)}
           title={notificationsTitle(unreadNotifications)}
           {...(unreadNotifications > 0 ? { "data-unread": "" } : {})}
@@ -334,21 +306,26 @@ export function TitleBar({
           }}
         >
           <BellMark />
-          {unreadNotifications > 0 ? (
-            <span className="title-bar-notifications-count">
-              {unreadNotifications > 99 ? "99+" : String(unreadNotifications)}
-            </span>
-          ) : null}
+          <Lingers>
+            {unreadNotifications > 0 ? (
+              <Count
+                className="title-bar-notifications-count"
+                text={
+                  unreadNotifications > 99 ? "99+" : String(unreadNotifications)
+                }
+              />
+            ) : null}
+          </Lingers>
         </button>
         <button
           type="button"
-          className="title-bar-button title-bar-keep-awake"
-          aria-label="Awake"
+          className="mac-hit title-bar-button title-bar-keep-awake"
+          aria-label="スリープ防止"
           aria-pressed={keepAwake}
           title={
             keepAwake
-              ? "Awake ON: この Mac はアイドル時にスリープしない"
-              : "Awake OFF: この Mac はアイドル時にスリープすることがある"
+              ? "Awake on: この Mac はアイドル時にスリープしない"
+              : "Awake off: この Mac はアイドル時にスリープすることがある"
           }
           onClick={() => {
             onDispatch({ type: "keep_awake", on: !keepAwake });
@@ -360,29 +337,10 @@ export function TitleBar({
               toggling does not move the bar. */}
           <span className="title-bar-keep-awake-label">
             <span aria-hidden={keepAwake ? undefined : true} data-off="">
-              Awake OFF
+              Awake off
             </span>
-            <span aria-hidden={keepAwake ? true : undefined}>Awake ON</span>
+            <span aria-hidden={keepAwake ? true : undefined}>Awake on</span>
           </span>
-        </button>
-        <button
-          type="button"
-          className="title-bar-button"
-          aria-label="右エリアの表示切替"
-          aria-pressed={sideAvailable && sideShown}
-          disabled={!sideAvailable}
-          title={
-            sideAvailable
-              ? displayKeys(
-                  "右エリアの表示切替: ターミナルとブラウザ (Cmd+Q V)",
-                )
-              : "右エリアはエージェントの横で表示を切り替える。ワークスペース自体のビューでは常にページを表示"
-          }
-          onClick={() => {
-            onDispatch({ type: "side_area_shown", shown: !sideShown });
-          }}
-        >
-          <SideAreaMark />
         </button>
       </div>
     </header>

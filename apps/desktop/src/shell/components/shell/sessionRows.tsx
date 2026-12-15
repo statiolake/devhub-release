@@ -16,6 +16,7 @@ import type {
   SessionWorktreeWire,
 } from "../../../ipc/contract";
 import { toAppError } from "../../failure";
+import { lostWorktree, obstacleSaid } from "../../../model/resumeObstacle";
 
 /** How long the pointer or the arrows rest on a row before its preview is read. */
 const PREVIEW_DELAY_MS = 150;
@@ -67,10 +68,24 @@ export function worktreeLabel(worktree: SessionWorktreeWire): string {
   const branch = worktree.branch ?? "別のブランチ";
   return worktree.present
     ? `${branch}（ワークツリー ${folder}）`
-    : `${branch}（ワークツリー ${folder}、削除済み — 再作成）`;
+    : worktree.lost === undefined
+      ? `${branch}（ワークツリー ${folder}、削除済み — 再作成）`
+      : `${branch}（ワークツリー ${folder}、削除済み）`;
 }
 
-const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+/**
+ * A session whose worktree is gone and cannot be made again is listed, not
+ * offered: its row says what is in the way (`model/resumeObstacle.ts`).
+ */
+export function lostRow(session: PastSessionWire): {
+  readonly unavailable?: string;
+} {
+  const worktree = session.worktree;
+  if (worktree?.lost === undefined) return {};
+  return { unavailable: obstacleSaid(lostWorktree(worktree.lost, worktree)) };
+}
+
+const RELATIVE = new Intl.RelativeTimeFormat("ja", { numeric: "auto" });
 const UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
   ["year", 365 * 24 * 60 * 60 * 1000],
   ["month", 30 * 24 * 60 * 60 * 1000],
@@ -80,7 +95,7 @@ const UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
   ["minute", 60 * 1000],
 ];
 
-/** "3 hours ago", "yesterday", "just now": how long before `now` `at` was. */
+/** 「3 時間前」「昨日」「たった今」: how long before `now` `at` was, in the UI's language. */
 export function relativeTime(at: number, now: number): string {
   const elapsed = now - at;
   for (const [unit, length] of UNITS) {

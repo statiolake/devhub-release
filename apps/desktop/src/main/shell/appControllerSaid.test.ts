@@ -54,7 +54,8 @@ describe("a refusal the person's own act met", () => {
 		expect(published).toEqual([
 			expect.objectContaining({
 				summary: expect.stringContaining("Codex 1") as unknown,
-				detail: expect.stringContaining(
+				// The exception's words are copied, never the sentence.
+				technical: expect.stringContaining(
 					"a terminal Agent cannot be managed",
 				) as unknown,
 			}),
@@ -94,7 +95,9 @@ describe("a refusal the person's own act met", () => {
 		await settle();
 		expect(published).toEqual([
 			expect.objectContaining({
-				detail: expect.stringContaining("the workspace is closing") as unknown,
+				technical: expect.stringContaining(
+					"the workspace is closing",
+				) as unknown,
 			}),
 		]);
 	});
@@ -139,7 +142,9 @@ describe("a DevHub page reloaded because its renderer died or hung", () => {
 		app.pageReloaded("sidebar", "its renderer went (crashed, 11); reloaded");
 		app.pageReloaded("sidebar", "its renderer went (crashed, 11); reloaded");
 		app.pageReloaded("agents", "it did not respond for 30s; reloaded");
-		expect(published.map((one) => one.detail)).toEqual([
+		// A result, one line; which page and why are journaled.
+		expect(published.map((one) => one.level)).toEqual(["info", "info"]);
+		expect(published.map((one) => one.technical)).toEqual([
 			"sidebar: its renderer went (crashed, 11); reloaded",
 			"agents: it did not respond for 30s; reloaded",
 		]);

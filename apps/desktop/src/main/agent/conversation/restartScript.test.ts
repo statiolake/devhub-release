@@ -16,12 +16,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-	argvWords,
-	ENDING_SCRIPT,
-	PROCESS_START,
-	RESTART_SCRIPT,
-} from "./hostScript.js";
+import { argvWords, ENDING_SCRIPT, RESTART_SCRIPT } from "./hostScript.js";
+import { PROCESS_START } from "../../terminal/processTree.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(

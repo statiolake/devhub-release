@@ -196,8 +196,6 @@ export interface SettingsExtensionWire {
 	readonly enabled: boolean;
 	readonly secrets: Readonly<Record<string, string>>;
 	readonly hosts: Readonly<Record<string, readonly string[]>>;
-	/** `page`: `always` or `on_demand`; absent, `always`. */
-	readonly page?: "always" | "on_demand";
 }
 
 export interface SettingsConfigWire {
@@ -286,6 +284,8 @@ export interface SettingsConfigWire {
 		readonly model: string | undefined;
 		/** `effort`: its `--effort`. */
 		readonly effort: string | undefined;
+		/** `screener_model`: the screener's model. */
+		readonly screenerModel: string;
 		/** `env`: every orchestrator session's environment. */
 		readonly env: Readonly<Record<string, string>>;
 		/** `[orchestrator.purposes]`: the profiles of each purpose (`PURPOSES`, `model/orchestratorSettings.ts`), by priority. */
@@ -549,12 +549,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_project_directory"
 	| "invalid_resume_message"
 	| "invalid_orchestrator"
-	| "retired_orchestrator_profile"
-	| "retired_orchestrator_tiers"
-	| "retired_orchestrator_presentation"
-	| "retired_orchestrator_delivery"
-	| "retired_orchestrator_handler"
-	| "retired_orchestrator_review"
+	| "retired_key"
 	| "invalid_orchestrator_purpose"
 	| "invalid_orchestrator_text"
 	| "ambiguous_date_token"

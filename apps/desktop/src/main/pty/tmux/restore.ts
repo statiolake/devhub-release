@@ -11,6 +11,8 @@
  * wide characters, vim in the alternate screen, and less.
  */
 
+import type { PageFacts } from "../../../model/pageLabel.js";
+
 /** The pane's facts a restore needs, in the order `restoreSequence` reads them. */
 export const PANE_STATE_FIELDS: readonly string[] = [
 	"#{cursor_x}",
@@ -25,6 +27,11 @@ export const PANE_STATE_FIELDS: readonly string[] = [
 	"#{scroll_region_lower}",
 	"#{pane_width}",
 	"#{pane_height}",
+	// Not the restore's: what the pane is called (`model/pageLabel.ts`).
+	"#{pane_current_command}",
+	"#{pane_current_path}",
+	// Last: the one a program writes.
+	"#{pane_title}",
 ];
 
 /** Where in `PANE_STATE_FIELDS` a fact is. */
@@ -32,7 +39,23 @@ export const PANE_STATE = {
 	alternate: 3,
 	width: 10,
 	height: 11,
+	command: 12,
+	cwd: 13,
+	/** The title: this field and every one after it, joined again. */
+	title: 14,
 } as const;
+
+/** What the pane is called by, from `PANE_STATE_FIELDS`' answer split on `separator`. */
+export function factsOf(
+	fields: readonly string[],
+	separator: string,
+): PageFacts {
+	return {
+		command: fields[PANE_STATE.command] ?? "",
+		cwd: fields[PANE_STATE.cwd] ?? "",
+		title: fields.slice(PANE_STATE.title).join(separator),
+	};
+}
 
 /**
  * The bytes that put an engine where tmux's pane is: the captured lines (the

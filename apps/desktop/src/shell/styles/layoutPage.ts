@@ -68,6 +68,28 @@ export interface Painted {
   readonly column: readonly string[];
 }
 
+/** A shape under `[data-corners]`: its corners, and the shape it stands in. */
+export interface Cornered {
+  readonly name: string;
+  /** Top left, top right, bottom right, bottom left, in px. */
+  readonly radii: readonly [number, number, number, number];
+  readonly width: number;
+  readonly height: number;
+  /** It paints a ground, an edge or a shadow. */
+  readonly ground: boolean;
+  /** It is the one row or a hit target. */
+  readonly row: boolean;
+  /** The nearest rounded shape with a ground that holds it. */
+  readonly outer?: {
+    readonly name: string;
+    readonly radii: readonly [number, number, number, number];
+    /** Something from it up to `outer` clips what overflows. */
+    readonly clipped: boolean;
+    /** Per corner, as `radii`: how far in it is, across and down. */
+    readonly gaps: readonly (readonly [number, number])[];
+  };
+}
+
 export interface MeasuredSample {
   readonly name: string;
   readonly variants: Readonly<Record<string, Measured>>;
@@ -92,6 +114,8 @@ export async function layOut(
   readonly samples?: readonly MeasuredSample[];
   /** Each `[data-pixels=NAME]` element's middle row and column, painted. */
   readonly pixels?: Readonly<Record<string, Painted>>;
+  /** Each `[data-corners=NAME]` element's shapes. */
+  readonly corners?: Readonly<Record<string, readonly Cornered[]>>;
   readonly log: string;
 }> {
   const dir = LAYOUT_DIR;
@@ -145,6 +169,9 @@ export async function layOut(
   const painted = run.stdout
     .split("\n")
     .find((one) => one.startsWith("PIXELS "));
+  const cornered = run.stdout
+    .split("\n")
+    .find((one) => one.startsWith("CORNERS "));
   return {
     ...(painted === undefined
       ? {}
@@ -152,6 +179,14 @@ export async function layOut(
           pixels: JSON.parse(painted.slice("PIXELS ".length)) as Record<
             string,
             Painted
+          >,
+        }),
+    ...(cornered === undefined
+      ? {}
+      : {
+          corners: JSON.parse(cornered.slice("CORNERS ".length)) as Record<
+            string,
+            readonly Cornered[]
           >,
         }),
     ...(line === undefined

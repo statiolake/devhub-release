@@ -1,17 +1,15 @@
 /**
  * The LSP trace's window (`docs/editor-extensions.md` "The LSP trace"): the
  * session has one `lspTrace` buffer, made the first time it is asked for;
- * `showLspTrace` goes to the current tab page's window that shows it, or
- * opens one in a split below the current window, as `:lsp info`'s table and
+ * `showLspTrace` goes to the window that shows it, or opens one in a place
+ * below the current window's, as `:lsp info`'s table and
  * a list do. What it draws is the page's (`page/lspTrace/`): the hosts'
  * records are not the session's to keep.
  */
 
 import {
   addEntry,
-  currentTabPage,
-  tabWindows,
-  windowOf,
+  windowsShowing,
   type BufferNumber,
   type Session,
   type Step,
@@ -26,13 +24,10 @@ export function lspTraceBuffer(session: Session): BufferNumber | undefined {
   return undefined;
 }
 
-/** The window of the current tab page that shows the trace, if one does. */
+/** The window that shows the trace, if one does. */
 export function lspTraceWindow(session: Session): WindowId | undefined {
   const buffer = lspTraceBuffer(session);
-  if (buffer === undefined) return undefined;
-  return tabWindows(currentTabPage(session)).find(
-    (window) => windowOf(session, window).buffer === buffer,
-  );
+  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
 }
 
 /** Go to the trace's window, or open one below the current window. */

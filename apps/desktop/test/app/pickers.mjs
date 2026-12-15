@@ -2,8 +2,8 @@
 // checkout on the harness profile (`test/harness/app.mjs`), keys typed as a
 // person types them (X input through `xdotool`).
 //
-// The window's "Go to" (`<D-q>g`, `TabPickerSheet`) and the Editor's files
-// picker (`<C-e>`) are one component (`shell/components/shell/Picker.tsx`):
+// The window's "Go to" (`<D-q>g`, `TabPicker`) and the Editor's files
+// picker (`<D-e>`) are one component (`shell/components/shell/Picker.tsx`):
 // the same bands and rows, drawn in the same fonts and colours, ranked by
 // the same pipeline, answering the same keys — Ctrl-N / Ctrl-P move, Up from
 // the top wraps to the last row, Ctrl-W deletes the word before the caret,
@@ -117,7 +117,7 @@ async function until(what, check, timeout = 30_000) {
  */
 const PICKER = `(() => {
   // the one drawn (a chooser kept mounted while hidden is not "up")
-  const sheet = [...document.querySelectorAll(".mac-sheet.picker")].find((n) => n.getClientRects().length > 0) ?? null;
+  const sheet = [...document.querySelectorAll("section.picker")].find((n) => n.getClientRects().length > 0) ?? null;
   if (sheet === null) return null;
   const field = sheet.querySelector(".picker-search input");
   const rows = [...sheet.querySelectorAll("[role=option]")];
@@ -239,7 +239,7 @@ try {
   app.cli(["src/core/core0.ts"], paths.workspaceA);
   await until("the Editor with the keys", () =>
     inDocument(
-      `document.hasFocus() && [...document.querySelectorAll(".region[data-region='editor']:not([data-hidden]) .view-lines")].some((el) => el.getBoundingClientRect().width > 0) && document.activeElement?.closest("[data-region='editor']") != null`,
+      `document.hasFocus() && [...document.querySelectorAll(".region[data-of='editor']:not([data-hidden]) .view-lines")].some((el) => el.getBoundingClientRect().width > 0) && document.activeElement?.closest("[data-of='editor']") != null`,
     ),
   );
 
@@ -251,23 +251,23 @@ try {
     goTo = await answers("goto", false);
   });
 
-  await test("the Editor's files (<C-e>): the one picker, its keys", async () => {
+  await test("the Editor's files (<D-e>): the one picker, its keys", async () => {
     // whatever the test before left open goes first
     key("Escape");
     await until("the Editor with the keys again", () =>
       inDocument(
-        `document.hasFocus() && document.activeElement?.closest("[data-region='editor']") != null`,
+        `document.hasFocus() && document.activeElement?.closest("[data-of='editor']") != null`,
       ),
     );
     key("Escape");
-    key("ctrl+e");
+    key("super+e");
     files = await answers("editor-files", true);
   });
 
   await test("one component, one look: the same bands, field, rows, fonts and colours", () => {
     assert.ok(goTo && files, "both pickers were seen");
     const [a, b] = [goTo.typed, files.typed];
-    // Go to says what Option-Return does under its list; the bands above
+    // Go to says what its other key does under its list; the bands above
     // are the same.
     assert.deepEqual(a.bands.slice(0, 3), b.bands.slice(0, 3));
     assert.deepEqual(a.bands.slice(0, 3), [

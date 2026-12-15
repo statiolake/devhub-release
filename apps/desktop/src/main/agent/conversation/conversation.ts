@@ -292,20 +292,67 @@ export interface HostOnLink {
 }
 
 /**
+ * Start a host of this DevHub's in the place of one that cannot start its
+ * CLI again itself, running `cli` (with its `env`) and putting `mark` in the
+ * journal first; `why` is that host's own refusal, for the log. Whoever
+ * owns the Agent's pane does it (`AgentWiring`, "Replacing a host" in
+ * `hostScript.ts`). Rejects when no host could be started in its place.
+ */
+export type ReplaceHost = (
+	cli: RestartedCli,
+	mark: readonly string[],
+	why: string,
+) => Promise<void>;
+
+/**
  * The conversation's host on `link`, whose CLI is started again as
  * `cliOn(session)`: the CLI whole, on the session a rewind or a `/resume`
  * picks, composed as the launch's was (`guiAgentCli`).
+ *
+ * This is the one place a start of the CLI again is decided, for every
+ * reason there is to start one (a restart, a rewind, a `/resume`, a wake, a
+ * sleep): the host does it itself, and where it cannot (`not_in_place`: an
+ * earlier DevHub's host, which is not signalled), `replace` starts a host in
+ * its place on the same argv, so the CLI goes on with the same session.
+ * Every other refusal is the caller's as it is: a host that has ended, a
+ * restart already under way, a CLI that could not be stopped.
  */
 export function hostOn(
 	link: HostOnLink,
 	cliOn: (session: readonly string[]) => RestartedCli | Promise<RestartedCli>,
+	replace: ReplaceHost,
 ): ConversationHost {
+	const startAgain = async (
+		cli: RestartedCli,
+		mark: readonly string[],
+		/** `cli` with the CLI's variables, which only a host in its place reads. */
+		whole: () => RestartedCli | Promise<RestartedCli>,
+	): Promise<void> => {
+		try {
+			await link.restart(cli, mark);
+		} catch (failure: unknown) {
+			if (
+				!(failure instanceof HostLinkFailure && failure.code === "not_in_place")
+			)
+				throw failure;
+			await replace(await whole(), mark, failure.message);
+		}
+	};
 	return {
 		lines: (fromOffset, cancel, following) =>
 			link.lines(fromOffset, cancel, following),
 		write: (line, afterOffset) => link.write(line, afterOffset),
-		restart: async (session, mark) => link.restart(await cliOn(session), mark),
-		sleep: (mark) => link.restart(SLEEPER, mark),
+		restart: async (session, mark) => {
+			const cli = await cliOn(session);
+			await startAgain(cli, mark, () => cli);
+		},
+		// The sleeper under the CLI's own variables: the host it is started
+		// in keeps them for the CLI a wake starts.
+		sleep: (mark) =>
+			startAgain(SLEEPER, mark, async () => ({
+				...(await cliOn([])),
+				...SLEEPER,
+			})),
 		sentLog: () => link.sentLog(),
 		journalSize: () => link.journalSize(),
 		lastActivity: () => link.lastActivity(),
@@ -775,7 +822,10 @@ export class AgentConversation {
 
 	/** The page's starting point: everything up to `revision`; events after it follow. */
 	snapshot(): { readonly transcript: Transcript; readonly revision: number } {
-		return { transcript: this.#fold.snapshot(), revision: this.#revision };
+		return {
+			transcript: { ...this.#fold.snapshot(), asOf: this.#clock.now() },
+			revision: this.#revision,
+		};
 	}
 
 	/**
@@ -1047,7 +1097,11 @@ export class AgentConversation {
 				}
 				this.#sleep = undefined;
 				this.#fell.resolve();
-				this.#sleepFailure = `DevHub could not stop this idle Agent's CLI to free its memory, so it is still running: ${error.message}`;
+				// `not_replaced` is already a sentence for the person, whole.
+				this.#sleepFailure =
+					error.code === "not_replaced"
+						? error.message
+						: `DevHub could not stop this idle Agent's CLI to free its memory, so it is still running: ${error.message}`;
 				this.#releaseChanged();
 			}
 		}).catch((error: unknown) => this.#crash(error));
@@ -1689,7 +1743,15 @@ export class AgentConversation {
 					const asleep = line === SLEEP_MARK;
 					if (asleep || this.#sleep === "asleep")
 						this.#sleep = asleep ? "asleep" : undefined;
-					const step = asleep ? SLEPT : this.#adapter.received(line);
+					// Past what the journal held on attaching, a line is read as
+					// the CLI prints it; before, when it was printed is not known.
+					const live = this.#attached && offset > this.#restoringUntil;
+					const step = asleep
+						? SLEPT
+						: this.#adapter.received(
+								line,
+								live ? this.#clock.now() : undefined,
+							);
 					this.#take(step);
 					const wasRestored = this.#restored();
 					this.#offset = offset;
@@ -1758,7 +1820,7 @@ export class AgentConversation {
 	/** Feed back what DevHub wrote after the journal reached `offset`. */
 	#feedSentUpTo(offset: number): void {
 		while (this.#replay.length > 0 && this.#replay[0]!.afterOffset <= offset) {
-			this.#sent(this.#replay.shift()!.line);
+			this.#sent(this.#replay.shift()!.line, undefined);
 		}
 	}
 
@@ -1766,14 +1828,14 @@ export class AgentConversation {
 	async #write(lines: readonly string[]): Promise<void> {
 		for (const line of lines) {
 			await this.#host.write(line, this.#offset);
-			this.#sent(line);
+			this.#sent(line, this.#clock.now());
 		}
 	}
 
-	/** A line DevHub wrote, now or read back from `in.log`: counted, then folded. */
-	#sent(line: string): void {
+	/** A line DevHub wrote, now (`at`) or read back from `in.log` (no time): counted, then folded. */
+	#sent(line: string, at: number | undefined): void {
 		this.#written += 1;
-		this.#take(this.#adapter.sent(line));
+		this.#take(this.#adapter.sent(line, at));
 	}
 
 	#take(step: AdapterStep): void {

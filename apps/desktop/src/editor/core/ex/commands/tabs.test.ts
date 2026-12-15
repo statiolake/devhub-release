@@ -1,197 +1,211 @@
-/** `:tabnew :tabe :tabc :tabo :tabn :tabp :tabN :tabfir :tabl :tabm :tabs` through the command line. */
+/**
+ * `:tabnew :tabe :tabc :tabn :tabp :tabN :tabfir :tabl :tabm :tabs`
+ * through the command line: the tabs are the layout tree's
+ * (`docs/decisions/layout.md`, step 4), each command the pane command that
+ * does it, and the tabs read as the page last heard the tree.
+ */
 
 import { describe, expect, it } from "vitest";
-import { SessionStore } from "../../../session/host";
-import {
-  currentWindow,
-  emptySession,
-  type Session,
-  type Step,
-} from "../../../session/model";
-import { openPath } from "../../../session/open";
+import { setModified } from "../../../session/buffers";
+import type { TreeTabs } from "../../../session/treeTabs";
+import { FakeTree, oneWindow } from "../../testing/tree";
 import { vim as harness } from "../../testing/vim";
 
-function must(step: Step): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
+/** Four tabs, the third (index 2) on screen; window 1 is in the third. */
+const FOUR: TreeTabs = {
+  tabs: [
+    {
+      panes: [{ id: "%1", of: "terminal", page: "%1", label: "zsh" }],
+      focused: "%1",
+    },
+    {
+      panes: [{ id: "%2", of: "browser", page: "b1", label: "docs" }],
+      focused: "%2",
+    },
+    {
+      panes: [
+        { id: "%3", of: "editor", page: "1", label: "a" },
+        { id: "%4", of: "terminal", page: "%4", label: "make" },
+      ],
+      focused: "%3",
+    },
+    {
+      panes: [{ id: "%5", of: "terminal", page: "%5", label: "git" }],
+      focused: "%5",
+    },
+  ],
+  active: 2,
+};
+
+function four(): FakeTree {
+  const t = new FakeTree(oneWindow("a"));
+  t.tabs = FOUR;
+  return t;
 }
 
-function one(): SessionStore {
-  return new SessionStore({
-    session: must(openPath(must(emptySession("/work")), { path: "a" })),
-    effects: [],
-  });
-}
-
-const vim = (text: string, s: SessionStore) => harness(text, { session: s });
-
-/** Four tab pages, the third (index 2) current, each on its own buffer. */
-function four(): { s: SessionStore; v: ReturnType<typeof vim> } {
-  const s = one();
-  const v = vim("a‖bc", s);
-  v.keys(":tabnew b<CR>:tabnew c<CR>:tabnew d<CR>:tabp<CR>");
-  expect(s.state.currentTab).toBe(2);
-  return { s, v };
-}
+const vim = (text: string, t: FakeTree) => harness(text, { session: t.store });
 
 describe(":tabnew :tabe", () => {
-  it("open a page after the current one, empty or on a file", () => {
-    const s = one();
-    const v = vim("a‖bc", s);
+  it("make a tab with a window on a new buffer, or on the file", async () => {
+    const t = four();
+    const v = vim("a‖bc", t);
     v.keys(":tabnew<CR>");
-    expect(s.state.tabPages).toHaveLength(2);
-    expect(s.state.currentTab).toBe(1);
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.kind).toBe(
-      "untitled",
-    );
+    expect(t.last).toEqual([
+      "tab",
+      "new",
+      "--kind",
+      "editor",
+      "--buffer",
+      "2",
+      "--focus",
+    ]);
+    expect(t.store.state.buffers.get(2)?.kind).toBe("untitled");
+    await t.answer();
     v.keys(":tabe f.txt<CR>");
-    expect(s.state.tabPages).toHaveLength(3);
-    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.path).toBe(
-      "/work/f.txt",
-    );
+    expect(t.last).toEqual([
+      "tab",
+      "new",
+      "--kind",
+      "editor",
+      "--buffer",
+      "3",
+      "--focus",
+    ]);
+    expect(t.store.state.buffers.get(3)?.path).toBe("/work/f.txt");
   });
 
-  it("run once with N cursors", () => {
-    const s = one();
-    vim("|a|b|c", s).keys(":tabnew<CR>");
-    expect(s.state.tabPages).toHaveLength(2);
-  });
-});
-
-describe(":tabn :tabp :tabN :tabfir :tabl", () => {
-  it("move between pages, round the ends", () => {
-    const { s, v } = four();
-    v.keys(":tabn<CR>");
-    expect(s.state.currentTab).toBe(3);
-    v.keys(":tabn<CR>");
-    expect(s.state.currentTab).toBe(0);
-    v.keys(":tabp<CR>");
-    expect(s.state.currentTab).toBe(3);
-    v.keys(":tabN 2<CR>");
-    expect(s.state.currentTab).toBe(1);
-    v.keys(":tabl<CR>");
-    expect(s.state.currentTab).toBe(3);
-    v.keys(":tabfir<CR>");
-    expect(s.state.currentTab).toBe(0);
-    v.keys(":tabr<CR>");
-    expect(s.state.currentTab).toBe(0);
-  });
-
-  it(":tabn N goes to page N; one that is not there fails", () => {
-    const { s, v } = four();
-    v.keys(":tabn 2<CR>");
-    expect(s.state.currentTab).toBe(1);
-    v.keys(":tabn 9<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-    expect(s.state.currentTab).toBe(1);
-    v.keys(":tabn x<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-  });
-
-  it("run once with N cursors", () => {
-    const { s } = four();
-    const v = vim("|a|b|c", s);
-    v.keys(":tabn<CR>");
-    expect(s.state.currentTab).toBe(3);
-  });
-});
-
-describe(":tabc :tabo :tabm :tabs", () => {
-  it(":tabc closes the current page, or page N", () => {
-    const { s, v } = four();
-    v.keys(":tabc<CR>");
-    expect(s.state.tabPages).toHaveLength(3);
-    v.keys(":tabc 1<CR>");
-    expect(s.state.tabPages).toHaveLength(2);
-    v.keys(":tabc 7<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-    expect(s.state.tabPages).toHaveLength(2);
-  });
-
-  it(":tabc of the last page is E784", () => {
-    const s = one();
-    const v = vim("a‖bc", s);
-    v.keys(":tabc<CR>");
-    expect(v.engine.message).toEqual({
-      text: "E784: 最後のタブページを閉じることはできません",
-      error: true,
-    });
-  });
-
-  it(":tabo keeps only the current page, and says so with one", () => {
-    const { s, v } = four();
-    v.keys(":tabo<CR>");
-    expect(s.state.tabPages).toHaveLength(1);
-    v.keys(":tabonly<CR>");
-    expect(JSON.stringify(v.engine.message)).toContain(
-      "既にタブページは 1 つしかありません",
-    );
-  });
-
-  it(":tabm moves the page", () => {
-    const { s, v } = four();
-    const id = s.state.tabPages[2].id;
-    v.keys(":tabm 0<CR>");
-    expect(s.state.tabPages[0].id).toBe(id);
-    expect(s.state.currentTab).toBe(0);
-    v.keys(":tabm<CR>");
-    expect(s.state.tabPages[3].id).toBe(id);
-    v.keys(":tabm +1<CR>");
-    expect(v.engine.lastFailed).toBe(true);
-  });
-
-  it(":tabs lists the pages in its output buffer", () => {
-    const { v } = four();
-    v.keys(":tabs<CR>");
-    const message = v.engine.message;
-    const text = typeof message === "object" ? JSON.stringify(message) : "";
-    expect(text).toContain("タブページ 1");
-    expect(text).toContain("タブページ 4");
-    expect(text).toContain(">   c");
-  });
-
-  it("run once with N cursors", () => {
-    const { s } = four();
-    vim("|a|b|c", s).keys(":tabc<CR>");
-    expect(s.state.tabPages).toHaveLength(3);
-  });
-});
-
-describe("a number before :tabnew, file names", () => {
-  const pathHere = (s: SessionStore) =>
-    s.state.buffers.get(currentWindow(s.state).buffer)?.path;
-
-  it(":{N}tabnew goes after page N, :0tabnew first, :$tabnew last", () => {
-    const { s, v } = four();
-    v.keys(":1tabnew<CR>");
-    expect(s.state.tabPages).toHaveLength(5);
-    expect(s.state.currentTab).toBe(1);
-    v.keys(":0tabnew<CR>");
-    expect(s.state.currentTab).toBe(0);
-    v.keys(":$tabe x<CR>");
-    expect(s.state.tabPages).toHaveLength(7);
-    expect(s.state.currentTab).toBe(6);
-    expect(pathHere(s)).toBe("/work/x");
-    v.keys(":99tabnew<CR>");
-    expect(s.state.currentTab).toBe(7);
-  });
-
-  it("% and # expand in the file argument", () => {
-    const s = one();
-    const v = vim("a‖bc", s);
+  it("% expands in the file argument, and a # with no such buffer is E194", async () => {
+    const t = four();
+    const v = vim("a‖bc", t);
     v.keys(":tabe %.bak<CR>");
-    expect(pathHere(s)).toBe("/work/a.bak");
-    v.keys(":tabnew #<CR>");
-    expect(pathHere(s)).toBe("/work/a");
+    expect(t.store.state.buffers.get(2)?.path).toBe("/work/a.bak");
+    await t.answer();
     v.keys(":tabnew #9<CR>");
     expect(JSON.stringify(v.engine.message)).toContain("E194");
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it("a number before it is not taken: the tree puts the new tab last", () => {
+    const t = four();
+    vim("a‖bc", t).keys(":0tabnew<CR>");
+    expect(t.last?.slice(0, 2)).toEqual(["tab", "new"]);
   });
 
   it("run once with N cursors", () => {
-    const s = one();
-    const v = vim("|a|b|c", s);
-    v.keys(":0tabnew<CR>");
-    expect(s.state.tabPages).toHaveLength(2);
-    expect(s.state.currentTab).toBe(0);
+    const t = four();
+    vim("|a|b|c", t).keys(":tabnew<CR>");
+    expect(t.sent).toHaveLength(1);
+  });
+});
+
+describe(":tabn :tabp :tabN :tabfir :tabr :tabl", () => {
+  it("each names the tab the tree shows", async () => {
+    for (const [line, words] of [
+      [":tabn<CR>", ["tab", "next"]],
+      [":tabp<CR>", ["tab", "prev"]],
+      [":tabN<CR>", ["tab", "prev"]],
+      [":tabn 2<CR>", ["tab", "2"]],
+      [":tabp 3<CR>", ["tab", "4"]],
+      [":tabN 2<CR>", ["tab", "1"]],
+      [":tabfir<CR>", ["tab", "1"]],
+      [":tabr<CR>", ["tab", "1"]],
+      [":tabl<CR>", ["tab", "4"]],
+    ] as const) {
+      const t = four();
+      vim("a‖bc", t).keys(line);
+      expect(t.sent, line).toEqual([words]);
+      await t.answer();
+    }
+  });
+
+  it(":tabn N of a tab that is not there, or not a number, fails and sends nothing", () => {
+    const t = four();
+    const v = vim("a‖bc", t);
+    v.keys(":tabn 9<CR>");
+    expect(v.engine.lastFailed).toBe(true);
+    v.keys(":tabn x<CR>");
+    expect(v.engine.lastFailed).toBe(true);
+    expect(t.sent).toEqual([]);
+  });
+
+  it("run once with N cursors", () => {
+    const t = four();
+    vim("|a|b|c", t).keys(":tabn<CR>");
+    expect(t.sent).toEqual([["tab", "next"]]);
+  });
+});
+
+describe(":tabc", () => {
+  it("closes the panes of a tab through the one close rule", async () => {
+    for (const [line, words] of [
+      [":tabc<CR>", ["close", "%3", "--scope", "tab"]],
+      [":tabc!<CR>", ["close", "%3", "--scope", "tab", "--force"]],
+      [":tabc 1<CR>", ["close", "%1", "--scope", "tab"]],
+      [":tabc $<CR>", ["close", "%5", "--scope", "tab"]],
+      [":tabc -<CR>", ["close", "%2", "--scope", "tab"]],
+    ] as const) {
+      const t = four();
+      vim("a‖bc", t).keys(line);
+      expect(t.sent, line).toEqual([words]);
+      await t.answer();
+    }
+  });
+
+  it("a tab that is not there is E474, and nothing is sent", () => {
+    const t = four();
+    const v = vim("a‖bc", t);
+    v.keys(":tabc 7<CR>");
+    expect(JSON.stringify(v.engine.message)).toContain("E474");
+    expect(t.sent).toEqual([]);
+  });
+
+  it("a refusal is the tree's words, and closes nothing", async () => {
+    const t = four();
+    const v = vim("a‖bc", t);
+    v.keys(":tabc<CR>");
+    await t.refuse(
+      "nothing was closed: %4 (make): a program is running. --force closes it anyway.",
+    );
+    expect(JSON.stringify(v.engine.message)).toContain("a program is running");
+    expect(t.store.state.windows.has(1)).toBe(true);
+  });
+});
+
+describe(":tabm :tabs", () => {
+  it(":tabm moves the tab on screen", async () => {
+    for (const [line, words] of [
+      [":tabm 0<CR>", ["tab", "move", "1"]],
+      [":tabm<CR>", ["tab", "move", "4"]],
+      [":tabm $<CR>", ["tab", "move", "4"]],
+      [":tabm +1<CR>", ["tab", "move", "4"]],
+      [":tabm -2<CR>", ["tab", "move", "1"]],
+      [":tabm 1<CR>", ["tab", "move", "2"]],
+    ] as const) {
+      const t = four();
+      vim("a‖bc", t).keys(line);
+      expect(t.sent, line).toEqual([words]);
+      await t.answer();
+    }
+  });
+
+  it(":tabm past an end is E474", () => {
+    const t = four();
+    const v = vim("a‖bc", t);
+    v.keys(":tabm +2<CR>");
+    expect(v.engine.lastFailed).toBe(true);
+    expect(t.sent).toEqual([]);
+  });
+
+  it(":tabs lists every tab and what is in it, the keyboard's place marked, a modified window +", () => {
+    const t = four();
+    t.store.update((s) => setModified(s, 1, true));
+    const v = vim("a‖bc", t);
+    v.keys(":tabs<CR>");
+    const text = JSON.stringify(v.engine.message);
+    expect(text).toContain("タブページ 1");
+    expect(text).toContain("タブページ 4");
+    expect(text).toContain(">+  a");
+    expect(text).toContain("    make");
+    expect(text).toContain("    docs");
   });
 });

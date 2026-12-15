@@ -17,6 +17,22 @@ const channels = ipcRenderer.sendSync("editor-test:channels");
 /** The Editor's half of the window's bridge (`ShellBridge.editor`). */
 const editor = {
   getEditorStart: () => ipcRenderer.invoke(channels.getEditorStart),
+  // The Workspace's tree, as the test's main keeps it (the app's own
+  // `TreeLayout`): a pane command, the page's windows, its asks about them.
+  runEditorPane: (words, byKey) =>
+    ipcRenderer.invoke(channels.runEditorPane, words, byKey),
+  tellEditorWindows: (windows) => {
+    ipcRenderer.send(channels.editorWindows, windows);
+  },
+  onEditorPaneAsk: (listener) => {
+    ipcRenderer.on(channels.editorPaneAsk, (_event, ask) => listener(ask));
+    void ipcRenderer.invoke(channels.takeEditorPaneAsks).then((held) => {
+      for (const ask of held) listener(ask);
+    });
+  },
+  answerEditorPane: (id, answer) => {
+    ipcRenderer.send(channels.answerEditorPane, id, answer);
+  },
   saveEditorSession: (session) => {
     ipcRenderer.send(channels.saveEditorSession, session);
   },
@@ -94,12 +110,6 @@ const editor = {
     ipcRenderer.on(channels.flushEditor, handler);
     return () => ipcRenderer.removeListener(channels.flushEditor, handler);
   },
-  // The test's main sends what the chord path would (`show_page`).
-  onEditorShowPage: (listener) => {
-    ipcRenderer.on(channels.editorShowPage, (_event, toggle) => {
-      listener(toggle);
-    });
-  },
   onEditorShowExtension: () => undefined,
   // The Markdown preview: its toggle as the chord sends it, its links and
   // pictures answered by the test's main.
@@ -117,9 +127,6 @@ const editor = {
   openEditorFileInBrowser: (path, where) =>
     ipcRenderer.invoke(channels.openEditorFileInBrowser, path, where),
   openEditorLink: (url) => ipcRenderer.invoke(channels.openEditorLink, url),
-  // No container here (`getEditorContainer` answers none).
-  openContainerTerminal: () =>
-    Promise.reject(new Error("no container terminal in this test")),
   resolveEditorPaths: (cwd, paths) =>
     ipcRenderer.invoke(channels.resolveEditorPaths, cwd, paths),
   readEditorEmbed: (path) => ipcRenderer.invoke(channels.readEditorEmbed, path),
@@ -163,9 +170,6 @@ const editor = {
   askEditor: (request) => ipcRenderer.invoke(channels.askEditor, request),
   runBoundCommand: (command, args) =>
     ipcRenderer.invoke(channels.runBoundCommand, command, args),
-  saveEditorTree: (tree) => {
-    ipcRenderer.send(channels.saveEditorTree, tree);
-  },
   startExtensionHosts: () => {
     ipcRenderer.send(channels.startExtensionHosts);
   },
@@ -184,6 +188,27 @@ contextBridge.exposeInMainWorld("devhub", {
   raiseFailure: (error) => {
     ipcRenderer.send("editor-test:failure", error);
   },
+  // The app's snapshot, as much of it as an Editor reads: what its
+  // Workspace's panes are called (`shell/window/editorTree.ts`).
+  getSnapshot: () => ipcRenderer.invoke(channels.getSnapshot),
+  // The window's arrangement, as much of it: its Workspace's tree. As it
+  // is when asked, then each change (`src/preload/bridge.ts`, `onCurrent`).
+  getWindowArrangement: () => ipcRenderer.invoke(channels.getWindowArrangement),
+  onWindowArrangement: (listener) => {
+    const handler = (_event, arrangement) => listener(arrangement);
+    ipcRenderer.on(channels.windowArrangementChanged, handler);
+    void ipcRenderer.invoke(channels.getWindowArrangement).then(listener);
+    return () =>
+      ipcRenderer.removeListener(channels.windowArrangementChanged, handler);
+  },
+  // A press on a place focuses it, as the window's region asks (`PageApp`).
+  paneAct: (workspaceId, words) =>
+    ipcRenderer.invoke(channels.paneAct, workspaceId, words),
+  onSnapshot: (listener) => {
+    const handler = (_event, snapshot) => listener(snapshot);
+    ipcRenderer.on(channels.snapshotChanged, handler);
+    return () => ipcRenderer.removeListener(channels.snapshotChanged, handler);
+  },
   // The window's palette, as `src/preload/shell.ts` hands it on: the test
   // sends it with each theme it wears (`wear`), so the page's tokens are the
   // theme's, the whole page dark in a dark theme.
@@ -201,6 +226,14 @@ contextBridge.exposeInMainWorld("devhub", {
     });
     return () =>
       ipcRenderer.removeListener(channels.editorThemeChanged, handler);
+  },
+  // The person's bindings, as the real bridge hears them: now, and each change.
+  onEditorKeybindings: (listener) => {
+    const handler = (_event, wire) => listener(wire);
+    ipcRenderer.on(channels.editorKeybindingsChanged, handler);
+    void ipcRenderer.invoke(channels.getEditorKeybindings).then(listener);
+    return () =>
+      ipcRenderer.removeListener(channels.editorKeybindingsChanged, handler);
   },
   // The page mounts one Editor, instance 1.
   editor: () => editor,

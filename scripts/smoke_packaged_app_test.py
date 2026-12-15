@@ -32,6 +32,7 @@ from smoke_packaged_app import (
 	SMOKE_PROFILE,
 	check_app_layout,
 	check_tmux_server,
+	pane_path_problem,
 	launch_command,
 	outlives,
 	source_launch_command,
@@ -133,6 +134,24 @@ class TmuxServer(unittest.TestCase):
 			self.assertGreaterEqual(time.monotonic() - started, 0.5)
 			self.assertIn("never came up: no socket at", problem or "")
 			self.assertIn(f"{scratch}/tmux-", problem or "")
+
+
+class PanePath(unittest.TestCase):
+	"""A pane's `tmux` is the person's own: DevHub puts none in front of it."""
+
+	def test_passes_pane_tools_without_a_tmux(self) -> None:
+		with tempfile.TemporaryDirectory() as tools:
+			(Path(tools) / "pbcopy").write_text("#!/bin/sh\n")
+			self.assertIsNone(pane_path_problem(f"{tools}:/usr/bin"))
+
+	def test_passes_a_path_with_nothing_in_front(self) -> None:
+		self.assertIsNone(pane_path_problem("/nonexistent-devhub-tools:/usr/bin"))
+
+	def test_says_a_devhub_tmux_in_front(self) -> None:
+		with tempfile.TemporaryDirectory() as tools:
+			(Path(tools) / "tmux").write_text("#!/bin/sh\nexec /bundle/tmux \"$@\"\n")
+			problem = pane_path_problem(f"{tools}:/usr/bin")
+			self.assertIn("holds a DevHub tmux", problem or "")
 
 
 class AppLayout(unittest.TestCase):

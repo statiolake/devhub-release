@@ -100,7 +100,7 @@ function take(ctx: ExContext, action: CodeAction): void {
 
 export const codeAction = defineAction({
   id: "codeAction",
-  keys: ["gra"],
+  keys: ["g."],
   modes: ["normal", "visual"],
   run(ctx) {
     if (!ctx.features.provides("codeAction")) {

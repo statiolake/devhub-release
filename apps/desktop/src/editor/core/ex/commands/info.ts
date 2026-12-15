@@ -61,6 +61,7 @@ function listRegisters(ctx: ExContext, command: ExCommand): void {
 export const registers = defineEx({
   name: "registers",
   title: "レジスタの一覧",
+  english: "List registers",
   abbrev: "reg",
   bar: true,
   args: "raw",
@@ -70,6 +71,7 @@ export const registers = defineEx({
 export const display = defineEx({
   name: "display",
   title: "レジスタの一覧（:registers と同じ）",
+  english: "List registers (same as :registers)",
   abbrev: "di",
   bar: true,
   args: "raw",
@@ -93,6 +95,7 @@ const MARK_ORDER = [
 export const marksList = defineEx({
   name: "marks",
   title: "マークの一覧",
+  english: "List marks",
   bar: true,
   args: "raw",
   run(ctx, command) {
@@ -143,15 +146,16 @@ export const marksList = defineEx({
 export const lineNumber = defineEx({
   name: "=",
   title: "行番号を表示する（範囲がなければ最終行の番号）",
+  english: "Show the line number (no range: the last line's)",
   range: true,
   bar: true,
   args: "none",
   run(ctx, command) {
     if (!command.spans) {
-      ctx.message(String(ctx.buffer.getLineCount()));
+      ctx.message(`全 ${String(ctx.buffer.getLineCount())} 行`);
       return;
     }
-    ctx.message(String(command.spans[command.spans.length - 1].end));
+    ctx.message(`${String(command.spans[command.spans.length - 1].end)} 行目`);
   },
 });
 
@@ -182,6 +186,7 @@ function setMarkAt(ctx: ExContext, command: ExCommand): void {
 export const mark = defineEx({
   name: "mark",
   title: "行にマークを付ける",
+  english: "Set a mark on the line",
   abbrev: "ma",
   range: true,
   bar: true,
@@ -192,6 +197,7 @@ export const mark = defineEx({
 export const k = defineEx({
   name: "k",
   title: "行にマークを付ける（:mark と同じ）",
+  english: "Set a mark on the line (same as :mark)",
   range: true,
   bar: true,
   args: "required",
@@ -203,28 +209,24 @@ export const k = defineEx({
 export const undo = defineEx({
   name: "undo",
   title: "元に戻す",
+  english: "Undo",
   abbrev: "u",
   bar: true,
   args: "none",
   run(ctx) {
-    if (ctx.undo(1) === 0) {
-      ctx.message("最古の変更です");
-      ctx.fail();
-    }
+    if (ctx.undo(1) === 0) ctx.fail();
   },
 });
 
 export const redo = defineEx({
   name: "redo",
   title: "やり直す",
+  english: "Redo",
   abbrev: "red",
   bar: true,
   args: "none",
   run(ctx) {
-    if (ctx.redo(1) === 0) {
-      ctx.message("最新の変更です");
-      ctx.fail();
-    }
+    if (ctx.redo(1) === 0) ctx.fail();
   },
 });
 
@@ -233,6 +235,7 @@ export const redo = defineEx({
 export const execute = defineEx({
   name: "@",
   title: "レジスタの中身をコマンドラインとして実行する",
+  english: "Run a register's contents as a command line",
   range: true,
   bar: true,
   args: "none",

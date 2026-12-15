@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Terminal, Editor, Agent, browser — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Terminal, Editor, Agent, browser</h1>
+      <p class="lead">What a pane shows. Each kind fills its pane on the pane’s ground and brings no frame of its own.</p>
+      <h2>Terminal</h2>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:210px"><script>DH.put(DH.pane(DH.term("git"),{alone:true}))</script></div></div>
+      <ul>
+        <li>The grid starts at the inset (8) from every edge of the pane; what is left over after whole cells goes to the right and the foot.</li>
+        <li>Its ground is the theme’s background, which is <code>--surface</code>: the card’s own ground.</li>
+        <li>No header, no scrollbar track: an overlay thumb while scrolling. Its status items are its mode (scrollback, and its selection) and its title; while its tab broadcasts, the broadcast item, and each receiving terminal’s card has the warning’s edge. See <a href="statusbar.html">Status bar</a>.</li>
+        <li>A terminal that ended is the empty state on the pane.</li>
+      </ul>
+
+      <h2>Editor window</h2>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:300px"><script>DH.put(DH.pane(DH.editor({lines:9,diagnostic:6,current:6,diagnosticText:"Expected 2 arguments, but got 3."}),{alone:true}))</script></div></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Path line</td><td>The window’s first line: 28 tall, <code>--text-small</code>, <code>--secondary</code>, the file’s name in <code>--primary</code>, 12 chevrons between. Starts at the gutter. No line under it.</td></tr>
+        <tr><td>Gutter</td><td>Line numbers in the code role, <code>--tertiary</code>, right-aligned, ending 16 before the text; the current line’s in <code>--primary</code>. A severity’s sign stands in the 16 before the number.</td></tr>
+        <tr><td>Current line</td><td>The wash across the pane.</td></tr>
+        <tr><td>Inline diagnostic</td><td>The severity’s icon (12) and the message’s first line in its colour on its wash; <code>--radius-small</code>; UI role at <code>--text-small</code>; 32 clear of the code; never wraps.</td></tr>
+        <tr><td>Status</td><td>No line of its own: the mode, branch, problems, position, language and language servers are its items in the window’s <a href="statusbar.html">status bar</a>. Without the keys, its caret is hollow.</td></tr>
+      </table>
+
+      <h2>Agent conversation</h2>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:600px"><script>DH.put(DH.pane(DH.conversation({done:true,question:true})))</script></div></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Column</td><td>At most <code>--measure</code> (720), centred, a gutter either side. 12 between parts of a turn, 24 before the person’s next message.</td></tr>
+        <tr><td>The person’s message</td><td>A well: <code>--sunken</code>, <code>--radius-large</code>, padded 8 by 12. The only boxed text in the conversation.</td></tr>
+        <tr><td>The Agent’s prose</td><td><code>--text-body</code> on a 20 leading, on the surface, no box. Code in prose: the code role at <code>--text-small</code> on the wash, <code>--radius-small</code>.</td></tr>
+        <tr><td>Tool row</td><td>The one row (28): a 12 twisty, the tool’s 16 glyph, its name, its argument in the code role in <code>--secondary</code>, and its state at the end (the spinner, a check, the error’s icon). Rows of one turn stack with nothing between. They hang 8 into the gutter so their ink stays on the column’s line.</td></tr>
+        <tr><td>Tool output</td><td>Opened under its row: a well, <code>--radius-medium</code>, code role at <code>--text-small</code>, padded 8 by 12.</td></tr>
+        <tr><td>Working</td><td>The spinner and one phrase at <code>--text-small</code> in <code>--secondary</code>.</td></tr>
+        <tr><td>A question</td><td>A card in the flow: <code>--line</code> ring, <code>--radius-large</code>, padded 12; the question medium, its consequence in <code>--secondary</code>, buttons ending at the right.</td></tr>
+        <tr><td>Composer</td><td>A field the size of a panel: the control edge, <code>--radius-large</code>, padded 12; a 2px accent edge with the caret. Under the text a bar of quiet buttons (model, branch) and, at its end, send: the icon button on the accent.</td></tr>
+      </table>
+      <p>A conversation draws three edges and no others: the question card’s ring, the composer’s edge, and soft dividers in a table.</p>
+
+      <h2>Browser</h2>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:240px"><script>DH.put(DH.pane(DH.browser()))</script></div></div>
+      <ul>
+        <li>Web tabs are the page’s first line (see Panes); the toolbar is under them: <code>--strip-height</code> (36) on the pane’s ground, padded by the inset; icon buttons (24), the address as the one field filling the room, then whose session the tab is in and the rest in a menu.</li>
+        <li>A hairline (<code>--line</code>) under it, because the page below is not DevHub’s and its ground is unknown.</li>
+        <li>What DevHub draws over the page (the Agent’s cursor, a pin) keeps the over-page set, the same in both appearances.</li>
+      </ul>
+      <h2>Orchestrator plan</h2>
+      <p>The plan stays the graph the app has: it is restyled, not restructured. The layout, a node’s three lines and the edges are the app’s (<code>planGraph.ts</code>, <code>OrchestratorScreen.tsx</code>, <code>OrchestratorSummary.tsx</code>); the load here is 23 open tasks and 2 gates at a pane’s width, several of them waiting on two or three others.</p>
+      <h3>The graph with nothing open, in a zoomed pane</h3>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;height:1180px"><script>DH.put(DH.pane(DH.graph({ pinned: 38, hover: 45, still: true })))</script></div></div>
+      <ul>
+        <li>Three columns show at this width; the fourth is reached by scrolling right.</li>
+        <li>The first column is what can be worked on now, in plan order; each later column waits on the ones before. Every dependency is a line, so a task with two or three blockers has two or three lines coming in (%40, %49, %63, %64).</li>
+        <li><b>Pinned</b> (%38): the node always has the <code>--pinned</code> edge, 1.5px, over every other edge, and its pin stands at its top right corner in the same colour. A pinned task runs even while the Orchestrator is off, so it must be seen from across the graph. <b>Under the pointer</b> (%45): the focus edge, and the pin shows in <code>--tertiary</code> to be pressed. The details’ head has the same toggle. The pin is not one of the details’ chips.</li>
+        <li><b>A task that asks</b> (%41, %57) ripples: a 2px accent ring leaves the node’s outline and fades 8px out, every 2.4s (<code>--ease-standard</code>), all asking nodes in step. It only scales and fades, so nothing moves. Under reduced motion it does not run; the node’s accent edge and ring stay. The figure holds it part of the way out.</li>
+        <li><b>A gate</b> has no fill. One that DevHub cannot check itself says when it was last checked and when it will be next (ゲート 3).</li>
+        <li>The one flag on a node is キュー待ち.</li>
+      </ul>
+      <h3>At a pane’s width: it scrolls, both ways</h3>
+      <div class="grid" data-cols="2"><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:600px;height:720px"><script>DH.put(DH.pane(DH.graph({ pinned: 38 })))</script></div></div><figcaption>As it opens: the first column and the start of the second.</figcaption></figure><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:600px;height:720px"><script>DH.put(DH.pane(DH.graph({ pinned: 38, scrollX: 312 })))</script></div></div><figcaption>Scrolled right: the second and third columns. Only the handle stays.</figcaption></figure></div>
+      <p>The graph is not shrunk to fit a pane (the app scales it only on a touch device); the pane scrolls beneath the handle, and a count pressed in the status bar brings the next node of that state into view. The page has no bar at its top: the first node is at the card’s inset.</p>
+      <h3>A task that asks the person: sending answers</h3>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:620px;height:560px"><script>DH.put(DH.pane(DH.graph({ pop: 41 })))</script></div></div>
+      <h3>Any other task: sending instructs its Agent</h3>
+      <div class="stage" data-pad="none"><div class="dh" style="display:flex;width:620px;height:560px"><script>DH.put(DH.pane(DH.graph({ pop: 38, pinned: 38 })))</script></div></div>
+      <ul>
+        <li>The details have no label and value rows. One wrapping line holds the Workspace and the Agent as place chips (pressed to go there; the chip a conversation draws for a <code>devhub:</code> link) and the Issue and its pull requests as item links, the app’s item row (<code>ItemRow.tsx</code>: the state’s glyph, the number, the title) set in a line; what is absent is not there (the first task has no pull request yet). When the task asks, its question stands above the composer. The head keeps the pin toggle (on, in the second figure).</li>
+        <li>Deadlines are shown nowhere: no deadline, estimate or latest finish, and no flag derived from them, in a node, the details or the counts. They stay data the leader plans with.</li>
+        <li>The details are a float placed as the app places it: as wide as the pane allows (600 at most), where it hides the least of the graph, and never over its own node; in a pane this narrow that is under the node. They are the state of the history entry: Back closes them. While they are open the graph does not scroll.</li>
+        <li>At its foot is the composer, always there, and it is the conversation’s own component (above, “Agent conversation”) without the model, effort and permission pickers. Only what sending does differs: it answers while the task asks the person, and instructs otherwise. The placeholder says which.</li>
+      </ul>
+      <h3>Where the app’s look leaves the language, and what it becomes</h3>
+      <table class="spec">
+        <tr><th>Place</th><th>The app today</th><th>Becomes</th></tr>
+        <tr><td>Counts bar, ground</td><td>A sticky band across the pane on <code>--chrome</code> with a <code>--line</code> border, pushing the graph down</td><td>Gone from the page: the counts are its items in the window’s <a href="statusbar.html">status bar</a>. The graph starts at the card’s inset</td></tr>
+        <tr><td>Counts bar, second row (owner decision)</td><td>待機, 未読込, ゲート, 放置</td><td>Gone: only 回答待ち, メンバー and リーダー</td></tr>
+        <tr><td>Counts</td><td>Its own markup: a word and a number, its own spinner, colour per state</td><td>Status items: status mark, word, tabular number; the tone is on the mark</td></tr>
+        <tr><td>Node, shape</td><td><code>--radius-panel</code>, <code>--raised</code>, inset <code>--line</code></td><td>A node is a card: <code>--radius-large</code>, as the app has it; ground and edge kept</td></tr>
+        <tr><td>Node, state</td><td>A semibold word in the state’s colour (colour alone)</td><td>The status primitive: the state’s mark (its own shape) and the word in the ink</td></tr>
+        <tr><td>Node, flags</td><td>Their own pills (14% and 16% mixes, a “⧗” character, <code>--status-working</code> for a warning)</td><td>The flag pill, and only キュー待ち: 後片付け保留, 範囲の衝突, the void-gate flag and the “+N” overflow go (owner decision)</td></tr>
+        <tr><td>Node, Agents</td><td>The main Agent as a bordered pill; other Agents’ marks</td><td>The main Agent is the place chip, small; marks from the one vocabulary</td></tr>
+        <tr><td>Node that asks</td><td>Accent ink, a 14px glow, a ripple every 2.4s</td><td>An accent hairline and a 3px <code>--selection-focused</code> ring in place of the glow; the ripple stays, as specified above</td></tr>
+        <tr><td>Node late, overdue, or a gate overdue</td><td>1.5px error edge</td><td>Gone with the deadlines (owner decision); no node has an error edge. An abandoned task is told by its state, as in the app</td></tr>
+        <tr><td>Gate</td><td>A pill (<code>--radius-pill</code>) on <code>--surface</code> with an edge in the waiting colour</td><td>The node’s shape with no fill: the hairline and the gate’s diamond mark; its check line kept</td></tr>
+        <tr><td>Node unread</td><td>Dashed edge</td><td>Kept, in <code>--line-strong</code></td></tr>
+        <tr><td>Node under the pointer or the keys</td><td>1.5px focus-ring edge and a shadow</td><td>The focus edge; no shadow (a node does not float)</td></tr>
+        <tr><td>Pinned task</td><td>A yellow <code>--pinned</code> edge over the others; the pin at the corner when pinned or under the pointer</td><td>Kept: <code>--pinned</code> is a token of the language, 1.5px edge, the pin 18 square at <code>--radius-small</code></td></tr>
+        <tr><td>Lines</td><td>1.25px, arrowhead; lit 2px accent, the others 35%</td><td>Kept: <code>--line-strong</code>, arrowhead <code>--secondary</code>, lit in <code>--accent</code></td></tr>
+        <tr><td>Critical path</td><td>Not marked</td><td>Not marked: the graph shows it by its shape; nothing is added (decided)</td></tr>
+        <tr><td>Popover, shape</td><td>Its own inset line and <code>--shadow-deep</code>, <code>--radius-panel</code>, padded 8 by 12</td><td>The float: <code>--raised</code>, <code>--elevation-float</code>, <code>--radius-large</code> (a panel, and it holds the composer), the float’s inset</td></tr>
+        <tr><td>Popover, facts</td><td>Item rows, Agent pills, a workspace chip and a definition list, each with its own look</td><td>One line of place chips (Workspace, Agent) and item links (Issue, pull requests); no definition list</td></tr>
+        <tr><td>Popover, contents (owner decision)</td><td>Also estimate, step and Project, pin, question age, requester, request, instruction, start, wait check, deadline and latest finish, needs-action, before and after links</td><td>Gone: only the Workspace, the Agent, the Issue, its pull requests, the question and the composer</td></tr>
+        <tr><td>Deadline flags and a gate’s time (owner decision)</td><td>期限超過, 間に合わない, 遅れ気味 on a node; “予定” and what is left of it on a gate</td><td>Gone from the screen</td></tr>
+        <tr><td>Popover, foot</td><td>One of two fields (answer, instruct), each with its own look</td><td>The conversation’s composer, always there; send answers or instructs</td></tr>
+      </table>
+    </main>
+  </body>
+</html>

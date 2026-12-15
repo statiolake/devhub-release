@@ -70,7 +70,7 @@ export const insertFirstNonBlank = defineAction({
 
 export const insertColumnOne = defineAction({
   id: "insertColumnOne",
-  keys: ["gI"],
+  keys: [],
   repeatable: true,
   run(ctx, count) {
     placeAtColumn(ctx, () => 1);

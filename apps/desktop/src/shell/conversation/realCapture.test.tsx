@@ -174,12 +174,13 @@ describe("a real claude session, as the page draws it", () => {
     expect(card).not.toBeNull();
     const buttons = within(card!)
       .getAllByRole("button")
-      .map((button) => button.textContent);
+      .map((button) => [button.textContent, button.title]);
+    // Each face is the answer's name; its digit is in the tooltip.
     expect(buttons).toEqual(
-      request.choices.map(
-        (choice, index) =>
-          `${index + 1}${choice.label}${choice.takesText ? "…" : ""}`,
-      ),
+      request.choices.map((choice, index) => [
+        `${choice.label}${choice.takesText ? "…" : ""}`,
+        `${choice.label} (${index + 1})`,
+      ]),
     );
     // The request is about the subagent's own Bash call, so its card stands
     // under that call, inside the subagent.

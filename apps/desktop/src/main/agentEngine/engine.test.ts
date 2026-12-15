@@ -364,6 +364,7 @@ function wired(now: () => number = Date.now) {
 			},
 			{
 				prepareHost: () => Promise.reject(new Error("not on this machine")),
+				replaceHost: () => Promise.reject(new Error("not on this machine")),
 				processEnv: () => Promise.reject(new Error("not on this machine")),
 				host: () => hostNow(),
 				journal: async () => ({

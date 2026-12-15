@@ -194,6 +194,7 @@ export function SshDestinationSheet({
         {
           id: CONNECT_TYPED,
           label: "この接続先に接続",
+          english: "Connect to This Host",
           detail: "user@host または user@host:/path/to/folder",
           needsQuery: true,
         },
@@ -250,6 +251,7 @@ export function SshFolderSheet({
         {
           id: OPEN_TYPED,
           label: "このフォルダをワークスペースとして開く",
+          english: "Open This Folder as a Workspace",
           needsQuery: true,
         },
       ]}

@@ -1,0 +1,215 @@
+# What the fake GitHub answers in GraphQL: the fields DevHub's queries select
+# (`src/main/orchestrator/githubItems.ts`). `githubFakeSchema.test.ts` holds
+# every query the app builds against it, so a field the app starts to ask
+# for cannot be left out here.
+scalar URI
+scalar DateTime
+enum SearchType {
+  ISSUE
+}
+enum IssueTimelineItemsItemType {
+  CONNECTED_EVENT
+  DISCONNECTED_EVENT
+}
+interface Node {
+  id: ID!
+}
+interface RepositoryOwner {
+  login: String!
+}
+interface ProjectV2Owner {
+  projectV2(number: Int!): ProjectV2
+}
+interface UniformResourceLocatable {
+  url: URI!
+}
+type User implements Node & RepositoryOwner & ProjectV2Owner {
+  id: ID!
+  login: String!
+  projectV2(number: Int!): ProjectV2
+}
+type Organization implements Node & RepositoryOwner & ProjectV2Owner {
+  id: ID!
+  login: String!
+  projectV2(number: Int!): ProjectV2
+}
+type RateLimit {
+  cost: Int
+  remaining: Int
+  limit: Int
+  resetAt: DateTime
+}
+type PageInfo {
+  hasNextPage: Boolean
+  hasPreviousPage: Boolean
+  endCursor: String
+}
+type Repository {
+  nameWithOwner: String!
+}
+type Comment {
+  url: URI
+  body: String
+  author: User
+}
+type CommentConn {
+  totalCount: Int
+  nodes: [Comment]
+}
+type UserConn {
+  totalCount: Int
+  nodes: [User]
+}
+type PullConn {
+  pageInfo: PageInfo
+  nodes: [PullRequest]
+}
+type IssueConn {
+  pageInfo: PageInfo
+  nodes: [Issue]
+}
+union Referenced = Issue | PullRequest
+type ConnectedEvent {
+  subject: Referenced
+}
+type DisconnectedEvent {
+  subject: Referenced
+}
+union TimelineItem = ConnectedEvent | DisconnectedEvent
+type TimelineConn {
+  pageInfo: PageInfo
+  nodes: [TimelineItem]
+}
+type ProjectV2SingleSelectFieldOption {
+  id: String
+  name: String
+}
+type ProjectV2SingleSelectField {
+  id: ID!
+  options: [ProjectV2SingleSelectFieldOption]
+}
+union ProjectV2FieldConfiguration = ProjectV2SingleSelectField
+type ProjectV2 {
+  id: ID!
+  number: Int
+  title: String
+  owner: RepositoryOwner
+  field(name: String!): ProjectV2FieldConfiguration
+}
+type ProjectV2ItemFieldSingleSelectValue {
+  name: String
+  optionId: String
+}
+union ProjectV2ItemFieldValue = ProjectV2ItemFieldSingleSelectValue
+type ProjectV2Item {
+  id: ID!
+  fullDatabaseId: String
+  project: ProjectV2
+  fieldValueByName(name: String!): ProjectV2ItemFieldValue
+}
+type ProjectV2ItemConn {
+  pageInfo: PageInfo
+  nodes: [ProjectV2Item]
+}
+type Issue implements Node & UniformResourceLocatable {
+  id: ID!
+  number: Int
+  title: String
+  url: URI!
+  state: String
+  stateReason: String
+  updatedAt: DateTime
+  repository: Repository
+  comments(last: Int, first: Int): CommentConn
+  assignees(first: Int): UserConn
+  closedByPullRequestsReferences(
+    first: Int
+    includeClosedPrs: Boolean
+  ): PullConn
+  blockedBy(first: Int): IssueConn
+  timelineItems(
+    itemTypes: [IssueTimelineItemsItemType]
+    last: Int
+  ): TimelineConn
+  projectItems(first: Int, includeArchived: Boolean): ProjectV2ItemConn
+}
+type ReviewThread {
+  isResolved: Boolean
+  comments(first: Int, last: Int): CommentConn
+}
+type ReviewThreadConn {
+  pageInfo: PageInfo
+  nodes: [ReviewThread]
+}
+type StatusCheckRollup {
+  state: String
+}
+type Commit {
+  oid: String
+  statusCheckRollup: StatusCheckRollup
+}
+type PullRequestCommit {
+  commit: Commit
+}
+type CommitConn {
+  nodes: [PullRequestCommit]
+}
+type PullRequest implements Node & UniformResourceLocatable {
+  id: ID!
+  number: Int
+  title: String
+  url: URI!
+  state: String
+  isDraft: Boolean
+  updatedAt: DateTime
+  repository: Repository
+  comments(last: Int, first: Int): CommentConn
+  assignees(first: Int): UserConn
+  closingIssuesReferences(first: Int): IssueConn
+  timelineItems(
+    itemTypes: [IssueTimelineItemsItemType]
+    last: Int
+  ): TimelineConn
+  projectItems(first: Int, includeArchived: Boolean): ProjectV2ItemConn
+  reviewDecision: String
+  additions: Int
+  deletions: Int
+  baseRefName: String
+  headRefName: String
+  author: User
+  headRepository: Repository
+  reviewThreads(first: Int): ReviewThreadConn
+  commits(last: Int): CommitConn
+}
+type SearchConn {
+  pageInfo: PageInfo
+  nodes: [Referenced]
+}
+type Query {
+  viewer: User!
+  rateLimit: RateLimit
+  search(
+    type: SearchType
+    query: String!
+    first: Int
+    after: String
+  ): SearchConn
+  repositoryOwner(login: String!): RepositoryOwner
+  resource(url: URI!): UniformResourceLocatable
+  nodes(ids: [ID!]!): [Node]!
+}
+input FieldValue {
+  singleSelectOptionId: String
+}
+input UpdateItemInput {
+  projectId: ID!
+  itemId: ID!
+  fieldId: ID!
+  value: FieldValue!
+}
+type ItemPayload {
+  projectV2Item: ProjectV2Item
+}
+type Mutation {
+  updateProjectV2ItemFieldValue(input: UpdateItemInput!): ItemPayload
+}

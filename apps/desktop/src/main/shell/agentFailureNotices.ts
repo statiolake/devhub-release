@@ -40,6 +40,8 @@ const CONTINUED_IN_TERMINAL: ReadonlySet<AgentFailureStateWire["code"]> =
 
 /** What the buttons do, in main. Each says its own failure by rejecting. */
 export interface AgentFailureButtons {
+	/** Go to the Agent: the place the notice is about. */
+	readonly show: (agentId: string) => unknown;
 	/** The conversation followed again (`AgentConversation.followAgain`). */
 	readonly followAgain: (agentId: string) => Promise<unknown>;
 	/** Sign in again and start again (`retry_agent_start`). */
@@ -125,11 +127,20 @@ export function agentFailureNotice(
 	const detail = [said, why, noWayOut].filter(
 		(part): part is string => part !== undefined && part.length > 0,
 	);
+	// Which Agent is a place to go to, the first button; the remedy is the
+	// notice's own answer, the last.
 	return {
 		key: agentFailureKey(id, failure),
-		summary: `「${agent.displayName}」: ${agentFailureSummary(failure.code)}`,
+		summary: agentFailureSummary(failure.code),
 		...(detail.length === 0 ? {} : { detail: detail.join("\n") }),
-		actions,
+		actions: [
+			{
+				label: `${agent.displayName} を表示`,
+				keeps: true,
+				run: () => buttons.show(id),
+			},
+			...actions,
+		],
 	};
 }
 
@@ -152,8 +163,9 @@ export function injectionFailureNotice(
 	if (result?.kind !== "failed") return undefined;
 	return {
 		key: injectionFailureKey(agent.id),
-		summary: `「${agent.displayName}」へのメッセージを送信できませんでした。キューに残っており、エージェントの準備ができたら送信します。`,
-		detail: result.reason,
+		summary: `${agent.displayName} へのメッセージを送信できませんでした。`,
+		detail: "キューに残っています。エージェントの準備ができたら送信します。",
+		technical: result.reason,
 	};
 }
 

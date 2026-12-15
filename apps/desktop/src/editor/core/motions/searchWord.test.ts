@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { lastSearch, searchHistory } from "../search";
-import { vim } from "../testing/vim";
+import { vimWithVimKeys as vim } from "../testing/vimKeys";
 
 describe("* # g* g#", () => {
   it("search the word under the cursor as a whole word", () => {

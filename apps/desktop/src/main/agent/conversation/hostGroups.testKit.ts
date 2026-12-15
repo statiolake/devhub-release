@@ -81,3 +81,16 @@ export function reapHostGroups(): void {
 	for (const group of started.values()) signalGroup(group, "SIGKILL");
 	started.clear();
 }
+
+/**
+ * `hostOn`'s `replace` for a test whose host is this DevHub's own, which
+ * starts its CLI again itself: reaching it is the test's failure.
+ */
+export const noHostInPlace = (
+	_cli: unknown,
+	_mark: readonly string[],
+	why: string,
+): Promise<void> =>
+	Promise.reject(
+		new Error(`this test's host was to start its CLI again itself: ${why}`),
+	);

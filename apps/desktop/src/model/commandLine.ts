@@ -87,6 +87,11 @@ export interface CommandDeclaration {
   readonly name: string;
   /** What it does. None declared: its help and its completion say its usage only. */
   readonly title?: string;
+  /**
+   * The same in English, when the title is not: said under it in its help
+   * and the completion menu's details, and matched as the title is.
+   */
+  readonly english?: string;
   /** Where it belongs (`ワークスペース`, `エディタ`): said in its help, beside the completion menu. */
   readonly category?: string;
   /** The keys in effect that reach it, written out (`⌘Q f`): the binding table's. */
@@ -99,8 +104,22 @@ export interface CommandDeclaration {
   readonly range?: boolean;
   /** It interprets its own line (Vim's ex commands): no signatures. */
   readonly ownLine?: boolean;
+  /**
+   * An Editor's command that is every pane's (`:split`, `:close`,
+   * `docs/keybindings.md` "Three ways to open"): where no Editor has the
+   * keys, DevHub runs this `pane` line on the focused pane (`whoRuns`).
+   */
+  readonly pane?: PaneLine;
   /** Its overloads; none: it takes nothing. */
   readonly signatures?: readonly Signature[];
+}
+
+/** A `pane` line an Editor's command stands for where there is no Editor. */
+export interface PaneLine {
+  /** The words after `pane`. */
+  readonly words: readonly string[];
+  /** `!` after the name adds `--force` (a close). */
+  readonly force?: true;
 }
 
 /** The commands a line can name. */
@@ -694,10 +713,12 @@ export type LineAnswer =
  * line was typed. A command that needs no Editor is DevHub's, and main runs
  * it through the path its key takes. Any other line is the Editor's: the
  * Editor it was typed in reads it (an ex command, a range alone, `:!`),
- * and where there is no Editor it is refused, saying why.
+ * and where there is no Editor it is refused, saying why — but a command
+ * that is every pane's (`CommandDeclaration.pane`), which DevHub runs
+ * there as its `pane` line (`line`), on the focused pane.
  */
 export type LineRunner =
-  | { readonly kind: "devhub" }
+  | { readonly kind: "devhub"; readonly line?: string }
   | { readonly kind: "editor" }
   | { readonly kind: "refused"; readonly message: string };
 
@@ -706,10 +727,29 @@ export function whoRuns(
   line: string,
   editor: boolean,
 ): LineRunner {
-  const command = readHead(table, line).command;
+  const head = readHead(table, line);
+  const command = head.command;
   if (command !== undefined && command.needs !== "editor")
     return { kind: "devhub" };
   if (editor) return { kind: "editor" };
+  if (command?.pane !== undefined) {
+    // Its count, its file and its other arguments are the Editor's.
+    const rest = line.slice(head.nameEnd).trim();
+    const forced = command.pane.force === true && rest === "!";
+    if (head.range !== undefined || (rest !== "" && !forced))
+      return {
+        kind: "refused",
+        message: `${command.name} の範囲と引数はエディタのものです: ここにエディタはありません`,
+      };
+    return {
+      kind: "devhub",
+      line: [
+        "pane",
+        ...command.pane.words,
+        ...(forced ? ["--force"] : []),
+      ].join(" "),
+    };
+  }
   if (command !== undefined)
     return { kind: "refused", message: needsAnEditor(command.name) };
   const read = readLine(table, line);
@@ -824,6 +864,7 @@ export function readArgs(
 function aboutLines(command: CommandDeclaration): readonly string[] {
   return [
     ...(command.title === undefined ? [] : [command.title]),
+    ...(command.english === undefined ? [] : [command.english]),
     ...(command.keys === undefined || command.keys.length === 0
       ? []
       : [`キー: ${command.keys.join(", ")}`]),
@@ -888,6 +929,7 @@ export function helpMarkdown(command: CommandDeclaration): string {
   ];
   return [
     ...(command.title === undefined ? [] : [command.title]),
+    ...(command.english === undefined ? [] : [command.english]),
     ...(facts.length === 0 ? [] : [facts.join(" · ")]),
   ].join("\n\n");
 }
@@ -1013,7 +1055,10 @@ export function complete(
     // where it belongs.
     const all = table.all();
     const words = new Map(
-      all.map((c) => [c.name, `${c.title ?? ""} ${c.category ?? ""}`]),
+      all.map((c) => [
+        c.name,
+        `${c.title ?? ""} ${c.english ?? ""} ${c.category ?? ""}`,
+      ]),
     );
     const items = all.map((c) => {
       const detail = c.keys?.[0];

@@ -63,7 +63,71 @@ describe("the turn that took words told an agent (wordsAfterTold, #205)", () => 
       over: true,
       text: "権限が足りない",
       outcome: "completed",
+      // What it did since: not cut at the next message (devhub#253).
+      did: [
+        "[assistant] 見ています",
+        "[assistant] 権限が足りない",
+        "[user] 人の言葉",
+        "[assistant] 人への返事",
+      ].join("\n"),
     });
+  });
+
+  it("carries what the agent did after the words, to the end of the conversation: what it was told since, its words, each call with how it went, a failure — never a subagent's (statiolake/devhub#253)", () => {
+    const tool = (
+      command: string,
+      status: "succeeded" | "failed",
+      parent: string | null = null,
+    ) =>
+      ({
+        kind: "tool",
+        id: id(`t-${command}`),
+        parent,
+        tool: "Bash",
+        title: `Bash: ${command}`,
+        input: { command },
+        status,
+        output:
+          status === "failed"
+            ? [
+                {
+                  kind: "command",
+                  exitCode: 1,
+                  output: "",
+                  stderr: "refused: not the leader\nmore",
+                  interrupted: false,
+                },
+              ]
+            : undefined,
+      }) as unknown as TranscriptEntry;
+    const entries = [
+      user("前の話"),
+      said("前の返事"),
+      ended,
+      user(told),
+      tool("devhub --tell agent read abc", "succeeded"),
+      said("メンバーは待っている"),
+      tool("devhub --tell task gate new", "failed"),
+      tool("ls", "succeeded", "sub-1"),
+      said("ゲートを作れなかった"),
+      ended,
+      user("リーダーより: 進めて"),
+      said("進めます"),
+    ];
+    expect(wordsAfterTold(entries, told)).toMatchObject({
+      over: true,
+      text: "ゲートを作れなかった",
+      did: [
+        "[tool] devhub --tell agent read abc (succeeded)",
+        "[assistant] メンバーは待っている",
+        "[tool] devhub --tell task gate new (failed: refused: not the leader)",
+        "[assistant] ゲートを作れなかった",
+        "[user] リーダーより: 進めて",
+        "[assistant] 進めます",
+      ].join("\n"),
+    });
+    // Nothing after the words: no account.
+    expect(wordsAfterTold([user(told)], told)).not.toHaveProperty("did");
   });
 
   it("is not over while no turn after it has ended; nothing said, over with no words; undefined where no message carries it", () => {

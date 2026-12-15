@@ -2,6 +2,7 @@
  * `]d` `[d` `]D` `[D` and `CTRL-W d` over the fake port.
  */
 
+import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "./languageFeatures";
 import {
@@ -36,6 +37,8 @@ function setup(notation: string, list: Diagnostic[] | undefined) {
   features.diagnosticList = list ?? [];
   const floats = new FakeFloats();
   const v = vim(notation, {
+    // `diagnosticFloat` on Vim's key: the Editor binds none by default.
+    entries: VIM_WINDOW_ENTRIES,
     language: { languages: fakeLanguages, features, floats },
     options: { "editor.language": "rust" },
   });
@@ -112,7 +115,7 @@ describe("CTRL-W d", () => {
       diag(2, 1, "first", "error", { source: "rustc", code: "E0308" }),
       diag(2, 2, "second", "warning"),
     ]);
-    v.keys("<C-w>d");
+    v.keys("gd");
     expect(floats.opened).toEqual([
       {
         at: { lineNumber: 2, column: 2 },
@@ -125,18 +128,18 @@ describe("CTRL-W d", () => {
 
   it("again focuses it", () => {
     const { v, floats } = setup("a|b", [diag(1, 1)]);
-    v.keys("<C-w>d<C-w>d");
+    v.keys("gdgd");
     expect(floats.opened).toHaveLength(1);
     expect(floats.focused).toBe(true);
   });
 
   it("a line without one says so; without a server, that", () => {
     const { v, floats } = setup("a|b\ncd", [diag(2, 1)]);
-    v.keys("<C-w>d");
+    v.keys("gd");
     expect(v.engine.message?.text).toBe("カーソル位置に診断はありません");
     expect(floats.opened).toEqual([]);
     const none = setup("a|b", undefined);
-    none.v.keys("<C-w>d");
+    none.v.keys("gd");
     expect(none.v.engine.message?.text).toBe(
       "E: rust の言語サーバーはどれも診断を提供していません",
     );

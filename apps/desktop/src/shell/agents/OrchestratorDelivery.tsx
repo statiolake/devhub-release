@@ -6,36 +6,15 @@
  * (`OrchestratorGitHub.tsx`).
  */
 
-import { useRef, type KeyboardEvent } from "react";
 import type {
   OrchestratorBoardWire,
   OrchestratorModeWire,
 } from "../../ipc/contract";
-import { clockTime, useHoverCard } from "./OrchestratorGitHub";
+import { clockTime } from "./OrchestratorGitHub";
+import { MODES } from "../../model/orchestratorModes";
+import type { StatusItem } from "../statusBar/registry";
+import { shellBridge } from "../window/bridge";
 import { usageWindowWords } from "../components/sidebar/usageRow";
-
-/** The three modes, in the control's order, with what each one does. */
-export const MODES: readonly {
-  readonly mode: OrchestratorModeWire;
-  readonly label: string;
-  readonly hint: string;
-}[] = [
-  {
-    mode: "full",
-    label: "Full",
-    hint: "各イベントをすぐ、それぞれ専用のリーダーのターンに送る。",
-  },
-  {
-    mode: "saving",
-    label: "Saving",
-    hint: "リーダーのターンと実行中のタスクを同時に 2 つまでにした Full。",
-  },
-  {
-    mode: "off",
-    label: "Off",
-    hint: "あなたの言葉だけを送り、ほかは捨てる。GitHub は取得しない。起動時は常に Off。",
-  },
-];
 
 /** Why saving is on, when the usage readout turned it on: one quiet line. */
 export function autoSavingWords(
@@ -75,103 +54,43 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
   };
 }
 
-export function ModeControl({
-  board,
-  onChoose,
-}: {
-  readonly board: OrchestratorBoardWire;
-  readonly onChoose: (mode: OrchestratorModeWire) => void;
-}) {
-  const { shown, wrap } = useHoverCard();
+/**
+ * The run mode in the window's status bar: the three modes side by side,
+ * the one in force filled, one press to change it (the status bar's
+ * choices). Why the mode is as it is (the usage readout, the nightly
+ * switch) is the set's tooltip.
+ */
+export function useModeStatus(board: OrchestratorBoardWire): StatusItem {
   const current: OrchestratorModeWire = board.mode ?? "off";
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const mode = MODES.find((one) => one.mode === current) ?? MODES[0]!;
   const auto = autoSavingWords(board.autoSaving);
   const night = autoOffWords(board.autoOff);
-  // A radio group: one tab stop, the arrows move the choice and the focus.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -1
-          : 0;
-    const index = MODES.findIndex((one) => one.mode === current);
-    const to =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? MODES.length - 1
-          : step === 0
-            ? undefined
-            : (index + step + MODES.length) % MODES.length;
-    if (to === undefined) return;
-    event.preventDefault();
-    buttons.current[to]?.focus();
-    onChoose(MODES[to]!.mode);
-  };
-  // The card says only why the mode is as it is: with nothing to say, none.
-  const card = auto !== undefined || night.next !== undefined;
-  return (
-    <span className="orchestrator-delivery-wrap" {...wrap}>
-      <div
-        className="orchestrator-mode"
-        role="radiogroup"
-        aria-label="Orchestrator のモード"
-        aria-describedby={auto === undefined ? undefined : "orchestrator-auto"}
-        data-mode={current}
-        onKeyDown={onKeyDown}
-      >
-        {MODES.map((one, index) => (
-          <button
-            key={one.mode}
-            ref={(element) => {
-              buttons.current[index] = element;
-            }}
-            type="button"
-            role="radio"
-            className="orchestrator-mode-option"
-            data-mode={one.mode}
-            aria-checked={one.mode === current}
-            aria-expanded={one.mode === current && card ? shown : undefined}
-            aria-controls={card ? "orchestrator-delivery-card" : undefined}
-            tabIndex={one.mode === current ? 0 : -1}
-            title={one.hint}
-            onClick={() => {
-              if (one.mode !== current) onChoose(one.mode);
-            }}
-          >
-            {one.mode === current ? (
-              <span className="orchestrator-mode-dot" aria-hidden="true" />
-            ) : null}
-            {one.label}
-          </button>
-        ))}
-      </div>
-      {auto === undefined ? null : (
-        <span id="orchestrator-auto" className="orchestrator-mode-auto">
-          自動
-        </span>
-      )}
-      {night.note === undefined ? null : (
-        <span className="orchestrator-mode-auto" data-auto-off="">
-          {night.note}
-        </span>
-      )}
-      {shown && card ? (
-        <div
-          id="orchestrator-delivery-card"
-          className="orchestrator-github-card orchestrator-delivery-card"
-          role="dialog"
-          aria-label="Orchestrator のモード"
-        >
-          {auto === undefined ? null : (
-            <div className="orchestrator-github-line">{auto}</div>
-          )}
-          {night.next === undefined ? null : (
-            <div className="orchestrator-github-line">{night.next}</div>
-          )}
-        </div>
-      ) : null}
-    </span>
+  const why = [auto, night.note, night.next].filter(
+    (one): one is string => one !== undefined,
   );
+  return {
+    id: "orchestrator.mode",
+    side: "right",
+    order: 1,
+    tooltip: [
+      `Orchestrator のモード: ${mode.label}。${mode.hint}`,
+      ...why,
+    ].join(" "),
+    choices: {
+      options: MODES.map((one) => ({
+        id: one.mode,
+        label:
+          one.mode === current && auto !== undefined
+            ? `${one.label}（自動）`
+            : one.label,
+        tooltip: one.hint,
+      })),
+      chosen: current,
+      choose: (id) => {
+        const chosen = MODES.find((one) => one.mode === id);
+        if (chosen !== undefined)
+          void shellBridge().setOrchestratorMode(chosen.mode);
+      },
+    },
+  };
 }

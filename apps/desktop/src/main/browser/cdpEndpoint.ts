@@ -293,6 +293,28 @@ class CdpSession {
 				this.browser.activate(session.tab.id);
 				return {};
 			}
+			// The page's file chooser is DevHub's while an Agent has it
+			// (`DebuggerMux.holdChoosers`): Playwright's own interception is
+			// already so, and its `fileChooserOpened` comes as it would.
+			if (method === "Page.setInterceptFileChooserDialog") return {};
+			// An input's files go as the person allows (`policy.ts`):
+			// Playwright's `setInputFiles` is `file-upload` by another road.
+			if (method === "DOM.setFileInputFiles") {
+				const { files, ...node } = params;
+				if (
+					!Array.isArray(files) ||
+					!files.every((one): one is string => typeof one === "string")
+				)
+					throw new Error(
+						"DOM.setFileInputFiles takes files, a list of paths.",
+					);
+				await this.browser.sendFiles(session.tab, {
+					paths: files,
+					node,
+					...(session.child === undefined ? {} : { sessionId: session.child }),
+				});
+				return {};
+			}
 			return session.client.send(method, params, session.child);
 		});
 		this.browser.audit.record({

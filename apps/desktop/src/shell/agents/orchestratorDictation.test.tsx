@@ -25,10 +25,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
 import type { VoiceApi, VoiceUpdate } from "../../ipc/voice";
-import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
+import { AgentsValueProvider } from "./AgentsContext";
 import { forgetOrchestratorMemory, memory } from "./orchestratorMemory";
 import { askingTask, questionWire } from "./taskFixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
+import { agentsValue } from "./agentsFixture";
 
 interface FakeProcessor {
   onaudioprocess: ((event: unknown) => void) | null;
@@ -178,13 +179,11 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
   })) as unknown as typeof window.matchMedia;
   const view = (orchestratorView?: object) => (
     <AgentsValueProvider
-      value={
-        {
-          board: BOARD,
-          dispatch: vi.fn().mockResolvedValue(undefined),
-          reportFailure: vi.fn(),
-        } as unknown as AgentsValue
-      }
+      value={agentsValue({
+        board: BOARD,
+        dispatch: vi.fn().mockResolvedValue(undefined),
+        reportFailure: vi.fn(),
+      })}
     >
       <OrchestratorBoard
         snapshot={

@@ -3,7 +3,7 @@
  * Agent's conversation and the Orchestrator — the window's own components,
  * one pane at a time below a width of 900 CSS pixels, the Sidebar beside the
  * other above it. Which pane is shown is the address (`router.ts`). The
- * window's right area has no pane here: of it the phone has the Workspace's
+ * window's page host has no pane here: of it the phone has the Workspace's
  * browser's mode and its stop (`BrowserControl.tsx`).
  */
 
@@ -138,7 +138,7 @@ function Layout({
         </section>
       ) : null}
       {sidebarRoute ? null : (
-        <section className="web-pane web-main" aria-label="ペイン">
+        <section className="web-pane web-main" aria-label="ペーン">
           <Pane router={router} route={route} snapshot={snapshot} />
         </section>
       )}
@@ -283,6 +283,7 @@ function Pane({
               appearance={appearance}
               activeKey={`agent:${agent.id}`}
               presentation="gui"
+              holds={(id) => id === agent.id}
             />
           </div>
         ) : (

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Surfaces and separation — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Surfaces and separation</h1>
+      <p class="lead">The window is one chrome with cards on it. Every edge is one of four things, and which one is decided by a single question: how do the two sides stand to each other?</p>
+      <h2>The rule</h2>
+      <table class="spec">
+        <tr><th>The two sides are…</th><th>They are parted by</th><th>Where</th><th>Never</th></tr>
+        <tr><td><b>Parts of the frame</b><br />chrome ↔ chrome</td><td><b>Nothing.</b> Position and space.</td><td>Title bar ↔ Sidebar ↔ tab strip ↔ the body’s ground</td><td>A line or a band of another grey between two parts of the frame.</td></tr>
+        <tr><td><b>A page and the frame, a page and a page</b><br />card ↔ chrome ↔ card</td><td>The card’s <b>ground and corners</b>, and the <b>gap</b>: 8px of chrome.</td><td>Pane ↔ Sidebar, pane ↔ strip, pane ↔ pane, pane ↔ the window’s edge</td><td>A seam line between panes; a pane flush against another or against the window’s edge.</td></tr>
+        <tr><td><b>One over the other</b></td><td><b>Elevation</b>: a ring and a shadow, as one token.</td><td>Picker, menu, completion, hover, tooltip, notice, dialog, a pane’s handle</td><td>A border <i>and</i> a shadow; a second ground inside the float.</td></tr>
+        <tr><td><b>Parts of one surface</b></td><td><b>Space</b> first; where a row of things must be told from the next, a <b>soft divider</b> (<code>--line-soft</code>).</td><td>A float’s sections, Settings’ rows, a table</td><td>A box around a group that spacing already groups.</td></tr>
+      </table>
+      <div class="rule"><b>Two exceptions, both stated.</b><span>Content that is not DevHub’s (a web page, an extension’s frame) has a ground DevHub cannot know, so the toolbar over it ends in a soft divider. Under Increase Contrast a card gains a 1px edge (<code>--level-edge</code>), and that is the only thing that changes.</span></div>
+
+      <h2>The grounds</h2>
+      <p>Three grounds and a well, all one hue. The frame is one continuous chrome: the title bar, the Sidebar, the tab strip and the body under the panes are the same surface, and nothing is drawn where they meet. The Sidebar is the chrome itself, not a card: only pages are cards.</p>
+      <div class="stage"><script>DH.put(DH.win({ width: 880, height: 400, tabs: DH.tabsWith(0).slice(0, 3), status: DH.items.terminal(), body: DH.split("row", [DH.pane(DH.term("git"), { focused: true }), DH.pane(DH.term("logs"))]) }))</script></div>
+      <table class="spec">
+        <tr><th>Ground</th><th>Token</th><th>What stands on it</th></tr>
+        <tr><td><span class="swatch" style="background:var(--chrome)"></span>The frame</td><td><code>--chrome</code></td><td>Title bar, Sidebar, tab strip, the gaps. One step (0.04 OKLCH lightness) darker than the surface, in light and dark alike.</td></tr>
+        <tr><td><span class="swatch" style="background:var(--surface)"></span>The surface</td><td><code>--surface</code></td><td>What is read and worked in: every pane’s card, Settings’ page.</td></tr>
+        <tr><td><span class="swatch" style="background:var(--raised)"></span>Raised</td><td><code>--raised</code></td><td>Everything that floats. Always with an elevation.</td></tr>
+        <tr><td><span class="swatch" style="background:var(--sunken)"></span>A well</td><td><code>--sunken</code></td><td>A code block or tool output inside prose, the person’s own message.</td></tr>
+      </table>
+
+      <h2>The window’s edges</h2>
+      <table class="spec">
+        <tr><th>Edge</th><th>Parted by</th></tr>
+        <tr><td>Title bar ↔ Sidebar ↔ strip</td><td>Nothing (one chrome)</td></tr>
+        <tr><td>Tab ↔ tab</td><td>Space (2px); the current tab’s fill</td></tr>
+        <tr><td>Strip ↔ panes</td><td>The gap (8px, the strip’s own foot)</td></tr>
+        <tr><td>Sidebar ↔ panes</td><td>The gap (8px)</td></tr>
+        <tr><td>Pane ↔ pane</td><td>The gap (8px); it is also the resize handle</td></tr>
+        <tr><td>Pane ↔ window edge</td><td>The gap (8px) at the right</td></tr>
+        <tr><td>Panes ↔ the status bar</td><td>The gap (8px); the bar is the chrome, at the window’s bottom edge</td></tr>
+        <tr><td>Browser toolbar ↔ web content</td><td><code>--line</code> (foreign content)</td></tr>
+      </table>
+
+      <h2>Do and don’t</h2>
+      <div class="pair">
+        <figure><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip(DH.tabsWith(0).slice(0,2)))</script><div class="dh-body" style="height:150px"><script>DH.put(DH.split("row",[DH.pane(DH.term("git")),DH.pane(DH.term("logs"))]))</script></div></div></div><figcaption><b>Do</b>One chrome; cards on it; the gap parts them.</figcaption></figure>
+        <figure data-dont><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><div style="border-bottom:1px solid var(--line-strong)"><script>DH.put(DH.strip(DH.tabsWith(0).slice(0,2)))</script></div><div class="dh-body" style="height:150px;padding:0;background:var(--surface)"><div class="dh-pane" style="border-radius:0"><script>DH.put(DH.term("git"))</script></div><div style="width:1px;background:var(--line-strong)"></div><div class="dh-pane" style="border-radius:0"><script>DH.put(DH.term("logs"))</script></div></div></div></div><figcaption><b>Don’t</b>Rule the window into boxes: a line under the strip, a line between panes, panes flush to the edges.</figcaption></figure>
+      </div>
+
+      <h2>Every line there is</h2>
+      <table class="spec">
+        <tr><th>Token</th><th>Strength</th><th>Its one role</th></tr>
+        <tr><td><code>--line-soft</code></td><td class="num">ink 8%</td><td>A divider inside one surface.</td></tr>
+        <tr><td><code>--line</code></td><td class="num">ink 14%</td><td>The ring of an elevation; an in-flow card’s edge; the outline of an empty slot.</td></tr>
+        <tr><td><code>--line-strong</code></td><td class="num">ink 26%</td><td>A control’s edge when stressed: a field under the pointer. A field at rest has <code>--line</code> over its well.</td></tr>
+        <tr><td><code>--focus-ring</code></td><td class="num">accent</td><td>Where the keys go: the focused element’s own edge. Never decoration.</td></tr>
+      </table>
+      <p>All are 1px except the focus edge (2px, inward). No line in a severity’s colour except a field in error and the edge of a terminal that receives a broadcast. The Orchestrator’s plan has named lines of its own and no others: the pinned edge (1.5px <code>--pinned</code>, always drawn on a pinned node, selected or not), the asking edge (1px accent with a 3px <code>--selection-focused</code> ring) and its ripple (2px accent), the unread edge (1px dashed <code>--line-strong</code>), the gate’s line (1px <code>--line</code>, no fill) and a dependency (1.25px <code>--line-strong</code>; 2px accent under the pointer). Outside the plan: no dashed line, no 1.5px or 3px rule.</p>
+
+      <h2>Floats</h2>
+      <div class="pair">
+        <figure><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%"><div class="dh-picker-input"><i data-i="search"></i><span class="dh-placeholder-text">移動先</span><em>3</em></div><div class="dh-list"><script>DH.put(DH.row({glyph:"terminal",label:"Scratch",detail:"~/junk/20261213",state:"current"})+DH.row({glyph:"folder",label:"alpha",detail:"~/work/alpha"})+DH.row({glyph:"folder",label:"beta",detail:"~/work/beta"}))</script></div><div class="dh-picker-foot"><span><script>DH.put(DH.kbd("⌥","↵"))</script> エージェントをエディタの横に開く</span></div></div></div><figcaption><b>Do</b>One ground, soft dividers, one elevation. No scrim under a picker.</figcaption></figure>
+        <figure data-dont><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%;border:1px solid var(--line-strong)"><div class="dh-picker-input" style="background:var(--chrome);border-bottom:1px solid var(--line)"><i data-i="search"></i><span class="dh-placeholder-text">移動先</span></div><div class="dh-list" style="background:var(--surface)"><script>DH.put(DH.row({glyph:"terminal",label:"Scratch",detail:"~/junk/20261213",state:"current"})+DH.row({glyph:"folder",label:"alpha",detail:"~/work/alpha"}))</script></div><div class="dh-picker-foot" style="background:var(--chrome);border-top:1px solid var(--line)"><span>エージェントをエディタの横に開く</span></div></div></div><figcaption><b>Don’t</b>Three grounds in one float, each parted by a line, with a border as well as the elevation.</figcaption></figure>
+      </div>
+    </main>
+  </body>
+</html>

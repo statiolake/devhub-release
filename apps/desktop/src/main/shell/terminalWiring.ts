@@ -16,8 +16,9 @@
 
 import {
 	agentTarget,
-	residentTarget,
+	pageTarget,
 	socketName,
+	type StateNames,
 	type TerminalTarget,
 } from "../terminal/ports.js";
 import { isShellCommand } from "../terminal/paneActivity.js";
@@ -34,7 +35,7 @@ import {
 	workspaceId as parseWorkspaceId,
 	type Workspace,
 } from "../../model/domain.js";
-import { TerminalFailure, residentOfSurface } from "../../ipc/terminal.js";
+import { TerminalFailure, pageOfSurface } from "../../ipc/terminal.js";
 import {
 	localRuntime,
 	runtimeById,
@@ -43,8 +44,7 @@ import {
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
 import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
-import { endWorkspaceTerminals } from "../pane/treeLayout.js";
-import { residents } from "../../model/layoutTree.js";
+import { endWorkspaceTerminals } from "../pane/terminalPages.js";
 import { registerTerminalAdapter } from "./adapters.js";
 import { failureText } from "../../model/wire.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
@@ -122,11 +122,11 @@ export function createSurfaceResolver(
 				workspace.root,
 			);
 		}
-		const resident = residentOfSurface(surfaceKey);
-		if (resident === undefined) return undefined;
+		const page = pageOfSurface(surfaceKey);
+		if (page === undefined) return undefined;
 		let workspace;
 		try {
-			workspace = model().workspace(parseWorkspaceId(resident.workspaceId));
+			workspace = model().workspace(parseWorkspaceId(page.workspaceId));
 		} catch {
 			// A key that is not a canonical identity names no workspace, which is
 			// the same answer as one that names a workspace that is gone.
@@ -134,10 +134,10 @@ export function createSurfaceResolver(
 		}
 		if (!workspace) return undefined;
 		refuseIfClosing(workspace);
-		return residentTarget(
+		return pageTarget(
 			machineOf(workspace),
 			workspace.id,
-			resident.id,
+			page.id,
 			workspace.root,
 		);
 	};
@@ -150,12 +150,12 @@ export interface TerminalWiringOptions {
 	 */
 	readonly settings: SettingsReader;
 	readonly effectiveSocketName: string;
-	/** `<configDirectory>/tmux.conf`: the one user tmux config, on this Mac. */
-	readonly userTmuxConfigPath: string;
 	/** This DevHub's control socket, which tags what it owns on other machines. */
 	readonly controlSocketPath: string;
 	/** `TerminalRuntimesOptions.owner`. */
 	readonly owner: string;
+	/** `TerminalRuntimesOptions.named`. */
+	readonly named: () => StateNames;
 	/** `TerminalRuntimesOptions.installDevhubCommand`. */
 	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
 	/** Where an anomaly nobody is waiting for goes: the app's notices. */
@@ -169,8 +169,12 @@ export interface TerminalWiringOptions {
 	readonly onSurfaceEnded?: (surfaceKey: string) => void;
 	/** Where the surfaces' clients run (`ptyHost/`). */
 	readonly ptyHost: PtyHostClient;
+	/** `TerminalSurfacesOptions.made`. */
+	readonly made?: (target: TerminalTarget) => Promise<boolean>;
 	/** A PTY's program ended, its title changed or it rang (`machineWatch.ts`). */
 	readonly onPtyEvent: (machine: RuntimeId, event: MachinePtyEvent) => void;
+	/** The machine's tmux server died under its PTY stream (`MachineWatch`). */
+	readonly onServerLost: (machine: RuntimeId, reason: string) => void;
 }
 
 export interface TerminalWiring {
@@ -196,9 +200,9 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 	const runtimes = new TerminalRuntimes({
 		settings: options.settings,
 		effectiveSocketName: options.effectiveSocketName,
-		userTmuxConfigPath: options.userTmuxConfigPath,
 		controlSocketPath: options.controlSocketPath,
 		owner: options.owner,
+		named: options.named,
 		installDevhubCommand: options.installDevhubCommand,
 		...(options.reportAnomaly === undefined
 			? {}
@@ -215,6 +219,7 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		resolveSurface,
 		onEndedByItself: ({ surfaceKey }) => options.onSurfaceEnded?.(surfaceKey),
 		ptyHost: options.ptyHost,
+		...(options.made === undefined ? {} : { made: options.made }),
 	});
 
 	// What a close confirmation says about this workspace's terminals, and what
@@ -242,14 +247,14 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		async inspect(id) {
 			const workspace = options.model().workspace(id);
 			const clean = { kind: "clean" } as const;
-			if (!workspace) return { processes: clean, panes: clean, windows: clean };
+			if (!workspace) return { processes: clean };
 			const machine = machineOf(workspace);
 			// A machine DevHub cannot reach is no answer from that machine,
 			// which is not the same as there being nothing there: said, with
 			// the host in it, and the close is not waved through.
 			const unreachable = (reason: string) => {
 				const unknown = unknownResource("runtime_unavailable", reason);
-				return { processes: unknown, panes: unknown, windows: unknown };
+				return { processes: unknown };
 			};
 			let reading;
 			try {
@@ -261,22 +266,19 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			}
 			const missing = reading.runtime.unavailableReason;
 			if (missing !== undefined) return unreachable(missing);
-			// A pane running something other than its shell is work the close
-			// would end; the panes and tabs beyond the first are said too.
+			// A terminal running something other than its shell is work the
+			// close would end, and the only thing of a terminal it would: a
+			// split or a second tab at its prompt loses nothing, and a pane
+			// that is not a terminal is not this adapter's to count (#D5: the
+			// layout's panes and tabs of every kind were counted as terminals
+			// "in progress").
 			const busy = reading.ptys.filter(
 				(pty) =>
 					pty.exited === undefined &&
 					!isShellCommand(pty.command, reading.runtime.configuredShell),
 			).length;
-			const layout = options.model().terminalLayout(workspace.id);
-			const panes = layout === undefined ? 0 : residents(layout).length;
-			const tabs = layout === undefined ? 0 : layout.tabs.length;
-			const count = (n: number) =>
-				n > 0 ? { kind: "busy" as const, count: n } : clean;
 			return {
-				processes: count(busy),
-				panes: count(Math.max(0, panes - tabs)),
-				windows: count(Math.max(0, tabs - 1)),
+				processes: busy > 0 ? { kind: "busy" as const, count: busy } : clean,
 			};
 		},
 	});
@@ -289,6 +291,13 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			ptyHost: options.ptyHost,
 			runtimeFor: runtimeFromId,
 			onEvent: options.onPtyEvent,
+			onServerLost: options.onServerLost,
+			failed: (failure) => {
+				const what = "Reading how a machine's terminals ended";
+				if (options.reportAnomaly !== undefined)
+					options.reportAnomaly(failure, what);
+				else console.error(`[devhub] ${what}:`, failure);
+			},
 		}),
 	};
 }

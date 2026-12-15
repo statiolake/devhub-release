@@ -186,7 +186,8 @@ function SlideViewer({
   const save = (
     <button
       type="button"
-      className="conversation-copy"
+      className="mac-icon-button conversation-copy"
+      data-size="small"
       aria-label="スライドを保存"
       title="スライドを保存"
       aria-haspopup="menu"
@@ -284,7 +285,8 @@ function SlideBar({
     <div className="conversation-slides-bar">
       <button
         type="button"
-        className="conversation-copy"
+        className="mac-icon-button conversation-copy"
+        data-size="small"
         aria-label="前のスライド"
         title="前のスライド"
         disabled={at === 0}
@@ -297,7 +299,8 @@ function SlideBar({
       </span>
       <button
         type="button"
-        className="conversation-copy"
+        className="mac-icon-button conversation-copy"
+        data-size="small"
         aria-label="次のスライド"
         title="次のスライド"
         disabled={at === count - 1}

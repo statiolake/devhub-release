@@ -6,8 +6,8 @@
  *
  * - **the environment**: `environmentFor(machine)` is what every DevHub tmux
  *   server is started with and states with `set-environment -g`
- *   (`TmuxTerminalRuntime.publishThemeEnvironment`), so a new pane — a
- *   Workspace's `ws-` session, an Agent's —
+ *   (`TmuxTerminalRuntime.publishThemeEnvironment`), so a new PTY — a
+ *   Workspace's terminal pane, an Agent's —
  *   starts with `DEVHUB_THEME` and the rest;
  * - **the file**: `theme.json` at `themeFilePath`, written whole and renamed
  *   into place, so a watcher never reads half of one;

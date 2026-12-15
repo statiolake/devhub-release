@@ -21,6 +21,8 @@ import {
 	parseControlRequest,
 	parseToolchainInput,
 	type ControlOpenRequest,
+	type ControlActivateRequest,
+	type OpenAnswer,
 	type ControlRequest,
 	type ControlResponse,
 	type ToolchainFrame,
@@ -51,9 +53,9 @@ export interface ToolchainConnection {
 
 export interface ControlHandlers {
 	/** Bring DevHub to the front, and change nothing else. */
-	activate(): Promise<string>;
+	activate(request: ControlActivateRequest): Promise<OpenAnswer>;
 	/** A folder or a file. Answers with the text the CLI prints. */
-	open(request: ControlOpenRequest): Promise<string>;
+	open(request: ControlOpenRequest): Promise<OpenAnswer>;
 	/**
 	 * A `--wait` ended: its editor was closed. Answers with the text the CLI
 	 * would print if anyone were reading it.
@@ -401,9 +403,9 @@ async function answerParsed(
 			case "ping":
 				return { ok: true, message: "DevHub is running." };
 			case "activate":
-				return { ok: true, message: await handlers.activate() };
+				return { ok: true, ...(await handlers.activate(request)) };
 			case "open":
-				return { ok: true, message: await handlers.open(request) };
+				return { ok: true, ...(await handlers.open(request)) };
 			case "wait-ended":
 				return {
 					ok: true,
@@ -464,7 +466,7 @@ async function answerTell(
 		request.home,
 		request.stdin,
 		request.files,
-		request.pane,
+		request.tty,
 	);
 	switch (words.kind) {
 		case "invalid":

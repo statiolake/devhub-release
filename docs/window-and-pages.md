@@ -3,7 +3,7 @@
 DevHub is one window with **one document** in it (`index.html`,
 `shell/window/ShellDocument.tsx`): the title bar, the Sidebar, the Agents
 and their conversations, every terminal, the Orchestrator's board and the
-task pages, the right areas' strips, the Editor (Monaco), the browsers'
+task pages, the Workspaces' trees and their panes, the Editor (Monaco), the browsers'
 pages, the notices, the tooltip, the questions, every popover, sheet and
 divider. Settings, Task Manager and Token Manager are windows of their own,
 an extension's frames are frames, and the phone's page is the phone's; none
@@ -34,18 +34,17 @@ z tiers of `tokens.css` (`--z-*`); `window/stacking.test.ts` holds
 `document.css` and every popup class to it. A popup is the top of
 everything because it is in the same document — nothing lifts it.
 
-**A divider is its line, in the DOM.** Each seam — an editor against a
-split's Agent, an Agent against its right area, the Orchestrator's board
-against its conversation — takes one pixel of the layout (`SEAM_LINE`), so
-what is either side is flush against the line (project-items#178, #190). Its
-grab area is an element over the line and three pixels past it either side,
-over the neighbours, and a drag holds the pointer (`setPointerCapture`), so
-it goes on over a browser's page or a conversation without either seeing
-it.
+**A divider is its line, in the DOM.** Each seam — between two panes of
+a tree (`PANE_SEAM`), the Orchestrator's board against its conversation —
+takes one pixel of the layout, so what is either side is flush against the
+line (project-items#178, #190). Its grab area is an element over the line
+and a few pixels past it either side, over the neighbours, and a drag holds
+the pointer (`setPointerCapture`), so it goes on over a browser's page or a
+conversation without either seeing it.
 
 **A browser's page is a `<webview>`** of this document, one per tab, in a
-layer of its own (`#webviews`, `shell/side/webviewLayer.ts`), placed by CSS
-over its right area's page slot. The rules a webview is held to — never
+layer of its own (`#webviews`, `shell/pageHost/webviewLayer.ts`), placed by CSS
+over the page slot of the pane that shows its tab. The rules a webview is held to — never
 moved in the document, never `display: none` or transparent, preferences
 DevHub's or refused, keys to the chord router, everything done to its guest,
 popups — are in one place (`main/browser/webviews.ts`) and in
@@ -135,7 +134,7 @@ made again on the pages they had (`WorkspaceBrowser.documentRestarted`).
 ## A close asks once, then acts
 
 Closing a Workspace asks every question it has before it does anything, and
-then asks nothing. What it would lose — busy Agents and running terminals — is
+then asks nothing. What it would lose — busy Agents and running programs in its terminals (never a split or a tab at its prompt, nor a pane that is not a terminal) — is
 one confirmation on the picker (`close-confirmation`); a dirty worktree is the
 three-way sheet before it, because whether the folder survives decides whether
 there is anything left to close. When the close removes a worktree, the
@@ -195,7 +194,7 @@ A Workspace stays open while one of these holds it, and only these
 
 What decorates a Workspace does not hold it: its terminals, its Editor and
 the buffers it keeps over a restart, its browser tabs (shown or kept), its
-right area and the window's region instances for it, comments and pins.
+tree and the window's region instances for it, comments and pins.
 They go with it.
 
 A Workspace held only by its Agents is one DevHub opened for them — a
@@ -373,7 +372,7 @@ has seen it (the pointer or the keyboard on its toast, its ×, or opening the
 history).
 
 **What a row says** (`model/notificationHistory.ts`,
-`shell/picker/NotificationHistorySheet.tsx`): what the toast said (the row's
+`shell/picker/NotificationHistory.tsx`): what the toast said (the row's
 name); when, and its detail if it had one (under it); and, at the row's right
 end while the entry is open, its first action's label. Nothing above the
 rows: the title and the rows say what the list is. An empty history says
@@ -460,8 +459,8 @@ one is worn, the published theme says `temporary: true`.
 
 ### Terminal programs
 
-DevHub tells the programs in its own terminals — the Workspaces' `ws-` tmux
-sessions, Scratch, the Agents' sessions — which theme it wears, so that an
+DevHub tells the programs in its own terminals — every PTY of its PTY
+server, the Workspaces' panes and the Agents' — which theme it wears, so that an
 fzf, a prompt or a Neovim can follow it. The value is `model/publishedTheme.ts`'s and its delivery
 `main/shell/themePublication.ts`'s; it is the theme worn now (a temporary one
 included) with the palette DevHub's own terminals are given under it.
@@ -581,19 +580,17 @@ Sidebar's own (a rename, the filter) keeps them. In short:
 | a click while it was asked for, not on a row        | the Sidebar                                          |
 | Escape in it                                        | the surface                                          |
 
-**The right area's chrome holds the keys only after a click into it.** The
-right area's region — the strip, the browser's toolbar — is also where main
-puts the keys while the page they belong to is not there yet: a Workspace's
-Editor being made for the file `devhub FILE` opens, a terminal still coming
-up (`keyboardChild`'s "the area's own chrome"). Its focus used to be
-reported as a click into the strip (`part: "chrome"`), which made the strip
-the keyboard's place: when the Editor arrived it did not get the keys, and
-what was typed next went to the strip's tab buttons — Return on the focused
-ターミナル tab even switched the area back (statiolake/project-items#184).
-A focus there that main placed is `placed` and is not the person's choice;
-a click into it while the keys are anywhere else is. So `devhub FILE` from a terminal pane that had the keys
-— the right area's, a Workspace's, an Agent's — lands them in the Editor
-once its page is there, whether or not the page existed before.
+**The tree's own region holds the keys only until the subject's is
+there.** The tree's region — its strip — is where main puts the keys while
+the region of the place with them is not in the window yet: a Workspace's
+Editor being made for the file `devhub FILE` opens (`keyboardChild` gives
+the place's keys to the Editor only once `editors` holds it). A focus
+there that main placed is `placed` and is not the person's choice; a click
+into it while the keys are anywhere else is. When the Editor arrives the
+keys move to it, so what is typed next never goes to the strip's tab
+buttons (statiolake/project-items#184): `devhub FILE` from a terminal pane
+that had the keys lands them in the Editor once its page is there, whether
+or not the page existed before.
 
 Selecting a row in the Sidebar is the one thing that means two different things,
 and which it means is on the event. **A pointer selection hands the keyboard
@@ -709,91 +706,61 @@ chord in the document and completing it in a browser's page is one chord.
 in main, and `dismiss_alert` is delivered to the document, which answers with
 nothing when it has nothing to put away.
 
-## The right area: the Workspace's pages
+## The Workspace's pages: panes of its tree
 
-Beside a full Agent there is one more pane, **the right area**
-(`model/sideArea.ts`): tabs, drawn like the Orchestrator screen's —
-**ターミナル**, the Workspace's terminal, **ブラウザ**, the Workspace's
-browser ([browser.md](browser.md)), エディタ, and extensions' side pages
-(レビュー is the Review extension's, [review.md](review.md)).
-They are **the Workspace's pages**, the same pages wherever they are shown:
-beside one of its Agents, or filling the Workspace's own view (the
-Workspace selected full). Nothing needs an Agent to show one.
+A Workspace's pages are **panes of its one layout tree**
+([decisions/layout.md](decisions/layout.md)): its terminals, its Agents,
+each of its browser's tabs ([browser.md](browser.md)), its Editor, its
+group chat and extensions' pages (レビュー is the Review extension's,
+[review.md](review.md)). There is one strip of tabs — the tree's — and one
+set of pane commands; there is no second area beside an Agent. Selecting
+the Workspace shows its tree; nothing needs an Agent to show a page.
 
-**The terminal is the Workspace's one terminal**: its `ws-` tmux session,
-the editor's — the same page the
-Workspace's row shows full, laid in the right area instead
-(`LayoutState.side.terminalKey`). Every Agent of the Workspace shows the
-same one, and a file an Agent opens is in its Editor, the エディタ tab
-beside the Agent.
-Agents used to have a terminal each (`tm-<agent id>`); those sessions are
-swept as strays, and nothing reads the old state keys.
+**Each subject is a region of its own, at its live place.** The tree's
+own region (`tree`, `shell/pane/PaneApp.tsx`) draws only the tree's UI —
+its strip, its seams, a dimmed place's placeholder, the mark on the place
+with the keys — and paints nothing under its places. Every subject is a
+`page` region (`PageApp.tsx`) laid at the rectangle of its place
+(`treePlaces`, `windowRegions`); a subject shown at several places is drawn
+at its one live place, and every other is a placeholder that takes the
+rendering back when pressed. The Workspace's Editor is its own `editor`
+region, laid at its place the same way. A browser tab's pane draws its
+toolbar and leaves its page slot transparent: the tab's `<webview>`, in the
+layer under every region, is placed over that slot (`webviewLayer.ts`), and
+the tree's region and the browser pane's region take no pointer there
+(`window/document.css`), so a press on the page reaches the page.
 
-**Shown or hidden is one switch**, as the Sidebar's is: hidden until the
-person shows it, kept in the state file (`split.side_shown`, with its width
-`split.side_share`). The title bar's trailing button — the Sidebar's,
-mirrored — and `Cmd+Q V` (`toggle_side_area`) show and hide it; it shows
-itself when something is put in it for the person (a file opened from an
-Agent, an Agent asking the person in the browser). It makes nothing: the
-terminal and the browser are what they were.
+**Where a page goes** is the tree's one rule (`TreeLayout.show`): where it
+is shown already, its rendering taken if that place was dimmed; else a new
+place right of the pane with the keys, or a new tab when nothing is laid
+out. Every way of showing one asks it (`AppController.showWorkspacePage`:
+a file opened by `devhub <file>` or `--wait`, a link, an extension's
+`editor.open` with `reveal` or `pages.show`, `show_terminal`,
+`show_browser`, `show_editor` and `show_page:<owner/repo>`). The
+Orchestrator row's Workspace is shown the same way, in its ordinary tabs
+beside its locked one.
 
-**Where.** Right of a full Agent, taking its share of the content width
-(`terminalPlacement`, `placeSide`), or the whole content area in the
-Workspace's own view (no seam); never in a split, never on the Orchestrator
-row (its right half is the orchestrator's conversation). The title bar's
-button is the switch beside an Agent only: the Workspace's view always
-shows its pages. **Where a page goes** when its Workspace's pages are not
-on screen is one rule, `routePage` (`main/shell/pageRoute.ts`), which every
-way of showing one asks (`AppController.showWorkspacePage`: a file opened
-by `devhub <file>` or `--wait`, a link, an extension's `editor.open` with
-`reveal` or `pages.show`, the chords below): where they are on screen
-already; else beside the Agent whose open it is, when it is the
-Workspace's; else beside the Workspace's paired Agent; else in the
-Workspace's own view. Never refused for want of an Agent. The
-divider between the Agent and the area is a divider like every other
-(`terminalSeam`, "A divider is its line, in the DOM" above); dragging it
-previews
-(`previewLayout({ terminalShare })`) and commits `resize_side_area`.
+**A seam is a line, in the DOM** (`PaneSeam.tsx`): one pixel at the place
+the layout leaves it, its grab reaching past it either side. Dragging it
+previews (`previewLayout({ dividing })`) and commits `pane divide`; while
+it is dragged the browsers' pages take no pointer (`dragShield.ts`), so a
+page it passes over never hears the drag.
 
-**Its regions.** The area's own region (`side`, `shell/side/`) is laid over
-the whole slot and draws the strip and, on ブラウザ, the browser's tabs and
-toolbar; under the strip the Workspace's terminal region, or the browser's
-tab in front as its `<webview>`, placed over the page slot the region
-measured (`webviewLayer.ts`). One region per Workspace whose area has been
-shown, kept while it is hidden like a terminal's.
-
-**Its tab is per Workspace** (`side_tab` on the Workspace's record).
-`Cmd+Q Cmd+V` (`switch_side_tab`) goes between the two, showing the area
-if it is hidden (where `routePage` says, so in an Agent-less Workspace's
-own view too); in the Workspace's view or a split, `Cmd+Q V` shows the
-pages on the tab they were left on, as there is nothing to hide; the strip's arrows do the same inside it. Each tab has a
-command that shows the area if it is hidden and switches to the tab, and
-never hides: `show_terminal`, `show_browser` (command line only, bindable),
-`show_editor` (`Cmd+Q Cmd+E`, and `Cmd+Q E`,
-`focus_editor`, the same), and an
-extension's page `show_page:<owner/repo>`. Hiding is the one toggle of the
-whole area, `toggle_side_area`, as `toggle_sidebar` is the Sidebar's; there
-is no toggle per tab, so pages added by extensions need none. `Cmd+Q Cmd+J`
-(`toggle_workspace_agent`) on a full Agent goes into its terminal and back,
-showing the area if it is hidden — as the same chord does on the
-Orchestrator screen between ターミナル and グラフ.
-
-**The keyboard.** `LayoutState.keyboard` can name the area's part
-(`{ side, part }`: its terminal, its browser's page, or its own chrome while
-the address is typed); `keyboardChild` gives it the keys only while it is
-drawn. The model keeps whether the area has the keyboard
-(`AppModel.sideFocus`): a chord moves it, a click into one of its regions reports it
-(`ShellWindow.onContentFocused`), and any selection takes it back to the
-content. `Cmd+Q O` walks the content and the area. `Cmd+Q X` with the area
-in front hides it.
+**The keyboard.** `LayoutState.keyboard` is the Sidebar, the focused
+page or the picker (`KeyboardHalf`); `keyboardChild` gives the keys to
+the region of the place with them, and to the tree's own region while that
+subject's region is not in the window yet (the Editor made on demand).
+Moving between panes is `pane go` by direction; in the tree, `Cmd+Q X`
+closes the focused pane, `Cmd+Q ,` renames the tab and `Cmd+Q N`/`P` walk
+the tabs, while the keys are not in the Sidebar.
 
 **For an Agent** (`devhub --tell pane …`, `devhub --tell term …`): the
 asker's Workspace's terminal (another with `--workspace`), through the same
 `pane` and `term` commands the `:` line and key bindings run
 (`model/paneCommands.ts`; the decisions in
 [decisions/layout.md](decisions/layout.md)). `pane show terminal
-[--focus]` shows the right area on ターミナル and `pane hide` hides it (the
-terminal is the Workspace's and runs on). `pane list` gives every pane of
+[--focus]` brings the Workspace's terminal to its pane, and `pane close`
+closes a pane, ending what it owns. `pane list` gives every pane of
 every tab with its id (`r…`), where it is in its tab (`top-left`,
 `bottom-right`, … — so "the bottom-right pane" is a lookup, and a selector
 itself), what runs in it and whose it is. `term run -- CMD` runs a command
@@ -801,7 +768,9 @@ in a tab of the Agent's own and answers its output and exit status; `term
 type|keys|paste|capture|wait|signal` act on one pane. Nothing in an answer
 names the backend: no socket, session or backend pane id. In a pane the
 person opened, what would run or stop something asks the person first, in
-a question the CLI also answers (`pane asks`, `pane answer`). The browser's
+a question the CLI also answers (`pane asks`, `pane answer`); running
+something (`term run`, a new pane's command, Return) asks in an Agent's own
+pane too, unless the person let it have that pane. The browser's
 verbs are in [browser.md](browser.md). The bundled `/devhub-terminal` skill
 says when and how.
 
@@ -943,8 +912,8 @@ should feel as it does in a browser.
 
 **An entry is a place**: the selection (`AppModel.selection`) — a Workspace,
 an Agent, or the two side by side, with the presentation it was shown in —
-and, on the Orchestrator row, what the row's pane shows: the board, an
-escalation read over the board, or the Terminal tab
+and, on the Orchestrator row, what the board shows: the diagram, or a
+task read over it
 (`model/orchestratorView.ts`). Opening an escalation is going somewhere, as
 following a link is, so it is an entry of its own, and Back from it is the
 board it was opened from.
@@ -957,15 +926,15 @@ window opens, and Back starts there.
 **A place enters it when the person goes there on purpose, or does something
 there** — not when the selection only passes over it:
 
-| What happened                                                                                                                                                                                                                                                                                                                                                                              | Recorded?                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| What happened                                                                                                                                                                                                                                                                                                                                                                                   | Recorded?                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | going there on purpose: a click on a `devhub:` link's chip (in a conversation, an escalation's thread, the board), a click on a Sidebar row, `Cmd+Q F`'s picker, the Go to picker (`Cmd+Q G`), `Cmd+Q 0`–`9`, a command chosen in the command line, `Cmd+Q Shift+J` and `Cmd+Q Shift+O` (both ways), a new Agent, `devhub --tell focus`, Enter or a click on a not-running editor's placeholder | yes, at once                                             |
-| on the Orchestrator pane: an escalation opened (a card clicked, Enter on the board, a `devhub:escalation` link), a file sent to the Terminal tab (a path in a task or an escalation, a `devhub:file` link, `devhub <file>` in the orchestrator's folder)                                                                                                                                   | yes, at once                                             |
-| a key typed into the place (not a chord's strokes, not a modifier alone, not Back or Forward's own keys), a press or a scroll in it                                                                                                                                                                                                                                                        | yes, at the first one                                    |
-| `Cmd+Q N`/`P` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                               | no                                                       |
-| a tab chosen on the Orchestrator pane, an escalation that left the board while it was read                                                                                                                                                                                                                                                                                                 | written over the entry on screen, as `replaceState` does |
-| Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                       | no                                                       |
-| a node's popover opened, moved or closed on the diagram — the state of the entry on screen, not a place (`placeView`): written into that entry (`NavigationHistory.keep`), so Back and Forward bring the entry back with it open, and Back with one open closes it and moves nothing else (statiolake/project-items#166, #188)                                                             | no — the entry on screen is written, Forward kept        |
+| on the Orchestrator pane: an escalation opened (a card clicked, Enter on the board, a `devhub:escalation` link), a file opened in the row's Workspace's Editor (a path in a task or an escalation that no open Workspace holds)                                                                                                                                                                 | yes, at once                                             |
+| a key typed into the place (not a chord's strokes, not a modifier alone, not Back or Forward's own keys), a press or a scroll in it                                                                                                                                                                                                                                                             | yes, at the first one                                    |
+| `Cmd+Q N`/`P` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                                    | no                                                       |
+| a tab chosen on the Orchestrator pane, an escalation that left the board while it was read                                                                                                                                                                                                                                                                                                      | written over the entry on screen, as `replaceState` does |
+| Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                            | no                                                       |
+| a node's popover opened, moved or closed on the diagram — the state of the entry on screen, not a place (`placeView`): written into that entry (`NavigationHistory.keep`), so Back and Forward bring the entry back with it open, and Back with one open closes it and moves nothing else (statiolake/project-items#166, #188)                                                                  | no — the entry on screen is written, Forward kept        |
 
 "In it" means its regions: the Agents (a GUI conversation, a TUI's
 terminal, the board) and a terminal pane — `isDestinationSurface` in `historyKeys.ts`. The Sidebar is choosing
@@ -1231,9 +1200,9 @@ a network service; then one renderer per browser tab's site (a `<webview>`
 guest), the Settings, Task Manager and Token Manager windows only while they
 are open, one renderer for the diagrams frame once a conversation has drawn
 a Mermaid diagram, and the extension hosts. The terminal panes, the
-Agents, the right areas, the Editors, the notices, the tooltip and the
+Agents, the Workspaces' trees, the Editors, the notices, the tooltip and the
 questions are no longer a renderer each: they are regions of the one
 document. At idle with one Workspace and its terminal, an isolated
-instance went from 23 processes (13 renderers, 2.9 GB resident) to 11 (one
+instance went from 23 processes (13 renderers, 2.9 GB page) to 11 (one
 renderer, 1.1 GB); with a GUI Agent on screen, from 23 to 12
 (`docs/process-model.md`, phase 8).

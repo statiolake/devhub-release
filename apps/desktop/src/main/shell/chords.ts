@@ -34,11 +34,9 @@
  * - `everyTab` — every row of the tree in order, of both kinds.
  */
 
-import { pairedAgentId } from "../../model/appModel.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
-import type { BuiltinSideTab, SideTab } from "../../model/sideArea.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
 	commandById,
@@ -50,7 +48,6 @@ import type {
 	AgentWire,
 	AppSnapshotWire,
 	NavigationContext,
-	SurfacePresentationWire,
 	WorkspaceWire,
 } from "../../ipc/appShell.js";
 import {
@@ -92,8 +89,6 @@ export type ChordEffect =
 	| {
 			readonly kind: "select-context";
 			readonly context: NavigationContext;
-			/** Only an Agent has two; absent means the plain, full one. */
-			readonly presentation?: SurfacePresentationWire;
 			/**
 			 * `"explicit"`: a jump to a place named by the key — `Cmd+Q 0`–`9` —
 			 * which is a place in Back and Forward at once, as a link is.
@@ -101,34 +96,15 @@ export type ChordEffect =
 			 */
 			readonly reason?: "explicit";
 	  }
-	/** Side by side already: move the keyboard rather than the selection. */
-	| { readonly kind: "swap-split-focus" }
 	/**
-	 * The next pane on screen: the halves of a split, and the Agent's
-	 * terminal with its Agent (`model/agentTerminal.ts`).
-	 */
-	| { readonly kind: "cycle-pane-focus" }
-	/**
-	 * Show or hide this Agent's own terminal beside it — started the first
-	 * time, in its Workspace's folder.
-	 */
-	| { readonly kind: "toggle-terminal"; readonly agentId: string }
-	/**
-	 * The Workspace's pages, the right area's tabs, on screen where
-	 * `routePage` says (beside its Agent, else in its own view), on the
-	 * other of ブラウザ and ターミナル.
-	 */
-	| { readonly kind: "switch-side-tab"; readonly workspaceId: string }
-	| { readonly kind: "side-terminal"; readonly agentId: string }
-	/**
-	 * `show_terminal`, `show_browser`, `show_editor`: show the
-	 * Workspace's page on `tab`, where `routePage` says — beside its Agent,
-	 * else in its own view — the area shown if it is hidden. Never hides.
+	 * `show_terminal`, `show_browser`, `show_editor`: the Workspace selected,
+	 * its tree on screen, and the keys in it — at its browser's tab in front
+	 * or its Editor, at their panes (`AppController.showWorkspacePage`).
 	 */
 	| {
-			readonly kind: "show-side-tab";
+			readonly kind: "show-workspace-page";
 			readonly workspaceId: string;
-			readonly tab: SideTab;
+			readonly page: WorkspacePage;
 	  }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
 	/**
@@ -149,6 +125,10 @@ export type ChordEffect =
 			readonly where: BrowserOpener;
 	  }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
+	| {
+			readonly kind: "toggle-browser-file-sending";
+			readonly workspaceId: string;
+	  }
 	| { readonly kind: "browser-pick-element"; readonly workspaceId: string }
 	/** Close the terminal pane with the keyboard, and its session with it. */
 	/**
@@ -195,6 +175,8 @@ export type ChordEffect =
 	| { readonly kind: "reopen-in-container"; readonly workspaceId: string }
 	/** A window of its terminal in the container (`DevHub: Open Container Terminal`). */
 	| { readonly kind: "open-container-terminal"; readonly workspaceId: string }
+	| { readonly kind: "toggle-file-tree"; readonly workspaceId: string }
+	| { readonly kind: "terminal-scroll-mode"; readonly workspaceId: string }
 	/** Hand the Agent to the orchestrator. */
 	| { readonly kind: "manage-agent"; readonly agentId: string }
 	/**
@@ -232,28 +214,28 @@ export type ChordEffect =
 	| { readonly kind: "restart-terminals" }
 	/** The Orchestrator screen, with its request composer open. */
 	| { readonly kind: "orchestrator-request" }
-	/** The Orchestrator screen's Terminal tab, its editor: `Cmd+Q E` there. */
-	| { readonly kind: "orchestrator-terminal" }
-	/**
-	 * `Cmd+Q O` on the Orchestrator row: the keys from its conversation to
-	 * its board (or the Terminal tab shown), or back.
-	 */
-	| { readonly kind: "orchestrator-swap-focus" }
-	/**
-	 * The Orchestrator screen's ターミナル tab, or back to the tab it came
-	 * from: `toggle_workspace_agent` there, as it switches a Workspace's
-	 * terminal and its Agent elsewhere.
-	 */
-	| { readonly kind: "orchestrator-toggle-terminal" }
 	/** The Orchestrator's mode, as the person chooses it. */
 	| {
 			readonly kind: "orchestrator-mode";
 			readonly mode: "full" | "saving" | "off";
 	  }
+	/** The keys on the window's status bar. */
+	| { readonly kind: "focus-status-bar" }
+	/** The last picker closed, opened as it was. */
+	| { readonly kind: "resume-picker" }
+	/** The picker on the Orchestrator's modes (the status bar's mode item). */
+	| { readonly kind: "orchestrator-mode-pick" }
 	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	| { readonly kind: "orchestrator-restart"; readonly clean: boolean }
 	/** Every command, by name: the registry as a picker. */
 	| { readonly kind: "open-command-line" }
+	/**
+	 * The keys are in a Workspace's panes: the act is a `pane` line there,
+	 * the one the `:` line and `devhub --tell pane` run.
+	 */
+	| { readonly kind: "pane-words"; readonly words: readonly string[] }
+	/** Name the tab on screen in the Workspace's panes: asked, then `pane tab rename`. */
+	| { readonly kind: "rename-tab" }
 	/** Back or Forward through the places the window has shown. */
 	| {
 			/** The Agent panes' zoom (`model/terminalZoom.ts`). */
@@ -457,6 +439,12 @@ function step(
  * What a command needs is asked once, from the registry, before the switch — so
  * no case restates it and no command added later can forget to.
  */
+/**
+ * What `show_terminal`, `show_browser` and `show_editor` show of a
+ * Workspace: its tree, its browser's tab in front, its Editor.
+ */
+export type WorkspacePage = "terminal" | "browser" | "editor";
+
 export function resolveChord(
 	commandId: CommandId,
 	snapshot: AppSnapshotWire,
@@ -466,20 +454,26 @@ export function resolveChord(
 
 	const workspace = selectedWorkspace(snapshot);
 	const agent = selectedAgent(snapshot);
-	// On the Orchestrator row, the Workspace-and-Agent switch is the screen's
-	// terminal and its other tabs: the same binding, rebound or not.
+	// Keys act on what has them: in a Workspace's tree, close, rename and
+	// the next and previous are the pane's and the tab's.
 	if (
-		commandId === "toggle_workspace_agent" &&
-		snapshot.selection.context.kind === "orchestrator"
-	)
-		return { kind: "orchestrator-toggle-terminal" };
+		snapshot.keysInPanes === true &&
+		snapshot.selection.context.kind !== "agent"
+	) {
+		switch (commandId) {
+			case "close_selection":
+				// What the pane shows; the pane goes with the last thing it holds.
+				return { kind: "pane-words", words: ["close", "focused", "--top"] };
+			case "rename_selection":
+				return { kind: "rename-tab" };
+			case "next_tab":
+				return { kind: "pane-words", words: ["tab", "next"] };
+			case "previous_tab":
+				return { kind: "pane-words", words: ["tab", "prev"] };
+		}
+	}
 	if (definition.needs === "workspace" && !workspace) return undefined;
 	if (definition.needs === "agent" && !agent) return undefined;
-	if (
-		definition.needs === "split" &&
-		snapshot.selection.presentation !== "beside"
-	)
-		return undefined;
 
 	if (isSelectEntryCommand(commandId)) {
 		const entries = sidebarEntries(snapshot);
@@ -516,7 +510,7 @@ export function resolveChord(
 				? { kind: "open-agent-actions", agentId: agent.id }
 				: undefined;
 
-		case "rename_agent":
+		case "rename_selection":
 			return agent ? { kind: "rename-agent", agentId: agent.id } : undefined;
 
 		case "mark_agent_unread":
@@ -528,16 +522,7 @@ export function resolveChord(
 		case "close_selection": {
 			// The small thing if you are standing on one, the big thing if you are
 			// not. `close_workspace` is the same second half, under its own key.
-			// The right area with the keyboard is the smallest thing there is,
-			// and closing it is hiding it: its terminal is the Workspace's and
-			// its browser's tabs close with `Cmd+W` in the browser.
-			if (
-				snapshot.sideFocus === true &&
-				snapshot.visibleSide !== undefined &&
-				agent
-			) {
-				return { kind: "toggle-terminal", agentId: agent.id };
-			}
+			// A pane of a Workspace's tree is closed above.
 			return agent
 				? { kind: "close-agent", agentId: agent.id }
 				: closeWorkspace(snapshot, workspace);
@@ -569,6 +554,26 @@ export function resolveChord(
 			)
 				return undefined;
 			return { kind: "manage-workspace", workspaceId: workspace.id };
+
+		case "toggle_file_tree":
+			return workspace
+				? { kind: "toggle-file-tree", workspaceId: workspace.id }
+				: undefined;
+
+		case "detach_page":
+			return workspace
+				? { kind: "pane-words", words: ["detach", "focused"] }
+				: undefined;
+
+		case "toggle_broadcast":
+			return workspace
+				? { kind: "pane-words", words: ["broadcast", "toggle"] }
+				: undefined;
+
+		case "terminal_scroll_mode":
+			return workspace
+				? { kind: "terminal-scroll-mode", workspaceId: workspace.id }
+				: undefined;
 
 		case "attach_container":
 		case "detach_container":
@@ -648,6 +653,12 @@ export function resolveChord(
 			return { kind: "orchestrator-mode", mode: "saving" };
 		case "orchestrator_off":
 			return { kind: "orchestrator-mode", mode: "off" };
+		case "focus_status_bar":
+			return { kind: "focus-status-bar" };
+		case "resume_picker":
+			return { kind: "resume-picker" };
+		case "orchestrator_mode":
+			return { kind: "orchestrator-mode-pick" };
 		case "orchestrator_restart":
 		case "orchestrator_clean_restart":
 			// The row menu's rule: only while an orchestrator runs.
@@ -697,43 +708,25 @@ export function resolveChord(
 		}
 
 		case "focus_editor":
-			// The Orchestrator row's editor area is its Terminal tab: the
-			// row's Workspace's terminal.
-			if (snapshot.selection.context.kind === "orchestrator")
-				return { kind: "orchestrator-terminal" };
-			// The Workspace's Editor tab, in front with the keys in it, where
-			// `routePage` puts its pages — the same as `show_editor`. With no
-			// Workspace selected it is Scratch's.
+			// The Workspace's Editor, with the keys in it — the same as
+			// `show_editor`. With no Workspace selected it is Scratch's.
 			return {
-				kind: "show-side-tab",
+				kind: "show-workspace-page",
 				workspaceId: workspace?.id ?? snapshot.scratchWorkspaceId,
-				tab: "editor",
+				page: "editor",
 			};
-
-		case "swap_split_focus": {
-			// The Orchestrator row's two halves: its conversation (the
-			// orchestrator agent's pane) and its board, or the board's Terminal
-			// tab while that is shown. Nothing to swap with no orchestrator
-			// assigned: the screen is the board and a Start button.
-			if (snapshot.selection.context.kind === "orchestrator") {
-				return snapshot.orchestratorAgentId === undefined
-					? undefined
-					: { kind: "orchestrator-swap-focus" };
-			}
-			// Every pane on screen: the selection's own — one, or two side by
-			// side — and the terminal on the right. With only the split, this
-			// is the swap it always was.
-			const beside = snapshot.selection.presentation === "beside";
-			if (snapshot.visibleSide === undefined) {
-				return beside ? { kind: "swap-split-focus" } : undefined;
-			}
-			return { kind: "cycle-pane-focus" };
-		}
 
 		case "toggle_browser_agents":
 			// The current Workspace's switch: each Workspace has its own.
 			if (!workspace) return undefined;
 			return { kind: "toggle-browser-agents", workspaceId: workspace.id };
+
+		case "toggle_browser_file_sending":
+			if (!workspace) return undefined;
+			return {
+				kind: "toggle-browser-file-sending",
+				workspaceId: workspace.id,
+			};
 
 		case "browser_take_over":
 			if (!workspace) return undefined;
@@ -756,36 +749,15 @@ export function resolveChord(
 				where: commandId === "open_in_builtin_browser" ? "builtin" : "system",
 			};
 
-		case "switch_side_tab":
 		case "show_terminal":
 		case "show_browser":
 		case "show_editor":
-		case "toggle_side_area": {
-			// The right area's tabs are the Workspace's pages: beside a full
-			// Agent, or filling the Workspace's own view. Where they go when
-			// they are not on screen is main's one rule (`routePage`), so a
-			// Workspace with no Agent shows them too.
 			if (!workspace) return undefined;
-			if (commandId === "switch_side_tab")
-				return { kind: "switch-side-tab", workspaceId: workspace.id };
-			if (commandId === "toggle_side_area") {
-				// Beside a full Agent the area is one switch. In the Workspace's
-				// view (or a split) there is nothing to hide: the chord shows the
-				// pages on the tab they were left on, the keys in them.
-				if (agent && snapshot.selection.presentation === "full")
-					return { kind: "toggle-terminal", agentId: agent.id };
-				return {
-					kind: "show-side-tab",
-					workspaceId: workspace.id,
-					tab: workspace.sideTab ?? "terminal",
-				};
-			}
 			return {
-				kind: "show-side-tab",
+				kind: "show-workspace-page",
 				workspaceId: workspace.id,
-				tab: commandId.slice("show_".length) as BuiltinSideTab,
+				page: commandId.slice("show_".length) as WorkspacePage,
 			};
-		}
 
 		case "toggle_scratch":
 			// Both directions, unconditionally: the model holds the memory this
@@ -798,68 +770,23 @@ export function resolveChord(
 			// without an orchestrator assigned (without one it offers Start).
 			return { kind: "toggle-place", place: "orchestrator" };
 
-		case "toggle_split": {
-			// Both halves of one pair, side by side — the twin of
-			// `toggle_workspace_agent`, which shows one of the same two. The
-			// Orchestrator row has no pair to split: its board and its agent's
-			// pane are side by side already.
-			if (!workspace || snapshot.selection.context.kind === "orchestrator")
-				return undefined;
-			if (snapshot.selection.presentation === "beside") {
-				// Leaving: the half in front is what is selected, and it is what
-				// the single view lands on. Entered from the editor, left to the
-				// editor; entered from the Agent, left to the Agent; moved with
-				// `Cmd+J` in between, left to wherever that moved it.
-				return {
-					kind: "select-context",
-					context: snapshot.selection.context,
-					presentation: "full",
-				};
-			}
-			// Entering: the pair as two panes, with the keyboard staying in the
-			// half it was already in. A workspace with no Agents has no pair and
-			// nothing to put beside it.
-			if (agent) {
-				return {
-					kind: "select-context",
-					context: { kind: "agent", agentId: agent.id },
-					presentation: "beside",
-				};
-			}
-			return pairedAgentId(workspace) === undefined
-				? undefined
-				: {
-						kind: "select-context",
-						context: { kind: "workspace", workspaceId: workspace.id },
-						presentation: "beside",
-					};
-		}
-
 		case "toggle_workspace_agent": {
 			if (!workspace) return undefined;
-			// Side by side, both halves are already on screen: there is nothing to
-			// select, so the same chord moves the keyboard between them instead —
-			// which is what `Cmd+Q O` does with nothing else attached.
-			if (snapshot.selection.presentation === "beside") {
-				return { kind: "swap-split-focus" };
-			}
-			// A full Agent: its Workspace's terminal is the right area's
-			// ターミナル beside it, and the chord goes there and back, showing
-			// the area if it was hidden (`model/sideArea.ts`).
-			if (agent) return { kind: "side-terminal", agentId: agent.id };
+			// An Agent: its Workspace's tree, where its place is.
+			if (agent)
+				return {
+					kind: "select-context",
+					context: { kind: "workspace", workspaceId: workspace.id },
+				};
 			// Back to the Agent you were last in, or the first one if you have
-			// not been in any. A workspace with Agents always has an "other
-			// half"; refusing to open it until one had been opened by hand made
-			// the chord dead exactly when it was most useful — on a workspace
-			// just restored, or just given its first Agent. Only a workspace
-			// with no Agents at all has nowhere to go.
-			const last = pairedAgentId(workspace);
+			// not been in any: its place in the Workspace's tree. Only a
+			// Workspace with no Agents has nowhere to go.
+			const last = workspace.lastAgentId ?? workspace.agents[0]?.id;
 			return last === undefined
 				? undefined
 				: {
 						kind: "select-context",
 						context: { kind: "agent", agentId: last },
-						presentation: "full",
 					};
 		}
 

@@ -8,6 +8,7 @@
 import { vcolOf } from "../core/text";
 import type { CursorPlaces, Pos } from "../core/types";
 import {
+  currentWindowIfAny,
   addEntry,
   bufferName,
   normalisePath,
@@ -28,12 +29,10 @@ import {
   type BufferNumber,
   type Effect,
   type ListContent,
-  type PageContent,
   type Session,
   type Step,
   type WindowId,
 } from "./model";
-import { closeWindow } from "./windows";
 
 /**
  * The buffer of `path`, if the session has one: the machine's file, or
@@ -104,22 +103,6 @@ export function appendList(
     ...entry,
     list: { ...entry.list, text: entry.list.text + text },
   });
-}
-
-/**
- * The buffer of an extension's page: the one the session has (one
- * page buffer per extension), or a new one, read-only.
- */
-export function addPage(
-  session: Session,
-  page: PageContent,
-): { readonly session: Session; readonly buffer: BufferNumber } {
-  for (const entry of session.buffers.values()) {
-    if (entry.kind === "page" && entry.page?.extension === page.extension) {
-      return { session, buffer: entry.number };
-    }
-  }
-  return addEntry(session, { kind: "page", page, readOnly: true });
 }
 
 // ---- the page tells the session ---------------------------------------------------------
@@ -240,12 +223,12 @@ export function editAlternate(
  * and a sixth, `c`, for a container file alone.
  */
 export function bufferFlags(session: Session, entry: BufferEntry): string {
-  const win = currentWindow(session);
+  const win = currentWindowIfAny(session);
   return (
     (entry.listed ? " " : "u") +
-    (entry.number === win.buffer
+    (entry.number === win?.buffer
       ? "%"
-      : entry.number === win.alternate
+      : entry.number === win?.alternate
         ? "#"
         : " ") +
     (isShown(session, entry.number) ? "a" : entry.loaded ? "h" : " ") +
@@ -265,7 +248,7 @@ export function formatBufferLine(session: Session, entry: BufferEntry): string {
   // Column 40 on screen: a wide character (a Japanese name) takes two.
   const pad = Math.max(1, 40 - vcolOf(head, head.length, 8));
   const line = entry.lastCursor?.lineNumber ?? 0;
-  const current = entry.number === currentWindow(session).buffer;
+  const current = entry.number === currentWindowIfAny(session)?.buffer;
   return `${head}${" ".repeat(pad)}行 ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
 }
 
@@ -280,7 +263,7 @@ export function listBuffers(
   args: { readonly bang?: boolean; readonly flags?: string } = {},
 ): BufferEntry[] {
   const want = (args.flags ?? "").replace(/\s+/gu, "");
-  const win = currentWindow(session);
+  const win = currentWindowIfAny(session);
   return [...session.buffers.values()]
     .filter(
       (b) =>
@@ -299,9 +282,9 @@ export function listBuffers(
             case "u":
               return !b.listed;
             case "%":
-              return b.number === win.buffer;
+              return b.number === win?.buffer;
             case "#":
-              return b.number === win.alternate;
+              return b.number === win?.alternate;
             case "c":
               return b.on === "toolchain";
             default:
@@ -437,10 +420,11 @@ export function edgeBuffer(session: Session, last: boolean): Found {
  * `:bd[!] N…` (`wipe`: `:bw[!]`), one buffer after another, stopping at the
  * first that fails (the ones before it stay deleted). A modified buffer
  * needs `force`, which drops its changes (E89). Every window that shows it
- * closes, the current one included (`:help :bdelete`: "Any windows for
- * this buffer are closed"); the session's last window stays and shows
- * another buffer: its alternate when it is listed, else the next listed
- * buffer, else the one before, else a new empty one. `:bd` unloads and
+ * shows another buffer: its alternate when it is listed, else the next
+ * listed buffer, else the one before, else a new empty one. Unlike Vim
+ * (`:help :bdelete`: "Any windows for this buffer are closed") no window
+ * closes: windows are the layout tree's places, which close by its one
+ * close rule (`:q`, `pane close`), not as a buffer goes. `:bd` unloads and
  * unlists the buffer and keeps its number and last cursor; `:bw` forgets it.
  * E516 when the buffer is already deleted (`:bd` of an unlisted, unloaded
  * buffer).
@@ -481,26 +465,12 @@ function deleteOne(
       `E89: バッファ ${String(buffer)} に保存していない変更があります (! を付けると変更を破棄します)`,
     );
   }
-  // Every window that shows it closes, the current one first, as Neovim's
-  // `do_buffer()` closes them; the session's last window stays.
-  const current = currentWindowId(session);
-  const showing = windowsShowing(session, buffer);
-  let step = ok(session);
-  for (const window of [
-    ...showing.filter((w) => w === current),
-    ...showing.filter((w) => w !== current),
-  ]) {
-    step = andThen(step, (s) =>
-      s.windows.size > 1 ? closeWindow(s, { window }) : ok(s),
-    );
+  // Every window that shows it shows another buffer: its place stays
+  // (a place closes by the tree's close rule, `:q`).
+  let step: Step = ok(session);
+  for (const window of windowsShowing(session, buffer)) {
+    step = andThen(step, (s) => replaceIn(s, window, buffer));
   }
-  step = andThen(step, (s) => {
-    let t = ok(s);
-    for (const window of windowsShowing(s, buffer)) {
-      t = andThen(t, (u) => replaceIn(u, window, buffer));
-    }
-    return t;
-  });
   return andThen(step, (s) => {
     const effects: Effect[] = [];
     const e = bufferOf(s, buffer);

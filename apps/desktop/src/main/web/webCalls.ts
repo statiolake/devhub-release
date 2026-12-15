@@ -23,7 +23,7 @@
  *   work behind that check — all of it but attaching, which is the phone's
  *   own (`webConversations.ts`).
  * - `browser`: a Workspace's browser, by the Workspace, since the phone is
- *   no right area's page: what it is, and what its Agents may do with it.
+ *   no page host's page: what it is, and what its Agents may do with it.
  */
 
 import { CHANNELS, type BrowserChromeWire } from "../../ipc/contract.js";
@@ -66,6 +66,8 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	startOrchestrator: CHANNELS.startOrchestrator,
 	restartOrchestrator: CHANNELS.restartOrchestrator,
 	setOrchestratorMode: CHANNELS.setOrchestratorMode,
+	recheckOrchestrator: CHANNELS.recheckOrchestrator,
+	readEndedConversation: CHANNELS.readEndedConversation,
 	routeOrchestratorFork: CHANNELS.routeOrchestratorFork,
 	dropOrchestratorFork: CHANNELS.dropOrchestratorFork,
 	moveOrchestratorTask: CHANNELS.moveOrchestratorTask,
@@ -123,7 +125,7 @@ export interface WebBrowserTargets {
 	/** The Workspace's browser as its toolbar draws it, never made by asking (`BrowserHost.chrome`). */
 	browser(workspaceId: string): BrowserChromeWire;
 	/**
-	 * What its Agents may do with it: the tab row's dropdown (`SideAction`
+	 * What its Agents may do with it: the tab row's dropdown (`PageHostAction`
 	 * `browser-mode`). `off` is the kill switch (`docs/browser.md`, "On and
 	 * off"): what its Agents are doing with it stops at once.
 	 */

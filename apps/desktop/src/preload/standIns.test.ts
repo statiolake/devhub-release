@@ -4,14 +4,14 @@
  * draw.
  *
  * A suite that loads a real part of the window's document alone (the
- * Editor, a right area) with a stand-in preload (`test/editor/preload.cjs`,
- * `test/extensionHost/side-preload.cjs`) answers on its own main. A member
+ * Editor, a page host) with a stand-in preload (`test/editor/preload.cjs`,
+ * `test/extensionHost/page-host-preload.cjs`) answers on its own main. A member
  * the real bridge gained and the stand-in lacks makes the page throw where
  * it calls it — only under Electron, which the light gate does not run
  * (`onEditorOpenInBrowser`, 7afe1d72). So the real bridge is the one fact:
  * the window's preload is run here against a fake `electron`, the object it
  * exposes is read, and each stand-in, run the same way, must expose the
- * same names for its part (`editor(instance)`, `side(instance)`: nested
+ * same names for its part (`editor(instance)`, `pageHost(instance)`: nested
  * objects such as `frames` by their own names too), and of the window's
  * own members only ones the real bridge has. A member a test does not
  * exercise is still spelled in its stand-in, as a stub that says so.
@@ -67,7 +67,7 @@ function names(api: unknown, prefix = ""): string[] {
 		.sort();
 }
 
-/** What a bridge's `part` member (`editor`, `side`) answers for an instance. */
+/** What a bridge's `part` member (`editor`, `pageHost`) answers for an instance. */
 function partOf(api: unknown, part: string): unknown {
 	const made = (api as Record<string, unknown>)[part];
 	expect(typeof made, `the bridge has no ${part}(instance)`).toBe("function");
@@ -118,8 +118,8 @@ const STAND_INS = [
 	},
 	{
 		suite: "the extension host's right area under Electron",
-		standIn: "../../test/extensionHost/side-preload.cjs",
-		part: "side",
+		standIn: "../../test/extensionHost/page-host-preload.cjs",
+		part: "pageHost",
 		sendSync: () => ({ channels: CHANNELS, portMessage: "test" }),
 	},
 ] as const;

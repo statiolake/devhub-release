@@ -11,6 +11,7 @@ import type {
   TranscriptEntry,
   TurnOutcome,
 } from "./conversation.js";
+import { accountAfter } from "./devhubEscalation.js";
 
 /**
  * Whether a message dropped for `reason` is DevHub's own failure (an アプリ内通知,
@@ -70,6 +71,13 @@ export interface TurnWords {
   readonly text: string | undefined;
   /** How the last turn after it ended; undefined while none has. */
   readonly outcome?: TurnOutcome;
+  /**
+   * What the agent did after the message, to the end of its conversation
+   * as read (`accountAfter`: what it was told since, its words, its
+   * calls) — not cut at the next message, unlike `text`. Read where a
+   * report quotes it (`wordsAfterTold`, a fork's turn); absent elsewhere.
+   */
+  readonly did?: string;
 }
 
 export function turnWordsAfter(
@@ -125,8 +133,13 @@ export function wordsAfterTold(
       entry.kind === "user" &&
       entry.parent === null &&
       entry.text.includes(line)
-    )
-      return turnWordsAfter(entries, asked);
+    ) {
+      const did = accountAfter(entries, asked);
+      return {
+        ...turnWordsAfter(entries, asked),
+        ...(did === undefined ? {} : { did }),
+      };
+    }
   }
   return undefined;
 }

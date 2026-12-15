@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DevHub design book — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>DevHub design book</h1>
+      <p class="lead">The design language as pictures: every component with its measurements and states, and the whole window composed from them, in light and dark. The rules are in <code>docs/design-language.md</code>; this book is what they look like. Everything here is drawn from one <code>tokens.css</code>.</p>
+      <h2>The ten rules</h2>
+      <ol>
+        <li><b>The frame is one chrome and draws no line.</b> Title bar, Sidebar, tab strip and the body’s ground are the same surface.</li>
+        <li><b>A pane is a card on the chrome.</b> The gap between cards (8px) is the separator and the resize handle.</li>
+        <li><b>The tab strip is a switcher.</b> The current tab is a filled pill on the strip and joins nothing.</li>
+        <li><b>What floats has an elevation and nothing else</b>: one ground inside, a ring and shadow outside, two heights.</li>
+        <li><b>Inside a surface, space groups</b>; a soft divider only between items of a series.</li>
+        <li><b>Boxes start at 8, ink at 16</b>, in every region.</li>
+        <li><b>Every height is a line of text plus a padding from the 4px scale.</b> One row height for every list.</li>
+        <li><b>A state is drawn one way on everything.</b> Focus is the element’s own edge in the accent, from a button to a pane.</li>
+        <li><b>A colour means one thing</b>: the accent is where the keys are, a severity is a problem, a status is what a page is doing.</li>
+        <li><b>One row, one float, one field, one button.</b> A second widget for the same job is a defect.</li>
+      </ol>
+      <h2>Foundations and components</h2>
+      <div class="toc"><a href="surfaces.html"><b>Surfaces and separation</b><span>The chrome, the cards on it, and what parts two things.</span></a><a href="space.html"><b>Space, grid and heights</b><span>The 4px grid, two alignment lines, every bar’s height.</span></a><a href="type-colour.html"><b>Type, colour and states</b><span>Five sizes, colour roles, every state once; focus, selected, hover.</span></a><a href="content.html"><b>Content</b><span>What a surface says: necessary and sufficient.</span></a><a href="tabs.html"><b>Tab strip and tab</b><span>A switcher on the chrome.</span></a><a href="sidebar.html"><b>Sidebar and rows</b><span>The one row; sections, marks, badges.</span></a><a href="panes.html"><b>Panes, gaps, handle</b><span>Cards, the gap, the handle, stacks, shared pages, zoom.</span></a><a href="bars.html"><b>Title bar</b><span>The frame’s top edge; where the command line is.</span></a><a href="statusbar.html"><b>Status bar</b><span>One bar for the window: the items of the page that has the keys.</span></a><a href="pickers.html"><b>Picker, command line, completion</b><span>Two-line rows; one float for all of them.</span></a><a href="notices.html"><b>Notices and dialogs</b><span>Said once, out of the way.</span></a><a href="controls.html"><b>Controls, menus, tooltips</b><span>Buttons, fields, menus, empty states.</span></a><a href="residents.html"><b>Terminal, Editor, Agent, browser</b><span>What a pane shows.</span></a><a href="settings.html"><b>Settings and the phone</b><span>The same language elsewhere.</span></a><a href="extension.html"><b>Extension pages</b><span>The tokens and primitives an extension draws with: a public contract.</span></a></div>
+      <h2>The whole window</h2>
+      <div class="toc"><a href="window-tabs.html"><b>One pane</b><span>1440 × 900.</span></a><a href="window-splits.html"><b>Splits, three deep</b><span>Five panes, a stack and a shared page.</span></a><a href="window-zoomed.html"><b>A zoomed pane</b><span>The focus edge says it.</span></a><a href="window-browser.html"><b>A browser page</b><span>Web tabs inside the pane.</span></a><a href="window-picker.html"><b>A picker over the window</b><span>Two-line rows.</span></a><a href="window-notice.html"><b>A notice and a question</b><span></span></a><a href="window-narrow.html"><b>A narrow window</b><span>720 wide.</span></a><a href="window-locked.html"><b>A locked tab</b><span>The Orchestrator’s first tab.</span></a></div>
+      <h2>Reading this book</h2>
+      <ul>
+        <li>The appearance follows the system; the switch at the foot of the contents sets it.</li>
+        <li>Figures are live HTML drawn with the tokens (<code>tokens.css</code>) and primitives (<code>components.css</code>) of this book. A “don’t” is drawn the same way.</li>
+        <li>Icons are stand-in line drawings; the app’s are codicons and DevHub’s own marks.</li>
+        <li>Fonts are the system’s. On macOS the UI is SF and the code is SF Mono.</li>
+      </ul>
+    </main>
+  </body>
+</html>

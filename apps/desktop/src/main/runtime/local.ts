@@ -22,7 +22,6 @@ import { REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS } from "./cadence.js";
 import {
 	mkdir,
 	open,
-	readFile,
 	readdir,
 	realpath,
 	rm,
@@ -47,9 +46,7 @@ import { bundledRg, bundledRgMissing } from "./bundledRg.js";
 import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
 import { type SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import {
-	NO_USER_TMUX_CONFIG,
 	RuntimeFileError,
-	userTmuxConfigDigest,
 	type ByteStream,
 	type DirEntry,
 	type ExecRequest,
@@ -68,7 +65,6 @@ import {
 	type ToolProgram,
 	type NodeProgram,
 	type TmuxProgram,
-	type UserTmuxConfig,
 	type Watcher,
 } from "./runtime.js";
 import { failureText } from "../../model/wire.js";
@@ -244,23 +240,6 @@ export class LocalRuntime implements Runtime {
 		if (bash === undefined)
 			return Promise.reject(new Error(bundledBashMissing()));
 		return Promise.resolve(claudeShellEnvironment(bash));
-	}
-
-	/**
-	 * The config file itself, because this is the machine it is on.
-	 *
-	 * The whole of the local arm: DevHub's config directory is here, so the path
-	 * a person edits is the path tmux sources. The remote arm answers the same
-	 * question with a copy, which is the only difference between them.
-	 */
-	async userTmuxConfig(localPath: string): Promise<UserTmuxConfig> {
-		// Read and not `stat`: the answer carries which config this is, and
-		// nothing but the bytes can say that. It is a few hundred bytes on this
-		// machine, and a path that is a directory or unreadable is the same
-		// "there is no config here" as a path with nothing at it.
-		const text = await readFile(localPath, "utf8").catch(() => undefined);
-		if (text === undefined) return NO_USER_TMUX_CONFIG;
-		return { path: localPath, digest: userTmuxConfigDigest(text) };
 	}
 
 	async exec(request: ExecRequest): Promise<ExecResult> {

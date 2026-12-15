@@ -19,13 +19,6 @@
 import type { OrchestratorBoardWire } from "../../ipc/contract";
 import type { ImageRef } from "../../model/conversation";
 
-/** The plan's diagram, the Terminal, the Editor. */
-export type BoardTab = "graph" | "terminal" | "editor";
-
-const TABS: readonly BoardTab[] = ["graph", "terminal", "editor"];
-
-const TAB_KEY = "devhub.orchestrator.tab";
-
 /** The reading view's scroll, and how many questions it had then. */
 export interface ThreadScroll {
   readonly top: number;
@@ -33,7 +26,6 @@ export interface ThreadScroll {
 }
 
 export interface OrchestratorMemory {
-  tab: BoardTab | undefined;
   /** The task whose full page is open over the diagram, and whether it was done then. */
   task: { readonly id: number; readonly done: boolean } | undefined;
   /** Per `task:<id>`. */
@@ -57,7 +49,6 @@ export interface OrchestratorMemory {
 
 function fresh(): OrchestratorMemory {
   return {
-    tab: undefined,
     task: undefined,
     scroll: new Map(),
     drafts: new Map(),
@@ -119,27 +110,4 @@ export function releaseOrchestratorMemory(
       drafts = true;
     }
   return drafts;
-}
-
-/**
- * The tab chosen in this session; the diagram when none was (or the one
- * kept is one there is no longer, as the questions' was).
- */
-export function rememberedTab(): BoardTab {
-  if (memory.tab !== undefined) return memory.tab;
-  try {
-    const kept = window.sessionStorage.getItem(TAB_KEY);
-    return TABS.find((one) => one === kept) ?? "graph";
-  } catch {
-    return "graph";
-  }
-}
-
-export function rememberTab(tab: BoardTab): void {
-  memory.tab = tab;
-  try {
-    window.sessionStorage.setItem(TAB_KEY, tab);
-  } catch {
-    // Remembering across a reload is a convenience.
-  }
 }

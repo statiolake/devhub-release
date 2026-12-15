@@ -52,13 +52,7 @@ import {
 import { EntryView } from "./EntryView";
 import { NO_ENTRIES, type EntryTree } from "./entryTree";
 import { useFollowScroll } from "./followScroll";
-import {
-  ArrowLeftIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ColumnIcon,
-  MaximizeIcon,
-} from "./icons";
+import { ArrowLeftIcon, ColumnIcon, MaximizeIcon } from "./icons";
 import {
   INITIAL_COLUMN,
   SASH_STEP_PX,
@@ -73,7 +67,8 @@ import {
   type ColumnState,
   type MeasuredPane,
 } from "./subagentColumn";
-import { StatusMark, workNote } from "./StatusMark";
+import { StatusMark, workStatus } from "../components/StatusMark";
+import { workNote } from "./workNote";
 import { SubagentMessage } from "./SubagentMessage";
 
 /** How wide the pane must be for a column beside the conversation. */
@@ -320,7 +315,7 @@ export function SubagentCardActions({
       {beside ? null : (
         <IconAction
           label={`${label} を最大化`}
-          tip="このサブエージェントをペイン全体に表示"
+          tip="このサブエージェントをペーン全体に表示"
           onPress={() => store.get().maximize(entry.id)}
         >
           <MaximizeIcon />
@@ -349,7 +344,8 @@ function IconAction({
   return (
     <button
       type="button"
-      className="conversation-subagent-action"
+      className="mac-icon-button conversation-subagent-action"
+      data-size="small"
       aria-label={label}
       aria-pressed={pressed}
       aria-expanded={expanded}
@@ -372,7 +368,7 @@ export function SubagentElsewhere({
 }) {
   return (
     <div className="conversation-subagent-elsewhere">
-      {place === "beside" ? "会話の横の列に表示中。" : "ペイン全体に表示中。"}
+      {place === "beside" ? "会話の横の列に表示中。" : "ペーン全体に表示中。"}
     </div>
   );
 }
@@ -437,10 +433,10 @@ export function SubagentPane({
             expanded={!folded}
             onPress={() => fold(!folded)}
           >
-            {folded ? <ChevronRightIcon /> : <ChevronDownIcon />}
+            <span className="mac-twisty" aria-hidden="true" />
           </IconAction>
         )}
-        <StatusMark state={workState(entry)} />
+        <StatusMark status={workStatus(workState(entry))} />
         <span className="conversation-subagent-label">{spawns.label}</span>
         {spawns.model ? (
           <span className="conversation-subagent-model">{spawns.model}</span>
@@ -452,7 +448,7 @@ export function SubagentPane({
           <div className="conversation-subagent-actions">
             <IconAction
               label={`${spawns.label} を最大化`}
-              tip="このサブエージェントをペイン全体に表示"
+              tip="このサブエージェントをペーン全体に表示"
               onPress={() => layout.maximize(entry.id)}
             >
               <MaximizeIcon />
@@ -513,8 +509,8 @@ function Sash({
       : ["ArrowUp", "ArrowDown"];
   return (
     <div
-      className="conversation-sash"
-      data-orientation={orientation}
+      className="mac-sash conversation-sash"
+      data-axis={orientation === "vertical" ? "row" : "column"}
       role="separator"
       aria-label={label}
       aria-orientation={orientation}

@@ -19,7 +19,7 @@ import { END_OF_OPTIONS, optionShaped } from "../cli/words.js";
 /** A command line this vocabulary refuses: said as a usage error. */
 export class BrowserUsage extends Error {}
 
-export const BROWSER_USAGE = `browser (the workspace's browser, in the right area beside you: Playwright MCP's tools)
+export const BROWSER_USAGE = `browser (the workspace's browser, in a browser pane beside you: Playwright MCP's tools)
   browser navigate <url>                       browser_navigate
   browser navigate-back | navigate-forward     browser_navigate_back
   browser reload
@@ -39,12 +39,22 @@ export const BROWSER_USAGE = `browser (the workspace's browser, in the right are
   browser wait-for [--time S] [--text T] [--text-gone T] [--handed-back]
                                                the only waiting there is: no verb waits
                                                by itself
-  browser tabs [list | new [<url>] [--incognito | --container <n>] [--background] | select <index> | close [<index>]]
+  browser tabs [list | new [<url>] [--incognito | --container <name>] [--background] | select <index> | close [<index>]]
   browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page]
   browser evaluate --function <js|-> [--ref e6 --element …]
   browser console-messages | network-requests
   browser handle-dialog --accept|--dismiss [--prompt-text T]
-  browser file-upload --ref e9 --path F [--path G]   (on this Mac only)
+  browser file-upload --path F [--path G] [--ref e9]
+                                               send files to the file chooser the page
+                                               opened (no dialog is shown while you act),
+                                               or to the input --ref names; the person
+                                               approves them unless they left sending to
+                                               agents (then files inside the workspace's
+                                               folder only). On this Mac only
+  browser downloads                            your downloads: saved where (in the
+                                               workspace's .devhub/downloads, never a
+                                               dialog), or why not. Each answer also says
+                                               the ones that ended since
   browser close                                closes your current tab
   browser ask <text|->                         hand the browser to the person (2FA, a
                                                captcha) and wait for them to hand it back
@@ -63,14 +73,16 @@ interface Flags {
 	readonly switches: Set<string>;
 }
 
-/** `--container N`: a container's number (0 the full session). */
-function containerOf(given: Flags): { container?: number } {
-	const word = given.values.get("--container")?.[0];
-	if (word === undefined) return {};
-	const container = Number(word);
-	if (!Number.isInteger(container) || container < 0)
+/**
+ * `--container <name>`: a container of the Agent's own by name (made when
+ * it has none of that name), or `full`, the full session.
+ */
+function containerOf(given: Flags): { container?: string } {
+	const container = given.values.get("--container")?.[0];
+	if (container === undefined) return {};
+	if (container === "")
 		throw new BrowserUsage(
-			"--container takes 0 (the full session) or 1, 2, 3 ….",
+			"--container takes a name of your own (letters, digits, '.', '_', '-'), or full (the full session).",
 		);
 	return { container };
 }
@@ -206,6 +218,7 @@ export function parseBrowserWords(
 		case "close":
 		case "status":
 		case "log":
+		case "downloads":
 		case "cdp-endpoint": {
 			const given = flags(rest, [], []);
 			none(given);
@@ -478,9 +491,10 @@ export function parseBrowserWords(
 			const paths = given.values.get("--path") ?? [];
 			if (paths.length === 0)
 				throw new BrowserUsage("file-upload takes --path, once per file.");
+			const input = single(given, "--ref");
 			return {
 				verb,
-				ref: ref(required(given, "--ref"), "--ref"),
+				...(input === undefined ? {} : { ref: ref(input, "--ref") }),
 				paths,
 				...tabOf(given),
 			};
@@ -530,7 +544,7 @@ export function parseBrowserWords(
 		}
 		default:
 			throw new BrowserUsage(
-				`${verb === undefined ? "browser takes a verb" : `${verb} is not a browser verb`}: navigate, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, close, ask, status, log, cdp-endpoint, run ('devhub --tell help' has them all).`,
+				`${verb === undefined ? "browser takes a verb" : `${verb} is not a browser verb`}: navigate, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, status, log, cdp-endpoint, run ('devhub --tell help' has them all).`,
 			);
 	}
 }

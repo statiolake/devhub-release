@@ -88,9 +88,8 @@ function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
     readiness: "ready",
     editorHost: { status: "ready" },
     layout: { kind: "unavailable" },
-    selection: { context, presentation: "full" },
+    selection: { context },
     sidebar: { width: 248 },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [

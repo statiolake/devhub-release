@@ -35,7 +35,7 @@ export function SubagentMessage({ entry }: { readonly entry: ToolEntry }) {
   return (
     <div className="conversation-subagent-message">
       <textarea
-        className="conversation-subagent-message-input"
+        className="mac-field conversation-subagent-message-input"
         aria-label={label}
         placeholder={`${entry.spawns.label} に直接メッセージ`}
         rows={1}
@@ -45,7 +45,7 @@ export function SubagentMessage({ entry }: { readonly entry: ToolEntry }) {
       />
       <button
         type="button"
-        className="conversation-subagent-message-send"
+        className="mac-icon-button conversation-subagent-message-send"
         aria-label={`${entry.spawns.label} に送信`}
         title={`このサブエージェントに送信（${SEND_KEY}）`}
         disabled={text.trim() === ""}

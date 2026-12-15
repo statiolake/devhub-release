@@ -21,10 +21,12 @@ export type ExtensionStateWire =
 	/** Installed, and what is on disk cannot be read as it was. */
 	| "damaged"
 	/**
-	 * Installed, and written for another extension API: installing it again
-	 * does not help, a release for this DevHub's API does.
+	 * Installed, and written for an older extension API: installing it
+	 * again does not help, its release for this DevHub's API does.
 	 */
-	| "other-api"
+	| "older-api"
+	/** Installed, and written for a newer extension API: DevHub's update does. */
+	| "newer-api"
 	/**
 	 * Installed (in the lock) and not named in the settings: listed, never
 	 * run, and no reason by itself to open the window at start.
@@ -56,7 +58,8 @@ export function extensionMismatch(
 		case "not-allowed":
 			return "未許可";
 		case "installed":
-		case "other-api":
+		case "older-api":
+		case "newer-api":
 		case "not-in-settings":
 			return undefined;
 	}
@@ -106,11 +109,6 @@ export interface ExtensionStatusWire {
 	 * manifest's `activation`: `startup`, `language:<id>`).
 	 */
 	readonly activation?: readonly string[];
-	/**
-	 * Where the installed version places its page, when it has one: a `side`
-	 * page's presence (`[extensions."o/r"] page`) is the person's to set.
-	 */
-	readonly pagePlacement?: "side" | "editor";
 	/** `installed` and enabled: what its parts are doing. */
 	readonly runtime?: ExtensionRuntimeWire;
 	/** Each a sentence: the manifest against the person's settings, a refusal. */

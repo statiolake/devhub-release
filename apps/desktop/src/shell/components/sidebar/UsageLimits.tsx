@@ -49,7 +49,8 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 import type { TooltipLineWire, UsageLimitsWire } from "../../../ipc/contract";
-import { clockTime, resetTime } from "../../resetTime";
+import { clockTime } from "../../../model/clockTime";
+import { resetTime } from "../../resetTime";
 import { apiMeter } from "./apiUsage";
 import { usageRow, usageWindowWords, type UsageRow } from "./usageRow";
 

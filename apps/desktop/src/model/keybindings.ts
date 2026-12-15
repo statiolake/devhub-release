@@ -43,7 +43,11 @@
  * is said by it when it finds it.
  */
 
-import { isPaneCommandName, paneArgsProblem } from "./paneCommands.js";
+import {
+  isPaneCommandName,
+  PANE_DEFAULT_KEYS,
+  paneArgsProblem,
+} from "./paneCommands.js";
 import { isBoundCommandId, COMMANDS } from "./commands.js";
 import { parseKeys, printKeys, type Key } from "./vimKeys.js";
 import { formatKeys } from "./keyNotation.js";
@@ -57,8 +61,8 @@ export const REGIONS = [
   "conversations",
   /** A terminal of DevHub's own: a Workspace's, the board's, a pane's. */
   "terminal",
-  /** A right area's own chrome: its strip, its browser's toolbar. */
-  "side",
+  /** A page host's own chrome: its strip, its browser's toolbar. */
+  "pageHost",
   /** A Workspace's Editor: main's layer, before its engine's modes. */
   "editor",
   /** A modal standing over everything. */
@@ -250,6 +254,31 @@ export type DefaultKeys =
  * which only the Editor reads (`editor/core/registry.ts`).
  */
 export function defaultBindings(platform: BindingPlatform): readonly Binding[] {
+  return [...commandDefaults(platform), ...paneDefaults()];
+}
+
+/** `pane` lines' default keys (`PANE_DEFAULT_KEYS`), in `global`. */
+function paneDefaults(): readonly Binding[] {
+  return PANE_DEFAULT_KEYS.map((one) => {
+    const keys = parseKeys(one.keys);
+    if (printKeys(keys) !== one.keys)
+      throw new Error(
+        `pane ${one.args.join(" ")}'s default ${JSON.stringify(one.keys)} is not in the canonical form ${JSON.stringify(printKeys(keys))}`,
+      );
+    const problem = paneArgsProblem(one.command, one.args);
+    if (problem !== undefined)
+      throw new Error(`the default ${one.keys}: ${problem}`);
+    return {
+      keys,
+      place: "global" as const,
+      command: one.command,
+      args: one.args,
+      source: "default",
+    };
+  });
+}
+
+function commandDefaults(platform: BindingPlatform): readonly Binding[] {
   return COMMANDS.flatMap((command) =>
     command.defaultKeys.flatMap((spec): Binding[] => {
       const one =
@@ -567,6 +596,26 @@ export function keysForCommand(
         .map((b) => describeKeys(b.keys)),
     ),
   ];
+}
+
+/**
+ * The lines bound to keys that are no command of the registry (`pane …`,
+ * `term …`, a `user:` command), each once with every key that runs it: the
+ * help's rows for them, named by the line the `:` line takes.
+ */
+export function boundLines(
+  bindings: readonly Binding[],
+  isCommand: (id: string) => boolean,
+): readonly { readonly line: string; readonly keys: readonly string[] }[] {
+  const rows = new Map<string, Set<string>>();
+  for (const binding of bindings) {
+    if (isCommand(binding.command)) continue;
+    const line = [binding.command, ...binding.args].join(" ");
+    const keys = rows.get(line) ?? new Set<string>();
+    keys.add(describeKeys(binding.keys));
+    rows.set(line, keys);
+  }
+  return [...rows].map(([line, keys]) => ({ line, keys: [...keys] }));
 }
 
 /** Keys as a person reads them on screen (`⌘Q ⇧N`). */

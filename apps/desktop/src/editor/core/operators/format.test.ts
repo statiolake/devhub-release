@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vimWithVimKeys as vim } from "../testing/vimKeys";
 
 describe("gq and gw", () => {
   it("gqq breaks a line at 'textwidth'", () => {

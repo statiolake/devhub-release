@@ -30,15 +30,13 @@ import {
 	type TranscriptEntry,
 	type UserEntry,
 } from "../../../../model/conversation.js";
-import {
-	RESTARTED,
-	RESTART_MARK,
-	type ConversationCommand,
-} from "../protocolAdapter.js";
+import { RESTART_MARK, type ConversationCommand } from "../protocolAdapter.js";
 import { claudeHistoryLines } from "../resume.js";
 import { entryView } from "../../../cli/tell/service.js";
 import { forkActivity } from "../../../orchestrator/forks.js";
 import { ClaudeAdapter } from "./adapter.js";
+import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
+import { noticeAccount } from "../noticeAccount.testKit.js";
 
 const FIXTURES = join(
 	dirname(fileURLToPath(import.meta.url)),
@@ -236,8 +234,8 @@ function inTurn(): ClaudeAdapter {
 /** The transcript's "DevHub could not follow" warnings: one per kind of oddity. */
 function skippedLines(adapter: ClaudeAdapter): string[] {
 	return adapter.transcript.entries.flatMap((each) =>
-		each.kind === "notice" && each.text.includes("could not follow")
-			? [each.text]
+		each.kind === "notice" && noticeAccount(each).includes("could not follow")
+			? [noticeAccount(each)]
 			: [],
 	);
 }
@@ -877,7 +875,7 @@ describe("user messages", () => {
 		expect((entry(adapter, "user:u2") as UserEntry).origin).toBe("person");
 	});
 
-	it("warns about an unmatched replay without consuming a send with the same text", () => {
+	it("says an echo of a person's words it did not write, without the line, and consumes no send with the same text", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
 		const [line] = perform(adapter, {
@@ -890,14 +888,29 @@ describe("user messages", () => {
 		const replay = (id: string) =>
 			json({ ...JSON.parse(echo("hello", id)), isReplay: true });
 
-		adapter.received(replay("unknown-uuid"));
-		expect(adapter.transcript.entries).toMatchObject([
+		const warn = console.warn;
+		const logged: string[] = [];
+		console.warn = (said: string) => logged.push(said);
+		try {
+			adapter.received(replay("unknown-uuid"));
+		} finally {
+			console.warn = warn;
+		}
+		// The sentence is the person's; the uuid is the log's.
+		expect(adapter.transcript.entries).toEqual([
 			{
 				kind: "notice",
+				id: "notice:1",
+				parent: null,
 				level: "warning",
-				text: expect.stringContaining("could not match"),
+				text: NOTICE_WORDS.unsentEcho("Claude").text,
+				detail: expect.stringContaining("unknown-uuid"),
 			},
 		]);
+		expect(
+			NOTICE_WORDS.unsentEcho("").text.replaceAll("DevHub", ""),
+		).not.toMatch(/[A-Za-z0-9]/u);
+		expect(logged.join("\n")).toContain("unknown-uuid");
 		expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
 		adapter.received(replay(uuid));
 		expect(entry(adapter, `user:${uuid}`)).toMatchObject({
@@ -906,6 +919,114 @@ describe("user messages", () => {
 			send: "sent:1",
 		});
 		expect(adapter.transcript.sending).toEqual([]);
+	});
+
+	describe("an echo the CLI marks of a message of its own (isReplay under its own uuid, agent SDK 0.3.326)", () => {
+		/** The frame as the CLI prints it: `SDKUserMessageReplay`. */
+		const own = (content: string, fields: Record<string, unknown> = {}) =>
+			json({
+				type: "user",
+				message: { role: "user", content },
+				session_id: SESSION,
+				parent_tool_use_id: null,
+				uuid: "c11c11c1-0000-4000-8000-000000000001",
+				timestamp: "2026-12-14T03:00:00.000Z",
+				isReplay: true,
+				...fields,
+			});
+		/** A prompt of the person's waiting, then the CLI's own echo. */
+		const after = (line: string) => {
+			const adapter = new ClaudeAdapter("boot");
+			adapter.received(init());
+			perform(adapter, {
+				kind: "send",
+				text: "hello",
+				images: [],
+				origin: "person",
+			});
+			adapter.received(line);
+			return adapter;
+		};
+		const notices = (adapter: ClaudeAdapter) =>
+			adapter.transcript.entries.filter((each) => each.kind === "notice");
+
+		it("a model picked here: what the switch printed, as a command's output", () => {
+			const adapter = after(
+				own(
+					"<local-command-stdout>Set model to \u001b[1msonnet\u001b[22m</local-command-stdout>",
+				),
+			);
+			expect(adapter.transcript.entries).toEqual([
+				{
+					kind: "command",
+					id: "command:c11c11c1-0000-4000-8000-000000000001",
+					parent: null,
+					line: undefined,
+					output: "Set model to sonnet",
+					failed: false,
+				},
+			]);
+			expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
+		});
+
+		it("a shell command given to the CLI from elsewhere: the command", () => {
+			const adapter = after(own("<bash-input>ls src</bash-input>"));
+			expect(adapter.transcript.entries).toMatchObject([
+				{ kind: "command", line: "! ls src" },
+			]);
+			expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
+		});
+
+		it("a task's notification queued beside a prompt: the task's end, no message", () => {
+			const adapter = after(
+				own(
+					"<task-notification>\n<task-id>b9</task-id>\n<status>completed</status>\n<summary>sleep ended</summary>\n</task-notification>",
+					{ isSynthetic: true, origin: { kind: "task-notification" } },
+				),
+			);
+			expect(notices(adapter).map((each) => each.text)).not.toContain(
+				NOTICE_WORDS.unsentEcho("Claude").text,
+			);
+			expect(
+				adapter.transcript.entries.filter((each) => each.kind === "user"),
+			).toEqual([]);
+			expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
+		});
+
+		it("words from somewhere other than a person (origin): a message to the Agent, not the person's", () => {
+			const adapter = after(
+				own("build finished", { origin: { kind: "channel", server: "ci" } }),
+			);
+			expect(adapter.transcript.entries).toMatchObject([
+				{ kind: "user", origin: "other", text: "build finished" },
+			]);
+			expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
+		});
+
+		it("words nobody typed (isSynthetic): a message to the Agent, not the person's", () => {
+			const adapter = after(own("Review launched.", { isSynthetic: true }));
+			expect(adapter.transcript.entries).toMatchObject([
+				{ kind: "user", origin: "other", text: "Review launched." },
+			]);
+			expect(notices(adapter)).toEqual([]);
+		});
+
+		it("words marked a person's own (origin human) that DevHub did not write stay an anomaly", () => {
+			const warn = console.warn;
+			console.warn = () => undefined;
+			try {
+				const adapter = after(own("hello", { origin: { kind: "human" } }));
+				expect(adapter.transcript.entries).toMatchObject([
+					{
+						kind: "notice",
+						level: "warning",
+						text: NOTICE_WORDS.unsentEcho("Claude").text,
+					},
+				]);
+			} finally {
+				console.warn = warn;
+			}
+		});
 	});
 
 	it("pairs replayed prompts in order when the old input log has no UUIDs", () => {
@@ -1527,7 +1648,8 @@ describe("settings", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "set_model は拒否されました: Unknown model nonsense",
+			text: NOTICE_WORDS.operationRefused("Claude", "").text,
+			detail: "claude 2.1.0 refused set_model: Unknown model nonsense",
 		});
 	});
 
@@ -1611,7 +1733,10 @@ describe("the end of a turn", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "API がリクエストを拒否しました: rate_limit",
+			text: NOTICE_WORDS.apiRefused("").text,
+			// What the API told the person is drawn as it came.
+			quoted: "API Error: Rate limit reached",
+			detail: expect.stringContaining("rate_limit"),
 		});
 		expect(adapter.transcript.state).toEqual({
 			phase: "ready",
@@ -1767,7 +1892,9 @@ describe("system events", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "warning",
-			text: "The API request failed (529); retrying in 4s (attempt 2 of 10)",
+			detail: expect.stringContaining(
+				"The API request failed (529); retrying in 4s (attempt 2 of 10)",
+			),
 		});
 	});
 
@@ -1905,7 +2032,10 @@ describe("the advisor's call", () => {
 		});
 		expect(warnings(adapter)).toMatchObject([
 			{
-				text: 'claude 2.1.0 printed a "advisor_tool_result/advisor_hologram" event DevHub does not know',
+				text: NOTICE_WORDS.unread("Claude").text,
+				detail: expect.stringContaining(
+					'claude 2.1.0 printed a "advisor_tool_result/advisor_hologram" event DevHub does not know',
+				),
 			},
 		]);
 	});
@@ -1917,7 +2047,10 @@ describe("the advisor's call", () => {
 		);
 		expect(warnings(adapter)).toMatchObject([
 			{
-				text: 'claude 2.1.0 printed a "content/server_tool_use" event DevHub does not know',
+				text: NOTICE_WORDS.unread("Claude").text,
+				detail: expect.stringContaining(
+					'claude 2.1.0 printed a "content/server_tool_use" event DevHub does not know',
+				),
 			},
 		]);
 	});
@@ -1938,8 +2071,8 @@ describe("what DevHub does not know", () => {
 				id: expect.any(String),
 				parent: null,
 				level: "warning",
-				text: 'claude 2.1.0 printed a "hologram" event DevHub does not know',
-				raw,
+				text: NOTICE_WORDS.unread("Claude").text,
+				detail: `claude 2.1.0 printed a "hologram" event DevHub does not know\n\n${JSON.stringify(raw, null, 2)}`,
 			},
 		]);
 		expect(conversationStatus(adapter.transcript)).toBe("working");
@@ -1971,7 +2104,7 @@ describe("what DevHub does not know", () => {
 		);
 		const texts = adapter.transcript.entries
 			.filter((each): each is NoticeEntry => each.kind === "notice")
-			.map((each) => each.text);
+			.map((each) => noticeAccount(each));
 		expect(texts).toEqual([
 			'claude 2.1.0 printed a "delta/sparkle_delta" event DevHub does not know',
 			'claude 2.1.0 printed a "stream_event/novel_event" event DevHub does not know',
@@ -1998,8 +2131,8 @@ describe("what DevHub does not know", () => {
 				id: expect.any(String),
 				parent: null,
 				level: "info",
-				text: 'claude 2.1.0 reported "weather"',
-				raw,
+				text: NOTICE_WORDS.undrawn("Claude").text,
+				detail: `claude 2.1.0 reported "weather"\n\n${JSON.stringify(raw, null, 2)}`,
 			},
 		]);
 	});
@@ -2037,12 +2170,12 @@ describe("what DevHub does not know", () => {
 		for (const type of ["keep_alive", "command_lifecycle", "tool_use_summary"])
 			adapter.received(json({ type, session_id: "s" }));
 		const notices = adapter.transcript.entries.flatMap((each) =>
-			each.kind === "notice" ? [[each.level, each.text]] : [],
+			each.kind === "notice" ? [[each.level, noticeAccount(each)]] : [],
 		);
 		expect(notices).toEqual([
 			["info", "Update available"],
 			["info", "Saved 2 memories"],
-			["info", "Background agents were stopped."],
+			["info", NOTICE_WORDS.backgroundAgentsStopped().text],
 			[
 				"error",
 				"Claude could not save this session (ENOSPC): a resume may miss its last lines.",
@@ -2383,10 +2516,10 @@ describe("a line DevHub cannot follow", () => {
 				entry: expect.objectContaining({
 					kind: "notice",
 					level: "warning",
-					text: expect.stringContaining(
+					detail: expect.stringContaining(
 						"assistant.message.content: expected an array (CLI 2.1.0)",
 					),
-					raw: JSON.parse(line),
+					text: NOTICE_WORDS.skipped("Claude").text,
 				}),
 			},
 		]);
@@ -3053,7 +3186,8 @@ describe("a usage limit", () => {
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 		expect(
 			adapter.transcript.entries.some(
-				(each) => each.kind === "notice" && each.text.includes("rate_limit"),
+				(each) =>
+					each.kind === "notice" && noticeAccount(each).includes("rate_limit"),
 			),
 		).toBe(true);
 		expect(
@@ -3793,7 +3927,7 @@ describe("restarting the session", () => {
 		expect(transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "info",
-			text: RESTARTED,
+			text: NOTICE_WORDS.restarted().text,
 		});
 		expect(transcript.session.sessionId).toBe(SESSION);
 		expect(transcript.state).toEqual({ phase: "ready", turn: "rewinding" });
@@ -4144,7 +4278,7 @@ describe("what a tool gave back", () => {
 		const notices = adapter.transcript.entries.filter(
 			(each): each is NoticeEntry => each.kind === "notice",
 		);
-		expect(notices.map((each) => [each.level, each.text])).toEqual([
+		expect(notices.map((each) => [each.level, noticeAccount(each)])).toEqual([
 			[
 				"warning",
 				'claude 2.1.0 printed a "tool_result/hologram" event DevHub does not know',
@@ -4618,7 +4752,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 				case "turn-end":
 					return `turn-end ${each.outcome}`;
 				case "notice":
-					return `notice(${each.level}): ${each.text}`;
+					return `notice(${each.level}): ${noticeAccount(each)}`;
 				default:
 					return each.kind;
 			}
@@ -4708,7 +4842,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		adapter.received(localResult("compact"));
 		expect(conversationStatus(adapter.transcript)).toBe("idle");
 		expect(outline(adapter)).toEqual([
-			"notice(error): 会話の Compact に失敗しました: The summary was too long.",
+			"notice(error): claude 2.1.0 failed to compact: The summary was too long.",
 			"command: /compact",
 			"turn-end completed",
 		]);
@@ -4803,7 +4937,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			"turn-end completed",
 			"command: /usage -> Current session: 1% used.",
 			"turn-end completed",
-			"notice(info): Context cleared: the model starts afresh from here.",
+			`notice(info): ${NOTICE_WORDS.contextCleared().text}`,
 			"command: /clear",
 			"turn-end completed",
 		]);
@@ -5019,7 +5153,9 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			return {
 				answers: answers(adapter),
 				notices: adapter.transcript.entries.flatMap((each) =>
-					each.kind === "notice" ? [`${each.level}: ${each.text}`] : [],
+					each.kind === "notice"
+						? [`${each.level}: ${noticeAccount(each)}`]
+						: [],
 				),
 			};
 		};
@@ -5108,7 +5244,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			adapter.transcript.entries.filter(
 				(each) =>
 					each.kind === "notice" &&
-					each.text.includes("without saying num_turns"),
+					noticeAccount(each).includes("without saying num_turns"),
 			),
 		).toHaveLength(1);
 		expect(answers(adapter)).toEqual([["sent:1"], ["sent:2"], ["sent:3"]]);
@@ -5220,7 +5356,8 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		expect(
 			adapter.transcript.entries.filter(
 				(each) =>
-					each.kind === "notice" && each.text.includes("without taking sent:2"),
+					each.kind === "notice" &&
+					noticeAccount(each).includes("without taking sent:2"),
 			),
 		).toHaveLength(1);
 	});
@@ -5247,7 +5384,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			adapter.transcript.entries.filter(
 				(each) =>
 					each.kind === "notice" &&
-					each.text.includes("without saying num_turns"),
+					noticeAccount(each).includes("without saying num_turns"),
 			),
 		).toHaveLength(2);
 	});
@@ -5265,7 +5402,8 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		const overdue = () =>
 			adapter.transcript.entries.filter(
 				(each) =>
-					each.kind === "notice" && each.text.includes("without taking"),
+					each.kind === "notice" &&
+					noticeAccount(each).includes("without taking"),
 			);
 		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 		try {
@@ -5279,7 +5417,8 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		}
 		expect(overdue()).toEqual([
 			expect.objectContaining({
-				text: expect.stringMatching(/without taking sent:3 \("\/context"\)/u),
+				text: NOTICE_WORDS.overdue("Claude").text,
+				detail: expect.stringMatching(/without taking sent:3 \("\/context"\)/u),
 			}),
 		]);
 	});
@@ -5399,7 +5538,9 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		const cost = localResult("cost", "Estimated cost: $0.0015");
 		const overdue = (adapter: ClaudeAdapter) =>
 			adapter.transcript.entries.filter(
-				(each) => each.kind === "notice" && each.text.includes("next in line"),
+				(each) =>
+					each.kind === "notice" &&
+					noticeAccount(each).includes("next in line"),
 			);
 		const run = (
 			written: readonly string[],
@@ -5536,7 +5677,7 @@ describe("the CLI's other system events", () => {
 
 	function notices(adapter: ClaudeAdapter): [string, string][] {
 		return adapter.transcript.entries.flatMap((each) =>
-			each.kind === "notice" ? [[each.level, each.text]] : [],
+			each.kind === "notice" ? [[each.level, noticeAccount(each)]] : [],
 		);
 	}
 
@@ -5582,10 +5723,13 @@ describe("the CLI's other system events", () => {
 		])
 			adapter.received(line);
 		expect(notices(adapter)).toEqual([
-			["info", "While you were away: You were away; the tests were fixed."],
+			[
+				"info",
+				NOTICE_WORDS.awaySummary("You were away; the tests were fixed.").text,
+			],
 			["info", "Auto-update installed."],
 			["warning", "Low disk space."],
-			["error", "The model declined to answer. (policy)"],
+			["error", "The model declined to answer."],
 			["warning", "A stop hook failed: lint failed"],
 		]);
 	});
@@ -5911,7 +6055,9 @@ describe("the CLI's other system events", () => {
 				.filter((line) => line !== undefined)
 				.join("\n");
 			expect(read).toContain("I can't help with that.");
-			expect(read).toContain(`Switched from ${PRIMARY} to ${FALLBACK}`);
+			expect(read).toContain(
+				NOTICE_WORDS.modelSwitched(PRIMARY, FALLBACK).text,
+			);
 			expect(read).not.toContain("exploit");
 			expect(read).not.toContain("nmap");
 			expect(forkActivity(adapter.transcript.entries)).toBe(
@@ -5980,7 +6126,9 @@ describe("the CLI's other system events", () => {
 			const notice = adapter.transcript.entries.find(
 				(each): each is NoticeEntry => each.kind === "notice",
 			);
-			expect(notice?.text).toContain(`Switched from ${PRIMARY} to ${FALLBACK}`);
+			expect(notice && noticeAccount(notice)).toContain(
+				`Switched from ${PRIMARY} to ${FALLBACK}`,
+			);
 			expect(notice?.folded?.map((each) => each.id)).toEqual([
 				"assistant:msg_refused:0",
 			]);
@@ -6033,13 +6181,15 @@ describe("the CLI's other system events", () => {
 		])
 			adapter.received(line);
 		expect(notices(adapter)).toEqual([
-			["info", "Pushed main"],
-			["info", "Committed on feature"],
-			["info", "Merged into main"],
-			["info", "Rebased topic"],
-			["info", "Committed"],
-			["info", "Changed the repository (stash) on main"],
-			["info", "Changed the repository (tag)"],
+			["info", NOTICE_WORDS.pushed("main").text],
+			["info", NOTICE_WORDS.committed("feature").text],
+			["info", NOTICE_WORDS.merged("main").text],
+			["info", NOTICE_WORDS.rebased("topic").text],
+			// With no branch, or a kind DevHub has no sentence for: that the
+			// repository changed, and which kind as the detail.
+			["info", "vcs_state_changed: commit"],
+			["info", "vcs_state_changed: stash on main"],
+			["info", "vcs_state_changed: tag"],
 		]);
 	});
 
@@ -6057,7 +6207,9 @@ describe("the CLI's other system events", () => {
 				},
 			}),
 		);
-		expect(notices(adapter)).toEqual([["info", "Pushed main"]]);
+		expect(notices(adapter)).toEqual([
+			["info", NOTICE_WORDS.pushed("main").text],
+		]);
 	});
 
 	it("skip a repository change that does not say its kind, and go on", () => {
@@ -6424,7 +6576,7 @@ describe("a resumed session's past, whole", () => {
 					case "assistant":
 						return `assistant: ${each.blocks.map((block) => (block.kind === "text" ? block.markdown : "")).join("")}`;
 					case "notice":
-						return `notice(${each.level}): ${each.text}`;
+						return `notice(${each.level}): ${noticeAccount(each)}`;
 					case "command":
 						return `command: ${each.line} -> ${each.output}`;
 					case "compaction":
@@ -6437,9 +6589,9 @@ describe("a resumed session's past, whole", () => {
 			"user: Start on the docs",
 			"assistant: Working on it.",
 			"user: also check the changelog",
-			"notice(info): Attached notes.md",
-			"notice(info): Changed outside the conversation: /home/testuser/project/src/x.ts",
-			"notice(info): While you were away: The docs were checked.",
+			`notice(info): ${NOTICE_WORDS.attached("notes.md").text}`,
+			`notice(info): ${NOTICE_WORDS.changedOutside("/home/testuser/project/src/x.ts").text}`,
+			`notice(info): ${NOTICE_WORDS.awaySummary("The docs were checked.").text}`,
 			"command: /cost -> Total cost: $0.01",
 			"compaction: manual 1200",
 			"user: Go on",
@@ -6768,7 +6920,10 @@ describe("what works in the background", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "stop_task は拒否されました: No task found with ID: b1",
+			text: NOTICE_WORDS.operationRefused("Claude", "").text,
+			detail: expect.stringContaining(
+				"refused stop_task: No task found with ID: b1",
+			),
 		});
 		expect(adapter.transcript.backgroundTasks.map((task) => task.id)).toEqual([
 			"b1",
@@ -6999,7 +7154,7 @@ describe("moving what the turn waits on to the background", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "info",
-			text: "バックグラウンドに移したものはありません: 呼び出しはすでに戻っていました。",
+			text: NOTICE_WORDS.nothingBackgrounded().text,
 		});
 	});
 
@@ -7019,7 +7174,10 @@ describe("moving what the turn waits on to the background", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "background_tasks は拒否されました: Background tasks are disabled in this session.",
+			text: NOTICE_WORDS.operationRefused("Claude", "").text,
+			detail: expect.stringContaining(
+				"refused background_tasks: Background tasks are disabled in this session.",
+			),
 		});
 	});
 
@@ -7547,7 +7705,11 @@ describe("a call the CLI's own permission check refused", () => {
 			{
 				parent: "tool:toolu_agent",
 				level: "info",
-				text: "Bash: Denied by auto mode: Modify Shared Resources",
+				text: NOTICE_WORDS.toolDenied("Bash", "").text,
+				quoted: "[Modify Shared Resources]",
+				detail: expect.stringContaining(
+					"Denied by auto mode: Modify Shared Resources",
+				),
 			},
 		]);
 	});
@@ -7568,7 +7730,10 @@ describe("a call the CLI's own permission check refused", () => {
 			{
 				parent: null,
 				level: "info",
-				text: "Bash: Denied by a permission rule: Bash(git push:*)",
+				text: NOTICE_WORDS.toolDenied("Bash", "").text,
+				detail: expect.stringContaining(
+					"Denied by a permission rule: Bash(git push:*)",
+				),
 			},
 		]);
 	});
@@ -8165,7 +8330,8 @@ describe("a Workflow run with many background subagents", () => {
 		expect(
 			adapter.transcript.entries.filter(
 				(each) =>
-					each.kind === "notice" && each.text.includes("workflow_status"),
+					each.kind === "notice" &&
+					noticeAccount(each).includes("workflow_status"),
 			),
 		).toHaveLength(1);
 	});

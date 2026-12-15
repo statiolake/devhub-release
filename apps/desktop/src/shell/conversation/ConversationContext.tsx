@@ -163,6 +163,20 @@ export interface ConversationActions {
     range: FileRange | undefined,
   ) => Promise<void>;
   /**
+   * The same file opened over the conversation's own pane, to glance at
+   * (Alt+click): closing it shows the conversation again. Absent where the
+   * conversation is not in a pane.
+   */
+  readonly glanceFile?: (
+    path: string,
+    range: FileRange | undefined,
+  ) => Promise<void>;
+  /**
+   * A web page opened over the conversation's own pane, in a browser view,
+   * to glance at (Alt+click). Absent where the conversation is not in a pane.
+   */
+  readonly glanceLink?: (url: string) => Promise<void>;
+  /**
    * Open an HTML file it links in DevHub's built-in browser or the system
    * browser (`model/fileOpeners.ts`): given only where the conversation's
    * files are on this Mac, so a file link offers the browsers only there.

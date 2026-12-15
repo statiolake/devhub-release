@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Picker, command line, completion — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Picker, command line, completion</h1>
+      <p class="lead">Everything a person chooses from a list with the keyboard: the palette, the pane chooser, a question’s options, the command line with its history and its completions. One float, one row, one selection.</p>
+      <h2>The picker</h2>
+      <div class="stage"><div class="dh dh-float dh-picker" data-height="modal">
+  <div class="dh-picker-input"><i data-i="search"></i><span>tab<span class="dh-text-caret"></span></span><em>4</em></div>
+  <div class="dh-list">
+    <div class="dh-list-heading">コマンド</div><script>DH.put(DH.row({glyph:"plus",label:'新しい<span class="dh-match">タブ</span>',detail:'New <span class="dh-match">Tab</span>',accessory:DH.kbd("⌘Q","C"),state:"current"}))</script><script>DH.put(DH.row({glyph:"right",label:'次の<span class="dh-match">タブ</span>へ',detail:'Next <span class="dh-match">Tab</span>',state:"hover"}))</script><script>DH.put(DH.row({glyph:"close",label:'<span class="dh-match">タブ</span>を閉じる',detail:'Close <span class="dh-match">Tab</span>'}))</script><script>DH.put(DH.row({glyph:"code",label:'<span class="dh-match">tab</span>Strip.css',detail:"このタブに表示中です · Already shown in this tab",state:"disabled"}))</script>
+  </div>
+  <div class="dh-picker-foot"><span><script>DH.put(DH.kbd("↵"))</script> 開く</span><span><script>DH.put(DH.kbd("⌥","↵"))</script> 横に開く</span><span><script>DH.put(DH.kbd("esc"))</script> 閉じる</span></div>
+</div></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Float</td><td>640 wide (never wider than the window less a gutter each side); <code>--raised</code>; <code>--radius-large</code>; <code>--elevation-modal</code>. Hung 8 under the title bar, centred on the window. <b>No scrim.</b></td></tr>
+        <tr><td>Input</td><td>44 tall, padded 16 (the gutter) at each end. A 16 glyph in <code>--tertiary</code>, the query at <code>--text-title</code>, the count of matches at <code>--text-small</code> in <code>--tertiary</code>. It has no edge of its own: the float is the field.</td></tr>
+        <tr><td>List</td><td>Under a soft divider; padded 8 (the inset) on every side; the one row, rows 2 apart. At most 10 rows tall (double rows: 8), then it scrolls.</td></tr>
+        <tr><td>Group heading</td><td><code>--text-caption</code>, semibold, <code>--secondary</code>; 8 above, 4 below, on the row’s ink line.</td></tr>
+        <tr><td><b>Row, two lines</b></td><td><code>--row-height-double</code> (44). First line: the title, <code>--text-body</code> on a 20 leading. Second line: its English title (or a path, a reason), <code>--text-small</code> on a 16 leading, <code>--secondary</code>. The glyph and the keys are centred on the row.</td></tr>
+        <tr><td>Row, one line</td><td><code>--row-height</code> (28), where no row of the list has a second line. A list never mixes the two heights.</td></tr>
+        <tr><td>Match</td><td>The characters the query matched: semibold, in the accent, in both lines.</td></tr>
+        <tr><td>Keys</td><td>Keycaps at the row’s end: 20 tall, <code>--radius-small</code>, on the wash, <code>--text-caption</code>.</td></tr>
+        <tr><td>The panel’s inset</td><td>The picker is a panel the size of a page, so it keeps the frame’s two lines, not a menu’s: boxes start 8 (<code>--inset</code>) and ink 16 (<code>--gutter</code>) from its edge, on both sides. One left edge, 16: the question’s text, the input’s glyph, a heading’s text, a row’s glyph box (the list’s 8 plus the row’s own 8), the preview’s text and the foot’s first keycap. One label line, 40 (16 + 16 + 8): what is typed and every row’s label. One right edge, 16: the count, a row’s keys or mark, the foot’s last word. A menu, the completion menu and the notice history are small floats and keep 4 and 12.</td></tr><tr><td>Foot</td><td>Optional. Keycaps (20) padded <code>--space-2</code> above and below, so 36 tall, starting at the gutter, under a soft divider: what the keys do here, <code>--text-caption</code>, <code>--secondary</code>.</td></tr>
+        <tr><td>States</td><td>Current (the keys): <code>--selection-focused</code>. Under the pointer: the wash. Unavailable: <code>--tertiary</code>, with the reason as its second line.</td></tr>
+      </table>
+
+      <h2>With a preview</h2>
+      <p>There is one picker. Where the current row is something that can be shown, the picker shows it beside the list: a file is its buffer at the match, an Agent its conversation, a tab or a pane its page, a Workspace its tabs, a notice its body. Where nothing can be shown, it is the list alone, as above.</p>
+      <div class="stage"><div class="dh dh-float dh-picker" data-height="modal" data-preview>
+  <div class="dh-picker-input"><i data-i="search"></i><span>strip<span class="dh-text-caret"></span></span><em>3</em></div>
+  <div class="dh-picker-body"><div class="dh-list">
+    <div class="dh-list-heading">エージェント</div><script>DH.put(DH.row({glyph:"agent",label:'Rewrite the tab <span class="dh-match">strip</span>',detail:"devhub · design-spec",accessory:DH.status("working"),state:"current"}))</script><script>DH.put(DH.row({glyph:"agent",label:'<span class="dh-match">strip</span>-rewrite',detail:"devhub-strip · strip-rewrite",accessory:DH.status("waiting")}))</script><script>DH.put(DH.row({glyph:"agent",label:'Audit borders in shell.css',detail:'devhub · tab<span class="dh-match">Strip</span>.css',accessory:DH.status("unread")}))</script>
+  </div><div class="dh-picker-preview"><script>DH.put(DH.conversation({done:true}))</script></div></div>
+  <div class="dh-picker-foot"><span><script>DH.put(DH.kbd("↵"))</script> 開く</span><span><script>DH.put(DH.kbd("⌥","↵"))</script> 横に開く</span><span><script>DH.put(DH.kbd("esc"))</script> 閉じる</span></div>
+</div></div>
+      <p class="note">This page's column is narrower than 960, so the figure shows the picker held to the room it has: the list keeps its 400 and the preview takes what is left.</p>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Two widths</td><td>The list alone: 640. With a preview: 960, the list 400 and the preview the rest, parted by a soft divider. Never wider than the window less a gutter each side; when that leaves under 720, the preview is left out.</td></tr>
+        <tr><td>Height</td><td>With a preview the body is 400 tall whatever the list holds, so the preview does not jump as the list narrows. The list alone is as tall as its rows, to its limit.</td></tr>
+        <tr><td>Preview</td><td>What the current row is, drawn by the row’s kind with that kind’s own component at its own type sizes, cut by the box, never scaled. A still: it takes no keys and no pointer, and has no controls (a conversation’s composer is not shown).</td></tr>
+        <tr><td>No preview</td><td>A source none of whose rows can be shown is the list alone. When only the current row has nothing to show, the preview’s column is empty, not collapsed.</td></tr>
+        <tr><td>Motion</td><td>The picker arrives and leaves as a float. Rows re-rank in the frame of the keystroke. The preview follows the current row by a cross-fade over <code>--motion-fast</code>, and not while keys arrive faster than that.</td></tr>
+        <tr><td>Not a picker</td><td>A question with buttons (closing with unsaved work, removing a worktree, trust, a text to review, a rename) is a dialog; the chords are the keys float; a select’s menu is the menu under its control.</td></tr>
+      </table>
+      <h2>A question</h2>
+      <p>A picker that was asked something says what, above its input: the question at <code>--text-body</code> semibold. Nothing else: the question is the float’s first line, on the same ground.</p>
+      <div class="pair">
+        <figure data-dont><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%"><div class="dh-picker-head" style="background:var(--chrome);border-bottom:1px solid var(--line)"><b>Scratch の「bash · home」の下に開くもの</b></div><div class="dh-picker-input" style="background:var(--surface);border-bottom:1px solid var(--line)"><i data-i="search"></i><span class="dh-placeholder-text">種類、または開いているもの</span></div><div class="dh-list"><script>DH.put(DH.row({glyph:"terminal",label:"ターミナル",detail:"Terminal",state:"current"}))</script><script>DH.put(DH.row({glyph:"code",label:"エディタ",detail:"Editor"}))</script></div></div></div><figcaption><b>Don’t</b>Put the question on a band of chrome and the input on another ground, each parted by a line: three grounds in one float.</figcaption></figure>
+        <figure><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%">
+  <div class="dh-picker-head"><b>Scratch の「bash · home」の下に開くもの</b></div>
+  <div class="dh-picker-input"><i data-i="search"></i><span class="dh-placeholder-text">種類、または開いているもの</span><em>3</em></div>
+  <div class="dh-list"><script>DH.put(DH.row({glyph:"terminal",label:"ターミナル",detail:"Terminal",state:"current"}))</script><script>DH.put(DH.row({glyph:"code",label:"エディタ",detail:"Editor"}))</script><script>DH.put(DH.row({glyph:"globe",label:"ブラウザ",detail:"Browser"}))</script></div>
+</div></div><figcaption><b>Do</b>One ground; the question is the float’s first lines.</figcaption></figure>
+      </div>
+
+      <h2>The command line</h2>
+      <p>The command line is this picker with a prompt in place of the glyph and the text in the code role. <code>:</code> and the prefix’s <code>:</code> are one key for one thing. It is two things at once, each the component the rest of the app has: <b>the picker over the command lines run before</b>, and <b>a line with completion</b>.</p>
+      <script>
+        const CL = (() => {
+          const mono = (t) => `<span style="font-family:var(--font-mono)">${t}</span>`;
+          const HISTORY = ["s/greet/hello/g", "set scrolloff=4", "w", "terminal_scroll_mode", "e src/model/windowLayout.ts", "theme DevHub Dark", "set number"];
+          const hit = (t, q) => { let i = 0; return [...t].map((c) => (i < q.length && c === q[i] ? (i++, `<span class="dh-match">${c}</span>`) : c)).join(""); };
+          const fits = (t, q) => { let i = 0; for (const c of t) if (i < q.length && c === q[i]) i++; return i === q.length; };
+          const list = (q, current) => HISTORY.filter((t) => fits(t, q)).map((t, i) => DH.row({ glyph: "history", label: mono(hit(t, q)), state: i === current ? "current" : "" })).join("");
+          const about = (title, english, usage, prose) => `<div style="padding:var(--gutter);display:grid;gap:var(--space-2);align-content:start"><div><b style="font-weight:var(--weight-semibold)">${title}</b><div style="font-size:var(--text-small);line-height:var(--leading-tight);color:var(--secondary)">${english}</div></div><code style="font-family:var(--font-mono);font-size:var(--text-small)">${usage}</code><p style="margin:0;font-size:var(--text-small);line-height:var(--leading-tight);color:var(--secondary)">${prose}</p></div>`;
+          const foot = (parts) => `<div class="dh-picker-foot">${parts.map(([keys, word]) => `<span>${DH.kbd(...keys)} ${word}</span>`).join("")}</div>`;
+          const picker = (o) =>
+            `<div style="position:relative;width:100%"><div class="dh dh-float dh-picker" data-height="modal" data-preview style="max-width:100%">` +
+            `<div class="dh-picker-input" data-code><span class="dh-placeholder-text" style="flex:none">:</span><span>${o.typed}<span class="dh-text-caret"></span></span><em>${o.count}</em></div>` +
+            `<div class="dh-picker-body" style="height:236px"><div class="dh-list">${list(o.query, o.current)}</div><div class="dh-picker-preview">${o.about || ""}</div></div>` +
+            foot(o.foot) +
+            `</div>${o.menu ? `<div class="dh dh-float dh-complete-list" style="position:absolute;top:36px;left:${o.menuLeft}px;z-index:1">${o.menu}</div>` : ""}</div>`;
+          return { picker, about, hit };
+        })();
+      </script>
+      <h3>Just opened: the history, nothing selected</h3>
+      <div class="stage"><script>DH.put(CL.picker({ typed: "", query: "", count: "7", foot: [[["↵"], "入力したとおりに実行"], [["esc"], "閉じる"]] }))</script></div>
+      <p class="caption">The list is the command lines run before: newest first, each once, kept across restarts. No row is selected, so Return runs exactly what is typed.</p>
+      <h3>Typing: the completion menu at the caret, its description beside</h3>
+      <div class="stage"><script>DH.put(CL.picker({ typed: "scr", query: "scr", count: "2", menuLeft: 24, menu: DH.row({ glyph: "fn", label: CL.hit("terminal_scroll_mode", "scr"), accessory: "コマンド", state: "current" }) + DH.row({ glyph: "key", label: "set " + CL.hit("scrolloff", "scr"), accessory: "設定" }), about: CL.about("ターミナルをさかのぼって読む・選んでコピーする", "Terminal Scrollback and Copy Mode", ":terminal_scroll_mode", "フォーカスのあるターミナルの履歴をカーソルで読み、選んでコピーする。"), foot: [[["⇥", "↵"], "補完を入れる"], [["⌃E"], "補完を閉じる"], [["esc"], "閉じる"]] }))</script></div>
+      <p class="caption">What is typed filters the history (fuzzily) and opens the completion menu, which is the one completion menu. Down, Up, <kbd>⌃N</kbd> and <kbd>⌃P</kbd> go to the menu first; the candidate they select is described on the picker’s preview side. Choosing it puts it in the line and does not run it.</p>
+      <h3>Completion closed with <kbd>⌃E</kbd>: a history row selected</h3>
+      <div class="stage"><script>DH.put(CL.picker({ typed: "scr", query: "scr", count: "2", current: 0, about: CL.about("設定を変える", "Set an Option", ":set {name}={value}", "scrolloff: カーソルの上下に残す行数。"), foot: [[["↵"], "この行を実行"], [["⇥"], "入力欄に入れて直す"], [["esc"], "閉じる"]] }))</script></div>
+      <p class="caption">With the menu closed the same keys select rows of the history. Return on a selected row runs that line; Tab puts it in the field to be edited. Typing opens the menu again.</p>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Float</td><td>The picker with a preview (960; the list 400). Under 720 of room the preview side is left out and a candidate’s description is the completion menu’s own details float.</td></tr>
+        <tr><td>Field</td><td>The picker’s input: the prompt <code>:</code> in <code>--tertiary</code> in place of the glyph, the line in the code role, the count of history rows that match at its end. No second box.</td></tr>
+        <tr><td>List</td><td>The history, one-line rows in the code role with the history glyph; matched characters emphasised. Nothing is selected until a key selects.</td></tr>
+        <tr><td>Completion</td><td>The one completion menu, at the caret, over the list. Commands are matched fuzzily by their Japanese name, their English name and their id; after a command and a space, the candidates are that argument’s. Nothing in it is selected until a key selects.</td></tr>
+        <tr><td>Preview side</td><td>What the line would run: the candidate selected in the menu; else the selected history row’s command; else the command typed so far. Its name, its English name, its usage in the code role, one sentence. Empty for an empty line.</td></tr>
+      </table>
+      <table class="spec">
+        <tr><th>Key</th><th>Completion menu open</th><th>Completion menu closed</th></tr>
+        <tr><td>Down, Up, <kbd>⌃N</kbd>, <kbd>⌃P</kbd></td><td>Select a candidate</td><td>Select a history row</td></tr>
+        <tr><td>Tab</td><td>Put the selected candidate (with none selected, the first) in the line; nothing runs</td><td>Put the selected history row in the field, to edit</td></tr>
+        <tr><td>Return</td><td>With a candidate selected: put it in the line. With none: run what is typed</td><td>With a row selected: run that line. With none: run what is typed</td></tr>
+        <tr><td><kbd>⌃E</kbd></td><td>Close the menu; the line is as typed</td><td>—</td></tr>
+        <tr><td>Typing</td><td>Filters both</td><td>Filters the history and opens the menu again</td></tr>
+        <tr><td>Escape</td><td colspan="2">Leaves the command line; nothing runs</td></tr>
+      </table>
+      <div class="pair">
+        <figure data-dont><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%;padding:8px"><div class="dh-field" data-state="focus" style="font-family:var(--font-mono)"><span>:s/greet/hello/g</span></div></div></div><figcaption><b>Don’t</b>Put a field inside the float: two boxes for one line of text.</figcaption></figure>
+        <figure><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%">
+  <div class="dh-picker-input" data-code><span class="dh-placeholder-text" style="flex:none">:</span><span>s/greet/hello/g<span class="dh-text-caret"></span></span><em>1</em></div>
+</div></div><figcaption><b>Do</b>One box. The caret says it has the keyboard.</figcaption></figure>
+      </div>
+
+      <h2>Completion and its details</h2>
+      <div class="stage" data-ground="surface"><div class="dh dh-complete">
+  <div class="dh-float dh-complete-list"><script>DH.put(DH.row({cls:"",glyph:"fn",label:'<span class="dh-match">lay</span>Out',accessory:"function",state:"current"}))</script><script>DH.put(DH.row({glyph:"fn",label:'<span class="dh-match">lay</span>outTree',accessory:"function"}))</script><script>DH.put(DH.row({glyph:"key",label:'<span class="dh-match">lay</span>er',accessory:"keyword"}))</script></div>
+  <div class="dh-float dh-details"><pre>function layOut(node: Node, box: Box,
+  seam: number): Place[]</pre><p class="dh-float-divider">Lays a node of the layout tree in a box, leaving <code>seam</code> pixels between its children.</p></div>
+</div></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Menu</td><td>A float at the caret: <code>--raised</code>, <code>--radius-medium</code>, <code>--elevation-float</code>, padded 4. Rows are the one row at <code>--row-height</code>, <code>--radius-small</code>, the label in the code role.</td></tr>
+        <tr><td>Kind</td><td>A 12 glyph in the kind’s colour (the colour the buffer gives what it names), in the 16 column.</td></tr>
+        <tr><td>Right label</td><td><code>--text-small</code>, UI role, <code>--secondary</code>; up to two fifths of the row.</td></tr>
+        <tr><td>Details</td><td>A second float 4 beside the menu, 240 to 440 wide: the signature in the code role at <code>--text-small</code>, a soft divider, the description as prose. Each part padded 8 by 12.</td></tr>
+        <tr><td>Selected</td><td><code>--selection-focused</code>: the keys are here.</td></tr>
+      </table>
+    </main>
+  </body>
+</html>

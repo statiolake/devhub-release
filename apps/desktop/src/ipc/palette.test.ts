@@ -10,7 +10,6 @@ const solarized: ShellPalette = {
 	base: "light",
 	surface: "#fdf6e3",
 	chrome: "#eee8d5",
-	canvas: "#eee8d5",
 	ink: "#586e75",
 	accent: "#268bd2",
 	accentInk: "#fdf6e3",
@@ -25,7 +24,6 @@ describe("paletteVariables", () => {
 		const names = paletteVariables(solarized).map(([name]) => name);
 		expect(names).toEqual([
 			"color-scheme",
-			"--canvas",
 			"--chrome",
 			"--surface",
 			"--primary",

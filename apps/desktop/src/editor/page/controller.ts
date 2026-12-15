@@ -1,8 +1,8 @@
 /**
  * The Editor page's controller (`docs/editor.md` "Buffers, windows, tab
  * pages", "The view: Monaco"): the session, one text model per loaded
- * buffer, and one Monaco editor with its engine per window of the current
- * tab page, laid out from `layoutRects` (`frames.ts`).
+ * buffer, and one Monaco editor with its engine per window whose place the
+ * layout tree draws (its slot, `setSlot`), and the current one.
  *
  * - **The session** is a `SessionStore` every engine is given
  *   (`createEngine({ session })`). A step's effects are queued while the
@@ -19,10 +19,11 @@
  *   macro being recorded, and the buffer changes, which the hooks hear
  *   once per buffer however many windows show it. What stays per engine is
  *   the engine's own (the pending keys, the mode, the cursors).
- * - **An engine exists while its window's editor does**: for the current
- *   tab page's windows. Leaving a tab page notes each window's cursors and
- *   view state and disposes its editor and engine; coming back makes them
- *   again from the session (`cursorsFor`) and restores the view state.
+ * - **An engine exists while its window's editor does**: for the windows
+ *   whose places are drawn, and the current one. A place no longer drawn
+ *   (its tab left) notes its window's cursors and view state and disposes
+ *   its editor and engine; drawn again, they are made again from the
+ *   session (`cursorsFor`) and the view state restored.
  *   `openWindow { from }` starts the new window with the view state of the
  *   one it was split from.
  * - **A window gets a new engine** when the buffer it shows changes, and
@@ -78,6 +79,7 @@ import {
   type LineAnswer,
 } from "../../model/commandLine";
 import { commandLineTable } from "../../model/commandLineEntries";
+import { pageCommandId } from "../../model/commands";
 import type { CommandLineEntryWire } from "../../ipc/contract";
 import { editorCommandNames } from "./lineCompletion";
 import { commandHistory, commandTyped } from "./commandHistory";
@@ -159,6 +161,7 @@ import {
   substituteLinePreview,
 } from "../core/ex/commands/substitute";
 import { MonacoBuffer } from "../monaco/buffer";
+import { remoteWords } from "../../shell/failure";
 import type { InputTarget } from "../monaco/input";
 import { monaco } from "../monaco/load";
 import { THEME_NAME } from "../monaco/theme";
@@ -174,27 +177,22 @@ import { MonacoView } from "../monaco/view";
 import {
   addBuffer,
   appendList,
-  deleteBuffers,
   listBuffers,
   setModified,
   noteCursors,
   updateBuffer,
 } from "../session/buffers";
-import { SessionStore, type WindowGeometry } from "../session/host";
-import type { Direction, Rect } from "../session/layout";
+import { SessionStore } from "../session/host";
+import type { LayoutRect as Rect } from "../../model/windowLayout";
 import {
+  currentWindowIfAny,
   bufferName,
   bufferOf,
   fileRefOf,
   machinePath,
-  currentTabPage,
-  currentWindow,
-  currentWindowId,
   isFailed,
   cursorsFor,
-  tabWindows,
   type BufferEntry,
-  andThen,
   ok,
   type BufferNumber,
   type Effect,
@@ -202,24 +200,18 @@ import {
   type Step,
   type WindowId,
   withBuffer,
+  windowOf,
   ensureLoaded,
 } from "../session/model";
 import { parseSession, serializeSession } from "../session/persist";
 import { quitAll } from "../session/quit";
 import {
-  goToTab,
-  tabClose,
-  tabMoveFrom,
-  tabNew,
-  unsavedIn,
-} from "../session/tabs";
-import {
   closeWindow,
-  dragBorder,
-  equalizeWindows,
+  closeWindows,
   goToWindow,
+  openWindow,
 } from "../session/windows";
-import type { Border } from "../session/layout";
+import { NO_TABS, type TreeTabs } from "../session/treeTabs";
 import type {
   EditorFileChangeWire,
   EditorFileReadWire,
@@ -237,8 +229,8 @@ import type {
   EditorLocalSettingsWire,
   EditorSettingsWire,
   EditorThemeWire,
-  OpenTerminalOutcomeWire,
   ContextMenuRequestWire,
+  EditorWindowWire,
 } from "../../ipc/contract";
 import {
   CHANGED_DETAIL,
@@ -256,23 +248,16 @@ import {
   readFailedSummary,
   readKey,
   refusedSummary,
-  reloadedMessage,
   Told,
   unwritable,
   writeFailedSummary,
   writeKey,
-  writtenMessage,
   writtenText,
   bufferText,
   type FileState,
 } from "./files";
-import {
-  pageFrames,
-  SEPARATOR_WIDTH,
-  WINDOW_TITLE_HEIGHT,
-  statusLine,
-  tabLineItems,
-} from "./frames";
+import { paneLabel, shownName, statusLine } from "./frames";
+import type { DropWindow } from "./drops";
 import {
   backupDelayMs,
   hotExitBackup,
@@ -297,6 +282,8 @@ import {
   type HostDocument,
 } from "./hosts";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
+import { withFilesBuffer } from "../session/fileTree";
+import { fileBufferAt } from "../session/open";
 import { movedBuffers } from "./fileTree/model";
 import {
   lspHost,
@@ -316,16 +303,15 @@ import {
   registerSemanticTokens,
   type SemanticTokensProvider,
 } from "./semanticTokens";
-import type { PageFrames, StatusBar, StatusLine, TabLineItem } from "./frames";
+import type { StatusBar, StatusLine } from "./frames";
 import type { FloatPorts } from "./Float";
 import { floatParts, type FloatPart } from "./floatParts";
 import {
-  EditorPages,
   extensionCommandEntries,
   extensionInfoText,
   extensionLogText,
 } from "./extensionPage/editorPages";
-import type { ExtensionPage } from "./extensionPage/surface";
+import { PageSurface } from "./extensionPage/surface";
 import { LspTraceStore } from "./lspTrace/store";
 import { lspWords } from "../core/ex/commands/lsp";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
@@ -356,8 +342,6 @@ export interface EditorPagePorts {
     requests: readonly ShellRequest[],
   ): Promise<ShellOutcome>;
   cancelShell(id: number): void;
-  /** `:terminal`: a window of the Workspace's terminal in its container (main's `openContainerTerminal`). */
-  openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
   /** A web page a server asked to show: in this Workspace's browser, as a clicked link (main's `openLink`). */
   openLink(url: string): Promise<void>;
   /** `:setglobal`, `:setlanguage`: a run-time value (`null`: dropped), global or that language's, told to main for every page. */
@@ -409,6 +393,19 @@ export interface EditorPagePorts {
   renamePath(from: string, to: string): Promise<EditorPathDoneWire>;
   /** Delete a file or a folder and everything in it. */
   removePath(path: string): Promise<EditorPathDoneWire>;
+  /**
+   * A pane command of the Workspace's tree (a step's `pane` effect):
+   * settled once the tree has answered and its reading has reached the
+   * page; `byKey`: a key asked for it, so a locked tab's refusal is its mark.
+   */
+  runPane(words: readonly string[], byKey: boolean): Promise<void>;
+  /** The windows, for the tree's port (`EditorBridge.tellEditorWindows`), whenever they change. */
+  tellWindows(windows: readonly EditorWindowWire[]): void;
+  /**
+   * Hear the keys, pastes and compositions on a window's frame, as on the
+   * page (`listenInput`): a window is drawn at its place, outside the page.
+   */
+  listenFrame(frame: HTMLElement): Disposable;
 }
 
 /** A buffer's text model. */
@@ -442,11 +439,13 @@ const PAGE_CLOCK: Clock = {
   },
 };
 
-/** A window of the current tab page, on screen. */
+/** A window with its editor and engine: its place drawn, or current (`reconcile`). */
 export interface Mounted {
   readonly window: WindowId;
   readonly buffer: BufferNumber;
   readonly gen: number;
+  /** The window as drawn: its editor's host, moved into its place's slot. */
+  readonly frame: HTMLDivElement;
   readonly host: HTMLDivElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
   readonly view: MonacoView;
@@ -485,14 +484,18 @@ class EngineBuffer extends MonacoBuffer {
   }
 }
 
-/** What the page's chrome draws: the frames, the tab strip, the window titles, the status bar, the command input. */
+/**
+ * What the page's chrome draws: each window's status line (in its frame),
+ * the message line and a question over the current window, the command
+ * input and the float.
+ */
 export interface Chrome {
-  readonly frames: PageFrames;
-  /** Each window's, for its title (with splits). */
-  readonly status: ReadonlyMap<WindowId, StatusLine>;
-  /** The current window's, with the file's language, indent and line ends. */
-  readonly statusBar: StatusBar | undefined;
-  readonly tabs: readonly TabLineItem[];
+  /** The windows drawn at their places, each with its status line. */
+  readonly windows: readonly WindowChrome[];
+  /** The current window's editor in the page, while it is drawn. */
+  readonly area: Rect | undefined;
+  /** The whole page: the tree's area, where a float may go. */
+  readonly page: Rect;
   /** The command line the current engine waits for, by its first character. */
   readonly awaited: ":" | "/" | "?" | undefined;
   /** What that command line starts with (`'<,'>`, or the line that failed, opened again). */
@@ -505,12 +508,18 @@ export interface Chrome {
   readonly lineNote: LineNote | undefined;
   /** Which command line this is: a new one (one opened again too) is a new input. */
   readonly lineSerial: number;
-  /** The one-line message shown (`messages.ts`): never an error. */
-  readonly message: string | undefined;
   /** What the current engine asks (`:s///c`), shown as a notification while it waits. */
   readonly question: Question | undefined;
   /** The float, while one is open (`openFloat`). */
   readonly float: FloatShown | undefined;
+}
+
+/** A window drawn at its place, for its status line. */
+export interface WindowChrome {
+  readonly window: WindowId;
+  readonly current: boolean;
+  /** The current window's is the whole status bar; another's its own line. */
+  readonly status: StatusLine | StatusBar;
 }
 
 /** What a command line's field says under it (`Chrome.lineNote`). */
@@ -578,8 +587,11 @@ const LARGE_FILE_NOTE = {
 };
 
 /** The current window, if the session has one yet. */
+/** The window with the keyboard, if any: none once the last one closed, until the tree makes one. */
 const currentWindowOf = (session: Session) =>
-  session.windows.get(currentWindowId(session));
+  session.current === undefined
+    ? undefined
+    : session.windows.get(session.current);
 
 const places = (set: CursorPlaces): CursorPlaces => ({
   cursors: set.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
@@ -628,8 +640,21 @@ export class EditorController {
     WindowId,
     { readonly buffer: BufferNumber; readonly state: unknown }
   >();
-  /** Extensions' pages in this Editor's `page` buffers. */
-  readonly pages = new EditorPages();
+  /**
+   * This Editor's port to the UI host's broker for its extensions'
+   * commands (`:{Ex}`, their completion, info and log). Their pages are
+   * panes of their own (`shell/pageHost/PageHostPages.tsx`), never the Editor's.
+   */
+  readonly extensions = (() => {
+    const surface = new PageSurface();
+    surface.say = (said) => {
+      this.report({
+        summary: said.summary,
+        ...(said.level === "info" ? { level: "info" as const } : {}),
+      });
+    };
+    return surface;
+  })();
   private readonly registry: Registry;
   /** The keymap with the person's bindings (`personKeymap.ts`), every engine's. */
   private readonly keymap: Keymap;
@@ -645,10 +670,7 @@ export class EditorController {
   private readonly shared: SharedServices;
   private readonly listeners = new Set<() => void>();
   private chromeNow: Chrome | undefined;
-  private size: Rect;
   private theme: EditorThemeWire;
-  /** The command running (outermost). */
-  private running: { m: Mounted } | undefined;
   /** The engines the running command's fed keys went on in (`elsewhere`). */
   private readonly handedTo = new Set<Mounted>();
   /** Left mid-command (`elsewhere`): unmounted and disposed once the command is done. */
@@ -728,11 +750,11 @@ export class EditorController {
   readonly extensionEditor: ExtensionEditor;
   /** Extensions' `language:<id>`: each language the Editor has a file buffer of, to the broker. */
   private readonly languageActivation = new LanguageActivation((text) => {
-    this.report({ summary: text });
+    this.reportRaw("拡張機能を開始できませんでした。", text);
   });
   /** A language server's failing request, said once while it fails. */
   private readonly serverFailures = new ServerFailures((text) => {
-    this.report({ summary: text });
+    this.reportRaw("言語サーバーが要求に応えられませんでした。", text);
   });
   private readonly hostSources = new WeakMap<
     monaco.editor.ITextModel,
@@ -771,7 +793,9 @@ export class EditorController {
     this.theme = theme;
     this.workspace = start.workspace;
     this.registry = builtinRegistry().with(
-      extensionCommandEntries(this.pages, start.commands),
+      extensionCommandEntries(this.extensions, start.commands, (repository) =>
+        this.ports.runBoundCommand(pageCommandId(repository), []),
+      ),
     );
     this.keymap = personKeymap(this.registry);
     this.sayKeybindingProblems();
@@ -786,8 +810,6 @@ export class EditorController {
         cancel: () => undefined,
       }),
     };
-    // Its extension pages' code views run them for its Workspace.
-    this.pages.surface.boundCommands = this.boundCommands;
     this.extensionCommands = new Map(
       start.commands.map((one) => [one.ex, one.repository]),
     );
@@ -807,7 +829,7 @@ export class EditorController {
         this.ports.reconnectHosts();
       },
       anomaly: (text) => {
-        this.report({ summary: text });
+        this.reportRaw("拡張機能との通信で問題が起きました。", text);
       },
       changed: () => {
         this.semantic.refresh();
@@ -817,7 +839,7 @@ export class EditorController {
       ui: (rpc) => {
         this.uiRpc = rpc;
         this.toldActive = undefined;
-        this.pages.surface.connect(rpc);
+        this.extensions.connect(rpc);
         this.extensionEditor.connect(rpc);
         this.languageActivation.connect(rpc);
         this.tellActive();
@@ -836,23 +858,12 @@ export class EditorController {
     });
     this.lspTrace = new LspTraceStore(this.hosts, (failure) => {
       this.report({
-        summary: `LSP トレースを読めませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
+        summary: "LSP トレースを読み取れませんでした。",
+        technical: failure instanceof Error ? failure.message : String(failure),
       });
     });
     this.edits = new EditApplier(this.editTarget());
     this.extensionEditor = new ExtensionEditor(this.extensionEditorTarget());
-    this.pages.surface.ask = (request) => this.ports.ask(request);
-    // A view's `<D-c>`: the clipboard as `"+y` writes it, so the copy
-    // event's text (`clipboard()`) is the same.
-    this.pages.surface.writeClipboard = (text) =>
-      this.floatPorts.writeClipboard(text);
-    // A web frame gives the keys back to the Editor: `<C-w>` is the
-    // engine's, as typed in the page's window.
-    this.pages.surface.onLeaveFrame = (page, key) => {
-      this.focus();
-      if (key === undefined) return;
-      for (const back of page.key(key).engine) this.target.handleKey(back);
-    };
     // The one completion provider: the servers of the buffer a
     // window shows in that model.
     registerCompletion({
@@ -907,7 +918,10 @@ export class EditorController {
         this.drawWindowDiagnostics(m);
       }
     });
-    this.size = { x: 0, y: 0, width: 0, height: 0 };
+    this.slotSizes = new ResizeObserver(() => {
+      this.layout();
+      this.redraw();
+    });
     this.watched = new Told((keys) => {
       this.ports.watchFiles(keys.map(fileOfKey));
     });
@@ -930,7 +944,7 @@ export class EditorController {
     // A change no command made (an IME commit Monaco typed, a reload) is
     // the current window's, when it shows the buffer.
     hub.fallback = (buffer) => {
-      const m = this.mounted.get(currentWindowId(this.store.state));
+      const m = this.currentMounted();
       return m?.buffer === buffer ? m.engine : undefined;
     };
     // `bomb`: the file's, as it was read (`FileState.bom`).
@@ -969,7 +983,7 @@ export class EditorController {
           const s = this.store.state;
           const entry = bufferOf(
             s,
-            (s.windows.get(currentWindowId(s)) ?? { buffer: 0 }).buffer,
+            (currentWindowOf(s) ?? { buffer: 0 }).buffer,
           );
           return entry.path === undefined ? undefined : bufferName(s, entry);
         },
@@ -1011,8 +1025,8 @@ export class EditorController {
         // A command reads each buffer's modified state as its text has it
         // now (`:s/a/b/ | x`, `… | qa`), not as the last command left it.
         live: (session) => this.liveModified(session),
-        geometry: () => this.geometry(),
-        pastEdge: (direction) => this.pastEdge(direction),
+        pane: (words) => this.sendPane(words),
+        tabs: () => this.tree,
       },
     );
     this.savedSession = start.session;
@@ -1084,8 +1098,14 @@ export class EditorController {
   }
 
   /** The current window's editor and engine. */
+  /** The current window's editor, if it has one now. */
+  currentMounted(): Mounted | undefined {
+    const current = this.store.state.current;
+    return current === undefined ? undefined : this.mounted.get(current);
+  }
+
   current(): Mounted {
-    const m = this.mounted.get(currentWindowId(this.store.state));
+    const m = this.currentMounted();
     if (!m) throw new Error("the editor page has no current window on screen");
     return m;
   }
@@ -1136,9 +1156,6 @@ export class EditorController {
     this.failedLine = undefined;
     this.origin = kind ?? "keys";
     this.originLine = line;
-    // What the status bar said before is old news once a line runs: it says
-    // what the line says, or nothing (the line is not echoed).
-    this.messages.shown = undefined;
     try {
       this.run(m, () => {
         m.engine.handleLine(line);
@@ -1228,9 +1245,7 @@ export class EditorController {
         this.afterCommand(undefined);
       })
       .catch((failure: unknown) => {
-        this.report({
-          summary: failure instanceof Error ? failure.message : String(failure),
-        });
+        this.reportRaw("コマンドを実行できませんでした。", failure);
       });
   }
 
@@ -1300,7 +1315,7 @@ export class EditorController {
     kind: CmdlineKind,
     failed: { readonly text: string; readonly why: string },
   ): void {
-    const m = this.mounted.get(currentWindowId(this.store.state));
+    const m = this.currentMounted();
     if (m === undefined || m.engine.mode !== "normal") return;
     this.run(m, () => {
       m.engine.handleKey(kind);
@@ -1385,7 +1400,7 @@ export class EditorController {
 
   /** What a key could not do, said at the cursor, as VS Code says "No definition found". */
   private sayAtCursor(m: Mounted, text: string): void {
-    if (currentWindowId(this.store.state) !== m.window) return;
+    if (this.store.state.current !== m.window) return;
     const set = m.engine.cursors;
     const at = set.cursors[set.primary].head;
     if (m.editor.getScrolledVisiblePosition(at) === null) return;
@@ -1402,9 +1417,7 @@ export class EditorController {
    */
   runStatusCommand(command: string): void {
     this.ports.runBoundCommand(command, []).catch((failure: unknown) => {
-      this.report({
-        summary: failure instanceof Error ? failure.message : String(failure),
-      });
+      this.reportRaw("コマンドを実行できませんでした。", failure);
     });
   }
 
@@ -1416,9 +1429,26 @@ export class EditorController {
     this.handleLine(line);
   }
 
-  /** A click in this Editor's page keeps the line: its next key gives the line the keys back (`giveBackFocus`). */
+  /** Whether `node` is this Editor's: its page, or a window's frame at its place. */
+  owns(node: Node): boolean {
+    return (
+      this.windowsEl.parentElement?.contains(node) === true ||
+      [...this.mounted.values()].some((m) => m.frame.contains(node))
+    );
+  }
+
+  /** Whether `element` holds this Editor's page or one of its windows' frames (a place's region). */
+  drawnIn(element: Element): boolean {
+    const page = this.windowsEl.parentElement;
+    return (
+      (page !== null && element.contains(page)) ||
+      [...this.mounted.values()].some((m) => element.contains(m.frame))
+    );
+  }
+
+  /** A click in this Editor (`owns`) keeps the line: its next key gives the line the keys back (`giveBackFocus`). */
   keepsLineAt(element: Element): boolean {
-    return this.windowsEl.parentElement?.contains(element) === true;
+    return this.owns(element);
   }
 
   lineOpen(): boolean {
@@ -1489,7 +1519,7 @@ export class EditorController {
    * as its serial does). A line opened by a key is noted here.
    */
   private keepLine(): void {
-    const m = this.mounted.get(currentWindowId(this.store.state));
+    const m = this.currentMounted();
     if (m === undefined) return;
     const awaited = m.engine.awaitedLine;
     const typing = this.typing;
@@ -1603,7 +1633,7 @@ export class EditorController {
     answers: ReadonlyMap<string, readonly string[]> = new Map(),
   ): CompletionSource {
     const state = this.store.state;
-    const win = currentWindow(state);
+    const win = currentWindowIfAny(state);
     // `%` of a container file is `container:/…`, as the file commands read it.
     const pathOf = (n: number): string | undefined => {
       const entry = state.buffers.get(n);
@@ -1620,9 +1650,9 @@ export class EditorController {
       names: {
         root: state.root,
         home: this.shared.state.get(machineHome, 0),
-        current: pathOf(win.buffer),
+        current: win === undefined ? undefined : pathOf(win.buffer),
         alternate:
-          win.alternate === undefined ? undefined : pathOf(win.alternate),
+          win?.alternate === undefined ? undefined : pathOf(win.alternate),
         ofBuffer: pathOf,
       },
       buffers: () =>
@@ -1648,11 +1678,9 @@ export class EditorController {
     const repository = this.extensionCommands.get(command);
     if (repository === undefined) return [];
     try {
-      return await this.pages.surface.complete(repository, before);
+      return await this.extensions.complete(repository, before);
     } catch (failure: unknown) {
-      this.report({
-        summary: failure instanceof Error ? failure.message : String(failure),
-      });
+      this.reportRaw("補完の候補を取得できませんでした。", failure);
       return [];
     }
   }
@@ -1831,13 +1859,11 @@ export class EditorController {
     if (this.depth > 0) return f();
     this.depth += 1;
     this.inside += 1;
-    this.running = { m };
     try {
       return f();
     } finally {
       this.depth -= 1;
       this.inside -= 1;
-      this.running = undefined;
       this.afterCommand(m);
     }
   }
@@ -1875,9 +1901,24 @@ export class EditorController {
   }
 
   /** Apply a step from outside a command (a click into another window, the probe). */
-  apply(step: Step): void {
-    this.store.apply(step);
+  /** Settled once the tree has answered its pane command, if it sent one. */
+  apply(step: Step): Promise<void> {
+    const answered = this.outsideAnswer(this.store.apply(step));
     this.afterCommand(undefined);
+    return answered;
+  }
+
+  /**
+   * The tree's answer to a pane command a step sent from outside a command
+   * (a click, a notice's button, a write that landed): no key waits for
+   * it, and a refusal is said as a command's error is. Settled either way.
+   */
+  private outsideAnswer(answer: Pending<void> | undefined): Promise<void> {
+    if (answer === undefined) return Promise.resolve();
+    return answer.settled.catch((error: unknown) => {
+      this.stepFailed(error instanceof Error ? error.message : String(error));
+      this.changed();
+    });
   }
 
   /**
@@ -1885,13 +1926,13 @@ export class EditorController {
    * from the command line or a chord): applied, or its error said as a
    * command's is.
    */
-  runStep(step: Step): void {
+  runStep(step: Step): Promise<void> {
     if (isFailed(step)) {
       this.stepFailed(step.error ?? "実行できませんでした");
       this.changed();
-      return;
+      return Promise.resolve();
     }
-    this.apply(step);
+    return this.apply(step);
   }
 
   private afterCommand(m: Mounted | undefined): void {
@@ -1904,6 +1945,8 @@ export class EditorController {
       if (error !== undefined) this.sayError(error, one);
       const output = this.messages.takeOutput();
       if (output !== undefined) this.showOutput(output, one.buffer);
+      const info = this.messages.takeInfo();
+      if (info !== undefined) this.say(info);
       this.showQuestion(one);
       this.noteCursorsOf(one);
     }
@@ -1918,16 +1961,16 @@ export class EditorController {
    * `about`: the buffer the command ran in.
    */
   private showOutput(output: CommandOutput, about: BufferNumber): void {
-    const step = showOutput(
-      this.store.state,
-      { command: output.command, text: output.text, about },
-      this.geometry(),
-    );
+    const step = showOutput(this.store.state, {
+      command: output.command,
+      text: output.text,
+      about,
+    });
     if (isFailed(step)) {
       this.stepFailed(step.error ?? "出力を表示できませんでした");
       return;
     }
-    this.store.apply(step);
+    this.outsideAnswer(this.store.apply(step));
   }
 
   /** A `refreshLspInfo` is waiting for the turn to end. */
@@ -1975,7 +2018,7 @@ export class EditorController {
    */
   private elsewhere(from: Mounted): ServicesHandoff {
     const s = this.store.state;
-    const id = currentWindowId(s);
+    const id = s.current;
     const fresh = (m: Mounted | undefined): m is Mounted => {
       const win = m && s.windows.get(m.window);
       return (
@@ -1985,13 +2028,13 @@ export class EditorController {
         this.models.get(m.buffer)?.gen === m.gen
       );
     };
-    let m = this.mounted.get(id);
+    let m = id === undefined ? undefined : this.mounted.get(id);
     if (m === from && fresh(m)) return undefined;
     if (!fresh(m) || this.queue.length > 0) {
       // A split starts where `from`'s cursors are now.
       this.noteCursorsOf(from);
       this.settle();
-      m = this.mounted.get(currentWindowId(this.store.state));
+      m = this.currentMounted();
     }
     if (m === undefined || m === from) return undefined;
     if (this.models.get(m.buffer)?.file?.status === "loading") {
@@ -2023,34 +2066,215 @@ export class EditorController {
     return s;
   }
 
-  /** The windows' area and the current editor's line and cell (`SessionHost.geometry`). */
-  private geometry(): WindowGeometry {
-    const frames = this.frames(this.store.state);
-    // The editor of the command running: a split it made has none yet.
-    // Every editor has the same font.
-    const m = this.running?.m ?? this.current();
-    return {
-      area: frames.windowArea,
-      lineHeight: m.editor.getOption(monaco.editor.EditorOption.lineHeight),
-      cellWidth: m.view.cellWidth(),
-      frame: { height: WINDOW_TITLE_HEIGHT, width: SEPARATOR_WIDTH },
+  // ---- the tree: its tabs, and where each window is drawn ------------------------------
+
+  /** The Workspace's tree as the page last heard it (`SessionHost.tabs`). */
+  private tree: TreeTabs = NO_TABS;
+  /** Each window's slot, while its place is drawn (`window/slots.ts`). */
+  private readonly slots = new Map<WindowId, HTMLElement>();
+  /** A slot resized: its window's editor laid out again. */
+  private readonly slotSizes: ResizeObserver;
+
+  /**
+   * The tree read again: its tabs (`:tabs`, `gt`), and the window whose
+   * place has the keyboard in the tab on screen is current. A place of
+   * another kind with the keyboard leaves the current window as it was.
+   */
+  setTree(tree: TreeTabs): void {
+    this.tree = tree;
+    const tab = tree.tabs[tree.active];
+    const place = tab?.panes.find((one) => one.id === tab.focused);
+    const s = this.store.state;
+    const window = place?.of === "editor" ? Number(place.page) : undefined;
+    if (window !== undefined && s.windows.has(window) && s.current !== window) {
+      this.apply(goToWindow(s, window, { place: false }));
+      return;
+    }
+    if (s.current === undefined) {
+      // The current window closed: the tree's next editor window is.
+      const next = this.treeWindows().find((one) => s.windows.has(one));
+      if (next !== undefined) {
+        this.apply(goToWindow(s, next, { place: false }));
+        return;
+      }
+    }
+    this.changed();
+  }
+
+  /** The tree's tabs as the page last heard them. */
+  tabs(): TreeTabs {
+    return this.tree;
+  }
+
+  /** The windows drawn at their places, where a file dropped from the OS lands (`drops.ts`). */
+  dropWindows(): readonly DropWindow[] {
+    return [...this.mounted.values()]
+      .filter((m) => this.slots.has(m.window))
+      .map((m) => ({ window: m.window, rect: this.rectIn(m.frame) }));
+  }
+
+  /** The last window current that was not the file tree's: where the tree opens a file. */
+  private textCurrent: WindowId | undefined;
+
+  /**
+   * The window that was current before the file tree's, in the tab on
+   * screen (`TreeEditor.textWindow`): a file chosen in the tree never opens
+   * in a tab the person is not looking at.
+   */
+  textWindow(): WindowId | undefined {
+    const s = this.store.state;
+    const { tabs, active } = this.tree;
+    const here = new Set(
+      (tabs[active]?.panes ?? [])
+        .filter((one) => one.of === "editor")
+        .map((one) => Number(one.page)),
+    );
+    const text = (window: WindowId | undefined) =>
+      window !== undefined &&
+      s.windows.has(window) &&
+      bufferOf(s, windowOf(s, window).buffer).kind !== "files";
+    if (text(s.current)) this.textCurrent = s.current;
+    const before = this.textCurrent;
+    if (before !== undefined && text(before) && here.has(before)) return before;
+    return [...here].find(text);
+  }
+
+  /** Whether the page has the keys: the current window's frame has the focus. */
+  hasKeys(): boolean {
+    const m = this.currentMounted();
+    const doc = this.windowsEl.ownerDocument;
+    return (
+      m !== undefined && doc.hasFocus() && m.frame.contains(doc.activeElement)
+    );
+  }
+
+  /** The windows of the tree's places, the tab on screen's first. */
+  private treeWindows(): WindowId[] {
+    const { tabs, active } = this.tree;
+    const order = [tabs[active], ...tabs.filter((_, i) => i !== active)];
+    return order.flatMap((tab) =>
+      (tab?.panes ?? [])
+        .filter((one) => one.of === "editor")
+        .map((one) => Number(one.page)),
+    );
+  }
+
+  /** Window `window`'s place was drawn (its slot) or went (undefined). */
+  setSlot(window: WindowId, element: HTMLElement | undefined): void {
+    const old = this.slots.get(window);
+    if (old === element) return;
+    if (old !== undefined) this.slotSizes.unobserve(old);
+    if (element === undefined) this.slots.delete(window);
+    else {
+      this.slots.set(window, element);
+      this.slotSizes.observe(element);
+    }
+    if (this.depth > 0) return;
+    this.reconcile(new Set());
+    this.layout();
+    this.syncActive();
+    this.changed();
+  }
+
+  // ---- the tree's asks: a window made for a place, windows ended with theirs ----------
+
+  /**
+   * A window for a place the tree is making (`EditorPaneAskWire` open):
+   * on `buffer`, else `from`'s, else a new empty one. Its number is the
+   * place's subject.
+   */
+  openWindowFor(args: {
+    readonly buffer?: BufferNumber | "new" | "files";
+    readonly from?: WindowId;
+    /** A file by its path: its buffer, the cursor at its line and column. */
+    readonly file?: {
+      readonly path: string;
+      readonly line?: number;
+      readonly column?: number;
     };
+  }): WindowId {
+    // The file tree's buffer: the session's one, made when first asked for.
+    // A file's: the one it has, else a new one, the cursor where asked.
+    const files =
+      args.buffer === "files"
+        ? withFilesBuffer(this.store.state)
+        : args.file !== undefined
+          ? fileBufferAt(this.store.state, args.file)
+          : undefined;
+    const s = files?.session ?? this.store.state;
+    const buffer = files?.buffer ?? (args.buffer as BufferNumber | "new");
+    if (buffer !== undefined && buffer !== "new" && !s.buffers.has(buffer))
+      throw new Error(`バッファ ${String(buffer)} はありません`);
+    if (args.from !== undefined && !s.windows.has(args.from))
+      throw new Error(`ウィンドウ ${String(args.from)} はありません`);
+    const made = openWindow(s, {
+      ...(buffer === undefined ? {} : { buffer }),
+      ...(args.from === undefined ? {} : { from: args.from }),
+    });
+    this.apply(made.step);
+    return made.window;
   }
 
   /**
-   * `CTRL-W h j k l` found no window that way (`SessionHost.pastEdge`):
-   * at the left edge an open file tree (FT1) takes the focus, once the
-   * command is done (`settle`), and this says true; else it is a beep.
+   * The tree closed these windows' places (`EditorPaneAskWire` close): they
+   * go; with `force`, a modified buffer no window shows any more drops its
+   * changes.
    */
-  private pastEdge(direction: Direction): boolean {
-    if (direction !== "left" || this.leftOfWindows?.open !== true) return false;
-    this.toLeftOfWindows = true;
-    return true;
+  closeWindowsFor(windows: readonly WindowId[], force: boolean): void {
+    this.apply(closeWindows(this.store.state, windows, force));
   }
 
-  /** What is left of the windows (the file tree, FT1): past the left edge, it takes the keys. */
-  leftOfWindows: { readonly open: boolean; takeFocus(): boolean } | undefined;
-  private toLeftOfWindows = false;
+  /** The windows as the tree's port reads them (`EditorWindowWire`): each with its buffer's label. */
+  windowsWire(): readonly EditorWindowWire[] {
+    const s = this.store.state;
+    return [...s.windows.values()].map((win) => {
+      const entry = bufferOf(s, win.buffer);
+      return {
+        id: String(win.id),
+        label: paneLabel(s, win.id),
+        buffer: win.buffer,
+        ...(entry.modified ? { modified: true as const } : {}),
+        ...(entry.kind === "files" ? { files: true as const } : {}),
+        // Where its file lives: a terminal opened from the window starts there.
+        ...(entry.path === undefined
+          ? {}
+          : {
+              context: {
+                cwd: entry.path.slice(0, entry.path.lastIndexOf("/")) || "/",
+                ...(entry.on === "toolchain"
+                  ? { container: true as const }
+                  : {}),
+              },
+            }),
+      };
+    });
+  }
+
+  /** What the tree's port was last told of the windows (`reportWindows`). */
+  private windowsTold = "";
+
+  /** The windows to the tree's port, whenever they or their labels changed. */
+  reportWindows(): void {
+    const windows = this.windowsWire();
+    const told = JSON.stringify(windows);
+    if (told === this.windowsTold) return;
+    this.windowsTold = told;
+    this.ports.tellWindows(windows);
+  }
+
+  /** Send a step's pane command to the tree: settled once it has answered. */
+  private sendPane(words: readonly string[]): Pending<void> {
+    return {
+      server: "DevHub",
+      what: `pane ${words[0] ?? ""}`,
+      settled: this.ports
+        .runPane(words, this.origin === "keys")
+        .catch((error: unknown) => {
+          throw new Error(remoteWords(error));
+        }),
+      cancel: () => undefined,
+    };
+  }
 
   // ---- carrying out the session ------------------------------------------------------
 
@@ -2160,10 +2384,8 @@ export class EditorController {
     }
     this.layout();
     this.followFocus();
-    if (this.toLeftOfWindows) {
-      this.toLeftOfWindows = false;
-      this.leftOfWindows?.takeFocus();
-    }
+    this.textWindow();
+    this.reportWindows();
     this.tellMain();
     this.changed();
     for (const placement of placements) this.placeCursor(placement);
@@ -2185,7 +2407,7 @@ export class EditorController {
     // before this Editor was drawn, say): they are its (`docs/keybindings.md`
     // "It owns the keys").
     if (inCommandLine(this.windowsEl.ownerDocument.activeElement)) return;
-    const m = this.mounted.get(currentWindowId(this.store.state));
+    const m = this.currentMounted();
     if (!m || this.typing !== undefined || m.engine.awaitedLine !== undefined)
       return;
     if (!m.editor.hasTextFocus()) m.editor.focus();
@@ -2309,7 +2531,11 @@ export class EditorController {
 
   private reconcile(closed: ReadonlySet<WindowId>): void {
     const s = this.store.state;
-    const wanted = tabWindows(currentTabPage(s));
+    // The windows whose places are drawn, and the current one wherever it
+    // is: its engine takes the keys a command line or a notice sends.
+    const wanted = [...s.windows.keys()].filter(
+      (id) => this.slots.has(id) || id === s.current,
+    );
     for (const [id, m] of [...this.mounted]) {
       const win = s.windows.get(id);
       const loaded = win && this.models.get(win.buffer);
@@ -2348,25 +2574,28 @@ export class EditorController {
         `editor page: window ${String(window)} shows buffer ${String(win.buffer)}, which is not loaded`,
       );
     }
-    const host = this.windowsEl.ownerDocument.createElement("div");
+    const doc = this.windowsEl.ownerDocument;
+    const frame = doc.createElement("div");
+    frame.className = "devhub-editor-frame devhub-editor-page";
+    frame.dataset.window = String(window);
+    // The keyboard placed on its place goes on to its editor
+    // (`window/keyboard.ts`).
+    frame.tabIndex = -1;
+    frame.dataset["focusHome"] = "";
+    const host = doc.createElement("div");
     host.className = "devhub-editor-window";
     host.dataset.window = String(window);
-    this.windowsEl.append(host);
+    // The path line, the window's first line: what the window shows.
+    const path = doc.createElement("div");
+    path.className = "devhub-editor-path";
+    frame.append(path, host);
     // Laid out before it is created: the engine shows its cursors and
     // reveals the primary as it starts, and an editor of 0x0 renders none
     // of it until something else changes (a new window had no caret).
-    const frame = this.frames(s).windows.find((f) => f.window === window);
-    if (frame) this.place(host, frame.editor);
+    const size = this.placeFrame(window, frame);
     const editor = monaco.editor.create(host, {
       ...editorOptions(loaded.model),
-      ...(frame
-        ? {
-            dimension: {
-              width: frame.editor.width,
-              height: frame.editor.height,
-            },
-          }
-        : {}),
+      dimension: size,
       model: loaded.model,
       theme: THEME_NAME,
       ...fontOptions(this.theme),
@@ -2405,12 +2634,14 @@ export class EditorController {
           });
           pending.settled.catch((error: unknown) => {
             this.report({
-              summary: `${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
+              summary: `言語サーバー ${pending.server} のコマンドを実行できませんでした。`,
+              technical: error instanceof Error ? error.message : String(error),
             });
           });
         } catch (error) {
           this.report({
-            summary: `${item.server}: ${error instanceof Error ? error.message : String(error)}`,
+            summary: `言語サーバー ${item.server} のコマンドを実行できませんでした。`,
+            technical: error instanceof Error ? error.message : String(error),
           });
         }
       },
@@ -2450,8 +2681,9 @@ export class EditorController {
         if (!set) throw new Error("signature help asked before the window");
         return set.cursors[set.primary].head;
       },
+      // An answer to the key ("no signature help here"), not a failure.
       report: (text) => {
-        this.report({ summary: text });
+        this.say(text);
       },
       failures: this.serverFailures,
     });
@@ -2473,12 +2705,6 @@ export class EditorController {
       commandHistory,
       session: this.store,
       shell: this.shellHost(() => this.mounted.get(window)),
-      terminal: {
-        openInContainer: async () => {
-          const outcome = await this.ports.openContainerTerminal();
-          if ("error" in outcome) throw new Error(outcome.error);
-        },
-      },
       lsp: lspHost(this.hosts, this.serversTarget(), this.lspTrace),
       cursors: this.startCursors(window, lines),
       window,
@@ -2507,7 +2733,8 @@ export class EditorController {
               // After the command: loading a file applies a session step.
               queueMicrotask(() => {
                 void this.applyWorkspaceEdit(rest).then((failure) => {
-                  if (failure !== undefined) this.report({ summary: failure });
+                  if (failure !== undefined)
+                    this.reportRaw("編集を適用できませんでした。", failure);
                 });
               });
             }),
@@ -2524,6 +2751,7 @@ export class EditorController {
       window,
       buffer: win.buffer,
       gen: loaded.gen,
+      frame,
       host,
       editor,
       view,
@@ -2531,8 +2759,17 @@ export class EditorController {
       services,
       lines,
       model: loaded.model,
-      disposables: [menu],
+      disposables: [menu, this.ports.listenFrame(frame)],
     };
+    frame.addEventListener("focus", () => {
+      this.focusFrame(window);
+    });
+    // While a question or a shell waits for a key, a press in a window
+    // moves the keyboard nowhere: the tree does not hear it on the place
+    // (`PageApp`), as no other window becomes current here.
+    frame.addEventListener("mousedown", (event) => {
+      if (this.waitsForKey()) event.stopPropagation();
+    });
     if (restoredState !== undefined)
       m.disposables.push(keepRestoredScroll(editor, restoredState));
     m.disposables.push(
@@ -2546,11 +2783,9 @@ export class EditorController {
       editor.onMouseDown(() => {
         // While a question waits no other window becomes current.
         if (this.asking()) return;
-        if (
-          currentWindowId(this.store.state) !== window &&
-          !this.giveBackFocus()
-        ) {
-          this.apply(goToWindow(this.store.state, window));
+        // The tree hears the press on its place (`PageApp`).
+        if (this.store.state.current !== window && !this.giveBackFocus()) {
+          this.apply(goToWindow(this.store.state, window, { place: false }));
         }
       }),
       listenMouse(editor, lines, (reported, unit) => {
@@ -2592,7 +2827,7 @@ export class EditorController {
    * draw it hollow (`devhub-window-active`, `page/editor.css`).
    */
   syncActive(): void {
-    const current = currentWindowId(this.store.state);
+    const current = this.store.state.current;
     const page =
       this.windowsEl.ownerDocument.hasFocus() && !this.keysElsewhere();
     for (const m of this.mounted.values()) {
@@ -2694,7 +2929,7 @@ export class EditorController {
     for (const one of m.disposables) one.dispose();
     m.lines.dispose();
     m.editor.dispose();
-    m.host.remove();
+    m.frame.remove();
   }
 
   // ---- files (F10) ---------------------------------------------------------------------
@@ -2816,9 +3051,7 @@ export class EditorController {
   async showExtension(repository: string, what: "info" | "log"): Promise<void> {
     try {
       if (what === "info") {
-        const text = extensionInfoText(
-          await this.pages.surface.info(repository),
-        );
+        const text = extensionInfoText(await this.extensions.info(repository));
         this.showOutput(
           { command: `extension_info:${repository}`, text },
           this.current().buffer,
@@ -2826,7 +3059,7 @@ export class EditorController {
         this.afterCommand(undefined);
         return;
       }
-      const lines = await this.pages.surface.log(repository);
+      const lines = await this.extensions.log(repository);
       this.showOutput(
         {
           command: `extension_log:${repository}`,
@@ -2837,7 +3070,8 @@ export class EditorController {
       this.afterCommand(undefined);
     } catch (failure: unknown) {
       this.report({
-        summary: failure instanceof Error ? failure.message : String(failure),
+        summary: "拡張機能のログを表示できませんでした。",
+        technical: failure instanceof Error ? failure.message : String(failure),
       });
     }
   }
@@ -2884,7 +3118,7 @@ export class EditorController {
 
   /** What a key in the current window cannot do, said at its cursor (`sayAtCursor`). */
   sayCannot(text: string): void {
-    const m = this.mounted.get(currentWindowId(this.store.state));
+    const m = this.currentMounted();
     if (m !== undefined) this.sayAtCursor(m, text);
   }
 
@@ -2894,7 +3128,9 @@ export class EditorController {
     e: Extract<Effect, { type: "writeFile" }>,
   ): EditorNotice {
     return {
-      summary: `${name} は既にあります`,
+      // A question with its answer, not a failure.
+      level: "info",
+      summary: `${name} は既にあります。`,
       actions: [
         {
           label: "上書き",
@@ -2906,13 +3142,13 @@ export class EditorController {
     };
   }
 
-  /** A message in the status bar, as a command's: never an error (`report`). */
+  /**
+   * An answer the person asked for, or a result the screen does not
+   * show: an info notice, never an error (`report`). What only confirms
+   * what the person did and sees is not said at all.
+   */
   say(text: string): void {
-    const m = this.mounted.get(currentWindowId(this.store.state));
-    if (!m) return;
-    m.engine.setMessage({ text, error: false });
-    this.messages.note(m.engine);
-    this.chromeNow = undefined;
+    this.report({ summary: text, level: "info" });
   }
 
   /**
@@ -2928,15 +3164,27 @@ export class EditorController {
       this.notices.report({
         key: KEYBINDINGS_NOTICE,
         shared: true,
-        summary: `Editor のキーバインドのうち ${String(problems.length)} 件を使えません (settings.toml の [[keybindings]])`,
+        summary: `エディタのキーバインドのうち ${String(problems.length)} 件を使えません。`,
         detail: problems.join("\n"),
       });
     }
   }
 
-  /** An error or a warning: DevHub's notice (`notices.ts`). */
+  /** A failure or a fact to know: DevHub's notice (`notices.ts`). */
   report(notice: EditorNotice): void {
     this.notices.report(notice);
+  }
+
+  /**
+   * A failure whose words are the program's own (an exception's, a host's
+   * anomaly): said as `what`, in the person's terms, its own words journaled
+   * and offered as the copyable detail.
+   */
+  private reportRaw(what: string, failure: unknown): void {
+    this.report({
+      summary: what,
+      technical: failure instanceof Error ? failure.message : String(failure),
+    });
   }
 
   /** A file buffer's model, still the one `loaded` is (not unloaded meanwhile). */
@@ -2957,6 +3205,8 @@ export class EditorController {
         const now = name ?? undefined;
         if (now === this.containerName) return;
         this.containerName = now;
+        for (const m of this.mounted.values())
+          this.writePath(m.window, m.frame);
         this.changed();
       },
       (error: unknown) => {
@@ -3007,7 +3257,8 @@ export class EditorController {
             ))
         ) {
           this.report({
-            summary: `${late.server}: 補完の追加の編集（import など）を適用しませんでした: その後にバッファが変わりました`,
+            summary: "補完に伴う編集（import など）を適用しませんでした。",
+            detail: "補完のあとにバッファが変わったためです。",
           });
           return;
         }
@@ -3015,7 +3266,10 @@ export class EditorController {
           { file: this.fileOf(buffer), edits },
         ]);
         if (failure !== undefined)
-          this.report({ summary: `${late.server}: ${failure}` });
+          this.report({
+            summary: "補完に伴う編集（import など）を適用できませんでした。",
+            technical: `${late.server}: ${failure}`,
+          });
       },
       () => {
         listening.dispose();
@@ -3065,7 +3319,10 @@ export class EditorController {
       title: `${name} はとても大きなファイルです (${size})`,
       question:
         "ファイル全体を接続経由で読み込みます。大きなファイルでは一部の機能をオフにします。",
-      rows: [{ label: "それでも開く" }, { label: "開かない" }],
+      rows: [
+        { label: "それでも開く", english: "Open Anyway" },
+        { label: "開かない", english: "Don't Open" },
+      ],
     });
     if (!this.still(loaded)) return;
     if (answer === 0) this.readFile(loaded, true);
@@ -3104,7 +3361,6 @@ export class EditorController {
         file.base = null;
         file.eol = true;
         file.empty = true;
-        this.say(`"${name}" [新]`);
         break;
       case "refused":
         file.status = "refused";
@@ -3258,7 +3514,6 @@ export class EditorController {
             updateBuffer(now, buffer, { conflict: undefined }),
           );
           this.notices.resolve(writeKey(buffer));
-          this.say(writtenMessage(name, written, text));
           this.hosts.saved(buffer);
           break;
         case "changed":
@@ -3377,7 +3632,6 @@ export class EditorController {
             ...(wasRefused ? { readOnly: undefined } : {}),
           }),
         );
-        this.say(reloadedMessage(name));
       }
       this.afterFiles();
     });
@@ -3396,7 +3650,6 @@ export class EditorController {
         ref.on !== change.file.on
       )
         continue;
-      const name = this.nameOf(loaded.number);
       const action = externalChange(
         file,
         {
@@ -3418,7 +3671,6 @@ export class EditorController {
           file.base = action.hash;
           file.bom = action.bom;
           file.gone = undefined;
-          this.say(reloadedMessage(name));
           break;
         case "conflict":
           file.gone = undefined;
@@ -3799,7 +4051,6 @@ export class EditorController {
                 );
                 this.tellMain();
               }
-              this.say(writtenMessage(name, written, out));
               this.afterFiles();
               return true;
             case "changed":
@@ -3841,7 +4092,7 @@ export class EditorController {
       .then((read) => {
         if (!this.still(loaded)) return;
         if (read.kind === "absent") {
-          this.report({ summary: `${name} はありません` });
+          this.say(`${name} はありません。`);
         } else if (read.kind === "large") {
           throw new Error("editor page: a read with large came back large");
         } else if (read.kind === "refused") {
@@ -3863,15 +4114,16 @@ export class EditorController {
               loaded.savedAlt = DELETED;
               // Said once its windows are on the new model.
               this.afterFiles();
+              // What the screen does not show: undo stops here.
               this.say(
-                `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; 大きなファイルになりました: アンドゥはここから始まります`,
+                `「${name}」は大きなファイルになりました。ここより前の変更は元に戻せません。`,
               );
               this.afterFiles();
               return;
             }
             this.wrapFor(loaded, text);
             const { edits, before } = this.applyText(loaded, text);
-            const here = currentWindowId(this.store.state);
+            const here = this.store.state.current;
             for (const [m, set] of before) {
               this.run(m, () => {
                 if (m.window !== here) {
@@ -3891,9 +4143,6 @@ export class EditorController {
               });
             }
           }
-          this.say(
-            `"${name}" ${String(file.length)}L, ${String(read.text.length)}B`,
-          );
         }
         this.afterFiles();
       });
@@ -3919,43 +4168,71 @@ export class EditorController {
 
   // ---- layout, theme, the chrome -----------------------------------------------------
 
-  resize(size: Rect): void {
-    this.size = size;
-    this.layout();
-    this.changed();
+  /** The size a window's editor had when last drawn at a place: a window off screen keeps it. */
+  private lastSize = { width: 800, height: 600 };
+
+  /**
+   * Window `window`'s frame into its place's slot (else the page's hidden
+   * holder: a current window off screen still runs its engine), and the
+   * size its editor takes there: the slot's, less the status line.
+   */
+  private placeFrame(
+    window: WindowId,
+    frame: HTMLElement,
+  ): { readonly width: number; readonly height: number } {
+    const slot = this.slots.get(window);
+    const parent = slot ?? this.windowsEl;
+    if (frame.parentElement !== parent) parent.append(frame);
+    frame.toggleAttribute("data-current", this.store.state.current === window);
+    this.writePath(window, frame);
+    if (slot === undefined) return this.lastSize;
+    // The editor's room is its host's: the slot less the path line.
+    const host = frame.querySelector(":scope > .devhub-editor-window");
+    const size = {
+      width: host?.clientWidth ?? 0,
+      height: host?.clientHeight ?? 0,
+    };
+    if (size.width > 0 && size.height > 0) this.lastSize = size;
+    return size;
   }
 
-  /** The page's frames: `editor.show_tab_line` decides whether the tab strip takes its row. */
-  private frames(s: Session): PageFrames {
-    // A global option: any buffer will do, the current window's (maybe not
-    // mounted yet), else any loaded one. A command that made a new buffer
-    // current (`:tabnew`) is laid out before its effects load it when
-    // something tells the page of a change meanwhile (a float closed by
-    // the command, `checkFloat`).
-    const current = currentWindowOf(s)?.buffer;
-    if (current === undefined)
-      throw new Error("editor page: no current window");
-    const number = this.models.has(current)
-      ? current
-      : this.models.keys().next().value;
-    const loaded = number === undefined ? undefined : this.models.get(number);
-    if (number === undefined || !loaded) {
-      throw new Error(`editor page: buffer ${String(current)} is not loaded`);
-    }
-    const shown = this.shared.options.get(
-      "editor.show_tab_line",
-      new MonacoBuffer(number, loaded.model),
+  /**
+   * The window's path line: its buffer's name (`shownName`), one part per
+   * folder with a chevron between, the last part the name.
+   */
+  private writePath(window: WindowId, frame: HTMLElement): void {
+    const line = frame.querySelector<HTMLElement>(
+      ":scope > .devhub-editor-path",
     );
-    return pageFrames(s, this.size, Number(shown));
+    const s = this.store.state;
+    const win = s.windows.get(window);
+    if (line === null || win === undefined) return;
+    const name = shownName(s, bufferOf(s, win.buffer), this.containerName);
+    if (line.dataset["name"] === name) return;
+    line.dataset["name"] = name;
+    const doc = line.ownerDocument;
+    const parts = name.split("/").filter((part) => part !== "");
+    const nodes: Node[] = [];
+    for (const [index, part] of (parts.length > 0 ? parts : [name]).entries()) {
+      if (index > 0) {
+        const chevron = doc.createElement("span");
+        chevron.className =
+          "codicon codicon-chevron-right devhub-editor-path-chevron";
+        chevron.setAttribute("aria-hidden", "true");
+        nodes.push(chevron);
+      }
+      const span = doc.createElement("span");
+      span.className = "devhub-editor-path-part";
+      span.textContent = part;
+      nodes.push(span);
+    }
+    line.title = name;
+    line.replaceChildren(...nodes);
   }
 
   private layout(): void {
-    const frames = this.frames(this.store.state);
-    for (const frame of frames.windows) {
-      const m = this.mounted.get(frame.window);
-      if (!m) continue;
-      const { width, height } = frame.editor;
-      this.place(m.host, frame.editor);
+    for (const m of this.mounted.values()) {
+      const { width, height } = this.placeFrame(m.window, m.frame);
       const now = m.editor.getLayoutInfo();
       if (now.width !== width || now.height !== height) {
         m.editor.layout({ width, height });
@@ -3963,14 +4240,25 @@ export class EditorController {
     }
   }
 
-  /** A window's host where its frame puts it. */
-  private place(host: HTMLElement, at: Rect): void {
-    Object.assign(host.style, {
-      left: `${String(at.x)}px`,
-      top: `${String(at.y)}px`,
-      width: `${String(at.width)}px`,
-      height: `${String(at.height)}px`,
-    });
+  /** Where `element` is in the page (the overlay over the tree's area), in its pixels. */
+  private rectIn(element: Element): Rect {
+    const page = this.windowsEl.parentElement;
+    const at = element.getBoundingClientRect();
+    const origin = page?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    return {
+      x: at.left - origin.left,
+      y: at.top - origin.top,
+      width: at.width,
+      height: at.height,
+    };
+  }
+
+  /** The keyboard placed on a window's place: it is current, its editor has the keys. */
+  private focusFrame(window: WindowId): void {
+    const s = this.store.state;
+    if (s.current !== window && s.windows.has(window) && !this.asking())
+      this.apply(goToWindow(s, window, { place: false }));
+    this.focus();
   }
 
   setTheme(theme: EditorThemeWire): void {
@@ -3985,7 +4273,7 @@ export class EditorController {
     if (this.openFloatState?.focused === true) return;
     // The keys given to the Editor while its line is open are the line's.
     if (this.toLine([])) return;
-    this.current().editor.focus();
+    this.currentMounted()?.editor.focus();
   }
 
   /** Only the chrome changed (a command line's note): drawn again. */
@@ -4004,7 +4292,6 @@ export class EditorController {
     this.syncHosts();
     this.tellActive();
     this.syncMarkers();
-    this.syncPages();
     this.chromeNow = undefined;
     for (const listener of [...this.listeners]) listener();
     this.scheduleSave();
@@ -4074,16 +4361,6 @@ export class EditorController {
         this.notices.resolve(key);
   }
 
-  /**
-   * The extension pages follow the session: each loaded `page`
-   * buffer open, shown while a window of this tab page has it on screen.
-   */
-  private syncPages(): void {
-    const shown = new Set<BufferNumber>();
-    for (const m of this.mounted.values()) shown.add(m.buffer);
-    this.pages.sync(this.store.state, shown);
-  }
-
   private uiRpc: RpcPeer | undefined;
   /** What the broker was last told of the current window (`ui.active`). */
   private toldActive: string | undefined;
@@ -4097,7 +4374,7 @@ export class EditorController {
     const rpc = this.uiRpc;
     if (rpc === undefined) return;
     const s = this.store.state;
-    const m = this.mounted.get(currentWindowId(s));
+    const m = s.current === undefined ? undefined : this.mounted.get(s.current);
     const entry = m === undefined ? undefined : s.buffers.get(m.buffer);
     let active: ActiveEditorWire | null = null;
     const path = machinePath(entry);
@@ -4176,12 +4453,6 @@ export class EditorController {
     return out;
   }
 
-  /** The page the current window shows, when it is a `page` buffer's. */
-  currentPage(): ExtensionPage | undefined {
-    const m = this.mounted.get(currentWindowId(this.store.state));
-    return m === undefined ? undefined : this.pages.pageOf(m.buffer);
-  }
-
   /**
    * Why buffer `number` is not given to the hosts (`syncHosts`), in words
    * `:lsp info` and the status item say beside each server of its
@@ -4252,59 +4523,66 @@ export class EditorController {
 
   private computeChrome(): Chrome {
     const s = this.store.state;
-    const frames = this.frames(s);
-    const status = new Map<WindowId, StatusLine>();
-    for (const frame of frames.windows) {
-      const m = this.mounted.get(frame.window);
-      if (!m) continue;
+    const windows: WindowChrome[] = [];
+    for (const m of this.mounted.values()) {
+      if (!this.slots.has(m.window)) continue;
       const set = m.engine.cursors;
       const primary = set.cursors[set.primary].head;
-      status.set(
-        frame.window,
-        statusLine(
-          s,
-          frame.window,
-          {
-            mode: m.engine.mode,
-            cursors: set.cursors.length,
-            line: primary.lineNumber,
-            column: primary.column,
-          },
-          this.containerName,
-        ),
+      const line = statusLine(
+        s,
+        m.window,
+        {
+          mode: m.engine.mode,
+          cursors: set.cursors.length,
+          line: primary.lineNumber,
+          column: primary.column,
+        },
+        this.containerName,
       );
+      const current = m.window === s.current;
+      windows.push({
+        window: m.window,
+        current,
+        status: current ? this.statusBar(m, line) : line,
+      });
     }
-    const current = this.mounted.get(currentWindowId(s));
-    const here = current && status.get(current.window);
+    const current = this.currentMounted();
+    const page = this.windowsEl.parentElement;
     return {
-      frames,
-      status,
-      statusBar: current && here ? this.statusBar(current, here) : undefined,
-      tabs: tabLineItems(s),
+      windows,
+      area:
+        current !== undefined && this.slots.has(current.window)
+          ? this.rectIn(current.host)
+          : undefined,
+      page: {
+        x: 0,
+        y: 0,
+        width: page?.clientWidth ?? 0,
+        height: page?.clientHeight ?? 0,
+      },
       awaited: this.typing?.kind ?? current?.engine.awaitedLine,
       lineStart:
         this.lineText ?? this.typing?.start ?? current?.engine.lineStart ?? "",
       lineNote: this.lineNote,
       lineSerial: this.lineSerial,
-      message: this.messages.shown,
       question: current?.engine.question,
-      float: this.floatShown(frames),
+      float: this.floatShown(),
     };
   }
 
-  /** The open float with its anchor in the page, or none when its window is gone. */
-  private floatShown(frames: PageFrames): FloatShown | undefined {
+  /** The open float with its anchor in the page, or none when its window is not drawn. */
+  private floatShown(): FloatShown | undefined {
     const open = this.openFloatState;
-    if (open === undefined) return undefined;
-    const frame = frames.windows.find((one) => one.window === open.m.window);
+    if (open === undefined || !this.slots.has(open.m.window)) return undefined;
     const at = open.m.editor.getScrolledVisiblePosition(open.request.at);
-    if (frame === undefined || at === null) return undefined;
+    if (at === null) return undefined;
+    const editor = this.rectIn(open.m.host);
     const fonts = open.m.editor.getOption(monaco.editor.EditorOption.fontInfo);
     return {
       parts: open.request.parts,
       anchor: {
-        x: frame.editor.x + at.left,
-        y: frame.editor.y + at.top,
+        x: editor.x + at.left,
+        y: editor.y + at.top,
         width: Math.ceil(fonts.typicalHalfwidthCharacterWidth),
         height: at.height,
       },
@@ -4385,7 +4663,7 @@ export class EditorController {
     const head = set.cursors[set.primary].head;
     if (
       this.mounted.get(open.m.window) !== open.m ||
-      currentWindowId(this.store.state) !== open.m.window ||
+      this.store.state.current !== open.m.window ||
       (open.request.follows !== true &&
         (open.m.model.getVersionId() !== open.version ||
           comparePos(head, open.head) !== 0))
@@ -4480,73 +4758,6 @@ export class EditorController {
     }
   }
 
-  /** A tab of the tab strip pressed: its tab page is current, as `{N}gt` makes it. */
-  goToTabPage(index: number): void {
-    if (this.asking() || this.giveBackFocus()) return;
-    if (index !== this.store.state.currentTab) {
-      this.apply(goToTab(this.store.state, index));
-    }
-    this.focus();
-  }
-
-  /** A tab's close button pressed: `:tabclose {N}`. */
-  closeTabPage(index: number): void {
-    if (this.asking() || this.giveBackFocus()) return;
-    const state = this.store.state;
-    const unsaved = unsavedIn(state, index);
-    if (unsaved.length === 0) {
-      const step = tabClose(state, { index });
-      if (step.error !== undefined) this.stepFailed(step.error);
-      else this.apply(step);
-      this.focus();
-      return;
-    }
-    // A GUI editor asks before a close by the pointer would leave unsaved
-    // changes out of sight: the unsaved-changes question (`feedback.ts`).
-    const id = state.tabPages[index].id;
-    const names = unsaved.map((b) => this.nameOf(b)).join("、");
-    const indexNow = () =>
-      this.store.state.tabPages.findIndex((tab) => tab.id === id);
-    this.askUnsaved({
-      key: `unsaved-tab:${String(id)}`,
-      names,
-      detail: "タブページを閉じる前に保存するか、変更を破棄してください。",
-      verb: "閉じる",
-      save: () => {
-        this.notices.resolve(`unsaved-tab:${String(id)}`);
-        if (indexNow() < 0) return;
-        this.apply(
-          ok(
-            this.store.state,
-            unsaved.map((buffer) => ({
-              type: "writeBuffer" as const,
-              buffer,
-              force: false,
-            })),
-          ),
-        );
-        void Promise.all([...this.inflight.keys()]).then((landed) => {
-          const at = indexNow();
-          if (!landed.every(Boolean) || at < 0) return;
-          this.closeTabPage(at);
-        });
-      },
-      discard: () => {
-        this.notices.resolve(`unsaved-tab:${String(id)}`);
-        const at = indexNow();
-        if (at < 0) return;
-        const step = andThen(tabClose(this.store.state, { index: at }), (s) =>
-          deleteBuffers(s, {
-            buffers: unsaved.filter((b) => s.buffers.has(b)),
-            force: true,
-          }),
-        );
-        if (step.error !== undefined) this.stepFailed(step.error);
-        else this.apply(step);
-      },
-    });
-  }
-
   /** The edit menu at `at` (this page's coordinates), after a right-click at `pos` in `window`. */
   private async openEditMenu(
     window: WindowId,
@@ -4602,43 +4813,14 @@ export class EditorController {
   }
 
   /**
-   * A border between windows dragged (a sash) to `at`, in the page's
-   * units: its neighbours resized as `CTRL-W < >` / `+ -` would, the focus
-   * left where it is.
+   * A window chosen by the pointer (its edit menu, a press on a preview):
+   * it is current, as a click into its text makes it. The tree hears the
+   * press on its place (`PageApp`).
    */
-  dragBorder(border: Border, at: number): void {
-    if (this.asking() || this.giveBackFocus()) return;
-    this.apply(dragBorder(this.store.state, this.geometry(), border, at));
-  }
-
-  /** A border between windows double-clicked: every window equal, as `CTRL-W =`. */
-  equalizeWindows(): void {
-    if (this.asking() || this.giveBackFocus()) return;
-    this.apply(equalizeWindows(this.store.state));
-    this.focus();
-  }
-
-  /** A tab dragged along the strip: its tab page moved to `to`, as `:tabmove` moves one. */
-  moveTabPage(from: number, to: number): void {
-    if (this.asking() || this.giveBackFocus()) return;
-    if (from === to) return;
-    this.apply(tabMoveFrom(this.store.state, from, to));
-  }
-
-  /** The tab strip's empty part double-clicked: a new tab page, as `:tabnew` (after the last). */
-  newTabPage(): void {
-    if (this.asking() || this.giveBackFocus()) return;
-    this.apply(
-      tabNew(this.store.state, { at: this.store.state.tabPages.length }),
-    );
-    this.focus();
-  }
-
-  /** A window's title pressed: it is current, as a click into its text makes it. */
   goToWindowOf(window: WindowId): void {
     if (this.asking() || this.giveBackFocus()) return;
-    if (currentWindowId(this.store.state) !== window) {
-      this.apply(goToWindow(this.store.state, window));
+    if (this.store.state.current !== window) {
+      this.apply(goToWindow(this.store.state, window, { place: false }));
     }
     this.focus();
   }
@@ -4730,10 +4912,10 @@ export class EditorController {
       const entry = s.buffers.get(loaded.number);
       if (
         entry === undefined ||
-        entry.kind === "page" ||
         entry.kind === "list" ||
         entry.kind === "preview" ||
-        entry.kind === "lspTrace"
+        entry.kind === "lspTrace" ||
+        entry.kind === "files"
       )
         continue;
       const n = loaded.number;

@@ -50,13 +50,12 @@ export const ARRIVE_ANIMATION = "orchestrator-node-arrive-light";
 const STILL_PX = 0.5;
 
 /**
- * Where what the pane shows begins: under the counts bar, which is sticky
- * over its top (`GraphSummary`), so what the bar covers is not shown.
+ * Where what the pane shows begins: its top. The counts are the page's
+ * status bar, at the card's top left over the diagram, and take no band
+ * from it (`GraphSummary`).
  */
 export function barFoot(pane: HTMLElement): number {
-  const top = pane.getBoundingClientRect().top;
-  const bar = pane.querySelector<HTMLElement>(":scope > .orchestrator-summary");
-  return bar ? Math.max(top, bar.getBoundingClientRect().bottom) : top;
+  return pane.getBoundingClientRect().top;
 }
 
 interface Scroll {

@@ -47,7 +47,8 @@ import {
   type TurnEndEntry,
   type UserEntry,
 } from "../../model/conversation";
-import { CopyButton } from "./CopyButton";
+import { COPIED_MS, CopyButton } from "./CopyButton";
+import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
 import { REWIND_NOTE } from "./Composer";
 import {
   useConversationActions,
@@ -64,11 +65,13 @@ import {
   type EntryTree,
 } from "./entryTree";
 import { RewindIcon } from "./icons";
-import { clockTime } from "../resetTime";
+import { clockTime } from "../../model/clockTime";
 import { Markdown } from "./Markdown";
+import { EntryIssueEvidence } from "./issueHistory";
 import { LinkedText } from "./LinkedText";
 import { QuestionRecord, RequestCard } from "./RequestCard";
-import { StatusMark, workNote } from "./StatusMark";
+import { StatusMark, workStatus, type Status } from "../components/StatusMark";
+import { workNote } from "./workNote";
 import { SubagentMessage } from "./SubagentMessage";
 import {
   SubagentCardActions,
@@ -315,7 +318,9 @@ function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
         {long ? (
           <button
             type="button"
-            className="conversation-other-fold"
+            className="mac-button conversation-other-fold"
+            data-kind="quiet"
+            data-size="small"
             aria-expanded={!folded}
             onClick={() => setUnfolded(folded)}
           >
@@ -356,7 +361,8 @@ function PersonMessageView({
         {rewindable ? (
           <button
             type="button"
-            className="conversation-rewind"
+            className="mac-icon-button conversation-rewind"
+            data-size="small"
             aria-label="ここまで巻き戻す"
             title="会話をこのメッセージの前まで戻す"
             onClick={() => setConfirming(true)}
@@ -375,7 +381,8 @@ function PersonMessageView({
           <span className="conversation-confirm-note">{REWIND_NOTE}</span>
           <button
             type="button"
-            className="conversation-confirm-go"
+            className="mac-button conversation-confirm-go"
+            data-size="small"
             onClick={() => {
               setConfirming(false);
               void rewind(entry).catch(reportFailure);
@@ -385,7 +392,8 @@ function PersonMessageView({
           </button>
           <button
             type="button"
-            className="conversation-confirm-cancel"
+            className="mac-button conversation-confirm-cancel"
+            data-size="small"
             onClick={() => setConfirming(false)}
           >
             キャンセル
@@ -423,7 +431,10 @@ function BlockView({
       if (block.text === "") return null;
       return (
         <details className="conversation-thinking">
-          <summary>{streaming ? "思考中…" : "思考"}</summary>
+          <summary>
+            {streaming ? "思考中…" : "思考"}
+            <span className="mac-twisty" aria-hidden="true" />
+          </summary>
           <div className="conversation-thinking-text">{block.text}</div>
         </details>
       );
@@ -438,16 +449,22 @@ const STEP_LABELS: Readonly<Record<PlanStep["status"], string>> = {
   completed: "完了",
 };
 
-/** A plan as a checklist: each step with a box that says how it stands. */
+/** The status whose mark says how a step stands. */
+const STEP_MARKS: Readonly<Record<PlanStep["status"], Status>> = {
+  pending: "idle",
+  in_progress: "working",
+  completed: "done",
+};
+
+/** A plan as a checklist: each step with the mark that says how it stands. */
 function PlanChecklist({ steps }: { readonly steps: readonly PlanStep[] }) {
   return (
     <ul className="conversation-checklist">
       {steps.map((step, index) => (
         <li key={index} data-status={step.status}>
-          <span
-            className="conversation-checklist-mark"
-            role="img"
-            aria-label={STEP_LABELS[step.status]}
+          <StatusMark
+            status={STEP_MARKS[step.status]}
+            word={STEP_LABELS[step.status]}
           />
           {step.text}
         </li>
@@ -578,7 +595,8 @@ function RunInBackground({ call }: { readonly call: EntryId }) {
   return (
     <button
       type="button"
-      className="conversation-tool-run-in-background"
+      className="mac-button conversation-tool-run-in-background"
+      data-size="small"
       title="これをバックグラウンドに移してターンを続ける"
       onClick={(event) => {
         event.preventDefault();
@@ -600,22 +618,25 @@ function ToolSummary({
 }) {
   const note = workNote(entry);
   return (
-    <summary className="conversation-tool-summary">
-      <StatusMark state={workState(entry)} />
+    <summary className="mac-list-row conversation-tool-summary">
+      <span className="mac-twisty" aria-hidden="true" />
       <ToolTitle title={entry.title} />
       {entry.outsideSandbox ? (
         <span
-          className="conversation-tool-sandbox"
+          className="mac-flag conversation-tool-sandbox"
+          data-tone="warning"
           title="サンドボックス外で実行"
-          aria-label="サンドボックス外で実行"
         >
           サンドボックス外
         </span>
       ) : null}
-      {note === undefined ? null : (
-        <span className="conversation-tool-status">{note}</span>
-      )}
-      {backgroundable ? <RunInBackground call={entry.id} /> : null}
+      <span className="conversation-tool-end">
+        {note === undefined ? null : (
+          <span className="conversation-tool-status">{note}</span>
+        )}
+        {backgroundable ? <RunInBackground call={entry.id} /> : null}
+        <StatusMark status={workStatus(workState(entry))} />
+      </span>
     </summary>
   );
 }
@@ -715,7 +736,8 @@ const ToolView = memo(function ToolView({
           open={subagent.open}
           onToggle={subagent.onToggle}
         >
-          <summary className="conversation-subagent-summary">
+          <summary className="mac-list-row conversation-subagent-summary">
+            <span className="mac-twisty" aria-hidden="true" />
             <span className="conversation-subagent-label">{spawns.label}</span>
             {spawns.model ? (
               <span className="conversation-subagent-model">
@@ -852,24 +874,70 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
       data-level={entry.level}
       role={entry.level === "error" ? "alert" : undefined}
     >
-      <div className="conversation-notice-text">{entry.text}</div>
-      {entry.folded !== undefined && entry.folded.length > 0 ? (
-        <details className="conversation-notice-folded">
-          <summary>拒否された途中の回答（非表示）</summary>
-          <div className="conversation-notice-folded-entries">
-            {entry.folded.map((each) => (
-              <EntryView key={each.id} entry={each} depth={1} />
-            ))}
-          </div>
-        </details>
-      ) : null}
-      {entry.raw !== undefined ? (
-        <details className="conversation-notice-raw">
-          <summary>受信したイベント</summary>
-          <JsonView value={entry.raw} />
-        </details>
-      ) : null}
+      <NoticeMark level={entry.level} />
+      <div className="conversation-notice-body">
+        <div className="conversation-notice-text">{entry.text}</div>
+        {entry.quoted !== undefined ? (
+          <blockquote className="conversation-notice-quoted">
+            {entry.quoted}
+          </blockquote>
+        ) : null}
+        {entry.folded !== undefined && entry.folded.length > 0 ? (
+          <details className="conversation-notice-folded">
+            <summary>拒否された途中の回答（非表示）</summary>
+            <div className="conversation-notice-folded-entries">
+              {entry.folded.map((each) => (
+                <EntryView key={each.id} entry={each} depth={1} />
+              ))}
+            </div>
+          </details>
+        ) : null}
+        {entry.detail !== undefined ? (
+          <CopyDetail detail={entry.detail} />
+        ) : null}
+      </div>
     </div>
+  );
+}
+
+/**
+ * 「詳細をコピー」: what the program said of a notice, put on the clipboard for
+ * a bug report. The detail itself is never drawn (`model/noticeWords.ts`).
+ */
+function CopyDetail({ detail }: { readonly detail: string }) {
+  const { writeClipboard, reportFailure } = useConversationActions();
+  const [copiedAt, setCopiedAt] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (copiedAt === undefined) return;
+    const timer = window.setTimeout(() => setCopiedAt(undefined), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copiedAt]);
+  return (
+    <button
+      type="button"
+      className="mac-button conversation-notice-copy"
+      data-size="small"
+      data-kind="quiet"
+      onClick={() => {
+        void writeClipboard(detail).then(
+          () => setCopiedAt(Date.now()),
+          reportFailure,
+        );
+      }}
+    >
+      {copiedAt === undefined ? COPY_DETAIL_LABEL : "コピーしました"}
+    </button>
+  );
+}
+
+/** A warning's or an error's mark; what is only said has none. */
+function NoticeMark({ level }: { readonly level: NoticeEntry["level"] }) {
+  if (level === "info") return null;
+  return (
+    <span
+      className={`conversation-notice-mark mac-severity mac-severity-${level}`}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -978,10 +1046,12 @@ export function LimitResumeView({ resume }: { readonly resume: LimitResume }) {
       data-entry-id="limit-resume"
     >
       <div className="conversation-notice" data-level={level}>
+        <NoticeMark level={level} />
         <span className="conversation-notice-text">{text}</span>
         <button
           type="button"
-          className="conversation-notice-action"
+          className="mac-button conversation-notice-action"
+          data-size="small"
           onClick={() => void cancelLimitResume().catch(reportFailure)}
         >
           {action}
@@ -1043,7 +1113,9 @@ export const EntryView = memo(function EntryView({
       data-kind={entry.kind}
       data-entry-id={entry.id}
     >
-      {entryBody(entry, depth)}
+      <EntryIssueEvidence id={entry.id}>
+        {entryBody(entry, depth)}
+      </EntryIssueEvidence>
     </div>
   );
 });

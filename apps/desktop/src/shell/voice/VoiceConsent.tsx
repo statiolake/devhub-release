@@ -13,7 +13,7 @@
  * - `VoiceDeletePicker`: deleting a downloaded model.
  */
 
-import { Picker } from "../components/shell/Picker";
+import { Dialog } from "../components/shell/Dialog";
 import type { VoiceConsentWire } from "../../ipc/voice";
 
 export const DOWNLOAD = "voice:download";
@@ -63,28 +63,16 @@ export function VoiceConsentPicker({
   readonly onCancel: () => void;
 }) {
   return (
-    <Picker
+    <Dialog
       title={
         turningOn
           ? "音声入力をオンにしますか？"
           : `${consent.label} に切り替えますか？`
       }
       question={`音声入力には音声認識モデル（${consent.label}、約 ${consent.size}）が必要です。DevHub には同梱していないため、${consent.host} からダウンロードします。`}
-      cancelRow={{
-        label: "キャンセル",
-        detail: turningOn
-          ? "音声入力はオフのままです。何もダウンロードしません。"
-          : "モデルはそのままです。何もダウンロードしません。",
-      }}
-      items={[
-        {
-          id: DOWNLOAD,
-          label: "ダウンロード",
-          detail: `約 ${consent.size} をダウンロードして検証し、${turningOn ? "音声入力をオンにします" : "このモデルに切り替えます"}。`,
-        },
-      ]}
+      answers={{ default: { id: DOWNLOAD, label: "ダウンロード" } }}
       note={<ConsentFacts consent={consent} />}
-      onChoose={({ id }) => {
+      onChoose={(id) => {
         if (id === DOWNLOAD) onDownload();
       }}
       onCancel={onCancel}
@@ -104,33 +92,22 @@ export function VoiceDisablePicker({
 }) {
   const has = models.length > 0;
   return (
-    <Picker
+    <Dialog
       title="音声入力をオフにしますか？"
       question={
         has
           ? `ダウンロードした音声認識モデル（${models.join(", ")}）を削除するとその容量が空きます。音声入力を再びオンにすると再ダウンロードします。`
           : "マイクのボタンを押すと、音声入力をオンにするか再び確認します。"
       }
-      cancelRow={{ label: "キャンセル", detail: "音声入力はオンのままです。" }}
-      items={[
-        {
-          id: "keep",
-          label: has ? "オフにする（モデルは残す）" : "オフにする",
-          detail: has
-            ? "次にオンにするとき、ダウンロードせずに使えます。"
-            : "何も削除しません。",
-        },
-        ...(has
-          ? [
-              {
-                id: "delete",
-                label: "オフにしてモデルを削除",
-                detail: `${models.join(", ")} を削除して容量を空けます。`,
-              },
-            ]
-          : []),
-      ]}
-      onChoose={({ id }) => {
+      answers={
+        has
+          ? {
+              alternative: { id: "keep", label: "オフにする（モデルは残す）" },
+              destructive: { id: "delete", label: "オフにしてモデルを削除" },
+            }
+          : { default: { id: "keep", label: "オフにする" } }
+      }
+      onChoose={(id) => {
         if (id === "keep" || id === "delete") onDisable(id === "delete");
       }}
       onCancel={onCancel}
@@ -149,14 +126,11 @@ export function VoiceDeletePicker({
   readonly onCancel: () => void;
 }) {
   return (
-    <Picker
+    <Dialog
       title="音声認識モデルを削除しますか？"
       question={`${model} を削除して容量を空けます。必要になれば再ダウンロードします。`}
-      cancelRow={{ label: "キャンセル", detail: "モデルは残ります。" }}
-      items={[
-        { id: "delete", label: "削除", detail: "このモデルを削除します。" },
-      ]}
-      onChoose={({ id }) => {
+      answers={{ default: { id: "delete", label: "削除" } }}
+      onChoose={(id) => {
         if (id === "delete") onDelete();
       }}
       onCancel={onCancel}

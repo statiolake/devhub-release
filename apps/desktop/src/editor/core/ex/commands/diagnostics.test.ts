@@ -3,17 +3,12 @@
  * fake `LspHost`.
  */
 
+import { FakeTree, oneWindow } from "../../testing/tree";
 import { describe, expect, it } from "vitest";
 import type { FileDiagnostics, LspHost } from "../../context";
 import type { Diagnostic } from "../../languageFeatures";
-import { SessionStore } from "../../../session/host";
 import { editBuffer } from "../../../session/buffers";
-import {
-  currentBuffer,
-  emptySession,
-  type Session,
-  type Step,
-} from "../../../session/model";
+import { currentBuffer, type Session, type Step } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { vim } from "../../testing/vim";
 import { diagnostics } from "./diagnostics";
@@ -44,9 +39,10 @@ const d = (
 });
 
 function setup(files: readonly FileDiagnostics[] | Error) {
-  let s = must(openPath(must(emptySession("/w")), { path: "a.rs" }));
+  let s = must(openPath(oneWindow(undefined, "/w"), { path: "a.rs" }));
   s = must(editBuffer(s, { buffer: 1 }));
-  const session = new SessionStore({ session: s, effects: [] });
+  const tree = new FakeTree(s);
+  const session = tree.store;
   const v = vim("fn é() {}\n|x", { entries: [diagnostics], session });
   const asked: string[] = [];
   const host: LspHost = {
@@ -64,12 +60,12 @@ function setup(files: readonly FileDiagnostics[] | Error) {
     },
   };
   Object.assign(v.services as object, { lsp: host });
-  return { v, session, asked };
+  return { v, session, asked, tree };
 }
 
 describe(":diagnostics", () => {
   it("lists every file's as a result list: severity, one-line message, who said it", async () => {
-    const { v, session, asked } = setup([
+    const { v, session, asked, tree } = setup([
       {
         file: { on: "machine", path: "/w/a.rs" },
         diagnostics: [
@@ -88,6 +84,7 @@ describe(":diagnostics", () => {
     expect(v.engine.waiting).toBe(true);
     await flush();
     expect(asked).toEqual(["diagnostics"]);
+    await tree.made();
     const list = currentBuffer(session.state).list;
     expect(list?.title).toBe("診断: 2 件");
     // The current buffer's column is the line's bytes (`é` is two), as grep's.

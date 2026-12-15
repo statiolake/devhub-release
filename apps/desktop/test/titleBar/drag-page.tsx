@@ -93,8 +93,6 @@ function Page() {
               sidebarCollapsed={false}
               canGoBack={true}
               canGoForward={true}
-              sideShown={true}
-              sideAvailable={true}
               keepAwake={false}
               unreadNotifications={0}
               onDispatch={() => undefined}

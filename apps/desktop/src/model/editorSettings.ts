@@ -314,14 +314,6 @@ export const EDITOR_SETTINGS = [
       "Scrolls animate (VS Code's smooth scrolling); the OS's reduce-motion setting turns it off.",
   },
   {
-    key: "editor.show_tab_line",
-    schema: whole("0: never, 1: with two tabs or more, 2: always.", 0, 2),
-    default: 1,
-    scopes: GLOBAL,
-    description:
-      "When the tab line shows: 0 never, 1 with two tab pages or more, 2 always (Vim's 'showtabline').",
-  },
-  {
     key: "editor.ignore_case",
     schema: bool("Searches ignore case."),
     default: false,

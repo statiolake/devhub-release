@@ -35,13 +35,23 @@ What the person asked for:
    it. DevHub's Chromium (150) cannot run it on the compositor there
    (`compositeFailed: 1024`), so the main thread repaints every frame for
    as long as it moves. A change of place or size is laid out at once, at its final
-   value, and _shown_ moving with FLIP (below). The three exceptions are
+   value, and _shown_ moving with FLIP (below). The exceptions are
    written beside their rules and in `motionRules.test.ts`: a disclosure's
    own height (`details::details-content`, which moves only what is under
    the person's click), a sidebar row collapsing as it leaves (`row-exit`,
    which ends at zero, where the layout ends too), and the Smart Buttons'
    box settling onto the spot it was dropped near (absolutely placed, so
    its place moves nothing else).
+   A pane's handle widening from its mark is the fourth in a stylesheet
+   (absolutely placed, its right edge fixed). Motion made from script has
+   its own stated exceptions, all in the pane motion: a region's clip, the
+   edge box's geometry and a region's stacking context while it moves
+   (`docs/pane-motion.md`, "What is not transform and opacity").
+   Three one-shot signals keep durations of their own, because they are
+   signals and not transitions: the browser agent's ripple and its look
+   (`browser-agent-ripple`, `browser-agent-look`) and a plan node's
+   arrival light (`orchestrator-node-arrive-light`); they are named in
+   `designLanguage.test.ts`.
 5. **Input is never delayed.** No key, click or scroll waits for a motion.
    Filter results, a typed character, a selection: drawn in the frame they
    happen. A motion is decoration over a layout that is already final.
@@ -334,14 +344,9 @@ What will appear later has its room already, at its final size:
   no room to keep for one — compact mode's rail, one 26px entry in a 40px
   pane — no bar is drawn and the pointer grows the rail into the floating
   Sidebar, which has its gutter (`tokens.css`; guarded in
-  `scrollbars.test.ts`). Two written exceptions, both menus whose rows
-  are bands inset alike on both sides, where a kept gutter would be a
-  strip down the right that every row stops short of: tmux's menus
-  (`menu.css`), whose items are fixed while one is open, so it never
-  grows past its height; and the completion menu (`completionMenu.css`),
-  which can, but only past sixteen candidates — then its column narrows
-  by the bar once, a cost taken so that the menu seen most is symmetric
-  every other time.
+  `scrollbars.test.ts`). There is no exception: the one there was, the
+  tmux prompt's completion menu, went with the prompt (Step 3 of
+  `docs/decisions/layout.md`).
 - **Skeletons equal the content.** A loading state is the height of what
   loads into it, or the place is empty until the content is ready.
 
@@ -373,17 +378,17 @@ because a followed transcript moves by every pixel of it.
 
 - `apps/desktop/src/shell/styles/motionRules.test.ts`: no `@keyframes`
   and no `transition` in a DevHub stylesheet moves a layout property,
-  outside the three written exceptions. The terminal and
-  completion stylesheets are held to it too: the terminal's cursor glides
+  outside the written exceptions. Motion made from script is held where
+  the test can see it: only `glide.ts`, `motion.tsx`, `followGlide.ts` and
+  `window/paneGlide.ts` call `animate`, and only the last names a layout
+  property or a clip in a keyframe. The terminal's stylesheets are
+  held to it too: the terminal's cursor glides
   by a `translate` from where it was seen to its cell, and its ink (the
   text under it in its colours, `grid/cursorInk.ts`) by the opposite
-  `translate` on the same clock, so the shape moves over still text. The same test holds the gutter rule's
-  completion-menu exception to its place: `scrollbar-gutter: auto`, the
-  declaration that gives the gutter up on purpose, is written in
-  `completionMenu.css` and nowhere else, and `scrollbars.test.ts` lists
-  the menu as the one growing list that gives its gutter up. Panes moving as a layout changes are
-  `docs/pane-motion.md`'s, held by `paneMotion.test.ts`,
-  and `controlMotion.test.ts`: every transition
+  `translate` on the same clock, so the shape moves over still text. The same test holds the gutter rule:
+  `scrollbar-gutter: auto`, the declaration that would give the gutter
+  up, is written nowhere. Panes moving as a layout changes are
+  `docs/pane-motion.md`'s, held by `paneMotion.test.ts`: every transition
   ends on the resting placement exactly.
 - `apps/desktop/src/shell/glide.test.tsx`: a glide starts where the
   element was and ends on its place; what is new rises; Reduce Motion moves

@@ -354,12 +354,15 @@ export interface ConversationApi {
 	 * Open a file on the Agent's machine (an absolute path `resolvePaths`
 	 * answered) in the editor of the open Workspace that contains it, else
 	 * of the Agent's own Workspace, at `range`. Rejects, with the reason,
-	 * when the file is gone or there is no editor to open it in.
+	 * when the file is gone or there is no editor to open it in. `over`: in
+	 * an Editor window over the Agent's own pane (a glance, Alt+click), which
+	 * shows the conversation again when the window closes.
 	 */
 	openFile(
 		agentId: string,
 		path: string,
 		range: FileRange | undefined,
+		over?: boolean,
 	): Promise<void>;
 	/**
 	 * The model and effort a new session of the Agent's profile starts on,

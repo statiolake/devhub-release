@@ -2,7 +2,7 @@
  * What the jump keys do with a server's `Location`s (`docs/editor-extensions.md`
  * "Features, keys and how each is drawn"): the first as a jump, or all as the
  * text of a result list. Shared by `CTRL-]` `grt` `gri` and
- * `declarationJump` (`actions/definition.ts`), the lists of `grr` and `gO`,
+ * `declarationJump` (`actions/definition.ts`), the lists of `gr` and `gO`,
  * and `:diagnostics`.
  */
 

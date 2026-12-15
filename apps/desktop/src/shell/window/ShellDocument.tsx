@@ -27,7 +27,6 @@
  */
 
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -38,16 +37,16 @@ import {
 import type { AppAppearance } from "../../ipc/appShell";
 import type { LayoutChild } from "../../model/windowLayout";
 import { sidebarTrailingEdge } from "../../model/windowLayout";
-import { workspaceTerminalPageId } from "../../ipc/terminal";
 import { AppShell } from "../AppShell";
 import { PageBoundary } from "../PageBoundary";
 import { SidebarApp } from "../sidebar/SidebarApp";
 import { AgentsApp, ConversationsApp } from "../agents/AgentsApp";
 import { PaneApp } from "../pane/PaneApp";
-import { SideApp } from "../side/SideApp";
-import { WebviewLayer } from "../side/webviewLayer";
-import { SheetHost } from "../components/shell/sheetHost";
+import { PageApp } from "../pane/PageApp";
+import { WebviewLayer, type Rect } from "../pageHost/webviewLayer";
+import { FloatHost } from "../components/shell/floatHost";
 import { PickerApp } from "../picker/PickerApp";
+import { resumePicker } from "../picker/resume";
 import { ToastsApp } from "../toasts/ToastsApp";
 import { TooltipApp } from "../tooltip/TooltipApp";
 import { mountEditor } from "../../editor/page/mount";
@@ -57,16 +56,29 @@ import { shellBridge } from "./bridge";
 import {
   mayTakeFocus,
   placedRegion,
+  placeAgain,
   regionKey,
   registerRegion,
+  browserPageShown,
   setBrowserPages,
 } from "./keyboard";
-import { isPopover } from "../../ipc/contract";
 import { setPersonBindings } from "../../editor/page/personKeymap";
 import { followCommandHistory } from "../../editor/page/commandHistory";
-import { openCommandLine } from "../../editor/page/lineLayer";
+import { inCommandLine, openCommandLine } from "../../editor/page/lineLayer";
 import { DocumentCommandLine } from "./DocumentCommandLine";
 import { Region } from "./Region";
+import { StatusBar } from "../statusBar/StatusBar";
+import { StatusPage } from "../statusBar/registry";
+import {
+  statusBarRect,
+  statusPage,
+  surfaceRect,
+} from "../../model/windowLayout";
+import { useGlanceLeft, usePaneMotion } from "./paneGlide";
+import { useLingering } from "../motion";
+import type { OpenModal } from "../../ipc/contract";
+import { watchSlots } from "./slots";
+import { editorTreeOptions } from "./editorTree";
 import "./document.css";
 
 /** The Agent panes' zoom, from the appearance (`terminalZoom`). */
@@ -103,66 +115,112 @@ function ShellRegion() {
   );
 }
 
-/** A Workspace's Editor, mounted once in its region and kept. */
-function EditorRegion({ instance }: { readonly instance: number }) {
+/**
+ * A Workspace's Editor, mounted once in its region and kept: it reads the
+ * Workspace's tree from the projection, newest revision only, and its
+ * windows' slots (`slots.ts`).
+ */
+function EditorRegion({
+  instance,
+  workspaceId,
+}: {
+  readonly instance: number;
+  readonly workspaceId: string;
+}) {
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const own = element.current;
     if (own === null) throw new Error("an Editor region has no element");
-    void mountEditor(own, shellBridge().editor(instance), {
+    const bridge = shellBridge();
+    void mountEditor(own, bridge.editor(instance), {
       instance,
       mayFocus: mayTakeFocus,
+      ...editorTreeOptions(bridge, workspaceId),
+      statusKey: (window) => `page:${workspaceId}:editor:${String(window)}`,
     });
     // Not unmounted: the Editor lives while its instance does, and its
     // region goes with it.
-  }, [instance]);
+  }, [instance, workspaceId]);
   return <div ref={element} className="editor-region" />;
 }
 
 /**
  * The modal layer over everything, while a question is open: the region the
  * keyboard is placed on then, and the element its sheets are drawn in
- * (`SheetHost`), so a sheet's field is inside the region that has the keys.
+ * (`FloatHost`), so a sheet's field is inside the region that has the keys.
  */
+/**
+ * One question's place on the layer: what it draws is portalled here, so
+ * when it is answered it stays, `inert`, for its leaving (`macos.css`,
+ * `.modal-slot[data-leaving]`) and then goes.
+ */
+function ModalSlot({
+  modal,
+  leaving,
+}: {
+  readonly modal: OpenModal;
+  readonly leaving: boolean;
+}) {
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  return (
+    <div
+      ref={setElement}
+      className="modal-slot"
+      data-leaving={leaving ? "" : undefined}
+      inert={leaving}
+    >
+      {element === null ? null : (
+        <FloatHost.Provider value={element}>
+          <PageBoundary>
+            <PickerApp modals={[modal]} />
+          </PageBoundary>
+        </FloatHost.Provider>
+      )}
+    </div>
+  );
+}
+
 function ModalLayer() {
   const { modals } = useWindowLayout();
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const open = modals.length > 0;
+  const drawn = useLingering(modals, (one) => one.id);
+  const open = drawn.length > 0;
   useLayoutEffect(() => {
     if (element === null) return undefined;
     return registerRegion({ kind: "picker" }, element);
   }, [element]);
   if (!open) return null;
   return (
-    <div
-      ref={setElement}
-      className="modal-layer"
-      data-popover={
-        modals.every((one) => isPopover(one.request)) ? "" : undefined
-      }
-    >
-      {element === null ? null : (
-        <SheetHost.Provider value={element}>
-          <PageBoundary>
-            <PickerApp modals={modals} />
-          </PageBoundary>
-        </SheetHost.Provider>
-      )}
+    <div ref={setElement} className="modal-layer">
+      {drawn.map(({ item, leaving }) => (
+        <ModalSlot key={item.id} modal={item} leaving={leaving} />
+      ))}
     </div>
   );
 }
 
 /** The browsers' pages, in the layer under every region. */
-function useWebviews(): WebviewLayer | undefined {
+function useWebviews(ground: Rect): WebviewLayer | undefined {
   const [layer, setLayer] = useState<WebviewLayer | undefined>(undefined);
+  const groundNow = useRef(ground);
+  groundNow.current = ground;
   useEffect(() => {
     const element = document.getElementById("webviews");
     if (element === null)
       throw new Error("the document has no #webviews layer");
-    const made = new WebviewLayer(element, { bridge: shellBridge() });
-    setBrowserPages((workspaceId) => made.page(workspaceId));
+    const made = new WebviewLayer(element, {
+      bridge: shellBridge(),
+      shown: browserPageShown,
+      ground: () => groundNow.current,
+    });
+    setBrowserPages((workspaceId, tab) => made.page(workspaceId, tab));
+    // A browser tab's page is laid over its pane's slot (`slots.ts`).
+    const off = watchSlots("browser", (workspaceId, tab, element) => {
+      made.slot(workspaceId, Number(tab), element);
+    });
     setLayer(made);
     return () => {
+      off();
       setBrowserPages(() => undefined);
       made.dispose();
     };
@@ -170,17 +228,47 @@ function useWebviews(): WebviewLayer | undefined {
   return layer;
 }
 
+/**
+ * What has the keys, for the command line (`docs/keybindings.md`, "Where it
+ * is typed"): a line open already; else, with the keyboard placed on the
+ * tree on screen (its region, a page's, an Editor page's), the place
+ * its tree focuses — an Editor window there is its Editor's, whatever the
+ * DOM focus is; else the region the keyboard is placed on.
+ */
+function withTheKeys(): Element | null {
+  const active = document.activeElement;
+  if (active !== null && inCommandLine(active)) return active;
+  const placed = placedRegion();
+  const kind = placed?.dataset.region;
+  if (kind === "tree" || kind === "page" || kind === "editor") {
+    const focused = document.querySelector(
+      ".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]",
+    );
+    if (focused !== null) return focused;
+  }
+  if (active !== null && active !== document.body) return active;
+  return placed ?? null;
+}
+
 export function ShellDocument() {
   const layout = useWindowLayout();
   const { arrangement, regions, size, state } = layout;
+  // Where the grounds of panes that were are drawn while panes move.
+  const ghosts = useRef<HTMLDivElement>(null);
   const zoom = usePaneZoom();
-  const webviews = useWebviews();
+  // The ground: the content area's (`.surface`), the whole window before
+  // main said the layout.
+  const webviews = useWebviews(
+    state === undefined
+      ? { x: 0, y: 0, width: size.width, height: size.height }
+      : surfaceRect(size, state),
+  );
 
   // The person's bindings in the Editor's modes, for every Editor and code
   // view of this document (`editor/page/personKeymap.ts`).
   useEffect(() => shellBridge().onEditorKeybindings(setPersonBindings), []);
   // The Editor's theme and font, worn by the document: every Monaco it
-  // draws (the Editors, a right area's code views, the command line) is drawn
+  // draws (the Editors, a page host's code views, the command line) is drawn
   // as the Editor is (`editor/monaco/theme.ts`).
   useEffect(
     () =>
@@ -200,18 +288,27 @@ export function ShellDocument() {
   );
 
   // The command line: main's history of it, and `<D-q>:` opening it in
-  // what has the keys — the focused element, else the region the keyboard
-  // is placed on (`editor/page/lineLayer.ts`).
+  // the page with the keys (`editor/page/lineLayer.ts`): one fact,
+  // whatever opened it.
   useEffect(() => followCommandHistory(shellBridge()), []);
   useEffect(
     () =>
       shellBridge().onOpenCommandLine(() => {
-        const active = document.activeElement;
-        openCommandLine(
-          active !== null && active !== document.body
-            ? active
-            : (placedRegion() ?? null),
-        );
+        openCommandLine(withTheKeys());
+      }),
+    [],
+  );
+
+  // `resume_picker`: the last picker closed, of any source, as it was.
+  useEffect(() => shellBridge().onResumePicker(resumePicker), []);
+
+  // `focus_status_bar`: the keys on the bar's first item that takes them.
+  useEffect(
+    () =>
+      shellBridge().onFocusStatusBar(() => {
+        document
+          .querySelector<HTMLElement>(".status-bar button")
+          ?.focus({ preventScroll: true });
       }),
     [],
   );
@@ -219,40 +316,35 @@ export function ShellDocument() {
   // Every webview laid out again when any region moved, came or went.
   useLayoutEffect(() => {
     webviews?.place();
-  }, [webviews, regions]);
+  }, [webviews, regions, size, state]);
 
-  const slots = useRef(
-    new Map<string, (element: HTMLElement | null) => void>(),
+  usePaneMotion(regions, layout.input, ghosts);
+  // A glance that leaves: its page's region stays, inert, for its leaving
+  // over the page that was under it, and then goes. Any other region that
+  // goes is gone at once; so is a browser's page, whose picture is a native
+  // view that follows its slot and cannot be kept (`docs/pane-motion.md`).
+  const drawn = useLingering(
+    regions,
+    (child) => regionKey(child.identity),
+    useGlanceLeft(layout.input),
+  ).filter(
+    ({ item, leaving }) =>
+      !leaving ||
+      (item.identity.kind === "page" && item.identity.of !== "browser"),
   );
-  const slotFor = useCallback(
-    (workspaceId: string) => {
-      let slot = slots.current.get(workspaceId);
-      if (slot === undefined) {
-        slot = (element) => {
-          webviews?.slot(workspaceId, element ?? undefined);
-        };
-        slots.current.set(workspaceId, slot);
-      }
-      return slot;
-    },
-    [webviews],
-  );
-  useEffect(() => {
-    slots.current.clear();
-  }, [webviews]);
 
   const instances = useMemo(() => {
     const map = new Map<string, number>();
     for (const one of arrangement?.sides ?? [])
-      map.set(`side:${one.workspaceId}`, one.instance);
+      map.set(`pageHost:${one.workspaceId}`, one.instance);
     for (const one of arrangement?.editors ?? [])
       map.set(`editor:${one.workspaceId}`, one.instance);
     return map;
   }, [arrangement]);
-  const terminalWorkspace = useMemo(
+  const treeWorkspace = useMemo(
     () =>
       new Map(
-        (arrangement?.workspaceTerminals ?? []).map((one) => [
+        (arrangement?.trees ?? []).map((one) => [
           one.editorKey,
           one.workspaceId,
         ]),
@@ -262,7 +354,7 @@ export function ShellDocument() {
 
   // Each region in the order `windowRegions` gives, which is the same
   // whatever is on screen: no element is ever moved.
-  const region = (child: LayoutChild): ReactNode => {
+  const region = (child: LayoutChild, leaving: boolean): ReactNode => {
     const identity = child.identity;
     const key = regionKey(identity);
     switch (identity.kind) {
@@ -281,7 +373,9 @@ export function ShellDocument() {
       case "agents":
         return (
           <Region key={key} child={child}>
-            <AgentsApp />
+            <StatusPage.Provider value="agents">
+              <AgentsApp />
+            </StatusPage.Provider>
           </Region>
         );
       case "conversations":
@@ -290,45 +384,65 @@ export function ShellDocument() {
             <ConversationsApp />
           </Region>
         );
-      case "side": {
-        const instance = instances.get(key);
-        if (instance === undefined) throw new Error(`${key} has no instance`);
-        return (
-          <Region key={`${key}:${String(instance)}`} child={child}>
-            <SideApp instance={instance} slot={slotFor(identity.workspaceId)} />
-          </Region>
-        );
-      }
-      case "workspaceTerminal": {
-        const workspaceId = terminalWorkspace.get(identity.editorKey);
+      case "tree": {
+        const workspaceId = treeWorkspace.get(identity.editorKey);
         if (workspaceId === undefined)
           throw new Error(`${key} has no Workspace`);
         return (
-          <Region key={key} child={child} zoom={zoom}>
-            <PaneApp terminalId={workspaceTerminalPageId(workspaceId)} />
+          <Region key={key} child={child}>
+            <PaneApp workspaceId={workspaceId} rect={child.rect} zoom={zoom} />
           </Region>
         );
       }
+      case "page":
+        return (
+          <Region key={key} child={child} zoom={zoom} leaving={leaving}>
+            <StatusPage.Provider value={key}>
+              <PageApp
+                workspaceId={identity.workspaceId}
+                of={identity.of}
+                page={identity.page}
+                visible={child.visible}
+                // The Workspace's port for its pages, browser and group chat.
+                instance={instances.get(`pageHost:${identity.workspaceId}`)}
+              />
+            </StatusPage.Provider>
+          </Region>
+        );
       case "editor": {
         const instance = instances.get(key);
         if (instance === undefined) throw new Error(`${key} has no instance`);
         return (
           <Region key={`${key}:${String(instance)}`} child={child}>
-            <EditorRegion instance={instance} />
+            <EditorRegion
+              instance={instance}
+              workspaceId={identity.workspaceId}
+            />
           </Region>
         );
       }
-      case "browserPage":
       case "picker":
-        // Not regions `windowRegions` lays: the page is a webview in its own
-        // layer, the questions are the modal layer.
+        // Not a region `windowRegions` lays: the questions are the modal
+        // layer.
         throw new Error(`${key} is not a laid region`);
     }
   };
 
   return (
     <>
-      {regions.map(region)}
+      <div className="pane-ghosts" ref={ghosts} aria-hidden="true" />
+      {drawn.map((one) => region(one.item, one.leaving))}
+      {state === undefined ? null : (
+        <PageBoundary>
+          <StatusBar
+            rect={statusBarRect(size, state)}
+            page={
+              layout.input === undefined ? undefined : statusPage(layout.input)
+            }
+            back={placeAgain}
+          />
+        </PageBoundary>
+      )}
       <ModalLayer />
       <PageBoundary>
         <DocumentCommandLine />

@@ -18,12 +18,8 @@ import {
 	type SecretLocations,
 } from "../../secrets/secretLaunch.js";
 import { claudeStructuredCommand } from "./claude/argv.js";
-import {
-	HOST_NAME,
-	HOST_SCRIPT,
-	PROCESS_START,
-	SECRET_READER,
-} from "./hostScript.js";
+import { HOST_NAME, HOST_SCRIPT, SECRET_READER } from "./hostScript.js";
+import { PROCESS_START } from "../../terminal/processTree.js";
 import {
 	codexStructuredArgs,
 	OPENCODE_FORK_ARG,

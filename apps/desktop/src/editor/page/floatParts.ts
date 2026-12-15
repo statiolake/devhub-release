@@ -8,7 +8,7 @@
  */
 
 import type { Key } from "../core/types";
-import type { Rect } from "../session/layout";
+import type { LayoutRect as Rect } from "../../model/windowLayout";
 
 /** One part of a float: prose as Markdown, or code in a language. */
 export type FloatPart =

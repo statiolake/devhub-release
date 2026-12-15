@@ -22,6 +22,8 @@
     "../../src/main/terminal/childRun.ts",
     "../../src/main/terminal/cleanSpawn.ts",
     "../../src/main/ptyHost/host.ts",
+    "../../src/main/pty/tmux/tmuxPtyServer.ts",
+    "../../src/main/pty/tmux/machineStream.ts",
     "../../src/main/ptyHost/vt/libghosttyVt.ts"
   ]
 }

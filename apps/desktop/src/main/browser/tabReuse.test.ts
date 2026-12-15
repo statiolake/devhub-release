@@ -42,7 +42,7 @@ vi.mock("../electron.js", () => ({ electron: {} }));
 /**
  * The window's document, stood in for: it makes the guest of every tab
  * main asks for (`guests`) and says when it is there (`attachGuest`), in the
- * session of the partition main decided, as `shell/side/webviewLayer.ts`
+ * session of the partition main decided, as `shell/pageHost/webviewLayer.ts`
  * does.
  */
 function attachEveryGuest(
@@ -61,7 +61,17 @@ function attachEveryGuest(
 }
 
 import { linkTabAction, samePageKey } from "./tabReuse.js";
-import { FULL_SESSION, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import {
+	FULL_SESSION,
+	WorkspaceBrowserImpl,
+	type BrowserFilePorts,
+} from "./workspaceBrowser.js";
+
+/** No file reaches a page in these tests. */
+const NO_FILES: BrowserFilePorts = {
+	approve: () => Promise.reject(new Error("not in this test")),
+	personChooses: () => undefined,
+};
 
 const PR = "https://github.com/acme/app/pull/12";
 
@@ -161,8 +171,11 @@ describe("which tab answers a link", () => {
 	});
 });
 
-function browser() {
+function browser(
+	attach: { now: boolean; sessions?: Map<string, unknown> } = { now: true },
+) {
 	const sessions = new Map<string, unknown>([["persist:w1", { name: "full" }]]);
+	attach.sessions = sessions;
 	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 		new WorkspaceBrowserImpl({
 			workspaceId: "w1",
@@ -184,15 +197,20 @@ function browser() {
 			},
 			audit: {} as never,
 			agentsOn: false,
-			changed: () => attachEveryGuest(impl, sessions),
+			changed: () => {
+				if (attach.now) attachEveryGuest(impl, sessions);
+			},
 			onScreen: () => false,
 			overlay: () => undefined,
 			popupParent: () => undefined,
 			external: () => undefined,
 			keys: () => undefined,
+			history: () => undefined,
 			personInput: () => undefined,
+			touched: () => undefined,
 			zoomFor: () => 1,
 			zoomStep: () => undefined,
+			files: NO_FILES,
 		});
 	return impl;
 }
@@ -253,5 +271,45 @@ describe("a link in the Workspace's browser", () => {
 		contentsOf(pr).url = PR;
 		expect(await impl.openTab(PR)).not.toBe(pr);
 		expect(impl.tabs()).toHaveLength(2);
+	});
+});
+
+describe("a tab gone with the document", () => {
+	it("is still that tab, by its id and page, until it is made again", async () => {
+		const attach: { now: boolean; sessions?: Map<string, unknown> } = {
+			now: true,
+		};
+		const impl = browser(attach);
+		const pr = await impl.openOrActivate(PR, FULL_SESSION);
+		contentsOf(pr).url = PR;
+		expect(impl.comingBack()).toEqual([]);
+		// The document starts over; its new guests are not there yet.
+		attach.now = false;
+		impl.documentRestarted();
+		expect(impl.tabs()).toEqual([]);
+		expect(impl.comingBack()).toEqual([{ id: pr.id, url: PR }]);
+		// Made again: a tab, no longer coming back.
+		attachEveryGuest(impl, attach.sessions!);
+		await vi.waitFor(() => {
+			expect(impl.tabs().map((tab) => tab.id)).toEqual([pr.id]);
+		});
+		expect(impl.comingBack()).toEqual([]);
+	});
+
+	it("is still that tab when its page ends before the document starts over", async () => {
+		const attach: { now: boolean; sessions?: Map<string, unknown> } = {
+			now: true,
+		};
+		const impl = browser(attach);
+		const pr = await impl.openOrActivate(PR, FULL_SESSION);
+		contentsOf(pr).url = PR;
+		// The document's renderer went: the guest's page ends first.
+		attach.now = false;
+		contentsOf(pr).destroyed = true;
+		contentsOf(pr).emit("destroyed");
+		expect(impl.tabs()).toEqual([]);
+		expect(impl.comingBack()).toEqual([{ id: pr.id, url: PR }]);
+		impl.documentRestarted();
+		expect(impl.comingBack()).toEqual([{ id: pr.id, url: PR }]);
 	});
 });

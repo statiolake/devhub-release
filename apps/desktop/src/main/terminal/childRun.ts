@@ -160,12 +160,19 @@ export function runChildHere(
 	// child ran. Only a child that closes as a success with its input unread
 	// is the `stdin-error`. After the run has settled (it was killed at its
 	// deadline, say), `finish` ignores it: the settled answer already says why.
+	//
+	// Input of no bytes is nothing a program can leave unread, so the pipe is
+	// closed with no write: a write of no bytes to a reader already gone is
+	// refused like any other (EPIPE), and a script that takes no input and
+	// had ended first would be called a failure by how quickly it ran.
 	let unread: ChildError | undefined;
 	if (request.stdin !== undefined) {
 		child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
 			unread ??= childError(error);
 		});
-		child.stdin?.end(Buffer.from(request.stdin));
+		const input = Buffer.from(request.stdin);
+		if (input.byteLength === 0) child.stdin?.end();
+		else child.stdin?.end(input);
 	}
 	child.on("error", (error: NodeJS.ErrnoException) => {
 		finish({ kind: "spawn-error", error: childError(error) });

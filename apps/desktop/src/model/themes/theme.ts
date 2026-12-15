@@ -188,8 +188,7 @@ export function completeTheme(fields: {
  *
  * - `surface` is the theme's background: content sits on the same ground as
  *   the terminal beside it.
- * - `chrome` (the Sidebar, the title band) and `canvas` (the window behind)
- *   are the background moved 0.03 in OKLCH lightness — darker, as an editor's
+ * - `chrome` (the Sidebar, the title band, the window behind) is the background moved 0.04 in OKLCH lightness — darker, as an editor's
  *   side bar usually is, or lighter on a ground already near black, where
  *   darker would not show. Same hue: a frame, not a second colour.
  * - `ink` is the foreground.
@@ -203,12 +202,12 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
   const base = themeKindOf(theme);
   const ground = theme.background;
   const groundL = oklchOf(ground).l;
-  // Near black, a step of 0.03 rounds back to the ground itself: lift it
+  // Near black, a step of 0.04 rounds back to the ground itself: lift it
   // to where a step shows.
   const chrome =
     groundL < 0.16
-      ? shiftLightness(ground, Math.max(0.03, 0.15 - groundL))
-      : shiftLightness(ground, -0.03);
+      ? shiftLightness(ground, Math.max(0.04, 0.16 - groundL))
+      : shiftLightness(ground, -0.04);
   const blue = theme.palette[4] ?? theme.foreground;
   const brightBlue = theme.palette[12] ?? blue;
   const picked =
@@ -219,16 +218,16 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
       ? ground
       : theme.foreground;
   // The Editor's own severity roles (`extensionRoles`), read as ink on the
-  // ground: the same red in a squiggle, a notice and a failed tool. 5:1 on
-  // the ground, so it still reads at 4.5:1 on its own faint wash (an inline
-  // diagnostic's, a badge's).
+  // ground: the same red in a squiggle, a notice and a failed tool. 5.1:1
+  // on the ground, so it still reads at 4.5:1 on its own faint wash (an
+  // inline diagnostic's, a badge's): 5:1 left a light theme's warning at
+  // 4.49 there.
   const roles = extensionRoles(theme);
-  const severity = (color: string) => withContrast(color, ground, 5);
+  const severity = (color: string) => withContrast(color, ground, 5.1);
   return {
     base,
     surface: ground,
     chrome,
-    canvas: chrome,
     ink: theme.foreground,
     accent,
     accentInk,

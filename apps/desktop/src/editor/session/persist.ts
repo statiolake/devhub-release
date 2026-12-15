@@ -1,39 +1,39 @@
 /**
  * The session as main keeps it per Workspace (`docs/editor.md`
- * "Persistence", `editor-sessions.json`): tab pages, layouts, the buffer
- * list with paths, numbers and last cursors, each window's cursors and
- * alternate, and the next numbers. Modified text is hot exit's (F12), not
+ * "Persistence", `editor-sessions.json`): the buffer list with paths,
+ * numbers and last cursors, each window's buffer, cursors and alternate,
+ * and the next numbers. Where the windows are is the layout tree's, kept
+ * with the Workspace; the tree and the windows agree as it reads them
+ * (`main/pane/editorPages.ts`). Modified text is hot exit's (F12), not
  * this: a restored buffer is unmodified until F12 says otherwise.
  *
  * Parsing checks everything and keeps what is sound: a window whose buffer
- * is gone, a tab page whose layout names a window twice or one that is not
- * there, are dropped; with no tab page left it is the empty editor. Junk is
- * never an error.
+ * is gone is dropped. A session of an older DevHub keeps its buffers and
+ * windows; the tab pages it laid them out in are not read (the tree takes
+ * in a window it has no place for as a tab of its own). Junk is never an
+ * error.
  */
 
 import type { CursorPlaces, Pos } from "../core/types";
-import { leaf, normalise, windowsOf, type LayoutNode } from "./layout";
 import {
   emptySession,
   ok,
   type BufferEntry,
   type BufferNumber,
   type ListContent,
-  type PageContent,
   type Effect,
   type Session,
   type Step,
-  type TabPage,
   type Win,
   type WindowId,
 } from "./model";
 
 /**
- * 2: a container file's buffer says so (`on`). A version-1 session is
- * read (it has none); an older DevHub starts afresh from a version-2 one
- * rather than open a container's path on the machine.
+ * 3: no tab pages (the layout tree places the windows). 2: a container
+ * file's buffer says so (`on`). Versions 1 and 2 are read, their tab pages
+ * left; an older DevHub starts afresh from a version-3 one.
  */
-const VERSION = 2;
+const VERSION = 3;
 
 interface StoredBuffer {
   readonly number: number;
@@ -43,7 +43,7 @@ interface StoredBuffer {
   readonly listed: boolean;
   readonly lastCursor?: Pos;
   readonly list?: ListContent;
-  readonly page?: PageContent;
+  readonly previewOf?: number;
 }
 
 interface StoredWindow {
@@ -54,13 +54,6 @@ interface StoredWindow {
     readonly buffer: number;
     readonly places: CursorPlaces;
   }[];
-}
-
-interface StoredTab {
-  readonly id: number;
-  readonly layout: LayoutNode;
-  readonly current: number;
-  readonly previous?: number;
 }
 
 export function serializeSession(session: Session): string {
@@ -74,7 +67,7 @@ export function serializeSession(session: Session): string {
       listed: b.listed,
       ...(b.lastCursor ? { lastCursor: b.lastCursor } : {}),
       ...(b.list ? { list: b.list } : {}),
-      ...(b.page ? { page: b.page } : {}),
+      ...(b.previewOf !== undefined ? { previewOf: b.previewOf } : {}),
     }));
   const windows: StoredWindow[] = [...session.windows.values()].map((w) => ({
     id: w.id,
@@ -85,19 +78,11 @@ export function serializeSession(session: Session): string {
       places,
     })),
   }));
-  const tabs: StoredTab[] = session.tabPages.map((t) => ({
-    id: t.id,
-    layout: t.layout,
-    current: t.current,
-    ...(t.previous !== undefined ? { previous: t.previous } : {}),
-  }));
   return JSON.stringify({
     version: VERSION,
     next: session.next,
     buffers,
     windows,
-    tabs,
-    currentTab: session.currentTab,
   });
 }
 
@@ -131,16 +116,6 @@ function asList(v: unknown): ListContent | undefined {
   };
 }
 
-function asPage(v: unknown): PageContent | undefined {
-  if (
-    !isObject(v) ||
-    typeof v.extension !== "string" ||
-    typeof v.title !== "string"
-  )
-    return undefined;
-  return { extension: v.extension, title: v.title };
-}
-
 function asPlaces(v: unknown): CursorPlaces | undefined {
   if (!isObject(v) || !Array.isArray(v.cursors) || v.cursors.length === 0) {
     return undefined;
@@ -164,38 +139,12 @@ function asPlaces(v: unknown): CursorPlaces | undefined {
   return { cursors, primary };
 }
 
-function asLayout(v: unknown): LayoutNode | undefined {
-  if (!isObject(v)) return undefined;
-  if (v.kind === "window")
-    return isNumber(v.window) ? leaf(v.window) : undefined;
-  if ((v.kind !== "row" && v.kind !== "column") || !Array.isArray(v.children)) {
-    return undefined;
-  }
-  const children = [];
-  for (const c of v.children) {
-    if (!isObject(c)) return undefined;
-    const node = asLayout(c.node);
-    const size = c.size;
-    if (
-      !node ||
-      typeof size !== "number" ||
-      !(size > 0) ||
-      !Number.isFinite(size)
-    ) {
-      return undefined;
-    }
-    children.push({ node, size });
-  }
-  if (children.length === 0) return undefined;
-  return normalise({ kind: v.kind, children });
-}
-
 /**
  * The session `raw` holds, restored, with the effects that make it live:
- * the windows (every tab page's, so each has an engine; the page makes
- * Monaco editors for the current page's) and the buffers they show. Every
- * buffer starts unloaded and unmodified; restored cursors are clamped to
- * the text by the page. Anything unsound gives the empty editor.
+ * the windows (each has an engine; the page makes Monaco editors for those
+ * whose places are on screen) and the buffers they show. Every buffer
+ * starts unloaded and unmodified; restored cursors are clamped to the text
+ * by the page. Anything unsound gives the empty editor.
  */
 export function parseSession(raw: string | undefined, root: string): Step {
   let parsed: unknown;
@@ -205,15 +154,13 @@ export function parseSession(raw: string | undefined, root: string): Step {
     parsed = undefined;
   }
   const fresh = (after?: Session["next"]) => emptySession(root, after);
-  if (!isObject(parsed) || (parsed.version !== VERSION && parsed.version !== 1))
+  if (
+    !isObject(parsed) ||
+    (parsed.version !== VERSION && parsed.version !== 2 && parsed.version !== 1)
+  )
     return fresh();
   const n = parsed.next;
-  if (
-    !isObject(n) ||
-    !isNumber(n.buffer) ||
-    !isNumber(n.window) ||
-    !isNumber(n.tab)
-  ) {
+  if (!isObject(n) || !isNumber(n.buffer) || !isNumber(n.window)) {
     return fresh();
   }
   const buffers = new Map<BufferNumber, BufferEntry>();
@@ -223,17 +170,15 @@ export function parseSession(raw: string | undefined, root: string): Step {
     if (
       kind !== "file" &&
       kind !== "untitled" &&
-      kind !== "page" &&
       kind !== "list" &&
       kind !== "preview" &&
-      kind !== "lspTrace"
+      kind !== "lspTrace" &&
+      kind !== "files"
     ) {
       continue;
     }
     const list = kind === "list" ? asList(b.list) : undefined;
     if (kind === "list" && list === undefined) continue;
-    const page = kind === "page" ? asPage(b.page) : undefined;
-    if (kind === "page" && page === undefined) continue;
     if (
       kind === "file" &&
       (typeof b.path !== "string" || !b.path.startsWith("/"))
@@ -253,8 +198,12 @@ export function parseSession(raw: string | undefined, root: string): Step {
       modified: false,
       ...(lastCursor ? { lastCursor } : {}),
       ...(list ? { list, readOnly: true } : {}),
-      ...(page ? { page, readOnly: true } : {}),
-      ...(kind === "preview" || kind === "lspTrace" ? { readOnly: true } : {}),
+      ...(kind === "preview" || kind === "lspTrace" || kind === "files"
+        ? { readOnly: true }
+        : {}),
+      ...(kind === "preview" && isNumber(b.previewOf)
+        ? { previewOf: b.previewOf }
+        : {}),
     });
   }
   const windows = new Map<WindowId, Win>();
@@ -282,61 +231,18 @@ export function parseSession(raw: string | undefined, root: string): Step {
       cursorsByBuffer,
     });
   }
-  const placed = new Set<WindowId>();
-  const tabPages: TabPage[] = [];
-  const storedTabs = Array.isArray(parsed.tabs) ? parsed.tabs : [];
-  let currentTab = 0;
-  storedTabs.forEach((t, i) => {
-    if (!isObject(t) || !isNumber(t.id)) return;
-    const layout = asLayout(t.layout);
-    if (!layout) return;
-    const ids = windowsOf(layout);
-    if (
-      new Set(ids).size !== ids.length ||
-      ids.some((id) => !windows.has(id) || placed.has(id)) ||
-      tabPages.some((p) => p.id === t.id)
-    ) {
-      return;
-    }
-    ids.forEach((id) => placed.add(id));
-    const current =
-      isNumber(t.current) && ids.includes(t.current) ? t.current : ids[0];
-    const previous =
-      isNumber(t.previous) && ids.includes(t.previous) && t.previous !== current
-        ? t.previous
-        : undefined;
-    if (i === parsed.currentTab) currentTab = tabPages.length;
-    tabPages.push({
-      id: t.id,
-      layout,
-      current,
-      ...(previous !== undefined ? { previous } : {}),
-    });
-  });
   const next = {
     buffer: Math.max(n.buffer, ...[...buffers.keys()].map((b) => b + 1)),
     window: Math.max(n.window, ...[...windows.keys()].map((w) => w + 1)),
-    tab: Math.max(n.tab, ...tabPages.map((t) => t.id + 1)),
   };
-  if (tabPages.length === 0) return fresh(next);
-  for (const id of [...windows.keys()]) {
-    if (!placed.has(id)) windows.delete(id);
-  }
   const effects: Effect[] = [];
-  const loaded = new Set<BufferNumber>();
-  for (const tab of tabPages) {
-    for (const id of windowsOf(tab.layout)) {
-      const win = windows.get(id) as Win;
-      if (!loaded.has(win.buffer)) {
-        loaded.add(win.buffer);
-        effects.push({ type: "loadBuffer", buffer: win.buffer });
-        buffers.set(win.buffer, {
-          ...(buffers.get(win.buffer) as BufferEntry),
-          loaded: true,
-        });
-      }
-      effects.push({ type: "openWindow", window: id });
+  for (const win of windows.values()) {
+    const entry = buffers.get(win.buffer) as BufferEntry;
+    if (!entry.loaded) {
+      effects.push({ type: "loadBuffer", buffer: win.buffer });
+      buffers.set(win.buffer, { ...entry, loaded: true });
     }
+    effects.push({ type: "openWindow", window: win.id });
   }
-  return ok({ root, buffers, windows, tabPages, currentTab, next }, effects);
+  return ok({ root, buffers, windows, next }, effects);
 }

@@ -12,6 +12,7 @@ const ex = (name: string, abbrev?: string, more: Partial<ExSpec> = {}) =>
   defineEx({
     name,
     title: name,
+    english: name,
     abbrev,
     range: true,
     args: "raw",

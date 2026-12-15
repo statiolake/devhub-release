@@ -97,11 +97,6 @@ export function makeProfile(root) {
   for (const dir of [paths.home, paths.config, paths.state, paths.tmux])
     mkdirSync(dir, { recursive: true });
   writeSettings(paths, "dark");
-  // No clock on the status line: a minute ticking over is a change no step made.
-  write(
-    join(paths.config, `devhub-${PROFILE}`, "tmux.conf"),
-    'set -g status-right ""\n',
-  );
   // No shell start-up files of the person's, and a fixed prompt.
   write(join(paths.home, ".bashrc"), "PS1='$ '\n");
   sampleWorkspace(paths.workspaceA, "alpha");

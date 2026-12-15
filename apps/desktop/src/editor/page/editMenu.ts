@@ -10,11 +10,11 @@
  * - 切り取り `<D-x>`, コピー `<D-c>`, 貼り付け `<D-v>`, すべて選択 `<D-a>`:
  *   the GUI keys, in every mode (`core/actions/gui.ts`). Cutting and pasting
  *   are greyed in a read-only buffer.
- * - 定義へ移動 `<C-]>`, 参照を検索 `grr`, 名前の変更 `grn`, コードアクション
- *   `gra`: the language server's keys, greyed when no server of the
+ * - 定義へ移動 `<C-]>`, 参照を検索 `gr`, 名前の変更 `gR`, コードアクション
+ *   `g.`: the language server's keys, greyed when no server of the
  *   buffer provides the feature. They are normal-mode keys, so visual mode
  *   is left first (`<Esc>`) and insert mode runs them as `CTRL-O` does.
- * - 診断を表示 `CTRL-W d` (greyed without a server) and すべての診断を表示
+ * - 診断を表示 `:diagnostic` (greyed without a server) and すべての診断を表示
  *   `:diagnostics`, as Neovim's right-click menu has them.
  *
  * The seam for an extension's entries (decision 26: a context menu is a
@@ -86,15 +86,19 @@ export function editMenu(
       ...server("definition", "定義へ移動", "definition", ["<C-]>"]),
       separatorBefore: true,
     },
-    server("references", "参照を検索", "references", ["g", "r", "r"]),
+    server("references", "参照を検索", "references", ["g", "r"]),
     {
-      ...server("rename", "名前の変更", "rename", ["g", "r", "n"]),
+      ...server("rename", "名前の変更", "rename", ["g", "R"]),
       enabled: facts.provides("rename") && facts.modifiable,
     },
-    server("codeAction", "コードアクション", "codeAction", ["g", "r", "a"]),
+    server("codeAction", "コードアクション", "codeAction", ["g", "."]),
     // Neovim's right-click menu's "Show Diagnostics" and "Show All Diagnostics".
     {
-      ...server("diagnostics", "診断を表示", "diagnostics", ["<C-w>", "d"]),
+      ...server("diagnostics", "診断を表示", "diagnostics", [
+        ":",
+        ..."diagnostic",
+        "<CR>",
+      ]),
       separatorBefore: true,
     },
     {

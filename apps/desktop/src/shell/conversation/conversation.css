@@ -33,10 +33,7 @@
  */
 
 .conversation-surface {
-  /* The column everything lines up in: the transcript, and the composer
-     under it. About 72 characters of prose. */
-  --conversation-measure: 74ch;
-  --conversation-gutter: var(--space-5);
+  --ground: var(--surface);
 
   position: relative;
   display: flex;
@@ -45,8 +42,8 @@
   flex-direction: column;
   background: var(--surface);
   color: var(--primary);
-  font-size: var(--conversation-font-size);
-  line-height: 1.6;
+  font-size: var(--text-body);
+  line-height: var(--leading);
 }
 
 /* Japanese is typeset the usual way here as everywhere: the root sets it
@@ -58,6 +55,8 @@
 }
 
 .conversation-icon {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
   flex: none;
 }
 
@@ -72,9 +71,6 @@
 
 /* The conversation's own column: what is shown in it, and the composer, which talks to the conversation whatever is shown above it. */
 .conversation-main {
-  /* How far the transcript runs on under the composer, fading out. */
-  --dock-overlap: var(--space-6);
-
   position: relative;
   display: flex;
   min-width: 0;
@@ -84,20 +80,17 @@
 
 /* ------------------------------------------------------ Find (Cmd+F) */
 
-/* At the top right of the conversation, like VS Code's find widget. */
+/* At the top right of the conversation, like VS Code's find widget: a float
+   (`mac-float`) holding a field and its small icon buttons. */
 .conversation-find {
   position: absolute;
   z-index: var(--z-chrome);
-  top: calc(var(--space-3) + 2.25em);
-  right: var(--space-3);
+  top: calc(2 * var(--inset) + var(--control-height-small));
+  right: var(--gutter);
   display: flex;
   flex-direction: column;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-panel);
-  backdrop-filter: var(--material-blur);
-  background: var(--material-float);
-  box-shadow: var(--elevation-3);
-  font-size: 0.85em;
+  font-size: var(--text-small);
   gap: 2px;
   transform-origin: 100% 0;
   animation: conversation-popover-in var(--motion-base) var(--ease-enter);
@@ -111,17 +104,6 @@
 
 .conversation-find-field {
   width: 16em;
-  padding: 2px var(--space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-row);
-  background: var(--surface);
-  color: var(--primary);
-  font: inherit;
-}
-
-.conversation-find-field:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
 }
 
 .conversation-find-count {
@@ -135,42 +117,14 @@
   color: var(--severity-error);
 }
 
-.conversation-find-button {
-  display: inline-flex;
-  min-width: 1.6em;
-  height: 1.6em;
-  align-items: center;
-  justify-content: center;
-  padding: 0 2px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-row);
-  background: none;
-  color: var(--secondary);
-  font: inherit;
-}
-
-.conversation-find-button:hover:not(:disabled) {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.conversation-find-button:disabled {
-  opacity: 0.4;
-}
-
-.conversation-find-case[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--primary);
-}
-
-.conversation-find-button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+.conversation-find-case {
+  font-size: var(--text-caption);
 }
 
 .conversation-find-scope {
-  color: var(--tertiary);
-  font-size: 0.9em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
 }
 
 /* Every match, and the current one more strongly (`findHighlights.ts`). */
@@ -232,20 +186,13 @@
 }
 
 .conversation-transcript {
-  max-width: calc(var(--conversation-measure) + 2 * var(--conversation-gutter));
+  max-width: calc(var(--measure) + 2 * var(--gutter));
   box-sizing: border-box;
-  padding: var(--space-5) var(--conversation-gutter) var(--space-8);
+  /* It starts under the line the page's status bar and the pane's handle
+     share, and scrolls beneath both. */
+  padding: calc(2 * var(--inset) + var(--control-height-small)) var(--gutter)
+    var(--space-4);
   margin: 0 auto;
-}
-
-/* The conversation's own transcript ends under the composer: its last lines
-   are clear of it once followed to the end, and pass under its fade while
-   scrolled. Nothing else is kept under them: the Smart Buttons standing on
-   the composer float over the last lines, as the way back to the end does.
-   (A reserve for them, held at the most they had ever taken, was a gap at
-   the foot of every conversation.) */
-.conversation-body > .conversation-scroll .conversation-transcript {
-  padding-bottom: calc(var(--space-4) + var(--dock-overlap));
 }
 
 /* The transcript is text to read and quote: it is selectable
@@ -312,7 +259,7 @@
     [data-kind="user"],
     [data-kind="answer"]
   ) {
-  margin-top: var(--space-5);
+  margin-top: var(--space-6);
 }
 
 /* The transcript's last lines — a message being sent, the compaction, a
@@ -326,13 +273,13 @@
 
 .conversation-chunks:not(:empty)
   + .conversation-entry:is([data-kind="user"], [data-kind="answer"]) {
-  margin-top: var(--space-5);
+  margin-top: var(--space-6);
 }
 
 .conversation-entry[data-kind="tool"] + .conversation-entry[data-kind="tool"],
 .conversation-chunk[data-after="tool"]
   > .conversation-entry[data-kind="tool"]:first-child {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 /* ------------------------------------------------------------ Subagents */
@@ -357,7 +304,7 @@
    a sash has moved); a folded one is its header. */
 .conversation-subagent-pane {
   display: flex;
-  min-height: 96px;
+  min-height: calc(2 * var(--row-height-double));
   flex: 1 1 0;
   flex-direction: column;
 }
@@ -374,44 +321,19 @@
   position: relative;
   z-index: var(--z-raised);
   flex: none;
-  outline: none;
 }
 
-.conversation-sash[data-orientation="vertical"] {
+.conversation-sash[data-axis="row"] {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -4px;
-  width: 8px;
-  cursor: col-resize;
+  left: calc(-1 * var(--space-1));
+  width: var(--space-2);
 }
 
-.conversation-sash[data-orientation="horizontal"] {
-  height: 8px;
+.conversation-sash[data-axis="column"] {
+  height: var(--space-2);
   margin: calc(-1 * var(--space-1)) 0;
-  cursor: row-resize;
-}
-
-.conversation-sash::after {
-  position: absolute;
-  background: transparent;
-  content: "";
-  inset: 0;
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.conversation-sash[data-orientation="vertical"]::after {
-  inset: 0 3px;
-}
-
-.conversation-sash[data-orientation="horizontal"]::after {
-  inset: 3px 0;
-}
-
-.conversation-sash:hover::after,
-.conversation-sash:active::after,
-.conversation-sash:focus-visible::after {
-  background: var(--accent);
 }
 
 /* Filling the pane, it is the conversation's size and in its column. */
@@ -421,10 +343,11 @@
 
 .conversation-subagent-pane-header {
   display: flex;
+  min-height: var(--row-height);
   flex: none;
   align-items: center;
-  padding: var(--space-1) var(--space-2);
-  font-size: 0.85em;
+  padding: 0 var(--space-2);
+  font-size: var(--text-small);
   gap: var(--space-2);
 }
 
@@ -469,71 +392,21 @@
   margin-top: 2px;
 }
 
-/* An icon button: the icon at the text's size, in a square the pointer
-   finds easily. */
 .conversation-subagent-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-1);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--tertiary);
-  font: inherit;
-  line-height: 1;
-}
-
-.conversation-subagent-pane-header .conversation-subagent-action {
-  font-size: 1.1em;
-}
-
-.conversation-subagent-action:hover {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.conversation-subagent-action[aria-pressed="true"] {
-  background: var(--wash-strong);
-  color: var(--primary);
-}
-
-.conversation-subagent-action:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+  color: var(--secondary);
 }
 
 .conversation-subagent-elsewhere {
   padding: var(--space-1) var(--space-3) var(--space-2);
-  color: var(--tertiary);
-  font-size: 0.9em;
-  font-style: italic;
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
-/* ---------------------------------------------------------- Empty state */
-
+/* The one empty state (`mac-empty`), in the transcript's place. */
 .conversation-empty {
   position: absolute;
-  top: 38%;
-  right: 0;
-  left: 0;
-  padding: 0 var(--space-5);
-  color: var(--secondary);
+  inset: 0;
   pointer-events: none;
-  text-align: center;
-  transform: translateY(-50%);
-}
-
-.conversation-empty-title {
-  margin-bottom: var(--space-1);
-  color: var(--primary);
-  font-size: 1.35em;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.conversation-empty-hint {
-  font-size: 0.9em;
 }
 
 /* ------------------------------------------------------------- Messages */
@@ -548,22 +421,21 @@
   max-width: min(85%, 60ch);
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
-  border-radius: 1.1em 1.1em 0.35em 1.1em;
-  background: var(--wash-strong);
+  border-radius: var(--radius-large);
+  background: var(--sunken);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .conversation-user-origin {
   margin-bottom: var(--space-1);
-  color: var(--tertiary);
-  font-size: 0.8em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
 }
 
-.conversation-user[data-origin="injection"] .conversation-user-text {
-  border: 1px dashed var(--line);
-  background: transparent;
-}
+/* A message that came by injection is the same well: the line over it
+   (`.conversation-user-origin`) says where it came from. */
 
 /* Under a message: its actions, always there and quiet — an icon and a word
    in the faintest ink, brought up to full strength while the message is
@@ -571,7 +443,7 @@
    appears and moves the text. */
 .conversation-message-actions {
   display: flex;
-  min-height: 1.7em;
+  min-height: var(--control-height-small);
   align-items: center;
   margin-top: 2px;
   gap: 2px;
@@ -596,53 +468,14 @@
   visibility: hidden;
 }
 
-/* Icons only: what each does is its tooltip and its accessible name. */
-.conversation-copy,
-.conversation-rewind {
-  display: inline-flex;
-  width: 1.75em;
-  height: 1.75em;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--tertiary);
-  font: inherit;
-  font-size: 0.8em;
-  line-height: 1;
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-spring);
+/* Icons only (`mac-icon-button`, small): what each does is its tooltip and
+   its accessible name. */
+:is(.conversation-copy, .conversation-rewind) svg {
+  transition: transform var(--motion-fast) var(--ease-spring);
 }
 
-.conversation-copy:hover,
-.conversation-rewind:hover {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.conversation-copy:active,
-.conversation-rewind:active {
-  transform: scale(0.9);
-}
-
-/* Words for assistive technology alone: a button's "Copied". */
-.conversation-hidden-text {
-  position: absolute;
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.conversation-copy:focus-visible,
-.conversation-rewind:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+:is(.conversation-copy, .conversation-rewind):active svg {
+  transform: scale(var(--motion-scale-popover));
 }
 
 .conversation-copy[data-copied] {
@@ -673,14 +506,13 @@
   > li:last-child::after,
 .conversation-markdown[data-streaming]:empty::after {
   display: inline-block;
-  width: 0.55em;
-  height: 0.55em;
-  border-radius: 50%;
-  margin-left: 0.3em;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  margin-left: var(--space-1);
   animation: conversation-pulse 1.1s ease-in-out infinite;
   background: var(--primary);
   content: "";
-  vertical-align: 0.05em;
 }
 
 .conversation-markdown[data-streaming]:empty::after {
@@ -689,41 +521,22 @@
 
 /* ---------------------------------------------------- Thinking, plans */
 
-.conversation-thinking > summary,
-.conversation-notice-raw > summary {
+.conversation-thinking > summary {
   display: inline-flex;
   align-items: center;
-  color: var(--tertiary);
-  font-size: 0.9em;
-  gap: 0.35em;
-  list-style: none;
-}
-
-.conversation-thinking > summary:hover,
-.conversation-notice-raw > summary:hover {
   color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-1);
 }
 
-:is(.conversation-thinking, .conversation-notice-raw)
-  > summary::-webkit-details-marker {
-  display: none;
-}
-
-:is(.conversation-thinking, .conversation-notice-raw) > summary::after {
-  content: "›";
-  transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-:is(.conversation-thinking, .conversation-notice-raw)[open] > summary::after {
-  transform: rotate(90deg);
+.conversation-thinking > summary:hover {
+  color: var(--primary);
 }
 
 .conversation-thinking-text {
   padding-left: var(--space-3);
-  border-left: 2px solid var(--line-soft);
   margin: var(--space-1) 0 var(--space-2);
   color: var(--secondary);
-  font-size: 0.95em;
   white-space: pre-wrap;
 }
 
@@ -731,71 +544,35 @@
   margin-top: var(--space-2);
 }
 
-/* A plan is a checklist: a box per step that is empty, half filled while
-   the step is under way, and ticked once done. */
+/* A plan is a checklist: a card of steps, each with the mark that says how
+   it stands (`StatusMark`: a ring, the spinner, a check). */
 .conversation-checklist {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
   margin: var(--space-2) 0;
   list-style: none;
 }
 
-.conversation-tool-entry > .conversation-checklist {
-  margin-left: 1.45em;
-}
-
 .conversation-tool-body > .conversation-checklist {
-  border: none;
   margin: 0;
+  box-shadow: none;
 }
 
 .conversation-checklist > li {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: var(--space-2);
 }
 
-.conversation-checklist > li + li {
-  margin-top: 0.15em;
-}
-
-.conversation-checklist-mark {
-  position: relative;
-  top: 0.1em;
-  width: 0.8em;
-  height: 0.8em;
-  box-sizing: border-box;
-  flex: none;
-  border: 1.5px solid var(--tertiary);
-  border-radius: var(--radius-tag);
+.conversation-checklist .mac-status {
+  height: var(--leading);
 }
 
 .conversation-checklist > li[data-status="in_progress"] {
-  font-weight: 600;
-}
-
-.conversation-checklist
-  > li[data-status="in_progress"]
-  > .conversation-checklist-mark {
-  border-color: var(--status-working);
-  background: linear-gradient(
-    to right,
-    var(--status-working) 50%,
-    transparent 50%
-  );
+  font-weight: var(--weight-medium);
 }
 
 .conversation-checklist > li[data-status="completed"] {
-  color: var(--tertiary);
-  text-decoration: line-through;
-}
-
-.conversation-checklist
-  > li[data-status="completed"]
-  > .conversation-checklist-mark {
-  border-color: var(--status-idle);
-  background: var(--status-idle);
+  color: var(--secondary);
 }
 
 /* ------------------------------------------------------------ Markdown */
@@ -809,7 +586,7 @@
    (`Markdown.tsx`, `render/renderService.ts`). */
 .conversation-markdown-source {
   white-space: pre-wrap;
-  margin: 0 0 0.75em;
+  margin: 0 0 var(--space-3);
 }
 
 .conversation-markdown > :first-child {
@@ -824,38 +601,31 @@
    without remote_images): its words in a quiet frame, where it would be. */
 .conversation-remote-image {
   display: inline-block;
-  padding: 0.1em 0.5em;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-control);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--wash);
   color: var(--secondary);
-  font-size: 0.9em;
+  font-size: var(--text-small);
 }
 
 .conversation-markdown :is(p, ul, ol, blockquote, .conversation-table-block) {
-  margin: 0.75em 0;
+  margin: var(--space-3) 0;
 }
 
 .conversation-markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin: 1.4em 0 0.5em;
-  font-weight: 600;
-  letter-spacing: -0.005em;
-  line-height: 1.3;
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading);
 }
 
 .conversation-markdown h1 {
-  font-size: 1.4em;
+  font-size: var(--text-heading);
+  line-height: var(--leading-heading);
 }
 
 .conversation-markdown h2 {
-  font-size: 1.22em;
-}
-
-.conversation-markdown h3 {
-  font-size: 1.08em;
-}
-
-.conversation-markdown :is(h4, h5, h6) {
-  font-size: 1em;
+  font-size: var(--text-title);
 }
 
 .conversation-markdown h6 {
@@ -863,12 +633,12 @@
 }
 
 .conversation-markdown :is(ul, ol) {
-  padding-left: 1.5em;
+  padding-left: var(--space-6);
 }
 
 .conversation-markdown li + li,
 .conversation-markdown li > :is(ul, ol) {
-  margin-top: 0.3em;
+  margin-top: var(--space-1);
 }
 
 .conversation-markdown li::marker {
@@ -880,12 +650,13 @@
 }
 
 .conversation-markdown li > input[type="checkbox"] {
-  margin: 0 0.4em 0 -1.3em;
-  vertical-align: -0.1em;
+  margin: 0 var(--space-1) 0 calc(-1 * var(--space-5));
+  accent-color: var(--accent);
+  vertical-align: middle;
 }
 
 .conversation-markdown strong {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .conversation-markdown a {
@@ -903,7 +674,6 @@
    (`pathLinks.tsx`): in a tool's title, output or diff header as much as in
    the prose, so drawn as a link wherever it stands, in the text's own face. */
 .conversation-path-link,
-.conversation-issue-link,
 .conversation-ref-link {
   color: var(--accent);
   text-decoration: underline;
@@ -912,7 +682,6 @@
 }
 
 .conversation-path-link:hover,
-.conversation-issue-link:hover,
 .conversation-ref-link:hover {
   text-decoration-color: var(--accent);
 }
@@ -927,12 +696,6 @@
   font: inherit;
 }
 
-.conversation-ref-link:focus-visible {
-  border-radius: 2px;
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-}
-
 /* A path or a URL is drawn as its characters, with no space between a
    Japanese folder name and the Latin around it: a space there would read as
    one in the path (`tokens.css`, the root's text spacing). */
@@ -943,132 +706,33 @@
   text-spacing-trim: space-all;
 }
 
-/*
- * A `devhub:` link (`DevhubLink.tsx`): a place inside DevHub, drawn as a
- * compact chip — a glyph and the place's live name, on a hairline pill — so
- * it never reads as an underlined link out of the app.
- */
-.devhub-link {
-  display: inline-flex;
-  max-width: 100%;
-  height: 1.45em;
-  align-items: center;
-  gap: 0.3em;
-  padding: 0 0.5em;
-  border: 0;
-  border-radius: var(--radius-pill);
-  margin: 0 0.05em;
-  background: var(--wash);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
-  color: var(--primary);
-  font: inherit;
-  font-size: 0.92em;
-  line-height: 1;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-
-.devhub-link:hover {
-  background: var(--wash-strong);
-}
-
-.devhub-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-}
-
-.devhub-link-glyph {
-  flex: none;
-  color: var(--secondary);
-}
-
-.devhub-link-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.devhub-link-sub {
-  color: var(--secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Said to a screen reader; the glyph says it on screen. */
-.devhub-link-kind {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.devhub-link .status-mark {
-  width: 0.95em;
-  height: 0.95em;
-}
-
-/* A link to what closed: what it was, quiet, going nowhere (#207). Text,
-   not a control: its pointer is the text's around it, as a missing one's. */
-.devhub-link.is-closed {
-  color: var(--secondary);
-}
-
-.devhub-link.is-closed:hover {
-  background: var(--wash);
-}
-
-.devhub-link-closed {
-  color: var(--secondary);
-  font-size: 0.85em;
-}
-
-/* A link that leads nowhere: its text, as text, and a quiet note. */
-.devhub-link.is-missing {
-  height: auto;
-  padding: 0;
-  margin: 0;
-  background: none;
-  box-shadow: none;
-  color: inherit;
-  font-size: inherit;
-  white-space: normal;
-}
-
-.devhub-link-missing {
-  margin-left: 0.35em;
-  color: var(--secondary);
-  font-size: 0.85em;
-  opacity: 0.8;
-}
-
 .conversation-markdown blockquote {
   padding-left: var(--space-3);
-  border-left: 3px solid var(--line);
   margin-left: 0;
   color: var(--secondary);
 }
 
 .conversation-markdown hr {
-  height: 1px;
+  height: var(--hairline);
   border: 0;
-  margin: 1.5em 0;
+  margin: var(--space-5) 0;
   background: var(--line-soft);
 }
 
 .conversation-markdown :not(pre) > code {
-  padding: 0.1em 0.35em;
-  border-radius: var(--radius-tag);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
   background: var(--wash);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.88em;
+  font-size: var(--text-small);
 }
 
 .conversation-table {
   overflow-x: auto;
   border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-medium);
 }
 
 /* The copy sits in the header row's corner, in room kept for it, only while
@@ -1079,16 +743,15 @@
 
 .conversation-table-actions {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: var(--space-1);
+  right: var(--space-1);
   display: inline-flex;
-  font-size: 0.8em;
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-standard);
 }
 
 .conversation-table-block tr > :last-child {
-  padding-right: 2.4em;
+  padding-right: var(--space-8);
 }
 
 .conversation-table-block:hover > .conversation-table-actions,
@@ -1099,11 +762,10 @@
 .conversation-table table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.95em;
 }
 
 .conversation-table :is(th, td) {
-  padding: 0.4em 0.8em;
+  padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-soft);
   text-align: left;
   vertical-align: top;
@@ -1114,29 +776,27 @@
 }
 
 .conversation-table th {
-  background: var(--wash);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
-/* ---------------------------------------------------------- Code blocks */
-
+/* A code block is a well, as a tool's output is (`docs/design-language.md`,
+   "Agent conversation"): the sunken ground, no line. Its header is a quiet
+   line of its own ground. */
 .conversation-code {
   overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
-  margin: 0.75em 0;
+  border-radius: var(--radius-medium);
+  margin: var(--space-3) 0;
   background: var(--sunken);
 }
 
 .conversation-code-header {
   display: flex;
+  min-height: var(--row-height);
   align-items: center;
   justify-content: space-between;
-  padding: 2px var(--space-1) 2px var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--wash);
+  padding: 0 var(--space-1) 0 var(--space-3);
   color: var(--secondary);
-  font-size: 0.8em;
+  font-size: var(--text-caption);
 }
 
 .conversation-code-language {
@@ -1154,8 +814,8 @@
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.88em;
-  line-height: 1.5;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   overflow-x: auto;
   tab-size: 4;
   white-space: pre;
@@ -1183,15 +843,15 @@
 
 /* ------------------------------------------------------------- Diagrams */
 
-/* A ```mermaid or ```svg block, drawn: the code block's frame and header,
-   on the surface rather than in a recess, because a picture is drawn in the
-   surface's own colours (`diagramTheme.ts`). */
+/* A ```mermaid or ```svg block, drawn: the code block's shape and header,
+   on the surface rather than in a well, because a picture is drawn in the
+   surface's own colours (`diagramTheme.ts`); a soft ring sets it apart. */
 .conversation-diagram {
   overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
-  margin: 0.75em 0;
+  border-radius: var(--radius-medium);
+  margin: var(--space-3) 0;
   background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 
 .conversation-diagram-picture {
@@ -1261,7 +921,7 @@ span.conversation-picture-box > img {
    answer around it. */
 .conversation-markdown-preview-body {
   padding: var(--space-2) var(--space-4);
-  font-size: 0.95em;
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
   animation: conversation-diagram-in var(--motion-base) var(--ease-enter);
 }
@@ -1280,20 +940,14 @@ span.conversation-picture-box > img {
   display: flex;
   justify-content: center;
   padding: var(--space-3) var(--space-3) 0;
-  outline: none;
-}
-
-.conversation-slides-stage:focus-visible img {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
 }
 
 .conversation-slides-stage img {
   display: block;
   width: 100%;
-  max-width: 720px;
+  max-width: var(--measure);
   height: auto;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-small);
   box-shadow: 0 0 0 1px var(--line-soft);
   user-select: none;
   animation: conversation-diagram-in var(--motion-base) var(--ease-enter);
@@ -1306,18 +960,13 @@ span.conversation-picture-box > img {
   gap: var(--space-1);
   padding: var(--space-1) 0 var(--space-2);
   color: var(--secondary);
-  font-size: 0.8em;
+  font-size: var(--text-small);
 }
 
 .conversation-slides-counter {
   min-width: 4.5em;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-
-.conversation-slides-bar .conversation-copy:disabled {
-  opacity: 0.35;
-  background: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1331,8 +980,8 @@ span.conversation-picture-box > img {
    fixed height the person can drag taller. Its own ground: a page is light
    unless it says otherwise. */
 .conversation-html-stage {
-  height: 360px;
-  min-height: 120px;
+  height: calc(var(--measure) / 2);
+  min-height: calc(var(--measure) / 6);
   max-height: 80vh;
   overflow: hidden;
   resize: vertical;
@@ -1368,23 +1017,17 @@ span.conversation-picture-box > img {
   text-decoration: underline;
 }
 
-.conversation-embed-name:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
 .conversation-embed-reading {
-  height: 4.5em;
-  margin: 0.75em 0;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
-  background: var(--wash);
+  height: var(--row-height-double);
+  margin: var(--space-3) 0;
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
 }
 
 .conversation-embed-note {
-  margin: 0.75em 0;
+  margin: var(--space-3) 0;
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
 }
 
 /* A drawing that opens large: a zoom-in cursor says so. */
@@ -1408,7 +1051,7 @@ span.conversation-picture-box > img {
   align-items: center;
   justify-content: center;
   padding: var(--space-6);
-  background: color-mix(in srgb, black 55%, transparent);
+  background: var(--scrim);
   animation: conversation-fade-in var(--motion-base) var(--ease-enter);
 }
 
@@ -1425,26 +1068,26 @@ span.conversation-picture-box > img {
   position: fixed;
   top: var(--space-3);
   right: var(--space-3);
-  background: var(--material-float);
-  box-shadow: var(--elevation-2);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
 }
 
 .conversation-lightbox-stage {
-  max-width: calc(100vw - 64px);
-  max-height: calc(100vh - 64px);
+  max-width: calc(100vw - 2 * var(--space-8));
+  max-height: calc(100vh - 2 * var(--space-8));
   overflow: auto;
   overscroll-behavior: contain;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-large);
   background: var(--surface);
-  box-shadow: var(--elevation-3);
+  box-shadow: var(--elevation-float);
 }
 
 .conversation-lightbox-stage img {
   display: block;
   width: auto;
   height: auto;
-  max-width: calc(100vw - 64px);
-  max-height: calc(100vh - 64px);
+  max-width: calc(100vw - 2 * var(--space-8));
+  max-height: calc(100vh - 2 * var(--space-8));
   padding: var(--space-4);
   box-sizing: border-box;
   object-fit: contain;
@@ -1456,12 +1099,12 @@ span.conversation-picture-box > img {
   position: fixed;
   bottom: var(--space-3);
   left: 50%;
-  padding: 2px var(--space-2);
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--material-float);
-  box-shadow: var(--elevation-2);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   transform: translateX(-50%);
 }
@@ -1474,10 +1117,10 @@ span.conversation-picture-box > img {
 }
 
 .conversation-lightbox-page {
-  width: min(1200px, calc(100vw - 64px));
-  height: calc(100vh - 64px);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--elevation-3);
+  width: min(1200px, calc(100vw - 2 * var(--space-8)));
+  height: calc(100vh - 2 * var(--space-8));
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-float);
 }
 
 .conversation-lightbox-slides {
@@ -1488,15 +1131,17 @@ span.conversation-picture-box > img {
 
 .conversation-lightbox-slides img {
   display: block;
-  width: min(calc(100vw - 64px), calc((100vh - 120px) * 16 / 9));
+  width: min(
+    calc(100vw - 2 * var(--space-8)),
+    calc((100vh - 4 * var(--space-8)) * 16 / 9)
+  );
   height: auto;
-  border-radius: var(--radius-control);
-  box-shadow: var(--elevation-3);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--elevation-float);
 }
 
 .conversation-lightbox-slides .conversation-slides-bar {
-  color: white;
-  font-size: 0.95em;
+  color: var(--ink-on-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1513,131 +1158,32 @@ span.conversation-picture-box > img {
 }
 
 .conversation-diagram-error {
-  margin: 0 0 0.75em;
+  margin: 0 0 var(--space-3);
   color: var(--secondary);
-  font-size: 0.8em;
+  font-size: var(--text-small);
 }
 
 /* --------------------------------------------------- Tool calls, subagents */
 
-/* One line: a status glyph, the verb and its target, the status. It opens
-   to what the tool was given and what it printed. */
-.conversation-tool-summary {
-  display: flex;
-  align-items: center;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-row);
-  margin: 0 calc(-1 * var(--space-2));
-  color: var(--secondary);
-  gap: var(--space-2);
+/* A tool row is the one row (`mac-list-row`; `docs/design-language.md`,
+   "Tool row"): a 12 twisty, the tool's name, its argument in the code role
+   in the quiet ink, and its state at the end. Rows of a turn stack with
+   nothing between and hang `--space-2` into the gutter, so their ink stays
+   on the column's line. It opens to what the tool was given and what it
+   printed. */
+.conversation-tool-summary,
+.conversation-subagent-summary,
+.conversation-workflow-phase-summary,
+.conversation-workflow-agent-summary {
+  width: auto;
   list-style: none;
 }
 
-.conversation-tool-summary:hover {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.conversation-tool-summary:focus-visible,
-.conversation-subagent-summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
-/* A flex `summary` loses the browser's own disclosure mark, so both kinds of
-   fold draw the same one: a chevron after the title that turns when open. */
-:is(
-  .conversation-tool-summary,
-  .conversation-subagent-summary
-)::-webkit-details-marker {
-  display: none;
-}
-
-.conversation-tool-summary::after,
-.conversation-subagent-summary::after {
-  order: 2;
-  color: var(--tertiary);
-  content: "›";
-  transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-.conversation-tool-summary::after {
-  opacity: 0;
-}
-
-.conversation-tool-summary:hover::after,
-.conversation-tool[open] > .conversation-tool-summary::after {
-  opacity: 1;
-}
-
-:is(.conversation-tool, .conversation-subagent)[open]
-  > :is(.conversation-tool-summary, .conversation-subagent-summary)::after {
-  transform: rotate(90deg);
-}
-
-/* The status as a glyph in a fixed box, so the titles line up. */
-.conversation-tool-mark {
-  display: inline-flex;
-  width: 1em;
-  height: 1em;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  color: var(--tertiary);
-  font-size: 0.9em;
-  line-height: 1;
-}
-
-.conversation-tool-mark::before {
-  content: "•";
-}
-
-@keyframes conversation-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.conversation-tool-mark[data-status="running"]::before {
-  width: 0.7em;
-  height: 0.7em;
-  box-sizing: border-box;
-  border: 1.5px solid color-mix(in srgb, var(--status-working) 30%, transparent);
-  border-radius: 50%;
-  border-top-color: var(--status-working);
-  animation: conversation-spin 0.8s linear infinite;
-  content: "";
-}
-
-.conversation-tool-mark[data-status="succeeded"]::before {
-  color: var(--status-idle);
-  content: "✓";
-}
-
-.conversation-tool-mark:is(
-    [data-status="failed"],
-    [data-status="denied"]
-  )::before {
-  color: var(--status-error);
-  content: "✕";
-}
-
-.conversation-tool-mark[data-status="interrupted"]::before {
-  color: var(--waiting);
-  content: "–";
-}
-
-.conversation-tool-mark[data-status="idle"]::before {
-  color: var(--status-idle);
-  content: "◦";
-}
-
-.conversation-tool-mark[data-status="unknown"]::before {
-  content: "?";
+.conversation-tool-summary {
+  margin: 0 calc(-1 * var(--space-2));
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation-tool-mark[data-status="running"]::before,
   .conversation-markdown[data-streaming] *::after,
   .conversation-markdown[data-streaming]::after {
     animation: none;
@@ -1648,52 +1194,36 @@ span.conversation-picture-box > img {
   overflow: hidden;
   min-width: 0;
   flex: 0 1 auto;
-  font-size: 0.92em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .conversation-tool-verb {
   color: var(--primary);
-  font-weight: 600;
 }
 
 .conversation-tool-target {
+  color: var(--secondary);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.95em;
+  font-size: var(--text-small);
+}
+
+/* The row's end: what the mark does not say, the one button a waiting call
+   has, and the mark. */
+.conversation-tool-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  gap: var(--space-2);
 }
 
 .conversation-tool-status {
-  flex: none;
-  order: 3;
-  margin-left: auto;
-  color: var(--tertiary);
-  font-size: 0.8em;
-}
-
-/* While the turn waits on a call's work: one quiet text button at the row's
-   right, where its status would be. */
-.conversation-tool-run-in-background {
-  flex: none;
-  order: 3;
-  margin-left: auto;
-  padding: 1px var(--space-2);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
-  background: transparent;
   color: var(--secondary);
-  font: inherit;
-  font-size: 0.8em;
-}
-
-.conversation-tool-run-in-background:hover {
-  color: var(--primary);
-}
-
-.conversation-tool-status + .conversation-tool-run-in-background {
-  margin-left: var(--space-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation-tool-entry:is([data-status="failed"], [data-status="denied"])
@@ -1701,36 +1231,26 @@ span.conversation-picture-box > img {
   color: var(--status-error);
 }
 
-/* A call that ran outside the sandbox: an everyday thing, so only a small
-   word beside its title, which says what it means on hover. No stripe at
-   the row's edge: DevHub draws no rounded box with a coloured line down one
-   side. */
+/* A call that ran outside the sandbox: a fact beside the row's state, so a
+   flag (`mac-flag`, the warning's) after its title. */
 .conversation-tool-sandbox {
-  flex: none;
-  order: 3;
-  padding: 0 0.4em;
-  border: 1px solid color-mix(in srgb, var(--waiting) 35%, transparent);
-  border-radius: var(--radius-control);
-  color: color-mix(in srgb, var(--waiting) 80%, var(--secondary));
-  font-size: 0.72em;
-  line-height: 1.5;
+  animation: none;
 }
 
+/* A tool's output opens under its row in a well. */
 .conversation-tool-body {
   overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
-  margin: var(--space-1) 0 var(--space-2) 1.45em;
+  border-radius: var(--radius-medium);
+  margin: var(--space-1) 0 var(--space-2);
   background: var(--sunken);
 }
 
 .conversation-tool-section {
   padding: var(--space-2) var(--space-3) 0;
-  color: var(--tertiary);
-  font-size: 0.75em;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
 }
 
 .conversation-tool-section + .conversation-json,
@@ -1745,7 +1265,8 @@ span.conversation-picture-box > img {
 .conversation-output-note {
   padding: 0 var(--space-3) var(--space-2);
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
 }
 
 .conversation-output-note[data-failed] {
@@ -1763,7 +1284,8 @@ span.conversation-picture-box > img {
 .conversation-output-reference {
   padding: var(--space-1) var(--space-3);
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
 }
 
 /* ------------------------------------------------------------- Commands */
@@ -1772,23 +1294,23 @@ span.conversation-picture-box > img {
    quiet colour, with what it printed under it. */
 .conversation-command {
   color: var(--secondary);
-  font-size: 0.92em;
 }
 
 .conversation-command-line {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
+  font-size: var(--text-small);
 }
 
 .conversation-command-output {
   padding-left: var(--space-3);
-  border-left: 2px solid var(--line-soft);
   margin: var(--space-1) 0 0;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.9em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1803,25 +1325,17 @@ span.conversation-picture-box > img {
 .conversation-compaction {
   display: flex;
   align-items: center;
-  color: var(--tertiary);
-  font-size: 0.8em;
+  color: var(--secondary);
+  font-size: var(--text-small);
   gap: var(--space-2);
 }
 
 .conversation-compaction::before,
 .conversation-compaction::after {
-  height: 1px;
+  height: var(--hairline);
   flex: 1;
   background: var(--line-soft);
   content: "";
-}
-
-/* One in progress: the same line, dashed, until the compaction is done. */
-.conversation-compaction[data-running]::before,
-.conversation-compaction[data-running]::after {
-  height: 0;
-  border-top: 1px dashed var(--line-soft);
-  background: none;
 }
 
 /* ---------------------------------------------------------------- Images */
@@ -1836,10 +1350,6 @@ span.conversation-picture-box > img {
   gap: var(--space-2);
 }
 
-.conversation-tool-entry > .conversation-images {
-  margin-left: 1.45em;
-}
-
 .conversation-image {
   margin: 0;
 }
@@ -1848,14 +1358,9 @@ span.conversation-picture-box > img {
   display: block;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: none;
   cursor: zoom-in;
-}
-
-.conversation-image-open:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 /* A thumbnail is a tile of one size whatever the picture: its room is
@@ -1865,11 +1370,10 @@ span.conversation-picture-box > img {
    own size or smaller, never enlarged. */
 .conversation-image-open > img {
   display: block;
-  width: 12em;
-  height: 8em;
+  width: calc(6 * var(--space-8));
+  height: calc(4 * var(--space-8));
   box-sizing: border-box;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--sunken);
   object-fit: scale-down;
 }
@@ -1877,12 +1381,12 @@ span.conversation-picture-box > img {
 /* A thumbnail's caption: under it, at its width, one or two lines. */
 .conversation-image-caption {
   display: -webkit-box;
-  width: 12em;
+  width: calc(6 * var(--space-8));
   margin-top: var(--space-1);
   overflow: hidden;
   color: var(--secondary);
-  font-size: 0.85em;
-  line-height: 1.4;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -1891,16 +1395,15 @@ span.conversation-picture-box > img {
    row does not move when it arrives. */
 .conversation-image-pending {
   display: block;
-  width: 12em;
-  height: 8em;
+  width: calc(6 * var(--space-8));
+  height: calc(4 * var(--space-8));
   box-sizing: border-box;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--sunken);
 }
 
-/* Images attached to the next message, over the field, each with a Remove
-   in its corner. */
+/* Images attached to the next message, over the field, each with its
+   Remove beside it (a small icon button; nothing lies over the picture). */
 .conversation-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -1911,46 +1414,22 @@ span.conversation-picture-box > img {
 }
 
 .conversation-attachment {
-  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .conversation-attachment .conversation-image-open > img {
-  width: 6em;
-  height: 4em;
-}
-
-.conversation-attachment-remove {
-  position: absolute;
-  top: -0.5em;
-  right: -0.5em;
-  display: inline-flex;
-  width: 1.4em;
-  height: 1.4em;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: var(--raised);
-  color: var(--secondary);
-  font-size: 0.85em;
-  line-height: 1;
-}
-
-.conversation-attachment-remove:hover {
-  color: var(--primary);
-}
-
-.conversation-attachment-remove:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  width: calc(3 * var(--space-8));
+  height: calc(2 * var(--space-8));
 }
 
 .conversation-image-missing {
   padding: var(--space-1) var(--space-2);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-control);
-  color: var(--tertiary);
-  font-size: 0.85em;
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 .conversation-diff-path {
@@ -1960,7 +1439,7 @@ span.conversation-picture-box > img {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.85em;
+  font-size: var(--text-small);
 }
 
 .conversation-diff-lines {
@@ -1968,8 +1447,8 @@ span.conversation-picture-box > img {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.88em;
-  line-height: 1.5;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   tab-size: 4;
 }
 
@@ -2031,21 +1510,17 @@ span.conversation-picture-box > img {
   border-top: 1px solid var(--line-soft);
 }
 
-.conversation-diff-preview .conversation-diff-path {
-  background: var(--wash);
-}
-
 .conversation-diff-from {
   color: var(--tertiary);
 }
 
 .conversation-diff-status {
   margin-left: var(--space-2);
-  padding: 0 0.5em;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--sunken);
+  background: var(--wash);
   color: var(--secondary);
-  font-size: 0.9em;
+  font-size: var(--text-caption);
 }
 
 .conversation-diff-status[data-status="added"] {
@@ -2059,7 +1534,7 @@ span.conversation-picture-box > img {
 .conversation-diff-binary {
   padding: var(--space-2) var(--space-3);
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
 }
 
 .conversation-diff-text span[style] {
@@ -2094,8 +1569,7 @@ span.conversation-picture-box > img {
 
 .conversation-readable .conversation-diff {
   overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--sunken);
 }
 
@@ -2114,51 +1588,33 @@ span.conversation-picture-box > img {
   mask-image: linear-gradient(to bottom, black 70%, transparent);
 }
 
-.conversation-clip-toggle {
-  padding: 2px var(--space-1);
-  border: 0;
-  background: none;
-  color: var(--tertiary);
-  font: inherit;
-  font-size: 0.8em;
-}
-
-.conversation-clip-toggle:hover {
-  color: var(--primary);
-}
-
 /* A workflow is a card under its call, as a subagent is: its name and how
    far it has got on top, a meter of its agents, then a fold per phase with
    a row per agent. Its state is in its marks and words, never in an edge. */
 .conversation-workflow {
   display: flex;
   flex-direction: column;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
+  padding: var(--space-3);
   margin: var(--space-1) 0 var(--space-2);
-  background: var(--raised);
   gap: var(--space-2);
 }
 
-.conversation-workflow-head,
-.conversation-workflow-phase-summary,
-.conversation-workflow-agent-summary {
+.conversation-workflow-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   min-width: 0;
   gap: var(--space-2);
 }
 
 .conversation-workflow-name,
 .conversation-workflow-phase-title {
-  font-weight: 600;
+  font-weight: var(--weight-medium);
 }
 
 .conversation-workflow-facts {
   margin: 0 0 0 auto;
-  color: var(--tertiary);
-  font-size: 0.85em;
+  color: var(--secondary);
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2172,7 +1628,7 @@ span.conversation-picture-box > img {
 .conversation-workflow-meter {
   display: flex;
   overflow: hidden;
-  height: 4px;
+  height: var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--wash);
 }
@@ -2191,9 +1647,7 @@ span.conversation-picture-box > img {
 
 .conversation-workflow-phase-summary,
 .conversation-workflow-agent-summary {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-row);
-  list-style: none;
+  margin: 0 calc(-1 * var(--space-2));
 }
 
 .conversation-workflow-phase-summary::-webkit-details-marker,
@@ -2201,20 +1655,9 @@ span.conversation-picture-box > img {
   display: none;
 }
 
-.conversation-workflow-phase-summary:hover,
-.conversation-workflow-agent-summary:hover {
-  background: var(--wash);
-}
-
-.conversation-workflow-phase-summary:focus-visible,
-.conversation-workflow-agent-summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
 .conversation-workflow-agents {
   padding: 0;
-  margin: 0 0 0 var(--space-4);
+  margin: 0 0 0 var(--space-6);
   list-style: none;
 }
 
@@ -2226,7 +1669,7 @@ span.conversation-picture-box > img {
   overflow: hidden;
   min-width: 0;
   color: var(--secondary);
-  font-size: 0.9em;
+  font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2238,15 +1681,15 @@ span.conversation-picture-box > img {
 
 .conversation-workflow-agent-time {
   margin-left: auto;
-  color: var(--tertiary);
-  font-size: 0.85em;
+  color: var(--secondary);
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
 
 .conversation-workflow-agent-body {
   display: flex;
   flex-direction: column;
-  padding: var(--space-1) var(--space-2) var(--space-2) var(--space-5);
+  padding: var(--space-1) 0 var(--space-2) var(--space-4);
   gap: var(--space-1);
 }
 
@@ -2257,15 +1700,16 @@ span.conversation-picture-box > img {
 
 .conversation-workflow-agent-result {
   overflow: auto;
-  max-height: 12em;
-  padding: var(--space-2);
-  border-radius: var(--radius-control);
+  max-height: 12lh;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
   margin: 0;
   background: var(--sunken);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.85em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   white-space: pre-wrap;
 }
 
@@ -2277,46 +1721,31 @@ span.conversation-picture-box > img {
   margin-left: 0;
 }
 
-/* A subagent is a card of its own: its name, model and state on top, its
-   work inside. */
+/* A subagent is a card of its own: its name, model and state on top (the
+   one row), its work inside. */
 .conversation-subagent {
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-panel);
+  padding: var(--space-1);
   margin: var(--space-1) 0 var(--space-2);
-  background: var(--raised);
-}
-
-.conversation-subagent-summary {
-  display: flex;
-  align-items: baseline;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-panel);
-  gap: var(--space-2);
-  list-style: none;
-}
-
-.conversation-subagent-summary::after {
-  margin-left: auto;
 }
 
 .conversation-subagent-label {
-  font-weight: 600;
+  font-weight: var(--weight-medium);
 }
 
 .conversation-subagent-model {
-  padding: 0 0.5em;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--wash);
   color: var(--secondary);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.78em;
+  font-size: var(--text-caption);
 }
 
 .conversation-subagent-state {
-  color: var(--tertiary);
-  font-size: 0.85em;
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 :is(.conversation-subagent, .conversation-subagent-pane)[data-state="running"]
@@ -2335,15 +1764,14 @@ span.conversation-picture-box > img {
   max-width: min(85%, 60ch);
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-panel);
   color: var(--secondary);
 }
 
 .conversation-other-label {
   margin-bottom: var(--space-1);
-  color: var(--tertiary);
-  font-size: 0.8em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
 }
 
 .conversation-other-text {
@@ -2355,19 +1783,6 @@ span.conversation-picture-box > img {
   mask-image: linear-gradient(to bottom, black 70%, transparent);
 }
 
-.conversation-other-fold {
-  padding: 0 var(--space-1);
-  border: 0;
-  background: none;
-  color: var(--tertiary);
-  font: inherit;
-  font-size: 0.85em;
-}
-
-.conversation-other-fold:hover {
-  color: var(--primary);
-}
-
 /* The person's answer to the Agent's questions, in their bubble: each
    question quietly over what was chosen or written. */
 .conversation-answer + .conversation-answer {
@@ -2376,13 +1791,14 @@ span.conversation-picture-box > img {
 
 .conversation-answer-question {
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   white-space: normal;
 }
 
 .conversation-answer-header {
   margin-right: var(--space-1);
-  font-weight: 600;
+  font-weight: var(--weight-medium);
 }
 
 .conversation-answer-given {
@@ -2394,7 +1810,7 @@ span.conversation-picture-box > img {
 .conversation-answer-empty,
 .conversation-answer-notes {
   color: var(--secondary);
-  font-size: 0.9em;
+  font-size: var(--text-small);
 }
 
 /* The person's message on its way to the CLI: the same bubble, quieter,
@@ -2410,10 +1826,9 @@ span.conversation-picture-box > img {
 /* A call the CLI's own permission check refused: one quiet line in the
    danger ink, the CLI's whole account folded under it. */
 .conversation-tool-denial {
-  padding-left: var(--space-3);
-  margin-top: 2px;
-  color: color-mix(in srgb, var(--severity-error) 75%, var(--secondary));
-  font-size: 0.8em;
+  padding-left: var(--space-5);
+  color: var(--severity-error);
+  font-size: var(--text-small);
 }
 
 .conversation-tool-denial-detail {
@@ -2427,16 +1842,17 @@ span.conversation-picture-box > img {
 .conversation-tool-background {
   overflow: hidden;
   min-width: 0;
-  padding-left: var(--space-3);
-  color: var(--tertiary);
-  font-size: 0.8em;
+  padding-left: var(--space-5);
+  color: var(--secondary);
+  font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .conversation-subagent-entries {
-  padding: var(--space-2) var(--space-3) var(--space-3);
+  padding: var(--space-2);
   border-top: 1px solid var(--line-soft);
+  margin-top: var(--space-1);
 }
 
 /* The indentation stops growing at the third level; deeper levels line up
@@ -2447,52 +1863,68 @@ span.conversation-picture-box > img {
 }
 
 .conversation-subagent-entries[data-indent="3"] .conversation-subagent {
-  border-right: 0;
-  border-left: 0;
-  border-radius: 0;
+  padding-right: 0;
+  padding-left: 0;
+  box-shadow: none;
 }
 
 .conversation-subagent-prompt {
   margin-bottom: var(--space-2);
   color: var(--secondary);
-  font-size: 0.92em;
   white-space: pre-wrap;
 }
 
-/* ---------------------------------------------------- Notices, turn ends */
-
+/* A notice is a line in the flow, never a band: a warning's or an error's
+   mark in its severity's colour and the words beside it, on the page's own
+   ground. */
 .conversation-notice {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-panel);
-  background: var(--wash);
-  color: var(--secondary);
-  font-size: 0.9em;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
 }
 
-.conversation-notice[data-level="warning"] {
-  background: color-mix(in srgb, var(--waiting) 10%, var(--surface));
-  color: var(--primary);
+.conversation-notice-mark {
+  display: inline-flex;
+  height: var(--leading);
+  flex: none;
+  align-items: center;
 }
 
-.conversation-notice[data-level="error"] {
-  background: color-mix(in srgb, var(--severity-error) 10%, var(--surface));
-  color: var(--primary);
+.conversation-notice-body {
+  min-width: 0;
+  flex: 1;
 }
 
 .conversation-notice-text {
   white-space: pre-wrap;
 }
 
+/* What the provider told the person, under DevHub's sentence, as it came:
+   quieter than the sentence, set in by the gap, with no rule beside it. */
+.conversation-notice-quoted {
+  padding: 0;
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 「詳細をコピー」 (`mac-button`, small, quiet): hung on the sentence's leading
+   edge, under it. */
+.conversation-notice-copy {
+  margin: var(--space-1) 0 0 calc(-1 * var(--space-2));
+}
+
 /* The refused partial answer a model switch took back: out of the flow,
    drawn as it stood behind its fold, quieter than the answer that replaced
    it. */
 .conversation-notice-folded > summary {
-  color: var(--tertiary);
-  font-size: 0.9em;
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 .conversation-notice-folded > summary:hover {
-  color: var(--secondary);
+  color: var(--primary);
 }
 
 .conversation-notice-folded-entries {
@@ -2503,15 +1935,12 @@ span.conversation-picture-box > img {
 
 /* What the CLI reports beside the conversation — a push it made, an event
    DevHub has no words for, a retry — is one quiet line, whatever it reports:
-   the faintest ink, smaller than a tool row, no box, close to what comes
-   before it. What it was is behind its fold. Warnings and errors keep their
-   weight. */
+   the quiet ink, a size under the prose, close to what comes before it.
+   What it was is behind its fold. */
 .conversation-notice[data-level="info"] {
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--tertiary);
-  font-size: 0.8em;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
 }
 
 .conversation-entry
@@ -2524,30 +1953,11 @@ span.conversation-picture-box > img {
   margin-top: var(--space-1);
 }
 
-.conversation-notice[data-level="info"] .conversation-notice-raw > summary {
-  font-size: 1em;
-}
-
 /* What DevHub will do about the usage limit the conversation stopped at
    (`LimitResumeView`): a notice line like the others, with its one button
    after the words. */
 .conversation-entry[data-kind="limit-resume"] > .conversation-notice {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.conversation-notice-action {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--secondary);
-  font: inherit;
-  text-decoration: underline;
-}
-
-.conversation-notice-action:hover {
-  color: var(--primary);
+  align-items: center;
 }
 
 /* A turn that did not complete: its outcome on a rule, and why under it. A
@@ -2556,7 +1966,8 @@ span.conversation-picture-box > img {
   display: flex;
   flex-direction: column;
   align-items: center;
-  font-size: 0.75em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
 }
 
 .conversation-turn-end-facts {
@@ -2568,7 +1979,7 @@ span.conversation-picture-box > img {
 
 .conversation-turn-end-facts::before,
 .conversation-turn-end-facts::after {
-  height: 1px;
+  height: var(--hairline);
   flex: 1;
   background: var(--line-soft);
   content: "";
@@ -2579,7 +1990,7 @@ span.conversation-picture-box > img {
 }
 
 .conversation-turn-end[data-outcome="interrupted"] {
-  color: var(--waiting);
+  color: var(--status-working);
 }
 
 .conversation-turn-end-detail {
@@ -2594,27 +2005,24 @@ span.conversation-picture-box > img {
    controls are the conversation's small ones — options as rows of a list,
    as DevHub's pickers draw them, and the answers as the small buttons of an
    inline confirmation (`.conversation-confirm`), at the trailing end. */
-/* A card whose edge is the waiting colour: the one thing in the transcript
-   that is waiting on the person, faintly tinted with it. It is drawn inside
-   its entry, and an entry contains its own paint (`content-visibility`), so
-   a shadow cast past it would be cut off at the entry's edges: in the
-   transcript a card's ring is drawn inward and nothing is cast. */
-.conversation-request {
-  --request-edge: color-mix(in srgb, var(--status-waiting) 45%, var(--edge));
-
-  padding: var(--space-3);
-  border-radius: var(--radius-card);
-  margin-top: var(--space-2);
-  background: color-mix(in srgb, var(--status-waiting) 4%, var(--raised));
-  box-shadow:
-    inset 0 0 0 1px var(--request-edge),
-    inset 0 1px 0 var(--edge-highlight);
+/* The card (`docs/design-language.md`, "Agent conversation"): what stands
+   in the flow as a thing of its own (a question or a permission, a
+   workflow, a subagent, a message the person did not send) is ringed by
+   the line, inward (an entry contains its own paint, so nothing is cast),
+   on the page's ground. One ring: what a card is waiting on is said by
+   its mark and words, never by its edge. */
+.conversation-request,
+.conversation-workflow,
+.conversation-subagent,
+.conversation-other,
+.conversation-checklist {
+  border-radius: var(--radius-large);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
-@media (prefers-contrast: more) {
-  .conversation-request {
-    --request-edge: var(--status-waiting);
-  }
+.conversation-request {
+  padding: var(--space-3);
+  margin-top: var(--space-2);
 }
 
 .conversation-request-eyebrow {
@@ -2622,21 +2030,26 @@ span.conversation-picture-box > img {
   align-items: center;
   margin-bottom: var(--space-1);
   color: var(--status-waiting);
-  font-size: 0.85em;
-  font-weight: 600;
-  gap: 0.45em;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  gap: var(--space-2);
 }
 
 /* A dot that breathes while the card waits. */
 .conversation-request-eyebrow::before,
-.conversation-waiting-mark {
-  width: 0.5em;
-  height: 0.5em;
+.conversation-waiting-mark,
+.conversation-activity-waiting {
+  width: var(--space-2);
+  height: var(--space-2);
   flex: none;
-  border-radius: 50%;
-  animation: conversation-breathe 1.6s var(--ease-standard) infinite;
+  border-radius: var(--radius-pill);
   background: var(--status-waiting);
   content: "";
+}
+
+.conversation-request-eyebrow::before,
+.conversation-waiting-mark {
+  animation: conversation-breathe 1.6s var(--ease-standard) infinite;
 }
 
 @keyframes conversation-breathe {
@@ -2656,14 +2069,14 @@ span.conversation-picture-box > img {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.92em;
-  font-weight: 600;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
 }
 
 /* A known tool's request: what the call is for, as the sentence it is, over
    the exact thing it acts on (`toolRequest.ts`). */
 .conversation-request-heading {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
 
@@ -2671,7 +2084,6 @@ span.conversation-picture-box > img {
 .conversation-request-cwd {
   margin: var(--space-1) 0;
   color: var(--secondary);
-  font-size: 0.9em;
   overflow-wrap: anywhere;
 }
 
@@ -2698,14 +2110,9 @@ span.conversation-picture-box > img {
   /* Scrolled to its end, a wheel stops there: the transcript behind it does
      not take the rest of the gesture. */
   overscroll-behavior: contain;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   margin-top: var(--space-2);
   background: var(--sunken);
-}
-
-.conversation-request-scroll:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
 }
 
 .conversation-request-scroll > :is(pre, .conversation-diff) {
@@ -2722,69 +2129,20 @@ span.conversation-picture-box > img {
 .conversation-request-choices {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: flex-end;
-  margin-top: var(--space-1);
-  font-size: 0.85em;
-  gap: var(--space-1);
-  line-height: 1.4;
+  margin-top: var(--space-3);
+  gap: var(--space-2);
 }
 
-/* The answers' room is their own, not the space between them: a half of the
-   old 8px gap and margin went into each side's padding (3px 12px became
-   5px 14px), so a button is 4px taller and wider to press and the row takes
-   the same room. The gap left is 4px: the 2px focus ring, 1px out, still
-   clears the next button. */
+/* An answer is the one button (`mac-button`), the answer Return gives the
+   primary one. All it adds is that a long one (an "Always allow" rule that
+   carries a command) gives way to the card's width and wraps its words. */
 .conversation-request-choice {
-  display: inline-flex;
   min-width: 0;
   max-width: 100%;
   flex: 0 1 auto;
-  align-items: center;
-  padding: calc(var(--space-1) + var(--space-1) / 2)
-    calc(var(--space-3) + var(--space-1) / 2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  box-shadow: 0 0 0 1px var(--line);
-  color: var(--primary);
-  font: inherit;
-  gap: 0.4em;
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-spring);
-}
-
-.conversation-request-choice:active:not(:disabled) {
-  transform: scale(0.96);
-}
-
-.conversation-request-choice:hover:not(:disabled) {
-  background: var(--wash);
-}
-
-/* One answer filled, the rest outlined: the filled one is what Return and
-   1 press, the answer that goes ahead as asked. Two filled buttons side by
-   side ("Allow once", "Always allow …") left the default unsaid. A refusal
-   is outlined and in the text colour like any other answer: it is the safe
-   answer, and the danger colour would say otherwise. */
-.conversation-request-choice[data-primary] {
-  background: var(--accent);
-  box-shadow: none;
-  color: var(--accent-ink);
-}
-
-.conversation-request-choice[data-primary]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, var(--primary));
-}
-
-.conversation-request-choice:disabled {
-  opacity: 0.5;
-}
-
-.conversation-request-choice:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+  white-space: normal;
 }
 
 .conversation-request-label {
@@ -2793,37 +2151,11 @@ span.conversation-picture-box > img {
   text-align: start;
 }
 
-.conversation-request-key {
-  flex: none;
-  opacity: 0.6;
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  font-size: 0.9em;
-}
-
-.conversation-request:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
 .conversation-request-text textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 2px var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  margin-top: var(--space-1);
-  background: var(--surface);
-  color: var(--primary);
-  font: inherit;
-  font-size: 0.92em;
+  margin-top: var(--space-2);
   resize: vertical;
-}
-
-.conversation-request-text textarea:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
 }
 
 /* An elicitation's page to visit, and its form: each field a small caption
@@ -2831,7 +2163,6 @@ span.conversation-picture-box > img {
    wrong with it under it in the danger colour. */
 .conversation-request-url {
   margin: var(--space-1) 0;
-  font-size: 0.9em;
   overflow-wrap: anywhere;
 }
 
@@ -2847,23 +2178,7 @@ span.conversation-picture-box > img {
 
 .conversation-form-input {
   box-sizing: border-box;
-  padding: 2px var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
   margin-top: var(--space-1);
-  background: var(--surface);
-  color: var(--primary);
-  font: inherit;
-  font-size: 0.92em;
-}
-
-.conversation-form-input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
-}
-
-.conversation-form-field[data-invalid] .conversation-form-input {
-  border-color: var(--severity-error);
 }
 
 .conversation-form-check {
@@ -2872,22 +2187,6 @@ span.conversation-picture-box > img {
   gap: var(--space-2);
 }
 
-.conversation-form-description,
-.conversation-form-problem {
-  margin: 2px 0 0;
-  font-size: 0.85em;
-}
-
-.conversation-form-description {
-  color: var(--secondary);
-}
-
-.conversation-form-problem {
-  color: var(--severity-error);
-}
-
-/* A question: its header a chip over its words, then its options. Questions
-   after the first sit under a hairline, each with its place in the set. */
 .conversation-question {
   min-width: 0;
   padding: 0;
@@ -2911,38 +2210,27 @@ span.conversation-picture-box > img {
   gap: var(--space-2);
 }
 
-.conversation-question-header {
-  display: inline-block;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  font-size: 0.78em;
-  font-weight: 600;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
+/* A question: its header a badge (`mac-badge`) over its words, then its
+   options. Questions after the first sit under a soft divider, each with
+   its place in the set. */
 
-/* An elicitation field's caption stays a plain caption. */
-.conversation-form-field .conversation-question-header {
+/* An elicitation field's caption. */
+.conversation-form-label {
   padding: 0;
-  border-radius: 0;
-  background: none;
   color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 .conversation-question-step {
   margin-left: auto;
-  color: var(--tertiary);
-  font-size: 0.8em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .conversation-question-words {
   margin: 0 0 var(--space-2);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
 
@@ -2950,103 +2238,42 @@ span.conversation-picture-box > img {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: var(--space-1);
+  gap: 2px;
 }
 
-/* An option is a selectable row: the whole row is the target, a radio or
-   checkbox mark on its left, its label over a quiet description. The pointer
-   washes it; a chosen one takes an accent border over an accent tint. */
-.conversation-question-option,
-.conversation-question-other-row {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  gap: var(--space-2);
-  transition:
-    background-color var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease);
+.conversation-question-options:has(.conversation-question-description)
+  > :is(.conversation-question-option, .conversation-question-other-row) {
+  min-height: var(--row-height-double);
 }
 
-label.conversation-question-option:hover,
-.conversation-question-option[data-shown] {
-  border-color: var(--line);
-  background: var(--wash);
+/* The option whose preview is shown beside the list is the selected one. */
+.conversation-question-option[data-shown]:not([data-current]) {
+  background: var(--selection);
 }
 
-.conversation-question-option[data-picked],
-.conversation-question-other-row[data-filled] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-}
-
-/* The radio or checkbox is there for the keyboard; the row shows its state. */
+/* The radio or checkbox is there for the keyboard, and the row shows its
+   state: the control lies over the whole row with nothing drawn of its own,
+   so the focus mark it takes (the one `:focus-visible` rule) is the row's
+   edge. */
 .conversation-question-control {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   margin: 0;
-  opacity: 0;
+  appearance: none;
+  border-radius: inherit;
   pointer-events: none;
 }
 
-.conversation-question-option:has(.conversation-question-control:focus-visible),
-.conversation-question-other-row:has(
-  .conversation-question-other:focus-visible
-) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* The mark: a ring for one of many, a box for any of many, filled with the
-   accent and its check when chosen. It is centred on the label's first line,
-   from that line's own height: `--question-line` is registered as a length,
-   so `1lh` is resolved on the row, in the label's font, and not in the mark's
-   9px one (which put the ring 2px above the line's middle). */
-@property --question-line {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 0px;
-}
-
-.conversation-question-option,
-.conversation-question-other-row {
-  --question-line: 1lh;
-}
-
+/* At a chosen row's end: the check a menu's chosen row has. */
 .conversation-question-mark {
   display: inline-flex;
+  width: var(--icon-size);
   flex: none;
-  align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--tertiary);
-  border-radius: 50%;
-  margin-top: calc((var(--question-line) - var(--space-3)) / 2);
-  color: var(--accent-ink);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  line-height: 1;
-  transition:
-    background-color var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease);
-}
-
-[data-kind="checkbox"] > .conversation-question-mark {
-  border-radius: var(--radius-tag);
-}
-
-.conversation-question-option[data-picked] .conversation-question-mark,
-.conversation-question-other-row[data-filled] .conversation-question-mark {
-  border-color: var(--accent);
-  background: var(--accent);
+  margin-left: auto;
+  color: var(--accent);
 }
 
 .conversation-question-text {
@@ -3054,7 +2281,6 @@ label.conversation-question-option:hover,
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  gap: 1px;
 }
 
 .conversation-question-label {
@@ -3063,7 +2289,8 @@ label.conversation-question-option:hover,
 
 .conversation-question-description {
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
 
@@ -3078,7 +2305,6 @@ label.conversation-question-option:hover,
   color: var(--primary);
   field-sizing: content;
   font: inherit;
-  outline: none;
   resize: none;
 }
 
@@ -3089,7 +2315,7 @@ label.conversation-question-option:hover,
 .conversation-question-note {
   margin: var(--space-1) 0 0;
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
 }
 
 /* The options run the card's width, so their right edge is the one the
@@ -3116,16 +2342,16 @@ label.conversation-question-option:hover,
    the box rather than growing the card. */
 .conversation-question-preview {
   min-width: 0;
-  max-height: 22em;
+  max-height: 22lh;
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-medium);
   background: var(--sunken);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.85em;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
   overflow: auto;
 }
 
@@ -3139,15 +2365,10 @@ label.conversation-question-option:hover,
 
 .conversation-question-no-preview {
   margin: 0;
-  color: var(--tertiary);
+  color: var(--secondary);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation-question-option,
-  .conversation-question-other-row,
-  .conversation-question-mark {
-    transition: none;
-  }
 }
 
 /* An answered call's questions, in its fold for reference. */
@@ -3165,112 +2386,42 @@ label.conversation-question-option:hover,
    (the person, a find match, a Clip closing): "New output" if some arrived
    since, "Latest" otherwise. */
 
-/* A row of its own under the transcript (elevation 2), centred, above the
-   dock's fade: the transcript is that much shorter while it shows, so it
-   never covers a line. It pops in when the transcript stops following. */
+/* A row of its own under the transcript, centred: the transcript is that
+   much shorter while it shows, so it lies over no line. A chip
+   (`mac-button`, small) that pops in when the transcript stops following. */
 .conversation-latest {
-  position: relative;
-  z-index: var(--z-raised);
-  display: flex;
-  width: fit-content;
-  flex: none;
-  align-items: center;
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-pill);
-  margin: var(--space-2) auto calc(var(--dock-overlap) + var(--space-1));
-  backdrop-filter: var(--material-blur);
-  background: var(--material-float);
-  box-shadow: var(--elevation-2);
-  color: var(--primary);
-  font: inherit;
-  font-size: 0.85em;
-  gap: var(--space-1);
+  align-self: center;
+  margin: var(--space-1) 0;
   transform-origin: 50% 100%;
   animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
-  transition: transform var(--motion-fast) var(--ease-spring);
-}
-
-.conversation-latest:hover {
-  background: color-mix(in srgb, var(--primary) 4%, var(--raised));
-}
-
-.conversation-latest:active {
-  transform: scale(0.95);
-}
-
-.conversation-latest:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
 }
 
 /* ------------------------------------------------------------- Composer */
 
 /* What stands on the composer: requests waiting, and the composer itself.
-   It floats over the transcript's last `--dock-overlap`, which fades out
-   under it, so the conversation reads as going on beneath the box rather
-   than stopping at a rule. Only its own controls take the pointer. */
+   It is in the flow under the transcript: nothing lies over the
+   conversation's text (`docs/design-language.md`, "Agent conversation"). */
 .conversation-dock {
   position: relative;
-  flex: none;
-  pointer-events: none;
-}
-
-.conversation-dock > * {
-  pointer-events: auto;
-}
-
-.conversation-body + .conversation-dock {
-  padding-top: var(--dock-overlap);
-  margin-top: calc(-1 * var(--dock-overlap));
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--surface) 0%, transparent),
-    var(--surface) var(--dock-overlap)
-  );
-}
-
-/* Requests waiting: a small floating chip over the composer, its dot
-   breathing in the waiting colour; it pops in when the first one arrives. */
-.conversation-waiting {
   display: flex;
-  width: fit-content;
-  max-width: calc(100% - 2 * var(--conversation-gutter));
   flex: none;
-  align-items: center;
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-pill);
-  margin: 0 auto var(--space-2);
-  backdrop-filter: var(--material-blur);
-  background: var(--material-float);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--status-waiting) 45%, var(--edge)),
-    var(--elevation-2-shadow);
-  color: var(--primary);
-  font: inherit;
-  font-size: 0.85em;
+  flex-direction: column;
+}
+
+/* Requests waiting: a chip (`mac-button`, small) in a row of its own over
+   the composer, its dot breathing in the waiting colour; it pops in when
+   the first one arrives. */
+.conversation-waiting {
+  max-width: calc(100% - 2 * var(--gutter));
+  align-self: center;
+  margin: var(--space-2) 0;
   gap: var(--space-2);
   transform-origin: 50% 100%;
   animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
-  transition: transform var(--motion-fast) var(--ease-spring);
-}
-
-.conversation-waiting:hover {
-  background: color-mix(in srgb, var(--status-waiting) 8%, var(--raised));
-}
-
-.conversation-waiting:active {
-  transform: scale(0.96);
 }
 
 .conversation-waiting svg {
   color: var(--secondary);
-}
-
-.conversation-waiting:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
 }
 
 /* The message a rewind would go back to before, while Rewind asks. */
@@ -3284,58 +2435,18 @@ label.conversation-question-option:hover,
 .conversation-confirm {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: flex-end;
   max-width: 100%;
   margin-top: var(--space-1);
   color: var(--secondary);
-  font-size: 0.85em;
+  font-size: var(--text-small);
   gap: var(--space-2);
-  line-height: 1.4;
 }
 
 .conversation-confirm-note {
   flex: 1 1 16em;
   min-width: 0;
-}
-
-:is(
-  .conversation-confirm-go,
-  .conversation-confirm-cancel,
-  .conversation-pending-footer button
-) {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding: 2px var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  color: var(--primary);
-  font: inherit;
-  gap: 0.4em;
-}
-
-:is(
-    .conversation-confirm-go,
-    .conversation-confirm-cancel,
-    .conversation-pending-footer button
-  ):hover:not(:disabled) {
-  background: var(--wash);
-}
-
-:is(
-  .conversation-confirm-go,
-  .conversation-confirm-cancel,
-  .conversation-pending-footer button,
-  .conversation-subagent-message-send
-):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-.conversation-pending-footer button:disabled {
-  opacity: 0.5;
 }
 
 /* The transcript's last lines: the person's messages DevHub holds, oldest
@@ -3349,8 +2460,7 @@ label.conversation-question-option:hover,
   list-style: none;
 }
 
-/* A queued message: the person's own bubble, not yet solid — a wash and a
-   dashed edge where a sent one is filled — under one quiet line that says it
+/* A queued message: the person's own well in the quiet ink, under one quiet line that says it
    waits and where. Its controls are icons beside the bubble that come up
    when it is pointed at or has the keyboard. It rises in at the end of the
    transcript, over the composer it was sent from. */
@@ -3366,9 +2476,10 @@ label.conversation-question-option:hover,
   max-width: 100%;
   align-items: center;
   margin-bottom: 2px;
-  color: var(--tertiary);
-  font-size: 0.75em;
-  gap: 0.4em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  gap: var(--space-1);
 }
 
 .conversation-pending-label svg {
@@ -3421,18 +2532,18 @@ label.conversation-question-option:hover,
 }
 
 .conversation-pending-item .conversation-clip-toggle {
-  display: block;
+  display: flex;
   margin: var(--space-1) 0 0 auto;
 }
 
+/* A message not yet sent is the person's well in the quiet ink; one that
+   failed to send, in the error's. */
 .conversation-pending-item:not([data-editing]) .conversation-user-text {
-  border: 1px dashed var(--line-strong);
-  background: color-mix(in srgb, var(--primary) 3%, transparent);
   color: var(--secondary);
 }
 
 .conversation-pending-item[data-failed] .conversation-user-text {
-  border-color: color-mix(in srgb, var(--status-error) 60%, transparent);
+  color: var(--status-error);
 }
 
 .conversation-pending-actions {
@@ -3449,81 +2560,25 @@ label.conversation-question-option:hover,
   opacity: 1;
 }
 
-.conversation-pending-actions button {
-  display: inline-flex;
-  width: 1.9em;
-  height: 1.9em;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--tertiary);
-  font: inherit;
-  font-size: 0.85em;
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-spring);
-}
-
-.conversation-pending-actions button:hover:not(:disabled) {
-  background: var(--wash-strong);
-  color: var(--primary);
-}
-
-.conversation-pending-actions button:active:not(:disabled) {
-  transform: scale(0.88);
-}
-
-.conversation-pending-actions button:disabled {
-  opacity: 0.4;
-}
-
-.conversation-pending-actions button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* Room to change a message in place: it grows with its text as the
-   composer's field does, from three lines up to the composer's own limit. */
+/* Room to change a message in place (the field at a panel's size): it grows
+   with its text as the composer's field does, from three lines up to the
+   composer's own limit. */
 .conversation-pending-input {
   field-sizing: content;
   width: 100%;
-  min-height: calc(3lh + 2 * var(--space-2));
+  min-height: calc(3lh + 2 * var(--space-3));
   max-height: 40vh;
   box-sizing: border-box;
-  padding: var(--space-2) var(--space-3);
   resize: none;
-  border: 0;
-  border-radius: 1.1em 1.1em 0.35em 1.1em;
-  background: var(--raised);
-  box-shadow: var(--focus-edge);
-  color: var(--primary);
-  font: inherit;
-  line-height: 1.55;
-  outline: none;
 }
 
 .conversation-pending-footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: flex-end;
   margin-top: var(--space-2);
-  font-size: 0.85em;
   gap: var(--space-2);
-}
-
-.conversation-pending-footer .conversation-pending-save {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.conversation-pending-footer .conversation-pending-save:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, var(--primary));
 }
 
 /* Under a subagent's work: words for it alone. */
@@ -3531,7 +2586,7 @@ label.conversation-question-option:hover,
   display: flex;
   align-items: flex-end;
   margin-top: var(--space-2);
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 /* In a subagent's own pane, it stays under the scrolling transcript. */
@@ -3547,9 +2602,9 @@ label.conversation-question-option:hover,
 .conversation-subagent-pane[data-place="maximized"]
   > .conversation-subagent-message {
   width: 100%;
-  max-width: calc(var(--conversation-measure) + 2 * var(--conversation-gutter));
+  max-width: calc(var(--measure) + 2 * var(--gutter));
   box-sizing: border-box;
-  padding: var(--space-2) var(--conversation-gutter);
+  padding: var(--space-2) var(--gutter);
   margin: 0 auto;
 }
 
@@ -3557,74 +2612,52 @@ label.conversation-question-option:hover,
   flex: 1;
   min-width: 0;
   box-sizing: border-box;
+  padding: 1px var(--space-2);
   resize: vertical;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  color: var(--primary);
-  font: inherit;
 }
 
-.conversation-subagent-message-send {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--secondary);
-}
-
-.conversation-subagent-message-send:disabled {
-  opacity: 0.5;
-}
-
-/* Docked under the transcript, in the same column, floating over its last
-   lines (`.conversation-dock`). */
+/* Docked under the transcript, in the same column. */
 .conversation-composer {
   position: relative;
   width: 100%;
-  max-width: calc(var(--conversation-measure) + 2 * var(--conversation-gutter));
+  max-width: calc(var(--measure) + 2 * var(--gutter));
   box-sizing: border-box;
   flex: none;
-  padding: 0 var(--conversation-gutter) var(--space-4);
+  padding: 0 var(--gutter) var(--space-3);
   margin: 0 auto;
 }
 
-/* The box is a resting card (elevation 1) with no border of its own: its
-   edge is the elevation's ring. With the keyboard only that ring changes,
-   to a quiet accent hairline (`--focus-edge`): the box does not move, glow
-   or change colour — which field has the keyboard is all there is to say. */
+/* The box is the field at a panel's size (`docs/design-language.md`,
+   "Composer"): the well and its quiet edge, and with the keyboard the
+   field's focus edge. It does not move or glow. */
 .conversation-composer-box {
+  --ground: var(--field);
+
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: var(--space-2) var(--space-2) var(--space-1) var(--space-3);
-  border-radius: 1.1em;
-  background: var(--raised);
-  box-shadow: var(--elevation-1);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-radius: var(--radius-large);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
   cursor: text;
-  transition:
-    background-color var(--motion-base) var(--ease-standard),
-    box-shadow var(--motion-base) var(--ease-standard);
+  transition: background-color var(--motion-base) var(--ease-standard);
 }
 
-/* The transcript's last line while a turn runs, as the CLI draws it: after
-   the newest entry, in the history's own flow, quiet and small. Three dots
-   ripple while the Agent works; asking for permission they stand still in
-   the waiting colour, because the Agent is not working then, the person is
-   being waited on. A new phase's words fade in; at the end of the turn the
-   line lets go quickly. */
+/* The transcript's last line while a turn runs: after the newest entry, in
+   the history's own flow. Working is the spinner and one phrase at the
+   small size (`docs/design-language.md`, "Working"); asking for permission
+   it is the waiting colour's dot, because the Agent is not working then,
+   the person is being waited on. A new phase's words fade in; at the end
+   of the turn the line lets go quickly. */
 .conversation-activity {
   display: flex;
+  height: var(--leading);
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-3);
-  color: var(--tertiary);
-  font-size: 0.85em;
-  line-height: 1.6;
+  color: var(--secondary);
+  font-size: var(--text-small);
   user-select: none;
   white-space: nowrap;
   transition:
@@ -3635,10 +2668,8 @@ label.conversation-question-option:hover,
 /* The line's room while no turn runs: as tall as the line, so its coming
    and going changes nothing about the transcript's length. */
 .conversation-activity-slot {
-  height: 1lh;
+  height: var(--leading);
   margin-top: var(--space-3);
-  font-size: 0.85em;
-  line-height: 1.6;
 }
 
 .conversation-transcript[data-settled] > .conversation-activity {
@@ -3656,51 +2687,8 @@ label.conversation-question-option:hover,
   text-overflow: ellipsis;
 }
 
-.conversation-activity-dots {
-  display: inline-flex;
-  gap: var(--space-1);
-}
-
-.conversation-activity-dots span {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--secondary);
-  animation: conversation-activity-ripple 1.2s var(--ease-standard) infinite;
-}
-
-.conversation-activity-dots span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-
-.conversation-activity-dots span:nth-child(3) {
-  animation-delay: 0.3s;
-}
-
-.conversation-activity[data-phase="permission"]
-  .conversation-activity-dots
-  span {
-  animation: none;
-  background: var(--status-waiting);
-}
-
 .conversation-activity-label {
-  color: var(--secondary);
   animation: conversation-fade-in var(--motion-base) var(--ease-enter);
-}
-
-@keyframes conversation-activity-ripple {
-  0%,
-  60%,
-  100% {
-    opacity: 0.3;
-    transform: none;
-  }
-
-  30% {
-    opacity: 1;
-    transform: translateY(calc(var(--motion-rise) / -2));
-  }
 }
 
 /* Motion: how state changes in the conversation are shown, in the terms of
@@ -3779,15 +2767,6 @@ label.conversation-question-option:hover,
   }
 }
 
-/* A call that finishes while it is new says so with its mark: the tick or
-   cross springs in where the spinner was. Only on fresh entries, so a
-   transcript being loaded does not set off a thousand of them. */
-.conversation-transcript[data-settled]
-  .conversation-entry[data-fresh]
-  .conversation-tool-mark:not([data-status="running"])::before {
-  animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
-}
-
 /* Disclosures open and close to their height rather than snapping: the
    thinking block, a tool's details, a denial, a notice's raw text, an
    image. Closed, the content leaves layout as before (`content-visibility`
@@ -3815,14 +2794,9 @@ label.conversation-question-option:hover,
    so what arrives only fades. What is left to turn off here is what loops,
    and a disclosure's height, which is movement too. */
 @media (prefers-reduced-motion: reduce) {
-  .conversation-activity-dots span,
   .conversation-request-eyebrow::before,
   .conversation-waiting-mark {
     animation: none;
-  }
-
-  .conversation-activity-dots span {
-    opacity: 0.6;
   }
 
   .conversation-transcript details::details-content {
@@ -3843,9 +2817,9 @@ label.conversation-question-option:hover,
 .conversation-footer-row {
   display: flex;
   /* The row's room is kept before the context readout or a background task
-     has anything to say (a line of their 0.75em text), so their arriving
-     after the first reply does not lift the composer. */
-  min-height: calc(0.75 * 1lh);
+     has anything to say, so their arriving after the first reply does not
+     lift the composer. */
+  min-height: var(--leading-tight);
   align-items: center;
   gap: var(--space-3);
 }
@@ -3857,35 +2831,30 @@ label.conversation-question-option:hover,
   min-width: 0;
   max-width: 100%;
   flex: 0 1 auto;
-  color: var(--tertiary);
-  font-size: 0.75em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
   align-items: center;
   padding: 0;
   border: 0;
   background: none;
   font-family: inherit;
-  gap: 0.4em;
+  gap: var(--space-1);
   text-align: left;
   user-select: none;
 }
 
 .conversation-background-toggle:hover,
 .conversation-background-toggle[aria-expanded="true"] {
-  color: var(--secondary);
-}
-
-.conversation-background-toggle svg {
-  width: 1em;
-  height: 1em;
-  flex: none;
+  color: var(--primary);
 }
 
 /* The Sidebar's background ink, as a still dot: something is going on. */
 .conversation-background-mark {
-  width: 0.5em;
-  height: 0.5em;
+  width: var(--space-2);
+  height: var(--space-2);
   flex: none;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--status-background);
 }
 
@@ -3907,23 +2876,22 @@ label.conversation-question-option:hover,
 .conversation-background-list {
   overflow: auto;
   scrollbar-gutter: stable;
-  max-height: 10em;
+  max-height: 10lh;
   padding: 0;
   margin: var(--space-1) 0 0;
-  color: var(--tertiary);
-  font-size: 0.75em;
+  color: var(--secondary);
+  font-size: var(--text-caption);
   list-style: none;
 }
 
 .conversation-background-line {
   display: flex;
   width: 100%;
+  min-height: var(--control-height-small);
   box-sizing: border-box;
   align-items: center;
-  padding: 2px var(--space-1);
-  border: 0;
-  border-radius: var(--radius-row);
-  background: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
   color: var(--secondary);
   font: inherit;
   gap: var(--space-2);
@@ -3942,53 +2910,10 @@ label.conversation-question-option:hover,
   flex: 1 1 auto;
 }
 
-.conversation-background-stop {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  border: 0;
-  border-radius: var(--radius-row);
-  background: none;
-  color: var(--tertiary);
-}
-
-.conversation-background-stop svg {
-  width: 1em;
-  height: 1em;
-}
-
-.conversation-background-stop:hover:not(:disabled) {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.conversation-background-stop:disabled {
-  opacity: 0.4;
-}
-
-.conversation-background-stop:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
 /* Stop asking once more, under the task, in the list's own size. */
 .conversation-background-task > .conversation-confirm {
   margin: 2px 0 var(--space-1);
   padding: 0 var(--space-1);
-  font-size: inherit;
-}
-
-button.conversation-background-line:hover {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.conversation-background-toggle:focus-visible,
-.conversation-background-line:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
 }
 
 .conversation-background-title {
@@ -4002,7 +2927,7 @@ button.conversation-background-line:hover {
 .conversation-background-kind,
 .conversation-background-elapsed {
   flex: none;
-  color: var(--tertiary);
+  color: var(--secondary);
 }
 
 .conversation-background-elapsed {
@@ -4012,27 +2937,28 @@ button.conversation-background-line:hover {
 }
 
 /* How full the context is, beside it: quiet type and a thin meter, coloured
-   only near the end (`usageLevel.ts`). */
+   only near the end, in the usage ink (`shell.css`, `--usage-ink`). */
 .conversation-context {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   margin-left: auto;
   flex: none;
-  color: var(--tertiary);
-  font-size: 0.75em;
+  color: var(--usage-ink, var(--secondary));
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
   font-variant-numeric: tabular-nums;
-  gap: 0.5em;
+  gap: var(--space-2);
   user-select: none;
 }
 
 .conversation-context-meter {
   position: relative;
   overflow: hidden;
-  width: 3em;
-  height: 3px;
+  width: var(--space-8);
+  height: var(--space-1);
   flex: none;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--wash-strong);
 }
 
@@ -4041,30 +2967,17 @@ button.conversation-background-line:hover {
   inset: 0 auto 0 0;
   width: var(--context-fill);
   border-radius: inherit;
-  background: var(--secondary);
+  background: var(--usage-ink, var(--secondary));
   content: "";
 }
 
-.conversation-context[data-level="near"] {
-  color: var(--waiting);
-}
-
-.conversation-context[data-level="at"] {
-  color: var(--severity-error);
-}
-
-.conversation-context:not([data-level="calm"])
-  .conversation-context-meter::after {
-  background: currentcolor;
-}
-
 .conversation-composer-box:focus-within {
-  box-shadow: var(--focus-edge), var(--elevation-1-shadow);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .conversation-composer-box[data-disabled] {
-  background: var(--wash);
-  box-shadow: 0 0 0 1px var(--line-soft);
+  background: var(--field-disabled);
 }
 
 /* The field is as tall as what is in it, from one line up to 40% of the
@@ -4073,15 +2986,15 @@ button.conversation-background-line:hover {
    pooled pane mounted hidden read its placeholder as one character a line. */
 .conversation-composer-input {
   field-sizing: content;
-  min-height: 1.55em;
+  min-height: var(--leading);
   max-height: 40vh;
   box-sizing: border-box;
-  padding: 2px 0;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--primary);
   font: inherit;
-  line-height: 1.55;
+  line-height: var(--leading);
   outline: none;
   resize: none;
 }
@@ -4098,7 +3011,7 @@ button.conversation-background-line:hover {
    It changes no metric (no padding, border or weight), so the composer's
    mirror stays character for character under the field. */
 .conversation-skill {
-  border-radius: 0.3em;
+  border-radius: var(--radius-small);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent-ink);
@@ -4120,11 +3033,11 @@ button.conversation-background-line:hover {
   position: absolute;
   inset: 0;
   box-sizing: border-box;
-  padding: 2px 0;
+  padding: 0;
   overflow: hidden;
   color: transparent;
   font: inherit;
-  line-height: 1.55;
+  line-height: var(--leading);
   overflow-wrap: break-word;
   pointer-events: none;
   white-space: pre-wrap;
@@ -4139,8 +3052,8 @@ button.conversation-background-line:hover {
 .conversation-composer-toolbar {
   display: flex;
   align-items: center;
-  margin-top: var(--space-1);
-  gap: var(--space-2);
+  margin-top: var(--space-2);
+  gap: var(--space-1);
 }
 
 .conversation-composer-actions {
@@ -4154,127 +3067,28 @@ button.conversation-background-line:hover {
 /* Shown on the phone's page only (`web.css`): the window pastes and drops. */
 .conversation-attach-picture {
   display: none;
-  width: 2em;
-  height: 2em;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--secondary);
-  font: inherit;
 }
 
-.conversation-attach-picture:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-.conversation-send,
-.conversation-stop {
-  display: inline-flex;
-  width: 2em;
-  height: 2em;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  font: inherit;
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-spring);
-}
-
+/* Send is the one button with a glyph for its word: the primary one only
+   while there is something to send (`MessageBox.tsx`). */
 .conversation-send {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.conversation-send:disabled {
-  background: var(--wash-strong);
-  box-shadow: none;
-  color: var(--tertiary);
+  width: var(--control-height);
+  padding: 0;
 }
 
 .conversation-stop {
-  background: var(--primary);
-  color: var(--surface);
   animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
 }
 
-:is(.conversation-send, .conversation-stop):active:not(:disabled) {
-  transform: scale(0.9);
-}
-
-:is(.conversation-send, .conversation-stop):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* Dictation (`dictation.ts`): the microphone, as quiet as a picker until it
-   records. Recording is the one state that must be impossible to miss — the
-   microphone is open — so it is red and grows a halo with the level of what
-   it hears (`--dictation-level`, 0 to 1, set by the composer). Waiting on
-   the microphone or the transcript is a slow pulse of the same quiet button. */
-.conversation-dictation {
-  display: inline-flex;
-  width: 2em;
-  height: 2em;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--secondary);
-  font: inherit;
-}
-
-.conversation-dictation:hover:not(:disabled) {
-  background: var(--wash-strong);
-  color: var(--primary);
-}
-
-.conversation-dictation:disabled {
-  color: var(--tertiary);
-}
-
+/* Dictation (`dictation.ts`): the microphone, an icon button as quiet as
+   the rest of the bar until it records. Recording is the one state that
+   must be impossible to miss, since the microphone is open: the button is
+   in the error's colour on its wash, and what it hears is drawn behind the
+   words (`DictationWaveform.tsx`). Pressed and not live yet, it is on and
+   holds the spinner; waiting on the transcript is a slow pulse. */
 .conversation-dictation[data-phase="recording"] {
-  background: var(--severity-error);
-  box-shadow: 0 0 0 calc(var(--dictation-level, 0) * var(--space-2))
-    color-mix(in srgb, var(--severity-error) 35%, transparent);
-  color: var(--surface);
-  transition: box-shadow var(--motion-instant) linear;
-}
-
-/* Pressed and not live yet — the microphone opening, or the recogniser
-   starting while what is heard is kept: held down at once, an accent
-   spinner in place of the microphone (`data-waiting`). The recording look
-   comes when both are live. */
-.conversation-dictation[data-waiting] {
-  background: var(--wash-strong);
-  box-shadow: none;
-  color: var(--accent);
-}
-
-.conversation-dictation-spinner {
-  width: 1em;
-  height: 1em;
-  box-sizing: border-box;
-  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: conversation-dictation-spin calc(var(--motion-slower) * 2.5) linear
-    infinite;
-}
-
-@keyframes conversation-dictation-spin {
-  to {
-    transform: rotate(1turn);
-  }
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
 }
 
 .conversation-dictation[data-phase="transcribing"] {
@@ -4315,8 +3129,7 @@ button.conversation-background-line:hover {
 /* Under Reduce Motion the spinner stands still: a ring with its accent arc,
    busy without moving. */
 @media (prefers-reduced-motion: reduce) {
-  .conversation-dictation,
-  .conversation-dictation-spinner {
+  .conversation-dictation {
     animation: none !important;
     transition: none !important;
   }
@@ -4326,7 +3139,7 @@ button.conversation-background-line:hover {
    above: lighter and italic, as text that may still change. */
 .conversation-dictation-tentative {
   padding: 0 var(--space-1);
-  color: var(--tertiary);
+  color: var(--secondary);
   font-style: italic;
   overflow-wrap: anywhere;
 }
@@ -4335,57 +3148,26 @@ button.conversation-background-line:hover {
    and a retry when it failed. */
 .conversation-dictation-setup {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-1);
   color: var(--secondary);
-  font-size: 0.9em;
+  font-size: var(--text-small);
 }
 
 .conversation-dictation-setup[data-failed] {
   color: var(--severity-error);
 }
 
-.conversation-dictation-retry {
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-tag);
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-}
-
-.conversation-dictation-language {
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-tag);
-  background: transparent;
-  color: var(--tertiary);
-  font: inherit;
-  font-size: 0.85em;
-}
-
-.conversation-dictation-language:hover:not(:disabled) {
-  background: var(--wash-strong);
-  color: var(--secondary);
-}
-
-:is(.conversation-dictation, .conversation-dictation-language):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* The settings, as pickers in the toolbar: the value alone (the word is the
-   tooltip and the accessible name), with no box
-   until hovered. They are read at the size of what is typed above them —
-   the value is what the person checks before sending — and kept quiet by
-   ink, not by size. */
+/* The settings, as pickers in the composer's bar: quiet buttons
+   (`mac-button`) holding the value alone (the word is the tooltip and the
+   accessible name) and a chevron, a size under what is typed above them. */
 .conversation-settings {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  margin-left: calc(-1 * var(--space-2));
+  margin-left: calc(-1 * var(--space-1));
   gap: 2px;
 }
 
@@ -4405,63 +3187,32 @@ button.conversation-background-line:hover {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
+  min-height: var(--control-height);
+  flex: 0 1 auto;
   align-items: center;
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
-  color: var(--tertiary);
-  font: inherit;
-  gap: 0.3em;
-  line-height: 1.55;
-  transition: background-color var(--motion-fast) var(--ease-standard);
+  padding: 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-1);
 }
 
 .conversation-setting-value {
   min-width: 0;
   overflow: hidden;
   max-width: 14em;
-  color: var(--secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* The face shows the value alone: which setting it is, is the picker's
-   accessible name and its tooltip, and the word stays in the face for
-   both. So is why one cannot be changed. */
-.conversation-setting-label,
-.conversation-setting-note {
-  position: absolute;
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* Why a setting with nothing to choose from can't be changed, read beside it. */
-.conversation-setting-note {
-  color: var(--tertiary);
-  font-size: 0.85em;
 }
 
 /* The picker's arrow, a drawn chevron centred on the line (a text "▾" sat
    on the baseline, under the words' middle). */
 .conversation-setting-chevron {
   display: inline-flex;
-  font-size: 0.75em;
   transition: transform var(--motion-base) var(--ease-standard);
 }
 
 [aria-expanded="true"] > .conversation-setting-chevron {
   transform: rotate(180deg);
-}
-
-button.conversation-setting-face:not(:disabled):is(
-    :hover,
-    [aria-expanded="true"]
-  ) {
-  background: var(--wash);
 }
 
 /* A value the session has not named yet reads as a remark, not a value. */
@@ -4470,21 +3221,12 @@ button.conversation-setting-face:not(:disabled):is(
   font-style: italic;
 }
 
-button.conversation-setting-face:disabled {
-  opacity: 0.6;
-}
-
-button.conversation-setting-face:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* The open picker: DevHub's list rows in the panel the `/` command list is
-   drawn in, over the picker it opened from. */
+/* The open picker: the menu under its control (`mac-float` with the one
+   row), over the button it opened from. */
 .conversation-setting-menu {
   position: absolute;
   z-index: var(--z-menu);
-  bottom: calc(100% + var(--space-2));
+  bottom: calc(100% + var(--space-1));
   left: 0;
   display: flex;
   width: max-content;
@@ -4497,7 +3239,6 @@ button.conversation-setting-face:focus-visible {
 .conversation-setting-list {
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--space-1);
 }
 
 .conversation-setting-choice {
@@ -4542,23 +3283,19 @@ button.conversation-setting-face:focus-visible {
 .conversation-completions {
   position: absolute;
   z-index: var(--z-menu);
-  right: var(--conversation-gutter);
+  right: var(--gutter);
   bottom: calc(100% - var(--space-1));
-  left: var(--conversation-gutter);
+  left: var(--gutter);
   display: flex;
   flex-direction: column;
   max-height: 40vh;
 }
 
 /* The composer's popups — the `/` command list and an open setting picker —
-   are one panel: a popover (elevation 3) of the floating material, grown
-   from the edge it opens from. */
+   are the one float with a list (`mac-float`), grown from the edge each
+   opens from. */
 .conversation-completions,
 .conversation-setting-menu {
-  border-radius: var(--radius-panel);
-  backdrop-filter: var(--material-blur);
-  background: var(--material-float);
-  box-shadow: var(--elevation-3);
   animation: conversation-popover-in var(--motion-base) var(--ease-enter);
 }
 
@@ -4586,7 +3323,6 @@ button.conversation-setting-face:focus-visible {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -4626,12 +3362,11 @@ button.conversation-setting-face:focus-visible {
 /* KaTeX: colours come from the surrounding text, so both themes work. */
 .conversation-markdown .katex {
   color: inherit;
-  font-size: 1.05em;
 }
 .conversation-markdown .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  margin: 0.6em 0;
+  margin: var(--space-2) 0;
 }
 
 /* Arrivals that mount when they appear: a message queued to be sent (at the
@@ -4660,7 +3395,7 @@ button.conversation-setting-face:focus-visible {
   max-width: 100%;
   max-height: var(--picture-cap);
   vertical-align: middle;
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-small);
   box-shadow: 0 0 0 1px var(--line-soft);
   cursor: zoom-in;
 }
@@ -4689,12 +3424,27 @@ th .conversation-inline-image {
    name the keys go; and its column is narrow, so code is wrapped rather than
    scrolled sideways (a line is read, not panned to). */
 @media (pointer: coarse) {
-  .conversation-request-key {
-    display: none;
-  }
-
   .conversation-code pre {
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
+}
+
+/* Where the composer stands, for an Agent that has ended
+   (`EndedConversation.tsx`): the composer's box, saying it has ended and
+   that sending needs it resumed, with 「再開」 at its end. */
+.conversation-ended {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.conversation-ended-words {
+  flex: 1;
+  min-width: 0;
+  color: var(--secondary);
 }

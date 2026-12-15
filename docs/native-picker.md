@@ -11,7 +11,7 @@ commands are typed, and is the Editor's component). tmux's `choose-tree`/`choose
 `choose-session`/`find-window` in control mode, and DevHub's own questions
 (workspaces, themes, Agents, confirmations), use it. So do a
 page's questions (`QuickPickRequestWire`, `PickerView.ask`,
-`QuickPickSheet`): rows to choose from, answered with the index, or a line
+`QuickPick`): rows to choose from, answered with the index, or a line
 to type, answered with the text, -1 when cancelled; the Editor's file tree
 asks its create, rename and delete this way. So do the Editor's own
 pickers (files, buffers, live grep, symbols: `editor/page/picker/`, "One
@@ -33,10 +33,21 @@ and the Editor's pickers alike. Not lists that look alike: one component
 - **The search text** is a candidate's names, one per line (`searchText`):
   a folder is its path and what the Sidebar calls it, an Agent its name and
   its Workspace's. Each term matches the name it matches best.
+- **The English name** (`english`): a row whose label is DevHub's own
+  Japanese words (a command, an action, an answer of a quick pick) says
+  the same in English on its second line, before anything else the row
+  says there, and is matched by either. It is written where the row is
+  defined, once: a command's in `model/commands.ts`, an ex command's in its
+  `defineEx`, a quick pick row's on the wire (`QuickPickRowWire.english`).
+  A row whose label is data (a file, a branch, a title, an extension's
+  choice) has none. The command line's menu names a command by its id; its
+  details say the title and the English name under it, and what is typed
+  matches the id, the title and the English name alike. A test
+  (`editor/page/englishNames.test.ts`) refuses a definition without one.
 - **The order** (`model/picker.ts`): the score, then a checkout before a
   worktree of it, then the shorter text, then the order given; nothing
   typed keeps the order given (a worktree after the checkouts). Pinned rows
-  (what one can *do*) lead while nothing is typed and trail once something
+  (what one can _do_) lead while nothing is typed and trail once something
   is; a row naming something open (`open`) leads everything and one that
   makes a branch (`creates`) trails everything. A source that ranks for
   itself (live grep) is drawn as given (`ordered`). Candidates a search
@@ -70,27 +81,12 @@ that is not its own.
 
 ## tmux's choosers
 
-`choose-tree`, `choose-window` (`-w`), `choose-session` (`-s`) and
-`find-window` stay what `docs/terminal-mode.md` says: tmux's semantics,
-kept in the pty host (`ptyHost/control/chooser.ts`) — the tree, the filter,
-which rows are open, what each key does, the template run on Enter. Only
-the drawing changed: `ChooserSheet.tsx` draws the rows the pty host sends
-with the quick pick's parts (header band, search field showing the filter,
-rows with the disclosure, "current" as the accessory), in the place tmux's
-box gives it. The chosen pane is still the painter's grid; the pty host
-puts it `CHOOSER_HEAD_ROWS` (3) under the box's top so the header and the
-field have whole rows: the header a title band one row tall, the title and
-its sentence on one line in the bands' type (`PickerHeader`'s `row`, as every
-floating surface's title band is), the field two. No key and no command changed.
-
-It is mounted in the terminal page, not on the modal layer, because the
-preview is a live grid the terminal's painter draws and the keys are routed
-to the pty host by the terminal.
-
-`display-menu` stays a menu: its items are chosen by their own letters and
-it opens at the mouse, a pane or the status line (`-x`/`-y`) — a menu, not
-a question with a filter. The quick pick would take its letters for the
-filter.
+There are none any more. tmux's `choose-tree`, `choose-window`,
+`choose-session` and `find-window` were drawn with the quick pick's parts
+while DevHub drew tmux's layout; since Step 3 of `docs/decisions/layout.md`
+the layout is DevHub's, and choosing what a pane opens is the one picker
+(`pane split --choose`, `pane tab new --choose`), answerable through the
+`devhub` CLI as every prompt is.
 
 ## Keys
 
@@ -99,15 +95,15 @@ The quick pick is DevHub UI. Its keys are one table (`PICKER_KEYS` in
 list, wherever it came from, so muscle memory does not depend on who
 asked:
 
-| Key | Does |
-| --- | --- |
-| `<Down>` `<C-n>`, `<Up>` `<C-p>` | the next, the previous row, wrapping round |
-| `<PageDown>` `<PageUp>` | a page, stopping at either end |
-| `<CR>` | chooses the row |
-| `<M-CR>` (Option-Return) or `<C-v>` | chooses it to the side (`split`: the Editor's split to the left) |
-| `<D-CR>` (Command-Return) or `<C-x>` | chooses it the other way (`alternate`: the Editor's split above) |
-| `<Esc>`, `<C-c>` | cancels |
-| `<C-q>` | sends the query on, where the caller has somewhere to send it (the Editor's live grep: a result list) |
+| Key                               | Does                                                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `<Down>` `<C-n>`, `<Up>` `<C-p>`  | the next, the previous row, wrapping round                                                            |
+| `<PageDown>` `<PageUp>`           | a page, stopping at either end                                                                        |
+| `<CR>`                            | chooses the row                                                                                       |
+| `<D-CR>` (Command-Return)         | chooses it the other way the entry names (`alternate`: the Editor's split to the right)               |
+| `<D-S-CR>` (Command-Shift-Return) | chooses it the second other way (`split`: the Editor's split below)                                   |
+| `<Esc>`, `<C-c>`                  | cancels                                                                                               |
+| `<D-l>`                           | sends the query on, where the caller has somewhere to send it (the Editor's live grep: a result list) |
 
 Any other key edits the field as the command line's input does
 (`editor/core/cmdline.ts`): `<C-w>` deletes a word, `<C-u>` the line,

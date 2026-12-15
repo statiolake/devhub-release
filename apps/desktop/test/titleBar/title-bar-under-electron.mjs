@@ -2,7 +2,7 @@
  * The title bar's name stays out of the controls: a title as long as a very
  * long running command, in windows from narrow to wide, is cut with an
  * ellipsis in the room between the traffic lights and the Sidebar, Back and
- * Forward buttons on one side and the Keep awake and right-area buttons on the
+ * Forward buttons on one side and the Keep awake and notifications buttons on the
  * other — and never reaches any of them. A short title is whole, and a cut one
  * never takes the pointer (the band stays the window's handle). The control: with the name placed as
  * it was before (absolutely, inset from the Sidebar button only) the same
@@ -109,7 +109,7 @@ function overlaps(m, width) {
 /** The Keep awake switch's box, its label's, and the ink of the wording shown. */
 const MEASURE_AWAKE = `(() => {
   const button = document.querySelector(".title-bar-keep-awake");
-  const sibling = document.querySelector('.title-bar-button[aria-label="右エリアの表示切替"]');
+  const sibling = document.querySelector(".title-bar-notifications");
   const label = button.querySelector(".title-bar-keep-awake-label");
   const shown = [...label.querySelectorAll("span")].find((s) => getComputedStyle(s).visibility !== "hidden") ?? label;
   const range = document.createRange();
@@ -193,8 +193,8 @@ async function main() {
     const onBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
     assert.equal(offBox.pressed, "false");
     assert.equal(onBox.pressed, "true");
-    assert.equal(offBox.text, "Awake OFF");
-    assert.equal(onBox.text, "Awake ON");
+    assert.equal(offBox.text, "Awake off");
+    assert.equal(onBox.text, "Awake on");
     assert.equal(
       onBox.button,
       offBox.button,

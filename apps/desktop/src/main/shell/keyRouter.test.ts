@@ -121,7 +121,7 @@ describe("the Command-Q sequences", () => {
 			command: "add_workspace",
 		});
 		router.route(commandQ);
-		expect(router.route(stroke("KeyK"))).toEqual({ kind: "cancelled" });
+		expect(router.route(stroke("KeyT"))).toEqual({ kind: "cancelled" });
 	});
 
 	it("does not arm and fire on one held-down prefix", () => {
@@ -173,6 +173,31 @@ describe("the Command-Q sequences", () => {
 			command: "add_workspace",
 		});
 	});
+
+	it("takes a pane sequence typed in a terminal before the program sees a key of it", () => {
+		const inTerminal = (key: RoutedKey): RoutedKey => ({
+			...key,
+			region: "terminal",
+		});
+		expect(router.route(inTerminal(commandQ))).toEqual({ kind: "armed" });
+		const split = router.route(inTerminal(stroke("KeyV")));
+		expect(split.kind === "run" && split.binding.args).toEqual([
+			"split",
+			"right",
+			"--same",
+			"--focus",
+		]);
+		router.route(inTerminal(commandQ));
+		const choose = router.route(
+			inTerminal(press("V", "KeyV", { shift: true }, "terminal")),
+		);
+		expect(choose.kind === "run" && choose.binding.args).toEqual([
+			"split",
+			"right",
+			"--choose",
+			"--focus",
+		]);
+	});
 });
 
 /**
@@ -192,15 +217,15 @@ describe("a modifier pressed after the prefix", () => {
 		return { held, then: ran(router.route(second)) };
 	}
 
-	it("keeps the sequence armed for Shift+P and Shift+N", () => {
-		expect(sequence("ShiftLeft", press("P", "KeyP", { shift: true }))).toEqual({
+	it("keeps the sequence armed for Shift+R and Shift+W", () => {
+		expect(sequence("ShiftLeft", press("R", "KeyR", { shift: true }))).toEqual({
 			held: { kind: "pass" },
-			then: { kind: "run", command: "previous_workspace" },
+			then: { kind: "run", command: "restart_agent" },
 		});
-		expect(sequence("ShiftRight", press("N", "KeyN", { shift: true }))).toEqual(
+		expect(sequence("ShiftRight", press("W", "KeyW", { shift: true }))).toEqual(
 			{
 				held: { kind: "pass" },
-				then: { kind: "run", command: "next_workspace" },
+				then: { kind: "run", command: "close_workspace" },
 			},
 		);
 	});
@@ -215,10 +240,10 @@ describe("a modifier pressed after the prefix", () => {
 	});
 
 	it("keeps it armed for the Command sequences", () => {
-		expect(sequence("MetaLeft", press("n", "KeyN", { command: true }))).toEqual(
+		expect(sequence("MetaLeft", press("r", "KeyR", { command: true }))).toEqual(
 			{
 				held: { kind: "pass" },
-				then: { kind: "run", command: "next_tab" },
+				then: { kind: "run", command: "refresh_repositories" },
 			},
 		);
 		expect(sequence("MetaLeft", press("j", "KeyJ", { command: true }))).toEqual(
@@ -233,7 +258,7 @@ describe("a modifier pressed after the prefix", () => {
 		router.route(commandQ);
 		expect(ran(router.route(press(",", "Comma")))).toEqual({
 			kind: "run",
-			command: "rename_agent",
+			command: "navigate_back",
 		});
 		router.route(commandQ);
 		expect(ran(router.route(stroke("Digit1")))).toEqual({
@@ -250,9 +275,9 @@ describe("a modifier pressed after the prefix", () => {
 });
 
 /**
- * The same sequence on two keyboards: the key printed `[` is `BracketRight`
- * on a JIS keyboard, the one printed `]` is `Backslash`, and `BracketLeft`
- * is `@`. A key is read by its character, so one binding is right on both.
+ * The same sequence on two keyboards: `(` is Shift+9 on a US keyboard and
+ * Shift+8 on a JIS one, the key printed `{` is `BracketRight` there, and
+ * `BracketLeft` is `@`. A key is read by its character, so one binding is right on both.
  */
 describe("a sequence on a US and a JIS keyboard", () => {
 	let router: KeyRouter;
@@ -274,27 +299,27 @@ describe("a sequence on a US and a JIS keyboard", () => {
 		{
 			name: "US",
 			rows: [
-				["[", "BracketLeft", "previous_agent", false],
-				["]", "BracketRight", "next_agent", false],
+				["(", "Digit9", "previous_workspace"],
+				[")", "Digit0", "next_workspace"],
 				["{", "BracketLeft", "previous_unread_agent"],
 				["}", "BracketRight", "next_unread_agent"],
 				["<", "Comma", "open_settings"],
 				["?", "Slash", "show_chord_help"],
-				["N", "KeyN", "next_workspace"],
+				["W", "KeyW", "close_workspace"],
 			],
 		},
 		{
 			name: "JIS",
 			rows: [
-				["[", "BracketRight", "previous_agent", false],
-				["]", "Backslash", "next_agent", false],
+				["(", "Digit8", "previous_workspace"],
+				[")", "Digit9", "next_workspace"],
 				["{", "BracketRight", "previous_unread_agent"],
 				["}", "Backslash", "next_unread_agent"],
 				// `@` is no binding: it cancels rather than firing the wrong one.
 				["@", "BracketLeft", undefined],
 				["<", "Comma", "open_settings"],
 				["?", "Slash", "show_chord_help"],
-				["N", "KeyN", "next_workspace"],
+				["W", "KeyW", "close_workspace"],
 			],
 		},
 	];

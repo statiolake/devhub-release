@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tab strip and tab — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Tab strip and tab</h1>
+      <p class="lead">One strip for a Workspace’s tabs. It is a switcher on the chrome, as workspaces are in a tiling window manager: it marks the current tab on itself and joins nothing below it.</p>
+      <h2>Anatomy</h2>
+      <div class="stage"><div class="measured dh" style="width:228px"><div style="display:flex;align-items:flex-start;height:36px;padding-left:8px"><script>DH.put(DH.tab({icon:"code",label:"windowLayout.ts",detail:"model",current:true}))</script></div><script>DH.put(DH.ruler([[8,"8"],[8,"8","pad"],[16,"16"],[8,"8","pad"],["fill","label · detail"],[8,"8","pad"],[20,"20"],[4,"4","pad"]]))</script></div></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>Strip</td><td><code>--strip-height</code> (36) on the chrome; padded by the inset (8) at both ends; tabs sit at its top, 2px apart, and the 8px under them is the gap to the panes. No line under it, none between tabs.</td></tr>
+        <tr><td>Tab</td><td>The one row laid sideways: <code>--row-height</code> (28), <code>--radius-medium</code> on every corner; padding 8 before, 4 after. 96 to 220 wide. The current tab is filled with <code>--selection</code>.</td></tr>
+        <tr><td>Icon</td><td><code>--icon-size</code> (16): the kind of the tab’s focused page (terminal, Editor window, Agent, browser). While a page in the tab is busy, the spinner stands in its place.</td></tr>
+        <tr><td>Label</td><td><code>--text-body</code>; <code>--secondary</code>, the current tab’s <code>--primary</code>. Cut with an ellipsis at its end.</td></tr>
+        <tr><td>Detail</td><td><code>--text-small</code>, <code>--secondary</code>: what tells two equal labels apart (a folder). The first thing to leave when the tab is short of room.</td></tr>
+        <tr><td>Close</td><td>The small icon button (20, glyph 12). Seen on the current tab and under the pointer. A tab with an unsaved page shows an 8px dot there until the pointer is on it.</td></tr>
+        <tr><td>Unread</td><td>An accent dot before the close, on a tab that is not current and has something new.</td></tr>
+        <tr><td>Strip’s end</td><td>New tab (the icon button, 24) directly after the last tab; at the far end, the overflow count, when there is one.</td></tr>
+      </table>
+
+      <h2>States</h2>
+      <div class="grid" data-cols="4"><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"terminal",label:"zsh",detail:"devhub"}))</script></div></div></div><figcaption><b>Rest.</b> No ground. Secondary ink.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"terminal",label:"zsh",detail:"devhub",state:"hover"}))</script></div></div></div><figcaption><b>Hover.</b> The wash; the close appears.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"terminal",label:"zsh",detail:"devhub",current:true}))</script></div></div></div><figcaption><b>Current.</b> The selection’s fill. Primary ink.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"code",label:"tokens.css",modified:true}))</script></div></div></div><figcaption><b>Unsaved.</b> A dot where the close is.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"agent",label:"Rewrite the tab strip",busy:true}))</script></div></div></div><figcaption><b>Busy.</b> The spinner in place of the icon.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"globe",label:"Settings",unread:true}))</script></div></div></div><figcaption><b>Unread.</b> An accent dot.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"terminal",label:"zsh",state:"focus"}))</script></div></div></div><figcaption><b>Focused</b> with the keyboard: its own edge in the accent.</figcaption></figure><figure><div class="stage"><div class="dh" style="display:flex;justify-content:center;width:100%;"><div style="display:flex;align-items:flex-start;height:36px"><script>DH.put(DH.tab({icon:"terminal",label:"pnpm dev",drop:"before"}))</script></div></div></div><figcaption><b>Drop target.</b> A 2px accent bar in the gap where the dragged tab lands.</figcaption></figure></div>
+
+      <h2>Dragging a tab</h2>
+      <div class="grid" data-cols="2">
+        <figure><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip([{icon:"terminal",label:"zsh"},{icon:"code",label:"tokens.css",current:true,dragged:true},{icon:"agent",label:"Fix test"},{icon:"globe",label:"localhost",drop:"before"}]))</script></div></div><figcaption><b>A tab, dragged.</b>  It dims where it was; the bar is where it lands (here before <i>localhost</i>). Dropped outside the strip, nothing moves.</figcaption></figure>
+        <figure><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip([{icon:"terminal",label:"zsh",current:true},{icon:"code",label:"tokens.css",drop:"onto"},{icon:"agent",label:"Fix test"}]))</script></div></div><figcaption><b>A pane, dragged onto a tab.</b>  The whole tab takes the drop mark: the page moves into that tab.</figcaption></figure>
+      </div>
+
+      <h2>Rules</h2>
+      <ul>
+        <li><b>The current tab is a filled pill on the strip.</b> It is the neutral selection, the same fill a selected row has in a list without the keys. It has no shape that reaches for the panes: a tab may show one pane or six, and stands in the same relation to each.</li>
+        <li><b>The strip is always there</b>, with one tab too, so opening a second tab does not move every pane by 36px and resize every terminal.</li>
+        <li><b>Tabs shrink before they scroll.</b> Details leave, then tabs narrow to 96, then the ones furthest from the current tab leave into the overflow count, which opens the picker on the tabs. The current tab never leaves.</li>
+        <li><b>A tab says what its pages are doing with the Sidebar’s marks</b>: the same spinner, the same dots, the same colours.</li>
+        <li><b>A locked tab</b> (the first tab of the Orchestrator’s Workspace) shows a lock where the close would be, at rest and under the pointer; see <a href="window-locked.html">A locked tab</a>.</li><li><b>Kinds are not sections.</b> A terminal, an Editor window, an Agent and a browser are pages; any of them can be in any tab.</li>
+        <li><b>Tabs are reordered by dragging them along the strip</b> (and by <kbd>⌘Q</kbd> <kbd>N</kbd> and <kbd>⌘Q</kbd> <kbd>P</kbd>). The dragged tab dims in its place and a 2px accent bar shows where it would land; the other tabs do not move until it is dropped.</li>
+        <li><b>A pane dragged onto a tab moves there</b>; dragged onto the strip’s end, it becomes a new tab. The tab under the drag shows the drop mark.</li>
+        <li><b>Keys.</b> <kbd>⌘Q</kbd> <kbd>c</kbd> new tab; <kbd>⌘Q</kbd> <kbd>,</kbd> and <kbd>⌘Q</kbd> <kbd>.</kbd> back and forward.</li>
+      </ul>
+
+      <h2>A key the lock refuses</h2>
+      <div class="grid" data-cols="2"><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;background:var(--chrome)"><script>DH.put(DH.strip([{icon:"orchestrator",label:"Orchestrator",current:true,locked:true},{icon:"terminal",label:"zsh",detail:"devhub"}]))</script></div></div><figcaption><b>At rest.</b> The lock (12, <code>--secondary</code>) where the close would be.</figcaption></figure><figure><div class="stage" data-pad="none"><div class="dh" style="display:flex;width:100%;background:var(--chrome)"><script>DH.put(DH.strip([{icon:"orchestrator",label:"Orchestrator",current:true,locked:true,refused:true},{icon:"terminal",label:"zsh",detail:"devhub"}]))</script></div></div><figcaption><b>Close, split or move was pressed.</b> No sentence: the lock is pointed at. Its 20 square takes <code>--wash-strong</code> and the glyph <code>--primary</code>, and the glyph nudges 2px left and right once.</figcaption></figure></div>
+      <table class="spec">
+        <tr><th>Part</th><th>Spec</th></tr>
+        <tr><td>The moment</td><td>In over <code>--motion-fast</code> with <code>--ease-standard</code>, the nudge across the next two <code>--motion-fast</code> (2px left, 2px right, home), out over <code>--motion-fast</code>: 480ms in all. A second refused key restarts it.</td></tr>
+        <tr><td>Reduced motion</td><td>No nudge: the ground and ink only, held for the same 480ms, cut in and out.</td></tr>
+        <tr><td>Typed commands and the CLI</td><td>Still get the refusal as text where they were typed (under the command line, on the terminal).</td></tr>
+        <tr><td>The rule</td><td>A key refused because of a state that is shown points at the mark that shows that state; it does not raise a notice.</td></tr>
+      </table>
+
+      <h2>Do and don’t</h2>
+      <div class="pair">
+        <figure><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip(DH.tabsWith(1)))</script><div class="dh-body" style="height:96px"><script>DH.put(DH.split("row",[DH.pane(DH.term("git")),DH.pane(DH.term("logs"))]))</script></div></div></div><figcaption><b>Do</b>Mark the current tab on the strip. Every pane under it stands in the same relation to it.</figcaption></figure>
+        <figure data-dont><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><div class="dh-strip" style="align-items:flex-end;padding-left:16px"><div class="dh-tab" style="height:36px;background:var(--surface);color:var(--primary);border-radius:6px 6px 0 0"><i data-i="code"></i><span class="dh-tab-label">windowLayout.ts</span></div><div class="dh-tab" style="height:36px"><i data-i="terminal"></i><span class="dh-tab-label">zsh</span></div></div><div class="dh-body" style="height:96px"><script>DH.put(DH.split("row",[DH.pane(DH.term("git")),DH.pane(DH.term("logs"))]))</script></div></div></div><figcaption><b>Don’t</b>Join the current tab to a pane. It claims the first pane and disowns the rest.</figcaption></figure>
+      </div>
+      <div class="pair">
+        <figure><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip([{icon:"terminal",label:"zsh",current:true},{icon:"code",label:"tokens.css"},{icon:"agent",label:"Fix flaky pty test"},{icon:"globe",label:"localhost"},{icon:"terminal",label:"pnpm dev"}],{overflow:"3"}))</script></div></div><figcaption><b>Do</b>Overflow into a count that opens the picker.</figcaption></figure>
+        <figure data-dont><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><div class="dh-strip" style="gap:0"><div class="dh-tab" aria-selected="true" style="border-radius:0;box-shadow:inset 0 -2px 0 var(--accent);background:none"><i data-i="terminal"></i><span class="dh-tab-label">zsh</span></div><div class="dh-tab" style="border-radius:0;box-shadow:inset 1px 0 0 var(--line)"><i data-i="code"></i><span class="dh-tab-label">tokens.css</span></div><div class="dh-tab" style="border-radius:0;box-shadow:inset 1px 0 0 var(--line)"><i data-i="agent"></i><span class="dh-tab-label">Fix flaky pty test</span></div></div></div></div><figcaption><b>Don’t</b>Draw lines between tabs or an accent bar under the current one: the accent says where the keys are, and they are in a pane.</figcaption></figure>
+      </div>
+    </main>
+  </body>
+</html>

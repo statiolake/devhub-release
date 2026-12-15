@@ -38,6 +38,10 @@ import {
 } from "../../../../model/conversation.js";
 import { type Elicitation, formFields } from "../elicitation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
+import {
+	NOTICE_WORDS,
+	type NoticeWords,
+} from "../../../../model/noticeWords.js";
 
 type JsonObject = { readonly [key: string]: JsonValue };
 
@@ -129,6 +133,13 @@ export type ClaudeLine =
 			readonly parent: string | null;
 			readonly uuid: string | undefined;
 			readonly replay: boolean;
+			/**
+			 * The CLI says nobody typed this (`isSynthetic`), or names where
+			 * it came from other than a person (`origin.kind`: a channel, a
+			 * peer, a task's notification, …): the CLI's own message, never
+			 * an echo of one DevHub wrote.
+			 */
+			readonly authoredByCli: boolean;
 			readonly content: readonly UserBlock[];
 			/** The tool's own account of the result a tool_result block carries. */
 			readonly toolResult: ToolUseResult;
@@ -213,7 +224,9 @@ export type ClaudeLine =
 	| {
 			readonly type: "said";
 			readonly level: "info" | "warning" | "error";
-			readonly text: string;
+			readonly words: NoticeWords;
+			/** The CLI's own text, when the words are DevHub's: the notice's detail. */
+			readonly detail: string | undefined;
 	  }
 	/** A command the CLI ran itself, or what it printed, as a system event. */
 	| { readonly type: "local_command"; readonly blocks: readonly UserBlock[] }
@@ -682,7 +695,8 @@ export function decodeReceived(
 			return {
 				type: "said",
 				level: "info",
-				text: "Context cleared: the model starts afresh from here.",
+				words: NOTICE_WORDS.contextCleared(),
+				detail: undefined,
 			};
 		// `tool_progress`: ticks of a running tool, whose entry already says it
 		// runs. `prompt_suggestion`: suggested next prompts, which v1 does not
@@ -695,7 +709,12 @@ export function decodeReceived(
 			const error = softString(raw.error);
 			return error === undefined || error === ""
 				? { type: "unused" }
-				: { type: "said", level: "error", text: error };
+				: {
+						type: "said",
+						level: "error",
+						words: NOTICE_WORDS.signedOut("Claude", error),
+						detail: undefined,
+					};
 		}
 		// Known, and not drawn (claude 2.1.328):
 		// - keep_alive: a heartbeat every receiver must ignore;
@@ -766,16 +785,20 @@ function decodeAttachment(attachment: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "said",
 				level: "info",
-				text: `Attached ${
+				words: NOTICE_WORDS.attached(
 					f.optionalString(attachment.displayPath, `${at}.displayPath`) ??
-					f.string(attachment.filename, `${at}.filename`)
-				}`,
+						f.string(attachment.filename, `${at}.filename`),
+				),
+				detail: undefined,
 			};
 		case "edited_text_file":
 			return {
 				type: "said",
 				level: "info",
-				text: `Changed outside the conversation: ${f.string(attachment.filename, `${at}.filename`)}`,
+				words: NOTICE_WORDS.changedOutside(
+					f.string(attachment.filename, `${at}.filename`),
+				),
+				detail: undefined,
 			};
 		default:
 			return f.fail(`${at}.type`, "file or edited_text_file");
@@ -1166,13 +1189,15 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "said",
 				level: "info",
-				text: `While you were away: ${f.string(raw.content, `${at}.content`)}`,
+				words: NOTICE_WORDS.awaySummary(f.string(raw.content, `${at}.content`)),
+				detail: undefined,
 			};
 		case "informational":
 			return {
 				type: "said",
 				level: noticeLevel(raw.level, `${at}.level`, f),
-				text: f.string(raw.content, `${at}.content`),
+				words: NOTICE_WORDS.agentSaid(f.string(raw.content, `${at}.content`)),
+				detail: undefined,
 			};
 		// A model switch. Every field is snake_case on the wire, as the CLI's
 		// stream-json writes it (`original_model`, `fallback_model`, …).
@@ -1238,7 +1263,14 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "said",
 				level: "error",
-				text: `${f.string(raw.content, `${at}.content`)}${why === undefined ? "" : ` (${why})`}`,
+				words:
+					why === undefined
+						? NOTICE_WORDS.agentSaid(f.string(raw.content, `${at}.content`))
+						: NOTICE_WORDS.agentSaidWhy(
+								f.string(raw.content, `${at}.content`),
+								why,
+							),
+				detail: undefined,
 			};
 		}
 		// A change a command of the CLI's made to the repository: which kind
@@ -1247,7 +1279,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "said",
 				level: "info",
-				text: vcsChange(
+				...vcsChange(
 					f.string(raw.kind, `${at}.kind`),
 					f.optionalString(raw.branch, `${at}.branch`),
 				),
@@ -1269,7 +1301,8 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				: {
 						type: "said",
 						level: "warning",
-						text: `A stop hook failed: ${errors.join("; ")}`,
+						words: NOTICE_WORDS.hookFailed(errors.join("\n")),
+						detail: `A stop hook failed: ${errors.join("; ")}`,
 					};
 		}
 		// Read leniently, field by field. These are many and concurrent under
@@ -1341,8 +1374,12 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
  * is `reported`, said once per kind, so a newer CLI degrades to a quiet line.
  */
 function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
-	const said = (level: "info" | "warning" | "error", text: string) =>
-		({ type: "said", level, text }) as const;
+	const said = (
+		level: "info" | "warning" | "error",
+		words: NoticeWords,
+		detail?: string,
+	) => ({ type: "said", level, words, detail }) as const;
+	const AGENT = "Claude";
 	switch (subtype) {
 		// The CLI's own words to the person, as its REPL shows them.
 		case "notification": {
@@ -1353,7 +1390,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 						raw.priority === "high" || raw.priority === "immediate"
 							? "warning"
 							: "info",
-						text,
+						NOTICE_WORDS.agentSaid(text),
 					);
 		}
 		// What a local command printed, the newer spelling of local_command.
@@ -1368,7 +1405,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 			const content = softString(raw.content);
 			return content === undefined || content === ""
 				? { type: "unused" }
-				: said("info", content);
+				: said("info", NOTICE_WORDS.agentSaid(content));
 		}
 		case "memory_saved": {
 			const paths = Array.isArray(raw.written_paths)
@@ -1377,11 +1414,12 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 			const verb = softString(raw.verb) ?? "Saved";
 			return said(
 				"info",
+				NOTICE_WORDS.memoriesSaved(),
 				`${verb} ${paths} ${paths === 1 ? "memory" : "memories"}`,
 			);
 		}
 		case "agents_killed":
-			return said("info", "Background agents were stopped.");
+			return said("info", NOTICE_WORDS.backgroundAgentsStopped());
 		case "instruction_size_warning": {
 			const total =
 				typeof raw.total_chars === "number" ? raw.total_chars : undefined;
@@ -1391,6 +1429,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 					: undefined;
 			return said(
 				"warning",
+				NOTICE_WORDS.instructionsTooLong(),
 				total === undefined || limit === undefined
 					? "The instruction files (CLAUDE.md and the rest) are over the recommended size."
 					: `The instruction files (CLAUDE.md and the rest) total ${total.toLocaleString("en-US")} characters, over the recommended ${limit.toLocaleString("en-US")}.`,
@@ -1399,27 +1438,28 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 		case "session_writes_lost":
 			return said(
 				"error",
+				NOTICE_WORDS.sessionNotSaved(AGENT),
 				`Claude could not save this session (${softString(raw.error_code) ?? "disk full"}): a resume may miss its last lines.`,
 			);
 		case "mirror_error":
 			return said(
 				"warning",
+				NOTICE_WORDS.transcriptNotMirrored(AGENT),
 				`Claude could not mirror the session transcript: ${softString(raw.error) ?? "unknown error"}`,
 			);
 		case "file_attachments_missing":
-			return said(
-				"warning",
-				"Some files attached to a message did not reach Claude.",
-			);
+			return said("warning", NOTICE_WORDS.attachmentsMissing(AGENT));
 		case "late_allow_not_run":
 			return said(
 				"info",
+				NOTICE_WORDS.answerTooLate(),
 				`An answer came too late for its call, which did not run (${softString(raw.reason) ?? "not run"}).`,
 			);
 		case "plugin_install":
 			return raw.status === "failed"
 				? said(
 						"warning",
+						NOTICE_WORDS.pluginInstallFailed(softString(raw.error) ?? ""),
 						`A plugin failed to install${softString(raw.name) === undefined ? "" : ` from ${softString(raw.name)}`}: ${softString(raw.error) ?? "unknown error"}`,
 					)
 				: { type: "unused" };
@@ -1493,20 +1533,24 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 }
 
 /** A `vcs_state_changed` event, said as what was done; a kind DevHub has no phrase for is named. */
-function vcsChange(kind: string, branch: string | undefined): string {
+function vcsChange(
+	kind: string,
+	branch: string | undefined,
+): { readonly words: NoticeWords; readonly detail: string | undefined } {
+	const detail = `vcs_state_changed: ${kind}${branch === undefined ? "" : ` on ${branch}`}`;
+	if (branch === undefined)
+		return { words: NOTICE_WORDS.repositoryChanged(), detail };
 	switch (kind) {
 		case "push":
-			return branch === undefined ? "Pushed" : `Pushed ${branch}`;
+			return { words: NOTICE_WORDS.pushed(branch), detail: undefined };
 		case "commit":
-			return branch === undefined ? "Committed" : `Committed on ${branch}`;
+			return { words: NOTICE_WORDS.committed(branch), detail: undefined };
 		case "merge":
-			return branch === undefined ? "Merged" : `Merged into ${branch}`;
+			return { words: NOTICE_WORDS.merged(branch), detail: undefined };
 		case "rebase":
-			return branch === undefined ? "Rebased" : `Rebased ${branch}`;
+			return { words: NOTICE_WORDS.rebased(branch), detail: undefined };
 		default:
-			return branch === undefined
-				? `Changed the repository (${kind})`
-				: `Changed the repository (${kind}) on ${branch}`;
+			return { words: NOTICE_WORDS.repositoryChanged(), detail };
 	}
 }
 
@@ -1706,6 +1750,7 @@ function decodeRanCommand(
 		parent: f.parent(raw, "assistant"),
 		uuid: f.optionalString(raw.uuid, `${at}.uuid`),
 		replay: false,
+		authoredByCli: true,
 		content: [
 			{
 				kind: "command",
@@ -1827,6 +1872,16 @@ function contextWindows(
 	return windows;
 }
 
+/**
+ * Where the CLI says a user message came from (`origin.kind`,
+ * `SDKMessageOrigin`); with none, a person's own (`human`), as the SDK
+ * documents the field's absence.
+ */
+function originKind(raw: JsonObject, f: Fields): string {
+	if (raw.origin === undefined || raw.origin === null) return "human";
+	return f.string(f.object(raw.origin, "user.origin").kind, "user.origin.kind");
+}
+
 function decodeUser(
 	raw: JsonObject,
 	f: Fields,
@@ -1838,6 +1893,7 @@ function decodeUser(
 		parent: f.parent(raw, "user"),
 		uuid: f.optionalString(raw.uuid, "user.uuid"),
 		replay: raw.isReplay === true,
+		authoredByCli: raw.isSynthetic === true || originKind(raw, f) !== "human",
 		content: (typeof content === "string"
 			? [textBlock(content)]
 			: f

@@ -72,7 +72,7 @@ export function openTokenManagerWindow(): void {
 		title: WINDOW_TITLES.tokenManager,
 		titleBarStyle: "hiddenInset",
 		...menuBarOptions(),
-		backgroundColor: shellThemeIfInstalled()?.palette().canvas,
+		backgroundColor: shellThemeIfInstalled()?.palette().chrome,
 		show: false,
 		webPreferences: {
 			preload: tokenManager.preloadPath,
@@ -94,7 +94,7 @@ export function openTokenManagerWindow(): void {
 /** The theme changed: the window's ground and its page follow. */
 export function applyTokenManagerPalette(palette: ShellPalette): void {
 	if (!window || window.isDestroyed()) return;
-	window.setBackgroundColor(palette.canvas);
+	window.setBackgroundColor(palette.chrome);
 	window.webContents.send(CHANNELS.themeChanged, palette);
 }
 

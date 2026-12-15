@@ -27,6 +27,13 @@ export interface MachineWatchOptions {
 	readonly ptyHost: PtyHostClient;
 	readonly runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
 	readonly onEvent: (machine: RuntimeId, event: MachinePtyEvent) => void;
+	/**
+	 * The machine's tmux server died under its stream (said once, by the
+	 * runtime, as a command that saw it would): every PTY on it is gone.
+	 */
+	readonly onServerLost: (machine: RuntimeId, reason: string) => void;
+	/** A stream's end that could not be read: said, never dropped. */
+	readonly failed: (failure: unknown) => void;
 }
 
 export class MachineWatch {
@@ -41,9 +48,17 @@ export class MachineWatch {
 			const machine = this.#machines.get(stream);
 			if (machine !== undefined) options.onEvent(machine, event);
 		});
-		options.ptyHost.onMachineEnded((stream) => {
+		options.ptyHost.onMachineEnded((stream, reason) => {
 			this.#plans.get(stream)?.ended();
 			this.#plans.delete(stream);
+			const machine = this.#machines.get(stream);
+			if (machine === undefined) return;
+			void options
+				.runtimeFor(machine)
+				.then((runtime) => {
+					if (runtime.streamLost(reason)) options.onServerLost(machine, reason);
+				})
+				.catch(options.failed);
 		});
 	}
 

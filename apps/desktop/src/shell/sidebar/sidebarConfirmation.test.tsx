@@ -53,13 +53,11 @@ const SNAPSHOT = {
   readiness: "ready",
   editorHost: { status: "ready", host: "local" },
   layout: {
-    kind: "split",
+    kind: "editor",
     editorKey: `workspace-editor:${WORKSPACE_ID}`,
-    agentKey: `agent:${AGENT_ID}`,
   },
   selection: { context: { kind: "agent", agentId: AGENT_ID } },
   sidebar: { width: 240, collapsed: false },
-  splitRatio: 0.55,
   smartButtons: {},
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [

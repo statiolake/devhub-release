@@ -1,15 +1,17 @@
+import { VIM_WINDOW_ENTRIES } from "../testing/windowKeys";
 import { describe, expect, it } from "vitest";
 import { editBuffer } from "../../session/buffers";
 import { SessionStore } from "../../session/host";
 import {
   currentBuffer,
   currentWindow,
-  emptySession,
   withWindow,
   type Session,
   type Step,
 } from "../../session/model";
 import { openPath } from "../../session/open";
+import type { TreeTabs } from "../../session/treeTabs";
+import { FakeTree, oneWindow } from "../testing/tree";
 import { vim } from "../testing/vim";
 
 function must(step: Step): Session {
@@ -17,50 +19,60 @@ function must(step: Step): Session {
   return step.session;
 }
 
-/** Buffers 1..3 (a, b, c) in one window showing the first; tab pages: three if `tabs`. */
-function store(tabs = false): SessionStore {
-  let s = must(openPath(must(emptySession("/work")), { path: "a" }));
-  s = must(openPath(s, { path: "b", tab: tabs }));
-  s = must(openPath(s, { path: "c", tab: tabs }));
-  s = { ...s, currentTab: 0 };
-  if (!tabs) {
-    s = must(editBuffer(s, { buffer: 1 }));
-    s = withWindow(s, { ...currentWindow(s), alternate: undefined });
-  }
+/** Buffers 1..3 (a, b, c) in one window showing the first. */
+function store(): SessionStore {
+  let s = oneWindow("a");
+  s = must(openPath(s, { path: "b" }));
+  s = must(openPath(s, { path: "c" }));
+  s = must(editBuffer(s, { buffer: 1 }));
+  s = withWindow(s, { ...currentWindow(s), alternate: undefined });
   return new SessionStore({ session: s, effects: [] });
 }
 
 const shown = (s: SessionStore) => currentBuffer(s.state).number;
 
+/** Three tabs of the tree, the first on screen. */
+function three(): FakeTree {
+  const t = new FakeTree(oneWindow("a"));
+  const tab = (id: string) => ({
+    panes: [{ id, of: "terminal" as const, page: id, label: id }],
+    focused: id,
+  });
+  const tabs: TreeTabs = { tabs: [tab("%1"), tab("%2"), tab("%3")], active: 0 };
+  t.tabs = tabs;
+  return t;
+}
+
 describe("gt gT", () => {
-  it("move to the next and previous tab page, round the ends", () => {
-    const s = store(true);
-    const v = vim("a‖bc", { session: s });
+  it("show the next and previous tab of the tree, which goes round the ends", async () => {
+    const t = three();
+    const v = vim("a‖bc", { session: t.store, entries: VIM_WINDOW_ENTRIES });
     v.keys("gt");
-    expect(s.state.currentTab).toBe(1);
-    v.keys("gtgt");
-    expect(s.state.currentTab).toBe(0);
+    expect(t.last).toEqual(["tab", "next"]);
+    await t.answer();
     v.keys("gT");
-    expect(s.state.currentTab).toBe(2);
+    expect(t.last).toEqual(["tab", "prev"]);
   });
 
-  it("{N}gt goes to page N, {N}gT back N pages; a page that is not there fails", () => {
-    const s = store(true);
-    const v = vim("a‖bc", { session: s });
+  it("{N}gt shows tab N, {N}gT N tabs back, round; a tab that is not there beeps", async () => {
+    const t = three();
+    const v = vim("a‖bc", { session: t.store, entries: VIM_WINDOW_ENTRIES });
     v.keys("3gt");
-    expect(s.state.currentTab).toBe(2);
+    expect(t.last).toEqual(["tab", "3"]);
+    await t.answer();
     v.keys("2gT");
-    expect(s.state.currentTab).toBe(0);
+    expect(t.last).toEqual(["tab", "2"]);
+    await t.answer();
     v.keys("4gt");
-    expect(s.state.currentTab).toBe(0);
+    expect(t.sent).toHaveLength(2);
     expect(v.engine.message).toBeUndefined();
   });
 
   it("run once with N cursors", () => {
-    const s = store(true);
-    const v = vim("|a|b|c", { session: s });
+    const t = three();
+    const v = vim("|a|b|c", { session: t.store, entries: VIM_WINDOW_ENTRIES });
     v.keys("gt");
-    expect(s.state.currentTab).toBe(1);
+    expect(t.sent).toEqual([["tab", "next"]]);
     expect(v.cursors.cursors).toHaveLength(3);
   });
 });

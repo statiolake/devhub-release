@@ -23,10 +23,6 @@ import type { OrchestratorPlaceWire } from "../ipc/appShell.js";
 
 export type OrchestratorView = OrchestratorPlaceWire;
 
-export const TERMINAL_VIEW: OrchestratorView = { kind: "terminal" };
-
-export const EDITOR_VIEW: OrchestratorView = { kind: "editor" };
-
 export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
 
 export function sameOrchestratorView(
@@ -34,9 +30,6 @@ export function sameOrchestratorView(
   right: OrchestratorView,
 ): boolean {
   switch (left.kind) {
-    case "terminal":
-    case "editor":
-      return right.kind === left.kind;
     case "graph":
       return right.kind === "graph" && right.popover === left.popover;
     case "task":
@@ -96,10 +89,6 @@ export function orchestratorPlace(
   if (typeof value !== "object" || value === null) return undefined;
   const view = value as Record<string, unknown>;
   switch (view["kind"]) {
-    case "terminal":
-      return TERMINAL_VIEW;
-    case "editor":
-      return EDITOR_VIEW;
     case "graph":
       return typeof view["popover"] === "string" &&
         /^[tg][1-9]\d{0,8}$/u.test(view["popover"])

@@ -13,8 +13,8 @@
  *   can be read;
  * - `app.getAppMetrics()` for which processes are Electron's own, named by
  *   the `serviceName` each utility process was started with;
- * - one tmux client for every marked pane's pid and every client's
- *   (`TmuxTerminalRuntime.processPanes`);
+ * - one look at the PTY server for its pid, its clients' and every PTY's
+ *   (`PtyServer.processes`);
  * - the system's memory (`systemMemory.ts`).
  *
  * Every process those commands are while they run is left out
@@ -43,7 +43,7 @@ import {
 	type ElectronProcess,
 	type TaskWorkspace,
 } from "../diagnostics/taskTree.js";
-import type { ProcessPanes } from "../terminal/tmux.js";
+import type { PtyProcesses } from "../pty/ptyServer.js";
 import { nativeHelperPath } from "./appRoot.js";
 
 const FOOTPRINT_HELPER = nativeHelperPath("devhub-footprint");
@@ -130,20 +130,24 @@ export interface TaskReadingSources {
 	workspaces(): readonly TaskWorkspace[];
 	/** DevHub's own pages, by renderer pid. */
 	pages(): readonly { readonly pid: number; readonly name: string }[];
-	/** This Mac's tmux, or nothing to say when it is not up. */
-	tmux(): Promise<ProcessPanes>;
+	/** This Mac's PTY server, or nothing to say when it is not up. */
+	pty(): Promise<PtyProcesses>;
 }
 
-let lastTmuxFailure: string | undefined;
+let lastPtyFailure: string | undefined;
 
-const NO_TMUX: ProcessPanes = { serverPid: undefined, panes: [], clients: [] };
+const NO_PTY_SERVER: PtyProcesses = {
+	server: undefined,
+	clients: [],
+	ptys: [],
+};
 
 export async function takeTaskReading(
 	sources: TaskReadingSources,
 ): Promise<TaskSnapshotWire> {
 	const spawned = new Set<number>();
 	const output = outputOf(spawned);
-	const [stat, args, footprints, system, tmux] = await Promise.all([
+	const [stat, args, footprints, system, pty] = await Promise.all([
 		output("/bin/ps", PS_STAT_ARGUMENTS),
 		output("/bin/ps", PS_ARGS_ARGUMENTS),
 		readFootprints(output),
@@ -152,17 +156,17 @@ export async function takeTaskReading(
 			run: output,
 			read: (path) => readFile(path, "utf8").catch(() => undefined),
 		}),
-		sources.tmux().catch((error: unknown) => {
-			// Every pane is then shown under nobody, so the reason is said —
+		sources.pty().catch((error: unknown) => {
+			// Every PTY is then shown under nobody, so the reason is said —
 			// once per reason, not every two seconds.
 			const reason = error instanceof Error ? error.message : String(error);
-			if (reason !== lastTmuxFailure) {
+			if (reason !== lastPtyFailure) {
 				console.warn(
-					`[devhub] task manager: tmux could not be read: ${reason}`,
+					`[devhub] task manager: the PTY server could not be read: ${reason}`,
 				);
 			}
-			lastTmuxFailure = reason;
-			return NO_TMUX;
+			lastPtyFailure = reason;
+			return NO_PTY_SERVER;
 		}),
 	]);
 	const electronProcesses: ElectronProcess[] = electron.app
@@ -173,10 +177,11 @@ export async function takeTaskReading(
 			name: metric.name ?? metric.serviceName,
 		}));
 	const processes = parseProcessTables(stat, args);
-	// The tmux client `processPanes` runs is this reading too; it is started
-	// beside `ps` without a pid this can note, and is known by what it asks.
+	// The client `PtyServer.processes` runs is this reading too; it is
+	// started beside `ps` without a pid this can note, and is known by what
+	// it asks (`PROCESS_SERVER_RECORD`).
 	for (const row of processes) {
-		if (row.ppid === process.pid && row.args.includes("process-pane")) {
+		if (row.ppid === process.pid && row.args.includes("process-server")) {
 			spawned.add(row.pid);
 		}
 	}
@@ -185,7 +190,7 @@ export async function takeTaskReading(
 		(process.platform === "linux"
 			? await readProcStatuses(processes, [
 					process.pid,
-					...(tmux.serverPid === undefined ? [] : [tmux.serverPid]),
+					...(pty.server === undefined ? [] : [pty.server]),
 				])
 			: undefined);
 	const tree = buildTaskTree({
@@ -204,7 +209,7 @@ export async function takeTaskReading(
 		electron: electronProcesses,
 		pages: sources.pages(),
 		workspaces: sources.workspaces(),
-		tmux,
+		pty,
 	});
 	return { ...tree, system };
 }

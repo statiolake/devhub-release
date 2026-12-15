@@ -717,7 +717,7 @@ describe("the UI host's servers (LS14)", () => {
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 3,
+				apiVersion: 4,
 				activation: ["startup"],
 				parts: {
 					ui: {
@@ -1475,7 +1475,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 3,
+				apiVersion: 4,
 				activation: ["startup"],
 				parts: {
 					ui: {

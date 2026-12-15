@@ -14,7 +14,7 @@
  * Pure, so what is offered and how it reads are tested without a window.
  */
 
-import { PANE_DECLARATIONS } from "./paneCommands.js";
+import { PANE_DECLARATIONS, PANE_EX } from "./paneCommands.js";
 import type { CommandLineEntryWire } from "../ipc/contract.js";
 import type { CommandDeclaration, CommandTable } from "./commandLine.js";
 import {
@@ -55,14 +55,10 @@ export function commandLineEntries(input: {
   /** The table main's layer takes (`MainKeymap.bindings`): each entry's keys. */
   readonly bindings: readonly Binding[];
   readonly available: (commandId: CommandId) => boolean;
-  /**
-   * The enabled extensions' pages, each a `show_page` entry, and a
-   * `close_page` entry for an `on_demand` one open in the Workspace in view.
-   */
+  /** The enabled extensions' pages, each a `show_page` entry. */
   readonly pages?: readonly {
     readonly repository: string;
     readonly title: string;
-    readonly closable?: boolean;
   }[];
   /**
    * The enabled extensions' commands: each `palette` entry of its manifest
@@ -97,10 +93,13 @@ export function commandLineEntries(input: {
     category: string,
     title: string | undefined,
     words = false,
+    english?: string,
   ) => {
     entries.push({
       name,
       ...(title === undefined ? {} : { title }),
+      // A title already in English says it once.
+      ...(english === undefined || english === title ? {} : { english }),
       category,
       keys: keysForCommand(input.bindings, name),
       words,
@@ -109,17 +108,16 @@ export function commandLineEntries(input: {
   for (const command of COMMANDS) {
     if (NOT_ON_THE_LINE.has(command.id) || !input.available(command.id))
       continue;
-    add(command.id, CATEGORY_LABELS[command.category], command.label);
+    add(
+      command.id,
+      CATEGORY_LABELS[command.category],
+      command.label,
+      false,
+      command.english,
+    );
   }
-  for (const page of input.pages ?? []) {
+  for (const page of input.pages ?? [])
     add(pageCommandId(page.repository), "ページ", page.title);
-    if (page.closable === true)
-      add(
-        pageCommandId(page.repository, "close"),
-        "ページ",
-        `${page.title} を閉じる`,
-      );
-  }
   for (const offer of input.task?.offers ?? []) {
     add(
       extensionRowId(offer.repository, { kind: "task", id: offer.entry.id }),
@@ -140,11 +138,15 @@ export function commandLineEntries(input: {
       extensionRowId(extension.repository, { kind: "info" }),
       "拡張機能",
       `${extension.title} の情報を表示`,
+      false,
+      `Show ${extension.title} Info`,
     );
     add(
       extensionRowId(extension.repository, { kind: "log" }),
       "拡張機能",
       `${extension.title} のログを表示`,
+      false,
+      `Show ${extension.title} Log`,
     );
   }
   for (const command of input.user ?? []) {
@@ -184,28 +186,37 @@ export function commandLineTable(
       (entry): CommandDeclaration => ({
         name: entry.name,
         ...(entry.title === undefined ? {} : { title: entry.title }),
+        ...(entry.english === undefined ? {} : { english: entry.english }),
         category: entry.category,
         keys: entry.keys,
         needs: "nothing",
         ...(entry.words ? { ownLine: true } : {}),
       }),
     ),
-    ...editor.commands.map(
-      (command): CommandDeclaration => ({
+    ...editor.commands.map((command): CommandDeclaration => {
+      const pane = PANE_EX[command.name];
+      return {
         name: command.name,
         category: "エディタ",
-        // Where there is no Editor, it is said before what it would do.
-        title: editor.here
-          ? command.title
-          : `${command.title}（ここにエディタはありません）`,
+        // Where there is no Editor, it is said before what it would do;
+        // a command that is every pane's does it there too.
+        title:
+          editor.here || pane !== undefined
+            ? command.title
+            : `${command.title}（ここにエディタはありません）`,
+        english:
+          editor.here || pane !== undefined
+            ? command.english
+            : `${command.english} (there is no Editor here)`,
         needs: "editor",
+        ...(pane === undefined ? {} : { pane }),
         ownLine: true,
         ...(command.abbreviation === undefined
           ? {}
           : { abbreviation: command.abbreviation }),
         ...(command.range ? { range: true } : {}),
-      }),
-    ),
+      };
+    }),
   ];
   return { all: () => declarations };
 }
@@ -213,6 +224,11 @@ export function commandLineTable(
 /** An extension's Editor command's title (`:review`), wherever it is named. */
 export function extensionCommandTitle(extension: string): string {
   return `拡張機能 ${extension} のサブコマンドを実行する（引数なしでそのページを開く）`;
+}
+
+/** The same in English. */
+export function extensionCommandEnglish(extension: string): string {
+  return `Run a subcommand of the extension ${extension} (no argument: open its page)`;
 }
 
 /**
@@ -223,6 +239,8 @@ export interface EditorCommandName {
   readonly name: string;
   /** What it does (its `defineEx`'s title). */
   readonly title: string;
+  /** The same in English (its `defineEx`'s). */
+  readonly english: string;
   /** The shortest prefix that names it (`s`), when shorter than its name. */
   readonly abbreviation?: string;
   /** It may be preceded by a range of lines. */

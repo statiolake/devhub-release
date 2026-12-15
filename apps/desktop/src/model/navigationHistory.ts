@@ -6,7 +6,10 @@
  * (`AppModel.selection`) is the shell's notion of "where you are", and an
  * entry is it — with, on the Orchestrator row, what the row's pane shows (the
  * board, or an escalation open over it: `model/orchestratorView.ts`), because
- * opening an escalation is following a link. This module is generic over
+ * opening an escalation is following a link — and, in a Workspace's tree,
+ * the tab on screen: Back and Forward step through (Workspace, tab), never
+ * between the panes of one tab, and the pane that had the keys in a tab
+ * is how the entry was left (`NavigationPlace`). This module is generic over
  * the entry so that it stays a list and a cursor and nothing else: what makes
  * two entries the same, and whether one still names something, are questions
  * the model answers and hands in.
@@ -36,6 +39,15 @@
  *   position jump under them — and Back steps over it to the nearest place
  *   that is still there. A button that is enabled only to do nothing would be
  *   a lie, so `canGoBack` answers the same question Back acts on.
+ * - **An arrow is enabled exactly when pressing it changes the place on
+ *   screen, and every press does.** Sameness is asked of the entries as
+ *   they are on screen *now* (`same`, the model's `samePlace`), not as
+ *   they were recorded: an entry that is the place on screen is never a
+ *   step. A Workspace recorded before its first pane was laid out is the
+ *   tab it shows now; it was once a second entry that Back landed on with
+ *   nothing moving (statiolake/project-items#256). A press that arrives
+ *   where the window already was is a fault the model throws, not a
+ *   silent nothing.
  * - **It is bounded.** The oldest entries fall off the front; a history
  *   nobody will step back through a hundred times is not worth keeping.
  *
@@ -132,6 +144,17 @@ export class NavigationHistory<T> {
       this.entries[this.index] = entry;
       return true;
     }
+    this.add(entry);
+    return true;
+  }
+
+  /**
+   * `entry` is the place now, and an entry of its own after the cursor's
+   * whatever the cursor's is: for a place that is the cursor's *for now*
+   * and will not always be (a Workspace recorded with nothing laid out,
+   * and the first tab laid out in it — the model's `recordSelection`).
+   */
+  add(entry: T): void {
     this.entries.splice(this.index + 1);
     this.ids.splice(this.index + 1);
     this.entries.push(entry);
@@ -142,7 +165,6 @@ export class NavigationHistory<T> {
       this.ids.splice(0, over);
     }
     this.index = this.entries.length - 1;
-    return true;
   }
 
   /**

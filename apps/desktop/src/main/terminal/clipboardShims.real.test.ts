@@ -42,8 +42,8 @@ const mac = {
 };
 
 const handlers: ControlHandlers = {
-	activate: () => Promise.resolve(""),
-	open: () => Promise.resolve(""),
+	activate: () => Promise.resolve({ message: "" }),
+	open: () => Promise.resolve({ message: "" }),
 	waitEnded: () => Promise.resolve(""),
 	addAgent: () => Promise.resolve(""),
 	version: () => Promise.resolve(""),

@@ -1,7 +1,7 @@
 # The group chat
 
 A Workspace's GUI agents and the person, in one conversation. The person
-writes on the Workspace's グループ tab (right area); the agents they address
+writes in the Workspace's group chat, a pane of its tree; the agents they address
 answer one at a time, each seeing everything said since it last spoke, and
 an agent may hand the floor to another (`devhub --tell group ask`) within a
 budget the person sets.
@@ -10,7 +10,7 @@ Code: the rules are pure, in `apps/desktop/src/model/group.ts` (one state,
 one reducer, `groupStep`, and `catchUp`, the message a member's turn starts
 with); `apps/desktop/src/main/group/groupService.ts` feeds them the agents'
 facts and delivers turns; `groupStore.ts` keeps them; the page is
-`apps/desktop/src/shell/side/GroupPage.tsx`.
+`apps/desktop/src/shell/pageHost/GroupPage.tsx`.
 
 ## Members
 
@@ -59,7 +59,7 @@ facts and delivers turns; `groupStore.ts` keeps them; the page is
   the log (a restart never redraws it). An `@` naming nobody in the group
   refuses the send: the log and a notice say which.
 - During its own group turn (and only then) a member may `devhub --tell
-  group ask <handle>...` to give those members a turn after its own, in
+group ask <handle>...` to give those members a turn after its own, in
   the order named. Each 指名 spends one of the round's **budget**
   (`[agents] group_budget`, default 2; the number field beside the tab's
   input changes it for that group). A 指名 past the budget is **held**: the

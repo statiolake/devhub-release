@@ -8,8 +8,8 @@ import {
 import {
   COMMANDS,
   isBoundCommandId,
-  pageCommand,
   pageCommandId,
+  pageCommandRepository,
   parseExtensionRowId,
   type CommandId,
 } from "./commands.js";
@@ -64,32 +64,30 @@ describe("the command line's entries", () => {
     expect(add?.keys).toEqual(["⌘Q f"]);
     const back = entries().find((one) => one.name === "navigate_back");
     // `⌘[` once, though it is bound in each region whose history it walks.
-    expect(back?.keys).toEqual(["⌘Q h", "⌘["]);
+    expect(back?.keys).toEqual(["⌘Q ,", "⌘["]);
   });
 
   it("leaves out what would do nothing now", () => {
-    const names = entries((id) => id !== "rename_agent").map((e) => e.name);
-    expect(names).not.toContain("rename_agent");
+    const names = entries((id) => id !== "rename_selection").map((e) => e.name);
+    expect(names).not.toContain("rename_selection");
   });
 
-  it("names an extension's page show_page, and close_page for an on_demand one open in view", () => {
-    const close = pageCommandId("me/pager", "close");
-    expect(isBoundCommandId(close)).toBe(true);
-    expect(pageCommand(close)).toEqual({
-      action: "close",
-      repository: "me/pager",
-    });
+  it("names an extension's page show_page", () => {
+    const show = pageCommandId("me/pager");
+    expect(isBoundCommandId(show)).toBe(true);
+    expect(pageCommandRepository(show)).toBe("me/pager");
+    // `close_page:` is no command: a page is closed as its pane is.
+    expect(isBoundCommandId("close_page:me/pager")).toBe(false);
     const listed = commandLineEntries({
-      bindings: [bound("<D-q>x", close)],
+      bindings: [bound("<D-q>x", show)],
       available: () => false,
       pages: [
-        { repository: "me/pager", title: "Pager", closable: true },
-        { repository: "me/always", title: "Always", closable: false },
+        { repository: "me/pager", title: "Pager" },
+        { repository: "me/always", title: "Always" },
       ],
     });
     expect(listed.map((e) => [e.name, e.category, e.title, e.keys])).toEqual([
-      ["show_page:me/pager", "ページ", "Pager", []],
-      ["close_page:me/pager", "ページ", "Pager を閉じる", ["⌘Q x"]],
+      ["show_page:me/pager", "ページ", "Pager", ["⌘Q x"]],
       ["show_page:me/always", "ページ", "Always", []],
     ]);
   });
@@ -206,7 +204,7 @@ describe("a line read against the entries", () => {
     // declaration: what `--help` says.
     expect(add?.signature).toBe(":add_workspace");
     expect(add?.description).toBe(
-      "ワークスペースを追加…\n\nワークスペース · キー: `⌘Q f`",
+      "ワークスペースを追加…\n\nAdd Workspace…\n\nワークスペース · キー: `⌘Q f`",
     );
     // Matched by what it does as well as by name.
     expect(
@@ -228,16 +226,23 @@ describe("one table: DevHub's commands and the Editor's", () => {
     {
       name: "write",
       title: "ファイルに書き込む",
+      english: "Write to the file",
       abbreviation: "w",
       range: true,
     },
     {
       name: "substitute",
       title: "パターンに一致する部分を置き換える",
+      english: "Replace what matches a pattern",
       abbreviation: "s",
       range: true,
     },
-    { name: "setlanguage", title: "設定を言語で変える", range: false },
+    {
+      name: "setlanguage",
+      title: "設定を言語で変える",
+      english: "Change a setting for a language",
+      range: false,
+    },
   ];
   const inEditor = commandLineTable(entries, { commands: editor, here: true });
   const inSheet = commandLineTable(entries, { commands: editor, here: false });
@@ -258,15 +263,19 @@ describe("one table: DevHub's commands and the Editor's", () => {
     expect(item(inEditor)?.detail).toBeUndefined();
     expect(item(inEditor)?.kind).toBe("method");
     expect(item(inEditor)?.signature).toBe(":setlanguage …");
-    expect(item(inEditor)?.description).toBe("設定を言語で変える\n\nエディタ");
+    expect(item(inEditor)?.description).toBe(
+      "設定を言語で変える\n\nChange a setting for a language\n\nエディタ",
+    );
     expect(item(inSheet)?.description).toBe(
-      "設定を言語で変える（ここにエディタはありません）\n\nエディタ",
+      "設定を言語で変える（ここにエディタはありません）\n\nChange a setting for a language (there is no Editor here)\n\nエディタ",
     );
     const write = complete(inEditor, "write", 5, () => []).items.find(
       (i) => i.insert === "write",
     );
     expect(write?.signature).toBe(":[range]w[rite] …");
-    expect(write?.description).toBe("ファイルに書き込む\n\nエディタ");
+    expect(write?.description).toBe(
+      "ファイルに書き込む\n\nWrite to the file\n\nエディタ",
+    );
   });
 
   it("who runs a line is its head's: DevHub's command main, any other the Editor", () => {
@@ -281,6 +290,74 @@ describe("one table: DevHub's commands and the Editor's", () => {
     // a range alone, a command the table does not name: the Editor reads it
     expect(whoRuns(inEditor, "5", true)).toEqual({ kind: "editor" });
     expect(whoRuns(inEditor, "frob", true)).toEqual({ kind: "editor" });
+  });
+
+  it("the window commands are every pane's: with no Editor, DevHub runs them on the focused pane", () => {
+    const windows = [
+      ["split", "sp"],
+      ["vsplit", "vs"],
+      ["tabnew", "tabnew"],
+      ["quit", "q"],
+      ["only", "on"],
+      ["tabclose", "tabc"],
+      ["tabnext", "tabn"],
+      ["tabprevious", "tabp"],
+      ["terminal", "ter"],
+    ].map(([name, abbreviation]) => ({
+      name: name!,
+      title: name!,
+      english: name!,
+      abbreviation: abbreviation!,
+      range: true,
+    }));
+    const inEditor = commandLineTable(entries, {
+      commands: [...editor, ...windows],
+      here: true,
+    });
+    const inSheet = commandLineTable(entries, {
+      commands: [...editor, ...windows],
+      here: false,
+    });
+    // In an Editor they are the Editor's, counts and files and all.
+    expect(whoRuns(inEditor, "vsplit", true)).toEqual({ kind: "editor" });
+    expect(whoRuns(inEditor, "vs notes.md", true)).toEqual({ kind: "editor" });
+    const pane = (line: string) => whoRuns(inSheet, line, false);
+    expect(pane("split")).toEqual({
+      kind: "devhub",
+      line: "pane split down --same --focus",
+    });
+    expect(pane("vs")).toEqual({
+      kind: "devhub",
+      line: "pane split right --same --focus",
+    });
+    expect(pane("tabnew")).toEqual({
+      kind: "devhub",
+      line: "pane tab new --same --focus",
+    });
+    expect(pane("q")).toEqual({ kind: "devhub", line: "pane close focused" });
+    expect(pane("q!")).toEqual({
+      kind: "devhub",
+      line: "pane close focused --force",
+    });
+    expect(pane("tabclose")).toEqual({
+      kind: "devhub",
+      line: "pane close focused --scope tab",
+    });
+    expect(pane("ter")).toEqual({
+      kind: "devhub",
+      line: "pane split down --focus",
+    });
+    expect(pane("tabnext")).toEqual({ kind: "devhub", line: "pane tab next" });
+    expect(pane("tabprevious")).toEqual({
+      kind: "devhub",
+      line: "pane tab prev",
+    });
+    // A file, a count, a bang where none forces: the Editor's, so refused.
+    for (const line of ["vs notes.md", "2split", "split!", "tabnext 3"])
+      expect(pane(line), line).toMatchObject({
+        kind: "refused",
+        message: expect.stringContaining("ここにエディタはありません"),
+      });
   });
 
   it("where there is no Editor, an Editor's line is refused with why", () => {

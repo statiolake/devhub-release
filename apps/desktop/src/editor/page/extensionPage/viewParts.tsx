@@ -7,7 +7,7 @@
  * area loads Monaco only once it draws one.
  *
  * Monaco never takes a key here: the page's listener has them (the Editor
- * page's capture listener, the right area's `SidePage`), and a zone's
+ * page's capture listener, the page host's `PageHostPage`), and a zone's
  * composer is a `PAGE_INPUT` those listeners leave alone. A mouse drag
  * selects in Monaco, and `<D-c>` copies that selection's text: the numbers
  * are the gutter's, never the text's.
@@ -49,7 +49,6 @@ import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 import type { ViewKeys } from "./viewKeys";
 import { CommandLine } from "../CommandLine";
-import { feedbackOf, plainText } from "../feedback";
 
 /** The Editor's theme as this page wears it; none until main's first word. */
 export function useEditorTheme(): EditorThemeWire | undefined {
@@ -373,11 +372,17 @@ function ActionButton({
   readonly onPress: () => void;
 }) {
   return (
-    <button type="button" className="devhub-view-button" onClick={onPress}>
+    <button
+      type="button"
+      className="devhub-view-button"
+      title={
+        action.key === undefined
+          ? undefined
+          : `${action.label} (${keyLabels(action.key).join(" ")})`
+      }
+      onClick={onPress}
+    >
       {action.label}
-      {action.key === undefined ? null : (
-        <span className="devhub-view-key">{keyLabels(action.key)}</span>
-      )}
     </button>
   );
 }
@@ -449,7 +454,7 @@ export function revealZone(
 /**
  * The comment being written. Its text is the person's until they leave it
  * (`<Esc>`, a click elsewhere): then the change is reported, as a form
- * field's is. `<D-CR>`/`<C-CR>` and the submit's key submit; the cancel's
+ * field's is. `<D-CR>` and the submit's key submit; the cancel's
  * key cancels.
  */
 export function ComposerView({
@@ -496,7 +501,6 @@ export function ComposerView({
       const { draft: value, composer: now } = latest.current;
       const submit =
         read.key === "<D-CR>" ||
-        read.key === "<C-CR>" ||
         (now.submit.key !== undefined && read.key === now.submit.key);
       if (submit) {
         event.preventDefault();
@@ -586,7 +590,7 @@ export function focusWhenPlaced(element: HTMLElement, tries = 40): void {
 /** Out of the composer: the keys go back to the page (the area's element with them). */
 function leave(element: HTMLElement): void {
   element.blur();
-  const back = element.parentElement?.closest<HTMLElement>(".side-page");
+  const back = element.parentElement?.closest<HTMLElement>(".page-host-page");
   back?.focus();
 }
 
@@ -604,10 +608,8 @@ function useViewKeys(keys: ViewKeys | undefined): number {
  * drawn where every line is (`lineLayer.ts`), run in this view's engine
  * (`ViewKeys.lineContext`). It is the Editor's `/` `?`: the same field and
  * keys, history, and what it finds shown as it is typed. Done or cancelled,
- * the page has the keys again. Otherwise the engine's last word is said
- * there, as the Editor's windows say it (`feedback.ts`): a key that cannot
- * do anything (a search that found nothing) says nothing, another error its
- * words without Vim's code (a change in the read-only view).
+ * the page has the keys again. (What the engine says otherwise is a
+ * notice: `ViewKeys`.)
  */
 export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   useViewKeys(keys);
@@ -623,21 +625,7 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
     });
   }, [keys, kind]);
   if (keys === undefined) return null;
-  if (context === undefined || (kind !== "/" && kind !== "?")) {
-    const message = keys.message;
-    if (message === undefined || message.text === "") return null;
-    const error = message.error || /^E\d+:/u.test(message.text);
-    if (error && feedbackOf(message.text, "keys").kind === "none") return null;
-    return (
-      <div
-        className="devhub-view-message"
-        role={error ? "alert" : "status"}
-        data-error={error ? "" : undefined}
-      >
-        {error ? plainText(message.text) : message.text}
-      </div>
-    );
-  }
+  if (context === undefined || (kind !== "/" && kind !== "?")) return null;
   return (
     <CommandLine kind={kind} start="" note={keys.lineNote} context={context} />
   );

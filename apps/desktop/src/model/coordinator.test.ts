@@ -431,7 +431,6 @@ describe("opening a folder", () => {
         kind: "workspace",
         workspaceId: driver.coordinator.model.scratchWorkspaceId,
       },
-      presentation: "full",
     });
     driver.settle();
     driver.openFolder("/dev/project");
@@ -463,7 +462,6 @@ describe("explicit destinations, for Back and Forward", () => {
     driver.dispatch({
       type: "select_context",
       context,
-      presentation: "full",
       ...(reason === undefined ? {} : { reason }),
     });
     driver.settle();
@@ -933,7 +931,6 @@ describe("closing a workspace", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(1);
@@ -953,7 +950,6 @@ describe("closing a workspace", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     driver.dispatch(closeIntent());
@@ -1072,7 +1068,6 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     const snapshot = driver.coordinator.snapshot();
@@ -1081,7 +1076,6 @@ describe("launching an agent", () => {
     ]);
     expect(snapshot.selection).toEqual({
       context: { kind: "agent", agentId: AG_A },
-      presentation: "full",
     });
   });
 
@@ -1092,7 +1086,6 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       name: "API 500 investigation",
     });
     driver.answer(driver.drainEffects()[0]);
@@ -1114,7 +1107,6 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       name: "API",
     });
     driver.answer(driver.drainEffects()[0]);
@@ -1144,7 +1136,6 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.answer(driver.drainEffects()[0]);
     driver.answer(driver.drainEffects()[0]);
@@ -1164,7 +1155,6 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.answer(driver.drainEffects()[0]);
     driver.answer(driver.drainEffects()[0]);
@@ -1198,7 +1188,6 @@ describe("an operation a port could not carry out", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
@@ -1228,7 +1217,6 @@ describe("a refusal the coordinator throws", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
@@ -1260,7 +1248,6 @@ describe("a profile that could not be resolved", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
@@ -1290,7 +1277,6 @@ describe("a profile that could not be resolved", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     expect(driver.drainEffects()[0]?.kind).toBe("resolve_agent_profile");
     // A model chosen for the launch goes to main with the profile, which
@@ -1299,7 +1285,6 @@ describe("a profile that could not be resolved", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       model: { name: "haiku", chosen: true },
     });
     const chosen = driver.drainEffects()[0];
@@ -1316,7 +1301,6 @@ describe("an Agent whose launch is under way", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.answer(driver.drainEffects()[0]);
     expect(driver.coordinator.launchingAgents()).toEqual([]);
@@ -1343,7 +1327,6 @@ describe("continuing a GUI Agent in a terminal", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       agentPresentation: "gui",
     });
     driver.settle();
@@ -1446,7 +1429,6 @@ describe("continuing a GUI Agent in a terminal", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     expect(
@@ -1471,7 +1453,6 @@ describe("continuing a terminal Agent in the GUI", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       agentPresentation: "tui",
     });
     driver.settle();
@@ -1523,7 +1504,6 @@ describe("continuing a terminal Agent in the GUI", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       agentPresentation: "gui",
     });
     driver.settle();
@@ -1554,7 +1534,6 @@ describe("continuing an Agent that is not idle", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       agentPresentation: presentation,
     });
     driver.settle();
@@ -1730,7 +1709,6 @@ describe("restarting an Agent's session", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       agentPresentation: presentation,
     });
     driver.settle();
@@ -1917,7 +1895,6 @@ describe("how a launched agent is shown", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: profile.id,
-      presentation: "full",
       ...(agentPresentation === undefined ? {} : { agentPresentation }),
     });
     const resolve = driver.drainEffects()[0];
@@ -2019,7 +1996,6 @@ describe("stopping an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     if (status !== "unknown") {
@@ -2105,7 +2081,6 @@ describe("stopping an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
 
@@ -2133,7 +2108,6 @@ describe("stopping an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     driver.dispatch({ type: "stop_agent", agentId: AG_A });
@@ -2186,7 +2160,6 @@ describe("an Agent the model could not take after its launch", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     // A second launch handed the same id: the model refuses to add it, so
@@ -2195,7 +2168,6 @@ describe("an Agent the model could not take after its launch", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     let terminate: Effect | undefined;
     for (let round = 0; round < 8 && !terminate; round += 1) {
@@ -2364,7 +2336,6 @@ describe("reconciling agents", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     driver.settle();
     return driver;
@@ -2657,7 +2628,7 @@ describe("where a close lands", () => {
   }
 
   function select(driver: Driver, context: NavigationContext): void {
-    driver.dispatch({ type: "select_context", context, presentation: "full" });
+    driver.dispatch({ type: "select_context", context });
     driver.settle();
   }
 
@@ -2825,7 +2796,6 @@ describe("a launch that resumes a session", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("claude"),
-      presentation: "full",
       agentPresentation: "gui",
       resume: "session-1",
     });
@@ -2903,7 +2873,6 @@ describe("making things from the command line, without going there", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
       focus: "none",
     });
     driver.settle();
@@ -2916,7 +2885,6 @@ describe("making things from the command line, without going there", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
-      presentation: "full",
     });
     window.settle();
     expect(selected(window).context.kind).toBe("agent");

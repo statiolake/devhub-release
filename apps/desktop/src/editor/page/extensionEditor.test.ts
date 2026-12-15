@@ -5,12 +5,12 @@
  * and diagnostics joined, and a list buffer appended to and closed.
  */
 
+import { oneWindow } from "../core/testing/tree";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceEdit } from "../core/languageFeatures";
 import { appendList, updateBuffer } from "../session/buffers";
 import {
   currentWindow,
-  emptySession,
   ok,
   type BufferNumber,
   type Session,
@@ -21,9 +21,13 @@ import { ExtensionDiagnostics } from "./diagnostics";
 import { ExtensionEditor } from "./extensionEditor";
 
 function world() {
-  let session: Session = emptySession("/work").session;
+  let session: Session = oneWindow();
+  /** The pane commands sent, as their words. */
+  const sent: string[][] = [];
   const apply = (step: Step) => {
     expect(step.error).toBeUndefined();
+    for (const effect of step.effects)
+      if (effect.type === "pane") sent.push([...effect.words]);
     session = step.session;
   };
   apply(openPath(session, { path: "src/a.rs" }));
@@ -64,6 +68,7 @@ function world() {
   return {
     editor,
     a,
+    sent,
     applied,
     appended,
     bufferSettings,
@@ -74,6 +79,15 @@ function world() {
     setSession: (s: Session) => (session = s),
     changes: () => changed,
   };
+}
+
+/** The list buffer titled `title`. */
+function listNamed(session: Session, title: string): BufferNumber {
+  const entry = [...session.buffers.values()].find(
+    (one) => one.list?.title === title,
+  );
+  if (entry === undefined) throw new Error(`no list ${title}`);
+  return entry.number;
 }
 
 const range = {
@@ -172,9 +186,8 @@ describe("an extension's editor on the page (XT15)", () => {
     ).toEqual(["two", "one"]);
   });
 
-  it("shows a list buffer below the current window, appends to it and wipes it", () => {
+  it("shows a list buffer in a place below the current window's, appends to it and wipes it", () => {
     const w = world();
-    const before = currentWindow(w.session).id;
     w.editor.listBuffer({
       id: "list-1",
       title: "Logs",
@@ -182,8 +195,20 @@ describe("an extension's editor on the page (XT15)", () => {
       language: "log",
       follow: true,
     });
-    const shown = currentWindow(w.session);
-    expect(shown.id).not.toBe(before);
+    const shown = { buffer: listNamed(w.session, "Logs") };
+    expect(w.sent).toEqual([
+      [
+        "split",
+        "down",
+        "--of",
+        "editor:1",
+        "--kind",
+        "editor",
+        "--buffer",
+        String(shown.buffer),
+        "--focus",
+      ],
+    ]);
     const entry = w.session.buffers.get(shown.buffer);
     expect(entry?.list).toMatchObject({
       title: "Logs",
@@ -198,11 +223,26 @@ describe("an extension's editor on the page (XT15)", () => {
   });
 });
 
+describe("a list buffer with no window", () => {
+  it("is shown in a tab of its own when no window has the keyboard", () => {
+    const w = world();
+    // The Editor's last window closed: none has the keyboard.
+    const { current: _, ...rest } = w.session;
+    w.setSession({ ...rest, windows: new Map() });
+    w.editor.listBuffer({ id: "l", title: "Logs", text: "one\n" });
+    const list = listNamed(w.session, "Logs");
+    expect(w.sent).toEqual([
+      ["tab", "new", "--kind", "editor", "--buffer", String(list), "--focus"],
+    ]);
+    expect(w.session.buffers.get(list)?.list?.from).toBeUndefined();
+  });
+});
+
 describe("appendList", () => {
   it("adds text at a list buffer's end and leaves any other buffer", () => {
     const w = world();
     w.editor.listBuffer({ id: "l", title: "Logs", text: "one\n" });
-    const list = currentWindow(w.session).buffer;
+    const list = listNamed(w.session, "Logs");
     const s = appendList(w.session, list, "two\n");
     expect(s.buffers.get(list)?.list?.text).toBe("one\ntwo\n");
     expect(appendList(s, w.a, "x")).toBe(s);

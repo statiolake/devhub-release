@@ -251,12 +251,8 @@ export class PartContext {
 
   #eventArgs(message: string, args: readonly JsonValue[]): unknown[] {
     if (message === "pages.open") {
-      const [pageId, placement, workspace] = args as [
-        string,
-        "editor" | "side",
-        WorkspaceInfo,
-      ];
-      return [this.#page(pageId, placement), workspace];
+      const [pageId, workspace] = args as [string, WorkspaceInfo];
+      return [this.#page(pageId), workspace];
     }
     if (message === "settings.didChange") return [];
     // No current window arrives as `null` and is `undefined` for the part.
@@ -264,9 +260,8 @@ export class PartContext {
     return [...args];
   }
 
-  #page(id: string, placement: "editor" | "side"): Page {
+  #page(id: string): Page {
     return {
-      placement,
       render: (regions: readonly PageNode[]) =>
         this.#notify("page.render", [id, regions]),
       onAction: (fn: (name: string, item: ActionItem) => void) =>
@@ -539,6 +534,13 @@ export class PartContext {
         theme: async () => (await this.#call("ui.theme", [])) as never,
         onDidChangeTheme: (fn) =>
           this.#subscribe("ui.onDidChangeTheme", [], fn),
+      },
+      layout: {
+        pane: async (words) =>
+          (await this.#call("layout.pane", [[...words]])) as {
+            readonly message: string;
+            readonly data: Json;
+          },
       },
       clipboard: {
         write: async (text) => {

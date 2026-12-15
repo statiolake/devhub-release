@@ -4,7 +4,7 @@
  *
  * Every region of the window is drawn in one document, so this is the one
  * preload a DevHub window has: the members every region shares, flat, and
- * the right areas' and the Editors' reached through their instance
+ * the page hosts' and the Editors' reached through their instance
  * (`RegionInstanceWire`). A request of theirs carries the instance; a push
  * main makes to one of them carries it first, and is handed only to the
  * listeners of that instance.
@@ -26,10 +26,10 @@ import {
 	type CommandLineNowWire,
 	type EditorOpenWire,
 	type EditorOpensWire,
+	type EditorPaneAskWire,
 	type EditorPathDoneWire,
 	type EditorSearchEventWire,
 	type EditorShowExtensionWire,
-	type EditorShowPageWire,
 	type EditorStartWire,
 	type EditorKeybindingsWire,
 	type EditorSettingsWire,
@@ -42,24 +42,25 @@ import {
 	type MenuCommand,
 	type NoticeSettingsWire,
 	type OpenModal,
-	type OpenTerminalOutcomeWire,
 	type PastSessionWire,
 	type PictureUpload,
 	type SessionPreviewLineWire,
 	type ShellBridge,
 	type ShellOutcomeWire,
-	type SideAction,
-	type SideBridge,
-	type SideWire,
+	type PageHostAction,
+	type PageHostBridge,
+	type PageHostWire,
 	type ToastWire,
 	type WindowArrangementWire,
 	type ClosedLinkWire,
+	type EndedConversationWire,
 } from "../ipc/contract.js";
 import type { LineAnswer } from "../model/commandLine.js";
 import type { AppOutcome } from "../ipc/appShell.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
 import type { TrustAnswerWire } from "../ipc/trust.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
+import type { IssueContext } from "../model/issueReferences.js";
 import {
 	EXTENSION_HOST_PORT_MESSAGE,
 	type ExtensionHostEndWire,
@@ -147,10 +148,11 @@ function onEditorTheme(listener: (theme: EditorThemeWire) => void) {
 const commandLine: CommandLineBridge = {
 	commandLineNow: () =>
 		ipcRenderer.invoke(CHANNELS.commandLineNow) as Promise<CommandLineNowWire>,
-	runCommandLine: (line) =>
+	runCommandLine: (line, said) =>
 		ipcRenderer.invoke(
 			CHANNELS.runCommandLine,
 			line,
+			said === true,
 		) as Promise<LineAnswer | null>,
 	onCommandLineHistory: (listener) =>
 		onCurrent<readonly string[]>(
@@ -174,24 +176,28 @@ const showContextMenu: ShellBridge["showContextMenu"] = (request) =>
 
 const frames = webFramesBridge();
 
-function sideBridge(instance: number): SideBridge {
+function pageHostBridge(instance: number): PageHostBridge {
 	return {
-		getSide: () => invokeFor<SideWire>(instance, CHANNELS.getSide),
-		onSide: (listener) =>
-			onFor<SideWire>(instance, CHANNELS.sideChanged, listener),
+		getPageHost: () => invokeFor<PageHostWire>(instance, CHANNELS.getPageHost),
+		onPageHost: (listener) =>
+			onFor<PageHostWire>(instance, CHANNELS.pageHostChanged, listener),
 		getGroup: () => invokeFor<GroupWire>(instance, CHANNELS.getGroup),
 		onGroup: (listener) =>
 			onFor<GroupWire>(instance, CHANNELS.groupChanged, listener),
 		groupAct: (action: GroupAction) =>
 			invokeFor<void>(instance, CHANNELS.groupAct, action),
-		act: (action: SideAction) =>
-			invokeFor<void>(instance, CHANNELS.sideAct, action),
+		act: (action: PageHostAction) =>
+			invokeFor<void>(instance, CHANNELS.pageHostAct, action),
 		onFocusAddress: (listener) =>
-			onFor<undefined>(instance, CHANNELS.sideFocusAddress, () => listener()),
+			onFor<undefined>(instance, CHANNELS.pageHostFocusAddress, () =>
+				listener(),
+			),
 		askPage: (request) =>
-			invokeFor<number | string>(instance, CHANNELS.askSidePage, request),
-		startSidePages: () => {
-			sendFor(instance, CHANNELS.startSidePages);
+			invokeFor<number | string>(instance, CHANNELS.askPageHostPage, request),
+		tellPage: (said) =>
+			invokeFor<void>(instance, CHANNELS.tellPageHostPage, said),
+		startPageHostPages: () => {
+			sendFor(instance, CHANNELS.startPageHostPages);
 		},
 		writeClipboard,
 		frames,
@@ -205,6 +211,8 @@ function editorBridge(instance: number): EditorBridge {
 			invokeFor<EditorStartWire>(instance, CHANNELS.getEditorStart),
 		runBoundCommand: (command, args) =>
 			invokeFor<void>(instance, CHANNELS.runBoundCommand, command, args),
+		runEditorPane: (words, byKey) =>
+			invokeFor<void>(instance, CHANNELS.runEditorPane, words, byKey),
 		commandLineNow: commandLine.commandLineNow,
 		runCommandLine: commandLine.runCommandLine,
 		onEditorSettings,
@@ -234,11 +242,6 @@ function editorBridge(instance: number): EditorBridge {
 		},
 		openEditorLink: (url) =>
 			invokeFor<void>(instance, CHANNELS.openEditorLink, url),
-		openContainerTerminal: () =>
-			invokeFor<OpenTerminalOutcomeWire>(
-				instance,
-				CHANNELS.openContainerTerminal,
-			),
 		readEditorFile: (file, large, atMost) =>
 			invokeFor<EditorFileReadWire>(
 				instance,
@@ -305,6 +308,22 @@ function editorBridge(instance: number): EditorBridge {
 		tellEditorClosed: (path) => {
 			sendFor(instance, CHANNELS.editorClosed, path);
 		},
+		tellEditorWindows: (windows) => {
+			sendFor(instance, CHANNELS.editorWindows, windows);
+		},
+		// As `onEditorOpen`: heard before the held asks are taken.
+		onEditorPaneAsk: (listener) => {
+			onFor<EditorPaneAskWire>(instance, CHANNELS.editorPaneAsk, listener);
+			void invokeFor<readonly EditorPaneAskWire[]>(
+				instance,
+				CHANNELS.takeEditorPaneAsks,
+			).then((held) => {
+				for (const ask of held) listener(ask);
+			});
+		},
+		answerEditorPane: (id, answer) => {
+			sendFor(instance, CHANNELS.answerEditorPane, id, answer);
+		},
 		backupEditorBuffer: (backup) => {
 			sendFor(instance, CHANNELS.backupEditorBuffer, backup);
 		},
@@ -313,9 +332,6 @@ function editorBridge(instance: number): EditorBridge {
 		},
 		onEditorFlush: (listener) =>
 			onFor<undefined>(instance, CHANNELS.flushEditor, () => listener()),
-		onEditorShowPage: (listener) => {
-			onFor<EditorShowPageWire>(instance, CHANNELS.editorShowPage, listener);
-		},
 		onEditorShowExtension: (listener) => {
 			onFor<EditorShowExtensionWire>(
 				instance,
@@ -380,9 +396,6 @@ function editorBridge(instance: number): EditorBridge {
 			),
 		askEditor: (request) =>
 			invokeFor<number | string>(instance, CHANNELS.askEditor, request),
-		saveEditorTree: (tree) => {
-			sendFor(instance, CHANNELS.saveEditorTree, tree);
-		},
 		startExtensionHosts: () => {
 			sendFor(instance, CHANNELS.startExtensionHosts);
 		},
@@ -414,6 +427,10 @@ const api: ShellBridge = {
 		ipcRenderer.invoke(CHANNELS.getWindowTitle) as Promise<string>,
 	onWindowTitle: (listener) =>
 		on<string>(CHANNELS.windowTitleChanged, listener),
+	getWindowArrangement: () =>
+		ipcRenderer.invoke(
+			CHANNELS.getWindowArrangement,
+		) as Promise<WindowArrangementWire>,
 	onWindowArrangement: (listener) =>
 		onCurrent<WindowArrangementWire>(
 			CHANNELS.getWindowArrangement,
@@ -429,8 +446,31 @@ const api: ShellBridge = {
 	contentFocused: (focus: ContentFocusWire) => {
 		ipcRenderer.send(CHANNELS.contentFocused, focus);
 	},
+	keyboardLanded: (sequence: number) => {
+		ipcRenderer.send(CHANNELS.keyboardLanded, sequence);
+	},
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
 	onChordArmed: (listener) => on<boolean>(CHANNELS.chordArmedChanged, listener),
+	onTerminalScrollMode: (listener) =>
+		on<string>(CHANNELS.terminalScrollMode, listener),
+	terminalFileThere: (surfaceKey, path) =>
+		ipcRenderer.invoke(
+			CHANNELS.terminalFileThere,
+			surfaceKey,
+			path,
+		) as Promise<boolean>,
+	terminalIssueContext: (surfaceKey) =>
+		ipcRenderer.invoke(
+			CHANNELS.terminalIssueContext,
+			surfaceKey,
+		) as Promise<IssueContext>,
+	openTerminalLink: (surfaceKey, link, over) =>
+		ipcRenderer.invoke(
+			CHANNELS.openTerminalLink,
+			surfaceKey,
+			link,
+			over,
+		) as Promise<void>,
 	focusSurface,
 
 	// The shared requests.
@@ -486,11 +526,20 @@ const api: ShellBridge = {
 			direct,
 		) as Promise<void>,
 	resumeAgent: (agentId) =>
-		ipcRenderer.invoke(CHANNELS.resumeAgent, agentId) as Promise<string>,
+		ipcRenderer.invoke(CHANNELS.resumeAgent, agentId) as Promise<
+			string | undefined
+		>,
 	startOrchestrator: () =>
 		ipcRenderer.invoke(CHANNELS.startOrchestrator) as Promise<void>,
 	setOrchestratorMode: (mode) =>
 		ipcRenderer.invoke(CHANNELS.setOrchestratorMode, mode) as Promise<void>,
+	readEndedConversation: (agentId) =>
+		ipcRenderer.invoke(
+			CHANNELS.readEndedConversation,
+			agentId,
+		) as Promise<EndedConversationWire>,
+	recheckOrchestrator: () =>
+		ipcRenderer.invoke(CHANNELS.recheckOrchestrator) as Promise<void>,
 	routeOrchestratorFork: (key) =>
 		ipcRenderer.invoke(CHANNELS.routeOrchestratorFork, key) as Promise<void>,
 	dropOrchestratorFork: (key) =>
@@ -524,12 +573,18 @@ const api: ShellBridge = {
 			text,
 			pictures,
 		) as Promise<void>,
+	onFocusStatusBar: (listener) =>
+		on<void>(CHANNELS.focusStatusBar, () => {
+			listener();
+		}),
+	onResumePicker: (listener) =>
+		on<void>(CHANNELS.resumePicker, () => {
+			listener();
+		}),
 	onOpenOrchestratorRequest: (listener) =>
 		on<void>(CHANNELS.openOrchestratorRequest, () => {
 			listener();
 		}),
-	onFocusOrchestratorHalf: (listener) =>
-		on(CHANNELS.focusOrchestratorHalf, listener),
 	openOrchestratorFile: (path, range) =>
 		ipcRenderer.invoke(
 			CHANNELS.openOrchestratorFile,
@@ -685,12 +740,16 @@ const api: ShellBridge = {
 	},
 
 	// The regions main keeps state for, by instance.
-	side: sideBridge,
+	pageHost: pageHostBridge,
 	editor: editorBridge,
 	paneShown: (workspaceId, area) =>
 		ipcRenderer.invoke(CHANNELS.paneShown, workspaceId, area) as Promise<void>,
 	paneAct: (workspaceId, words) =>
 		ipcRenderer.invoke(CHANNELS.paneAct, workspaceId, words) as Promise<void>,
+	onLockRefused: (listener) =>
+		on(CHANNELS.lockRefused, () => {
+			listener();
+		}),
 	paneDivide: (workspaceId, tab, path, weights) =>
 		ipcRenderer.invoke(
 			CHANNELS.paneDivide,
@@ -716,7 +775,7 @@ const api: ShellBridge = {
 };
 
 // A port cannot cross the context bridge: an instance's end of the
-// extension hosts' mesh (an Editor's, a right area's) is posted into the
+// extension hosts' mesh (an Editor's, a page host's) is posted into the
 // document's own world as it comes, with its instance. Main posts the two as
 // one message (`RegionInstance.postPort`): a posted message is one value.
 ipcRenderer.on(

@@ -12,7 +12,7 @@ import { defineAction } from "../registry";
 
 export const hover = defineAction({
   id: "hover",
-  keys: ["K"],
+  keys: ["K", "gh"],
   run(ctx) {
     if (ctx.floats.focus()) return;
     if (!ctx.features.provides("hover")) {

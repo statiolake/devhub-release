@@ -1,8 +1,8 @@
 /**
  * The one piece of the Workspace's browser on the phone (`docs/web-ui.md`,
- * "The browser"): what its Agents may do with it — Full Access, Secret
- * Containers Only or OFF, as the right area's tab row offers it — and a
- * stop, now, of what they are doing with it (the mode to OFF: the browser's
+ * "The browser"): what its Agents may do with it — Full, Secret Only or
+ * Off, as the desktop's status bar offers it — and a
+ * stop, now, of what they are doing with it (the mode to Off: the browser's
  * kill switch, `docs/browser.md`). The pages themselves are the desktop's.
  *
  * A button in the conversation's bar says the mode; it opens the panel
@@ -12,7 +12,7 @@
 import { useEffect, useId, useState } from "react";
 import type { BrowserChromeWire } from "../ipc/contract";
 import { pageBridge } from "../shell/bridge";
-import { BROWSER_MODES } from "../shell/side/browserModes";
+import { BROWSER_MODES, browserModeLabel } from "../model/browserModes";
 import type { WebBridge } from "./bridge";
 
 function web(): WebBridge["web"] {
@@ -54,13 +54,6 @@ function useBrowser(workspaceId: string): {
   return { browser, problem, setProblem };
 }
 
-/** The mode in a word, for the bar. */
-const SHORT: Readonly<Record<BrowserChromeWire["mode"], string>> = {
-  full: "Full",
-  secret: "Secret",
-  off: "OFF",
-};
-
 /** The bar's button and, open, its panel. */
 export function BrowserControl({
   workspaceId,
@@ -83,7 +76,9 @@ export function BrowserControl({
       >
         ブラウザ
         {browser === undefined ? null : (
-          <span className="web-browser-mode-tag">{SHORT[browser.mode]}</span>
+          <span className="web-browser-mode-tag">
+            {browserModeLabel(browser.mode)}
+          </span>
         )}
       </button>
       {open ? (

@@ -1,18 +1,17 @@
 /**
  * The session port: a command reaches the session through
- * `ChangeContext.session`, and a step's error fails the command as Vim's
- * errors do. The actions here are the test's own stand-ins (W1's `CTRL-W`
- * keys and E4's `:q` are their tasks').
+ * `ChangeContext.session`, a step's error fails the command as Vim's
+ * errors do, and a step's pane command goes to the tree. The actions here
+ * are the test's own stand-ins.
  */
 
 import { describe, expect, it } from "vitest";
 import { defineAction } from "../core/registry";
+import { FakeTree, oneWindow } from "../core/testing/tree";
 import { vim } from "../core/testing/vim";
-import { SessionStore } from "./host";
-import { setModified } from "./buffers";
-import { currentWindowId, emptySession, ok } from "./model";
-import { closeWindow, splitWindow } from "./windows";
-import { nextTab } from "./tabs";
+import { failed } from "./model";
+import { splitWindow } from "./windows";
+import { nextTab } from "./treeTabs";
 
 const split = defineAction({
   id: "splitHorizontally",
@@ -27,11 +26,11 @@ const split = defineAction({
   },
 });
 
-const quit = defineAction({
+const fail = defineAction({
   id: "quitThisWindow",
   keys: ["<C-w>q"],
   run(ctx) {
-    ctx.session.apply(closeWindow(ctx.session.state));
+    ctx.session.apply(failed(ctx.session.state, "E37: 書き込まれていません"));
   },
 });
 
@@ -40,44 +39,64 @@ const tabNext = defineAction({
   id: "nextTabPage",
   keys: ["gt"],
   run(ctx) {
-    applied.push(ctx.session.apply(nextTab(ctx.session.state, ctx.count)));
+    applied.push(
+      ctx.session.apply(
+        nextTab(ctx.session.state, ctx.session.tabs(), ctx.count),
+      ),
+    );
   },
 });
 
-const entries = [split, quit, tabNext];
+const entries = [split, fail, tabNext];
 
 describe("session port", () => {
-  it("a command carries out a step: the host takes the session and the effects", () => {
-    const store = new SessionStore(emptySession("/work"));
-    const v = vim("a‖bc", { entries, session: store });
+  it("a command carries out a step: its pane command goes to the tree", () => {
+    const t = new FakeTree(oneWindow());
+    const v = vim("a‖bc", { entries, session: t.store });
     v.keys("<C-w>s");
-    expect(currentWindowId(store.state)).toBe(2);
-    expect(store.effects).toEqual([
-      { type: "loadBuffer", buffer: 1 },
-      { type: "openWindow", window: 1 },
-      { type: "openWindow", window: 2, from: 1 },
+    expect(t.sent).toEqual([
+      [
+        "split",
+        "up",
+        "--of",
+        "editor:1",
+        "--kind",
+        "editor",
+        "--buffer",
+        "1",
+        "--focus",
+      ],
     ]);
     expect(v.engine.message).toBeUndefined();
   });
 
   it("a step's error fails the command with its message, at every cursor count", () => {
-    const store = new SessionStore(emptySession("/work"));
-    store.apply(ok(setModified(store.state, 1, true)));
-    const v = vim("a|b‖c", { entries, session: store });
+    const t = new FakeTree(oneWindow());
+    const v = vim("a|b‖c", { entries, session: t.store });
     v.keys("<C-w>q");
     expect(v.engine.message).toEqual({
-      text: expect.stringMatching(/^E37: .*E162: /u) as unknown as string,
+      text: "E37: 書き込まれていません",
       error: true,
     });
-    expect(store.state.windows.size).toBe(1);
-    v.keys("<C-w>s<C-w>q");
-    expect(store.state.windows.size).toBe(1);
+    expect(t.sent).toEqual([]);
   });
 
-  it("a beep fails the command with no message; apply says whether it went", () => {
-    const store = new SessionStore(emptySession("/work"));
-    const v = vim("‖abc", { entries, session: store });
-    v.keys("gt3gt");
+  it("a beep fails the command with no message; apply says whether it went", async () => {
+    applied.length = 0;
+    const t = new FakeTree(oneWindow());
+    t.tabs = {
+      tabs: [
+        {
+          panes: [{ id: "%1", of: "editor", page: "1", label: "a" }],
+          focused: "%1",
+        },
+      ],
+      active: 0,
+    };
+    const v = vim("‖abc", { entries, session: t.store });
+    v.keys("gt");
+    await t.answer();
+    v.keys("3gt");
     expect(applied).toEqual([true, false]);
     expect(v.engine.message).toBeUndefined();
   });

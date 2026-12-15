@@ -354,6 +354,7 @@ export const clearHighlights = defineAction({
 export const noHighlight = defineEx({
   name: "nohlsearch",
   title: "検索の強調表示を消す",
+  english: "Clear the search highlight",
   abbrev: "noh",
   args: "none",
   run(ctx) {

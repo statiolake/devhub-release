@@ -18,8 +18,7 @@
  *
  * Two selections, not one: the selection *before* the open, which is where the
  * pop wants to go, and the selection the open *produced*, which is what makes
- * the pop safe. A selection is a `NavigationContext` and a presentation, and
- * that is the whole of what DevHub's model knows about "where you are" — which
+ * the pop safe. A selection is a `NavigationContext`, and that is the whole of what DevHub's model knows about "where you are" — which
  * tab a workbench has open is the workbench's business and it keeps it across
  * a selection change on its own.
  *
@@ -47,35 +46,6 @@
  * model already moved the selection by its own rule when the thing was removed
  * (see `AppModel.closeWorkspace`), and a second rule for this one case would
  * be a rule nobody else follows.
- *
- * # What "where you are" includes
- *
- * The whole arrangement, because that is what a `NavigationSelection` is: the
- * context and the presentation, and the presentation is the split. So a
- * `--wait` from an Agent's pane — which puts the file in that Workspace's
- * editor *beside* the Agent (see `route.ts`) — pushes and pops by exactly the
- * rule above, with no second thing to record and no second thing to check. An
- * open that was already in that arrangement recorded a `before` equal to its
- * `produced`, and restores nothing.
- *
- * # Waits inside waits
- *
- * A restore must never undo an arrangement a *later* wait set. So a record
- * whose wait began before one that is still in flight restores nothing: the
- * arrangement on screen belongs to the later wait, and the exact-record check
- * alone cannot see that — two waits from the same Agent's pane produce the
- * same selection, and the earlier one would recognise the later one's window
- * as its own and take it away. Ending them in the order they began is
- * therefore a no-op for all but the last, and ending them innermost-first —
- * which is what nesting does — restores each in turn.
- *
- * # Restarts
- *
- * Nothing here is persisted, deliberately, and consistently with `wait.ts`:
- * a wait cannot survive a restart at all. The CLI ends a wait with a failure
- * the moment DevHub stops answering its socket, so there is no `--wait` in
- * flight across a restart whose selection could be restored — only a stale one
- * that a restored app would jump to for no reason anybody could see.
  */
 
 import {
@@ -96,10 +66,9 @@ export class WaitSelectionReturns {
 	/**
 	 * Remember where a `--wait` open came from, and where it went.
 	 *
-	 * Every `--wait` is recorded, including one that arranged nothing — a
-	 * `devhub --wait` from an Agent whose window is already the split it would
-	 * have made. It restores nothing when it ends, but it is a wait in flight
-	 * while it lasts, and the rule below counts them.
+	 * Every `--wait` is recorded, including one that moved nothing. It
+	 * restores nothing when it ends, but it is a wait in flight while it
+	 * lasts, and the rule below counts them.
 	 */
 	push(
 		markerPath: string,

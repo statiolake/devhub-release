@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A browser page — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+  </head>
+  <body data-full>
+    <main>
+      <h1>A browser page</h1>
+      <p class="lead">A browser is a page like any other, in a pane’s card. Its web tabs and its address bar are inside it: web pages live in the browser as buffers live in the Editor, and DevHub’s strip above holds DevHub’s tabs only.</p>
+      <ul class="notes">
+        <li><b>Web tabs are the lesser level of tab</b>: 20 high against the strip’s 28, small text and icon, the current one on the wash and not the selection’s fill. They start at the page’s inset, and all have one width.</li>
+        <li><b>The toolbar is the page’s own line</b>, 36 high. Its first button is on the first web tab’s line and its last on the handle’s. The hairline under it is the one place a line is drawn: what follows is not DevHub’s content.</li>
+        <li><b>The web content is clipped to the card’s lower corners.</b> A <code>WebContentsView</code> is a native layer; rounding it needs the view’s own border radius (to verify on the Electron version in use). Until then the card ends in an 8px foot of its own ground under the view.</li>
+        <li><b>The pane’s handle</b> (here out, with the shared glyph) is on the web tabs’ line: same top, same height. It is 154px wide at most and the line keeps its last 168px clear for it. In a 584px pane that leaves 408px: five web tabs before they overflow.</li>
+        <li><b>Focus</b> is the card’s own edge in the accent, here on the browser. A browser registers no status items: its toolbar is its own.</li>
+      <li><b>Whose session a web tab is in</b> is said by tab groups, one per container; here the last tab is in a private one. See <a href="panes.html">Panes</a>.</li></ul>
+      <div class="window-scroll"><div class="window-frame" id="window"></div></div>
+    </main>
+    <script>
+      const { win, tabsWith, split, pane, term, editor, conversation, browser, placeholder, row, kbd, icon } = DH;
+      document.getElementById("window").innerHTML = win({
+        tabs: tabsWith(3),
+        status: DH.items.browser(),
+        body: split("row", [pane(browser({ groups: [{ kind: "full", tabs: ["Settings — localhost", "Electron — WebContentsView", "vitest.dev"] }, { kind: "private", name: "Private 1", tabs: ["Sign in — localhost"] }] }), { focused: true, grow: 1.5, handle: { shared: true } }), split("column", [pane(term("logs")), pane(term("git"))])]),
+      });
+    </script>
+  </body>
+</html>

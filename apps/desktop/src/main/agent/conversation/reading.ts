@@ -15,6 +15,8 @@ import {
 	conversationActivity,
 	conversationStatus,
 	contextKey,
+	sessionRuns,
+	type SessionRuns,
 	isGroupTurn,
 	isMaintenanceTurn,
 	permissionAsk,
@@ -46,6 +48,8 @@ export interface ConversationObservation {
 	readonly asleep?: true;
 	/** Which context a message sent now lands in (`contextKey`). */
 	readonly contextKey?: string;
+	/** The model and effort its session runs on (`sessionRuns`). */
+	readonly runs?: SessionRuns;
 	/** The permission prompt it waits on (`permissionAsk`), if any. */
 	readonly permission?: PermissionAsk;
 	/** The question it asks through its CLI's question tool (`questionAsk`). */
@@ -231,6 +235,10 @@ export function observeConversation(
 			: {}),
 		...(isGroupTurn(transcript) ? { groupTurn: true as const } : {}),
 		contextKey: contextKey(transcript),
+		...(() => {
+			const runs = sessionRuns(transcript.session);
+			return runs === undefined ? {} : { runs };
+		})(),
 		...(() => {
 			const ask = permissionAsk(transcript);
 			return ask === undefined ? {} : { permission: ask };

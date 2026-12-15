@@ -23,7 +23,6 @@ import {
 	type TranscriptEntry,
 } from "../../../../model/conversation.js";
 import {
-	RESTARTED,
 	RESTART_MARK,
 	type AdapterStep,
 	type ConversationCommand,
@@ -36,6 +35,7 @@ import {
 } from "./adapter.js";
 import { appServerArgs } from "./argv.js";
 import { BARE_INSTRUCTIONS } from "../bare.js";
+import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 
 const MAIN = "00000000-0000-7000-8000-00000000000a";
 const CHILD = "00000000-0000-7000-8000-00000000000b";
@@ -58,6 +58,8 @@ class Harness {
 	transcript: Transcript = EMPTY_TRANSCRIPT;
 	readonly written: string[] = [];
 	readonly received: string[] = [];
+	/** Every line either way, in the order it went: what a journal read back holds. */
+	readonly lines: { readonly sent: boolean; readonly line: string }[] = [];
 	readonly events: ConversationEvent[] = [];
 
 	constructor(options: CodexAdapterOptions = OPTIONS) {
@@ -76,6 +78,7 @@ class Harness {
 	/** A line reached app-server's stdin: it is written, and then the adapter hears of it. */
 	private write(line: string): void {
 		this.written.push(line);
+		this.lines.push({ sent: true, line });
 		this.fold(this.adapter.sent(line));
 	}
 
@@ -86,6 +89,7 @@ class Harness {
 	receive(line: string | object): AdapterStep {
 		const text = typeof line === "string" ? line : JSON.stringify(line);
 		this.received.push(text);
+		this.lines.push({ sent: false, line: text });
 		return this.fold(this.adapter.received(text));
 	}
 
@@ -185,7 +189,9 @@ function outline(
 				}${entry.spawns === undefined ? "" : ` spawns ${entry.spawns.label}/${entry.spawns.state}`}`;
 				break;
 			case "notice":
-				line = `notice(${entry.level}): ${entry.text}`;
+				// The sentence, then what the program said of it (the detail's
+				// account, without the event).
+				line = `notice(${entry.level}): ${entry.text}${entry.quoted === undefined ? "" : ` ❝${entry.quoted}❞`}${entry.detail === undefined || entry.detail.startsWith("{") ? "" : ` ⟦${entry.detail.split("\n\n{")[0]!}⟧`}`;
 				break;
 			case "command":
 				line = `command: ${entry.line ?? ""} -> ${entry.output ?? ""}`;
@@ -337,12 +343,7 @@ describe("the handshake", () => {
 			harness.transcript.entries.flatMap((entry) =>
 				entry.kind === "notice" ? [[entry.level, entry.text]] : [],
 			),
-		).toEqual([
-			[
-				"warning",
-				expect.stringContaining("はスキルを一覧できませんでした: no skills"),
-			],
-		]);
+		).toEqual([["warning", NOTICE_WORDS.skillsUnlisted("Codex", "").text]]);
 	});
 
 	it("stops at a signed-out account and says to sign in, without starting a thread", () => {
@@ -385,7 +386,7 @@ describe("the handshake", () => {
 
 		expect(harness.lastWrite()).toMatchObject({ method: "thread/start" });
 		expect(outline(harness.transcript)).toEqual([
-			"notice(warning): codex 0.156.1 はアカウントを読み取れませんでした: keyring locked",
+			`notice(warning): ${NOTICE_WORDS.accountUnread("Codex", "").text} ❝keyring locked❞ ⟦codex 0.156.1 could not read the account: keyring locked⟧`,
 		]);
 	});
 
@@ -989,7 +990,7 @@ describe("a turn", () => {
 			error: { code: -32600, message: "model not available" },
 		});
 		expect(outline(harness.transcript).at(-1)).toMatch(
-			/はターンを開始しませんでした: model not available$/,
+			/did not start the turn: model not available⟧$/,
 		);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -1013,8 +1014,8 @@ describe("a turn", () => {
 			});
 		}
 		expect(outline(harness.transcript)).toEqual([
-			"notice(warning): stream disconnected（再試行中）",
-			"notice(error): stream disconnected",
+			`notice(warning): ${NOTICE_WORDS.agentRetrying("Codex", "").text} ❝stream disconnected❞ ⟦codex 0.156.1 reported an error it will retry⟧`,
+			`notice(error): ${NOTICE_WORDS.agentError("Codex", "").text} ❝stream disconnected❞ ⟦codex 0.156.1 reported an error⟧`,
 		]);
 	});
 });
@@ -1262,9 +1263,8 @@ describe("subagents", () => {
 			expect(notice).toMatchObject({
 				kind: "notice",
 				level: "error",
-				text: expect.stringMatching(
-					/はサブエージェントを停止しませんでした: no such turn$/,
-				),
+				text: NOTICE_WORDS.subagentStopRefused("Codex", "").text,
+				detail: expect.stringContaining("no such turn"),
 			});
 			expect(harness.transcript.backgroundTasks.map((task) => task.id)).toEqual(
 				[SPAWN],
@@ -1431,7 +1431,7 @@ describe("subagents", () => {
 			expect(
 				outline(harness.transcript).filter((line) => line.startsWith("notice")),
 			).toEqual([
-				`notice(warning): codex 0.156.1 ran subagent thread ${STRAY} but never said which call started it, so what that thread did is not shown.`,
+				`notice(warning): ${NOTICE_WORDS.subagentUnplaced("Codex").text} ⟦codex 0.156.1 ran subagent thread ${STRAY} but never said which call started it, so what that thread did is not shown.⟧`,
 			]);
 		});
 
@@ -1461,7 +1461,7 @@ describe("subagents", () => {
 			});
 			harness.receive(mainTurn("completed"));
 			expect(outline(harness.transcript)).toEqual([
-				`notice(warning): codex 0.156.1 said more on subagent thread ${STRAY} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.`,
+				`notice(warning): ${NOTICE_WORDS.subagentUnplaced("Codex").text} ⟦codex 0.156.1 said more on subagent thread ${STRAY} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.⟧`,
 				'tool spawnAgent "Start a subagent: /root/late" succeeded spawns /root/late/unknown',
 				"turn-end completed -ms",
 			]);
@@ -1488,7 +1488,7 @@ describe("subagents", () => {
 				});
 			}
 			expect(outline(harness.transcript)).toEqual([
-				`notice(warning): codex 0.156.1 reported on subagent thread ${STRAY}, which DevHub never saw started.`,
+				`notice(warning): ${NOTICE_WORDS.subagentUnplaced("Codex").text} ⟦codex 0.156.1 reported on subagent thread ${STRAY}, which DevHub never saw started.⟧`,
 			]);
 		});
 	});
@@ -2289,10 +2289,10 @@ describe("what DevHub does not know", () => {
 		harness.receive({ method: "thread/sparkles", params: { threadId: MAIN } });
 		harness.receive({ method: "thread/sparkles", params: { threadId: MAIN } });
 		expect(outline(harness.transcript)).toEqual([
-			"notice(info): codex 0.156.1 reported `thread/sparkles`",
+			`notice(info): ${NOTICE_WORDS.undrawn("Codex").text} ⟦codex 0.156.1 reported \`thread/sparkles\`⟧`,
 		]);
 		expect(harness.transcript.entries[0]).toMatchObject({
-			raw: { method: "thread/sparkles" },
+			detail: expect.stringContaining('"method": "thread/sparkles"'),
 		});
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -2386,17 +2386,17 @@ describe("a protocol DevHub reads past", () => {
 				},
 			},
 			// The command is drawn, ended without saying it succeeded.
-			/^notice\(info\): codex 0\.156\.1 sent something DevHub does not know at `params\.item\.status` \(expected one of inProgress \| completed \| failed \| declined, got "teleported"\); DevHub read past it\.$/,
+			/^notice\(info\): .* ⟦codex 0\.156\.1 sent something DevHub does not know at `params\.item\.status` \(expected one of inProgress \| completed \| failed \| declined, got "teleported"\); DevHub read past it\.⟧$/,
 		],
 		[
 			"a line that is not JSON",
 			"{not json",
-			/^notice\(warning\): codex 0\.156\.1 printed a line DevHub cannot read \(line: expected JSON, got \{not json/,
+			/^notice\(warning\): .* ⟦codex 0\.156\.1 printed a line DevHub cannot read \(line: expected JSON, got \{not json/,
 		],
 		[
 			"a reply to a request DevHub never made",
 			{ id: 99, result: {} },
-			/^notice\(warning\): codex 0\.156\.1 answered a request DevHub did not make \(99\)/,
+			/^notice\(warning\): .* ⟦codex 0\.156\.1 answered a request DevHub did not make \(99\)/,
 		],
 		[
 			"a delta for a message that never started",
@@ -2404,12 +2404,12 @@ describe("a protocol DevHub reads past", () => {
 				method: "item/agentMessage/delta",
 				params: { threadId: MAIN, turnId: "t", itemId: "ghost", delta: "x" },
 			},
-			/^notice\(warning\): codex 0\.156\.1 streamed into ghost, which is not a message that started; DevHub read past it\.$/,
+			/^notice\(warning\): .* ⟦codex 0\.156\.1 streamed into ghost, which is not a message that started; DevHub read past it\.⟧$/,
 		],
 		[
 			"a known notification of a shape it does not read",
 			{ method: "turn/plan/updated", params: { threadId: MAIN } },
-			/^notice\(warning\): codex 0\.156\.1 sent `turn\/plan\/updated` in a shape DevHub does not read \(params\.turnId: expected a string/,
+			/^notice\(warning\): .* ⟦codex 0\.156\.1 sent `turn\/plan\/updated` in a shape DevHub does not read \(params\.turnId: expected a string/,
 		],
 		[
 			"a known item of a shape it does not read",
@@ -2421,7 +2421,7 @@ describe("a protocol DevHub reads past", () => {
 					item: { type: "commandExecution", id: "c", command: 7 },
 				},
 			},
-			/^notice\(warning\): codex 0\.156\.1 sent a `commandExecution` item DevHub cannot read \(params\.item\.command: expected a string, got a number/,
+			/^notice\(warning\): .* ⟦codex 0\.156\.1 sent a `commandExecution` item DevHub cannot read \(params\.item\.command: expected a string, got a number/,
 		],
 	];
 
@@ -2441,7 +2441,9 @@ describe("a protocol DevHub reads past", () => {
 				method: "warning",
 				params: { threadId: null, message: "later" },
 			});
-			expect(outline(harness.transcript).at(-1)).toBe("notice(warning): later");
+			expect(outline(harness.transcript).at(-1)).toBe(
+				`notice(warning): ${NOTICE_WORDS.agentWarning("Codex", "").text} ❝later❞ ⟦codex 0.156.1 sent a warning⟧`,
+			);
 			harness.command({
 				kind: "send",
 				text: "go",
@@ -2685,7 +2687,10 @@ describe("taking back the last turn", () => {
 		expect(harness.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "codex 0.156.1 は最後のターンを取り消しませんでした: thread/revert only supports paginated threads",
+			text: NOTICE_WORDS.undoRefused("Codex", "").text,
+			detail: expect.stringContaining(
+				"thread/revert only supports paginated threads",
+			),
 		});
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -2910,15 +2915,29 @@ describe("taking back the last turn", () => {
 		live.receive(REVERTED);
 		live.command({ kind: "send", text: "again", images: [], origin: "person" });
 
-		const replayed = new Harness();
+		// Fed what DevHub wrote first, the adapter takes the reads that follow
+		// as answered already: it writes nothing again.
+		const settled = new Harness();
 		for (const line of live.written) {
-			for (const event of replayed.adapter.sent(line).events) {
-				replayed.transcript = applyEvent(replayed.transcript, event);
+			for (const event of settled.adapter.sent(line).events) {
+				settled.transcript = applyEvent(settled.transcript, event);
 			}
 		}
-		for (const line of live.received) replayed.receive(line);
-		expect(replayed.written).toEqual([]);
-		expect(replayed.transcript).toEqual(live.transcript);
+		for (const line of live.received) settled.receive(line);
+		expect(settled.written).toEqual([]);
+
+		// Read back in the order the lines went, as the journal holds them (a
+		// turn's start is the first instant known of it, so the order counts),
+		// the replies left out as the conversation leaves out those it wrote
+		// already: the same transcript.
+		const replayed = new CodexAdapter(OPTIONS);
+		let transcript = EMPTY_TRANSCRIPT;
+		for (const { sent, line } of live.lines) {
+			const step = sent ? replayed.sent(line) : replayed.received(line);
+			for (const event of step.events)
+				transcript = applyEvent(transcript, event);
+		}
+		expect(transcript).toEqual(live.transcript);
 	});
 });
 
@@ -3151,7 +3170,7 @@ describe("going on with another thread (/resume)", () => {
 		// What was drawn stays, and is not drawn a second time.
 		expect(outline(harness.transcript)).toEqual([
 			...drawn,
-			"notice(error): codex 0.156.1 はそのスレッドを続行しませんでした: no rollout found",
+			`notice(error): ${NOTICE_WORDS.threadNotContinued("Codex", "").text} ❝no rollout found❞ ⟦codex 0.156.1 did not go on with the thread: no rollout found⟧`,
 		]);
 	});
 
@@ -3166,7 +3185,7 @@ describe("going on with another thread (/resume)", () => {
 			},
 		});
 		expect(outline(harness.transcript).at(-1)).toBe(
-			`notice(error): codex 0.156.1 はそのスレッドを続行しませんでした: thread ${OTHER} already has an active writer${openElsewhere("already has an active writer")}`,
+			`notice(error): ${NOTICE_WORDS.threadOpenElsewhere("Codex").text} ⟦codex 0.156.1 did not go on with the thread: thread ${OTHER} already has an active writer⟧`,
 		);
 		expect(openElsewhere("already has an active writer")).toMatch(
 			/別の Codex プロセスがこのスレッドを開いています/,
@@ -3429,7 +3448,7 @@ describe("restarting the session", () => {
 		expect(step.events).toContainEqual({ type: "restarted" });
 		expect(outline(harness.transcript)).toEqual([
 			...drawn,
-			`notice(info): ${RESTARTED}`,
+			`notice(info): ${NOTICE_WORDS.restarted().text}`,
 		]);
 		expect(harness.transcript.sending).toEqual([]);
 		expect(harness.transcript.state).toEqual({
@@ -3496,7 +3515,7 @@ describe("restarting the session", () => {
 		// The same thread, not drawn a second time.
 		expect(outline(harness.transcript)).toEqual([
 			...drawn,
-			`notice(info): ${RESTARTED}`,
+			`notice(info): ${NOTICE_WORDS.restarted().text}`,
 		]);
 		expect(harness.transcript.session.sessionId).toBe(MAIN);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
@@ -4186,7 +4205,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 			turn: "running",
 		});
 		expect(outline(harness.transcript)).toContain(
-			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests（再試行中）",
+			`notice(warning): ${NOTICE_WORDS.agentRetrying("Codex", "").text} ❝Reconnecting... 1/5\nRate limit reached for requests❞ ⟦codex 0.156.1 reported an error it will retry⟧`,
 		);
 		expect(harness.transcript.requests).toHaveLength(1);
 	});
@@ -4222,11 +4241,11 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 		expect(outline(harness.transcript)).toEqual([
 			"user(person): go",
 			'tool commandExecution "npm test" succeeded -> "running 12 tests\\nok 12/12\\n"',
-			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests（再試行中）",
+			`notice(warning): ${NOTICE_WORDS.agentRetrying("Codex", "").text} ❝Reconnecting... 1/5\nRate limit reached for requests❞ ⟦codex 0.156.1 reported an error it will retry⟧`,
 			'tool commandExecution "git push" interrupted',
-			"notice(error): You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:00 PM.",
+			`notice(error): ${NOTICE_WORDS.agentError("Codex", "").text} ❝You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:00 PM.❞ ⟦codex 0.156.1 reported an error⟧`,
 			"turn-end failed 9000ms",
-			"notice(warning): codex 0.156.1 streamed into item-late, which is not a message that started; DevHub read past it.",
+			`notice(warning): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.156.1 streamed into item-late, which is not a message that started; DevHub read past it.⟧`,
 		]);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 		// Nothing is written for the request Codex dropped with the turn.
@@ -4281,9 +4300,9 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 		});
 		expect(outline(harness.transcript).slice(-4)).toEqual([
 			"assistant: I'll run ",
-			"notice(warning): codex 0.156.1 said a turn completed with the status inProgress; DevHub ends it as failed.",
+			`notice(warning): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.156.1 said a turn completed with the status inProgress; DevHub ends it as failed.⟧`,
 			"turn-end failed -ms",
-			"notice(warning): codex 0.156.1 streamed into item-say, which is a message that has ended; DevHub read past it.",
+			`notice(warning): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.156.1 streamed into item-say, which is a message that has ended; DevHub read past it.⟧`,
 		]);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -4313,11 +4332,11 @@ describe("resuming a thread with codex 0.165", () => {
 			expect.objectContaining({ id: 4, method: "skills/list" }),
 		]);
 		expect(outline(harness.transcript)).toEqual([
-			"notice(info): Full-history hydration is deprecated for paginated threads; use `excludeTurns: true`, then page with `thread/turns/list` and `thread/items/list`.",
-			'notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[0].items[3].status` (expected one of inProgress | completed | failed | declined, got "skipped"); DevHub read past it.',
-			'notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[0].items[7].tool` (expected one of spawnAgent | sendInput | resumeAgent | wait | closeAgent | sendMessage | followupTask | interruptAgent | listAgents, got "renameAgent"); DevHub read past it.',
-			'notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[3].status` (expected one of completed | interrupted | failed | inProgress, got "paused"); DevHub read past it.',
-			"notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[4].id` (expected a string, got a number); DevHub read past it.",
+			`notice(info): ${NOTICE_WORDS.agentNote("Codex").text} ⟦Full-history hydration is deprecated for paginated threads; use \`excludeTurns: true\`, then page with \`thread/turns/list\` and \`thread/items/list\`.⟧`,
+			`notice(info): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.165.0 sent something DevHub does not know at \`result.thread.turns[0].items[3].status\` (expected one of inProgress | completed | failed | declined, got "skipped"); DevHub read past it.⟧`,
+			`notice(info): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.165.0 sent something DevHub does not know at \`result.thread.turns[0].items[7].tool\` (expected one of spawnAgent | sendInput | resumeAgent | wait | closeAgent | sendMessage | followupTask | interruptAgent | listAgents, got "renameAgent"); DevHub read past it.⟧`,
+			`notice(info): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.165.0 sent something DevHub does not know at \`result.thread.turns[3].status\` (expected one of completed | interrupted | failed | inProgress, got "paused"); DevHub read past it.⟧`,
+			`notice(info): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.165.0 sent something DevHub does not know at \`result.thread.turns[4].id\` (expected a string, got a number); DevHub read past it.⟧`,
 			"user(person): Run the tests",
 			"assistant: [thinking] Running the suite",
 			'tool commandExecution "npm test" succeeded -> "ok\\n"',
@@ -4325,7 +4344,7 @@ describe("resuming a thread with codex 0.165", () => {
 			'tool webSearch "Open: https://example.com/docs" succeeded',
 			'tool imageGeneration "Generate an image: A diagram of the build" succeeded -> "image"',
 			'tool sleep "Sleep 5s" succeeded',
-			"notice(info): codex 0.165.0 collabAgentToolCall item",
+			`notice(info): ${NOTICE_WORDS.undrawn("Codex").text} ⟦codex 0.165.0 collabAgentToolCall item⟧`,
 			"assistant: All green.",
 			"turn-end completed 1200ms",
 			"user(person): Now the e2e suite",
@@ -4371,5 +4390,74 @@ describe("resuming a thread with codex 0.165", () => {
 			method: "turn/start",
 			params: { threadId: MAIN },
 		});
+	});
+});
+
+describe("an automatic approval review", () => {
+	const reviewed = (status: string, rationale: string) => ({
+		threadId: MAIN,
+		turnId: "turn-1",
+		startedAtMs: 1,
+		reviewId: "review-1",
+		targetItemId: null,
+		review: { status, riskLevel: null, userAuthorization: null, rationale },
+		action: { type: "command", source: "shell", command: "ls", cwd: "/" },
+	});
+	/** What Codex sends for one review: started, its own verdict, completed. */
+	const review = (status: string, rationale: string) => {
+		const harness = ready();
+		harness.receive({
+			method: "item/autoApprovalReview/started",
+			params: reviewed("inProgress", ""),
+		});
+		harness.receive({
+			method: "guardianWarning",
+			params: {
+				threadId: MAIN,
+				message: `Automatic approval review ${status}`,
+			},
+		});
+		harness.receive({
+			method: "item/autoApprovalReview/completed",
+			params: {
+				...reviewed(status, rationale),
+				completedAtMs: 2,
+				decisionSource: "agent",
+			},
+		});
+		return outline(harness.transcript).filter((line) =>
+			line.startsWith("notice"),
+		);
+	};
+
+	it("approved is one step in the normal tone, quoting the reason", () => {
+		expect(review("approved", "reads the project only")).toEqual([
+			`notice(info): ${NOTICE_WORDS.approvalApproved("Codex", "").text} ❝reads the project only❞ ⟦codex 0.156.1 automatic approval review: approved⟧`,
+		]);
+	});
+
+	it("denied is one warning saying the action did not run", () => {
+		expect(review("denied", "deletes the home directory")).toEqual([
+			`notice(warning): ${NOTICE_WORDS.approvalDenied("Codex", "").text} ❝deletes the home directory❞ ⟦codex 0.156.1 automatic approval review: denied⟧`,
+		]);
+	});
+
+	it("timed out is one warning saying the action did not run", () => {
+		expect(review("timedOut", "took too long")).toEqual([
+			`notice(warning): ${NOTICE_WORDS.approvalTimedOut("Codex", "").text} ❝took too long❞ ⟦codex 0.156.1 automatic approval review: timedOut⟧`,
+		]);
+	});
+
+	it("a verdict with no review under way is the reviewer stopping the turn: a warning", () => {
+		const harness = ready();
+		const said =
+			"Automatic approval review rejected too many approval requests for this turn; interrupting the turn.";
+		harness.receive({
+			method: "guardianWarning",
+			params: { threadId: MAIN, message: said },
+		});
+		expect(outline(harness.transcript).at(-1)).toBe(
+			`notice(warning): ${NOTICE_WORDS.approvalTurnStopped("Codex", "").text} ❝${said}❞ ⟦codex 0.156.1 stopped the turn on automatic approval review⟧`,
+		);
 	});
 });

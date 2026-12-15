@@ -179,6 +179,8 @@ export interface EngineCore {
    * A command waits for `pending` (`ChangeContext.awaitResult`): keys typed
    * meanwhile are held, `<C-c>` cancels, `deadlineMs` fails it (`"person"`:
    * a choice only the person makes, so no deadline and no busy status;
+   * `"none"`: DevHub's own answer, which comes or fails by itself, so no
+   * deadline drops what was typed, but its busy status says it is late;
    * `ignoreChanges`: the answer does not depend on the text, so the buffer
    * changing meanwhile does not fail it). `resume`
    * then runs with the answer, in the waiting command's undo step, and says
@@ -188,7 +190,7 @@ export interface EngineCore {
    */
   suspendForResult<T>(
     pending: Pending<T>,
-    deadlineMs: number | "person",
+    deadlineMs: number | "person" | "none",
     resume: (value: T) => boolean,
     ignoreChanges?: boolean,
   ): void;
@@ -598,7 +600,7 @@ export class Engine implements EngineCore {
 
   suspendForResult<T>(
     pending: Pending<T>,
-    deadlineMs: number | "person",
+    deadlineMs: number | "person" | "none",
     resume: (value: T) => boolean,
     ignoreChanges = false,
   ): void {
@@ -641,13 +643,16 @@ export class Engine implements EngineCore {
     );
     // A person's choice has no deadline and is not a wait to show.
     if (deadlineMs === "person") return;
-    const seconds = deadlineMs / 1000;
     wait.timers.push(
       this.clock.after(BUSY_AFTER_MS, () => {
         this.wake(() => {
           if (this.shared.wait === wait) wait.busy = true;
         });
       }),
+    );
+    if (deadlineMs === "none") return;
+    const seconds = deadlineMs / 1000;
+    wait.timers.push(
       this.clock.after(deadlineMs, () => {
         this.wake(() => {
           if (this.shared.wait !== wait) return;

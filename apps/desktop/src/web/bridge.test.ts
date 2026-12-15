@@ -19,7 +19,6 @@ const desktopSnapshot = {
   revision: 4,
   selection: {
     context: { kind: "workspace", workspaceId: "W" },
-    presentation: "full",
   },
   layout: { kind: "editor", editorKey: "W" },
   workspaces: [],
@@ -102,10 +101,6 @@ describe("the phone's bridge", () => {
     expect(outcome.snapshot.selection.context).toEqual({
       kind: "agent",
       agentId: "A1",
-    });
-    expect(outcome.snapshot.layout).toEqual({
-      kind: "agent",
-      agentKey: "agent:A1",
     });
     await bridge.dispatch({ type: "navigate_history", direction: "back" });
     expect(calls.map((each) => each.name)).toEqual(["getSnapshot"]);

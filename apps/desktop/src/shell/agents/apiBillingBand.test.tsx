@@ -85,6 +85,7 @@ describe("the API band", () => {
   it("stays over the conversation between turns, for either reason, and goes once it is off the API", () => {
     const pane = (snap: AppSnapshot) => (
       <AgentPane
+        holds={() => true}
         snapshot={snap}
         appearance={undefined}
         activeKey="agent:gui-1"

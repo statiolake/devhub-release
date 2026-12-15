@@ -22,10 +22,11 @@
  * is any. The block follows the rows, not the press: once a row matches it
  * leaves the block (when the press has finished), and once all match the
  * block is gone. Each extension is then one card (name, version, switch,
- * state, its page's presence, what it asks for). Installed extensions the
+ * state, what it asks for). Installed extensions the
  * settings do not name are listed last.
  */
 
+import { BusyGlyph } from "../shell/components/BusyGlyph";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SettingsConfig } from "../ipc/settings";
 import {
@@ -34,7 +35,7 @@ import {
   type ExtensionStatusWire,
   type ExtensionsSettingsApi,
 } from "../ipc/extensions";
-import { Group, Popup, Row } from "./controls";
+import { Group, Row } from "./controls";
 import { failureWords } from "../shell/failure";
 
 /** When an installed, allowed extension starts: its manifest's `activation`. */
@@ -69,8 +70,10 @@ export function stateWords(row: ExtensionStatusWire): string {
       }
     case "damaged":
       return "破損";
-    case "other-api":
-      return "別の拡張機能 API 向け（新しいリリースが必要）";
+    case "older-api":
+      return "API が古い";
+    case "newer-api":
+      return "API が新しい";
     case "not-in-settings":
       return "インストール済み、設定になし";
   }
@@ -196,7 +199,10 @@ export function Asks({
     .join("・");
   return (
     <details className="sf-extension-asks" open={open}>
-      <summary>{`権限（${counts}）`}</summary>
+      <summary>
+        <span className="mac-twisty" aria-hidden="true" />
+        {`権限（${counts}）`}
+      </summary>
       {asks.map((ask) => (
         <div key={ask.role} className="sf-extension-part">
           <p className="sf-extension-role">{ask.role}</p>
@@ -460,12 +466,15 @@ export function ExtensionsGroup({
             </p>
             <button
               type="button"
-              className="mac-button default"
+              className="mac-button"
+              data-kind="primary"
+              data-busy={running ? "" : undefined}
+              aria-busy={running || undefined}
               disabled={running}
               aria-describedby="sf-extension-sync-why"
               onClick={syncAll}
             >
-              すべてインストール／更新
+              <BusyGlyph>すべてインストール／更新</BusyGlyph>
             </button>
           </div>
           <p id="sf-extension-sync-why" className="mac-caption">
@@ -492,7 +501,9 @@ export function ExtensionsGroup({
                   <div className="sf-extension-sync-line">
                     <RepositoryName repository={item.repository} />
                     {now === undefined ? null : (
-                      <span className="sf-badge warning">{now.chip}</span>
+                      <span className="mac-badge" data-tone="attention">
+                        {now.chip}
+                      </span>
                     )}
                   </div>
                   <p className="sf-extension-sync-what mac-caption">
@@ -555,7 +566,6 @@ export function ExtensionsGroup({
           row !== undefined &&
           row.version === extension.version &&
           (row.state === "not-installed" || row.state === "damaged");
-        const page = extension.page ?? "always";
         return (
           <section
             key={name}
@@ -598,35 +608,6 @@ export function ExtensionsGroup({
                 {stateWords(row)}
               </p>
             )}
-            {row?.pagePlacement === "side" ? (
-              <div className="sf-extension-field">
-                <span className="sf-extension-field-label">ページの表示</span>
-                <Popup
-                  label={`${title} のページ`}
-                  value={page}
-                  options={[
-                    ["always", "常に表示"],
-                    ["on_demand", "必要なときだけ"],
-                  ]}
-                  onChange={(next) => {
-                    const { page: _was, ...rest } = extension;
-                    update({
-                      ...config,
-                      extensions: {
-                        ...config.extensions,
-                        [name]:
-                          next === "always" ? rest : { ...rest, page: next },
-                      },
-                    });
-                  }}
-                />
-                <p className="sf-extension-field-help mac-caption">
-                  {page === "always"
-                    ? "右エリアにいつもタブがあります。タブを初めて開いたときに起動します。"
-                    : "コマンドで開いたときにタブを出します。タブの × で閉じられます。"}
-                </p>
-              </div>
-            ) : null}
             {installable ? (
               <div className="sf-extension-actions">
                 <button
@@ -656,7 +637,8 @@ export function ExtensionsGroup({
                 <div className="sf-extension-actions">
                   <button
                     type="button"
-                    className="mac-button default"
+                    className="mac-button"
+                    data-kind="primary"
                     disabled={busy}
                     onClick={() => {
                       allow(name, waiting);

@@ -53,11 +53,22 @@ import { BrowserControl } from "./control.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { pageNavigable } from "./session.js";
 import { linkTabAction } from "./tabReuse.js";
-import type { BrowserDownload, BrowserTab, WorkspaceBrowser } from "./types.js";
+import type {
+	BrowserDownload,
+	BrowserFileChooser,
+	BrowserTab,
+	FileRequest,
+	WorkspaceBrowser,
+} from "./types.js";
 import type { BrowserZoomStep } from "./zoom.js";
 import { electron } from "../electron.js";
+import { isKeyInteraction, isPointerInteraction } from "../shell/keyboard.js";
 import { popupDisposition, popupWindowOptions } from "./webviews.js";
 import type { CursorState, DrawnPin } from "../../ipc/contract.js";
+import {
+	CONTAINER_NAME,
+	FULL_SESSION_NAME,
+} from "../../model/browserContainer.js";
 
 /** A profile tabs are made in: the session, and the partition that names it. */
 export interface BrowserProfile {
@@ -67,6 +78,11 @@ export interface BrowserProfile {
 
 export interface WorkspaceBrowserOptions {
 	readonly workspaceId: string;
+	/**
+	 * The id its first new tab takes: past the ids of the tabs kept from the
+	 * last run, which are opened again with theirs.
+	 */
+	readonly firstId?: number;
 	readonly profile: BrowserProfile;
 	/** The in-memory profile of secret container `container` (1, 2, 3 …). */
 	incognitoProfile(container: number): BrowserProfile;
@@ -106,8 +122,12 @@ export interface WorkspaceBrowserOptions {
 	external(tab: BrowserTab, url: string): void;
 	/** Keys the pane answers itself, on a tab's page (`browserKeys.ts`). */
 	keys(tab: BrowserTab, event: Electron.Event, input: Electron.Input): void;
-	/** A press or a key of the person's in a tab's page. */
-	personInput(tab: BrowserTab): void;
+	/** The mouse's side button released over a tab's page: Back or Forward in it. */
+	history(tab: BrowserTab, direction: "back" | "forward"): void;
+	/** A press (`press`) or a key of the person's in a tab's page. */
+	personInput(tab: BrowserTab, press: boolean): void;
+	/** An Agent acts on a tab (`AgentBrowser.setActor`). */
+	touched(tab: BrowserTab, agentId: string): void;
 	/**
 	 * The factor a document of a tab in `where` is drawn at: its Workspace's
 	 * (or its secret container's) for the site of `url` (`zoom.ts`).
@@ -115,9 +135,45 @@ export interface WorkspaceBrowserOptions {
 	zoomFor(where: ZoomPlace, url: string): number;
 	/** The person asked the page to zoom: Ctrl and the wheel, or a pinch. */
 	zoomStep(tab: BrowserTab, step: BrowserZoomStep): void;
+	/** Files between pages and this Mac, as the person allows (`BrowserHost`). */
+	readonly files: BrowserFilePorts;
+}
+
+/** Files an Agent names for a page, to be approved (`BrowserFilePorts.approve`). */
+export interface FileApproval {
+	readonly agent: { readonly id: string; readonly label: string };
+	readonly tab: BrowserTab;
+	/** Absolute paths on this Mac. */
+	readonly paths: readonly string[];
+	/** Whether the input takes more than one file. */
+	readonly multiple: boolean;
+	readonly gone?: AbortSignal;
+}
+
+/** What a browser needs of the host for files sent to a page. */
+export interface BrowserFilePorts {
+	/**
+	 * The files Agent `agent` may send to a page, as the person allows:
+	 * asked of them, or held to the Workspace's folder when they left it to
+	 * Agents. A refusal says why none may.
+	 */
+	approve(request: FileApproval): Promise<readonly string[]>;
+	/**
+	 * The person's own file chooser, while an Agent has the page (Chromium's
+	 * dialog is held then): DevHub's open dialog, and the files they choose
+	 * set in the input.
+	 */
+	personChooses(tab: BrowserTab, chooser: BrowserFileChooser): void;
 }
 
 export const FULL_SESSION = 0;
+
+/** What a mouse button of Electron's `input-event` means in a page's history, or nothing. */
+export function sideButtonDirection(
+	button: string | undefined,
+): "back" | "forward" | undefined {
+	return button === "back" || button === "forward" ? button : undefined;
+}
 
 /** Where a tab's zoom is kept: its container, and the profile it is in. */
 export interface ZoomPlace {
@@ -180,6 +236,11 @@ interface PendingTab {
 	readonly at?: number;
 	readonly activate: boolean;
 	readonly actor?: string;
+	/**
+	 * It was a tab, made again by the id it had (the document started over,
+	 * or DevHub's last run): still that tab to whatever names it.
+	 */
+	readonly again: boolean;
 	/** The page it is made for, loaded before it is a tab (`attachGuest`). */
 	readonly first?: {
 		readonly url: string;
@@ -235,9 +296,12 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	private readonly closed = new Set<(tab: BrowserTab) => void>();
 	private readonly downloadList: BrowserDownload[] = [];
 	private nextDownload = 1;
+	/** The file chooser each tab's page holds open for an Agent, by tab. */
+	private readonly choosers = new Map<number, BrowserFileChooser>();
 
 	constructor(options: WorkspaceBrowserOptions) {
 		this.workspaceId = options.workspaceId;
+		this.nextId = options.firstId ?? 1;
 		this.audit = options.audit;
 		this.options = options;
 		this.control = new BrowserControl(
@@ -263,10 +327,15 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	/** The person's comments, drawn over the tab in front (`commentPins.ts`). */
 	readonly pins: CommentPins;
 
-	setActor(tab: BrowserTab, agentId: string | undefined): void {
-		if (tab.actor === agentId) return;
-		tab.actor = agentId;
+	setActor(tab: BrowserTab, name: string | undefined): void {
+		if (tab.actor === name) return;
+		tab.actor = name;
 		this.options.changed();
+	}
+
+	/** An Agent acts on `tab`: said to the host (`BrowserHost` `touched`). */
+	touched(tab: BrowserTab, agentId: string): void {
+		this.options.touched(tab, agentId);
 	}
 
 	tabs(): readonly BrowserTab[] {
@@ -278,6 +347,28 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	}
 
 	/**
+	 * The tabs being made again by the ids they had, not back yet, and those
+	 * whose pages went with the document before it started over: each id
+	 * and the page it is made for. A place in the layout showing one keeps
+	 * it (`BrowserHost.tabPages`).
+	 */
+	comingBack(): readonly { readonly id: number; readonly url?: string }[] {
+		return [
+			// Its page went with the document, which has not started over yet.
+			...(this.leaving?.tabs ?? []).map((tab) => {
+				const url = addressOf(tab.committed, tab.requested);
+				return { id: tab.id, ...(url === undefined ? {} : { url }) };
+			}),
+			...this.pending
+				.filter((one) => one.again)
+				.map((one) => ({
+					id: one.id,
+					...(one.first === undefined ? {} : { url: one.first.url }),
+				})),
+		];
+	}
+
+	/**
 	 * The guests the document is to have, one `<webview>` each: every tab's,
 	 * and every tab's still to be made.
 	 */
@@ -285,6 +376,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		readonly tab: number;
 		readonly partition: string;
 		readonly zoom: number;
+		readonly problem?: true;
 	}[] {
 		return [
 			...this.tabList
@@ -293,6 +385,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 					tab: tab.id,
 					partition: tab.partition,
 					zoom: tab.zoom ?? 1,
+					...(tab.problem === undefined ? {} : { problem: true as const }),
 				})),
 			...this.pending.map((one) => ({
 				tab: one.id,
@@ -317,13 +410,68 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		return () => this.closed.delete(listener);
 	}
 
+	/**
+	 * The tabs of the last run being opened again (`reopen`). Everything
+	 * else that opens a page waits for them: asked for meanwhile, it is
+	 * decided among those tabs and comes after them, so the tab a link
+	 * brought to the front is not put behind the one that was in front when
+	 * DevHub last ran, and a link to a page one of them shows is that tab.
+	 */
+	private reopening: Promise<void> = Promise.resolve();
+
+	/**
+	 * Open again the tabs this browser had when DevHub last ran, on the full
+	 * session, in their order and under their ids, the one in front in
+	 * front. A page that fails is a tab with its problem, as any.
+	 */
+	reopen(kept: {
+		readonly urls: readonly string[];
+		readonly ids: readonly number[];
+		readonly front: number;
+	}): Promise<void> {
+		const done = (async () => {
+			const opened: BrowserTab[] = [];
+			for (const [index, url] of kept.urls.entries())
+				opened.push(
+					await this.open(url, {
+						container: FULL_SESSION,
+						activate: false,
+						id: kept.ids[index]!,
+					}),
+				);
+			const front = opened[kept.front];
+			if (front !== undefined) this.activate(front.id);
+		})();
+		// A tab that could not be made again is said by who asked (`done`);
+		// what waits is opened all the same.
+		this.reopening = done.catch(() => undefined);
+		return done;
+	}
+
 	async openTab(
 		url: string,
 		options: {
 			readonly activate?: boolean;
 			readonly incognito?: boolean;
 			readonly container?: number;
+			readonly named?: string;
 			readonly actor?: string;
+		} = {},
+	): Promise<BrowserTab> {
+		await this.reopening;
+		return this.open(url, options);
+	}
+
+	private async open(
+		url: string,
+		options: {
+			readonly activate?: boolean;
+			readonly incognito?: boolean;
+			readonly container?: number;
+			readonly named?: string;
+			readonly actor?: string;
+			/** The id it had when DevHub last ran: a pane showing it shows it again. */
+			readonly id?: number;
 		} = {},
 	): Promise<BrowserTab> {
 		const { tab, loaded } = await this.make({
@@ -331,6 +479,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			activate: options.activate !== false,
 			url,
 			...(options.actor === undefined ? {} : { actor: options.actor }),
+			...(options.id === undefined ? {} : { id: options.id }),
 		});
 		await loaded;
 		return tab;
@@ -361,6 +510,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * again as it comes forward: the person asked for the page.
 	 */
 	async openOrActivate(url: string, container: number): Promise<BrowserTab> {
+		await this.reopening;
 		const action = linkTabAction(
 			this.tabList
 				.filter((tab) => !tab.contents.isDestroyed())
@@ -400,10 +550,74 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		return this.openOrActivate(fileUrl, container);
 	}
 
-	/** The folder whose local files `container` serves, as a tab's field. */
-	private folderOf(container: number): { folder?: string } {
+	/** What a tab says of `container`: its folder, or the Agent whose it is. */
+	private folderOf(container: number): {
+		folder?: string;
+		owner?: string;
+		containerName?: string;
+	} {
 		const folder = this.localRoots.get(container);
-		return folder === undefined ? {} : { folder };
+		const owned = this.owned.get(container);
+		return {
+			...(folder === undefined ? {} : { folder }),
+			...(owned === undefined
+				? {}
+				: { owner: owned.label, containerName: owned.name }),
+		};
+	}
+
+	/**
+	 * The secret containers that are an Agent's, by number: whose (its id,
+	 * and how the Sidebar names it) and the name in its namespace. A secret
+	 * container not here is the person's.
+	 */
+	private readonly owned = new Map<
+		number,
+		{ readonly agent: string; readonly label: string; readonly name: string }
+	>();
+
+	/** The Agent whose container `container` is; undefined: the person's. */
+	ownerOf(container: number): string | undefined {
+		return this.owned.get(container)?.agent;
+	}
+
+	/** An Agent's container of that name: the one it has, else a new one. */
+	containerNamed(
+		agent: { readonly id: string; readonly label: string },
+		name: string,
+	): number {
+		for (const [container, one] of this.owned)
+			if (one.agent === agent.id && one.name === name) return container;
+		const container = this.freeContainer();
+		this.owned.set(container, { agent: agent.id, label: agent.label, name });
+		return container;
+	}
+
+	/** The smallest of 1, 2, 3 … that names no container of the Agent's. */
+	freeName(agentId: string): string {
+		const used = new Set(
+			[...this.owned.values()]
+				.filter((one) => one.agent === agentId)
+				.map((one) => one.name),
+		);
+		let n = 1;
+		while (used.has(String(n))) n += 1;
+		return String(n);
+	}
+
+	/**
+	 * An Agent ended: its containers go, every tab in them closed and what
+	 * they held wiped (`closeTab`, a secret container goes with its last tab).
+	 */
+	closeOwned(agentId: string): void {
+		const theirs = new Set(
+			[...this.owned]
+				.filter(([, one]) => one.agent === agentId)
+				.map(([container]) => container),
+		);
+		for (const tab of [...this.tabList])
+			if (theirs.has(tab.container)) this.closeTab(tab.id);
+		for (const container of theirs) this.owned.delete(container);
 	}
 
 	/** The smallest secret container number no tab is in. */
@@ -412,6 +626,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			...this.tabList.map((one) => one.container),
 			...this.pending.map((one) => one.container),
 			...this.localRoots.keys(),
+			...this.owned.keys(),
 		]);
 		let n = 1;
 		while (used.has(n)) n += 1;
@@ -423,12 +638,15 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * `incognito`, else the one the tab in front is in (unless it is a folder's
 	 * local files'), else the full session.
 	 * The person may open any of them; an Agent's view (`AgentBrowser`) holds
-	 * back the full session unless the mode is Full Access.
+	 * back the full session unless the mode is Full.
 	 */
 	private containerFor(options: {
 		readonly incognito?: boolean;
 		readonly container?: number;
+		readonly named?: string;
 	}): number {
+		if (options.named !== undefined)
+			throw new Error("Only an Agent's own containers have names.");
 		if (options.container !== undefined) {
 			if (!Number.isInteger(options.container) || options.container < 0)
 				throw new Error("A container is 0 (the full session) or 1, 2, 3 ….");
@@ -446,7 +664,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	/**
 	 * Make a tab: decide it, ask the document for its guest, and resolve
 	 * once the guest is there (`attachGuest`). `id` is given when a tab is
-	 * made again after the document started over.
+	 * made again after the document started over, or opened again as it was
+	 * when DevHub last ran.
 	 */
 	private make(how: {
 		readonly container: number;
@@ -467,7 +686,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				? this.options.profile
 				: this.secretProfile(how.container);
 		const id = how.id ?? this.nextId;
-		if (how.id === undefined) this.nextId += 1;
+		this.nextId = Math.max(this.nextId, id + 1);
 		return new Promise<Made>((resolve, reject) => {
 			this.pending.push({
 				id,
@@ -484,6 +703,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				...(how.opener === undefined ? {} : { openerId: how.opener.id }),
 				...(how.at === undefined ? {} : { at: how.at }),
 				activate: how.activate,
+				again: how.id !== undefined,
 				...(how.actor === undefined ? {} : { actor: how.actor }),
 				...(how.url === undefined
 					? {}
@@ -790,6 +1010,13 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	private wire(tab: Tab): void {
 		const contents = tab.contents;
+		tab.mux.onFileChooser((chooser) => {
+			this.chooserOpened(tab, chooser);
+		});
+		// A chooser is of the page that opened it.
+		contents.on("did-navigate", () => {
+			if (this.choosers.delete(tab.id)) this.options.changed();
+		});
 		// A page an Agent works on is a page in front (`agentHold.ts`); a
 		// popup comes in held when its opener is.
 		tab.mux.onClients(() => {
@@ -896,10 +1123,10 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			if (tab.mux.agentInputActive()) return;
 			this.options.keys(tab, event, input);
 			if (
-				input.type === "keyDown" &&
+				isKeyInteraction(input) &&
 				!(event as { defaultPrevented?: boolean }).defaultPrevented
 			) {
-				this.options.personInput(tab);
+				this.options.personInput(tab, false);
 			}
 		});
 		// The person's pointer moving over the page: the Agent's cursor goes
@@ -922,14 +1149,37 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				if (moved && tab === this.active) this.cursor.personMoved();
 				return;
 			}
-			if (input.type !== "mouseDown" && input.type !== "mouseWheel") return;
-			// The Agent's own presses arrive here too; its Input commands in
-			// flight say which they are.
+			// The mouse's side buttons, where a browser acts on them: at the
+			// release. Chromium gives them to the page and does nothing more
+			// in a webview (measured), and no other layer hears a press over
+			// a page (`shell/historyButtons.ts` is the document's own).
+			const side =
+				input.type === "mouseUp"
+					? sideButtonDirection((input as { button?: string }).button)
+					: undefined;
+			if (side !== undefined && !tab.mux.agentInputActive()) {
+				this.options.history(tab, side);
+				return;
+			}
+			// The person's act only: a press or a scroll that moves, as for
+			// every surface (`isPointerInteraction`) — not a hover, nor fingers
+			// resting on a trackpad. The Agent's own presses arrive here too;
+			// its Input commands in flight say which they are.
+			if (!isPointerInteraction(input)) return;
 			if (tab.mux.agentInputActive()) return;
-			this.options.personInput(tab);
+			this.options.personInput(tab, input.type === "mouseDown");
 		});
 		contents.on("did-navigate", (_event, url) => {
 			tab.committed = url;
+			// A blank tab's first page takes the blank one's place in its
+			// history, however it was asked for (an address typed, an Agent,
+			// a script): Back from it does not show the empty page again.
+			const history = contents.navigationHistory;
+			if (
+				history.getActiveIndex() === 1 &&
+				history.getEntryAtIndex(0)?.url === "about:blank"
+			)
+				history.removeEntryAtIndex(0);
 		});
 		contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
 			if (isMainFrame) tab.committed = url;
@@ -1058,6 +1308,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		) {
 			this.secretProfiles.delete(tab.container);
 			this.localRoots.delete(tab.container);
+			this.owned.delete(tab.container);
 			void session.clearStorageData().catch(() => undefined);
 			void session.clearCache().catch(() => undefined);
 		}
@@ -1073,6 +1324,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.tabList.splice(index, 1);
 		this.cursor.forget(tab);
 		this.pins.forget(tab);
+		this.choosers.delete(tab.id);
 		tab.mux.dispose();
 		applyHolds(this.tabList, [tab]);
 		const wasActive = this.active === tab;
@@ -1127,8 +1379,27 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		return this.downloadList;
 	}
 
+	/**
+	 * Whether what a tab's page does now is an Agent's doing: an Agent is
+	 * acting in this browser (and the person has not taken it over), or the
+	 * tab is in an Agent's container. Its download is saved in the
+	 * Workspace's folder, and its file chooser held for the Agent.
+	 */
+	agentActs(tab: BrowserTab): boolean {
+		const state = this.control.state();
+		return (
+			tab.owner !== undefined ||
+			(!state.off && state.holder === "agent" && state.driving)
+		);
+	}
+
 	/** A download of one of this browser's tabs, followed until it ends. */
-	trackDownload(item: Electron.DownloadItem, path: string): void {
+	trackDownload(
+		item: Electron.DownloadItem,
+		path: string,
+		agent: boolean,
+		failure?: string,
+	): void {
 		const id = this.nextDownload;
 		this.nextDownload += 1;
 		const update = (): void => {
@@ -1140,6 +1411,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				state,
 				received: item.getReceivedBytes(),
 				total: item.getTotalBytes(),
+				agent,
+				...(failure === undefined ? {} : { failure }),
 			};
 			const index = this.downloadList.findIndex((one) => one.id === id);
 			if (index < 0) this.downloadList.push(entry);
@@ -1150,6 +1423,75 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		update();
 		item.on("updated", update);
 		item.once("done", update);
+	}
+
+	/**
+	 * A page opened a file chooser while an Agent had it, and Chromium showed
+	 * no dialog (`DebuggerMux.onFileChooser`). Opened by an Agent's act, it
+	 * is held for the Agent, who names the file (`sendFiles`); opened by the
+	 * person's own click, they get DevHub's open dialog, as they would
+	 * Chromium's.
+	 */
+	private chooserOpened(tab: Tab, chooser: BrowserFileChooser): void {
+		if (this.agentActs(tab)) {
+			this.choosers.set(tab.id, chooser);
+			this.options.changed();
+			return;
+		}
+		this.options.files.personChooses(tab, chooser);
+	}
+
+	fileChooser(tab: BrowserTab): BrowserFileChooser | undefined {
+		return this.choosers.get(tab.id);
+	}
+
+	sendFiles(): Promise<readonly string[]> {
+		return Promise.reject(
+			new Error("files are sent by an Agent's view of the browser only"),
+		);
+	}
+
+	/**
+	 * Agent `agent` sends files to a tab's input, or to the chooser its page
+	 * holds open: as the person allows (`BrowserFilePorts.approve`), then set
+	 * by DevHub itself — no Agent's command sets an input's files
+	 * (`policy.ts`).
+	 */
+	async sendFilesAs(
+		agent: { readonly id: string; readonly label: string },
+		tab: BrowserTab,
+		request: FileRequest,
+	): Promise<readonly string[]> {
+		const chooser =
+			request.node === undefined ? this.choosers.get(tab.id) : undefined;
+		if (request.node === undefined && chooser === undefined)
+			throw new Error(
+				"no file chooser is open in this tab: press the page's upload control first (its chooser waits for you), or give the input's --ref.",
+			);
+		const files = await this.options.files.approve({
+			agent,
+			tab,
+			paths: request.paths,
+			multiple: chooser?.multiple ?? true,
+			...(request.gone === undefined ? {} : { gone: request.gone }),
+		});
+		await tab.mux.devhub(
+			"DOM.setFileInputFiles",
+			{
+				files,
+				...(chooser === undefined
+					? request.node
+					: { backendNodeId: chooser.backendNodeId }),
+			},
+			chooser?.sessionId ?? request.sessionId,
+		);
+		if (
+			chooser !== undefined &&
+			this.choosers.get(tab.id) === chooser &&
+			this.choosers.delete(tab.id)
+		)
+			this.options.changed();
+		return files;
 	}
 
 	cookies(): Promise<readonly Electron.Cookie[]> {
@@ -1171,18 +1513,23 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 }
 
 /**
- * A Workspace's browser as its Agents see it: the person's, less what the
- * mode keeps from them. In Secret Containers Only the full-session container
- * (the kept profile, the person's real sign-ins) is out of reach — its tabs
- * are not listed, in front, opened or closed, and its cookies are not read
- * or written — and a tab an Agent opens goes in a secret container. In Full
- * Access nothing is held back. The person's own roads (the pane, the keys)
- * use the browser itself and are never held back.
+ * A Workspace's browser as one of its Agents sees it: its own containers'
+ * tabs, and no other Agent's nor the person's secret ones. An Agent makes,
+ * lists and drives containers in its own namespace only (`<agent>:<name>`:
+ * several, for signing in as several accounts); a tab it opens goes in one
+ * of them. A folder's local files' container is the Workspace's Agents' as
+ * the folder is. The full-session container (the kept profile, the
+ * person's real sign-ins) is in reach only in Full: otherwise its
+ * tabs are not listed, in front, opened or closed, and its cookies are not
+ * read or written. The person's own roads (the pane, the keys) use the
+ * browser itself and are never held back.
  */
 export class AgentBrowser implements WorkspaceBrowser {
 	constructor(
 		private readonly browser: WorkspaceBrowserImpl,
 		private readonly fullAccess: () => boolean,
+		/** The Agent: its id, and how the Sidebar names it. */
+		private readonly agent: { readonly id: string; readonly label: string },
 	) {}
 
 	get workspaceId(): string {
@@ -1196,7 +1543,11 @@ export class AgentBrowser implements WorkspaceBrowser {
 	}
 
 	private visible(tab: BrowserTab): boolean {
-		return tab.container !== FULL_SESSION || this.fullAccess();
+		if (tab.container === FULL_SESSION) return this.fullAccess();
+		return (
+			tab.folder !== undefined ||
+			this.browser.ownerOf(tab.container) === this.agent.id
+		);
 	}
 
 	tabs(): readonly BrowserTab[] {
@@ -1208,28 +1559,63 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return front !== undefined && this.visible(front) ? front : undefined;
 	}
 
-	openTab(
+	/**
+	 * The container a name of the Agent's says: `full` the full session (Full
+	 * Access only), else its own of that name, made when it has none. A name
+	 * with an owner (`<owner>:<name>`) must be its own.
+	 */
+	private containerOf(named: string): number {
+		if (named === FULL_SESSION_NAME) {
+			if (!this.fullAccess())
+				throw new Error(
+					"The full-session container needs the mode Full: the person chooses it in the status bar while a browser pane has the keys.",
+				);
+			return FULL_SESSION;
+		}
+		const at = named.lastIndexOf(":");
+		if (at >= 0 && named.slice(0, at) !== this.agent.label)
+			throw new Error(
+				`${named} is not a container of yours: you use your own only (${this.agent.label}:<name>, or the bare name).`,
+			);
+		const name = named.slice(at + 1);
+		if (!CONTAINER_NAME.test(name) || name === FULL_SESSION_NAME)
+			throw new Error(
+				"A container's name is letters, digits, '.', '_' and '-', 32 at most.",
+			);
+		return this.browser.containerNamed(this.agent, name);
+	}
+
+	async openTab(
 		url: string,
 		options: {
 			readonly activate?: boolean;
 			readonly incognito?: boolean;
 			readonly container?: number;
+			readonly named?: string;
 			readonly actor?: string;
 		} = {},
 	): Promise<BrowserTab> {
-		if (this.fullAccess()) return this.browser.openTab(url, options);
-		if (options.container === FULL_SESSION)
-			return Promise.reject(
-				new Error(
-					"The full-session container needs Full Access: the person sets it in the browser's mode, in the right area's tab row.",
-				),
-			);
 		const front = this.activeTab();
+		// The one named; a fresh one of its own for `incognito`; else where
+		// its tab in front is; else the full session in Full, and its
+		// own first container without.
+		const container =
+			options.named !== undefined
+				? this.containerOf(options.named)
+				: options.incognito === true
+					? this.browser.containerNamed(
+							this.agent,
+							this.browser.freeName(this.agent.id),
+						)
+					: front !== undefined && front.folder === undefined
+						? front.container
+						: this.fullAccess()
+							? FULL_SESSION
+							: this.browser.containerNamed(this.agent, "1");
 		return this.browser.openTab(url, {
-			...options,
-			...(options.container === undefined && front === undefined
-				? { incognito: true }
-				: {}),
+			...(options.activate === undefined ? {} : { activate: options.activate }),
+			...(options.actor === undefined ? {} : { actor: options.actor }),
+			container,
 		});
 	}
 
@@ -1257,8 +1643,19 @@ export class AgentBrowser implements WorkspaceBrowser {
 		});
 	}
 
+	/** The downloads of Agents' acts: the person's own are no Agent's business. */
 	downloads(): readonly BrowserDownload[] {
-		return this.browser.downloads();
+		return this.browser.downloads().filter((one) => one.agent);
+	}
+
+	fileChooser(tab: BrowserTab): BrowserFileChooser | undefined {
+		return this.visible(tab) ? this.browser.fileChooser(tab) : undefined;
+	}
+
+	sendFiles(tab: BrowserTab, request: FileRequest): Promise<readonly string[]> {
+		if (!this.visible(tab))
+			return Promise.reject(new Error("that tab is not one of yours."));
+		return this.browser.sendFilesAs(this.agent, tab, request);
 	}
 
 	cookies(): Promise<readonly Electron.Cookie[]> {
@@ -1275,8 +1672,10 @@ export class AgentBrowser implements WorkspaceBrowser {
 		if (this.fullAccess()) await this.browser.clearCookies();
 	}
 
-	setActor(tab: BrowserTab, agentId: string | undefined): void {
-		this.browser.setActor(tab, agentId);
+	/** This Agent acts on `tab` (`name`: as the strip says it), or no longer does. */
+	setActor(tab: BrowserTab, name: string | undefined): void {
+		this.browser.setActor(tab, name);
+		if (name !== undefined) this.browser.touched(tab, this.agent.id);
 	}
 }
 

@@ -1,5 +1,5 @@
 /**
- * `grn` through the fake ports.
+ * `gR` through the fake ports.
  */
 
 import { describe, expect, it } from "vitest";
@@ -42,13 +42,13 @@ const rename = (to: string): WorkspaceEdit => [
   },
 ];
 
-describe("grn", () => {
+describe("gR", () => {
   it("prepares, asks the name, renames at the cursor, applies in the command's undo step", async () => {
     const { v, features, prompts, edits } = setup("fo|o bar", [
       "rename",
       "prepareRename",
     ]);
-    v.keys("grn");
+    v.keys("gR");
     expect(features.requests[0].feature).toBe("prepareRename");
     features.requests[0].resolve({
       range: {
@@ -77,14 +77,14 @@ describe("grn", () => {
 
   it("without prepareRename starts from the word under the cursor", async () => {
     const { v, features, prompts } = setup("fo|o bar", ["rename"]);
-    v.keys("grn");
+    v.keys("gR");
     expect(features.requests).toHaveLength(0);
     expect(prompts.asked[0]).toMatchObject({ kind: "input", default: "foo" });
   });
 
   it("a null prepare says the position cannot be renamed", async () => {
     const { v, features, prompts } = setup("fo|o", ["rename", "prepareRename"]);
-    v.keys("grn");
+    v.keys("gR");
     features.requests[0].resolve(null);
     await flush();
     expect(v.engine.message?.text).toBe(
@@ -96,7 +96,7 @@ describe("grn", () => {
   it("a cancel, an empty or an unchanged name asks nothing more", async () => {
     for (const answer of [undefined, "", "  ", "foo"]) {
       const { v, features, prompts } = setup("fo|o", ["rename"]);
-      v.keys("grn");
+      v.keys("gR");
       if (prompts.asked[0].kind === "input") prompts.asked[0].answer(answer);
       await flush();
       expect(features.requests).toHaveLength(0);
@@ -106,7 +106,7 @@ describe("grn", () => {
 
   it("the applier's refusal is the command's error", async () => {
     const { v, features, prompts, edits } = setup("fo|o", ["rename"]);
-    v.keys("grn");
+    v.keys("gR");
     if (prompts.asked[0].kind === "input") prompts.asked[0].answer("bar");
     await flush();
     edits.refuse = "E: version moved";
@@ -118,7 +118,7 @@ describe("grn", () => {
 
   it("a server's error is the error", async () => {
     const { v, features, prompts } = setup("fo|o", ["rename"]);
-    v.keys("grn");
+    v.keys("gR");
     if (prompts.asked[0].kind === "input") prompts.asked[0].answer("bar");
     await flush();
     features.requests[0].reject(new Error("boom"));
@@ -128,12 +128,12 @@ describe("grn", () => {
 
   it("without a provider says so; no word says so", () => {
     const none = setup("fo|o", []);
-    none.v.keys("grn");
+    none.v.keys("gR");
     expect(none.v.engine.message?.text).toBe(
       "E: rust の言語サーバーはどれも名前の変更を提供していません",
     );
     const blank = setup("|  x", ["rename"]);
-    blank.v.keys("grn");
+    blank.v.keys("gR");
     expect(blank.v.engine.message?.text).toBe(
       "E: カーソル位置に名前を変更する単語がありません",
     );

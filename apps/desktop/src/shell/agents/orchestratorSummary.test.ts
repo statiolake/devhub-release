@@ -4,37 +4,35 @@ import { summaryGroups } from "./OrchestratorSummary";
 import { taskWire } from "./taskFixture";
 
 describe("the summary's counts", () => {
-  it("counts a task whose cards are not read as Not read, never as Waiting", () => {
-    const board = {
+  const board = (waiting: readonly unknown[]) =>
+    ({
       answer: [],
       inProgress: [],
-      waiting: [
-        taskWire({ id: 1, state: "unread" }),
-        taskWire({ id: 2, plan: { state: "waiting" } }),
-      ],
+      waiting,
       plan: { gates: [] },
-    } as unknown as Pick<
+    }) as unknown as Pick<
       OrchestratorBoardWire,
       "answer" | "inProgress" | "waiting" | "plan"
     >;
-    const waiting = summaryGroups(board).find((one) => one.name === "待機")!;
-    const counts = Object.fromEntries(
-      waiting.counts.map((one) => [one.label, one.count]),
-    );
-    expect(counts).toMatchObject({ 待機: 1, 未読込: 1 });
+
+  it("are what calls the person and what runs: the person's, the members', the leaders'", () => {
+    expect(summaryGroups(board([])).map((one) => one.name)).toEqual([
+      "マスター",
+      "メンバー",
+      "リーダー",
+    ]);
   });
 
-  it("says no Not read count while every task's cards are read", () => {
-    const board = {
-      answer: [],
-      inProgress: [],
-      waiting: [taskWire({ id: 2, plan: { state: "waiting" } })],
-      plan: { gates: [] },
-    } as unknown as Pick<
-      OrchestratorBoardWire,
-      "answer" | "inProgress" | "waiting" | "plan"
-    >;
-    const waiting = summaryGroups(board).find((one) => one.name === "待機")!;
-    expect(waiting.counts.map((one) => one.label)).not.toContain("未読込");
+  it("count a task that waits or whose cards are not read nowhere: the diagram says those", () => {
+    const groups = summaryGroups(
+      board([
+        taskWire({ id: 1, state: "unread" }),
+        taskWire({ id: 2, plan: { state: "waiting" } }),
+      ]),
+    );
+    const counts = groups.flatMap((one) => one.counts);
+    expect(counts.map((one) => one.label)).not.toContain("未読込");
+    expect(counts.map((one) => one.label)).not.toContain("待機");
+    expect(counts.map((one) => one.count)).toEqual(counts.map(() => 0));
   });
 });

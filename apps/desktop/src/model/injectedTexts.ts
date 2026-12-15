@@ -24,9 +24,9 @@ const raiseHow = `devhub --tell escalation new --title … --body - (${askHow("j
 export const INJECTED_TEXTS = {
   illegal_wait: {
     about:
-      "to a member found waiting on background work or in a blocking sleep or poll, after DevHub interrupted it and stopped what it waited on ({TASK}: its task; {VERDICT}: BACKGROUND or FOREGROUND, not in the default; {STOPPED}: what was stopped)",
+      "to a member found waiting on background work (in a turn, or behind an ended one) or in a blocking sleep or poll, after DevHub interrupted its turn if one ran and stopped what it waited on ({TASK}: its task; {VERDICT}: BACKGROUND or FOREGROUND, not in the default; {STOPPED}: what was stopped)",
     placeholders: ["TASK", "VERDICT", "STOPPED"],
-    text: "待つのは禁止です。番を中断し、{STOPPED} を止めました。\nフォアグラウンドで作業を続けるか、何を待つのかをエスカレーションで上げてください。",
+    text: "待つのは禁止です。{STOPPED} を止めました。\nフォアグラウンドで作業を続けるか、何を待つのかをエスカレーションで上げてください。",
   },
   master_prefix: {
     about: "the first words of the master's words to a member",
@@ -66,7 +66,7 @@ export const INJECTED_TEXTS = {
   },
   sent_back: {
     about:
-      "to a member: the leader's screening turn sent its escalation back (withdrawn, not raised to the master)",
+      "to a member: the screener or the leader's screening turn sent its escalation back (withdrawn, not raised to the master)",
     placeholders: ["ID", "TITLE", "WHY"],
     text: "!{ID}「{TITLE}」を差し戻します。足りないものを escalation reraise {ID} --add - で足して上げ直してください (本文・選択肢・リンクはそのまま引き継がれ、--add の文が本文の後に付きます): {WHY}",
   },
@@ -76,11 +76,11 @@ export const INJECTED_TEXTS = {
     placeholders: ["ID", "TITLE"],
     text: "!{ID}「{TITLE}」を取り下げました (メンバーが動き出したため)。まだ必要なら escalation reraise {ID} で上げ直してください。",
   },
-  hour_withdrawn: {
+  withdrawn_recheck: {
     about:
-      "to an escalation's raiser (its member, or the leader): it was open an hour and DevHub withdrew it ({ID}, {TITLE})",
+      "to an escalation's raiser (its member, or the leader): the person, back to work, re-checked every escalation, so DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: "!{ID}「{TITLE}」を 1 時間で取り下げました。状況を確かめ直し、まだ必要なときだけ escalation reraise {ID} で上げ直してください。",
+    text: "!{ID}「{TITLE}」を取り下げました (マスターが作業を再開し、一括で再確認したため)。状況を確かめ直し、まだ必要なときだけ escalation reraise {ID} で上げ直してください。",
   },
   no_progress: {
     about:
@@ -129,6 +129,12 @@ export const INJECTED_TEXTS = {
       "the fact of `pr_closed`: a pull request of the task closed without merging, or merged while its Issue stays open ({PR}; {WHAT}: which)",
     placeholders: ["PR", "WHAT"],
     text: "PR が{WHAT}: {PR}",
+  },
+  event_cards_closed: {
+    about:
+      "the fact of `cards_closed`: every card of the task — its Issue and its pull requests — is read closed or merged, and the task is still open ({CARDS}: each card and its state, joined)",
+    placeholders: ["CARDS"],
+    text: "タスクのカードがすべて閉じましたが、タスクは開いたままです: {CARDS}",
   },
   event_review_comments: {
     about:
@@ -180,9 +186,9 @@ export const INJECTED_TEXTS = {
   },
   screening: {
     about:
-      "to the leader's screening turn: the member's escalation it judges ({KIND}: its kind)",
-    placeholders: ["ID", "TITLE", "TASK", "BY", "KIND"],
-    text: '!{ID}「{TITLE}」({KIND}, %{TASK}, {BY}) を審査してください (escalation show {ID})。\nescalation screen {ID} answer --text "…" --reason "…" / release --reason "…" / send-back --reason "…"',
+      "to the leader's screening turn: the member's escalation it judges ({KIND}: its kind; {SCREENER}: the screener's verdict and reason, or why it gave none)",
+    placeholders: ["ID", "TITLE", "TASK", "BY", "KIND", "SCREENER"],
+    text: '!{ID}「{TITLE}」({KIND}, %{TASK}, {BY}) を審査してください (escalation show {ID})。\nスクリーナー: {SCREENER}\nescalation screen {ID} answer --text "…" --reason "…" / release --reason "…" / send-back --reason "…"',
   },
   decoy_screen_incomplete: {
     about:
@@ -272,7 +278,7 @@ export const INJECTED_TEXTS = {
   },
   links_migrated: {
     about:
-      "to the main leader, once each time there is something new: what DevHub changed in the tasks' links — a pull request detached by the pull-request sync (GitHub relates it to the Issue on neither side, or answered that it is not there or not readable), and what the conversion to one controlling Issue per task did: tasks split, links, labels and the pull requests that needed GitHub to place dropped ({LIST}: a line each)",
+      "to the main leader, once each time there is something new: what DevHub changed in the tasks' links — a pull request detached because it is not on GitHub or not readable, and what the conversion to one controlling Issue per task did: tasks split, links, labels and the pull requests that needed GitHub to place dropped ({LIST}: a line each)",
     placeholders: ["LIST"],
     text: "タスクのリンクを直しました。各タスクの題名・依存・担当を確かめてください:\n{LIST}",
   },

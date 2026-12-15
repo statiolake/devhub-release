@@ -1,26 +1,30 @@
 // @vitest-environment jsdom
 
 /**
- * The mode control (full · saving · off), and its hover card: why the mode
- * is as it is (saving by itself, the nightly switch). Nothing waits to be
- * delivered, so there is no delivery to show and no pending count.
+ * The run mode in the window's status bar: the three modes side by side,
+ * the one in force filled, one press to change it; why the mode is as it
+ * is (saving by itself, the nightly switch) is the set's tooltip. Nothing
+ * waits to be delivered, so there is no pending count.
  */
 
 import "@testing-library/jest-dom/vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
-import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
-import { clockTime, GITHUB_CARD_LINGER_MS } from "./OrchestratorGitHub";
+import { AgentsValueProvider } from "./AgentsContext";
+import { clockTime } from "./OrchestratorGitHub";
+import { StatusBar } from "../statusBar/StatusBar";
+import { resetStatus, StatusPage } from "../statusBar/registry";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
+import { agentsValue } from "./agentsFixture";
 
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 window.devhub = {
@@ -29,117 +33,98 @@ window.devhub = {
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
 
+// jsdom lays nothing out, so there is nothing for the board to watch its
+// controls' width by.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
 afterEach(() => {
   cleanup();
   forgetOrchestratorMemory();
+  resetStatus();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
 
 function mount(board: Partial<OrchestratorBoardWire>) {
   render(
-    <AgentsValueProvider
-      value={
-        {
+    <StatusPage.Provider value="agents">
+      <StatusBar
+        rect={{ x: 0, y: 0, width: 800, height: 24 }}
+        page="agents"
+        back={() => {}}
+      />
+      <AgentsValueProvider
+        value={agentsValue({
           board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
           dispatch: vi.fn().mockResolvedValue(undefined),
           reportFailure: vi.fn(),
-        } as unknown as AgentsValue
-      }
-    >
-      <OrchestratorBoard
-        snapshot={
-          {
-            workspaces: [
-              {
-                id: "o",
-                label: "orchestrator",
-                root: "/o",
-                agents: [{ id: "orch" }],
-              },
-            ],
-          } as unknown as AppSnapshot
-        }
-      />
-    </AgentsValueProvider>,
+        })}
+      >
+        <OrchestratorBoard
+          snapshot={
+            {
+              workspaces: [
+                {
+                  id: "o",
+                  label: "orchestrator",
+                  root: "/o",
+                  agents: [{ id: "orch" }],
+                },
+              ],
+            } as unknown as AppSnapshot
+          }
+        />
+      </AgentsValueProvider>
+    </StatusPage.Provider>,
   );
 }
 
-function events(): HTMLElement {
-  return screen.getByRole("radiogroup", { name: "Orchestrator のモード" });
+function item(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(
+    '.status-bar [data-item="orchestrator.mode"]',
+  );
+  if (found === null) throw new Error("the status bar has no mode item");
+  return found;
 }
 
-function card(): HTMLElement {
-  fireEvent.mouseEnter(events().parentElement!);
-  return screen.getByRole("dialog", { name: "Orchestrator のモード" });
+/** The mode in force: the one choice that is checked. */
+function chosen(): HTMLElement {
+  return within(item()).getByRole("radio", { checked: true });
 }
 
-describe("the mode control's card", () => {
-  it("has no delivery to show and no pending count, in every mode: there is no queue", () => {
-    for (const mode of ["full", "saving", "off"] as const) {
-      mount({ mode, paused: mode === "off" });
-      fireEvent.mouseEnter(events().parentElement!);
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(screen.queryByText(/pending/u)).toBeNull();
-      expect(screen.queryByText(/Next delivery/u)).toBeNull();
-      cleanup();
-    }
-  });
-
-  it("closes a moment after the pointer leaves, and chooses a mode", () => {
-    vi.useFakeTimers();
-    mount({ mode: "full", autoOff: { nextAt: Date.now() + 60_000 } });
-    card();
-    fireEvent.mouseLeave(events().parentElement!);
-    act(() => {
-      vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
-    });
-    expect(
-      screen.queryByRole("dialog", { name: "Orchestrator のモード" }),
-    ).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: "Saving" }));
-    expect(setOrchestratorMode).toHaveBeenCalledWith("saving");
-  });
-});
-
-describe("the mode control", () => {
-  it("shows the three modes, the current one checked; off when the board says nothing", () => {
+describe("the run mode's status item", () => {
+  it("is the three modes side by side, the one in force checked; off when the board says nothing", () => {
     mount({});
-    const radios = screen.getAllByRole("radio");
-    expect(radios.map((one) => one.textContent)).toEqual([
-      "Full",
-      "Saving",
-      "Off",
-    ]);
-    expect(screen.getByRole("radio", { name: "Off" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    expect(item()).toHaveAttribute("role", "radiogroup");
+    expect(
+      within(item())
+        .getAllByRole("radio")
+        .map((one) => one.textContent),
+    ).toEqual(["Full", "Saving", "Off"]);
+    expect(chosen()).toHaveTextContent(/^Off$/u);
     cleanup();
+    resetStatus();
     mount({ mode: "full" });
-    expect(screen.getByRole("radio", { name: "Full" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    expect(chosen()).toHaveTextContent(/^Full$/u);
+    expect(screen.queryByText(/pending/u)).toBeNull();
   });
 
-  it("is one tab stop the arrows move, choosing as they go: nothing mouse-only", () => {
+  it("changes the mode with one press on another; a press on the one in force does nothing", () => {
     mount({ mode: "full" });
-    const full = screen.getByRole("radio", { name: "Full" });
-    expect(full).toHaveAttribute("tabindex", "0");
-    expect(screen.getByRole("radio", { name: "Off" })).toHaveAttribute(
-      "tabindex",
-      "-1",
-    );
-    fireEvent.keyDown(full, { key: "ArrowRight" });
-    expect(setOrchestratorMode).toHaveBeenLastCalledWith("saving");
-    fireEvent.keyDown(full, { key: "ArrowLeft" });
-    expect(setOrchestratorMode).toHaveBeenLastCalledWith("off");
-    fireEvent.keyDown(full, { key: "End" });
-    expect(setOrchestratorMode).toHaveBeenLastCalledWith("off");
+    fireEvent.click(chosen());
+    expect(setOrchestratorMode).not.toHaveBeenCalled();
+    fireEvent.click(within(item()).getByRole("radio", { name: "Saving" }));
+    expect(setOrchestratorMode).toHaveBeenCalledExactlyOnceWith("saving");
   });
 
-  it("says, quietly, when saving came by itself, and why in the card", () => {
+  it("says when saving came by itself, and why in its tooltip", () => {
     const resetsAt = Date.UTC(2026, 10, 5, 8, 0, 0);
     mount({
       mode: "saving",
@@ -151,24 +136,19 @@ describe("the mode control", () => {
         resetsAt,
       },
     });
-    expect(screen.getByText("自動")).toBeInTheDocument();
-    expect(card()).toHaveTextContent(
+    expect(chosen()).toHaveTextContent(/^Saving（自動）$/u);
+    expect(item().title).toContain(
       `自動で Saving: Claude の 5 時間枠 が 82%（80% 以上）。${clockTime(resetsAt)} のリセット時に Full に戻る。`,
     );
   });
 
-  it("says beside the control when the nightly switch turned it off, and in the card when it next will", () => {
+  it("says in its tooltip when the nightly switch turned it off, and when it next will", () => {
     const at = new Date(2026, 10, 17, 21, 0).getTime();
     mount({ mode: "off", autoOff: { at } });
-    expect(screen.getByText(`${clockTime(at)} に自動で Off`)).toBeVisible();
+    expect(item().title).toContain(`${clockTime(at)} に自動で Off`);
     cleanup();
-    mount({
-      mode: "full",
-      autoOff: { nextAt: at },
-    });
-    expect(screen.queryByText(/に自動で Off/u)).toBeNull();
-    expect(card()).toHaveTextContent(
-      `${clockTime(at)} に自動で Off（auto_off）`,
-    );
+    resetStatus();
+    mount({ mode: "full", autoOff: { nextAt: at } });
+    expect(item().title).toContain(`${clockTime(at)} に自動で Off（auto_off）`);
   });
 });

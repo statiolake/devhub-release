@@ -18,10 +18,8 @@ function undo(ctx: ChangeContext | InsertContext, count: number): void {
     ctx.error(MODIFIABLE_OFF);
     return;
   }
-  if (ctx.undo(count) === 0) {
-    ctx.message("最古の変更です");
-    ctx.fail();
-  }
+  // Nothing older: the key does nothing (and fails, for a macro).
+  if (ctx.undo(count) === 0) ctx.fail();
 }
 
 function redo(ctx: ChangeContext | InsertContext, count: number): void {
@@ -29,10 +27,7 @@ function redo(ctx: ChangeContext | InsertContext, count: number): void {
     ctx.error(MODIFIABLE_OFF);
     return;
   }
-  if (ctx.redo(count) === 0) {
-    ctx.message("最新の変更です");
-    ctx.fail();
-  }
+  if (ctx.redo(count) === 0) ctx.fail();
 }
 
 export const undoAction = defineAction({

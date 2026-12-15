@@ -554,7 +554,8 @@ export function SmartButtons({
           >
             <button
               type="button"
-              className="smart-button"
+              className="mac-button smart-button"
+              data-size="small"
               {...(active
                 ? {
                     title: `${action.displayName} — ${agent.displayName} に送信${on ? "（自動: 自動でも送信）" : ""}`,
@@ -568,7 +569,7 @@ export function SmartButtons({
                     title: `${action.displayName} — 条件が成り立つと ${agent.displayName} に自動で送信${when === undefined ? "" : ` (${when.toLowerCase()})`}`,
                   })}
             >
-              {action.displayName}
+              <span className="smart-button-words">{action.displayName}</span>
             </button>
           </div>
         );
@@ -632,7 +633,8 @@ function AutomaticMenu({
     <span ref={own} className="smart-buttons-automatic">
       <button
         type="button"
-        className="smart-buttons-auto"
+        className="mac-button smart-buttons-auto"
+        data-size="small"
         aria-label="自動アクション"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -651,7 +653,7 @@ function AutomaticMenu({
       </button>
       {open ? (
         <div
-          className="smart-buttons-menu"
+          className="mac-float mac-menu smart-buttons-menu"
           role="menu"
           aria-label={`${agent.displayName} の自動アクション`}
           ref={menu}
@@ -682,18 +684,21 @@ function AutomaticMenu({
                 aria-checked={on}
                 aria-label={choice.displayName}
                 {...(when === undefined ? {} : { title: when })}
-                className="smart-buttons-menu-item"
+                className="mac-list-row"
+                data-lines={when === undefined ? undefined : "2"}
                 onClick={() => {
                   void set(choice.id, !on);
                 }}
               >
-                <span className="smart-buttons-switch" aria-hidden="true" />
-                <span className="smart-buttons-menu-text">
-                  <span className="smart-buttons-menu-name">
-                    {choice.displayName}
-                  </span>
+                {/* A menu's checked row: the check in its glyph box. */}
+                <span
+                  className="mac-list-glyph mac-menu-check"
+                  aria-hidden="true"
+                />
+                <span className="mac-list-text">
+                  <span className="mac-list-title">{choice.displayName}</span>
                   {when === undefined ? null : (
-                    <span className="smart-buttons-menu-when">{when}</span>
+                    <span className="mac-list-subtitle">{when}</span>
                   )}
                 </span>
               </button>

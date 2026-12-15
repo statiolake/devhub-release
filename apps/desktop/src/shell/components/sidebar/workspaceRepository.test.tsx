@@ -52,9 +52,8 @@ const SNAPSHOT = {
   readiness: "ready",
   editorHost: { status: "ready" },
   layout: { kind: "unavailable" },
-  selection: { context: ON_SCRATCH, presentation: "full" },
+  selection: { context: ON_SCRATCH },
   sidebar: { width: 248 },
-  splitRatio: 0.55,
   smartButtons: {},
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [
@@ -192,12 +191,12 @@ describe("a workspace row's terminals", () => {
   it("draws nothing while its terminals are idle and read — no check mark", () => {
     mount(WORKING_ON);
     expect(row().querySelector(".row-terminal-activity")).toBeNull();
-    expect(row().querySelector(".status-mark")).toBeNull();
+    expect(row().querySelector(".mac-status")).toBeNull();
   });
 
   it("draws the Agents' working mark while a command runs", () => {
     mount(WORKING_ON, { kind: "idle" }, { status: "working" });
-    const mark = row().querySelector(".row-terminal-activity .status-mark");
+    const mark = row().querySelector(".row-terminal-activity .mac-status");
     expect(mark).toHaveAttribute("data-status", "working");
     expect(mark).toHaveAttribute("aria-label", "ターミナル: 処理中");
     expect(row()).not.toHaveClass("is-unread");
@@ -210,11 +209,8 @@ describe("a workspace row's terminals", () => {
 
   it("draws the Agents' unread mark when a command finished unseen", () => {
     mount(WORKING_ON, { kind: "idle" }, { status: "idle", unread: "idle" });
-    const mark = row().querySelector(".row-terminal-activity .status-mark");
-    expect(mark).toHaveAttribute("data-unread", "true");
-    expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(
-      "statusUnread",
-    );
+    const mark = row().querySelector(".row-terminal-activity .mac-status");
+    expect(mark).toHaveAttribute("data-status", "unread");
     expect(mark).toHaveAttribute("aria-label", "ターミナル: 待機、未読");
     expect(row()).toHaveClass("is-unread");
   });
@@ -1193,43 +1189,33 @@ describe("the ink every mark in a row rests at", () => {
   const shell = readFileSync("src/shell/styles/shell.css", "utf8");
   const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
 
-  it("is one token, named once", () => {
-    expect(tokens).toContain("--row-glyph-ink: var(--tertiary);");
-  });
-
-  it("is what the leading glyph and GitHub's marks both take at rest", () => {
-    // Both sites, by the token and not by a value that happens to match it: a
-    // later change to the ink has to move both or neither.
-    expect(shell).toContain(
-      ".row-glyph {\n  display: flex;\n  width: var(--sidebar-glyph-width);\n  flex: 0 0 var(--sidebar-glyph-width);\n  align-items: center;\n  justify-content: center;\n  color: var(--row-glyph-ink);",
-    );
-    expect(shell).toContain(
-      "  color: var(--row-glyph-ink);\n}\n\n/* The same size a row's own controls take",
-    );
+  it("is the secondary ink, with no token of its own", () => {
+    // Two inks carry text and marks (`docs/design-language.md`): a mark at
+    // rest is the second, by its name and not by a token standing for it.
+    expect(tokens).not.toMatch(/--row-glyph-ink\s*:/);
+    expect(shell).not.toContain("var(--row-glyph-ink)");
   });
 
   it("is what an unlit state falls back to, so no state is brighter at rest", () => {
     // A pull request with no colour of its own — a draft — must rest exactly
-    // where a folder rests, not one step up.
-    expect(shell).toContain("color: var(--state-ink, var(--row-glyph-ink));");
+    // where a folder rests, not one step up or down.
+    expect(shell).toContain("color: var(--state-ink, var(--secondary));");
     expect(shell).not.toContain("var(--state-ink, var(--tertiary))");
+    expect(shell).not.toContain("var(--state-ink, var(--primary))");
   });
 });
 
 /**
- * A row's leading geometry, and the connector that says whose Agent a row is.
+ * A row's leading geometry, and the indent that says whose Agent a row is.
  *
  * The arrangement is one thing and it is stated once, in `tokens.css`:
  *
  *     [ icon ][ the Workspace's words … ]
- *       |      [ icon ][ the Agent's words … ]
- *       |  \
- *       |   the elbow, turning right into the Agent's mark
- *      the vertical, dropping from under the Workspace's folder
+ *              [ icon ][ the Agent's words … ]
  *
- * An Agent is indented the way a file tree draws a child: its status mark
- * stands right of the guide, under its Workspace's name, and its words follow
- * one gap on, as a Workspace's follow its folder. In the rail the connector
+ * An Agent is indented and no guide is drawn: its status mark stands under
+ * its Workspace's name, and its words follow one gap on, as a Workspace's
+ * follow its folder. In the rail the indent
  * and the words come off and every mark stands in the one column.
  *
  * jsdom resolves neither `calc` nor a custom property, so the numbers are
@@ -1259,8 +1245,6 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
   }
 
   const gap = pixels(tokens, "--space-2");
-  /** `--sidebar-tree-gap`. */
-  const step = pixels(tokens, "--space-1");
 
   /**
    * Where a row's marks land from the pane's leading edge — in the rail and
@@ -1278,7 +1262,9 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
       tokens.indexOf(`[data-sidebar-density="${density}"]`),
     );
     const glyph = pixels(block, "--sidebar-glyph-width");
-    const rowHeight = pixels(block, "--row-height");
+    // One density of rows: the height is the one token, whatever the
+    // Sidebar's own density is.
+    const rowHeight = pixels(tokens, "--row-height");
     const scrollInset = spacing(block, "--sidebar-scroll-inset");
     const rail = titleBar === "shown" ? glyph + 2 * 12 : 76;
     // `--sidebar-row-inset`: half the rail, less half a glyph, past the
@@ -1293,7 +1279,6 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     // indent is that less the row's own inset.
     const agentIcon = words;
     const indent = agentIcon - expanded;
-    const vertical = expanded + glyph / 2;
     return {
       expanded,
       railed,
@@ -1302,8 +1287,6 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
       railAgent: railed,
       agentIcon,
       indent,
-      vertical,
-      elbowEnd: agentIcon - step,
       agentWords: agentIcon + glyph + gap,
     };
   }
@@ -1326,23 +1309,19 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
   });
 
   /**
-   * Expanded, an Agent is indented under its Workspace's name, right of the
-   * guide; in the rail it stands at its Workspace's x, and the indent is the
+   * Expanded, an Agent is indented under its Workspace's name; in the rail it stands at its Workspace's x, and the indent is the
    * one distance the tree grows in by.
    */
-  it("indents an Agent under its Workspace's name, right of the guide", () => {
+  it("indents an Agent under its Workspace's name", () => {
     for (const density of ["compact", "comfortable"] as const) {
       for (const titleBar of ["shown", "hidden"] as const) {
         const at = geometry(density, titleBar);
         expect(at.agentIcon).toBe(at.words);
-        expect(at.vertical).toBeLessThan(at.elbowEnd);
-        expect(at.agentIcon - at.elbowEnd).toBe(step);
         expect(at.agentWords - at.agentIcon).toBe(at.words - at.expanded);
         expect(at.railAgent + at.indent).toBe(at.agentIcon);
       }
     }
     expect(geometry("compact", "shown").agentIcon).toBe(36);
-    expect(geometry("compact", "shown").vertical).toBe(20);
     expect(geometry("compact", "shown").agentWords).toBe(60);
     expect(geometry("comfortable", "shown").agentIcon).toBe(38);
   });
@@ -1351,10 +1330,7 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     expect(tokens).toContain(
       "--sidebar-row-inset: calc(\n    (var(--sidebar-rail-collapsed-width) - var(--sidebar-glyph-width)) / 2 -\n      var(--sidebar-scroll-inset)\n  );",
     );
-    expect(tokens).toContain(
-      "--sidebar-tree-line: calc(\n    var(--sidebar-row-inset) + var(--sidebar-glyph-width) / 2\n  );",
-    );
-    expect(tokens).toContain("--sidebar-tree-gap: var(--space-1);");
+    expect(tokens).not.toContain("--sidebar-tree-");
     expect(tokens).toContain(
       "--sidebar-agent-glyph-inset: var(--sidebar-text-inset);",
     );
@@ -1386,27 +1362,13 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     expect(reorder).toContain("  left: var(--sidebar-agent-text-inset);");
   });
 
-  /**
-   * The bent guide: a vertical through the run, and an elbow into each row —
-   * `├` for every Agent but the last, `└` for the last.
-   */
-  it("draws the guide expanded, and none in the rail", () => {
-    expect(shell).toContain(
-      '.agent-row::before {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: var(--sidebar-tree-line);\n  width: 1px;\n  background: var(--line);\n  content: "";\n}',
-    );
-    expect(shell).toContain(
-      ".agent-tree > li:last-child .agent-row::before {\n  bottom: auto;",
-    );
-    expect(shell).toContain(
-      ".agent-row::after {\n  position: absolute;\n  top: calc(var(--row-height) / 2);\n  left: var(--sidebar-tree-line);",
-    );
-    expect(shell).toContain(
-      '.sidebar[data-collapsed="true"] .agent-row::before,\n.sidebar[data-collapsed="true"] .agent-row::after {\n  content: none;\n}',
-    );
+  /** The indent says the level: no connector line and no tree guide. */
+  it("draws no guide: an Agent's row is indented and nothing more", () => {
+    expect(shell).not.toMatch(/\.agent-row[^{]*::(before|after)/u);
+    expect(shell).not.toMatch(/sidebar-tree-(guide|elbow)-in/u);
     expect(shell).toContain(
       '.sidebar[data-collapsed="true"] .agent-row .row-glyph {\n  margin-left: 0;\n}',
     );
-    expect(shell).not.toContain(".agent-row:hover::before");
   });
 
   /**
@@ -1414,38 +1376,28 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
    * it retracts — on the width's own tokens, by transform and opacity only, so
    * nothing is laid out twice and no row moves vertically.
    */
-  it("grows the tree in on the width's motion tokens, by transform and opacity", () => {
+  it("grows the indent in on the width's motion tokens, by transform alone", () => {
     for (const [state, duration, easing] of [
       ["growing", "var(--motion-base)", "var(--ease-enter)"],
       ["shrinking", "var(--motion-exit)", "var(--ease-exit)"],
     ] as const) {
-      for (const part of [".row-head", "::before", "::after"]) {
-        const selector =
-          part === ".row-head"
-            ? `.sidebar[data-tree="${state}"] .agent-row .row-head {`
-            : `.sidebar[data-tree="${state}"] .agent-row${part} {`;
-        const at = shell.indexOf(selector);
-        expect(at, selector).toBeGreaterThan(-1);
-        const rule = shell.slice(at, shell.indexOf("}", at));
-        expect(rule).toContain(duration);
-        expect(rule).toContain(easing);
-      }
+      const selector = `.sidebar[data-tree="${state}"] .agent-row .row-head {`;
+      const at = shell.indexOf(selector);
+      expect(at, selector).toBeGreaterThan(-1);
+      const rule = shell.slice(at, shell.indexOf("}", at));
+      expect(rule).toContain(duration);
+      expect(rule).toContain(easing);
     }
-    for (const name of [
-      "sidebar-tree-indent-in",
-      "sidebar-tree-guide-in",
-      "sidebar-tree-elbow-in",
-    ]) {
-      const at = shell.indexOf(`@keyframes ${name} {`);
-      expect(at, name).toBeGreaterThan(-1);
-      const end = shell.indexOf("\n}\n", at);
-      const properties = [
-        ...shell.slice(at, end).matchAll(/^\s+([a-z-]+):/gmu),
-      ].map((match) => match[1]);
-      expect(properties.length).toBeGreaterThan(0);
-      for (const property of properties) {
-        expect(["transform", "opacity"]).toContain(property);
-      }
+    const at = shell.indexOf("@keyframes sidebar-tree-indent-in {");
+    expect(at).toBeGreaterThan(-1);
+    const properties = [
+      ...shell
+        .slice(at, shell.indexOf("\n}\n", at))
+        .matchAll(/^\s+([a-z-]+):/gmu),
+    ].map((match) => match[1]);
+    expect(properties.length).toBeGreaterThan(0);
+    for (const property of properties) {
+      expect(property).toBe("transform");
     }
     // The indent opens from the rail's x, by exactly the indent.
     expect(shell).toContain(
@@ -1453,7 +1405,7 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     );
     // And Reduce Motion takes all of it away.
     expect(shell).toContain(
-      "@media (prefers-reduced-motion: reduce) {\n  .sidebar[data-tree] .agent-row .row-head,",
+      "@media (prefers-reduced-motion: reduce) {\n  .sidebar[data-tree] .agent-row .row-head {",
     );
   });
 
@@ -1463,19 +1415,20 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
    * is at one height in both. The words stay in the document for whoever
    * reads the list without seeing it.
    */
-  it("is the rail's rule between Scratch and the workspaces, docked or not", () => {
-    expect(shell).toContain(
-      ".sidebar-section-heading {\n  position: relative;\n  height: 1px;\n  margin: var(--sidebar-section-gap) var(--space-2);\n}",
-    );
-    expect(shell).toContain(
-      ".sidebar-section-heading h2 {\n  position: absolute;\n  overflow: hidden;\n  width: 1px;\n  height: 1px;",
-    );
-    expect(shell).not.toMatch(
-      /\.sidebar\[data-collapsed="true"\] \.sidebar-section-heading \{/,
-    );
-    expect(shell).toContain(
-      ".sidebar-section-actions {\n  position: absolute;",
-    );
+  it("is headed by its section's words on a row of its own, which the rail keeps as an empty line", () => {
+    const heading = /\.sidebar-section-heading \{([^}]*)\}/.exec(shell)?.[1];
+    expect(heading).toContain("min-height: var(--row-height);");
+    const words = /\.sidebar-section-heading h2 \{([^}]*)\}/.exec(shell)?.[1];
+    expect(words).toContain("color: var(--secondary);");
+    expect(words).toContain("font-size: var(--text-caption);");
+    // Collapsed, the line stays and only stops showing: the rows under it
+    // are at the y they have in the open Sidebar.
+    const railed =
+      /\.sidebar\[data-collapsed="true"\] \.sidebar-section-heading \{([^}]*)\}/.exec(
+        shell,
+      )?.[1];
+    expect(railed).toContain("visibility: hidden;");
+    expect(railed).not.toContain("display");
   });
 });
 
@@ -1493,7 +1446,7 @@ describe("the hovers the Sidebar does not raise", () => {
         "data-tooltip",
       );
     }
-    const marks = document.querySelectorAll(".status-mark");
+    const marks = document.querySelectorAll(".mac-status");
     expect(marks.length).toBeGreaterThan(0);
     for (const mark of marks) {
       expect(mark).not.toHaveAttribute("data-tooltip");
@@ -1554,7 +1507,7 @@ describe("the hovers the Sidebar does not raise", () => {
         { workspaceId: "w-1", branch: "feature/7-x", pending: { number: 7 } },
       ],
     });
-    const spinner = document.querySelector(".row-issue-spinner");
+    const spinner = document.querySelector(".row-marks > .mac-spinner");
     expect(spinner).not.toBeNull();
     expect(spinner).not.toHaveAttribute("data-tooltip");
     expect(tipFacts()).toContainEqual({ text: "#7 を読み込み中" });

@@ -127,10 +127,8 @@ function mount(collapsed: boolean) {
     layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
-      presentation: "full",
     },
     sidebar: { width: 248, collapsed },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace(), workspace()],
@@ -544,16 +542,14 @@ describe("the Orchestrator row's menu", () => {
   it("offers 再起動 and クリーン再起動… while one runs, each dispatching its restart", () => {
     const restarts: boolean[] = [];
     const items = orchestratorMenuItems({
-      showEditor: () => undefined,
       orchestratorAgentId: "orch",
       restart: (clean) => restarts.push(clean),
     });
     expect(items.map((item) => item.label)).toEqual([
-      "エディタを表示",
       "Orchestrator を再起動",
       "Orchestrator をクリーン再起動…",
     ]);
-    expect(items[2]?.separated).toBe(true);
+    expect(items[1]?.separated).toBe(true);
     items.find((item) => item.id === "restart-orchestrator")?.run();
     items.find((item) => item.id === "clean-restart-orchestrator")?.run();
     expect(restarts).toEqual([false, true]);
@@ -561,10 +557,9 @@ describe("the Orchestrator row's menu", () => {
 
   it("has nothing to restart with no orchestrator running", () => {
     const items = orchestratorMenuItems({
-      showEditor: () => undefined,
       orchestratorAgentId: undefined,
       restart: () => undefined,
     });
-    expect(items.map((item) => item.id)).toEqual(["show-editor"]);
+    expect(items).toEqual([]);
   });
 });

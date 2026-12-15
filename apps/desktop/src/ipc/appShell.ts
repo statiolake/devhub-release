@@ -12,7 +12,6 @@
  * snapshot from either implementation reads the same.
  */
 
-import type { WorkspaceLayout } from "../model/layoutTree.js";
 import type { TaskCommandsWire } from "./extensionManifest.js";
 
 export const APP_SHELL_SCHEMA_VERSION = 1 as const;
@@ -20,13 +19,6 @@ export const MAX_SAFE_JS_INTEGER = 9007199254740991 as const;
 export const MIN_SIDEBAR_WIDTH = 200 as const;
 export const MAX_SIDEBAR_WIDTH = 400 as const;
 export const DEFAULT_SIDEBAR_WIDTH = 248 as const;
-export const MIN_SPLIT_RATIO = 0.25 as const;
-export const MAX_SPLIT_RATIO = 0.85 as const;
-export const DEFAULT_SPLIT_RATIO = 0.55 as const;
-/** The Orchestrator board's share of the Agents area (`model/appModel.ts`). */
-export const MIN_BOARD_SHARE = 0.3 as const;
-export const MAX_BOARD_SHARE = 0.85 as const;
-export const DEFAULT_BOARD_SHARE = 0.72 as const;
 
 /**
  * An Agent's control lifecycle, as the model states it.
@@ -370,6 +362,7 @@ export interface AppAppearanceWire {
 export type AppErrorActionWire = "open_settings" | "open_microphone_settings";
 export type AppErrorCodeWire =
 	| "invalid_intent"
+	| "request_refused"
 	| "unknown_context"
 	| "workspace_unavailable"
 	| "workspace_closing"
@@ -475,6 +468,12 @@ export type AppErrorCodeWire =
 	| "github_unavailable"
 	/** An agent action's wording is empty, so there is nothing to send. */
 	| "agent_action_empty"
+	/**
+	 * An extension's version DevHub will not install or allow, and why, in
+	 * the person's words (`InstallRefused`): its own code so the refusal is
+	 * said as itself, never under the catch-all's "request failed".
+	 */
+	| "extension_refused"
 	/** A request DevHub accepted never reached an answer. */
 	| "operation_timed_out"
 	/**
@@ -595,32 +594,32 @@ export type AppErrorCodeWire =
  * its own words is how one condition ends up with two names.
  */
 export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
-	invalid_intent: "要求された操作は使用できません。",
-	unknown_context: "選択していた項目はもう使えません。",
+	invalid_intent: "その操作は今は使用できません。",
+	// The refusal's own sentence (`Refusal.shown`) says why and what to do.
+	request_refused: "その操作はできません。",
+	unknown_context: "選択していた項目はもうありません。",
 	workspace_unavailable: "ワークスペースを使用できません。",
-	workspace_closing: "ワークスペースはすでに閉じる処理中です。",
+	workspace_closing: "ワークスペースは閉じている途中です。",
 	workspace_close_failed: "ワークスペースを正常に閉じられませんでした。",
-	operation_pending: "別の操作がまだ進行中です。",
+	operation_pending: "前の操作がまだ進行中です。",
 	operation_timed_out: "要求された操作が完了しませんでした。",
-	// It names the file it is about, because "changes" named nothing the
-	// reader could go and look at — not which changes, not where they were
-	// going, not what stopped them. The detail carries the path and the
-	// operating system's own words; this says what kind of thing broke.
-	persistence_degraded: "DevHub の状態ファイルを保存できませんでした。",
+	// What kind of thing broke; which file and the operating system's own
+	// words are the technical detail (`APP_ERROR_NOTICE`).
+	persistence_degraded: "DevHub の保存データを読み書きできませんでした。",
 	unexpected_failure: "DevHub は処理を完了できませんでした。",
 	settings_refused: "DevHub の設定ファイルを使用できませんでした。",
 	file_not_found: "ファイルが見つかりません。",
 	editor_unavailable: "エディタを起動できませんでした。",
 	editor_restart_exhausted:
-		"ワークベンチが停止を繰り返したため、これ以上再起動しません。",
+		"エディタが繰り返し停止したため、再起動をやめました。",
 	color_theme_unavailable:
 		"DevHub の設定で指定したカラーテーマが使用できないため、DevHub 標準のテーマを適用しています。",
-	agent_not_connected: "エージェントの画面が接続されていません。",
+	agent_not_connected: "エージェントの画面を表示できません。",
 	agent_exited: "エージェントが終了しました。",
-	agent_runtime_unavailable: "エージェントのランタイムを使用できません。",
+	agent_runtime_unavailable: "エージェントを実行できません。",
 	agent_profile_unavailable:
 		"このプロファイルからエージェントを起動できませんでした。",
-	agent_attach_timed_out: "エージェントの画面が時間内に接続されませんでした。",
+	agent_attach_timed_out: "エージェントの画面を時間内に表示できませんでした。",
 	conversation_not_resumable: "このセッションを続けられません。",
 	conversation_refused: "エージェントの会話ではその操作はできません。",
 	conversation_stopped: "エージェントの会話が停止しました。",
@@ -628,41 +627,114 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	machine_unavailable: "マシンを使用できません。",
 	machine_timed_out: "マシンが時間内に応答しませんでした。",
 	machine_command_failed: "マシンが DevHub の要求を実行できませんでした。",
-	machine_sign_in_failed: "マシンへの再サインインを待っています。",
+	machine_sign_in_failed: "マシンに接続するには、再サインインが必要です。",
 	operation_cancelled: "リクエストはキャンセルされました。",
 	file_unreadable: "必要なファイルまたはフォルダを読み取れませんでした。",
 	github_unavailable: "GitHub から取得できませんでした。",
 	agent_action_empty: "この Agent Action には送る内容がありません。",
+	extension_refused: "この拡張機能の版は使えません。",
 	git_fetch_failed: "リモートから最新の変更を取得できませんでした。",
 	// It names no host, because the detail does: one workspace's close can
 	// leave things behind on exactly one machine, and which one is the fact
 	// worth carrying rather than repeating in two places.
 	workspace_sessions_left_running:
-		"ワークスペースは閉じましたが、接続できなかったマシンでそのセッションがまだ動いています。",
+		"ワークスペースは閉じましたが、接続できなかったマシンでターミナルがまだ動いています。",
 	// Three sentences rather than one, because they are three different things
 	// to do next. "The agent runtime is unavailable" was said for all of them,
 	// which sent the reader to look at a tmux that was answering perfectly.
-	tmux_command_failed: "ターミナルのランタイムがリクエストを拒否しました。",
-	tmux_command_timed_out:
-		"ターミナルのランタイムが時間内に応答しませんでした。",
-	tmux_session_conflict:
-		"必要なターミナルのセッションと、実際にあるセッションが一致しません。",
-	terminal_socket_path_too_long: "ターミナルのソケットのパスが長すぎます。",
-	terminal_socket_unusable: "ターミナルのソケットを使用できません。",
+	tmux_command_failed: "ターミナルが操作を受け付けませんでした。",
+	tmux_command_timed_out: "ターミナルが時間内に応答しませんでした。",
+	tmux_session_conflict: "ターミナルの状態が DevHub の記録と一致しません。",
+	terminal_socket_path_too_long:
+		"DevHub のデータフォルダのパスが長すぎるため、ターミナルを起動できません。",
+	terminal_socket_unusable: "ターミナルを起動できません。",
 	terminal_launcher_unavailable:
 		"このマシンのターミナルでは devhub コマンドを使用できません。",
 	api_billing_switched: "Claude エージェントの課金方法が変わりました。",
 	state_migrated:
 		"このバージョン向けに保存済みのワークスペースを更新しました。",
-	input_source_unavailable:
-		"コードで入力メソッドから切り替えられません: 入力ソースを変更できませんでした。",
-	usage_unreadable:
-		"CLI の使用量の上限を読み取れませんでした。次の取得時に再試行します。",
+	input_source_unavailable: "入力ソースを切り替えられませんでした。",
+	usage_unreadable: "CLI の使用量の上限を読み取れませんでした。",
 	closed_not_reopened: "閉じたものを元に戻せませんでした。",
 	container_unavailable: "そのコンテナを使用できませんでした。",
 	link_unavailable: "DevHub リンクを開けませんでした。",
 	file_not_opened: "このファイルはブラウザで開きません。",
 };
+/**
+ * How each failure is raised as a notice, where it is not the plain case
+ * (an error whose detail is the raiser's sentence to the person). Decided
+ * here, by the code, never where one is raised:
+ *
+ * - `level`: `info` where nothing failed: an answer to what the person just
+ *   did, or a fact to know.
+ * - `raw`: the detail the raiser gives is the program's or the operating
+ *   system's own words, so it is the technical detail (journaled, copied by
+ *   「詳細をコピー」), never the sentence.
+ * - `advice`: the one thing to do, drawn as the detail (after the raiser's
+ *   own, when that is drawn).
+ */
+export interface AppErrorNotice {
+	readonly level?: "info";
+	readonly raw?: true;
+	readonly advice?: string;
+}
+
+export const APP_ERROR_NOTICE: Readonly<
+	Partial<Record<AppErrorCodeWire, AppErrorNotice>>
+> = {
+	// An answer to a key or a command that does nothing now: one line.
+	invalid_intent: { level: "info", raw: true },
+	// A refusal is an answer to what the person just did, in their words.
+	request_refused: { level: "info" },
+	unknown_context: { level: "info", raw: true },
+	operation_pending: { level: "info", raw: true },
+	workspace_closing: { level: "info", raw: true },
+	state_migrated: { level: "info", raw: true },
+	usage_unreadable: { level: "info", raw: true },
+	// Facts to know: nothing failed.
+	api_billing_switched: { level: "info" },
+	machine_sign_in_failed: { level: "info" },
+	// How it ended, or what DevHub could not do after, in the program's words.
+	agent_exited: { raw: true },
+	unexpected_failure: { raw: true },
+	persistence_degraded: {
+		raw: true,
+		advice:
+			"ディスクの空き容量と、フォルダに書き込めることを確認してください。",
+	},
+	editor_restart_exhausted: { advice: "DevHub を再起動してください。" },
+	agent_not_connected: {
+		raw: true,
+		advice: "少し待ってから、もう一度エージェントを開いてください。",
+	},
+	agent_attach_timed_out: {
+		raw: true,
+		advice: "もう一度エージェントを開いてください。",
+	},
+	agent_runtime_unavailable: {
+		raw: true,
+		advice: "マシンに接続できることを確認して、もう一度試してください。",
+	},
+	tmux_command_failed: { raw: true, advice: "もう一度試してください。" },
+	tmux_command_timed_out: {
+		raw: true,
+		advice: "マシンへの接続を確認して、もう一度試してください。",
+	},
+	tmux_session_conflict: {
+		raw: true,
+		advice: "ワークスペースを閉じて、開き直してください。",
+	},
+	terminal_socket_path_too_long: {
+		raw: true,
+		advice: "より短いパスのフォルダを使って DevHub を起動してください。",
+	},
+	terminal_socket_unusable: {
+		raw: true,
+		advice: "DevHub を再起動してください。",
+	},
+	terminal_launcher_unavailable: { raw: true },
+};
+
 export type AppErrorModuleWire =
 	| "app"
 	| "config"
@@ -692,8 +764,8 @@ export interface AppErrorWire {
 }
 /**
  * What the Orchestrator screen's left pane shows: the plan's diagram
- * (`graph`, with a node's popover or none), a task's full page pushed over
- * it (`task`), or the Terminal tab. Part of a history entry whenever the
+ * (`graph`, with a node's popover or none) or a task's full page pushed
+ * over it (`task`). Part of a history entry whenever the
  * Orchestrator row is selected — the popover as the entry's state, not
  * part of the place (`placeView` in `model/orchestratorView.ts`).
  */
@@ -704,14 +776,7 @@ export type OrchestratorPlaceWire =
 	 */
 	| { readonly kind: "graph"; readonly popover?: string }
 	/** A task's full page, over the diagram (開く, a `devhub:` link). */
-	| { readonly kind: "task"; readonly id: number }
-	/** The Terminal tab: the Orchestrator row's Workspace's terminal. */
-	| { readonly kind: "terminal" }
-	/**
-	 * The Editor tab: the Orchestrator row's Workspace's Editor
-	 * (`docs/editor.md`), where its files open.
-	 */
-	| { readonly kind: "editor" };
+	| { readonly kind: "task"; readonly id: number };
 
 /**
  * The model's word on the Orchestrator pane, in the snapshot.
@@ -731,15 +796,6 @@ export interface OrchestratorViewStateWire {
 export type AppIntentWire =
 	| {
 			readonly context: ContextWire;
-			/**
-			 * Show it beside the workbench rather than on its own.
-			 *
-			 * The same modifier as on `request_create_agent`, and absent means the
-			 * same thing: the plain gesture, which fills the content area. Only an
-			 * Agent has two answers; on any other context the model records `full`
-			 * whatever this says.
-			 */
-			readonly split?: boolean;
 			/**
 			 * `"explicit"`: somebody chose to go there — a click on its Sidebar
 			 * row, the command line's `focus` — so it is a place for Back and
@@ -794,16 +850,6 @@ export type AppIntentWire =
 			readonly workspaceId: string;
 			readonly order: readonly string[];
 	  }
-	| { readonly ratio: number; readonly type: "resize_split" }
-	| { readonly share: number; readonly type: "resize_orchestrator_board" }
-	/**
-	 * The divider between an Agent and the right area, dragged to `share`:
-	 * left of it beside a full Agent, or — `stacked` — above it under a
-	 * split's.
-	 */
-	| { readonly type: "resize_side_area"; readonly share: number }
-	/** The title bar's right-area button: show or hide it. */
-	| { readonly type: "side_area_shown"; readonly shown: boolean }
 	/** The title bar's Keep awake switch (`main/shell/keepAwake.ts`). */
 	| { readonly type: "keep_awake"; readonly on: boolean }
 	/**
@@ -822,16 +868,6 @@ export type AppIntentWire =
 	| { readonly type: "open_notification_history" }
 	| {
 			readonly profileId: string;
-			/**
-			 * The person asked for the Agent *beside* its workbench — Option-Return
-			 * in the picker, Option-click on a row — rather than on its own.
-			 *
-			 * Absent means the plain choice, which is the Agent alone. It is carried
-			 * on the intent rather than set afterwards because it is part of what
-			 * was asked for: "open this" and "open this beside the editor" are one
-			 * decision, made once, at the moment the row is taken.
-			 */
-			readonly split?: boolean;
 			/**
 			 * The presentation this one Agent should have — Command-Return in the
 			 * picker turns the profile's default the other way.
@@ -997,24 +1033,6 @@ export interface AppSnapshotWire {
 	 */
 	readonly orchestratorWorkspaceId?: string;
 	readonly sidebar: SidebarWire;
-	/** Where the divider sits when the layout is a split, as a fraction. */
-	readonly splitRatio: number;
-	/** The Orchestrator board's share of the Agents area; absent: the default. */
-	readonly boardShare?: number;
-	/** The right area is shown (`model/sideArea.ts`): the title bar's button. */
-	readonly sideShown?: true;
-	/** Its share of the content width, when not the default. */
-	readonly sideShare?: number;
-	/**
-	 * The right area on screen, beside the view's Agent: its Workspace, and
-	 * which tab is in front (`model/sideArea.ts`).
-	 */
-	readonly visibleSide?: {
-		readonly workspaceId: string;
-		readonly tab: SideTabWire;
-	};
-	/** The keyboard is in that right area. */
-	readonly sideFocus?: true;
 	/** The Keep awake switch is on: the Mac is kept from idle sleep. */
 	readonly keepAwake?: true;
 	/**
@@ -1060,6 +1078,12 @@ export interface AppSnapshotWire {
 	 * is offered for main to decide.
 	 */
 	readonly recentlyClosed?: number;
+	/**
+	 * The keys are in the selected Workspace's tree, not the Sidebar: there
+	 * `Cmd+Q X`, `,`, `N` and `P` are the pane's and the tab's. Main's, like
+	 * `recentlyClosed`; absent is not.
+	 */
+	readonly keysInPanes?: true;
 }
 
 /** A Smart Buttons box's distance from its pane's right and bottom edges. */
@@ -1084,20 +1108,13 @@ export type SmartButtonsSpotWire =
 /**
  * The content area, for this selection.
  *
- * A Workspace's editor alone (Scratch is one); that editor with an Agent's
- * pane beside it when an Agent is selected; nothing at all when the
+ * A Workspace's tree of places (Scratch's among them), whether the
+ * Workspace or one of its Agents is selected; nothing at all when the
  * Workspace cannot be shown, in which case the workspace's own `state` is
  * what says why.
  */
 export type LayoutWire =
 	| { readonly kind: "editor"; readonly editorKey: string }
-	/** An Agent on its own, over the whole content area. */
-	| { readonly kind: "agent"; readonly agentKey: string }
-	| {
-			readonly kind: "split";
-			readonly editorKey: string;
-			readonly agentKey: string;
-	  }
 	/**
 	 * The Orchestrator row: the board, and the orchestrator agent's pane
 	 * beside it — absent while none is assigned. See `docs/orchestrator.md`.
@@ -1105,8 +1122,6 @@ export type LayoutWire =
 	| { readonly kind: "orchestrator"; readonly agentKey?: string }
 	| { readonly kind: "unavailable" };
 
-/** See `SurfacePresentation` in the domain: how much of the area it takes. */
-export type SurfacePresentationWire = "full" | "beside";
 export type CloseDiagnosticWire =
 	| "root_missing"
 	| "root_inaccessible"
@@ -1122,9 +1137,7 @@ export type CloseDiagnosticWire =
 	| "editor_unavailable";
 export interface CloseInspectionWire {
 	readonly agents: CloseResourceWire;
-	readonly terminalPanes: CloseResourceWire;
 	readonly terminalProcesses: CloseResourceWire;
-	readonly terminalWindows: CloseResourceWire;
 	readonly unsavedEditors: UnsavedEditorsWire;
 	readonly workspaceId: string;
 	readonly workspaceLabel: string;
@@ -1218,7 +1231,6 @@ export type RuntimeHealthWire =
 	| "failed";
 export interface SelectionWire {
 	readonly context: ContextWire;
-	readonly presentation: SurfacePresentationWire;
 }
 export interface SidebarWire {
 	readonly width: number;
@@ -1384,10 +1396,23 @@ export interface WorkspaceWire {
 	 * Absent is not.
 	 */
 	readonly pinned?: true;
-	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
-	readonly sideTab?: Exclude<SideTabWire, "terminal">;
-	/** Its terminal's layout (`model/layoutTree.ts`); absent while it has none. */
-	readonly terminalLayout?: WorkspaceLayout;
+	/**
+	 * Its terminal is gone without its programs being seen to end, and why
+	 * (`Workspace.terminalEnded`); present only while it has no layout.
+	 */
+	readonly terminalEnded?: string;
+	/**
+	 * What each of its terminal panes is called, by id (`model/pageLabel.ts`):
+	 * main's, from the PTY server, for a pane never drawn as for one on
+	 * screen. Absent while it has none.
+	 */
+	readonly terminalLabels?: Readonly<Record<string, string>>;
+	/**
+	 * The pages its Agents are acting on in their turns, by kind and id
+	 * (`pageTouchKey`): the Agent's id. The tab and the panes showing one
+	 * wear that Agent's colour. Absent while there is none.
+	 */
+	readonly touches?: Readonly<Record<string, string>>;
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -1714,36 +1739,3 @@ export function clampSidebarWidth(width: number): number {
 		Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)),
 	);
 }
-
-/**
- * The same, for the split.
- *
- * Rounded to whole percent: a divider dragged by hand produces a new float on
- * every pointer move, and a ratio that is stored, sent and compared is better
- * off with a hundred values than with a thousand indistinguishable ones.
- */
-/** A board share dragged by hand, rounded to whole percent and kept in range. */
-export function clampBoardShare(share: number): number {
-	return Math.max(
-		MIN_BOARD_SHARE,
-		Math.min(MAX_BOARD_SHARE, Math.round(share * 100) / 100),
-	);
-}
-
-export function clampSplitRatio(ratio: number): number {
-	return Math.max(
-		MIN_SPLIT_RATIO,
-		Math.min(MAX_SPLIT_RATIO, Math.round(ratio * 100) / 100),
-	);
-}
-
-/**
- * A right area's tab (`model/sideArea.ts` `SideTab`): DevHub's three, or an
- * extension's side page by its repository.
- */
-export type SideTabWire =
-	| "terminal"
-	| "browser"
-	| "editor"
-	| "group"
-	| `page:${string}`;

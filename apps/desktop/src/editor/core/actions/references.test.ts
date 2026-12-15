@@ -1,17 +1,13 @@
 /**
- * `grr` and `gO` through the fake port.
+ * `gr` and `gO` through the fake port.
  */
 
+import { FakeTree, oneWindow } from "../testing/tree";
 import { describe, expect, it } from "vitest";
 import type { DocumentSymbol, Feature, Location } from "../languageFeatures";
-import { SessionStore } from "../../session/host";
+import type { SessionStore } from "../../session/host";
 import { editBuffer } from "../../session/buffers";
-import {
-  currentBuffer,
-  emptySession,
-  type Session,
-  type Step,
-} from "../../session/model";
+import { currentBuffer, type Session, type Step } from "../../session/model";
 import { openPath } from "../../session/open";
 import {
   FakeLanguageFeatures,
@@ -25,10 +21,9 @@ function must(step: Step): Session {
   return step.session;
 }
 
-function store(): SessionStore {
-  let s = must(openPath(must(emptySession("/w")), { path: "a.rs" }));
-  s = must(editBuffer(s, { buffer: 1 }));
-  return new SessionStore({ session: s, effects: [] });
+function start(): Session {
+  const s = must(openPath(oneWindow(undefined, "/w"), { path: "a.rs" }));
+  return must(editBuffer(s, { buffer: 1 }));
 }
 
 function setup(notation: string, provided: Feature[], session?: SessionStore) {
@@ -53,17 +48,19 @@ const at = (line: number, column: number, path = "/w/a.rs"): Location => ({
 });
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
-describe("grr", () => {
+describe("gr", () => {
   it("opens a list even for one reference, asking with the declaration", async () => {
-    const session = store();
+    const tree = new FakeTree(start());
+    const session = tree.store;
     const { v, features } = setup("fo|o\nbar", ["references"], session);
-    v.keys("grr");
+    v.keys("gr");
     expect(features.requests[0].at).toEqual({
       pos: { lineNumber: 1, column: 3 },
       includeDeclaration: true,
     });
     features.requests[0].resolve([at(2, 1)]);
     await flush();
+    await tree.made();
     const list = currentBuffer(session.state).list;
     expect(list?.title).toBe("参照: 1 箇所");
     expect(list?.text).toBe("/w/a.rs:2:1:bar");
@@ -71,7 +68,7 @@ describe("grr", () => {
 
   it("no answer is an error naming the server", async () => {
     const { v, features } = setup("fo|o", ["references"]);
-    v.keys("grr");
+    v.keys("gr");
     features.requests[0].resolve([]);
     await flush();
     expect(v.engine.message?.text).toBe("E: fake-ls: 参照が見つかりません");
@@ -79,7 +76,7 @@ describe("grr", () => {
 
   it("a server's error is the error", async () => {
     const { v, features } = setup("fo|o", ["references"]);
-    v.keys("grr");
+    v.keys("gr");
     features.requests[0].reject(new Error("boom"));
     await flush();
     expect(v.engine.message?.text).toBe("E: fake-ls: boom");
@@ -87,7 +84,7 @@ describe("grr", () => {
 
   it("without a provider says so and asks nothing", () => {
     const { v, features } = setup("fo|o", []);
-    v.keys("grr");
+    v.keys("gr");
     expect(v.engine.message?.text).toBe(
       "E: rust の言語サーバーはどれも参照を提供していません",
     );

@@ -5,7 +5,7 @@
  * One file for the facts every side of the extension mechanism reads: main
  * (install, approval, settings' `hosts` grants), the broker in the UI host
  * (which capability a message needs, which grants a remote part has), the
- * hosts (which part an activation event starts) and the page (placement). The API an extension is written against is
+ * hosts (which part an activation event starts) and the page. The API an extension is written against is
  * `packages/extension-api/devhub.d.ts` (`@devhub/api`); `API_MEMBERS` is
  * the same surface as messages, and a test holds the two together.
  *
@@ -24,7 +24,7 @@ import {
 // ---- versions, roles, capabilities ----------------------------------------------------
 
 /** The one extension API this DevHub has (`@devhub/api`'s `apiVersion`). No shims. */
-export const EXTENSION_API_VERSION = 3;
+export const EXTENSION_API_VERSION = 4;
 
 export const PART_ROLES = ["ui", "machine", "toolchain"] as const;
 
@@ -43,6 +43,7 @@ export const CAPABILITIES = [
 	"editor.read",
 	"editor.write",
 	"terminal",
+	"layout",
 	"languages",
 	"clipboard.write",
 	"browser.open",
@@ -151,6 +152,7 @@ export const API_MEMBERS = {
 	"secrets.get": m("call", "secrets"),
 	"secrets.set": m("call", "secrets"),
 	"commands.register": m("register", null),
+	"layout.pane": m("call", "layout"),
 	"pages.onOpen": m("register", "page"),
 	"pages.show": m("call", "page"),
 	"frames.serve": m("call", null),
@@ -396,13 +398,6 @@ export interface PartManifest {
 export interface PageManifest {
 	readonly title: string;
 	readonly icon?: string;
-	/**
-	 * `side`: a view of the right area's activity bar. `editor`: a split of
-	 * the Editor, only for an Editor extension (`ExtensionManifest.editor`).
-	 * Either way the person shows and hides it with the command
-	 * `show_page:<owner/repo>`; the manifest names no key.
-	 */
-	readonly placement: "editor" | "side";
 }
 
 export interface CommandManifest {
@@ -498,7 +493,7 @@ export type SettingScope = "person" | "workspace";
 /**
  * An extension's setting, its type in the one schema language
  * (`model/schema.ts`), as the Editor's settings and the commands'
- * arguments are. The manifest (API 3) spells the type as `type`:
+ * arguments are. The manifest spells the type as `type`:
  * `string`, `integer`, `number` or `boolean` (`settingSchema`).
  */
 export interface SettingManifest {
@@ -694,6 +689,8 @@ export function extensionSettingValues(
 export interface ManifestProblem {
 	readonly path: string;
 	readonly message: string;
+	/** The extension API it is written for, when that is not this DevHub's. */
+	readonly api?: number;
 }
 
 export type ManifestResult =
@@ -710,10 +707,25 @@ export function otherApi(
 	return problems.find((problem) => problem.path === "apiVersion");
 }
 
-/** What is wrong with a manifest, as one sentence: its API alone when that is another. */
-export function manifestRefusal(problems: readonly ManifestProblem[]): string {
+/**
+ * What is wrong with `subject`'s manifest (`owner/repo v1.2.0`), in words the
+ * person reads: written for another extension API, that alone, one sentence
+ * in Japanese (what else is wrong is of that API); else each problem.
+ */
+export function manifestRefusal(
+	problems: readonly ManifestProblem[],
+	subject: string,
+): string {
 	const api = otherApi(problems);
-	return describeProblems(api === undefined ? problems : [api]);
+	if (api?.api !== undefined) return otherApiSentence(subject, api.api);
+	return `${subject}: ${describeProblems(api === undefined ? problems : [api])}`;
+}
+
+/** An extension written for API `api`, as the person is told it. */
+export function otherApiSentence(subject: string, api: number): string {
+	return api < EXTENSION_API_VERSION
+		? `${subject} は拡張 API ${String(api)} 向けです。この DevHub は API ${String(EXTENSION_API_VERSION)} です。API ${String(EXTENSION_API_VERSION)} 向けの版に上げてください。`
+		: `${subject} は拡張 API ${String(api)} 向けです。この DevHub は API ${String(EXTENSION_API_VERSION)} です。DevHub を更新してください。`;
 }
 
 // ---- validation ------------------------------------------------------------------------
@@ -733,8 +745,12 @@ type Json = unknown;
 class Checker {
 	readonly problems: ManifestProblem[] = [];
 
-	refuse(path: string, message: string): void {
-		this.problems.push({ path, message });
+	refuse(path: string, message: string, api?: number): void {
+		this.problems.push({
+			path,
+			message,
+			...(api === undefined ? {} : { api }),
+		});
 	}
 
 	/** An object with only `allowed` keys, else a problem per stray key. */
@@ -1224,7 +1240,14 @@ function part(
  * naming the fix.
  */
 const NO_WHEN =
-	'is not a manifest\'s any more: whether a page is shown is the person\'s setting ([extensions."owner/repo"] page = "always" | "on_demand"), and a palette entry is listed wherever the extension runs; remove it';
+	"is not a manifest's any more: a page is shown when the person opens it (show_page:<owner/repo>, a pane of its own), and a palette entry is listed wherever the extension runs; remove it";
+
+/**
+ * Where a page goes is no manifest's either: it is a pane's page, one
+ * placement for every extension (`docs/decisions/layout.md`).
+ */
+const NO_PLACEMENT =
+	"is not a manifest's any more: a page has one placement, a pane of its own, opened by show_page:<owner/repo> (or the extension's ex command) right of the focused pane; remove it";
 
 function activation(
 	checker: Checker,
@@ -1391,6 +1414,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		checker.refuse(
 			"apiVersion",
 			`"${name ?? "this extension"}" is written for DevHub's extension API ${needs}, and this DevHub has API ${EXTENSION_API_VERSION}: it needs a release written for API ${EXTENSION_API_VERSION}`,
+			typeof record.apiVersion === "number" ? record.apiVersion : undefined,
 		);
 	}
 	const title = checker.string(record.title, "title");
@@ -1448,15 +1472,8 @@ export function validateManifest(value: unknown): ManifestResult {
 					? undefined
 					: checker.string(pageRecord.icon, "page.icon");
 			if (pageRecord.when !== undefined) checker.refuse("page.when", NO_WHEN);
-			const placement = pageRecord.placement ?? (editor ? "editor" : "side");
-			if (placement !== "editor" && placement !== "side") {
-				checker.refuse("page.placement", "must be editor or side");
-			} else if (placement === "editor" && !editor) {
-				checker.refuse(
-					"page.placement",
-					'only an Editor extension (`"editor": true`) may place its page in the Editor',
-				);
-			}
+			if (pageRecord.placement !== undefined)
+				checker.refuse("page.placement", NO_PLACEMENT);
 			if (!has("ui"))
 				checker.refuse(
 					"page",
@@ -1468,14 +1485,10 @@ export function validateManifest(value: unknown): ManifestResult {
 					`the page needs the ui part's "page" capability`,
 				);
 			}
-			if (
-				pageTitle !== undefined &&
-				(placement === "editor" || placement === "side")
-			) {
+			if (pageTitle !== undefined) {
 				page = {
 					title: pageTitle,
 					...(icon !== undefined ? { icon } : {}),
-					placement,
 				};
 			}
 		}

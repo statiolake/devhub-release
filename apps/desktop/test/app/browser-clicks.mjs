@@ -120,13 +120,19 @@ try {
     doc.evaluate("document.querySelector('[data-region]') !== null"),
   );
 
-  /** The page shown in the window now: its webview's box in the window. */
-  const shownBox = () =>
+  /**
+   * The page at `url` shown in the window now: its webview's box. A browser
+   * tab is a place of the Workspace's tree, so several pages can be on
+   * screen at once, each at its place.
+   */
+  const shownBox = (url) =>
     doc.evaluate(`(() => {
       const shown = [...document.querySelectorAll("#webviews > .browser-page:not([data-hidden])")];
-      if (shown.length !== 1) return undefined;
-      if (shown[0].getURL?.() !== undefined) window.__shownUrl = shown[0].getURL();
-      const r = shown[0].getBoundingClientRect();
+      window.__shownUrls = shown.map((one) => one.getURL?.());
+      const page = shown.find((one) => one.getURL?.() === ${JSON.stringify(url)});
+      if (page === undefined) return undefined;
+      const r = page.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return undefined;
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     })()`);
   /** What the document draws at a point, for the failure's message. */
@@ -186,7 +192,14 @@ try {
   };
   /** The page at `url` is shown, and a press in its middle reaches it. */
   const pressReaches = async (url, what) => {
-    const box = await until(`${what}: the page shown`, shownBox);
+    const box = await until(`${what}: the page shown`, () =>
+      shownBox(url),
+    ).catch(async (error) => {
+      // What the document has of every page and every browser place.
+      throw new Error(
+        `${error.message}; pages ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll("#webviews > .browser-page")].map((one) => [one.getURL?.(), one.hasAttribute("data-hidden"), Math.round(one.getBoundingClientRect().width)]))`)}; places ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-of='browser']")].map((one) => [one.hasAttribute("data-hidden"), Math.round(one.getBoundingClientRect().width)]))`)}; pages ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-region='page']")].map((one) => [one.dataset.of, one.hasAttribute("data-hidden"), one.style.width]))`)}`,
+      );
+    });
     const x = Math.round(box.x + box.width / 2);
     const y = Math.round(box.y + box.height / 2);
     const before = (await pressesOf(url))?.length ?? 0;
@@ -197,7 +210,7 @@ try {
       4_000,
     ).catch(async (error) => {
       throw new Error(
-        `${error.message}; at (${x}, ${y}) the document has ${await topAt(x, y)}, showing ${await doc.evaluate("String(window.__shownUrl)")}`,
+        `${error.message}; at (${x}, ${y}) the document has ${await topAt(x, y)}, showing ${await doc.evaluate("JSON.stringify(window.__shownUrls)")}`,
       );
     });
     assert.ok(got);
@@ -252,7 +265,7 @@ try {
 
   await check("after the pointer rested on a divider and left it", async () => {
     const divider = await doc.evaluate(`(() => {
-      const d = document.querySelector(".split-divider, .sidebar-resize-handle");
+      const d = document.querySelector(".pane-border, .sidebar-resize-handle");
       if (d === null) return undefined;
       const r = d.getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -274,7 +287,7 @@ try {
       /** The first divider drawn: where its middle is. */
       const grab = () =>
         doc.evaluate(`(() => {
-        const d = [...document.querySelectorAll(".split-divider, .sidebar-resize-handle")]
+        const d = [...document.querySelectorAll(".pane-border, .sidebar-resize-handle")]
           .map((e) => e.getBoundingClientRect())
           .find((r) => r.width > 0 && r.height > 0);
         return d === undefined ? undefined : { x: d.x + d.width / 2, y: d.y + d.height / 2 };
@@ -369,11 +382,20 @@ try {
   });
 
   /** The middle of the first element `selector` matches (and `text` reads). */
-  const middleOf = (selector, text) =>
+  const middleOf = (selector, text, over) =>
     doc.evaluate(`(() => {
+      const over = ${JSON.stringify(over ?? null)};
       const e = [...document.querySelectorAll(${JSON.stringify(selector)})]
         // Not in a region put away: it keeps its layout, drawn under.
         .filter((one) => one.closest("[data-hidden]") === null && one.getBoundingClientRect().width > 0)
+        // In the place over \`over\` (a page's box), when one is named.
+        .filter((one) => {
+          if (over === null) return true;
+          const r = one.closest(".region")?.getBoundingClientRect();
+          const x = over.x + over.width / 2;
+          const y = over.y + over.height / 2;
+          return r !== undefined && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        })
         .find((one) => ${JSON.stringify(text ?? null)} === null || one.textContent.trim() === ${JSON.stringify(text ?? null)} || one.getAttribute("aria-label")?.startsWith(${JSON.stringify(text ?? null)}));
       if (e === undefined) return undefined;
       const r = e.getBoundingClientRect();
@@ -381,8 +403,8 @@ try {
       return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
     })()`);
   /** A real press on what `selector` (and `text`) names. */
-  const pressOn = async (what, selector, text) => {
-    const at = await until(what, () => middleOf(selector, text));
+  const pressOn = async (what, selector, text, over) => {
+    const at = await until(what, () => middleOf(selector, text, over));
     await press(at.x, at.y);
   };
   /** Something `selector` names is drawn (the document keeps some hidden). */
@@ -418,7 +440,7 @@ try {
     await sleep(700);
     escape();
     await sleep(400);
-    const box = await until("the page shown", shownBox);
+    const box = await until("the page shown", () => shownBox(`${site}/a2`));
     const window = Object.fromEntries(
       xdotool("getwindowfocus", "getwindowgeometry", "--shell")
         .trim()
@@ -458,12 +480,17 @@ try {
   });
 
   await check("comment pins drawn over the page", async () => {
-    await pressOn("the pick button", "button", "要素にコメント");
+    const box = await until("the page shown", () => shownBox(`${site}/a2`));
+    // Its own place's: another tab of the browser is on screen beside it.
+    await pressOn("the pick button", "button", "要素にコメント", box);
     await until("picking", () => shownIn(".browser-comments-picking"));
-    const box = await until("the page shown", shownBox);
     const before = (await pressesOf(`${site}/a2`))?.length ?? 0;
-    // A pick: DevHub's, not the page's.
-    await press(Math.round(box.x + 40), Math.round(box.y + 20));
+    // A pick: DevHub's, not the page's. The page is lower now: what the
+    // pane says about picking is drawn above it.
+    const picked = await until("the page shown while picking", () =>
+      shownBox(`${site}/a2`),
+    );
+    await press(Math.round(picked.x + 40), Math.round(picked.y + 20));
     await until("a pin over the page", () =>
       shownIn(".browser-pin-mark"),
     ).catch(async (error) => {
@@ -481,14 +508,20 @@ try {
     await pressReaches(`${site}/a2`, "under the pins' layer");
   });
 
-  await check("the right area showed something else first", async () => {
-    await pressOn("the terminal tab", ".side-tab", "ターミナル");
+  // The right area's own tabs are gone: a tab of the Workspace's tree
+  // with something else in front of the page, then back.
+  await check("another tab of the tree was in front first", async () => {
+    const act = (words) =>
+      doc.evaluate(
+        `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)}).then(() => true)`,
+      );
+    await act(["tab", "new", "--focus"]);
     await until(
       "the page put away",
-      async () => (await shownBox()) === undefined,
+      async () => (await shownBox(`${site}/a2`)) === undefined,
     );
-    await pressOn("the browser tab", ".side-tab", "ブラウザ");
-    await pressReaches(`${site}/a2`, "after the terminal was in front");
+    await act(["tab", "prev"]);
+    await pressReaches(`${site}/a2`, "after another tab was in front");
   });
 
   await check("a popup opened by the page, and its opener after", async () => {

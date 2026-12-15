@@ -48,8 +48,8 @@ export type HostPeer =
 	| { readonly kind: "main" }
 	/** A Workspace's Editor page. */
 	| { readonly kind: "page"; readonly workspace: string }
-	/** A Workspace's right area (`side.html`), for its extension tabs. */
-	| { readonly kind: "side"; readonly workspace: string }
+	/** A Workspace's page host (`side.html`), for its extension tabs. */
+	| { readonly kind: "pageHost"; readonly workspace: string }
 	/** The UI host, DevHub's one, with the broker. */
 	| { readonly kind: "ui" }
 	/** A `ui` part's Worker in the UI part runner: its port is its identity. */
@@ -68,8 +68,8 @@ export function describePeer(peer: HostPeer): string {
 			return "main";
 		case "page":
 			return `the Editor page of ${peer.workspace}`;
-		case "side":
-			return `the right area of ${peer.workspace}`;
+		case "pageHost":
+			return `the pages of ${peer.workspace}`;
 		case "ui":
 			return "the UI host";
 		case "uiPart":

@@ -16,10 +16,12 @@
  * - **Keys** are nvim-tree's as the master's Neovim has them: `j k` move,
  *   `l` (a closed folder opens, an open one is gone into, a file opens),
  *   `h` (an open folder closes, else the parent is gone to and closed),
- *   `<CR>` / `o` open, `;` `+` `<C-CR>` make the node the root, `-` the
+ *   `<CR>` / `o` open, `;` `+` `<D-CR>` make the node the root, `-` the
  *   root up, `q` closes, `a r d` create, rename, delete, `R` refresh, `/`
- *   filter. `gg G` go to the first and last row. `<C-w>l` (and `w` `p`)
- *   goes back to the editor; `<C-w><` `<C-w>>` narrow and widen the tree.
+ *   filter. `gg G` go to the first and last row. `:` is the window's, as
+ *   in any window, and the pane's keys are DevHub's (`<D-q>l` to the pane
+ *   right, `<D-q><Left>` narrower): the tree is a window's
+ *   (`session/fileTree.ts`).
  */
 
 import type { Key } from "../../core/types";
@@ -45,7 +47,7 @@ export interface TreeState {
   readonly cursor: string | undefined;
   /** Files whose name holds this (case aside) are shown; empty: every one. */
   readonly filter: string;
-  /** A key waiting for the next (`g`, `<C-w>`). */
+  /** A key waiting for the next (`g`). */
   readonly pending: Key | undefined;
 }
 
@@ -56,8 +58,6 @@ export interface TreeRow {
   readonly depth: number;
   readonly directory: boolean;
   readonly expanded: boolean;
-  /** The directories it is in, from the root's entry down (one per indent guide). */
-  readonly ancestors: readonly string[];
   /** An expanded directory still being listed, or one that could not be. */
   readonly status?: "loading" | "failed";
 }
@@ -71,9 +71,7 @@ export type TreeEffect =
   | { readonly type: "rename"; readonly path: string }
   | { readonly type: "delete"; readonly path: string }
   | { readonly type: "filter" }
-  | { readonly type: "close" }
-  | { readonly type: "focusEditor" }
-  | { readonly type: "resize"; readonly by: number };
+  | { readonly type: "close" };
 
 export interface TreeStep {
   readonly state: TreeState;
@@ -81,9 +79,6 @@ export interface TreeStep {
   /** Nothing to do there (Vim's beep): the key changed nothing. */
   readonly beep?: boolean;
 }
-
-/** How much `<C-w><` and `<C-w>>` narrow and widen the tree, in pixels. */
-export const RESIZE_STEP = 16;
 
 export function joinPath(directory: string, name: string): string {
   return directory === "/" ? `/${name}` : `${directory}/${name}`;
@@ -185,11 +180,7 @@ export function withListing(
 export function treeRows(state: TreeState): TreeRow[] {
   const rows: TreeRow[] = [];
   const needle = state.filter.toLowerCase();
-  const walk = (
-    directory: string,
-    depth: number,
-    ancestors: readonly string[],
-  ) => {
+  const walk = (directory: string, depth: number) => {
     const listing = state.listings.get(directory);
     if (listing?.kind !== "entries") return;
     for (const entry of listing.entries) {
@@ -208,7 +199,6 @@ export function treeRows(state: TreeState): TreeRow[] {
         depth,
         directory: entry.directory,
         expanded,
-        ancestors,
         ...(own === undefined || own.kind === "loading"
           ? expanded
             ? { status: "loading" as const }
@@ -217,10 +207,10 @@ export function treeRows(state: TreeState): TreeRow[] {
             ? { status: "failed" as const }
             : {}),
       });
-      if (expanded) walk(path, depth + 1, [...ancestors, path]);
+      if (expanded) walk(path, depth + 1);
     }
   };
-  walk(state.root, 0, []);
+  walk(state.root, 0);
   return rows;
 }
 
@@ -315,31 +305,8 @@ export function treeKey(state: TreeState, key: Key): TreeStep {
     return target === undefined ? beep(s) : step({ ...s, cursor: target.path });
   };
   if (pending === "g") return key === "g" ? at(0) : beep(s);
-  if (pending === "<C-w>") {
-    switch (key) {
-      case "l":
-      case "<C-l>":
-      case "<Right>":
-      case "w":
-      case "<C-w>":
-      case "p":
-      case "<C-p>":
-        return step(s, [{ type: "focusEditor" }]);
-      case "<lt>":
-        return step(s, [{ type: "resize", by: -RESIZE_STEP }]);
-      case ">":
-        return step(s, [{ type: "resize", by: RESIZE_STEP }]);
-      case "q":
-      case "c":
-      case "<C-q>":
-        return step(s, [{ type: "close" }]);
-      default:
-        return beep(s);
-    }
-  }
   switch (key) {
     case "g":
-    case "<C-w>":
       return step({ ...s, pending: key });
     case "j":
     case "<Down>":
@@ -372,7 +339,7 @@ export function treeKey(state: TreeState, key: Key): TreeStep {
         : expand({ ...s, cursor: row.path }, row.path);
     case ";":
     case "+":
-    case "<C-CR>":
+    case "<D-CR>":
       if (row === undefined) return beep(s);
       return setRoot(s, row.directory ? row.path : parentOf(row.path));
     case "-": {
@@ -383,7 +350,6 @@ export function treeKey(state: TreeState, key: Key): TreeStep {
       return setRoot({ ...s, expanded }, parentOf(old), s.cursor ?? old);
     }
     case "q":
-    case "<C-b>":
       return step(s, [{ type: "close" }]);
     case "a":
       return step(s, [{ type: "create", directory: createTarget(s) }]);

@@ -7,6 +7,7 @@ import type {
 	PtyInfo,
 	PtyInput,
 	PtyListing,
+	PtyProcesses,
 	PtyServer,
 	PtySignal,
 	PtySize,
@@ -21,6 +22,8 @@ interface FakePty {
 	size: PtySize;
 	activity: string;
 	screen: PtyText;
+	/** What runs in front now, when it is not what it started as. */
+	front?: string;
 }
 
 export class FakePtyServer implements PtyServer {
@@ -59,9 +62,16 @@ export class FakePtyServer implements PtyServer {
 			cols: one.size.cols,
 			rows: one.size.rows,
 			activity: one.activity,
-			command: one.spec.command?.file ?? "sh",
+			command: one.front ?? one.spec.command?.file ?? "sh",
+			written: one.activity,
 			cwd: one.spec.root,
+			tty: `/dev/pts/${String(one.pid)}`,
 			title: one.screen.title,
+			// A terminal started as the login shell, which is `sh` here.
+			...(one.spec.owner.kind === "terminal" && one.spec.command === undefined
+				? { shell: "sh" }
+				: {}),
+			...(one.spec.context === undefined ? {} : { context: one.spec.context }),
 		}));
 		const screens = new Map<string, PtyText>();
 		for (const id of screensOf) {
@@ -69,6 +79,11 @@ export class FakePtyServer implements PtyServer {
 			if (one !== undefined) screens.set(id, one.screen);
 		}
 		return { ptys, screens };
+	}
+
+	/** No server of its own: its PTYs alone. */
+	async processes(): Promise<PtyProcesses> {
+		return { server: undefined, clients: [], ptys: (await this.list()).ptys };
 	}
 
 	async resize(id: string, size: PtySize): Promise<void> {
@@ -96,6 +111,11 @@ export class FakePtyServer implements PtyServer {
 			cols: one.size.cols,
 			rows: one.size.rows,
 			vt: new TextEncoder().encode(one.screen.screen),
+			facts: {
+				title: one.screen.title,
+				command: one.spec.command?.file ?? "sh",
+				cwd: one.spec.root,
+			},
 			alternate: false,
 			history: 0,
 		};
@@ -121,6 +141,13 @@ export class FakePtyServer implements PtyServer {
 		const one = this.one(id);
 		one.screen = { screen, title };
 		one.activity = String(Number(one.activity) + 1);
+	}
+
+	/** As when a program starts in front of its shell (`undefined`: it ended). */
+	front(id: string, command: string | undefined): void {
+		const one = this.one(id);
+		if (command === undefined) delete one.front;
+		else one.front = command;
 	}
 
 	/** As when its program ends by itself. */

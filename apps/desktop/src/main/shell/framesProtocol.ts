@@ -4,7 +4,7 @@
  *
  * A `frame` node is a sandboxed iframe (`sandbox="allow-scripts
  * allow-same-origin"`: its origin is its own token's, `devhub-frame://<token>`,
- * never its page's) on the Editor page or a right area. Its page makes a random
+ * never its page's) on the Editor page or a page host. Its page makes a random
  * token, registers it here (`WebFramesBridge.register`) and only then loads
  * the iframe. Each file the frame loads comes to this handler, which asks
  * the page that registered the token (`frameRead`); the page asks the UI
@@ -15,7 +15,7 @@
  * nothing but its own token's files, no network, no nested frame, worker,
  * form or plugin. An HTML file gets DevHub's frame script first (after its
  * doctype, so the document keeps its mode): the theme's colours as CSS
- * variables, `devhub.post`/`devhub.onMessage`, `<C-w>` and `<Esc><Esc>`
+ * variables, `devhub.post`/`devhub.onMessage`, `<Esc><Esc>`
  * handed back to the page, and every error the frame's scripts leave
  * unhandled said to the page with its stack. The frame's scripts are of its
  * own origin, so that error is the script's own: in an opaque origin every
@@ -111,9 +111,9 @@ export function frameCsp(token: string): string {
 
 /**
  * DevHub's frame script, first in each HTML file. Its key listener is on
- * `window` in the capture phase, before any of the frame's own: `<C-w>`
- * and a second `<Esc>` straight after a first (no other key between) go
- * back to the page; the first `<Esc>` is the frame's. WebRTC is taken away:
+ * `window` in the capture phase, before any of the frame's own: a second
+ * `<Esc>` straight after a first (no other key between) goes back to the
+ * page; the first `<Esc>` is the frame's. WebRTC is taken away:
  * its traffic is outside the policy. An uncaught error or an unhandled
  * rejection is said to the page (`error`, its stack) once every listener has
  * had it, unless the frame's own listener handled it (`preventDefault`, the
@@ -140,13 +140,6 @@ export const FRAME_SCRIPT = `(() => {
   let escaped = false;
   window.addEventListener("keydown", (event) => {
     const plain = !event.metaKey && !event.altKey && !event.shiftKey;
-    if (plain && event.ctrlKey && event.code === "KeyW") {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      escaped = false;
-      send({ kind: "leave", key: "<C-w>" });
-      return;
-    }
     if (plain && !event.ctrlKey && event.key === "Escape") {
       if (escaped) {
         event.preventDefault();
@@ -295,7 +288,7 @@ export function installWebFrames(
 	palette: () => ShellPalette | undefined,
 ): void {
 	const { protocol } = electron;
-	// The Editor page's and a right area's: DevHub's own pages, so behind the
+	// The Editor page's and a page host's: DevHub's own pages, so behind the
 	// one guard (`pageIpc.ts`) like every other channel — a browser tab must
 	// not register a frame token, or the scheme would serve it.
 	const ipc = pageIpc();

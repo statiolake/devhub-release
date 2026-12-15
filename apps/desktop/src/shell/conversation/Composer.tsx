@@ -89,15 +89,8 @@ import {
 } from "./ConversationContext";
 import { ImageView } from "./EntryParts";
 import { SkillBackdrop } from "./skillTokens";
-import { DictationWaveform } from "./DictationWaveform";
-import {
-  DictationControls,
-  DictationTentative,
-  useFieldDictation,
-} from "./FieldDictation";
-import { PictureIcon, SendIcon, StopIcon } from "./icons";
-import { pressFocusesField } from "./fieldClick";
-import { SEND_KEY, useMessageKeys } from "./messageKeys";
+import { StopIcon } from "./icons";
+import { MessageBox } from "./MessageBox";
 import { canSendNow as takesHeldMessage } from "./QueuedMessages";
 import { SettingPickers, type SettingPickerHandle } from "./SettingPickers";
 import { mayTakeFocus } from "../window/keyboard";
@@ -200,7 +193,8 @@ export function Attachments({
           <ImageView image={image} />
           <button
             type="button"
-            className="conversation-attachment-remove"
+            className="mac-icon-button conversation-attachment-remove"
+            data-size="small"
             aria-label={`${image.label} を削除`}
             title="削除"
             onClick={() => remove(image)}
@@ -319,7 +313,7 @@ function CompletionList({
   }, [selected, commands]);
   const current = commands[selected];
   return (
-    <div className="conversation-completions mac">
+    <div className="conversation-completions mac mac-float">
       <ul
         ref={listRef}
         className="mac-list conversation-completion-list"
@@ -332,6 +326,7 @@ function CompletionList({
             key={`${command.trigger}${command.name}`}
             role="option"
             aria-selected={index === selected}
+            data-current={index === selected ? "" : undefined}
             aria-describedby={
               index === selected ? "conversation-completion-detail" : undefined
             }
@@ -433,15 +428,6 @@ export function Composer({
   }, [draftFlush, draft.flush]);
 
   const refusal = inputRefusal(transcript.state);
-  const { dictation, language, cycleLanguage, onKey, onFieldFocus } =
-    useFieldDictation({
-      voice,
-      reportFailure,
-      field: inputRef,
-      text,
-      setText,
-      onWords: () => setRecalled(undefined),
-    });
   const running =
     transcript.state.phase === "ready" && transcript.state.turn === "running";
   // The CLI can take a message now (a running turn takes it in), and a
@@ -537,7 +523,6 @@ export function Composer({
     }, reportFailure);
   };
 
-  const pictureInputRef = useRef<HTMLInputElement>(null);
   const attach = (files: readonly File[]) => {
     if (files.length === 0 || refusal !== undefined) return;
     void readImages(files).then(
@@ -589,8 +574,6 @@ export function Composer({
   const ownKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain =
       !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-    // A recording thrown away on Esc does not interrupt the turn as well.
-    if (onKey(event)) return;
     if (offered.length > 0) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -615,7 +598,6 @@ export function Composer({
       if (recall(event.key === "ArrowUp" ? 1 : -1)) event.preventDefault();
     }
   };
-  const keys = useMessageKeys(submit, ownKeys);
 
   return (
     <div className="conversation-composer" onBlur={draft.flush}>
@@ -626,151 +608,68 @@ export function Composer({
           choose={choose}
         />
       ) : null}
-      <div
-        className="conversation-composer-box"
-        data-disabled={refusal !== undefined || undefined}
-        onDragOver={(event) => {
-          if ([...event.dataTransfer.types].includes("Files"))
-            event.preventDefault();
+      <MessageBox
+        field={inputRef}
+        text={text}
+        setText={(value) => {
+          if (typeof value === "string") edit(value);
+          else setText(value);
         }}
-        onDrop={(event) => {
-          if (event.dataTransfer.files.length === 0) return;
-          event.preventDefault();
-          attach([...event.dataTransfer.files]);
+        onWords={() => {
+          setRecalled(undefined);
         }}
-        data-dictating={dictation.analyser !== undefined || undefined}
-        // A press on the box's padding, the field's wrapper or the toolbar's
-        // empty stretch is a press on the field; one on a control is not.
-        onMouseDown={(event) => {
-          pressFocusesField(event, inputRef.current);
+        images={attachments}
+        attach={attach}
+        remove={(image) => {
+          setAttachments((current) => current.filter((each) => each !== image));
         }}
-      >
-        {dictation.analyser !== undefined ? (
-          <DictationWaveform analyser={dictation.analyser} />
-        ) : null}
-        <Attachments
-          images={attachments}
-          remove={(image) =>
-            setAttachments((current) =>
-              current.filter((each) => each !== image),
-            )
-          }
-        />
-        <div className="conversation-composer-field">
-          <SkillBackdrop text={text} input={inputRef} />
-          <textarea
-            ref={inputRef}
-            className="conversation-composer-input"
-            data-focus-home=""
-            aria-label="エージェントへのメッセージ"
-            rows={1}
-            value={text}
-            disabled={refusal !== undefined}
-            placeholder={composerPlaceholder(transcript.state)}
-            aria-controls={
-              offered.length > 0 ? "conversation-completions" : undefined
-            }
-            aria-expanded={offered.length > 0}
-            onChange={(event) => {
-              edit(event.target.value);
-              setPlace({
-                text: event.target.value,
-                caret: event.target.selectionStart,
-              });
-            }}
-            onFocus={onFieldFocus}
-            onSelect={(event) => {
-              const field = event.currentTarget;
-              setPlace({ text: field.value, caret: field.selectionStart });
-            }}
-            {...keys}
-            onCompositionStart={() => {
-              keys.onCompositionStart();
-              setComposing(true);
-            }}
-            onCompositionEnd={() => {
-              keys.onCompositionEnd();
-              setComposing(false);
-            }}
-            onPaste={(event) => {
-              // Files pasted (a screenshot) are attached; text pastes as text.
-              const files = [...event.clipboardData.files];
-              if (files.length === 0) return;
-              event.preventDefault();
-              attach(files);
-            }}
-          />
-        </div>
-        <DictationTentative dictation={dictation} />
-        <div className="conversation-composer-toolbar">
+        label="エージェントへのメッセージ"
+        placeholder={composerPlaceholder(transcript.state)}
+        refused={refusal !== undefined}
+        sendLabel="送信"
+        canSend={text.trim() !== "" || attachments.length > 0}
+        onSend={submit}
+        onKey={ownKeys}
+        voice={voice}
+        reportFailure={reportFailure}
+        backdrop={<SkillBackdrop text={text} input={inputRef} />}
+        fieldProps={{
+          "data-focus-home": "",
+          "aria-controls":
+            offered.length > 0 ? "conversation-completions" : undefined,
+          "aria-expanded": offered.length > 0,
+          onChange: (field) => {
+            setPlace({ text: field.value, caret: field.selectionStart });
+          },
+          onSelect: (event) => {
+            const field = event.currentTarget;
+            setPlace({ text: field.value, caret: field.selectionStart });
+          },
+        }}
+        onComposing={setComposing}
+        lead={
           <SettingPickers
             session={transcript.session}
             disabled={!canSendNow}
             pickers={pickers}
           />
-          <div className="conversation-composer-actions">
-            {voice !== undefined ? (
-              <DictationControls
-                dictation={dictation}
-                language={language}
-                disabled={refusal !== undefined}
-                cycleLanguage={cycleLanguage}
-              />
-            ) : null}
-            {/* Pictures from the device's own library or camera: a phone
-                pastes and drops none (`docs/web-ui.md`), so the phone's page
-                shows this; the window attaches by paste and drop. */}
+        }
+        beforeSend={
+          running ? (
             <button
               type="button"
-              className="conversation-attach-picture"
-              aria-label="画像を添付"
-              title="画像を添付"
-              disabled={refusal !== undefined}
-              onClick={() => pictureInputRef.current?.click()}
-            >
-              <PictureIcon />
-            </button>
-            <input
-              ref={pictureInputRef}
-              type="file"
-              hidden
-              multiple
-              accept={SENDABLE_IMAGE_TYPES.join(",")}
-              onChange={(event) => {
-                const files = [...(event.target.files ?? [])];
-                event.target.value = "";
-                attach(files);
+              className="mac-icon-button conversation-stop"
+              aria-label="停止"
+              title="ターンを停止 (⎋ または ⌃C)"
+              onClick={() => {
+                void interrupt().catch(reportFailure);
               }}
-            />
-            {running ? (
-              <button
-                type="button"
-                className="conversation-stop"
-                aria-label="停止"
-                title="ターンを停止 (⎋ または ⌃C)"
-                onClick={() => {
-                  void interrupt().catch(reportFailure);
-                }}
-              >
-                <StopIcon />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="conversation-send"
-              aria-label="送信"
-              title={`送信 (${SEND_KEY})`}
-              disabled={
-                refusal !== undefined ||
-                (text.trim() === "" && attachments.length === 0)
-              }
-              onClick={submit}
             >
-              <SendIcon />
+              <StopIcon />
             </button>
-          </div>
-        </div>
-      </div>
+          ) : null
+        }
+      />
       <ComposerFooter
         tasks={transcript.backgroundTasks}
         openTask={openTask}

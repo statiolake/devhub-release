@@ -1,3 +1,4 @@
+import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { SAVING_FORK_CAP } from "./mode.js";
 import { answerAbout } from "./events.js";
 import { describe, expect, it } from "vitest";
@@ -114,6 +115,8 @@ function pool(
 		cap?: (events: readonly OrchestratorEvent[]) => number;
 		/** Whether a delivery waits for the mode to turn on. */
 		offHeld?: (events: readonly OrchestratorEvent[]) => boolean;
+		/** When the mode last turned on; undefined while off. */
+		onSince?: () => number | undefined;
 		/** Which deliveries are about a pinned task. */
 		pinned?: (events: readonly OrchestratorEvent[]) => boolean;
 		/** What a send to the router settles to; absent: taken at once. */
@@ -161,6 +164,7 @@ function pool(
 		...(options.cap === undefined ? {} : { cap: options.cap }),
 		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
 		...(options.offHeld === undefined ? {} : { offHeld: options.offHeld }),
+		...(options.onSince === undefined ? {} : { onSince: options.onSince }),
 		enabled: () => state.enabled,
 		problem: () => options.problem,
 		start: (request) => {
@@ -234,8 +238,31 @@ function pool(
 		forks.observe(now("idle"));
 		await tick();
 	};
+	/**
+	 * Every fork running has had its first response, which wrote its
+	 * conversation's prompt cache: the forks of the same conversation that
+	 * waited for it start — and theirs in turn, until none is left waiting
+	 * on one.
+	 */
+	const responded = async () => {
+		await tick();
+		for (let count = -1; count !== started.length; ) {
+			count = started.length;
+			forks.observe(
+				started
+					.filter((one) => !closed.includes(one.id))
+					.map((one) => ({
+						id: one.id,
+						status: "working",
+						cacheWrittenAt: clock.now,
+					})),
+			);
+			await tick();
+		}
+	};
 	return {
 		forks,
+		responded,
 		started,
 		closed,
 		routed,
@@ -568,7 +595,7 @@ describe("the pool", () => {
 		const run = pool({ cap: () => cap.now });
 		for (let n = 1; n <= FORK_CAP + 1; n++)
 			run.forks.offer(ORCH, delivery(answered(n, n, "はい")));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(SAVING_FORK_CAP);
 		cap.now = FORK_CAP;
 		run.forks.pump();
@@ -586,14 +613,14 @@ describe("the pool", () => {
 		run.forks.offer(ORCH, delivery(needs(2)));
 		run.forks.offer(ORCH, delivery(needs(3)));
 		run.forks.offer(ORCH, delivery(needs(4)));
-		await tick();
+		await run.responded();
 		expect(run.started.map((one) => one.label)).toEqual([
 			"%1 [task.notice] の対応",
 			"%2 [task.notice] の対応",
 		]);
 		// 2/2: the pinned task's line starts anyway, behind the waiting ones.
 		run.forks.offer(ORCH, delivery(needs(9)));
-		await tick();
+		await run.responded();
 		expect(run.started.map((one) => one.label).at(-1)).toBe(
 			"%9 [task.notice] の対応",
 		);
@@ -615,7 +642,7 @@ describe("the pool", () => {
 				events.some((one) => one.type === "task.notice" && one.task.id === 9),
 		});
 		run.forks.offer(ORCH, delivery(needs(1)));
-		await tick();
+		await run.responded();
 		run.forks.offer(ORCH, delivery(needs(2)));
 		run.forks.offer(ORCH, delivery(needs(9)));
 		await tick();
@@ -646,7 +673,7 @@ describe("the pool", () => {
 		run.forks.offer(ORCH, delivery(needs(9)));
 		run.forks.offer(ORCH, delivery(needs(8)));
 		run.forks.offer(ORCH, delivery(needs(1)));
-		await tick();
+		await run.responded();
 		expect(run.started.map((one) => one.label)).toEqual([
 			"%1 [task.notice] の対応",
 		]);
@@ -658,7 +685,7 @@ describe("the pool", () => {
 		// The hold lifts: the pinned ones go, past the cap.
 		off = false;
 		run.forks.pump();
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(3);
 	});
 
@@ -686,7 +713,7 @@ describe("the pool", () => {
 		const run = pool();
 		for (let n = 1; n <= FORK_CAP + 2; n++)
 			run.forks.offer(ORCH, delivery(answered(n, n, "はい")));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(FORK_CAP);
 		expect(
 			run.forks.list().filter((one) => one.state === "queued"),
@@ -700,7 +727,7 @@ describe("the pool", () => {
 		run.forks.offer(ORCH, delivery(answered(1, 7, "はい")));
 		run.forks.offer(ORCH, delivery(needs(7)));
 		run.forks.offer(ORCH, delivery(needs(8)));
-		await tick();
+		await run.responded();
 		expect(run.started.map((one) => one.label)).toEqual([
 			"!1 の対応",
 			"%8 [task.notice] の対応",
@@ -713,20 +740,25 @@ describe("the pool", () => {
 
 	it("runs the queue first come, first served, but the person's words go ahead; still behind a fork on their task", async () => {
 		const run = pool();
-		for (let n = 1; n <= FORK_CAP; n++)
+		// Each fork's first response in before the next: they run together.
+		for (let n = 1; n <= FORK_CAP; n++) {
 			run.forks.offer(ORCH, delivery(needs(n)));
+			await run.responded();
+		}
 		run.forks.offer(ORCH, delivery(needs(10)));
 		run.forks.offer(ORCH, delivery(needs(11)));
 		// The person answers on task 20 (free) and task 1 (a fork is on it).
 		run.forks.offer(ORCH, delivery(answered(5, 1, "はい")));
 		run.forks.offer(ORCH, delivery(answered(6, 20, "はい")));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(FORK_CAP);
 		// A slot frees on task 2: !5 is still behind task 1, !6 goes.
 		await run.finish("fork-2", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe("!6 の対応");
+		await run.responded();
 		await run.finish("fork-1", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe("!5 の対応");
+		await run.responded();
 		// Then the rest, in the order they came.
 		await run.finish("fork-3", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe(
@@ -744,7 +776,7 @@ describe("the pool", () => {
 		});
 		for (let n = 1; n <= FORK_CAP + 1; n++)
 			run.forks.offer(ORCH, delivery(needs(n)));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(FORK_CAP);
 		// Task 4 got an agent at work while it waited.
 		gone.add(FORK_CAP + 1);
@@ -759,17 +791,17 @@ describe("the pool", () => {
 	it("says a turn over, for its rows to be counted, when it ends — not when it starts, nor while it runs", async () => {
 		const run = pool();
 		run.forks.offer(ORCH, delivery(needs(1)));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(1);
 		run.forks.observe([{ id: "fork-1", status: "working" }]);
-		await tick();
+		await run.responded();
 		expect(run.overs).toEqual([]);
 		await run.finish("fork-1", "ok");
 		expect(run.overs).toEqual([[needs(1)]]);
 		// The person dropping one waiting: over too, it was theirs to drop.
 		for (let n = 2; n <= FORK_CAP + 2; n++)
 			run.forks.offer(ORCH, delivery(needs(n)));
-		await tick();
+		await run.responded();
 		const waiting = run.forks.list().find((one) => one.state === "queued");
 		expect(waiting).toBeDefined();
 		run.forks.dropWaiting(waiting!.key);
@@ -780,10 +812,13 @@ describe("the pool", () => {
 		const run = pool();
 		const isAnswer = (event: OrchestratorEvent) =>
 			event.type === "person.answered" && event.escalationId === 5;
-		for (let n = 1; n <= FORK_CAP; n++)
+		// Each fork's first response in before the next: they run together.
+		for (let n = 1; n <= FORK_CAP; n++) {
 			run.forks.offer(ORCH, delivery(needs(n)));
+			await run.responded();
+		}
 		run.forks.offer(ORCH, delivery(answered(5, 9, "B でいい")));
-		await tick();
+		await run.responded();
 		// Waiting for a slot: carried, not over.
 		expect(run.forks.list().at(-1)?.state).toBe("queued");
 		expect(run.forks.carrying(isAnswer)).toBe(true);
@@ -804,10 +839,13 @@ describe("the pool", () => {
 		(
 			run.forks as unknown as { ports: { log?: (line: string) => void } }
 		).ports.log = (line) => logs.push(line);
-		for (let n = 1; n <= FORK_CAP; n++)
+		// Each fork's first response in before the next: they run together.
+		for (let n = 1; n <= FORK_CAP; n++) {
 			run.forks.offer(ORCH, delivery(needs(n)));
+			await run.responded();
+		}
 		run.forks.offer(ORCH, delivery(answered(5, 9, "B でいい")));
-		await tick();
+		await run.responded();
 		// A clean restart's release keeps what waits for the next.
 		run.forks.release({ keep: true });
 		expect(
@@ -837,12 +875,15 @@ describe("the pool", () => {
 					handledWhileQueued(one, queuedAt, (key) => handled.get(key)),
 				),
 		});
-		for (let n = 1; n <= FORK_CAP; n++)
+		// Each fork's first response in before the next: they run together.
+		for (let n = 1; n <= FORK_CAP; n++) {
 			run.forks.offer(ORCH, delivery(needs(n)));
+			await run.responded();
+		}
 		// Waiting: task 9's start, and the person's answer to !5.
 		run.forks.offer(ORCH, delivery(needs(9)));
 		run.forks.offer(ORCH, delivery(answered(5, 8, "B でいい")));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(FORK_CAP);
 		// fork-1's handler, on task 1, also nudged task 9's agent and
 		// withdrew !5, which its answer settled.
@@ -900,6 +941,33 @@ describe("the pool", () => {
 		expect(run.overs).toEqual([]);
 		expect(run.failedOvers).toEqual([[needs(1)]]);
 		expect(run.forks.list()).toEqual([]);
+	});
+
+	it("watches the router only while the mode is on: off, its silence is no failure; on again, counted from the turn-on", async () => {
+		const mode: { on?: number } = {};
+		const run = pool({
+			enabled: false,
+			routerSend: () => new Promise(() => undefined),
+			onSince: () => mode.on,
+		});
+		expect(run.forks.offer(ORCH, delivery(needs(1)))).toBe("router");
+		const look = async (minutes: number) => {
+			for (let one = 0; one < minutes; one += 1) {
+				run.clock.now += 60_000;
+				run.forks.observe([{ id: ORCH, status: "idle" }]);
+				await tick();
+			}
+		};
+		// Off: far past SILENT_TURN_MS, nothing said, the turn still open.
+		await look(60);
+		expect(run.failed).toEqual([]);
+		expect(run.forks.list()).toHaveLength(1);
+		// On: the silence counts from now, not from the words.
+		mode.on = run.clock.now;
+		await look(SILENT_TURN_MS / 60_000 - 1);
+		expect(run.failed).toEqual([]);
+		await look(2);
+		expect(run.failed).toEqual(["router_turn_unseen"]);
 	});
 
 	it("ends a router turn with its router gone: counted once it took the words, else not — said again, as after a restart", async () => {
@@ -1137,7 +1205,7 @@ describe("a fork's turn, from its conversation", () => {
 		});
 		expect(
 			forkTurnOf([...history, user("/make-progress …"), said("見ている")]),
-		).toEqual({ over: false, text: "見ている" });
+		).toEqual({ over: false, text: "見ている", did: "[assistant] 見ている" });
 		expect(
 			forkTurnOf([
 				...history,
@@ -1145,7 +1213,13 @@ describe("a fork's turn, from its conversation", () => {
 				said("送り返した"),
 				ended,
 			]),
-		).toEqual({ over: true, text: "送り返した" });
+		).toEqual({
+			over: true,
+			text: "送り返した",
+			// What it did on its delivery (its account, kept on the rung it
+			// took: statiolake/devhub#253) — never the router's past.
+			did: "[assistant] 送り返した",
+		});
 		expect(forkTurnOf([...history, user("/make-progress …"), ended])).toEqual({
 			over: true,
 			text: undefined,
@@ -1166,6 +1240,7 @@ describe("a fork's turn, from its conversation", () => {
 		expect(forkTurnOf([...history, command, said("判定した"), ended])).toEqual({
 			over: true,
 			text: "判定した",
+			did: "[assistant] 判定した",
 		});
 	});
 });
@@ -1833,13 +1908,109 @@ describe("the service with forks", () => {
 	});
 });
 
+describe("forks of one conversation started together", () => {
+	/** The agents as the forks started so far stand, each `status`, the first's cache as `first` says. */
+	const agents = (
+		run: ReturnType<typeof pool>,
+		first: Partial<ForkAgentNow>,
+	): ForkAgentNow[] =>
+		run.started.map((one, index) => ({
+			id: one.id,
+			status: "working",
+			...(index === 0 ? first : {}),
+		}));
+
+	it("start one first, and the rest once its first response wrote the prompt cache", async () => {
+		const run = pool();
+		for (let n = 1; n <= FORK_CAP; n++)
+			run.forks.offer(ORCH, delivery(needs(n)));
+		await tick();
+		expect(run.started.map((one) => one.label)).toEqual([
+			"%1 [task.notice] の対応",
+		]);
+		expect(
+			run.forks
+				.list()
+				.filter((one) => one.state === "queued")
+				.map((one) => one.held),
+		).toEqual([
+			expect.stringMatching(/writing its prompt cache/u),
+			expect.stringMatching(/writing its prompt cache/u),
+		]);
+		// At work, and its copy of the router's past read: a cache written
+		// before it started is the router's, not its own response.
+		run.forks.observe(agents(run, { cacheWrittenAt: run.clock.now - 60_000 }));
+		run.forks.observe(agents(run, {}));
+		await tick();
+		expect(run.started).toHaveLength(1);
+		// Its first response: the rest start, together.
+		run.clock.now += 5_000;
+		run.forks.observe(agents(run, { cacheWrittenAt: run.clock.now }));
+		await tick();
+		expect(run.started.map((one) => one.label)).toEqual([
+			"%1 [task.notice] の対応",
+			"%2 [task.notice] の対応",
+			"%3 [task.notice] の対応",
+		]);
+		expect(run.forkFailures).toEqual([]);
+	});
+
+	it("start the rest when the first fails before its first response, its failure said as ever", async () => {
+		const run = pool();
+		for (let n = 1; n <= FORK_CAP; n++)
+			run.forks.offer(ORCH, delivery(needs(n)));
+		await tick();
+		expect(run.started).toHaveLength(1);
+		run.forks.observe(agents(run, { status: "error" }));
+		await tick();
+		expect(run.forkFailures).toEqual(["its agent failed"]);
+		expect(run.started.map((one) => one.label).slice(1)).toEqual([
+			"%2 [task.notice] の対応",
+		]);
+	});
+
+	it("start the rest when the first could not start: the router has its delivery at once", async () => {
+		const run = pool({ startHeld: true });
+		for (let n = 1; n <= 2; n++) run.forks.offer(ORCH, delivery(needs(n)));
+		await tick();
+		expect(run.heldStarts).toHaveLength(1);
+		run.heldStarts[0]!.reject(new Error("the launch failed"));
+		await tick();
+		expect(run.forkFailures).toEqual(["it could not start: the launch failed"]);
+		expect(run.routed).toHaveLength(1);
+		expect(run.heldStarts).toHaveLength(2);
+	});
+
+	it("hold nothing of a fresh session's: a gate check reads no cache of the router's", async () => {
+		const run = pool();
+		(
+			run.forks as unknown as {
+				ports: {
+					purposeFor?: ForkPorts["purposeFor"];
+				};
+			}
+		).ports.purposeFor = (events) =>
+			events.some((one) => one.type === "task.notice" && one.task.id === 2)
+				? "gate_checker"
+				: undefined;
+		run.forks.offer(ORCH, delivery(needs(1)));
+		run.forks.offer(ORCH, delivery(needs(2)));
+		run.forks.offer(ORCH, delivery(needs(3)));
+		await tick();
+		expect(run.started).toHaveLength(2);
+		expect(
+			run.forks.list().filter((one) => one.state === "queued"),
+		).toHaveLength(1);
+	});
+});
+
 describe("a router with no session to fork", () => {
 	it("holds what comes, asks for init once, and starts the forks once the router's init turn ended", async () => {
 		const run = pool({ sessionless: true });
 		run.forks.offer(ORCH, delivery(needs(1)));
 		run.forks.offer(ORCH, delivery(answered(3, 2, "はい")));
 		run.forks.offer(ORCH, delivery(needs(4)));
-		await tick();
+		await run.responded();
 		// Nothing failed: init was asked, once, and the router is at it (a
 		// turn of the pool, ahead of what waits).
 		expect(run.inits).toEqual([ORCH]);
@@ -1862,6 +2033,9 @@ describe("a router with no session to fork", () => {
 		run.state.session = true;
 		run.forks.observe([{ id: ORCH, status: "idle" }]);
 		await tick();
+		// One first; the rest once its first response wrote the cache.
+		expect(run.started.map((one) => one.label)).toHaveLength(1);
+		await run.responded();
 		expect(run.started.map((one) => one.label)).toHaveLength(3);
 		expect(run.inits).toEqual([ORCH]);
 	});
@@ -2162,7 +2336,7 @@ describe("the person's pictures in a delivery (docs/orchestrator.md, 「Pictures
 	it("go with the fork's first message as its image blocks", async () => {
 		const run = pool();
 		run.forks.offer(ORCH, delivery(withPictures(3, 1, ["/k/answer-1.png"])));
-		await tick();
+		await run.responded();
 		expect(run.started).toHaveLength(1);
 		expect(run.started[0]!.pictures).toEqual(["/k/answer-1.png"]);
 		// A delivery that carries none starts with none.

@@ -6,7 +6,8 @@
  * (`CommandLine.tsx`), so there is no second place and no second look.
  *
  * And what `<D-q>:` opens a line in: what has the keys. An Editor (its
- * page) registers how a line is opened in it (`registerLineOpener`): the
+ * page and its windows' frames, wherever their places are) registers how a
+ * line is opened in it (`registerLineOpener`): the
  * line opens there as `:` opens it, so `<D-q>:` and `:` are one key there.
  * Anywhere else the line is the document's (`setDocumentLine`), with no
  * Editor to run in.
@@ -36,20 +37,20 @@ export function inCommandLine(element: Element | null): boolean {
   return element?.closest(`.${LAYER}`) != null;
 }
 
-const openers = new Map<Element, () => void>();
+/** Whether an element is an opener's: in what it draws, or holding it (the region the keyboard is placed on). */
+type Owns = (at: Element) => boolean;
+
+const openers = new Map<Owns, () => void>();
 let documentLine: (() => void) | undefined;
 
 /**
- * `element` opens the command line in itself when it has the keys (an
- * Editor's page: as its `:` does). Returns the unregistering.
+ * What `owns` says is its opens the command line in itself when it has the
+ * keys (an Editor: as its `:` does). Returns the unregistering.
  */
-export function registerLineOpener(
-  element: Element,
-  open: () => void,
-): () => void {
-  openers.set(element, open);
+export function registerLineOpener(owns: Owns, open: () => void): () => void {
+  openers.set(owns, open);
   return () => {
-    if (openers.get(element) === open) openers.delete(element);
+    if (openers.get(owns) === open) openers.delete(owns);
   };
 }
 
@@ -78,7 +79,6 @@ export function openCommandLine(at: Element | null | undefined): void {
 
 function openerFor(at: Element | null | undefined): (() => void) | undefined {
   if (at == null || at === at.ownerDocument.body) return undefined;
-  for (const [element, open] of openers)
-    if (element.contains(at) || at.contains(element)) return open;
+  for (const [owns, open] of openers) if (owns(at)) return open;
   return undefined;
 }

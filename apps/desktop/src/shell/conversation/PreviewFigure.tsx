@@ -123,7 +123,8 @@ export function PreviewFigure({
           {enlarge === undefined ? null : (
             <button
               type="button"
-              className="conversation-copy"
+              className="mac-icon-button conversation-copy"
+              data-size="small"
               aria-label="拡大"
               title="拡大"
               onClick={enlarge}

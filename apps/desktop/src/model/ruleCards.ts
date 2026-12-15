@@ -14,6 +14,7 @@ import {
   KIND_CARDS,
   type EscalationKind,
   type KindCard,
+  type ScreenerVerdict,
   type Words,
 } from "./escalations.js";
 import type { InjectedTextName } from "./injectedTexts.js";
@@ -27,6 +28,15 @@ export function kindButtons(kind: EscalationKind): readonly string[] {
   return KIND_CARDS[kind].options ?? [];
 }
 
+/**
+ * What each of the two records an agent raises is, in one line: said in the
+ * help, the skill and the charter, and where one `list` is mistaken for
+ * the other's (statiolake/devhub#255).
+ */
+export const ESCALATION_IS =
+  "an escalation (!N) is a question about your task that only the master can decide";
+export const BUG_REPORT_IS =
+  "a bug report (bug N) says DevHub itself is wrong or lacks something";
 /**
  * How an agent asks, in one line (`--help`, refusals): a plain question
  * needs nothing more; a step's approval names the step; muting an event
@@ -65,7 +75,7 @@ export function charterKinds(): string {
       .join("");
     return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow("ja")}。種類を名前で選ぶことはない (どの種類も 1 時間で取り下げる。DevHub の不具合はエスカレーションではなく不具合報告 (devhub --tell bug))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow("ja")}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。DevHub の不具合はエスカレーションではなく不具合報告 (devhub --tell bug new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
 /** The member's skill's list of what it may ask (English Markdown). */
@@ -108,7 +118,7 @@ export function kindsTable(): string {
 
 // --- Verdicts ------------------------------------------------------------
 
-/** A screening verdict's card ("Screening: the leader's turn"). */
+/** A screening verdict's card ("Screening: the screener, then the leader"). */
 export interface VerdictCard {
   /** `escalation screen N <verdict>`. */
   readonly verdict: "send-back" | "answer" | "release";
@@ -178,6 +188,133 @@ export function verdictsTable(decoyText: string): string {
         `**nothing is raised**; answered: 「${decoyText}」`,
       ],
     ],
+  );
+}
+
+// --- The screener ----------------------------------------------------------
+
+/**
+ * What the screener judges a member's escalation by ("Screening: the
+ * screener, then the leader"): written once here, read by its prompt
+ * (`model/screener.ts`), the leader's charter, the member's skill and the
+ * spec. It sees only the escalation's own text — no history, no
+ * transcript — so "can it be decided from this alone" is judged by
+ * something that knows nothing else.
+ */
+export const SCREENER_CRITERIA = {
+  selfContained: {
+    ja: "自己完結している: 経緯を知らない人がこの文面だけで判断できる。外を指す言葉 (「前回の件」「先ほどの」「上記」) がなく、Issue や PR は URL で書かれ、何が起きたか、何を決めてほしいか、選択肢ごとに何が起きるかが書いてある",
+    en: "self-contained: someone who knows nothing of its history can decide from this text alone — no pointer outside it (「前回の件」, 「先ほどの」, 「上記」), every Issue or pull request as its URL, what happened, what is to be decided and what each option leads to",
+  },
+  worth: {
+    ja: "エスカレーションに値する: 上げた本人が自分の作業では決められない、進められない問いがある (経過報告、調べれば分かること、自分で決めてよい実装上の選択ではない)",
+    en: "worth escalating: it asks what its raiser cannot settle or do by its own work — not a progress report, not something it can find out, not an implementation choice it may make itself",
+  },
+  toMaster: {
+    ja: "マスターに直接: 取り消せない外への作用 (本番への apply、マージ、リリース、デプロイ、削除、誰かへの連絡、お金)、マスターにしかないもの (サインイン、鍵やトークン、OAuth の承認、アクセス権)、ワークフローの工程の承認 (--step)、イベントの通知を止める許し (--event)",
+    en: "straight to the master: an irreversible effect outside (a production apply, a merge, release, deploy, deletion, a message to someone, money), what only the master has (a sign-in, a key or token, an OAuth approval, access), the approval of a workflow step (`--step`), or muting an event (`--event`)",
+  },
+} as const satisfies Readonly<Record<string, Words>>;
+
+/** A screener verdict's card. */
+export interface ScreenerCard {
+  readonly verdict: ScreenerVerdict;
+  /** How the board and the CLI name it, to the person. */
+  readonly label: string;
+  /** When the screener chooses it. */
+  readonly when: Words;
+  /** What happens (the spec's table). */
+  readonly then: string;
+}
+
+export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
+  return: {
+    verdict: "return",
+    label: "差し戻し",
+    when: {
+      ja: "自己完結していない、またはエスカレーションに値しない。理由には何が足りないか、なぜ値しないかを書く",
+      en: "not self-contained, or not worth escalating",
+    },
+    then: "withdrawn; its reason goes to the raiser (its `instruction`), which completes it and raises it again (`escalation reraise N --add -`) or goes on by itself",
+  },
+  master: {
+    verdict: "master",
+    label: "あなたへ",
+    when: {
+      ja: "自己完結していてエスカレーションに値し、マスターに直接の条件に当たる",
+      en: "self-contained, worth escalating, and straight to the master",
+    },
+    then: "on the board as the member wrote it, past the leader, once the release checks pass (a check about the report sends it back with what is missing; an approval's head not read yet hands it to the leader)",
+  },
+  leader: {
+    verdict: "leader",
+    label: "リーダーへ",
+    when: {
+      ja: "自己完結していてエスカレーションに値するが、マスターに直接の条件に当たらない",
+      en: "self-contained and worth escalating, but not straight to the master",
+    },
+    then: "the leader's screening turn, the screener's verdict and reason in its message: it answers it, releases it to the master or sends it back",
+  },
+};
+
+/** How a screening that gave no verdict is named, to the person. */
+export const SCREENER_FAILED_LABEL = "スクリーナー失敗";
+
+/** The screener's verdict as the board and the CLI say it: its label and reason. */
+export function screenerLine(screener: {
+  readonly verdict: ScreenerVerdict | "failed";
+  readonly reason: string;
+  readonly refused?: string;
+}): string {
+  const label =
+    screener.verdict === "failed"
+      ? `${SCREENER_FAILED_LABEL} (リーダーへ)`
+      : SCREENER_CARDS[screener.verdict].label;
+  return `${label}: ${screener.reason}${screener.refused === undefined ? "" : ` — DevHub が出せなかった: ${screener.refused}`}`;
+}
+
+/** The charter's and the member skill's lines on the flow (Japanese). */
+export function charterScreener(): string {
+  const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
+  return [
+    "メンバーのエスカレーションは、まずスクリーナー (軽いモデル、経緯を知らず文面だけを見る) が審査する。",
+    `  - ${selfContained.ja}。`,
+    `  - ${worth.ja}。`,
+    `  - ${toMaster.ja}。`,
+    ...(Object.values(SCREENER_CARDS) as ScreenerCard[]).map(
+      (card) => `  - ${card.label} (${card.verdict}): ${card.when.ja}。`,
+    ),
+    `  - スクリーナーが答えられなかったとき (${SCREENER_FAILED_LABEL}) は、理由を添えてリーダーの審査に回る。`,
+  ].join("\n");
+}
+
+/** The member skill's lines on the flow (English Markdown). */
+export function memberSkillScreener(): string {
+  const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
+  return [
+    "Every escalation you raise is first read by the screener, a light model that sees only its text — no history, no transcript. It sends it back to you (with its reason) unless it is:",
+    "",
+    wrap(`- ${selfContained.en};`, 74, "  "),
+    wrap(`- ${worth.en}.`, 74, "  "),
+    "",
+    wrap(
+      `${toMaster.en.replace(/^s/u, "S")}. Anything else goes to the leader, which may decide it for the master or pass it on.`,
+      74,
+      "",
+    ),
+  ].join("\n");
+}
+
+/** The spec's table of the screener's verdicts. */
+export function screenerTable(): string {
+  return table(
+    ["verdict", "shown as", "when", "what happens"],
+    (Object.values(SCREENER_CARDS) as ScreenerCard[]).map((card) => [
+      `\`${card.verdict}\``,
+      card.label,
+      card.when.en,
+      card.then,
+    ]),
   );
 }
 
@@ -567,6 +704,12 @@ export const VERB_CARDS = {
     for: ["person"],
     class: "act",
   },
+  "file-sending": {
+    spelled: "file-sending",
+    help: "file-sending",
+    for: ["person"],
+    class: "act",
+  },
   "secrets-list": {
     spelled: "secrets list",
     help: "secrets list",
@@ -736,6 +879,12 @@ export const VERB_CARDS = {
     for: ["leader", "member"],
     class: "act",
   },
+  "task-unlink": {
+    spelled: "task unlink",
+    help: "task unlink",
+    for: ["leader", "member"],
+    class: "act",
+  },
   "task-bind": {
     spelled: "task bind",
     help: "task bind",
@@ -791,10 +940,22 @@ export const VERB_CARDS = {
     class: "act",
   },
   "bug-new": {
-    spelled: "bug",
-    help: "bug <title>",
+    spelled: "bug new",
+    help: "bug new",
     for: ["leader", "member", "anyone"],
     class: "act",
+  },
+  "bug-list": {
+    spelled: "bug list",
+    help: "bug list",
+    for: ["leader", "member", "anyone"],
+    class: "read",
+  },
+  "bug-show": {
+    spelled: "bug show",
+    help: "bug show",
+    for: ["leader", "member", "anyone"],
+    class: "read",
   },
   "bug-separate": {
     spelled: "bug separate",
@@ -895,6 +1056,12 @@ export const VERB_CARDS = {
   "orchestrator-resume": {
     spelled: "orchestrator resume",
     help: "orchestrator pause | resume",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-recheck": {
+    spelled: "orchestrator recheck",
+    help: "orchestrator recheck",
     for: ["person"],
     class: "upkeep",
   },

@@ -16,10 +16,10 @@
 
 @media (prefers-reduced-transparency: reduce) {
   body {
-    background: var(--canvas);
+    background: var(--chrome);
   }
 }
 
 :root[data-window-material="none"] body {
-  background: var(--canvas);
+  background: var(--chrome);
 }

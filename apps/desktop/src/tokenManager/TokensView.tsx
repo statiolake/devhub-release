@@ -128,7 +128,7 @@ function Segmented<K extends string>({
   };
   return (
     <div
-      className="tm-segmented"
+      className="mac-segmented"
       role="radiogroup"
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -140,6 +140,7 @@ function Segmented<K extends string>({
             refs.current[index] = element;
           }}
           type="button"
+          className="mac-button"
           role="radio"
           aria-checked={value === one.key}
           tabIndex={value === one.key ? 0 : -1}
@@ -577,7 +578,7 @@ function Row({
     <div
       role="row"
       id={`tk-row-${row.id}`}
-      className="tm-row tk-row"
+      className="mac-hit tm-row tk-row"
       data-kind={row.kind}
       data-depth={depth}
       aria-level={depth + 1}
@@ -595,19 +596,16 @@ function Row({
         <button
           type="button"
           tabIndex={-1}
-          className="tm-disclosure"
+          className="mac-twisty"
           aria-hidden="true"
-          data-open={open ? "true" : undefined}
+          data-open={open ? "" : undefined}
+          data-leaf={expandable ? undefined : ""}
           disabled={!expandable}
           onClick={(event) => {
             event.stopPropagation();
             onToggle(row.id);
           }}
-        >
-          <svg viewBox="0 0 10 10" width="10" height="10">
-            <path d="M3.5 2 L7 5 L3.5 8" />
-          </svg>
-        </button>
+        />
         <span className="tm-label">{reportWords(row.label)}</span>
         {detail === undefined ? null : (
           <span className="tm-detail">{detail}</span>
@@ -814,6 +812,7 @@ export function TokensView({
             <label>
               <span className="tm-key">開始</span>
               <input
+                className="mac-field"
                 type="datetime-local"
                 value={localInput(custom.from)}
                 onChange={(event) => {
@@ -826,6 +825,7 @@ export function TokensView({
             <label>
               <span className="tm-key">終了</span>
               <input
+                className="mac-field"
                 type="datetime-local"
                 value={localInput(custom.to)}
                 onChange={(event) => {

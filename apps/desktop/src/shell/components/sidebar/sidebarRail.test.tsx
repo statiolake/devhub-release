@@ -57,10 +57,8 @@ function snapshot(
     layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
-      presentation: "full",
     },
     sidebar: { width: 248, collapsed },
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -195,9 +193,10 @@ describe("the collapsed rail", () => {
    */
   it("keeps the unread mark, which is the status mark itself", () => {
     mount(true);
-    expect(
-      document.querySelector(".agent-row .status-mark.is-unread svg"),
-    ).toHaveAttribute("data-glyph", "statusUnread");
+    expect(document.querySelector(".agent-row .mac-status")).toHaveAttribute(
+      "data-status",
+      "unread",
+    );
   });
 
   it("names each row in a tooltip, since the words are off", () => {

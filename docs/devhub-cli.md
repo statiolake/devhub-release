@@ -12,13 +12,13 @@ and nothing has to be published for a host to get it.
 `apps/desktop/src/main/cli/` held the command and the app's side of its
 socket in one directory. The client half, the part that ran in the terminal:
 
-| file | lines | what |
-| --- | --- | --- |
-| `devhubCli.ts` | 718 | argument parsing, the request per command, `--tell` path expansion and `-` text, printing, `--wait` |
-| `launch.ts` | 391 | start DevHub when nothing answers (`DEVHUB_LAUNCH_COMMAND`), or say why a host cannot; the `ping` liveness probe |
-| `wait.ts`, `stdin.ts`, `goto.ts` | 270 | the `--wait` marker, `devhub -` spooling, `FILE:LINE:COL` |
-| `tell/command.ts` | 2590 | the `--tell` vocabulary: its parser (≈1100 lines), its usage text, and `tellCommandFrom` (≈450 lines), which re-validated the parsed command when it arrived over the socket |
-| `devhubCliEntry.ts`, `../entryPoint.ts` | — | the bundle's entry point (`build:cli`, esbuild) |
+| file                                    | lines | what                                                                                                                                                                         |
+| --------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devhubCli.ts`                          | 718   | argument parsing, the request per command, `--tell` path expansion and `-` text, printing, `--wait`                                                                          |
+| `launch.ts`                             | 391   | start DevHub when nothing answers (`DEVHUB_LAUNCH_COMMAND`), or say why a host cannot; the `ping` liveness probe                                                             |
+| `wait.ts`, `stdin.ts`, `goto.ts`        | 270   | the `--wait` marker, `devhub -` spooling, `FILE:LINE:COL`                                                                                                                    |
+| `tell/command.ts`                       | 2590  | the `--tell` vocabulary: its parser (≈1100 lines), its usage text, and `tellCommandFrom` (≈450 lines), which re-validated the parsed command when it arrived over the socket |
+| `devhubCliEntry.ts`, `../entryPoint.ts` | —     | the bundle's entry point (`build:cli`, esbuild)                                                                                                                              |
 
 Its features: `devhub` (activate), `devhub <folder|file>`, `devhub -`,
 `-g FILE:LINE[:COL]`, `-w/--wait` (an `EDITOR`), `--agent <profile> -- args`,
@@ -51,6 +51,15 @@ The Go command does what the client half did, and nothing the app does:
   window shows it any more, or its buffer was unloaded or wiped (`:wq`,
   `:q`, `ZZ`, `:bd`) — or when the Editor's page goes (`docs/editor.md`,
   "Opening a file from outside");
+- for an open from a terminal without `--wait`, send the command's controlling tty
+  and a marker with the open (`tty`, `terminalMarkerPath`): when the
+  answer says `waiting` (the file opened over that terminal, a pane of
+  DevHub's: `docs/decisions/layout.md`, "A pane holds a stack"), it waits
+  on the marker as `--wait` does; otherwise it prints the answer and the
+  marker is removed. A bare `devhub` from a terminal sends the same with
+  its `activate` (and its machine): in one of DevHub's terminals the app
+  opens an empty Editor over it by the open's own path, and the command
+  waits the same way; anywhere else DevHub only comes to the front;
 - start DevHub when nothing answers on this Mac (`DEVHUB_LAUNCH_COMMAND`), or
   say why it cannot be started from a host;
 - print the answer: the sentence, or for `--tell --json`
@@ -74,7 +83,7 @@ which `--tell`'s parser and the browser's words under it share):
 - `--` ends the options: every word after it is text (the agent's
   arguments, the toolchain command, a message), whatever it looks like.
 - Before it, **`--help` or `-h` is help wherever it stands**, never an
-  argument: `devhub --tell bug --help` prints the usage, it files nothing.
+  argument: `devhub --tell bug new --help` prints the usage, it files nothing.
 - Before it, a word shaped as an option (`--name`, `--name=value`, `-x`) is
   one: a verb takes the options it knows and **refuses any other, in a
   positional place too** — never as a title, a name or text. Text that
@@ -104,13 +113,13 @@ The socket, the framing (one JSON line each way, then close — but see
 
 and its answer says how the command should print it:
 
-| answer | the command |
-| --- | --- |
-| `{"ok":true,"message",…,"data",...,"json":true\|false}` | prints `message`, or with `json` the data as before; exit 0 |
-| `{"ok":false,"message","json":…}` | as before; exit 1 |
-| `{"ok":false,"message","usage":true}` | `devhub: --tell: <message>` and the hint; exit 2 |
-| `{"ok":false,"message","stdin":true}` | the words name `-` and no `stdin` was sent: read the pipe (refuse a terminal, exit 2) and ask again with `stdin` |
-| `{"ok":false,"message","files":[paths]}` | the words attach files (`--attach`): read each, here, and ask again with `"files":{path: base64}` (one that is not there, not a regular file, over 10 MB, or 25 MB in all: `devhub: --attach: …`, exit 1) |
+| answer                                                  | the command                                                                                                                                                                                               |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"ok":true,"message",…,"data",...,"json":true\|false}` | prints `message`, or with `json` the data as before; exit 0                                                                                                                                               |
+| `{"ok":false,"message","json":…}`                       | as before; exit 1                                                                                                                                                                                         |
+| `{"ok":false,"message","usage":true}`                   | `devhub: --tell: <message>` and the hint; exit 2                                                                                                                                                          |
+| `{"ok":false,"message","stdin":true}`                   | the words name `-` and no `stdin` was sent: read the pipe (refuse a terminal, exit 2) and ask again with `stdin`                                                                                          |
+| `{"ok":false,"message","files":[paths]}`                | the words attach files (`--attach`): read each, here, and ask again with `"files":{path: base64}` (one that is not there, not a regular file, over 10 MB, or 25 MB in all: `devhub: --attach: …`, exit 1) |
 
 **Files are read where the command runs.** `--attach shot.png` on an SSH
 host names a file on the host, which the app cannot read; the app makes the
@@ -135,11 +144,16 @@ nobody writes to when `-` was a value and not the text.
 **`pane` and `term`** (`docs/decisions/layout.md`) are not parsed by the
 command line's own reader either: their words are the `:` line's command's,
 read against its declarations (`model/paneCommands.ts`), and the request
-carries `pane`, the pane the command runs in (from `TMUX_PANE` today), which
-the words' `self` names:
+carries `tty`, the command's controlling terminal as its machine names it
+(Linux: `/proc/self/stat`'s `tty_nr`, found under `/dev/pts`; macOS: `ps -o
+tty=`). The words' `self` is the pane of the asking Workspace, on its
+machine, whose PTY has that terminal. No variable says it, so a shell
+started by any build, and every program under it, is known by the pane it
+runs in, and a program in a terminal of its own inside the pane (a nested
+tmux, an editor's terminal) is not mistaken for the pane:
 
     {"kind":"tell","argv":["term","capture","self"],"cwd":"/w","home":"/h",
-     "origin":"…","pane":"%7"}
+     "origin":"…","tty":"/dev/pts/7"}
 
 `term type <pane> -` and `term paste <pane> -` read the text from stdin.
 
@@ -150,11 +164,11 @@ and a verb added without an entry does not compile). Today: `agent send`,
 `notify` and `orchestrator emit` their text, `agent answer` and
 `escalation screen` their `--text`; `agent new`, `issue assign`,
 `agent resume` and `orchestrator start` their `--prompt`; `escalation new`,
-`escalation edit`, `escalation reraise`, `task done` and `bug` their
+`escalation edit`, `escalation reraise`, `task done`, `bug new` and `bug edit` their
 `--body`; `bug separate` and `escalation screen` their `--reason`;
 `agent forward`, `escalation withdraw` and `task gate new|pass|wait|edit`
 their `--note`. `browser` and `secrets set` read stdin on their own terms.
-So `devhub --tell bug "…" --body - < report.md` and
+So `devhub --tell bug new "…" --body - < report.md` and
 `devhub --tell agent resume %12 --prompt - <<<'…'` need nothing new in the
 Go command: a verb that reads stdin is a line in that table. Two `-` in one
 command are refused (there is one stdin), and so is a pipe with nothing in
@@ -180,11 +194,11 @@ the one request that is not a line and a line.
 
 then, on the same connection, until it closes:
 
-| from | frame |
-| --- | --- |
-| app | `{"stdout":"<base64>"}`, `{"stderr":"<base64>"}`: bytes as written, each stream in its own order |
-| app | the last: `{"ok":true,"code":N}`, or `{"ok":false,"message"}` (nothing ran, or the transport failed; exit 1) |
-| command | `{"stdin":"<base64>"}` as read, then `{"stdinEnd":true}` at EOF |
+| from    | frame                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------ |
+| app     | `{"stdout":"<base64>"}`, `{"stderr":"<base64>"}`: bytes as written, each stream in its own order             |
+| app     | the last: `{"ok":true,"code":N}`, or `{"ok":false,"message"}` (nothing ran, or the transport failed; exit 1) |
+| command | `{"stdin":"<base64>"}` as read, then `{"stdinEnd":true}` at EOF                                              |
 
 The command's exit status is `code` (a signal is 128+n). The words are argv,
 never a shell string and never joined; `devhub toolchain -- sh -c 'a && b'` is

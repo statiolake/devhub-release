@@ -145,49 +145,17 @@ describe("Settings ▸ Extensions", () => {
     expect(mismatchWords(row({}))).toBeUndefined();
   });
 
-  it("shows a side page's presence and sets it in the draft; an Editor page has none", async () => {
-    const update = vi.fn();
-    const drawn = render(
-      <ExtensionsGroup
-        config={config}
-        update={update}
-        api={api({
-          status: () => Promise.resolve([row({ pagePlacement: "side" })]),
-        })}
-      />,
-    );
-    const popup = await screen.findByRole("combobox", {
-      name: "Docker のページ",
-    });
-    expect(popup).toHaveValue("always");
-    // The page's presence is the extension's own, inside its card.
-    expect(within(await card()).getByRole("combobox")).toBe(popup);
-    expect(await card()).toHaveTextContent("右エリアにいつもタブがあります。");
-    fireEvent.change(popup, { target: { value: "on_demand" } });
-    expect(update).toHaveBeenLastCalledWith({
-      ...config,
-      extensions: {
-        "me/docker.devhub": {
-          ...config.extensions["me/docker.devhub"]!,
-          page: "on_demand",
-        },
-      },
-    });
-    drawn.unmount();
+  it("asks nothing of a page: it is opened and closed as a pane", async () => {
     render(
       <ExtensionsGroup
         config={config}
-        update={update}
-        api={api({
-          status: () => Promise.resolve([row({ pagePlacement: "editor" })]),
-        })}
+        update={vi.fn()}
+        api={api({ status: () => Promise.resolve([row({})]) })}
       />,
     );
     await screen.findByText(/使ったときに起動/u);
-    expect(
-      screen.queryByRole("combobox", { name: "Docker のページ" }),
-    ).not.toBeInTheDocument();
     expect(await card()).not.toHaveTextContent("ページの表示");
+    expect(within(await card()).queryByRole("combobox")).toBeNull();
   });
 
   it("installs on a press, shows what it asks for, and lets it run only on Allow", async () => {
@@ -592,7 +560,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     const items = [...container.querySelectorAll("[data-sync-item]")].map(
       (one) => [
         one.getAttribute("data-sync-item"),
-        one.querySelector(".sf-badge")?.textContent,
+        one.querySelector(".mac-badge")?.textContent,
         one.querySelector(".sf-extension-sync-what")?.textContent,
       ],
     );

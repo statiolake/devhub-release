@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Motion, played — DevHub design book</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="book.css" />
+    <script src="book.js"></script>
+    <style>
+      .play { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+      .play button { height: 24px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--fill); color: var(--primary); font: inherit; cursor: pointer; }
+      .play span { color: var(--secondary); }
+      .m-stage { position: relative; display: flex; width: 100%; padding: 8px; background: var(--chrome); }
+
+      /* Focus: the two edges turn in the same frame. */
+      .m-focus .dh-pane { transition: box-shadow var(--motion-fast) var(--ease-standard); }
+
+      /* The glance: a page over the page beneath, inside the card. */
+      .m-glance .m-over { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; border-radius: inherit; background: var(--surface); opacity: 0; pointer-events: none; transform: translateY(calc(var(--motion-rise) / 2)); transition: opacity var(--motion-exit) var(--ease-exit), transform var(--motion-exit) var(--ease-exit); }
+      .m-glance[data-on] .m-over { opacity: 1; transform: none; animation: m-arrive var(--motion-base) var(--ease-enter); transition: none; }
+      @keyframes m-arrive { from { opacity: 0; transform: translateY(var(--motion-rise)) scale(var(--motion-scale-in)); } }
+
+      /* A float. */
+      .m-pop { position: absolute; top: 88px; left: 16px; width: 280px; padding: 12px; border-radius: var(--radius-large); transform-origin: top left; opacity: 0; pointer-events: none; transform: translateY(calc(var(--motion-rise) / -2)); transition: opacity var(--motion-exit) var(--ease-exit), transform var(--motion-exit) var(--ease-exit); }
+      [data-on] > .m-pop { opacity: 1; transform: none; animation: m-float var(--motion-base) var(--ease-enter); transition: none; }
+      @keyframes m-float { from { opacity: 0; transform: translateY(calc(var(--motion-rise) / -2)) scale(var(--motion-scale-popover)); } }
+
+      /* Notices. */
+      .m-notices { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: 100%; min-height: 220px; }
+      .m-notices > .dh-notice { animation: m-arrive var(--motion-base) var(--ease-enter); }
+      .m-notices > .dh-notice[data-leaving] { opacity: 0; transform: translateY(calc(var(--motion-rise) / -2)); transition: opacity var(--motion-exit) var(--ease-exit), transform var(--motion-exit) var(--ease-exit); animation: none; }
+
+      /* A tab that leaves and arrives in a folding group. */
+      .m-fold .dh-tab[data-leaving] { opacity: 0; transition: opacity var(--motion-exit) var(--ease-exit); }
+      .m-fold .dh-tab[data-arriving] { animation: m-arrive var(--motion-base) var(--ease-enter); }
+
+      /* The book's own switch for reduced motion: what each becomes. */
+      [data-rm] { --motion-rise: 0px; --motion-scale-in: 1; --motion-scale-popover: 1; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Motion, played</h1>
+      <p class="lead">No state changes by a cut. These are the main changes, to be watched: press a button. The language’s section 11 lists every change, its duration and its curve; the rules are <code>docs/motion.md</code> and <code>docs/pane-motion.md</code>.</p>
+      <div class="play"><label><input type="checkbox" id="rm" /> Reduced motion</label><span>Nothing travels or scales; a fade and a turn of colour stay; a glide does not run.</span></div>
+
+      <h2>Focus goes to another pane</h2>
+      <div class="play"><button data-do="focus">Move focus</button><span><code>--motion-fast</code> (120ms), <code>--ease-standard</code>: one edge turns to the accent as the other leaves it. Reduced motion: the same.</span></div>
+      <div class="stage" data-pad="none"><div class="dh m-stage m-focus" style="height:150px" id="focus"><script>DH.put(DH.split("row",[DH.pane(DH.term("git"),{focused:true}),DH.pane(DH.term("logs"))]))</script></div></div>
+
+      <h2>The glance: a page arrives over a pane, and leaves</h2>
+      <div class="play"><button data-do="glance">Glance / back</button><span>In: <code>--motion-base</code> (180ms), <code>--ease-enter</code>, rising 6 and growing from 0.985. Out: <code>--motion-exit</code> (140ms), <code>--ease-exit</code>. The card and the page beneath do not move. Reduced motion: the fade alone.</span></div>
+      <div class="stage" data-pad="none"><div class="dh m-stage" style="height:170px"><div class="dh-pane m-glance" id="glance" data-focused data-alone><div class="dh-page"><script>DH.put(DH.term("git"))</script></div><div class="m-over"><div class="dh-page"><script>DH.put(DH.editor({lines:4,current:1}))</script></div></div></div></div></div>
+
+      <h2>A notice arrives, leaves, and the stack closes up</h2>
+      <div class="play"><button data-do="notice-in">Arrive</button><button data-do="notice-out">Dismiss the first</button><span>In: <code>--motion-base</code>, <code>--ease-enter</code>. Out: <code>--motion-exit</code>, <code>--ease-exit</code>, the same by time and by the close button. Then the others glide into its place: 240ms, <code>--ease-standard</code>. An error and an info move alike. Reduced motion: fades; no glide.</span></div>
+      <div class="stage"><div class="dh m-notices" id="notices"></div></div>
+
+      <h2>A float arrives and leaves (the plan’s details)</h2>
+      <div class="play"><button data-do="pop">Open / close</button><span>In: <code>--motion-base</code>, <code>--ease-enter</code>, from 0.96 with half a rise. Out: <code>--motion-exit</code>, <code>--ease-exit</code>. Reduced motion: the fade alone.</span></div>
+      <div class="stage" data-pad="none"><div class="dh m-stage" style="height:220px"><div class="dh-pane" id="pop" style="position:relative"><div class="dh-page" style="padding:12px"><script>DH.put(DH.graph({ still: true }))</script></div><div class="dh dh-float m-pop"><div style="font-weight:600;margin-bottom:8px">%41 Decide the bound-pane mark</div><div style="display:flex;flex-wrap:wrap;gap:4px 8px"><script>DH.put(DH.placeChip("folder","devhub-strip")+DH.placeChip("agent","strip-rewrite","waiting")+DH.itemLink("issue","open",398,"Tab strip"))</script></div></div></div></div></div>
+
+      <h2>A tab group folds and unfolds</h2>
+      <div class="play"><button data-do="fold">Fold / unfold</button><span>Fold: the group’s tabs fade (<code>--motion-exit</code>) and what follows glides left (240ms, <code>--ease-standard</code>). Unfold: the glide, then the tabs arrive (<code>--motion-base</code>). The chip stays. Reduced motion: fades; no glide.</span></div>
+      <div class="stage" data-pad="none"><div class="dh m-stage m-fold" style="height:60px"><div class="dh-pane" style="justify-content:center;padding:0 8px" id="fold"><script>DH.put(DH.innerTabs({groups:[{kind:"full",tabs:["Settings — localhost"]},{kind:"private",name:"Private",tabs:["vitest.dev","Electron"]},{kind:"full",tabs:["GitHub"]}],current:[0,0]}))</script></div></div></div>
+
+      <ul>
+        <li>Input never waits: every button here changes the state at once and the motion follows; pressing again during a motion starts from what is seen.</li>
+        <li>Not played here: pane motion (split, close, move, zoom; <code>docs/pane-motion.md</code>), which needs the layout tree, and the changes that are a turn of colour over <code>--motion-fast</code>.</li>
+      </ul>
+    </main>
+    <script>
+      {
+        const $ = (id) => document.getElementById(id);
+        const reduced = () => $("rm").checked;
+        $("rm").addEventListener("change", () => document.body.toggleAttribute("data-rm", reduced()));
+        /* FLIP: lay out at once, then show the change of place. */
+        const glide = (items, change) => {
+          const before = new Map(items().map((one) => [one, one.getBoundingClientRect()]));
+          change();
+          if (reduced()) return;
+          for (const one of items()) {
+            const was = before.get(one);
+            if (!was) continue;
+            const now = one.getBoundingClientRect();
+            const dx = was.left - now.left, dy = was.top - now.top;
+            if (dx || dy) one.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+          }
+        };
+        let n = 0;
+        const NOTICES = [
+          ["warning", "Keep awake is off", "A long task may be paused when the lid closes."],
+          ["info", "3 buffers have unsaved changes", ""],
+          ["error", "Push to origin was rejected", "The remote has commits you do not have."],
+        ];
+        const addNotice = () => {
+          const [is, summary, detail] = NOTICES[n++ % NOTICES.length];
+          const quiet = is === "info";
+          $("notices").insertAdjacentHTML("beforeend",
+            `<div class="dh dh-float dh-notice" data-shape="panel"${quiet ? " data-quiet" : ""}><span class="dh-severity${quiet ? "" : " dh-markbox"}" data-is="${is}">${DH.icon(is)}</span><span class="dh-notice-summary">${summary}</span>${quiet ? "" : `<span class="dh-hit dh-iconbtn" data-size="small">${DH.icon("close")}</span><span class="dh-notice-detail">${detail}</span>`}</div>`);
+        };
+        addNotice(); addNotice();
+        const acts = {
+          focus() {
+            const [a, b] = $("focus").querySelectorAll(".dh-pane");
+            const first = a.hasAttribute("data-focused");
+            a.toggleAttribute("data-focused", !first);
+            b.toggleAttribute("data-focused", first);
+          },
+          glance() { $("glance").toggleAttribute("data-on"); },
+          pop() { $("pop").toggleAttribute("data-on"); },
+          "notice-in": addNotice,
+          "notice-out"() {
+            const first = $("notices").querySelector(".dh-notice:not([data-leaving])");
+            if (!first) return;
+            first.setAttribute("data-leaving", "");
+            setTimeout(() => glide(() => [...$("notices").children], () => first.remove()), 140);
+          },
+          fold() {
+            const group = $("fold").querySelector(".dh-innertabs-group");
+            const row = () => [...$("fold").querySelectorAll(".dh-innertabs > *")];
+            const tabs = [...group.querySelectorAll(".dh-tab")];
+            if (group.hasAttribute("data-folded")) {
+              glide(row, () => { group.removeAttribute("data-folded"); for (const one of tabs) { one.hidden = false; one.removeAttribute("data-leaving"); one.setAttribute("data-arriving", ""); } });
+            } else {
+              for (const one of tabs) { one.removeAttribute("data-arriving"); one.setAttribute("data-leaving", ""); }
+              setTimeout(() => glide(row, () => { group.setAttribute("data-folded", ""); for (const one of tabs) one.hidden = true; }), 140);
+            }
+          },
+        };
+        document.addEventListener("click", (event) => {
+          const act = event.target.closest("[data-do]");
+          if (act) acts[act.dataset.do]();
+        });
+      }
+    </script>
+  </body>
+</html>

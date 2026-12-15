@@ -348,6 +348,17 @@ describe("what a task holds", () => {
     const resumed = observedAgent(stopped, { ...live, agentId: "a2" }, 150);
     expect(resumed).toMatchObject({ agentId: "a2", sessions: ["s1"] });
     expect(resumed.stoppedAt).toBeUndefined();
+    // What its session says it runs on follows the session, and is kept
+    // when it stops and while a resumed session has not said yet (#258).
+    const runs = { model: "Opus 4.5", effort: "high" };
+    const running = observedAgent(seen, { ...live, runs }, 131);
+    expect(running.runs).toEqual(runs);
+    expect(observedAgent(running, undefined, 141).runs).toEqual(runs);
+    expect(observedAgent(running, live, 142).runs).toEqual(runs);
+    expect(
+      observedAgent(running, { ...live, runs: { model: "Sonnet 4.5" } }, 143)
+        .runs,
+    ).toEqual({ model: "Sonnet 4.5" });
     expect(unbindAgent(bound, "a1", 160).agents).toEqual([]);
     expect(() => unbindAgent(bound, "zz", 160)).toThrow(/not bound/u);
   });

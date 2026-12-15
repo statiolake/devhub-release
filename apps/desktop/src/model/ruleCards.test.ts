@@ -232,7 +232,13 @@ describe("the spec's tables", () => {
     "utf8",
   );
 
-  it("are rendered from the cards", () => {
+  // A rendered table is not the formatter's: each stands in a region
+  // prettier leaves as it is, so formatting the spec (the fmt stage checks
+  // docs/) never rewrites one, and nobody aligns one by hand.
+  const kept = (table: string) =>
+    `<!-- prettier-ignore-start -->\n\n${table}\n\n<!-- prettier-ignore-end -->\n`;
+
+  it("are rendered from the cards, each in a region the formatter leaves", () => {
     const tables = {
       kinds: kindsTable(),
       verdicts: verdictsTable(INJECTED_TEXTS.decoy_screen_incomplete.text),
@@ -241,7 +247,7 @@ describe("the spec's tables", () => {
     };
     expect(
       Object.entries(tables)
-        .filter(([, table]) => !spec.includes(`${table}\n`))
+        .filter(([, table]) => !spec.includes(kept(table)))
         .map(([name]) => name),
     ).toEqual([]);
   });

@@ -37,6 +37,7 @@ import {
   SMART_BUTTONS_SETTLE_MS,
   SmartButtons,
 } from "./SmartButtons";
+import { agentsValue } from "./agentsFixture";
 
 // The pane mounts a live terminal per running Agent, which wants a channel to
 // main; what floats over it is what is under test here.
@@ -182,13 +183,13 @@ function mount({
 } = {}) {
   const runAgentAction = vi.fn(() => Promise.resolve({}));
   const dispatch = vi.fn(() => Promise.resolve(undefined));
-  const value = {
+  const value = agentsValue({
     repositoryStatus: { sequence: 1, workspaces: [repository] },
     agentActions: actions,
     runAgentAction,
     dispatch,
     reportFailure: vi.fn(),
-  } as unknown as AgentsValue;
+  });
   const shown = agent(over);
   render(
     <AgentsValueProvider value={value}>
@@ -288,17 +289,13 @@ describe("which Smart Buttons are drawn", () => {
     const runAgentAction = vi.fn();
     render(
       <AgentsValueProvider
-        value={
-          {
-            repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
-            agentActions: ACTIONS.filter(
-              (action) => action.trigger === "issue",
-            ),
-            runAgentAction,
-            dispatch: vi.fn(),
-            reportFailure: vi.fn(),
-          } as unknown as AgentsValue
-        }
+        value={agentsValue({
+          repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
+          agentActions: ACTIONS.filter((action) => action.trigger === "issue"),
+          runAgentAction,
+          dispatch: vi.fn(),
+          reportFailure: vi.fn(),
+        })}
       >
         <div className="agent-pane">
           <SmartButtons agent={agent()} stored={undefined} />
@@ -322,13 +319,13 @@ describe("a GUI Agent on screen with no composer under it", () => {
   // threw, and the page boundary drew "DevHub could not finish what it was doing."
   // over the whole Agents page.
   const value = () =>
-    ({
+    agentsValue({
       repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
       agentActions: ACTIONS,
       runAgentAction: vi.fn(() => Promise.resolve({})),
       dispatch: vi.fn(() => Promise.resolve(undefined)),
       reportFailure: vi.fn(),
-    }) as unknown as AgentsValue;
+    });
   function shell(withComposer: boolean, context: AgentsValue) {
     return (
       <AgentsValueProvider value={context}>
@@ -390,6 +387,7 @@ describe("a GUI Agent on screen with no composer under it", () => {
       render(
         <AgentsValueProvider value={value()}>
           <AgentPane
+            holds={() => true}
             snapshot={snapshot}
             appearance={undefined}
             activeKey="agent:a-1"
@@ -977,16 +975,17 @@ describe("the box in an Agent's pane", () => {
   }
 
   it("stays one box with the same buttons however many times it is dragged", async () => {
-    const value = {
+    const value = agentsValue({
       repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
       agentActions: ACTIONS,
       runAgentAction: vi.fn(() => Promise.resolve({})),
       dispatch: vi.fn(() => Promise.resolve(undefined)),
       reportFailure: vi.fn(),
-    } as unknown as AgentsValue;
+    });
     const pane = (stored: SmartButtonsSpot | undefined) => (
       <AgentsValueProvider value={value}>
         <AgentPane
+          holds={() => true}
           snapshot={snapshotWith(stored)}
           appearance={undefined}
           activeKey="agent:a-1"
@@ -1142,13 +1141,13 @@ function stubMotion(reduce: boolean) {
 
 function tree(over: Partial<AgentWire>, menuTop = 100) {
   RECTS["smart-buttons-menu"] = rect(10, menuTop, 270, menuTop + 80);
-  const value = {
+  const value = agentsValue({
     repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
     agentActions: ACTIONS,
     runAgentAction: vi.fn(),
     dispatch: vi.fn(() => Promise.resolve(undefined)),
     reportFailure: vi.fn(),
-  } as unknown as AgentsValue;
+  });
   const shown = agent(over);
   return (
     <AgentsValueProvider value={value}>

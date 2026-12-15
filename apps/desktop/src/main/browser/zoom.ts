@@ -9,7 +9,7 @@
  * `zoomFactor` web preference both write that map). So DevHub never writes
  * it: the map stays at 100 % for every host, and a tab is drawn at its
  * Workspace's factor for the site by the window's document: the CSS `zoom`
- * of the tab's `<webview>` (`shell/side/webviewLayer.ts`), which Chromium
+ * of the tab's `<webview>` (`shell/pageHost/webviewLayer.ts`), which Chromium
  * hands the guest as its device scale, so the page is laid out and drawn at
  * it from its first frame. It is said as the tab is made for a page, as
  * each navigation starts, and when the person zooms (`workspaceBrowser.ts`).

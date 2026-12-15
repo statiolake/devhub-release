@@ -1,16 +1,21 @@
 /**
- * The Settings window's text lines up: on every screen, every label and the
- * first line of its value share one baseline within half a pixel, and so do
- * text and smaller text beside it in one control (`baselines.mjs` says how
- * each is measured). The control: with the rows as they were before
- * (`align-items: start` and the label nudged down by hand) the same
- * measurement finds them apart, so it does measure what it claims to.
+ * The Settings window's rows are the row the design language states, on
+ * every screen (`rows.mjs` says the rules and how each is measured): a
+ * setting is a line with its name at the line's start, a sentence under the
+ * name at `--text-small`, and its control at the line's end on the name's
+ * centre line, taking at most two thirds of the line; a field of many lines
+ * and a row with no name take the line whole; a soft hairline parts two
+ * rows; text and smaller text beside it in one control share a baseline.
+ * Each within half a pixel. The control: with the rows as they were before
+ * (the control stretched from the line's top, uncapped and started beside
+ * the name) the same measurement finds them off, so it does measure what it
+ * claims to.
  */
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { MEASURE_BASELINES } from "./baselines.mjs";
+import { MEASURE_ROWS } from "./rows.mjs";
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow } = require("electron");
@@ -25,13 +30,25 @@ const SECTIONS = [
   "Actions",
   "Keyboard",
   "Terminal",
+  "Editor",
+  "Extensions",
   "Trust",
   "Advanced",
 ];
 const TOLERANCE = 0.5;
-const BEFORE = `.sf-row { align-items: start !important; }
-.sf-label { padding-top: 3px; align-self: auto !important; }
-.sf-value, .sf-check, .sf-line { align-items: center !important; }`;
+const BEFORE = `.sf-row { align-items: start !important; border-top: 0 !important; }
+.sf-value { max-width: none !important; flex: 1 !important; justify-content: flex-start !important; }
+.sf-row:has(> .sf-value textarea) { flex-direction: row !important; }
+.sf-name { flex: none !important; }
+.sf-help { font-size: inherit !important; }`;
+const BEFORE_RULES = [
+  "the control takes at most two thirds of the line",
+  "the name and the control share one centre line",
+  "what the control holds ends at the line's end",
+  "a hairline parts the line from the one above",
+  "a field of many lines starts at the line's start",
+  "the sentence is at --text-small",
+];
 
 async function measured(window, section, css) {
   await window.loadFile(PAGE, { query: { section } });
@@ -39,8 +56,10 @@ async function measured(window, section, css) {
     `new Promise((resolve) => { const wait = () => document.body.dataset.ready ? setTimeout(resolve, 300) : setTimeout(wait, 20); wait(); })`,
   );
   if (css !== undefined) await window.webContents.insertCSS(css);
-  return window.webContents.executeJavaScript(MEASURE_BASELINES);
+  return window.webContents.executeJavaScript(MEASURE_ROWS);
 }
+
+const off = (facts) => facts.filter((fact) => Math.abs(fact.off) > TOLERANCE);
 
 async function main() {
   const window = new BrowserWindow({
@@ -51,29 +70,37 @@ async function main() {
   });
   let failed = false;
   try {
-    let pairs = 0;
-    const apart = [];
+    const seen = { lines: 0, whole: 0, nameless: 0, facts: 0 };
+    const broken = [];
     for (const section of SECTIONS) {
-      for (const pair of await measured(window, section)) {
-        pairs += 1;
-        if (Math.abs(pair.delta) > TOLERANCE)
-          apart.push(
-            `${section}: “${pair.label}” and ${pair.value}: ${pair.delta}px`,
-          );
-      }
+      const page = await measured(window, section);
+      seen.lines += page.lines;
+      seen.whole += page.whole;
+      seen.nameless += page.nameless;
+      seen.facts += page.facts.length;
+      for (const fact of off(page.facts))
+        broken.push(`${section}: “${fact.row}”: ${fact.rule}: ${fact.off}px`);
     }
-    assert.ok(pairs > 100, `only ${pairs} label and value pairs were found`);
-    assert.deepEqual(apart, [], "text that should share a baseline does not");
+    assert.ok(
+      seen.lines > 60,
+      `only ${seen.lines} rows of a name and a control were found`,
+    );
+    assert.ok(seen.whole > 0, "no row with a field of many lines was found");
+    assert.ok(seen.nameless > 0, "no row with no name was found");
+    assert.deepEqual(broken, [], "rows that are not the stated row");
     console.log(
-      `ok - ${pairs} pairs share their baseline within ${TOLERANCE}px`,
+      `ok - ${seen.lines} lines, ${seen.whole} fields of many lines and ${seen.nameless} rows with no name keep ${seen.facts} facts of the stated row within ${TOLERANCE}px`,
     );
 
-    const before = await measured(window, "Terminal", BEFORE);
-    assert.ok(
-      before.some((pair) => Math.abs(pair.delta) > TOLERANCE),
-      "the measurement did not find the rows as they were before apart",
-    );
-    console.log("ok - the rows as they were before are found apart");
+    const before = [];
+    for (const section of SECTIONS)
+      before.push(...off((await measured(window, section, BEFORE)).facts));
+    for (const rule of BEFORE_RULES)
+      assert.ok(
+        before.some((fact) => fact.rule === rule),
+        `the measurement did not find the rows as they were before off “${rule}”`,
+      );
+    console.log("ok - the rows as they were before are found off each rule");
   } catch (error) {
     failed = true;
     console.error(error);

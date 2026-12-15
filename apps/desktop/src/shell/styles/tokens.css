@@ -103,7 +103,6 @@
    * window chrome sits behind bright content, and content is white in Light. A
    * warm tint here reads as a web app dropped onto the desktop.
    */
-  --canvas: light-dark(#ececec, #1e1e1e);
   --chrome: light-dark(#ececec, #262626);
   --surface: light-dark(#ffffff, #1e1e1e);
 
@@ -118,10 +117,8 @@
    * white and as a card on #1e1e1e. Every strength below is a single number for
    * the same reason — and because `light-dark()` is defined for colours only,
    * so a percentage written that way silently voids the whole declaration. */
-  --lift: 7%;
-  --recess: 11%;
-  --raised: color-mix(in srgb, #ffffff var(--lift), var(--surface));
-  --sunken: color-mix(in srgb, #000000 var(--recess), var(--surface));
+  --raised: color-mix(in srgb, #ffffff 7%, var(--surface));
+  --sunken: color-mix(in srgb, var(--primary) 5%, var(--surface));
 
   /* Ink. macOS label colours are alpha over the surface, not fixed greys, so
      they stay legible on any material — and every one of them below is the
@@ -129,7 +126,7 @@
      warm or cool all the way down to its hairlines. */
   --primary: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85));
   --ink-secondary: 66%;
-  --ink-tertiary: 30%;
+  --ink-tertiary: 38%;
   --secondary: color-mix(
     in srgb,
     var(--primary) var(--ink-secondary),
@@ -140,16 +137,6 @@
     var(--primary) var(--ink-tertiary),
     transparent
   );
-  --disabled-ink: var(--tertiary);
-  /* The rest colour of every mark inside a Sidebar row: the leading folder,
-     repository and worktree glyphs, and GitHub's Issue and pull-request marks
-     at the trailing edge. One token because they are one column of marks read
-     in one glance — the leading glyphs sat at `--secondary` and the trailing
-     ones at `--tertiary`, which is twice the ink on the left of the row, and
-     the eye read that difference as the folder being the point. The exception
-     is an Agent's status mark, which is the one coloured thing at rest and
-     says so with its own tokens. */
-  --row-glyph-ink: var(--tertiary);
 
   /* Accent and state.
    *
@@ -166,16 +153,10 @@
   /* A source list selection is a neutral fill, not a tinted one: the accent
      appears on the row's glyph and the label goes semibold, which is what
      carries "this one" — the fill only marks the extent of the row. */
-  --ink-selection: 14%;
-  --ink-selection-inactive: 7%;
+  --ink-selection: 10%;
   --selection: color-mix(
     in srgb,
     var(--primary) var(--ink-selection),
-    transparent
-  );
-  --selection-inactive: color-mix(
-    in srgb,
-    var(--primary) var(--ink-selection-inactive),
     transparent
   );
   /* An Agent row under the orchestrator's management (`.agent-row.is-managed`):
@@ -189,8 +170,6 @@
     color-mix(in srgb, var(--accent) 7%, transparent),
     color-mix(in srgb, var(--accent) 10%, transparent)
   );
-  /* System-adjacent semantics: orange as macOS renders it. */
-  --waiting: light-dark(#b25000, #ff9f0a);
 
   /* Severity (`docs/design-language.md`, "Severity"): the four roles every
      surface says a problem in — the Editor's squiggles, signs and inline
@@ -204,7 +183,7 @@
   --severity-warning: light-dark(#8a6100, #e5b95c);
   --severity-info: light-dark(#1f6fb2, #6cb6ff);
   --severity-hint: light-dark(#5f6b76, #9aa5b1);
-  --ink-severity-wash: 8%;
+  --ink-severity-wash: 10%;
   --severity-error-wash: color-mix(
     in srgb,
     var(--severity-error) var(--ink-severity-wash),
@@ -280,18 +259,8 @@
   --ink-scrollbar-hover: 38%;
 
   /* Hover/pressed washes that work on any material. */
-  --ink-wash: 6%;
-  --ink-wash-strong: 12%;
-  --wash: color-mix(in srgb, var(--primary) var(--ink-wash), transparent);
-  --wash-strong: color-mix(
-    in srgb,
-    var(--primary) var(--ink-wash-strong),
-    transparent
-  );
-
-  --shadow-raised: 0 1px 2px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.5));
-  --shadow-dialog: 0 12px 38px
-    light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.62));
+  --wash: color-mix(in srgb, var(--primary) 6%, transparent);
+  --wash-strong: color-mix(in srgb, var(--primary) 12%, transparent);
 
   /* One stacking order (docs/rendering-layers.md, "One stacking order").
      The only z-indexes a stylesheet or a page's script may set; a test
@@ -344,18 +313,10 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  --radius-row: 6px;
-  --radius-control: 6px;
-  --radius-panel: 10px;
-  /* A tag, a badge, a keyboard hint, an inline diagnostic's ground: Atom's
-     component radius. A float over code takes `--float-radius` (below). */
-  --radius-tag: 3px;
-
   /* Type: one scale, two roles (`docs/design-language.md`, "Type"). The UI
      role is `--font-ui`; code — anything that is the person's text or must
      keep its columns — is `--font-mono` (the Editor's font on the Editor's
      surfaces). Sizes by what the text is, never in between. */
-  --text-micro: 9px; /* a count on an icon's corner (a Dock badge) */
   --text-caption: 11px; /* a badge, a section header, a keyboard hint */
   --text-small: 12px; /* secondary text, a status bar, a details panel */
   --text-body: 13px; /* the UI's text: rows, fields, buttons, prose in a float */
@@ -377,7 +338,7 @@
      inline diagnostic). Drawn in `currentcolor`; codicons where DevHub
      draws a VS Code concept (`docs/design-language.md`, "Icons"). */
   --icon-size: 16px;
-  --icon-size-small: 14px;
+  --icon-size-small: 12px;
 
   /* A hairline: the one width every edge, separator and outline is drawn
      at (a focused edge is two). */
@@ -420,7 +381,6 @@
    */
   /* A bar control: the smallest square that reads as pressable beside a 16px
      mark, and short enough to leave air above and below it in the band. */
-  --titlebar-control-size: 22px;
   /* The windows of their own (Settings, the Task Manager, the token
      manager) are `hiddenInset`: AppKit draws their lights in its own place,
      not where main places the workbench's. Their toolbar is AppKit's
@@ -456,79 +416,10 @@
    * family would move it. */
   --sidebar-glyph-optical-shift: 1px;
 
-  /* Elevation: how far a surface stands off the one under it.
-   *
-   * Four levels, and every surface in a pane is on exactly one of them:
-   *
-   *   0  in the flow    the transcript, a tool's body, a code block. No
-   *                     shadow; a hairline (`--line-soft`) or a recess
-   *                     (`--sunken`) says where it ends.
-   *   1  resting        a card that sits on the page and asks for nothing
-   *                     until it is reached: the composer at rest, a Smart
-   *                     Button. (Inside a GUI Agent's transcript an entry
-   *                     contains its own paint, so a card there — a request —
-   *                     keeps the ring, drawn inward, and casts nothing.)
-   *   2  floating       above the content and moving with the person's
-   *                     attention: the composer while it has the keyboard,
-   *                     the way back to the end, the failure banner.
-   *   3  popover        lifted out of the page for a moment: a picker, the
-   *                     `/` list, the find bar, a menu.
-   *
-   * A raised surface's edge is a shadow ring, not a border: one pixel of
-   * `--edge` drawn by `box-shadow`, so a level can change without anything
-   * moving, and two stacked edges never double up into a two-pixel line. The
-   * ring is the ink at a strength like every other line here, so a theme and
-   * Increase Contrast reach it; the soft shadows under it are black at a
-   * strength per appearance, because a shadow is the absence of light on any
-   * theme. In dark, where a shadow on a near-black ground cannot be seen, a
-   * raised surface also catches a hairline of light along its top edge.
-   *
-   * What floats over moving content (levels 2 and 3) is `--material-float`
-   * on `--material-blur`: the raised ground, opaque, and no blur. Blur is
-   * kept for a surface whose letters lie over code that goes on being
-   * read; a panel, a pill or the find bar is solid, so the words under it never smear into
-   * its own. */
-  --ink-edge: 12%;
-  --edge: color-mix(in srgb, var(--primary) var(--ink-edge), transparent);
-  --edge-highlight: light-dark(
-    rgba(255, 255, 255, 0),
-    rgba(255, 255, 255, 0.04)
-  );
-  /* The steps are kept small on purpose: the ring does most of the work and
-     the shadow under it only says which way is up. A level is told from the
-     one under it at a glance, never at length — a pane of floating cards
-     with deep shadows reads as a stack of paper, not as a tool. */
-  --shadow-soft: light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.22));
-  --shadow-mid: light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
-  --shadow-deep: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
-  --elevation-0: none;
-  --elevation-1:
-    0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-highlight),
-    0 1px 2px var(--shadow-soft);
-  --elevation-2-shadow:
-    0 1px 3px var(--shadow-soft), 0 4px 12px var(--shadow-mid);
-  --elevation-2:
-    0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-highlight),
-    var(--elevation-2-shadow);
-  --elevation-3:
-    0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-highlight),
-    0 2px 6px var(--shadow-mid), 0 10px 28px var(--shadow-deep);
-  /* Elevation 1's shadow without its ring, for a surface whose edge is
-     something else: the focus edge below. */
-  --elevation-1-shadow:
-    inset 0 1px 0 var(--edge-highlight), 0 1px 2px var(--shadow-soft);
-  /* A field that has the keyboard: its edge, and only its edge, takes the
-     accent — a quiet hairline, no glow and no tint. Where the field is, is
-     already plain; which field has the keyboard is all this says. */
-  --focus-edge: 0 0 0 1px color-mix(in srgb, var(--focus-ring) 65%, var(--edge));
-  --material-float: var(--raised);
-  --material-blur: none;
-
   /* Radii, by what the shape is. A row and a control are a small rounding;
      a card and a popover the panel's; a message bubble and the composer are
      the conversation's own, in `em` of its type (`conversation.css`); a chip
      or a pill is round-ended. */
-  --radius-card: 12px;
   --radius-pill: 999px;
 
   /* Floating surfaces over a grid of cells (the person's pick, 「接地」):
@@ -552,25 +443,77 @@
    *                cell's height, its text in the UI's face a size under
    *                the cells' (11px) so it sits inside the row with room
    *                above and below; a title semibold, a filter's prompt
-   *                regular. One set for every band (a popup's and a menu's
-   *                title, the chooser's filter, and the picker the
-   *                chooser, `vim.ui.select` and snacks will share).
+   *                regular. One set for every band (a sheet's title, a
+   *                picker's filter, `vim.ui.select` and snacks).
    *
    * Colours are the page's, from the theme's own groups: `--float-ground`
    * (`NormalFloat`), `--float-ink`, `--float-line` (`FloatBorder`, a 1px
-   * line), `--float-band` (a title's band: `StatusLine`'s ground). A tmux
-   * surface derives them from the terminal's colours (`popup.css`). */
-  --float-radius: 4px;
+   * line), `--float-band` (a title's band: `StatusLine`'s ground). */
   /* A button's and a field's height (Atom's controls: roomier than
      AppKit's 22). */
   --control-height: 24px;
   /* The selected row of every list a person picks from: a quiet wash of
      the accent under the ink (Atom's select list and autocomplete). */
-  --select-wash: color-mix(in oklab, var(--accent) 18%, transparent);
   /* The dim under a sheet or a modal question; stronger where
      transparency is reduced. */
+  /* The design language's layout, fills, fields and elevations
+     (docs/design-language.md). Each is one fact every sheet reads. */
+  --inset: var(--space-2); /* region edge to a box; the gap between panes */
+  --gutter: var(--space-4); /* region edge to ink */
+  --strip-height: 36px; /* a tab and the gap under it; a page's toolbar */
+  --row-height: 28px; /* a row of any list; a tab: one density */
+  --row-height-double: 44px; /* a row with a second line */
+  --control-height-small: 20px; /* an icon button in a row or a tab */
+  /* A pane's handle at its widest (every button out, the Editor's too):
+     what a row under it keeps clear at its end. */
+  --handle-span: 174px;
+  /* The blur under the handle's and a status bar's translucent ground: the
+     page's text scrolls beneath both and must not be read through them. */
+  --veil-blur: 8px;
+  --statusline-height: 24px;
+  --measure: 720px; /* the widest a column of prose is set */
+  --leading-tight: 16px;
+  --leading: 20px;
+  --leading-heading: 28px;
+  --radius-small: 4px; /* a tag, a keycap, a small icon button, a tooltip */
+  --radius-medium: 6px; /* a row, a control, a tab, a menu */
+  --radius-large: 10px; /* a panel: a pane, a picker, a dialog, a notice */
+  /* A button's own ground: told from what it stands on by a tint, never
+     by a border. Its strength is its state. */
+  --fill: color-mix(in srgb, var(--primary) 10%, transparent);
+  --fill-hover: color-mix(in srgb, var(--primary) 15%, transparent);
+  --fill-pressed: color-mix(in srgb, var(--primary) 20%, transparent);
+  /* A field's well: the ink over whatever the field stands on. */
+  --field: color-mix(in srgb, var(--primary) 5%, transparent);
+  --field-hover: color-mix(in srgb, var(--primary) 8%, transparent);
+  --field-disabled: color-mix(in srgb, var(--primary) 3%, transparent);
+  /* The selected row of the list that has the keys; a control that is on. */
+  --selection-focused: color-mix(in oklab, var(--accent) 18%, transparent);
+  /* A card's edge: nothing, until Increase Contrast draws it. */
+  --level-edge: transparent;
+  /* What a control stands on, for the gap cut inside a primary button's
+     focus edge. Each surface sets it; a control never names a surface. */
+  --ground: var(--chrome);
+  /* Two heights. The ring is part of the elevation: a float never also
+     has a border. */
+  --elevation-float:
+    0 0 0 1px var(--line),
+    0 2px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)),
+    0 8px 20px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
+  --elevation-modal:
+    0 0 0 1px var(--line),
+    0 4px 8px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)),
+    0 20px 56px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 60%));
+  /* Two panes bound into one unit: the tie in the gap, and nothing else. */
+  --bond: light-dark(#a67c00, #f0c800);
+  /* A tab group's colour, in a page's row of tabs only; never alone. */
+  --group-1: light-dark(#6a5988, #beaedf);
+  --group-2: light-dark(#356d73, #8cc2c9);
+  --group-3: light-dark(#845169, #dba5be);
+  --group-4: light-dark(#5b6a40, #aebf94);
+  --group-5: light-dark(#7f5a3c, #d6af90);
+  --group-6: light-dark(#5b646f, #afb9c3);
   --scrim: light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 42%));
-  --scrim-strong: light-dark(rgb(0 0 0 / 35%), rgb(0 0 0 / 60%));
   /* A switch's thumb, and the ink on a strong fill that is no accent (the
      error button, the waiting colour, a pin's count). */
   --thumb: light-dark(#ffffff, #f2f2f2);
@@ -587,18 +530,6 @@
   /* A browser page that paints no ground of its own is on white, as in
      any browser. */
   --browser-canvas: #ffffff;
-  --float-band-inset: 2px;
-  --float-pad-block: 4px;
-  --float-shadow-near: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
-  --float-shadow-far: light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%));
-  --float-shadow:
-    0 1px 2px var(--float-shadow-near), 0 2px 6px var(--float-shadow-far);
-  /* The same shadow for a union of shapes (a panel of floats). */
-  --float-shadow-filter: drop-shadow(0 1px 2px var(--float-shadow-near))
-    drop-shadow(0 2px 6px var(--float-shadow-far));
-  --float-arrive: float-arrive var(--motion-fast) var(--ease-enter);
-  --float-header-font-size: 11px;
-  --float-header-font-weight: 600;
 
   /* Motion: state changes are shown, never performed — nothing here runs
    * long enough to wait on.
@@ -630,9 +561,6 @@
   --motion-slow: 240ms;
   --motion-slower: 320ms;
   --motion-exit: 140ms;
-  /* How long a one-line message stays before it fades (the Editor's
-     message line): read, never waited on. */
-  --message-linger: 5s;
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -662,8 +590,8 @@
 }
 
 /*
- * The Sidebar's row geometry, in one place: one icon column, then the tree
- * connector, then the words.
+ * The Sidebar's row geometry, in one place: one icon column, an Agent's
+ * indent, then the words.
  *
  * Every row — Scratch, a Workspace, an Agent — leads with a mark that says
  * what the row is: the terminal glyph, the folder glyph, the Agent's status
@@ -673,28 +601,25 @@
  * over the content (compact mode's overlay) and the docked column put every
  * Workspace at one place and turning compact mode on or off moves no row.
  *
- * An Agent is drawn the way a file tree draws a child: indented. The vertical
- * drops from the middle of its Workspace's icon column, under the folder, and
- * the elbow turns right into the Agent's own icon column, which starts where
- * its Workspace's words start — so the Agent's status mark stands under the
- * Workspace's name, right of the guide, and the Agent's words follow it one
- * `--space-2` on, as a Workspace's follow its folder. The elbow stops one
- * `--sidebar-tree-gap` short of the mark. The rail has room for one column, so
- * it takes the indent and the guide off; the Sidebar growing out of the rail
- * grows them back in (`shell.css`, "The tree growing in"). The overlay and the
+ * An Agent is drawn indented, and by nothing else: no connector line and no
+ * tree guide. Its icon column starts where its Workspace's words start — so
+ * the Agent's status mark stands under the Workspace's name, and the Agent's
+ * words follow it one `--space-2` on, as a Workspace's follow its folder. The
+ * rail has room for one column, so it takes the indent off; the Sidebar
+ * growing out of the rail grows it back in (`shell.css`, "The tree growing in"). The overlay and the
  * docked column are both indented, so landing one as the other moves nothing.
  *
  * Measured from the pane's leading edge, with a title bar (a 40px rail at
  * compact density, 42px at comfortable):
  *
- *     compact       icon 12→28   words 36   vertical 20   Agent icon 36→52   Agent words 60
- *     comfortable   icon 12→30   words 38   vertical 21   Agent icon 38→56   Agent words 64
+ *     compact       icon 12→28   words 36   Agent icon 36→52   Agent words 60
+ *     comfortable   icon 12→30   words 38   Agent icon 38→56   Agent words 64
  *
  * Without a title bar the rail is the traffic lights' 76px and the column is
  * centred in that instead.
  *
- * Four stylesheets start a line on these columns: the row's own text inset,
- * the connector beside it, the rail's padding, and the drop line in
+ * Three stylesheets start a line on these columns: the row's own text inset,
+ * the rail's padding, and the drop line in
  * `reorder.css`. They all read these terms, because a second copy of a number
  * is how they come apart.
  *
@@ -721,13 +646,6 @@
   --sidebar-text-inset: calc(
     var(--sidebar-row-inset) + var(--sidebar-glyph-width) + var(--space-2)
   );
-  /* Where the vertical stands, from the row's leading edge: down the middle
-     of the Workspace's icon column, under its folder. */
-  --sidebar-tree-line: calc(
-    var(--sidebar-row-inset) + var(--sidebar-glyph-width) / 2
-  );
-  /* The air between the end of the elbow and the Agent's mark. */
-  --sidebar-tree-gap: var(--space-1);
   /* Where an Agent's icon column starts: indented under its Workspace, where
      the Workspace's words start. The rail has room for one column and takes
      the indent off; the Sidebar growing out of the rail grows it back in. */
@@ -749,10 +667,6 @@
      room comes out of the air the pane pads the column with. See the
      `data-collapsed` rules in `shell.css`. */
   --sidebar-rail-entry: var(--row-height);
-  /* The hairline down the Sidebar's trailing edge. Named because the rail has
-     to count it: it is inside the rail's width, so the column the rail centres
-     its entries in is this much narrower at the trailing end. */
-  --sidebar-edge: 1px;
 }
 
 /*
@@ -780,14 +694,6 @@
      20px control, and the padding is the slack around it. 26 is 20 plus three
      either side, which is the least a row can take without the controls
      touching the row above. */
-  --row-height: 26px;
-  /* The space above a row's content and below it, and it is the same value in
-     both places whatever the row has to say. It used to be whatever fell out
-     of a one-line row being centred in `--row-height`, which meant a row with
-     a branch under its name had a real gap above its text and none at all
-     below it. `--row-height` is still the floor, so a short row keeps the
-     density's rhythm — it only ever adds space, and adds it to both ends. */
-  --row-pad-block: 3px;
   --sidebar-glyph-width: 16px;
   --sidebar-glyph-ink: 14px;
   /* On the 16-unit box every Sidebar mark is drawn on, scaled to this
@@ -795,23 +701,19 @@
      1.5 here, 16/16 × 1.5 there — so a mark weighs the same in both and only
      grows, which is what the Finder control this setting imitates does. */
   --sidebar-glyph-stroke: 1.71;
-  --sidebar-row-gap: var(--space-1);
+  --sidebar-row-gap: 2px;
   /* The step between the Scratch row and the workspaces under it. It was a
      whole `--space-3`, which is a paragraph break in a list whose rows are
      26px tall; at the one section boundary in the whole Sidebar it is the
      air either side of a pixel, the section's two actions standing in it. */
-  --sidebar-section-gap: var(--space-2);
   --sidebar-scroll-inset: var(--space-1);
 }
 
 .app-shell[data-sidebar-density="comfortable"] {
-  --row-height: 30px;
-  --row-pad-block: 5px;
   --sidebar-glyph-width: 18px;
   --sidebar-glyph-ink: 16px;
   --sidebar-glyph-stroke: 1.5;
-  --sidebar-row-gap: var(--space-2);
-  --sidebar-section-gap: var(--space-3);
+  --sidebar-row-gap: 2px;
   --sidebar-scroll-inset: var(--space-2);
 }
 
@@ -899,20 +801,15 @@
     /* Increase Contrast wants the selected row to be unmistakable, so the
        fill firms up rather than staying a whisper. */
     --ink-selection: 30%;
-    --ink-selection-inactive: 17%;
     --ink-scrollbar: 45%;
     --ink-scrollbar-hover: 65%;
     /* A raised surface's edge as firm as a line, on an opaque ground. */
-    --ink-edge: 45%;
-    --material-float: var(--raised);
-    --material-blur: none;
+    --level-edge: var(--line-strong);
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --material-float: var(--raised);
-    --material-blur: none;
   }
 }
 
@@ -1094,7 +991,7 @@ a {
    edge (a negative offset), never outside. */
 :focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
+  outline-offset: -2px;
 }
 
 /* Every scrollbar on DevHub's own pages is one thin thumb with no track,
@@ -1108,6 +1005,10 @@ a {
    that may grow keeps the bar's room whether or not it scrolls
    (`scrollbar-gutter: stable`; docs/motion.md).
 
+   Monaco draws its windows' bars itself, as elements: its slider is the
+   same thumb, by the same two rules (firmer and wider under the pointer
+   or while it is dragged).
+
    The workbench is a page of its own and never sees this sheet. */
 ::-webkit-scrollbar {
   width: 10px;
@@ -1120,9 +1021,15 @@ a {
   background: transparent;
 }
 
+.devhub-editor-page
+  .monaco-editor
+  .monaco-scrollable-element
+  > .scrollbar
+  > .slider,
 ::-webkit-scrollbar-thumb {
+  box-sizing: border-box;
   border: 3px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(
       in srgb,
       var(--primary) var(--ink-scrollbar),
@@ -1131,6 +1038,11 @@ a {
     padding-box;
 }
 
+.devhub-editor-page
+  .monaco-editor
+  .monaco-scrollable-element
+  > .scrollbar
+  > :is(.slider:hover, .slider.active),
 ::-webkit-scrollbar-thumb:hover {
   border-width: 2px;
   background-color: color-mix(

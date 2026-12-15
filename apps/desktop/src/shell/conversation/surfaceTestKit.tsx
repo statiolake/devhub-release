@@ -8,7 +8,7 @@ import { vi } from "vitest";
 import type { Transcript } from "../../model/conversation";
 import { topLevelElements } from "./chunkElements";
 import type { ConversationActions } from "./ConversationContext";
-import type { IssueRepository } from "./issueLinks";
+import { NO_ISSUE_PLACE, type IssuePlace } from "./issueLinks";
 import { ConversationSurface } from "./ConversationSurface";
 
 /** jsdom lays nothing out, so there is nothing for it to observe. */
@@ -87,6 +87,7 @@ export function fakeActions(
     // A menu that is dismissed, unless a test says what is chosen.
     showContextMenu: vi.fn(() => Promise.resolve(undefined)),
     openLink: vi.fn(() => Promise.resolve()),
+    glanceLink: vi.fn(() => Promise.resolve()),
     copyText: vi.fn(() => Promise.resolve()),
     send: vi.fn(() => Promise.resolve()),
     startEditingPending: vi.fn(() => Promise.resolve()),
@@ -131,8 +132,8 @@ export function draw(
   hidden = false,
   /** What main kept, or `NOT_YET` while the attachment has not answered. */
   savedDraft: string | typeof NOT_YET = "",
-  /** The Agent's Workspace's GitHub repository, if it has one. */
-  issueRepository?: IssueRepository,
+  /** The Agent's Workspace's GitHub repository and the clones known. */
+  issues: IssuePlace = NO_ISSUE_PLACE,
 ) {
   const surface = (
     next: Transcript,
@@ -142,11 +143,10 @@ export function draw(
     <ConversationSurface
       transcript={next}
       actions={actions}
-      appearance={undefined}
       hidden={nextHidden}
       label="Agent 1"
       savedDraft={nextDraft}
-      issueRepository={issueRepository}
+      issues={issues}
     />
   );
   let draft = savedDraft === NOT_YET ? undefined : savedDraft;

@@ -28,7 +28,7 @@ import type {
 } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
 import type { PickerBridge } from "../../ipc/contract";
-import { InjectionReviewSheet } from "./InjectionReviewSheet";
+import { InjectionReview } from "./InjectionReview";
 import {
   SCRATCH_ID,
   scratchWorkspace,
@@ -47,15 +47,13 @@ function snapshotWith(agent: "running" | "stopped" | "gone"): AppSnapshot {
     readiness: "ready",
     editorHost: { status: "ready", host: "local" } as AppSnapshot["editorHost"],
     layout: {
-      kind: "split",
+      kind: "editor",
       editorKey: `workspace-editor:${WORKSPACE_ID}`,
-      agentKey: `agent:${AGENT_ID}`,
     },
     selection: {
       context: { kind: "agent", agentId: AGENT_ID },
     } as AppSnapshot["selection"],
     sidebar: { width: 240 } as AppSnapshot["sidebar"],
-    splitRatio: 0.55,
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
@@ -163,7 +161,7 @@ function mount(
   window.devhub = client(snapshot, overrides);
   render(
     <PickerProvider>
-      <InjectionReviewSheet
+      <InjectionReview
         agentId={AGENT_ID}
         injectionId={INJECTION_ID}
         actionName="Issue に取り組む"

@@ -11,7 +11,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TrustItemWire, TrustReviewWire } from "../../ipc/trust";
-import { TrustReviewSheet } from "./TrustReviewSheet";
+import { TrustReview } from "./TrustReview";
 
 afterEach(cleanup);
 
@@ -94,9 +94,10 @@ function rows() {
 describe("the trust question", () => {
   it("shows what each row is, where, on which machine, and for whom, with nothing checked", () => {
     render(
-      <TrustReviewSheet review={review} onTrust={vi.fn()} onCancel={vi.fn()} />,
+      <TrustReview review={review} onTrust={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.getByRole("dialog")).toHaveAccessibleName(
+    // The dialog itself, with nothing of the sheet's own around it.
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
       "起動前に信頼を確認",
     );
     expect(rows()).toHaveLength(2);
@@ -133,7 +134,7 @@ describe("the trust question", () => {
   it("is answered from the keyboard: arrows move, Space checks, Return trusts what is checked", () => {
     const onTrust = vi.fn();
     render(
-      <TrustReviewSheet review={review} onTrust={onTrust} onCancel={vi.fn()} />,
+      <TrustReview review={review} onTrust={onTrust} onCancel={vi.fn()} />,
     );
     const [repo, mcp] = rows();
     // Return with nothing checked trusts nothing.
@@ -153,10 +154,13 @@ describe("the trust question", () => {
 
   it("keeps the footer's note one height whichever wording it says, so the buttons stay put", () => {
     render(
-      <TrustReviewSheet review={review} onTrust={vi.fn()} onCancel={vi.fn()} />,
+      <TrustReview review={review} onTrust={vi.fn()} onCancel={vi.fn()} />,
     );
-    const status = screen.getByRole("status");
-    const note = status.parentElement!;
+    // The dialog's note holds it; what is said is its first wording.
+    const note = screen
+      .getByRole("status")
+      .querySelector<HTMLElement>(".trust-review-note")!;
+    const status = note.firstElementChild as HTMLElement;
     // Every wording is laid in the note's one cell, the unsaid ones hidden.
     const room = () =>
       [...note.querySelectorAll("[aria-hidden]")].map((one) => one.textContent);
@@ -175,7 +179,7 @@ describe("the trust question", () => {
   it("trusts everything under a folder above, and shows which row that covers", () => {
     const onTrust = vi.fn();
     render(
-      <TrustReviewSheet
+      <TrustReview
         review={{
           batchId: "b2",
           entries: [
@@ -220,11 +224,7 @@ describe("the trust question", () => {
   it("cancels on Escape and on the Cancel button", () => {
     const onCancel = vi.fn();
     render(
-      <TrustReviewSheet
-        review={review}
-        onTrust={vi.fn()}
-        onCancel={onCancel}
-      />,
+      <TrustReview review={review} onTrust={vi.fn()} onCancel={onCancel} />,
     );
     fireEvent.keyDown(rows()[0]!, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
@@ -235,11 +235,11 @@ describe("the trust question", () => {
     const onTrust = vi.fn();
     const first: TrustReviewWire = { ...review, entries: [review.entries[0]!] };
     const { rerender } = render(
-      <TrustReviewSheet review={first} onTrust={onTrust} onCancel={vi.fn()} />,
+      <TrustReview review={first} onTrust={onTrust} onCancel={vi.fn()} />,
     );
     fireEvent.click(rows()[0]!);
     rerender(
-      <TrustReviewSheet review={review} onTrust={onTrust} onCancel={vi.fn()} />,
+      <TrustReview review={review} onTrust={onTrust} onCancel={vi.fn()} />,
     );
     expect(rows()[0]).toBeChecked();
     expect(rows()[1]).not.toBeChecked();

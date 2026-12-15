@@ -9,7 +9,11 @@
 
 import { existsSync } from "node:fs";
 import type { Config } from "../../model/config.js";
-import { manifestRefusal, otherApi } from "../../ipc/extensionManifest.js";
+import {
+	EXTENSION_API_VERSION,
+	manifestRefusal,
+	otherApi,
+} from "../../ipc/extensionManifest.js";
 import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
 import {
 	extensionMismatch,
@@ -20,6 +24,7 @@ import {
 import { approvedFor, asked, asks } from "./approval.js";
 import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
 import {
+	InstallRefused,
 	installExtension,
 	readInstalledManifest,
 	versionDirectory,
@@ -185,9 +190,10 @@ export class ExtensionService {
 			return {
 				...base,
 				// Installing the same version again would not mend another API.
-				state:
-					otherApi(manifest.problems) === undefined ? "damaged" : "other-api",
-				problems: [manifestRefusal(manifest.problems)],
+				state: apiState(otherApi(manifest.problems)?.api),
+				problems: [
+					manifestRefusal(manifest.problems, `${repository} ${config.version}`),
+				],
 			};
 		}
 		const checked = manifest.manifest;
@@ -198,9 +204,6 @@ export class ExtensionService {
 			title: checked.title,
 			asks: asks(checked),
 			activation: checked.activation,
-			...(checked.page === undefined
-				? {}
-				: { pagePlacement: checked.page.placement }),
 			problems: checkExtensionConfig(checked, config).map(
 				(problem) => `${problem.path}: ${problem.message}`,
 			),
@@ -304,8 +307,9 @@ export class ExtensionService {
 			versionDirectory(this.#options.root, repository, tag, locked.sha256),
 		);
 		if (!manifest.ok) {
-			throw new Error(
-				`${repository} ${tag} cannot be allowed: ${manifestRefusal(manifest.problems)}`,
+			throw new InstallRefused(
+				manifestRefusal(manifest.problems, `${repository} ${tag}`),
+				"invalid",
 			);
 		}
 		lock.recordApproval(repository, asked(manifest.manifest));
@@ -349,4 +353,15 @@ export function checkExtensionsAtStart(
 		`not as the settings declare: ${mismatched.join(", ")}; Settings ▸ Extensions is opened`,
 	);
 	open();
+}
+
+/**
+ * A version whose manifest does not read: written for an older extension
+ * API, for a newer one, or broken.
+ */
+function apiState(
+	api: number | undefined,
+): "older-api" | "newer-api" | "damaged" {
+	if (api === undefined) return "damaged";
+	return api < EXTENSION_API_VERSION ? "older-api" : "newer-api";
 }

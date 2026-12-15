@@ -65,9 +65,15 @@ function placeOf(
 ): Place {
   const rect = element.getBoundingClientRect();
   const moved = translation(element);
+  // A container drawn scaled (the plan fitted to its pane) measures in the
+  // window's pixels what it lays out, and what a transform moves, in its own.
+  const scale =
+    container.offsetWidth > 0 && box.width > 0
+      ? box.width / container.offsetWidth
+      : 1;
   return {
-    x: rect.left - moved.x - box.left + container.scrollLeft,
-    y: rect.top - moved.y - box.top + container.scrollTop,
+    x: (rect.left - box.left) / scale - moved.x + container.scrollLeft,
+    y: (rect.top - box.top) / scale - moved.y + container.scrollTop,
   };
 }
 
@@ -92,9 +98,14 @@ export function useGlide(
      * words it crosses stay readable. Absent: nothing dips.
      */
     readonly dimBeyond?: number;
+    /**
+     * How what arrives arrives: rising (a row, a card: the default) or
+     * growing from `--motion-scale-in` in its place (a tab).
+     */
+    readonly arrival?: "rise" | "scale";
   } = {},
 ): void {
-  const { cause, dimBeyond } = options;
+  const { cause, dimBeyond, arrival: arrives } = options;
   const places = useRef<Map<string, Place> | undefined>(undefined);
   const lastCause = useRef(cause);
   const glides = useRef(new WeakMap<HTMLElement, Animation>());
@@ -193,7 +204,13 @@ export function useGlide(
     for (const item of arrivals) {
       const arrival = item.animate(
         [
-          { opacity: 0, transform: `translateY(${ARRIVE_RISE_PX}px)` },
+          {
+            opacity: 0,
+            transform:
+              arrives === "scale"
+                ? "scale(var(--motion-scale-in))"
+                : `translateY(${ARRIVE_RISE_PX}px)`,
+          },
           { opacity: 1, transform: "none" },
         ],
         {
@@ -209,7 +226,7 @@ export function useGlide(
       };
     }
     places.current = now;
-  }, [container, selector, revision, cause, dimBeyond]);
+  }, [container, selector, revision, cause, dimBeyond, arrives]);
 }
 
 function measure(

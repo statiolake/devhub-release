@@ -11,10 +11,9 @@
  * - **An action** is a closure kept here, in the page: main holds only its
  *   words, and tells the page when one is pressed (`act`), by the notice's
  *   handle (its key, or one of its own for an event).
- * - **One with buttons waits on the person** — a question (unsaved changes
- *   on a close), or a fact with its remedies (a conflict, a file gone, a
- *   write or a read that failed) — so its toast `stays` until it is
- *   answered, resolved or put away; one without times out as any other.
+ * - **How long one is on screen** is the board's, as for every notice
+ *   (`main/shell/noticeBoard.ts`): one with buttons leaves by its time
+ *   too, and is answered from the notification history after.
  */
 
 import type { EditorNoticeWire } from "../../ipc/contract";
@@ -32,8 +31,16 @@ export interface EditorNotice {
   /** The fact is the document's, said alike by every Editor (`EditorNoticeWire.shared`). */
   readonly shared?: boolean;
   readonly summary: string;
+  /** Why, and what to do, in the person's terms. */
   readonly detail?: string;
+  /** The program's own words (an exception's, a server's): never drawn, journaled and copied. */
+  readonly technical?: string;
   readonly actions?: readonly EditorNoticeAction[];
+  /**
+   * An error when absent. `info`: nothing failed (an answer asked for, a
+   * result not on screen, a question with its answer).
+   */
+  readonly level?: "info";
 }
 
 /** How many events' buttons are kept: an old event's press is no longer heard. */
@@ -72,9 +79,13 @@ export class EditorNotices {
       ...(notice.shared === true ? { shared: true } : {}),
       summary: notice.summary,
       ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+      ...(notice.technical === undefined
+        ? {}
+        : { technical: notice.technical }),
+      ...(notice.level === undefined ? {} : { level: notice.level }),
       ...(actions.length === 0 || handle === undefined
         ? {}
-        : { actions: actions.map((one) => one.label), handle, stays: true }),
+        : { actions: actions.map((one) => one.label), handle }),
     });
   }
 

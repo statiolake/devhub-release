@@ -28,83 +28,58 @@ computation was off by one something else broke:
 
 ## The rule
 
-1. **Every surface is a layer, an element of its own**: each tmux pane,
-   popup, prompt, menu, chooser, tab strip and border. It clips with
+1. **Every surface is a layer, an element of its own**: each terminal,
+   page, popup, menu, tab strip and border. It clips with
    `overflow: hidden`, scrolls by `transform`, and has an explicit z-order.
 2. **Cell text is drawn only into its leaf's own canvas**, which is opaque,
    and every leaf is sized and placed on whole device pixels.
 3. **Chrome is never painted into a cell canvas** — borders, outlines,
    badges, tabs — so a scroll or a grid redraw cannot touch it.
-4. **Overlays stack by declared z-order** (prompts, menus, popups,
-   choosers). Nothing hides or clears another layer to make room.
+4. **Overlays stack by declared z-order** (a notice, the cursor, the
+   preedit, the surface's state). Nothing hides or clears another layer to make room.
 5. **A layer's colours come from its own data**, never from sampling its
    neighbours.
 
 What follows the rule in code:
 
 - `GridPainter.level(z)` (`grid/painter.ts`): one stacking element per
-  `GridBox.z` (`grid/state.ts`). Inside a level its parts stack by
-  `PART_Z` — a pane's ground (out to the borders beside it), a picture
-  under the grids (a pane's last picture as it leaves, `controlMotion.ts`),
-  then the grids (a canvas, or a grid's scroll port holding canvas over
-  ghost) — never by which element was appended last. A guard test fails
-  on `prepend` or `lastElementChild` in `painter.ts`.
-- The control surface's order is one table, in tmux's order
-  (`control/stacking.ts` `CONTROL_Z`), as CSS custom properties on the
-  surface (`--control-z-*`) and as the painter's levels: the panes and
-  what is on them, a pane's modes (the chooser and its preview,
-  `display-panes`), a popup (frame, grid, its cursor), a menu, then the
-  prompt — tmux's status line, which no popup or menu covers — and its
-  completion menu. A guard test holds the order and fails on a numeric
-  z-index in the surface's CSS. A prompt raised from a popup's shell is
-  drawn over the popup and typed into while the popup stays open.
-- Panes and boundaries (`grid/borders.ts` `borders`, `rowBleed`; the
-  painter's `placeGrounds` and `setGridReach`; the lines in
-  `ControlTerminalSurface.tsx`): tmux keeps a cell between panes, and a TUI
-  can only draw a `│` or `─` in it; a GUI shows two regions meeting at an
-  edge (VS Code's editor groups, Zed's panes). So:
-  - **Each pane's ground goes on to the line.** The border cell is split
-    exactly in half, on device pixels, so panes split across and down line
-    up. Each of a pane's rows goes on in the ground of its edge cell
-    (`setGridReach`); its ground is the pane's default background.
-  - **One hairline on the shared edge.** One element per line, over the
-    panes (`CONTROL_Z.borders`), traced over the border cells (`borders`):
-    lines join at a T and cross at a +, so no junction has a gap. It is
-    one CSS pixel on whole device pixels, centred on the border cell; the
-    active pane's (and synchronized panes') outline is that stretch of it
-    recoloured and two pixels thick (dashed for the synced), so it too
-    sits where the panes meet. tmux's border cells are not drawn. A zoomed
-    pane has no boundary.
-  - Everything from tmux's layout, never from what is drawn in the
-    borders; nothing a pane scrolls or redraws touches the lines. While
-    panes move each draws the lines on its own edges
-    (`docs/pane-motion.md`); the shared ones are placed again at rest.
-- Every grid is an opaque canvas (`alpha: false`), tmux popups and the
-  chooser's preview included: their text is set as the panes' is, with
+  `GridBox.z` (`grid/state.ts`). Inside a level the grids stack by
+  `PART_Z` (a canvas, or a grid's scroll port holding canvas over ghost),
+  never by which element was appended last. A guard test fails on
+  `prepend` or `lastElementChild` in `painter.ts`.
+- The terminal surface's order is one table (`control/stacking.ts`
+  `CONTROL_Z`), as CSS custom properties on the surface (`--control-z-*`)
+  and as the painter's levels: the terminal's grid, a notice over it, the
+  cursor, the IME's preedit, then the surface's state (a failure, a
+  restart). A guard test holds the order and fails on a numeric z-index in
+  the surface's CSS.
+- Panes and boundaries are the layout's (`docs/decisions/layout.md`): a
+  terminal surface draws one terminal, and the splits and tabs around it
+  are DevHub's own elements, never cells. (The surface used to draw tmux's
+  panes, with each pane's ground carried on to a hairline over tmux's
+  border cells; that went with tmux's layout in Step 3.)
+- Every grid is an opaque canvas (`alpha: false`): its text is set with
   subpixel smoothing on macOS. The scroll ghost holds a copy of an opaque
   canvas's pixels, already rasterised, so no text is set on it.
 - The cursor (`grid/cursorInk.ts`): a shape over the text, never a carrier
   of it. Its element holds its ground and its _ink_, an opaque canvas of
   the grid's own cells around it painted by the grid's painter in the
   cursor's colours (`paintCursorInk`), placed on those cells inside the
-  cursor and cut by its shape. What moves the text moves the ink: copy
-  mode's glide (the canvas's `translateY(-off)`), a pane's motion group;
-  what moves the cursor alone — its glide — is undone for the ink by the
+  cursor and cut by its shape. What moves the text moves the ink: a scroll's
+  glide (the canvas's `translateY(-off)`); what moves the cursor alone — its glide — is undone for the ink by the
   opposite `translate` on the same clock. Only transforms move, and at
   rest the ink is on the grid's device pixels, so the cursor's text is the
   grid's to the pixel.
-- A pane's selections and its hovered link (copy mode's, and DevHub's own,
-  `docs/terminal-mode.md`, "The mouse"): not a layer at all. They are
-  highlights of the pane's own cells (`setMarks`, `paneGrids.ts`: the
+- A terminal's selection and its hovered link (`docs/terminal-mode.md`,
+  "The mouse"): not a layer at all. They are highlights of the terminal's
+  own cells (`setMarks`, `terminalView.ts`: the
   cell's look on the selection colour, or underlined), painted by the
   grid's painter with its text, so they are cell-aligned, crisp and move
   with whatever moves the grid; no element sits over the text.
-- Positions: the hairlines' and outlines' edges and the panes' grounds are
-  snapped with `Math.round(v × dpr) / dpr`, so a 2 px outline on a
-  16.5 px cell at 2× is 4 device pixels, not 3 or 5. Canvases and scroll
-  offsets (`grid/scrollGlide.ts`) are on whole device pixels.
-- Each pane and popup has its own canvas; the ghost copies only from its
-  own canvas, inside its text area.
+- Positions: canvases and scroll offsets (`grid/scrollGlide.ts`) are on
+  whole device pixels.
+- Each terminal has its own canvas; the ghost copies only from its own
+  canvas, inside its text area.
 
 ## One stacking order
 

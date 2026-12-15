@@ -30,7 +30,11 @@ import { LocalRuntime } from "../../runtime/local.js";
 import { CACHE_KEEP_OFF, type CacheKeepSettings } from "./cacheKeeper.js";
 import { CodexAdapter } from "./codex/adapter.js";
 import { AgentConversation, SLEEP_MARK, hostOn } from "./conversation.js";
-import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	reapHostGroups,
+	spawnHostGroup,
+	noHostInPlace,
+} from "./hostGroups.testKit.js";
 import {
 	identifyFromFile,
 	identifyStartedBy,
@@ -158,8 +162,10 @@ function follow(
 	settings: CacheKeepSettings,
 ): AgentConversation {
 	const conversation = new AgentConversation(
-		hostOn(new HostLink(new LocalRuntime(), at.directory), (session) =>
-			guiAgentCli(profile(at.children), { env: {} }, session),
+		hostOn(
+			new HostLink(new LocalRuntime(), at.directory),
+			(session) => guiAgentCli(profile(at.children), { env: {} }, session),
+			noHostInPlace,
 		),
 		new CodexAdapter({
 			clientVersion: "0.1.0",

@@ -396,7 +396,7 @@ describe("AppController and terminal agents", () => {
 				summary: expect.stringContaining(
 					"オーケストレーターの管理下に戻す処理",
 				) as unknown,
-				detail: "refused",
+				technical: "refused",
 			}),
 		]);
 		done();

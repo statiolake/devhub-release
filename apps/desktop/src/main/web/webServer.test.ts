@@ -60,7 +60,7 @@ beforeEach(() => {
 	sessions = new WebSessions(webSessionsPath(dir));
 	asked.length = 0;
 	worked.length = 0;
-	sideAsked.length = 0;
+	pageHostAsked.length = 0;
 	drafts.length = 0;
 });
 
@@ -81,15 +81,15 @@ async function signIn(base: string): Promise<Response> {
 }
 
 const snapshot = { revision: 3, workspaces: [] };
-const sideAsked: unknown[][] = [];
+const pageHostAsked: unknown[][] = [];
 const drafts: [string, number[]][] = [];
 const browsers: WebBrowserTargets = {
 	browser: (workspaceId) => {
-		sideAsked.push(["browser", workspaceId]);
+		pageHostAsked.push(["browser", workspaceId]);
 		return { mode: "off", tabs: [] } as never;
 	},
 	browserMode: (workspaceId, mode) => {
-		sideAsked.push(["browserMode", workspaceId, mode]);
+		pageHostAsked.push(["browserMode", workspaceId, mode]);
 		return Promise.resolve();
 	},
 };
@@ -518,7 +518,7 @@ describe("a Workspace's browser from a phone", () => {
 		expect((await call(base, "browser.get", [])).status).toBe(400);
 		// Nothing else of the browser: no navigation, no tabs opened.
 		expect((await call(base, "browser.navigate", ["W", "x"])).status).toBe(403);
-		expect(sideAsked).toEqual([
+		expect(pageHostAsked).toEqual([
 			["browser", "W"],
 			["browserMode", "W", "secret"],
 			["browserMode", "W", "off"],

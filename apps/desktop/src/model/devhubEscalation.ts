@@ -122,6 +122,71 @@ export function transcriptSection(who: string, text: string): string {
   ].join("\n");
 }
 
+/** The most of one call an account line keeps. */
+export const ACCOUNT_CALL_CHARS = 300;
+
+/**
+ * What an agent did after the message at `asked`, to the end of its
+ * conversation as read (`entries`): the account a report raised when a
+ * ladder ran out carries for each agent it told (`lastWordsSection`,
+ * statiolake/devhub#253). Every top-level entry after the message, in
+ * order: what it was told since (`[user]` — a leader's instruction to a
+ * member is part of what happened), its words (`[assistant]`), each call
+ * it made on one line with how it went (`[tool]`: an agent acts through
+ * its calls, so words alone do not say what it did), and a failure
+ * (`[error]`, `[turn failed]`). Never cut at the next message: the account
+ * runs to the moment it is read. Undefined: nothing after the message.
+ */
+export function accountAfter(
+  entries: readonly TranscriptEntry[],
+  asked: number,
+): string | undefined {
+  const lines = entries.slice(asked + 1).flatMap((one): string[] => {
+    if ("parent" in one && one.parent !== null) return [];
+    switch (one.kind) {
+      case "user":
+        return one.text.trim() === "" ? [] : [`[user] ${one.text.trim()}`];
+      case "command":
+        return one.line === undefined ? [] : [`[user] ${one.line.trim()}`];
+      case "assistant": {
+        const text = one.blocks
+          .flatMap((block) =>
+            block.kind === "text" ? [block.markdown.trim()] : [],
+          )
+          .filter((each) => each !== "")
+          .join("\n");
+        return text === "" ? [] : [`[assistant] ${text}`];
+      }
+      case "tool": {
+        const input = isJsonObject(one.input) ? one.input : {};
+        const call = (
+          typeof input["command"] === "string" ? input["command"] : one.title
+        )
+          .trim()
+          .replace(/\s+/gu, " ");
+        const failure =
+          one.status === "failed"
+            ? `: ${firstLine(toolErrorText(one) ?? "")}`.replace(/: $/u, "")
+            : "";
+        return [
+          `[tool] ${call.length > ACCOUNT_CALL_CHARS ? `${call.slice(0, ACCOUNT_CALL_CHARS)}…` : call} (${one.status}${failure})`,
+        ];
+      }
+      case "notice":
+        return one.level === "error" ? [`[error] ${firstLine(one.text)}`] : [];
+      case "turn-end":
+        return one.outcome === "failed"
+          ? [`[turn failed] ${firstLine(one.detail ?? "")}`.trimEnd()]
+          : [];
+      default:
+        return [];
+    }
+  });
+  return lines.length === 0
+    ? undefined
+    : lines.map((line) => line.slice(0, EXCERPT_LINE_CHARS)).join("\n");
+}
+
 /** How many of the latest entries a member's activity excerpt reads. */
 export const ACTIVITY_ENTRIES = 30;
 /** The most of one tool's command or output an activity line keeps. */
