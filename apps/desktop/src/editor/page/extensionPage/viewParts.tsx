@@ -37,14 +37,14 @@ import type { EditorThemeWire } from "../../../ipc/contract";
 import { readKey } from "../../monaco/keys";
 import { languageForPath } from "../../monaco/languageConfig";
 import { monaco } from "../../monaco/load";
-import { editorOptions } from "../../monaco/options";
+import { editorOptions, fontOptions } from "../../monaco/options";
 import {
   subscribeEditorTheme,
   THEME_NAME,
   wornEditorTheme,
 } from "../../monaco/theme";
 import { MarkdownView } from "./Display";
-import { keyLabels } from "./keyLabel";
+import { displayKeys } from "../../../model/keyNotation";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 import type { ViewKeys } from "./viewKeys";
@@ -109,8 +109,7 @@ export function viewOptions(
     domReadOnly: true,
     readOnlyMessage: { value: "" },
     theme: THEME_NAME,
-    fontFamily: theme.fontFamily,
-    fontSize: theme.fontSize,
+    ...fontOptions(theme),
     folding: false,
     wordWrap: "off",
     lineNumbers,
@@ -378,7 +377,7 @@ function ActionButton({
       title={
         action.key === undefined
           ? undefined
-          : `${action.label} (${keyLabels(action.key).join(" ")})`
+          : `${action.label} (${displayKeys(action.key)})`
       }
       onClick={onPress}
     >

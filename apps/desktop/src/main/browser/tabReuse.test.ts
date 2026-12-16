@@ -208,6 +208,7 @@ function browser(
 			history: () => undefined,
 			personInput: () => undefined,
 			touched: () => undefined,
+			operator: () => undefined,
 			zoomFor: () => 1,
 			zoomStep: () => undefined,
 			files: NO_FILES,

@@ -91,6 +91,7 @@ const MAIN_MEMBERS = [
   "workspace.settings.get",
   "workspace.settings.set",
   "agents.beside",
+  "agents.list",
   "agents.send",
   "links.open",
   "workspace.editor.open",

@@ -1,8 +1,8 @@
 /**
  * Which key, button or swipe is Back or Forward, and on which surface.
  *
- * The surface is half the rule: over a browser's page every one of these
- * belongs to the page, and over the Editor its keys are its own.
+ * From the keyboard they are only after the prefix: every key without it is
+ * the page's. The surface decides whose history the pointer's gestures walk.
  */
 
 import { describe, expect, it } from "vitest";
@@ -74,46 +74,67 @@ function stroke(key: string, overrides: Partial<KeyStroke> = {}): KeyStroke {
 }
 
 describe("Back and Forward's keys", () => {
-	it("are Cmd+[ and Cmd+] on the window's ground, the Sidebar, the Agents, the conversations and a terminal", () => {
-		for (const name of [
-			"shell",
-			"sidebar",
-			"agents",
-			"conversations",
-			"terminal",
-		] as const) {
-			expect(historyDirectionFor(region(name), stroke("["))).toBe("back");
-			expect(historyDirectionFor(region(name), stroke("]"))).toBe("forward");
+	const ALL_REGIONS = [
+		"shell",
+		"sidebar",
+		"agents",
+		"conversations",
+		"terminal",
+		"pageHost",
+		"editor",
+		"modal",
+	] as const;
+
+	it("are Cmd+Q , and Cmd+Q . wherever the keyboard is", () => {
+		const keymap = new MainKeymap([], "mac");
+		for (const surface of [...ALL_REGIONS.map(region), PAGE]) {
+			const back = keymap.lookup(["<D-q>", ","], regionOf(surface));
+			const forward = keymap.lookup(["<D-q>", "."], regionOf(surface));
+			expect(back.kind === "binding" && back.binding.command).toBe(
+				"navigate_back",
+			);
+			expect(forward.kind === "binding" && forward.binding.command).toBe(
+				"navigate_forward",
+			);
 		}
 	});
 
-	it("are nothing in the Editor or a page host's chrome, whose keys are their own, nor on a page", () => {
-		for (const surface of [region("editor"), region("pageHost"), PAGE]) {
-			expect(historyDirectionFor(surface, stroke("["))).toBeUndefined();
+	it("take no key without the prefix: Cmd+[ and Cmd+] are the page's, in every region, on every platform", () => {
+		for (const platform of ["darwin", "linux"] as const)
+			for (const surface of [...ALL_REGIONS.map(region), PAGE]) {
+				expect(
+					historyDirectionFor(surface, stroke("["), platform),
+				).toBeUndefined();
+				expect(
+					historyDirectionFor(surface, stroke("]"), platform),
+				).toBeUndefined();
+			}
+	});
+
+	it("take no Alt+Left or Alt+Right either: they are a shell's and a text field's word motion", () => {
+		const alt = (code: string): KeyStroke => ({
+			key: code,
+			code,
+			command: false,
+			shift: false,
+			option: true,
+			control: false,
+			isAutoRepeat: false,
+		});
+		for (const platform of ["darwin", "linux"] as const)
+			for (const surface of [...ALL_REGIONS.map(region), PAGE]) {
+				expect(
+					historyDirectionFor(surface, alt("ArrowLeft"), platform),
+				).toBeUndefined();
+				expect(
+					historyDirectionFor(surface, alt("ArrowRight"), platform),
+				).toBeUndefined();
+			}
+	});
+
+	it("leave the Editor, a page host's chrome and a page out of the window's history", () => {
+		for (const surface of [region("editor"), region("pageHost"), PAGE])
 			expect(isAppHistorySurface(surface)).toBe(false);
-		}
-	});
-
-	it("are nothing in a question, which holds the keyboard", () => {
-		expect(historyDirectionFor(region("modal"), stroke("["))).toBeUndefined();
-	});
-
-	it("match the modifiers exactly", () => {
-		const url = region("agents");
-		// Shift with the bracket key is the brace, as Electron reports it.
-		expect(
-			historyDirectionFor(url, stroke("{", { shift: true })),
-		).toBeUndefined();
-		// Option with it types its own character on a Mac (“), as Electron reports it.
-		expect(
-			historyDirectionFor(
-				url,
-				stroke("\u201c", { option: true, code: "BracketLeft" }),
-			),
-		).toBeUndefined();
-		expect(
-			historyDirectionFor(url, stroke("[", { command: false })),
-		).toBeUndefined();
 	});
 });
 
@@ -161,65 +182,6 @@ describe("where input makes a place for Back and Forward", () => {
 	});
 });
 
-describe("Alt+Left and Alt+Right off the Mac", () => {
-	const alt = (
-		code: string,
-		overrides: Partial<KeyStroke> = {},
-	): KeyStroke => ({
-		key: code,
-		code,
-		command: false,
-		shift: false,
-		option: true,
-		control: false,
-		isAutoRepeat: false,
-		...overrides,
-	});
-
-	it("are Back and Forward everywhere in the document but a terminal", () => {
-		for (const name of [
-			"shell",
-			"sidebar",
-			"agents",
-			"conversations",
-		] as const) {
-			const url = region(name);
-			expect(historyDirectionFor(url, alt("ArrowLeft"), "linux")).toBe("back");
-			expect(historyDirectionFor(url, alt("ArrowRight"), "linux")).toBe(
-				"forward",
-			);
-		}
-	});
-
-	it("are left to a terminal, where they are the shell's word motion", () => {
-		expect(
-			historyDirectionFor(region("terminal"), alt("ArrowLeft"), "linux"),
-		).toBeUndefined();
-	});
-
-	it("are a text motion on the Mac, and only Alt alone is Back", () => {
-		const url = region("shell");
-		expect(
-			historyDirectionFor(url, alt("ArrowLeft"), "darwin"),
-		).toBeUndefined();
-		expect(
-			historyDirectionFor(url, alt("ArrowLeft", { shift: true }), "linux"),
-		).toBeUndefined();
-		expect(
-			historyDirectionFor(url, alt("ArrowLeft", { control: true }), "linux"),
-		).toBeUndefined();
-		expect(
-			historyDirectionFor(PAGE, alt("ArrowLeft"), "linux"),
-		).toBeUndefined();
-	});
-
-	it("keep Cmd+[ (Super+[) off the Mac too", () => {
-		expect(historyDirectionFor(region("sidebar"), stroke("["), "linux")).toBe(
-			"back",
-		);
-	});
-});
-
 describe("whose history Back and Forward walk", () => {
 	it("a browser tab's page and its pane's chrome: the page's; the app's regions: the window's; the rest: no one's", () => {
 		expect(historyOwner({ url: "https://example.com/a" })).toBe("page");
@@ -240,20 +202,5 @@ describe("whose history Back and Forward walk", () => {
 		);
 		expect(historyOwner({ url: "devtools://devtools/x" })).toBe(undefined);
 		expect(historyOwner({ url: "about:blank" })).toBe(undefined);
-	});
-
-	it("the table's Back in a browser pane's chrome is not the window's: the bracket is left to the page's history", () => {
-		const bracket = {
-			key: "[",
-			code: "BracketLeft",
-			command: true,
-			control: false,
-			option: false,
-			shift: false,
-		} as KeyStroke;
-		expect(historyDirectionFor({ region: "pageHost" }, bracket)).toBe(
-			undefined,
-		);
-		expect(historyDirectionFor({ region: "shell" }, bracket)).toBe("back");
 	});
 });

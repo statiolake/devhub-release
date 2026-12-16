@@ -15,6 +15,7 @@
 
 import {
 	interruptsNothing,
+	type AgentProfile,
 	type AgentControlState,
 	type AgentFailureCode,
 	type AgentId,
@@ -66,17 +67,26 @@ export async function stopAsTheRowDoes(
 	return { busy, retried: false };
 }
 
-/** Restart Session, which the row menu offers a running Agent only. */
+/**
+ * Restart Session, which the row menu offers a running Agent only; with
+ * `profile`, the switch of profile, which is the same restart from another
+ * profile of the same CLI (`restart_agent`'s `profile`).
+ */
 export async function restartAsTheMenuDoes(
 	agent: ActedAgent,
 	dispatch: Dispatch,
+	profile?: AgentProfile,
 ): Promise<{ readonly busy: boolean }> {
 	if (agent.controlState.kind !== "running")
 		throw new Error(
 			`${agent.displayName} is ${agent.controlState.kind === "stopping" ? "stopping" : "not running: its Stop failed"}, and only a running agent's session can be restarted.`,
 		);
 	const busy = !interruptsNothing(agent);
-	const outcome = await dispatch({ type: "restart_agent", agentId: agent.id });
+	const outcome = await dispatch(
+		profile === undefined
+			? { type: "restart_agent", agentId: agent.id }
+			: { type: "restart_agent", agentId: agent.id, profile },
+	);
 	if (outcome.kind === "confirmation_required")
 		await dispatch({
 			type: "confirm_restart_agent",

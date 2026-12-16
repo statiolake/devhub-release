@@ -215,7 +215,7 @@ describe("the phone's bridge", () => {
     ]);
   });
 
-  it("draws a row's menu on the page, and stops the browser by switching it off", async () => {
+  it("draws a row's menu on the page, and sets a Workspace's switches by the window's call", async () => {
     const { bridge, calls, menus } = fixture();
     const request = {
       items: [{ id: "copy", label: "Copy" }],
@@ -223,11 +223,11 @@ describe("the phone's bridge", () => {
     };
     expect(await bridge.showContextMenu(request)).toBe("copy");
     expect(menus).toEqual([request]);
-    await bridge.web.setBrowserMode("W", "secret");
-    await bridge.web.stopBrowser("W");
+    await bridge.setAgentAccess("W", { browser: "off" });
+    await bridge.setAgentAccess("W", { terminal: "text" });
     expect(calls.map((each) => [each.name, ...each.args])).toEqual([
-      ["browser.setMode", "W", "secret"],
-      ["browser.setMode", "W", "off"],
+      ["setAgentAccess", "W", { browser: "off" }],
+      ["setAgentAccess", "W", { terminal: "text" }],
     ]);
   });
 

@@ -144,7 +144,8 @@ orders events; do not draw conclusions about those.
 
 A puppet is a profile (`[[agent_profiles]]` with `command =` the puppet) and
 the Orchestrator's purposes (`[orchestrator.purposes]`, `quick_text`,
-`solver`, …) pointed at it. The Orchestrator itself (its main leader and every
+`gate_checker`, …) pointed at it; the leader puppet names it (`--profile`)
+for the members it starts. The Orchestrator itself (its main leader and every
 leader turn: forks, screening) runs the **first** Claude profile's command,
 which is the harness's own `fake`: `launch.mjs --puppet` points that profile
 at the puppet, so the leader is a puppet too. Screening is a leader turn

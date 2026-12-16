@@ -45,7 +45,7 @@ describe("a pull request's base", () => {
       ),
     ).querySelector<HTMLElement>(".mac-item-link")!;
     expect([...link.children].map((one) => one.className).slice(-2)).toEqual([
-      "mac-item-link-title",
+      "mac-item-link-title mac-item-link-label",
       "orchestrator-item-base",
     ]);
     expect(link.lastElementChild).toHaveTextContent(/^→ develop$/u);

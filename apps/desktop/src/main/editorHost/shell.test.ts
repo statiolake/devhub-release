@@ -86,7 +86,8 @@ describe("the Editor's shell", () => {
 		expect(seen[0].argv).toEqual(shellArgv("sort; rm 'x y'"));
 		expect(seen[0].argv.at(-1)).toBe("sort; rm 'x y'");
 		expect(seen[0].cwd).toBe("/ws");
-		expect(seen[0].env).toEqual({ PATH: "/machine/bin" });
+		// None named: the runtime runs it in the machine's own environment.
+		expect(seen[0].env).toBeUndefined();
 		expect(seen[0].stdin?.toString()).toBe("b\na\n");
 	});
 
@@ -129,7 +130,8 @@ describe("the Editor's shell", () => {
 		});
 		expect(onMachine).toEqual([]);
 		expect(inContainer[0].cwd).toBe("/workspaces/api");
-		expect(inContainer[0].env).toEqual({ PATH: "/container/bin" });
+		// None named: the container's own (its login environment).
+		expect(inContainer[0].env).toBeUndefined();
 		expect(inContainer[0].argv).toEqual(
 			shellArgv("cat /workspaces/api/src/a.rs x"),
 		);

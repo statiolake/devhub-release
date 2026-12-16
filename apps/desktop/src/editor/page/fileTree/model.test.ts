@@ -3,9 +3,13 @@ import type { Key } from "../../core/types";
 import {
   createTarget,
   cursorIndex,
+  dropFolder,
+  dropMoves,
+  findRow,
   initialTree,
   renamed,
   reveal,
+  rowSearchCount,
   shownDirectories,
   sortEntries,
   treeKey,
@@ -101,9 +105,22 @@ describe("the file tree's rows", () => {
     expect(shownDirectories(s)).toEqual(["/w", "/w/src", "/w/src/lib"]);
   });
 
-  it("filters files by name, case aside, and keeps the directories", () => {
-    const s = { ...tree(), filter: "B1" };
-    expect(shown(s)).toEqual(["docs/", "src/", "b10.txt"]);
+  it("finds a row by its name with the Editor's search, and hides none", () => {
+    const s = tree();
+    const rows = treeRows(s);
+    const search = {
+      pattern: "b1",
+      backwards: false,
+      matchCase: false,
+      wrap: true,
+    };
+    const at = findRow(rows, search, 0, false, true);
+    expect(at === undefined ? undefined : rows[at]?.name).toBe("b10.txt");
+    expect(rowSearchCount(rows, search, at ?? -1)).toMatchObject({
+      kind: "count",
+      index: 1,
+    });
+    expect(shown(s)).toContain("b9.txt");
   });
 });
 
@@ -199,11 +216,17 @@ describe("the file tree's keys", () => {
     expect(keys(s, "R").effects).toEqual([
       { type: "list", directories: ["/w", "/w/src"] },
     ]);
-    expect(keys(s, "/").effects).toEqual([{ type: "filter" }]);
+    expect(keys(s, "/").effects).toEqual([
+      { type: "search", backwards: false },
+    ]);
     expect(keys(s, "q").effects).toEqual([{ type: "close" }]);
-    // `<C-b>` is no key of the tree's: DevHub's `<D-q>b` hides it.
+    // `<C-b>` is no key of the tree's: DevHub's `<D-b>` hides it.
     expect(keys(s, "<C-b>").effects).not.toContainEqual({ type: "close" });
-    expect(keys({ ...s, filter: "x" }, "<Esc>").state.filter).toBe("");
+    const searching = {
+      ...s,
+      search: { pattern: "x", backwards: false, matchCase: true, wrap: true },
+    };
+    expect(keys(searching, "<Esc>").state.search).toBeUndefined();
   });
 
   it("leaves CTRL-W to the window it is drawn in: not a key of its own, anything unknown beeps", () => {
@@ -241,6 +264,62 @@ describe("the file tree after a change", () => {
     expect(r.state.cursor).toBe("/w/a/b/c.txt");
     expect(r.effects).toEqual([
       { type: "list", directories: ["/w/a/b", "/w/a"] },
+    ]);
+  });
+});
+
+describe("a drop on the tree (#324)", () => {
+  it("lands in a folder row, a file row's folder, or the root below the rows", () => {
+    const s = tree();
+    expect(dropFolder(s, "/w/src")).toBe("/w/src");
+    expect(dropFolder(s, "/w/README.md")).toBe("/w");
+    expect(dropFolder(s, undefined)).toBe("/w");
+  });
+
+  it("moves into another folder, stays in its own, and never into itself", () => {
+    const s = tree();
+    expect(
+      dropMoves(
+        s,
+        ["/w/README.md", "/w/src/a.ts", "/w/src"],
+        "/w/docs",
+        "move",
+      ),
+    ).toEqual([
+      { kind: "go", from: "/w/README.md", to: "/w/docs/README.md" },
+      { kind: "go", from: "/w/src/a.ts", to: "/w/docs/a.ts" },
+      { kind: "go", from: "/w/src", to: "/w/docs/src" },
+    ]);
+    expect(dropMoves(s, ["/w/src/a.ts"], "/w/src", "move")).toEqual([
+      { kind: "stay", from: "/w/src/a.ts" },
+    ]);
+    expect(dropMoves(s, ["/w/src"], "/w/src/lib", "move")).toEqual([
+      {
+        kind: "refused",
+        from: "/w/src",
+        why: "src をそれ自身の中に移動することはできません",
+      },
+    ]);
+  });
+
+  it("refuses a name the folder has, never overwriting it, a copy into its own folder too", () => {
+    const s = tree();
+    expect(
+      dropMoves(s, ["/w/src/lib/x.ts", "/Users/me/a.ts"], "/w/src", "copy"),
+    ).toEqual([
+      { kind: "go", from: "/w/src/lib/x.ts", to: "/w/src/x.ts" },
+      {
+        kind: "refused",
+        from: "/Users/me/a.ts",
+        why: "src に a.ts がすでにあります (上書きしません)",
+      },
+    ]);
+    expect(dropMoves(s, ["/w/README.md"], "/w", "copy")).toEqual([
+      {
+        kind: "refused",
+        from: "/w/README.md",
+        why: "w に README.md がすでにあります (上書きしません)",
+      },
     ]);
   });
 });

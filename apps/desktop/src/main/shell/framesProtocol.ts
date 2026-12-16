@@ -27,6 +27,7 @@
 import { extname } from "node:path";
 import {
 	CHANNELS,
+	FRAME_GONE,
 	type WebFrameAnswerWire,
 	type WebFrameReadWire,
 } from "../../ipc/contract.js";
@@ -173,6 +174,7 @@ export const FRAME_SCRIPT = `(() => {
     unhandled(event, "処理されない Promise の拒否: " + described(event.reason)),
   );
   window.addEventListener("focus", () => send({ kind: "entered" }));
+  window.addEventListener("pointermove", (event) => send({ kind: "pointer", x: event.clientX, y: event.clientY }), { passive: true });
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver"]) {
     delete window[name];
   }
@@ -321,7 +323,7 @@ export function installWebFrames(
 		const token = url.host;
 		const contents = registered.get(token);
 		if (contents === undefined || contents.isDestroyed()) {
-			return refusal(token, 404, `${request.url}: no such frame`);
+			return refusal(token, 404, FRAME_GONE);
 		}
 		let path: string;
 		try {

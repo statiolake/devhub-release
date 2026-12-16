@@ -18,10 +18,11 @@ import {
 	type OpenModal,
 	type QuickPickRequestWire,
 } from "../../ipc/contract.js";
+import type { DocumentTarget } from "./documentOutbox.js";
 
 export interface ModalsHost {
 	/** The window's one document, which draws the modals. */
-	contents(): Electron.WebContents | undefined;
+	contents(): DocumentTarget | undefined;
 	/**
 	 * The set that is open has changed: the window places the keyboard
 	 * again, since whether a modal stands is part of where it goes.

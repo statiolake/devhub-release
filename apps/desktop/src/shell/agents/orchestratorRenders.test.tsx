@@ -187,7 +187,7 @@ describe("what updates that are not about the board draw again", () => {
     for (let tick = 0; tick < 20; tick += 1)
       act(() => {
         view.rerender(
-          page(agentsValue({ ...base, state: { tick } }), snapshot()),
+          page(agentsValue({ ...base, appearance: { tick } }), snapshot()),
         );
       });
     expect(drawn).toEqual({ markdown: 0, layout: 0 });

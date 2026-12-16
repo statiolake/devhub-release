@@ -27,7 +27,7 @@
 
 import { containerWords } from "../../model/browserContainer.js";
 import { browserModeLabel } from "../../model/browserModes.js";
-import type { BrowserMode } from "../../model/config.js";
+import { type BrowserMode } from "../../model/browserModes.js";
 import {
 	fileSendingLabel,
 	type BrowserFileSending,
@@ -37,7 +37,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { NotTheAgentsTurn, type AskAnswer } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
-import { agentNavigable } from "./policy.js";
+import { agentNavigable, notNavigableMessage } from "./policy.js";
 import { runBrowserScript } from "./script.js";
 import type { BrowserDownload, BrowserTab, WorkspaceBrowser } from "./types.js";
 
@@ -86,6 +86,8 @@ export type BrowserCommand = { readonly tab?: number } & (
 			readonly time?: number;
 			readonly text?: string;
 			readonly textGone?: string;
+			/** Until the page has loaded (`webContents.isLoading()` false). */
+			readonly load: boolean;
 			readonly handedBack: boolean;
 	  }
 	| {
@@ -675,7 +677,7 @@ export class BrowserDriver {
 				const before = new Set(this.browser.tabs().map((one) => one.id));
 				const answer = await this.dispatch(command, caller, (acted) => {
 					tab = acted;
-					this.browser.setActor(acted, caller.agentName);
+					this.browser.touch(acted, caller.agentId);
 				});
 				const opened = this.opened(before);
 				return opened === undefined
@@ -769,7 +771,7 @@ export class BrowserDriver {
 	): Promise<DriverAnswer> {
 		switch (command.verb) {
 			case "tabs":
-				return this.tabs(command, caller, acting);
+				return this.tabs(command, acting);
 			case "status":
 				return this.status();
 			case "log":
@@ -786,7 +788,7 @@ export class BrowserDriver {
 				);
 			case "navigate":
 				if (this.browser.tabs().length === 0 && command.tab === undefined) {
-					return this.newTab(command.url, false, false, caller, acting);
+					return this.newTab(command.url, false, false, acting);
 				}
 				break;
 			default:
@@ -812,9 +814,7 @@ export class BrowserDriver {
 		switch (command.verb) {
 			case "navigate": {
 				if (!agentNavigable(command.url))
-					throw new Error(
-						`${command.url} is not a page an agent may open: http(s) and about:blank only.`,
-					);
+					throw new Error(notNavigableMessage(command.url));
 				const result = (await client.send("Page.navigate", {
 					url: command.url,
 				})) as {
@@ -824,9 +824,11 @@ export class BrowserDriver {
 					throw new Error(
 						`the navigation to ${command.url} failed: ${result.errorText}`,
 					);
-				return this.answer(tab, `Navigated to ${command.url}.`, {
-					url: command.url,
-				});
+				return this.answer(
+					tab,
+					`Navigated to ${command.url}.${tab.contents.isLoading() ? " It is still loading: 'wait-for --load' waits until it has loaded (before a screenshot, say)." : ""}`,
+					{ url: command.url },
+				);
 			}
 			case "navigate-back":
 			case "navigate-forward":
@@ -1043,15 +1045,16 @@ export class BrowserDriver {
 					// not waited on: a command to it would never answer.
 					const crashed = crashOf(tab);
 					if (crashed !== undefined) throw crashedRefusal(crashed);
+					const loaded = !command.load || !tab.contents.isLoading();
 					const body = (await this.evaluateText(client)) ?? "";
 					const appeared =
 						command.text === undefined || body.includes(command.text);
 					const gone =
 						command.textGone === undefined || !body.includes(command.textGone);
-					if (appeared && gone) break;
+					if (loaded && appeared && gone) break;
 					if (Date.now() >= deadline)
 						throw new Error(
-							`after 30 s ${command.text !== undefined && !appeared ? `${JSON.stringify(command.text)} is still not on the page` : `${JSON.stringify(command.textGone)} is still on the page`}.`,
+							`after 30 s ${!loaded ? "the page is still loading" : command.text !== undefined && !appeared ? `${JSON.stringify(command.text)} is still not on the page` : `${JSON.stringify(command.textGone)} is still on the page`}.`,
 						);
 					await new Promise((done) => setTimeout(done, 100));
 				}
@@ -1061,7 +1064,9 @@ export class BrowserDriver {
 						? `${JSON.stringify(command.text)} is on the page.`
 						: command.textGone !== undefined
 							? `${JSON.stringify(command.textGone)} is gone.`
-							: `Waited ${String(command.time ?? 0)} s.`,
+							: command.load
+								? "The page has loaded."
+								: `Waited ${String(command.time ?? 0)} s.`,
 					{},
 				);
 			}
@@ -1157,7 +1162,6 @@ export class BrowserDriver {
 
 	private async tabs(
 		command: Extract<BrowserCommand, { verb: "tabs" }>,
-		caller: DriverCaller,
 		acting: (tab: BrowserTab) => void,
 	): Promise<DriverAnswer> {
 		switch (command.action) {
@@ -1168,7 +1172,6 @@ export class BrowserDriver {
 					command.url ?? "about:blank",
 					command.incognito,
 					command.background,
-					caller,
 					acting,
 					command.container,
 				);
@@ -1194,21 +1197,16 @@ export class BrowserDriver {
 		url: string,
 		incognito: boolean,
 		background: boolean,
-		caller: DriverCaller,
 		acting: (tab: BrowserTab) => void,
 		container?: string,
 	): Promise<DriverAnswer> {
-		if (!agentNavigable(url))
-			throw new Error(
-				`${url} is not a page an agent may open: http(s) and about:blank only.`,
-			);
+		if (!agentNavigable(url)) throw new Error(notNavigableMessage(url));
 		const shut = this.gate();
 		if (shut !== undefined) throw new NotTheAgentsTurn(shut);
 		const tab = await this.browser.openTab(url, {
 			activate: !background,
 			incognito,
 			...(container === undefined ? {} : { named: container }),
-			actor: caller.agentName,
 		});
 		this.current = tab.id;
 		acting(tab);
@@ -1600,7 +1598,7 @@ export class BrowserDriver {
 		})) as { data: string };
 		if (!caller.local) {
 			return {
-				message: `### Result\nTook a screenshot of tab ${String(this.browser.tabs().indexOf(tab))}. You run on a host, so it is not written anywhere: '--json' gives its bytes (base64, in "image").`,
+				message: `### Result\nTook a screenshot of tab ${String(this.browser.tabs().indexOf(tab))}. You run on a host, so it is not written anywhere: '--json' gives its bytes (base64, in "image"), as in: devhub --tell --json browser take-screenshot | jq -r .image | base64 -d > shot.png`,
 				data: { image: data, type: command.type, url: tab.contents.getURL() },
 			};
 		}
@@ -1615,7 +1613,7 @@ export class BrowserDriver {
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, Buffer.from(data, "base64"));
 		return {
-			message: `### Result\nTook a screenshot of ${command.element ?? command.ref ?? (command.fullPage ? "the full page" : "the viewport")} and saved it as ${path}.`,
+			message: `### Result\nTook a screenshot of ${command.element ?? command.ref ?? (command.fullPage ? "the full page" : "the viewport")} and saved it as ${path}: read that file to see it.`,
 			data: { path, type: command.type, url: tab.contents.getURL() },
 		};
 	}

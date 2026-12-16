@@ -1897,3 +1897,43 @@ describe("an Agent's pane in its Workspace's tree", () => {
     expect(model.isAgentVisible(AG_B)).toBe(false);
   });
 });
+
+describe("the Agent beside a Workspace's pages (`agents.beside`)", () => {
+  it("is the Agent with the keys when it is that Workspace's", () => {
+    const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    model.addAgent(WS_A, AG_B, codex, "tui");
+    model.selectContext({ kind: "agent", agentId: AG_B });
+    expect(model.agentBeside(WS_A)).toBe(AG_B);
+    expect(model.agentBeside(WS_B)).toBeUndefined();
+  });
+
+  it("stays the one last with the keys while the Workspace's page has them", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    model.addAgent(WS_A, AG_B, codex, "tui");
+    model.selectContext({ kind: "agent", agentId: AG_A });
+    // The review page takes the keys: the selection is the Workspace's.
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    expect(model.agentBeside(WS_A)).toBe(AG_A);
+  });
+
+  it("is the Workspace's only Agent when none was ever selected, and none of several", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    expect(model.agentBeside(WS_A)).toBeUndefined();
+    // Started from the command line: nowhere selected.
+    model.addAgent(WS_A, AG_A, codex, "tui", "none");
+    expect(model.agentBeside(WS_A)).toBe(AG_A);
+    model.addAgent(WS_A, AG_B, codex, "tui", "none");
+    expect(model.agentBeside(WS_A)).toBeUndefined();
+  });
+
+  it("is a new Agent started where the person is, once its Workspace's page has the keys", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    model.addAgent(WS_A, AG_B, codex, "tui");
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    expect(model.agentBeside(WS_A)).toBe(AG_B);
+  });
+});

@@ -174,6 +174,11 @@ try {
 
   // A Workspace, its terminal printing, an Agent streaming in it.
   app.cli([paths.workspaceA], paths.workspaceA);
+  // It starts with nothing: its terminal, as the person starts one.
+  app.cli(
+    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+    paths.workspaceA,
+  );
   await sleep(3000);
   const pane = await until("a terminal pane", async () =>
     app

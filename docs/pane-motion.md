@@ -83,7 +83,7 @@ backend, so the frame after the key shows it and the motion starts there
   `late`); a view attached again (its host restarted, a Retry) says so at
   once, over the picture it had. The pane's page is drawn from the tree
   its region was laid from (the window's arrangement, `PageApp`), and
-  starts from what the document was last told (`pageModel.ts`), so the
+  starts from what the document holds (`documentModel.ts`), so the
   input is never a message behind the card.
 - **A new terminal waits for two tmux clients and one reading.** Where it
   starts is its pane of origin's folder as it is now: that pane's kind's
@@ -109,6 +109,16 @@ backend, so the frame after the key shows it and the motion starts there
     says the region, the placement's number and how many. A region slow
     to be drawn (a Workspace opening) lands late with no key waiting, and
     nothing is said.
+  - **A landed placement is checked** (`shell/window/keyboard.ts`,
+    `SETTLE_MS`): once the focus has settled, it must still be on the
+    placed region's input (a terminal's, a composer) in a document that
+    has the focus. One that is not (#288: a new pane drawn as placed, its
+    cursor hollow, the keys going elsewhere) is placed again, once, and
+    main's log says the region, the placement's number, where the focus
+    was and when. One that still does not hold is a notice,
+    「キーがペーンに届いていません。」 with 「もう一度」, until a check holds.
+    A pointer pressed since is the person's move, and ends the check; an
+    unfocused window defers it to when it has the focus.
   - **A move made with the pointer is a move like a key's**: a tab
     pressed, a pane pressed (`paneAct`) begin the same wait as a pane
     command by key (`keyCommandBegan`), so what is typed after the press

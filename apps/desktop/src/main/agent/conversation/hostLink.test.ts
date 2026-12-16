@@ -1,6 +1,6 @@
 /** The host and its link (`hostLink.suite.ts`), on this machine. */
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
@@ -13,7 +13,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ORCHESTRATOR_CHARTER } from "../../orchestrator/orchestratorCharter.js";
-import { ENDING_SCRIPT, argvWords } from "./hostScript.js";
+import {
+	ENDING_SCRIPT,
+	STREAM_NAME,
+	STREAM_SCRIPT,
+	argvWords,
+} from "./hostScript.js";
 import { AWKWARD_WORDS, describeHostLink } from "./hostLink.suite.js";
 
 describe("an argv as the host is given it", () => {
@@ -74,6 +79,98 @@ describe("the ending of a host", () => {
 				},
 			);
 			expect(verdict.split("\n")[0]).toBe("exit 3");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("a host whose replacement begins as it is looked at", () => {
+	/**
+	 * A state directory whose host is gone (a process already waited for),
+	 * and a `cat` that, as the `nth` read of its `pid` lands, writes
+	 * `replacing`: DevHub began a replacement and hung the old host up
+	 * between a look for `replacing` and the look at the host.
+	 */
+	function replacedWhileLooked(nth: number) {
+		const root = mkdtempSync(
+			join(
+				fileURLToPath(new URL("../../../../../../.spike/", import.meta.url)),
+				"devhub-replacing-",
+			),
+		);
+		const directory = join(root, "state");
+		const shims = join(root, "bin");
+		mkdirSync(directory);
+		mkdirSync(shims);
+		const gone = spawnSync("/bin/sh", ["-c", ":"]).pid;
+		writeFileSync(join(directory, "pid"), `${String(gone)}\n`);
+		writeFileSync(join(directory, "out"), '{"before":"replacement"}\n');
+		writeFileSync(
+			join(shims, "cat"),
+			`#!/bin/sh\nPATH=${process.env.PATH ?? ""}\ncase $1 in */pid) printf x >>"${shims}/reads"; [ "$(( $(wc -c <"${shims}/reads") ))" -ne ${String(nth)} ] || printf '{"mark":"next"}\\n' >"\${1%/pid}/replacing" ;; esac\nexec cat "$@"\n`,
+		);
+		chmodSync(join(shims, "cat"), 0o755);
+		const env = { ...process.env, PATH: `${shims}:${process.env.PATH ?? ""}` };
+		return { root, directory, env };
+	}
+
+	it("is followed on: the journal does not end while the next host is on its way", async () => {
+		const { root, directory, env } = replacedWhileLooked(2);
+		// The stream's first read of `pid` is which host it follows; its
+		// second, the look at that host as it asks whether it is over.
+		const stream = spawn(
+			"/bin/sh",
+			["-c", STREAM_SCRIPT, STREAM_NAME, directory, "0", "1"],
+			{ env, stdio: ["pipe", "pipe", "pipe"] },
+		);
+		try {
+			let out = "";
+			let err = "";
+			stream.stdout.on("data", (chunk: Buffer) => {
+				out += chunk.toString("utf8");
+			});
+			stream.stderr.on("data", (chunk: Buffer) => {
+				err += chunk.toString("utf8");
+			});
+			const ended = new Promise<number | null>((resolve) => {
+				stream.on("close", (code) => {
+					resolve(code);
+				});
+			});
+			const following = new Promise<void>((resolve) => {
+				stream.stdout.on("data", () => {
+					if (out.includes('{"before":"replacement"}\n')) resolve();
+				});
+			});
+			const first = await Promise.race([
+				following.then(() => "following" as const),
+				ended.then(() => "ended" as const),
+			]);
+			expect({ first, out, err }).toEqual({
+				first: "following",
+				out: '{"before":"replacement"}\n',
+				err: "",
+			});
+			// The next host could not start, and said so: the journal ends.
+			writeFileSync(join(directory, "exit"), "host\n");
+			rmSync(join(directory, "replacing"));
+			expect(await ended).toBe(0);
+		} finally {
+			stream.kill("SIGKILL");
+			rmSync(root, { recursive: true, force: true });
+		}
+	}, 20_000);
+
+	it("is running: the next host is on its way, it has not vanished", () => {
+		const { root, directory, env } = replacedWhileLooked(1);
+		try {
+			const verdict = execFileSync(
+				"/bin/sh",
+				["-c", ENDING_SCRIPT, "devhub-agent-ending", directory],
+				{ encoding: "utf8", env },
+			);
+			expect(verdict.split("\n")[0]).toBe("running");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

@@ -2189,10 +2189,15 @@ export class TmuxTerminalRuntime {
 	 * listing, then each screen behind a guard.
 	 * A window from the session an Agent had before `devhub-pty` that this
 	 * DevHub made is moved in first (`ptyAdoptSessions`), its program running on.
+	 * A terminal's command line in front (`argv`) is read only when `argv`
+	 * asks for it: it costs two `ps` runs a listing, and only what a pane
+	 * says it runs (`pane list`) reads it — not the rounds that only ask what
+	 * is alive or working.
 	 */
 	async ptyList(
 		screensOf: readonly string[],
 		cancel = new CancellationToken(),
+		argv = false,
 	): Promise<PtyWindowListing> {
 		const release = await this.gate.acquireOperation(cancel);
 		try {
@@ -2240,17 +2245,19 @@ export class TmuxTerminalRuntime {
 				(window) => window.owner === this.owner || window.owner === undefined,
 			);
 			// A terminal's command line is what `pane list` says it runs.
-			const argv = await this.foregroundArgs(
-				windows
-					.filter((window) => window.kind === "terminal")
-					.map((window) => window.pid),
-				cancel,
-				deadline,
-			);
+			const inFront = argv
+				? await this.foregroundArgs(
+						windows
+							.filter((window) => window.kind === "terminal")
+							.map((window) => window.pid),
+						cancel,
+						deadline,
+					)
+				: undefined;
 			return {
 				windows: windows.map((window) => {
 					const line =
-						window.kind === "terminal" ? argv.get(window.pid) : undefined;
+						window.kind === "terminal" ? inFront?.get(window.pid) : undefined;
 					return line === undefined ? window : { ...window, argv: line };
 				}),
 				screens: answer.screens,

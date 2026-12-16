@@ -17,8 +17,8 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_BOARD } from "../../ipc/contract";
 import { AppShell } from "../AppShell";
-import { SidebarProvider } from "../sidebar/SidebarContext";
-import { AgentsProvider } from "../agents/AgentsContext";
+import { SidebarApp } from "../sidebar/SidebarApp";
+import { AgentsApp } from "../agents/AgentsApp";
 import { PickerProvider } from "../picker/PickerContext";
 
 function bridge(failedToStart: (error: unknown) => void) {
@@ -62,24 +62,12 @@ function bridge(failedToStart: (error: unknown) => void) {
 
 afterEach(cleanup);
 
+// The window's regions that read main's model: each is drawn by the one
+// document (`ShellDocument.tsx`), and any of them, alone, says it.
 const PAGES: readonly { name: string; Page: () => ReactNode }[] = [
   { name: "the window's own page", Page: AppShell },
-  {
-    name: "the Sidebar",
-    Page: () => (
-      <SidebarProvider>
-        <span />
-      </SidebarProvider>
-    ),
-  },
-  {
-    name: "the Agents",
-    Page: () => (
-      <AgentsProvider>
-        <span />
-      </AgentsProvider>
-    ),
-  },
+  { name: "the Sidebar", Page: SidebarApp },
+  { name: "the Agents", Page: () => <AgentsApp shown /> },
   {
     name: "the questions",
     Page: () => (

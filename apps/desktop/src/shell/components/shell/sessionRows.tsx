@@ -16,7 +16,6 @@ import type {
   SessionWorktreeWire,
 } from "../../../ipc/contract";
 import { toAppError } from "../../failure";
-import { lostWorktree, obstacleSaid } from "../../../model/resumeObstacle";
 
 /** How long the pointer or the arrows rest on a row before its preview is read. */
 const PREVIEW_DELAY_MS = 150;
@@ -68,21 +67,7 @@ export function worktreeLabel(worktree: SessionWorktreeWire): string {
   const branch = worktree.branch ?? "別のブランチ";
   return worktree.present
     ? `${branch}（ワークツリー ${folder}）`
-    : worktree.lost === undefined
-      ? `${branch}（ワークツリー ${folder}、削除済み — 再作成）`
-      : `${branch}（ワークツリー ${folder}、削除済み）`;
-}
-
-/**
- * A session whose worktree is gone and cannot be made again is listed, not
- * offered: its row says what is in the way (`model/resumeObstacle.ts`).
- */
-export function lostRow(session: PastSessionWire): {
-  readonly unavailable?: string;
-} {
-  const worktree = session.worktree;
-  if (worktree?.lost === undefined) return {};
-  return { unavailable: obstacleSaid(lostWorktree(worktree.lost, worktree)) };
+    : `${branch}（ワークツリー ${folder}、削除済み — 再作成）`;
 }
 
 const RELATIVE = new Intl.RelativeTimeFormat("ja", { numeric: "auto" });

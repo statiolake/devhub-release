@@ -6,9 +6,10 @@
  * pane leaves transparent (`.browser-page-slot`); so the chrome is the top
  * of the pane and the rest is only ever an empty state.
  *
- * Drawn from the tokens alone. While an Agent drives, the toolbar takes the
- * accent; while it waits for the person, the waiting colour. Nothing is drawn
- * round the page itself.
+ * Drawn from the tokens alone. While an Agent operates the page, the
+ * toolbar takes the accent and the page takes none of the person's pointer
+ * (`.browser-guard`); while it waits for the person, the waiting colour.
+ * Nothing is drawn round the page itself.
  */
 
 /* A browser tab's pane. Its page is seen here: nothing is painted over its
@@ -326,6 +327,17 @@
   outline: none;
 }
 
+/* An operated page's address waits for the take-over: the field's
+   disabled look (`.mac-field:disabled`), on the label that is the field. */
+.browser-address:has(input:disabled) {
+  border-color: var(--line-soft);
+  background: var(--field-disabled);
+}
+
+.browser-address input:disabled {
+  color: var(--tertiary);
+}
+
 .browser-address:focus-within {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
@@ -401,14 +413,14 @@
   gap: var(--space-1);
 }
 
-/* An Agent driving: the whole header takes the accent — tabs and toolbar,
+/* An Agent operating the page: the whole header takes the accent — tabs and toolbar,
    one ground still — and the toolbar names it. */
-.browser-pane[data-state="driving"] .browser-chrome {
+.browser-pane[data-state="operated"] .browser-chrome {
   --browser-ground: color-mix(in srgb, var(--accent) 14%, var(--surface));
   border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-.browser-pane[data-state="driving"] .browser-who {
+.browser-pane[data-state="operated"] .browser-who {
   color: var(--accent);
 }
 
@@ -441,6 +453,35 @@
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--line);
   background: var(--surface);
+}
+
+/* A page an Agent operates (`OperatedGuard`): the slot takes every press,
+   scroll and drag, so the page hears none. Nothing is drawn over the page
+   until the person reaches for it; then, at its foot, who has it and the
+   take-over, as a float that arrives in place. */
+.browser-guard {
+  position: absolute;
+  z-index: var(--z-raised);
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-3);
+  pointer-events: auto;
+}
+
+.browser-guard-note {
+  max-width: 100%;
+  border-bottom: 0;
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-float);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.browser-guard:hover .browser-guard-note,
+.browser-guard:focus-within .browser-guard-note {
+  opacity: 1;
 }
 
 /* A question (`Question`): a float over the top of the page, which stays

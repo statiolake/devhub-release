@@ -31,6 +31,7 @@ import { ClaudeAccounts } from "../agent/claudeAccounts.js";
 import { NoticeJournal } from "../diagnostics/notices.js";
 import { NoticeBoard } from "./noticeBoard.js";
 import { AppController } from "./appController.js";
+import { TerminalAccessStore } from "../pane/terminalAccess.js";
 
 const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
@@ -139,6 +140,12 @@ function controller(fields: object) {
 				changed: () => undefined,
 				journal: new NoticeJournal({ write: () => undefined }),
 				copy: () => undefined,
+			}),
+			// What a snapshot says each Workspace's Agents may do (`agentAccess`).
+			browsers: { mode: () => "off" },
+			terminalAccess: new TerminalAccessStore({
+				configured: () => "off",
+				changed: () => undefined,
 			}),
 		},
 		fields,

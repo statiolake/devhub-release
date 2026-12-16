@@ -413,6 +413,31 @@ for (const [name, local, make] of runtimes) {
 			expect(changes).toEqual([]);
 		});
 
+		it("copies a file and a directory with everything in it, never over one (#324)", async () => {
+			await open();
+			await writeFile(join(dir, "a.txt"), "one\n");
+			await mkdir(join(dir, "src/deep"), { recursive: true });
+			await writeFile(join(dir, "src/deep/x.ts"), "x\n");
+			expect(
+				await files.copy(join(dir, "a.txt"), join(dir, "d/a.txt")),
+			).toEqual({ kind: "done" });
+			expect(await readFile(join(dir, "d/a.txt"), "utf8")).toBe("one\n");
+			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("one\n");
+			expect(await files.copy(join(dir, "src"), join(dir, "d/src"))).toEqual({
+				kind: "done",
+			});
+			expect(await readFile(join(dir, "d/src/deep/x.ts"), "utf8")).toBe("x\n");
+			await writeFile(join(dir, "b.txt"), "mine\n");
+			expect(await files.copy(join(dir, "a.txt"), join(dir, "b.txt"))).toEqual({
+				kind: "failed",
+				reason: "b.txt はすでにあります",
+			});
+			expect(await readFile(join(dir, "b.txt"), "utf8")).toBe("mine\n");
+			expect((await files.copy(join(dir, "gone"), join(dir, "x"))).kind).toBe(
+				"failed",
+			);
+		});
+
 		it("deletes a file, and a directory with everything in it", async () => {
 			await open();
 			await writeFile(join(dir, "a.txt"), "");

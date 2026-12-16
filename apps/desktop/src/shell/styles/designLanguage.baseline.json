@@ -1,8 +1,4 @@
 {
-  "editor/page/editor.css": {
-    "lines": 1,
-    "heights": 1
-  },
   "editor/monaco/view.css": {
     "sizes": 1
   },
@@ -29,7 +25,7 @@
   },
   "web/web.css": {
     "heights": 2,
-    "states": 4
+    "states": 3
   },
   "editor/page/extensionPage/page.css": {
     "lines": 5,

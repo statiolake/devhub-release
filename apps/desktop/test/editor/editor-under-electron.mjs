@@ -48,6 +48,7 @@ import {
   mkdirSync,
   mkdtempSync,
   chmodSync,
+  cpSync,
   readdirSync,
   renameSync,
   readFileSync,
@@ -728,6 +729,11 @@ function answerTheEditorPage() {
   ipcMain.handle(CHANNELS.renameEditorPath, (_event, from, to) => {
     if (existsSync(to)) return { kind: "failed", reason: "exists" };
     renameSync(from, to);
+    return { kind: "done" };
+  });
+  ipcMain.handle(CHANNELS.copyEditorPath, (_event, from, to) => {
+    if (existsSync(to)) return { kind: "failed", reason: "exists" };
+    cpSync(from, to, { recursive: true });
     return { kind: "done" };
   });
   ipcMain.handle(CHANNELS.deleteEditorPath, (_event, path) => {
@@ -5310,6 +5316,21 @@ async function main() {
     await caretsLookRight("one window, page unfocused", false);
     await pageFocus();
     await caretsLookRight("one window, page focused again");
+    // Another pane of the same document takes the keys (a terminal's input,
+    // say): the window still has the focus, the Editor's pane does not, so
+    // its caret is hollow as that terminal's cursor would be
+    // (`shell/window/paneKeys.ts`).
+    await page(`(() => {
+      const other = document.createElement("textarea");
+      other.id = "devhub-test-other-pane";
+      document.body.append(other);
+      other.focus();
+    })()`);
+    await caretsLookRight("another pane has the keys", false);
+    await page(`document.getElementById("devhub-test-other-pane").remove()`);
+    const back = await probe("clientPoint(1, 1)");
+    await clickAt({ x: back.x + 2, y: back.y });
+    await caretsLookRight("the keys back from another pane");
   });
 
   await test("outside insert mode no caret but DevHub's: splits, pane focus, tab pages", async () => {
@@ -5940,7 +5961,11 @@ async function main() {
     const menu = () =>
       page(`(() => {
         const rows = [...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")];
-        const label = (r) => r?.querySelector(".label-name")?.textContent ?? null;
+        // A command's row reads its title, then its name (the label's
+        // detail): the name, as typed.
+        const label = (r) =>
+          r?.querySelector(".signature-label")?.textContent ||
+          (r?.querySelector(".label-name")?.textContent ?? null);
         return {
           labels: rows.map(label),
           focused: label(rows.find((r) => r.classList.contains("focused"))),
@@ -6112,8 +6137,9 @@ async function main() {
       await type(":tab");
       await key("Tab");
       await until("the tab commands listed", () =>
-        page(`[...document.querySelectorAll(".suggest-widget.visible .label-name")]
-          .some((el) => el.textContent === "tabnext")`),
+        page(`[...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")]
+          .some((row) => (row.querySelector(".signature-label")?.textContent ||
+            row.querySelector(".label-name")?.textContent) === "tabnext")`),
       );
       const rights = await page(`[...document.querySelectorAll(
         ".suggest-widget.visible .monaco-list-row .details-label")]

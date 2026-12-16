@@ -558,6 +558,22 @@ export class GridPainter {
     }
   }
 
+  /**
+   * Off screen: every canvas gives back its pixels (a canvas of no size
+   * holds no backing store) and every glide ends. The canvases stay where
+   * they are, and the next `paint` sizes and paints each one whole, from
+   * the state the owner kept.
+   */
+  release(): void {
+    for (const id of [...this.scrolls.keys()]) this.dropScroll(id);
+    for (const entry of this.canvases.values()) {
+      entry.canvas.width = 0;
+      entry.canvas.height = 0;
+      entry.width = -1;
+      entry.height = -1;
+    }
+  }
+
   /** Forget a grid's scrolling: its canvas shows the grid as it is. */
   private dropScroll(grid: number): void {
     const slot = this.scrolls.get(grid);

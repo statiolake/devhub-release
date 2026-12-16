@@ -14,6 +14,8 @@ import {
 	turnStop,
 	conversationActivity,
 	conversationStatus,
+	lastTurnOutcome,
+	type TurnOutcome,
 	contextKey,
 	sessionRuns,
 	type SessionRuns,
@@ -54,6 +56,8 @@ export interface ConversationObservation {
 	readonly permission?: PermissionAsk;
 	/** The question it asks through its CLI's question tool (`questionAsk`). */
 	readonly question?: QuestionAsk;
+	/** How its last turn ended (`lastTurnOutcome`); absent while none has. */
+	readonly lastTurn?: TurnOutcome;
 	readonly failure: AgentFailure | undefined;
 	/** Stopped at a usage limit (`limitStop`), with when it resets if the CLI said. */
 	readonly limitStop?: {
@@ -246,6 +250,10 @@ export function observeConversation(
 		...(() => {
 			const ask = questionAsk(transcript);
 			return ask === undefined ? {} : { question: ask };
+		})(),
+		...(() => {
+			const last = lastTurnOutcome(transcript);
+			return last === undefined ? {} : { lastTurn: last };
 		})(),
 		...(() => {
 			const stop = limitStop(transcript);

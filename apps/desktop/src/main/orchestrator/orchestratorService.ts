@@ -62,10 +62,11 @@ import {
 	decidedWords,
 	returnedWords,
 	limitResumeMessage,
-	reopenMessage,
 } from "./memberMessages.js";
 import { clockTime } from "../../model/clockTime.js";
 import { describeFailure } from "../../model/describeFailure.js";
+import { DIRECT_TALK } from "../../model/directTalk.js";
+import { failureText } from "../../model/wire.js";
 import { transcriptSection } from "../../model/devhubEscalation.js";
 import {
 	closedBug,
@@ -125,6 +126,7 @@ import type {
 import {
 	EscalationError,
 	answerEscalation,
+	escalationFrom,
 	escalationState,
 	TITLE_LIMIT,
 	OPTIONS_MAX,
@@ -154,6 +156,7 @@ import {
 	type EscalationKind,
 	type NewEscalation,
 	closedAt,
+	type LeaderCopy,
 } from "../../model/escalations.js";
 import {
 	approvalsAfterReading,
@@ -181,6 +184,7 @@ import {
 import { isFollowedKind } from "../../model/sessionNames.js";
 import {
 	obstacleSaid,
+	type FolderObstacle,
 	type ResumeObstacle,
 } from "../../model/resumeObstacle.js";
 import {
@@ -191,6 +195,7 @@ import {
 	taskStateOf,
 	TASK_STATE_WORDS,
 	type WaitReason,
+	type CardsUnread,
 	type TaskState,
 	type TaskStateKind,
 } from "../../model/taskState.js";
@@ -246,6 +251,7 @@ import {
 import { releaseProblems } from "../../model/escalationBrief.js";
 import {
 	SCREENER_BY,
+	SCREENER_RELEASE_NOTE,
 	screenerPrompt,
 	screenerReplyOf,
 	type ScreenerReply,
@@ -328,6 +334,7 @@ import {
 	workStatus,
 	type PermissionAsk,
 	type QuestionAsk,
+	type TurnOutcome,
 	limitResetAt,
 	signInCommand,
 } from "../../model/conversation.js";
@@ -335,6 +342,8 @@ import type { TaskStore } from "./taskStore.js";
 import {
 	answerWords,
 	answeredEvent,
+	leaderCopyText,
+	type PersonWords,
 	customTypeProblem,
 	EventDispatcher,
 	breachWords,
@@ -357,6 +366,7 @@ import {
 	relatedMessage,
 	carriesPersonWords,
 	picturesWords,
+	answeredNext,
 } from "./events.js";
 import { PictureError, type PictureSubject } from "./personPictures.js";
 import {
@@ -418,8 +428,6 @@ import {
 	eventTasks,
 	forkSubjects,
 	handledWhileQueued,
-	summaryLine,
-	routerSummaryMessage,
 	type RouterMessage,
 	type ForkPorts,
 	type RouterOrigin,
@@ -428,6 +436,8 @@ import {
 } from "./forks.js";
 import {
 	CMD_TIMEOUT_MS,
+	type CommandRun,
+	commandRunWords,
 	conditionFull,
 	conditionShort,
 	conditionWords,
@@ -507,6 +517,11 @@ export interface LiveAgent {
 	 * at its prompt. Absent: not stopped so (a terminal never says).
 	 */
 	readonly stop?: AgentStop;
+	/**
+	 * How its conversation's last turn ended (`lastTurnOutcome`): completed,
+	 * interrupted or failed. Absent while none has (a terminal never says).
+	 */
+	readonly lastTurn?: TurnOutcome;
 	/**
 	 * Its `devhub --tell browser ask` waiting on the person (DevHub's
 	 * browser, `BrowserHost.askOf`): what it asked, since when, and the page
@@ -682,16 +697,17 @@ export interface OrchestratorServicePorts {
 	readonly acknowledged?: (agentId: string, id: number) => void;
 	/**
 	 * Run a gate's `cmd:` condition once, on `machine` (`local`,
-	 * `ssh:<host>`; absent: this one) in `folder`, at most `timeoutMs`: its
-	 * exit code (null: it did not exit — timed out, killed, could not
-	 * start). `cancel` stops it. Absent: `cmd:` conditions never run.
+	 * `ssh:<host>`; absent: this one) in `folder`, in that machine's
+	 * environment (the one its terminals get), at most `timeoutMs`: how it
+	 * ended (`CommandRun`). `cancel` stops it. Absent: `cmd:` conditions
+	 * never run.
 	 */
 	readonly runWaitCommand?: (request: {
 		readonly command: string;
 		readonly machine?: string;
 		readonly folder?: string;
 		readonly timeoutMs: number;
-	}) => { readonly exit: Promise<number | null>; cancel(): void };
+	}) => { readonly exit: Promise<CommandRun>; cancel(): void };
 	/** The mode it starts in (`mode.ts`). Absent: `LAUNCH_MODE`, off. */
 	readonly mode?: OrchestratorMode;
 	/** The mode moved: by the person, or by the usage readout. */
@@ -793,7 +809,8 @@ export interface OrchestratorServicePorts {
 	readonly attachmentCount?: (id: number) => number;
 	/**
 	 * The screener (`model/screener.ts`): `prompt` asked in a fresh
-	 * `quick_text` session on `[orchestrator] screener_model`, its reply;
+	 * session on `[orchestrator.purposes] screener`'s profile (unset:
+	 * `quick_text`'s), as that profile is, its reply;
 	 * undefined when no profile is usable; a rejection says why. Absent: no
 	 * screener — a member's escalation goes to the leader's screening at
 	 * once, as it did before it (tests).
@@ -842,15 +859,6 @@ export interface OrchestratorServicePorts {
 	 * not.
 	 */
 	readonly retryAgent?: (agentId: string) => Promise<void>;
-	/**
-	 * 「閉じて開き直す」: the profile to start the member afresh on — of the
-	 * purpose `profileId` serves (`[orchestrator.purposes]`; solver when it
-	 * serves none), the first usable by usage (`pickPurposeProfile`).
-	 * Undefined: none is usable.
-	 */
-	readonly reopenProfile?: (
-		profileId: string | undefined,
-	) => string | undefined;
 	/**
 	 * The person's answer to a `browser_handover`: agent `agentId`'s
 	 * `browser ask` made at `since` declined with their words, so the agent
@@ -1169,9 +1177,6 @@ export function escalationWire(one: Escalation): EscalationWire {
 			: { subject: `${one.condition.kind} ${one.condition.marks}` }),
 		...(one.step === undefined ? {} : { step: one.step }),
 		...(one.suppress === undefined ? {} : { suppress: one.suppress }),
-		...(one.screened === undefined
-			? {}
-			: { screened: { by: one.screened.by, reason: one.screened.reason } }),
 		...(one.screener === undefined ? {} : { screener: one.screener }),
 		createdAt: one.createdAt,
 	};
@@ -1302,15 +1307,17 @@ export class OrchestratorService {
 	#personActs = 0;
 	/**
 	 * The gates' `cmd:` conditions running, by `gateId␀command␀every`: the
-	 * timer to its next run, and the run under way. Brought in line with the
-	 * open gates on every projection (`#syncCommands`), stopped with
-	 * `dispose`.
+	 * timer to its next run, the run under way, and why the last run did
+	 * not meet the gate (`commandRunWords`: shown on the gate, said in
+	 * `task plan`). Brought in line with the open gates on every projection
+	 * (`#syncCommands`), stopped with `dispose`.
 	 */
 	readonly #commands = new Map<
 		string,
 		{
 			timer: { cancel(): void } | undefined;
 			run: { cancel(): void } | undefined;
+			unmet?: { readonly at: number; readonly words: string };
 		}
 	>();
 
@@ -1428,33 +1435,41 @@ export class OrchestratorService {
 			orchestrator: () => this.orchestratorAgentId,
 			settings: () => this.ports.settings(),
 			forward: (agentId, texts, events) => {
-				const carrier = this.#forks.offer(agentId, {
-					texts,
-					events,
-					...(events.length === 1 && carriesPersonWords(events[0]!)
+				const words =
+					events.length === 1 && carriesPersonWords(events[0]!)
 						? { words: texts.length }
-						: {}),
+						: {};
+				// The main leader carrying an answer itself is told, after
+				// the words (as DevHub's, not the person's), what it does with
+				// them — as its copy would have told it (`answered_next`).
+				const next =
+					this.#forks.carrier(agentId, { texts, events }) === "router"
+						? events.flatMap((event) =>
+								event.type === "person.answered"
+									? [answeredNext(event.escalationId)]
+									: [],
+							)
+						: [];
+				const carrier = this.#forks.offer(agentId, {
+					texts: [...texts, ...next],
+					events,
+					...words,
 				});
 				for (const event of events) {
-					// The master's instruction to a leader turn: the main leader
-					// gets it too, as it gets one sent to a member.
-					if (event.type === "person.instructed" && carrier === "fork")
-						this.#copyInstruction(
-							agentId,
-							event.task.id,
-							withPictureNote(event.text, event.pictures ?? []),
-						);
 					if (event.type !== "person.answered") continue;
 					// Handed to a leader turn: `agent wait --any` no longer
 					// reports it (consumed when that turn is over, `#turnOver`).
 					this.ports.acknowledged?.(agentId, event.escalationId);
-					// The person's answer goes to a fork: the main leader gets it too.
-					if (carrier === "fork")
-						this.#copyAnswer(
+					// Each agent gets the answer once: the main leader carrying
+					// it has it in this delivery; carried by a fork, it is told
+					// in one message — the escalation's summary and the words.
+					if (carrier === "router") this.#leaderHasAnswer(event.escalationId);
+					else
+						this.#tellAnswered(
 							event.escalationId,
-							event.contact,
-							(event.answers ?? []).map((one) => one.text).join(" / "),
-							"別のリーダーが処理する",
+							event.task.id,
+							event.answers ?? [],
+							"答えは別のリーダーの番が受けて動きます (中継は要りません)。",
 						);
 				}
 			},
@@ -1940,7 +1955,7 @@ export class OrchestratorService {
 		const waiting = [
 			...(task.instruction ?? []).map(
 				(one) =>
-					`- 待っている${one.from === "person" ? "マスター" : "リーダー"}の指示: ${one.text}`,
+					`- 待っている${one.from === "person" ? "マスターの指示" : one.from === "leader" ? "リーダーの指示" : "DevHub の知らせ"}: ${one.text}`,
 			),
 			...this.#forMember(task.id).map(
 				(one) => `- 待っている知らせ: ${one.text.replace(/^- /u, "")}`,
@@ -2864,8 +2879,8 @@ export class OrchestratorService {
 
 	/**
 	 * What is in the way of resuming each stopped agent, by its id, as main
-	 * last read it (`AppController.refreshResumeObstacles`): on the board, so
-	 * a pill offers no resume that would be refused.
+	 * reads it from their records (`AppController.refreshResumeObstacles`):
+	 * on the board, so a pill offers no resume known to be refused.
 	 */
 	#resumeObstacles: ReadonlyMap<string, ResumeObstacle> = new Map();
 
@@ -4356,7 +4371,7 @@ export class OrchestratorService {
 			"再試行の後片付け",
 			again.what === "完了"
 				? this.#closeNow(task, "マスターの再試行", undefined)
-				: this.#drop(task, "マスターの再試行で外した", true),
+				: this.#drop(task, "マスターの再試行で外した"),
 		);
 	}
 
@@ -4515,7 +4530,7 @@ export class OrchestratorService {
 	): Promise<void> {
 		if (hold.what === "完了")
 			await this.#closeNow(task, hold.why, hold.note, discard);
-		else await this.#drop(task, hold.why, true, discard);
+		else await this.#drop(task, hold.why, discard);
 	}
 
 	/**
@@ -4749,7 +4764,7 @@ export class OrchestratorService {
 					`決まっていた${decided.what}`,
 					decided.what === "完了"
 						? this.#closeNow(task, decided.why, decided.note)
-						: this.#drop(task, decided.why, true),
+						: this.#drop(task, decided.why),
 				);
 				continue;
 			}
@@ -4899,8 +4914,9 @@ export class OrchestratorService {
 	 * `task done` in a state with `done = "self"` (or `"auto"`): the master's
 	 * 「完了」 given in advance by the settings, so what it does is done now —
 	 * the task closed through the cleanup (`#closeNow`), then into the
-	 * decision log (who declared it, where, the setting) and the main
-	 * leader told — with no `done` escalation.
+	 * decision log (who declared it, where, the setting) and the log —
+	 * with no `done` escalation, and nothing to the main leader
+	 * (docs/orchestrator.md, "What reaches the main leader").
 	 */
 	async #closeUnconfirmed(
 		task: Task,
@@ -4936,11 +4952,6 @@ export class OrchestratorService {
 			},
 			{ task: task.id },
 			false,
-		);
-		this.#tellRouter(
-			`%${String(task.id)}`,
-			`${who}で完了 (${rule}。マスターの確認なし)。DevHub がタスクを閉じた`,
-			by,
 		);
 		this.ports.log?.(
 			`[task.done] ${tag}: done declared in ${state} (done = "${where.done}"): closed without the master's 「${DONE_YES}」`,
@@ -5013,14 +5024,38 @@ export class OrchestratorService {
 	/**
 	 * The managed agents open now (every save of the state): each bound
 	 * agent's entry brought up to date, one continuing a recorded session
-	 * taking its place.
+	 * taking its place. The entries this stopped, for main to ask once what
+	 * their CLI keeps and what their folder is (`sessionGone`, `folderGone`).
 	 */
 	observeWork(
 		live: readonly LiveTaskAgent[],
 		/** Every Agent open now, followed or not (`TaskStore.observe`). */
 		open: ReadonlySet<string>,
+	): readonly TaskAgent[] {
+		return this.#store().observe(live, this.#now(), open);
+	}
+
+	/**
+	 * The stopped agent `agentId`'s CLI no longer keeps `session`, found
+	 * when it stopped or when its resume was asked for: on its record
+	 * (`TaskAgent.sessionGone`), which the board's obstacle reads.
+	 */
+	sessionGone(agentId: string, session: string): void {
+		this.#store().sessionGone(agentId, session);
+	}
+
+	/**
+	 * The stopped agent `agentId`'s folder `folder`, as found when it
+	 * stopped or when its resume was asked for: a file or of no one clone
+	 * (`gone`), or one that serves (undefined). On its record
+	 * (`TaskAgent.folderGone`), which the board's obstacle reads.
+	 */
+	folderGone(
+		agentId: string,
+		folder: string,
+		gone: FolderObstacle | undefined,
 	): void {
-		this.#store().observe(live, this.#now(), open);
+		this.#store().folderGone(agentId, folder, gone);
 	}
 
 	// --- the person's requests ---------------------------------------------------
@@ -5412,15 +5447,9 @@ export class OrchestratorService {
 		return this.#forks.contextOf(agentId);
 	}
 
-	/** The forks running and waiting, and the summaries the router has not had. */
-	forks(): {
-		readonly forks: readonly ForkView[];
-		readonly pending: readonly string[];
-	} {
-		return {
-			forks: this.#forks.list(),
-			pending: this.#forks.pending,
-		};
+	/** The forks running and waiting, and those ended lately. */
+	forks(): { readonly forks: readonly ForkView[] } {
+		return { forks: this.#forks.list() };
 	}
 
 	// --- escalations ---------------------------------------------------------
@@ -5614,7 +5643,7 @@ export class OrchestratorService {
 						reply === undefined
 							? {
 									kind: "unreadable" as const,
-									why: "スクリーナーを動かせるプロファイルがない ([orchestrator.purposes] quick_text)",
+									why: "スクリーナーを動かせるプロファイルがない ([orchestrator.purposes] screener、quick_text)",
 								}
 							: screenerReplyOf(reply),
 					(error: unknown) => ({
@@ -5671,7 +5700,7 @@ export class OrchestratorService {
 			);
 			return;
 		}
-		const { verdict, reason } = reply;
+		const { verdict, reason, summary } = reply;
 		const sendBack = (why: string, note: string) => {
 			const done = store.withdraw(id, note, at).escalation;
 			// Its words go to the raiser as the task's instruction, sent by
@@ -5680,11 +5709,11 @@ export class OrchestratorService {
 		};
 		switch (verdict) {
 			case "return":
-				store.setScreener(id, { at, verdict, reason });
+				store.setScreener(id, { at, verdict, reason }, summary);
 				sendBack(reason, `スクリーナーが差し戻し: ${reason}`);
 				break;
 			case "leader":
-				store.setScreener(id, { at, verdict, reason });
+				store.setScreener(id, { at, verdict, reason }, summary);
 				break;
 			case "master": {
 				const problems = releaseProblems({
@@ -5700,20 +5729,27 @@ export class OrchestratorService {
 						: { problems: [] };
 				if (problems.length > 0) {
 					const refused = problems.join(" ");
-					store.setScreener(id, { at, verdict, reason, refused });
+					store.setScreener(id, { at, verdict, reason, refused }, summary);
 					sendBack(refused, `差し戻し: ${refused}`);
 				} else if (premise.problems.length > 0)
 					// An approval's head not read yet: the leader releases it
 					// once it is (its own release reads it again).
-					store.setScreener(id, {
-						at,
-						verdict,
-						reason,
-						refused: premise.problems.join(" "),
-					});
+					store.setScreener(
+						id,
+						{ at, verdict, reason, refused: premise.problems.join(" ") },
+						summary,
+					);
 				else {
-					store.setScreener(id, { at, verdict, reason });
-					store.release(id, SCREENER_BY, reason, at, premise.branches ?? {});
+					store.setScreener(id, { at, verdict, reason }, summary);
+					// Its reason is the screener's verdict's (`screener.reason`):
+					// the release names whose it was, not the reason again.
+					store.release(
+						id,
+						SCREENER_BY,
+						SCREENER_RELEASE_NOTE,
+						at,
+						premise.branches ?? {},
+					);
 				}
 				break;
 			}
@@ -6830,11 +6866,18 @@ export class OrchestratorService {
 				},
 				{ task: task.id, escalation: answered.id },
 			);
-			this.#copyAnswer(
+			this.#tellAnswered(
 				answered.id,
-				undefined,
-				said,
-				`%${String(task.id)} の完了の報告。DevHub がタスクを閉じる`,
+				task.id,
+				[
+					{
+						text: answered.answer?.markdown ?? markdown,
+						...(answered.answer?.option === undefined
+							? {}
+							: { option: answered.answer.option }),
+					},
+				],
+				`%${String(task.id)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます (あなたがすることはありません)。`,
 			);
 			// Decided with the answer, in its transaction: the task is ended,
 			// and the pass (`observe`, below) closes it with the cleanup — as
@@ -6947,21 +6990,17 @@ export class OrchestratorService {
 			},
 			{ task: answered.taskId, escalation: answered.id },
 		);
-		const router = this.orchestratorAgentId;
-		if (router === undefined) {
+		if (this.orchestratorAgentId === undefined) {
 			this.ports.log?.(
 				`[devhub] !${String(answered.id)} answered by the person: no main leader to take it; kept in the decision log`,
 			);
 			return;
 		}
-		this.#deliver(
-			router,
-			routerSummaryMessage([
-				summaryLine(
-					`!${String(answered.id)}`,
-					`マスターが「${answered.title}」${about === "" ? "" : ` (${about})`} に答えた: 「${words}」。あなたが動く (escalation show ${String(answered.id)} で中身を読む。CLI の確認や質問なら agent answer で答える)`,
-				),
-			]),
+		this.#tellAnswered(
+			answered.id,
+			answered.taskId,
+			answer.answers,
+			`追跡用タスクの上のものなので、あなたが受けて動いてください${about === "" ? "" : ` (${about})`}。CLI の確認や質問なら agent answer で答えます。`,
 		);
 		this.ports.log?.(
 			`[devhub] !${String(answered.id)} answered by the person: for the main leader`,
@@ -7019,31 +7058,172 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * The main leader is told every answer of the person's, whoever it went
-	 * to (`where`: to whom, and who acts on it), as a fork's work is
-	 * (`[リーダー] !N: …` under `fork_summaries`): a record, answered 「了解」.
-	 * Not when it is the answer's addressee itself (its own 「DevHub への要望:」),
-	 * nor when the answer went to it as the delivery (no fork took it).
-	 * Nothing of it goes to the decision log beyond what the answer does.
+	 * The main leader told the master's answer to escalation `id` — the one
+	 * thing DevHub writes into its context on its own (docs/orchestrator.md,
+	 * "What reaches the main leader"; the forks' reports are gone), in one
+	 * message: who acts on the answer (`who`), the screener's summary of the
+	 * escalation, made in the same reply as its verdict
+	 * (`Escalation.summary`, statiolake/project-items#304), and below it,
+	 * marked as the master's own, their words as they wrote them
+	 * (`answerQuote`) — the question is never read without its answer
+	 * (statiolake/project-items#293). Never when the main leader has the
+	 * answer already — it carried the delivery itself
+	 * (`#leaderHasAnswer`), or the copy went before (a restart, the answer
+	 * said again to another leader turn): each agent gets the answer once
+	 * (`Escalation.leaderTold`, statiolake/project-items#314). No main
+	 * leader: nothing (the answer is on its task and in the decision log).
+	 *
+	 * **Owed until delivered**: the copy is recorded on the escalation first
+	 * (`Escalation.leaderCopy`, in the tasks file), and cleared the moment
+	 * it is written to the main leader (`#sendLeaderCopy`, which records
+	 * `leaderTold`); one with no main leader to take it is delivered by the
+	 * first pass that has one (`#sendOwedCopies`).
 	 */
-	#copyAnswer(
+	#tellAnswered(
 		id: number,
-		addressee: string | undefined,
-		words: string,
-		where: string,
+		taskId: number,
+		pieces: readonly PersonWords[],
+		who: string,
 	): void {
-		this.#tellRouter(
-			`!${String(id)}`,
-			`マスターが答えた (${where}。中継は要らない): 「${words}」`,
-			addressee,
+		if (this.orchestratorAgentId === undefined) return;
+		const copy: LeaderCopy = { who, words: pieces };
+		const store = this.#store();
+		if (this.#leaderTold(id) !== undefined) {
+			this.ports.log?.(
+				`[devhub] !${String(id)}: the main leader has the answer already: no copy again`,
+			);
+			return;
+		}
+		if (store.escalation(id) === undefined) {
+			// Answered, it left the store for the archive already: delivered
+			// from there, with nowhere to keep it owed — the log says so.
+			this.ports.log?.(
+				`[devhub] !${String(id)}: the answer's copy for the main leader is not kept owed: the escalation is in the archive`,
+			);
+			this.#sendLeaderCopy(id, copy, taskId);
+			return;
+		}
+		// Recorded (the latest carrier's), then sent: an answer delivered
+		// again (a restart, a new main leader) while its copy is owed is one
+		// copy, never two.
+		store.setLeaderCopy(id, copy);
+		this.#sendLeaderCopy(id, copy);
+	}
+
+	/**
+	 * When the main leader got the master's answer to escalation `id`
+	 * (`Escalation.leaderTold`): from the store, else from its record in
+	 * the archive. Undefined: not yet.
+	 */
+	#leaderTold(id: number): number | undefined {
+		const store = this.#store();
+		const open = store.escalation(id);
+		if (open !== undefined) return open.leaderTold;
+		const closed = store.closed("escalation", id);
+		if (closed?.kind !== "escalation") return undefined;
+		try {
+			return escalationFrom(closed.record, `!${String(id)}`).leaderTold;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * The main leader carries the answer to escalation `id` itself: it gets
+	 * the answer in that delivery, so no copy goes to it — one owed is
+	 * dropped, and none is sent later (`Escalation.leaderTold`).
+	 */
+	#leaderHasAnswer(id: number): void {
+		const store = this.#store();
+		const found = store.escalation(id);
+		if (found === undefined || found.leaderTold !== undefined) return;
+		store.setLeaderTold(id, this.#now());
+		this.ports.log?.(
+			`[devhub] !${String(id)}: the main leader carries the answer itself: no copy${found.leaderCopy === undefined ? "" : " (the owed one dropped)"}`,
 		);
 	}
 
-	/** One summary line to the main leader, unless it is `except` (it knows). */
-	#tellRouter(subject: string, text: string, except: string | undefined): void {
+	/**
+	 * Every answer's copy the main leader is still owed (`Escalation.leaderCopy`),
+	 * sent: what a restart cut off, or what waited for a main leader. Each
+	 * pass; nothing while there is none.
+	 */
+	#sendOwedCopies(): void {
+		if (this.orchestratorAgentId === undefined) return;
+		for (const one of this.#store().escalations())
+			if (one.leaderCopy !== undefined)
+				this.#sendLeaderCopy(one.id, one.leaderCopy);
+	}
+
+	/**
+	 * Escalation `id`'s answer copy `copy` written to the main leader of the
+	 * moment as one message (`leaderCopyText`), then no longer owed. Its head
+	 * is the screener's summary (`Escalation.summary`); with none (no
+	 * screener, it failed, a record from before it summarised, not a
+	 * member's, the escalation unreadable) the escalation's own title and
+	 * body go in its place, saying why, and the log says it — never dropped.
+	 * The main leader gone: it stays owed, for the next one.
+	 */
+	#sendLeaderCopy(id: number, copy: LeaderCopy, taskId?: number): void {
+		const store = this.#store();
+		// Owed, it is in the store; one delivered from the archive is read there.
+		const escalation =
+			store.escalation(id) ??
+			(() => {
+				const closed = store.closed("escalation", id);
+				if (closed?.kind !== "escalation") return undefined;
+				try {
+					return escalationFrom(closed.record, `!${String(id)}`);
+				} catch {
+					return undefined;
+				}
+			})();
 		const router = this.orchestratorAgentId;
-		if (router === undefined || except === router) return;
-		this.#deliver(router, routerSummaryMessage([summaryLine(subject, text)]));
+		const owedNow = store.escalation(id)?.leaderCopy;
+		if (router === undefined) {
+			this.ports.log?.(
+				`[devhub] !${String(id)}: no main leader to take the answer's copy${owedNow === undefined ? "" : ": kept owed for the next one"}`,
+			);
+			return;
+		}
+		const sent = owedNow ?? copy;
+		const task = String(escalation?.taskId ?? taskId ?? "?");
+		const why =
+			escalation === undefined
+				? "エスカレーションを読めなかった"
+				: escalation.summary !== undefined
+					? undefined
+					: escalation.screener === undefined
+						? "スクリーナーを通っていない"
+						: escalation.screener.verdict === "failed"
+							? `スクリーナーが判定できなかった: ${escalation.screener.reason}`
+							: "スクリーナーの要約が記録にない";
+		if (why !== undefined)
+			this.ports.log?.(
+				`[devhub] !${String(id)}: no summary for the main leader (${why}): the escalation's own title and body go in its place`,
+			);
+		const about =
+			why === undefined
+				? injected("answered_summary", {
+						ID: String(id),
+						TASK: task,
+						SUMMARY: escalation?.summary ?? "",
+						WHO: sent.who,
+					})
+				: injected("answered_unsummarized", {
+						ID: String(id),
+						TASK: task,
+						WHO: sent.who,
+						WHY: why,
+						TITLE: escalation?.title ?? "(読めなかった)",
+						BODY: escalation?.question.markdown ?? "(読めなかった)",
+					});
+		if (store.escalation(id) !== undefined)
+			store.setLeaderTold(id, this.#now());
+		this.#deliver(router, {
+			text: leaderCopyText(id, about, sent.words),
+			origin: "event",
+		});
 	}
 
 	/**
@@ -7375,8 +7555,8 @@ export class OrchestratorService {
 		message: string | RouterMessage,
 		pictures: readonly string[] = [],
 	): RouterSend {
-		// Words alone are DevHub's events; the summaries come with their
-		// origin (`routerSummaryMessage`).
+		// Words alone are DevHub's events; anything else comes with its
+		// origin (`RouterMessage`).
 		const { text, origin } =
 			typeof message === "string"
 				? { text: message, origin: undefined }
@@ -7502,7 +7682,7 @@ export class OrchestratorService {
 		this.#noticeOnce(
 			taskId,
 			"direct_talk",
-			`マスターの直接対話が終わりました。agent read ${short} で追いついてください。`,
+			`マスターの${DIRECT_TALK}が終わりました。agent read ${short} で追いついてください。`,
 		);
 	}
 
@@ -7765,6 +7945,8 @@ export class OrchestratorService {
 		this.#runScreeners();
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.#releaseRequests();
+		// And the answers' copies the main leader is still owed.
+		this.#sendOwedCopies();
 		this.#watchInvariant();
 		this.#resolveAmbiguousWorkflows();
 		timed("pass", () => {
@@ -8379,6 +8561,7 @@ export class OrchestratorService {
 							),
 						),
 					waitReason: why,
+					unread: this.#cardsUnread(task),
 				}),
 			);
 		}
@@ -8417,6 +8600,9 @@ export class OrchestratorService {
 			// nag waits for the fingerprint that includes them.
 			headRead: this.#headReads.has(task.id),
 			off: why?.kind === "off",
+			// Stopped, waiting on someone (a usage limit's reset, a failure):
+			// what is on its way to it is no work (#290).
+			stands: this.#waitsOnPerson(task.id),
 		});
 	}
 
@@ -8675,7 +8861,14 @@ export class OrchestratorService {
 			}
 			for (const agent of own) {
 				const stop = agent.limitStop;
-				if (stop === undefined || !turnReadable(agent)) continue;
+				// One being stopped (「閉じて開き直す」, the person's Stop) is
+				// going away: its stop is no member waiting on a reset.
+				if (
+					stop === undefined ||
+					agent.stopping === true ||
+					!turnReadable(agent)
+				)
+					continue;
 				const cli = agent.kind ?? "?";
 				const same =
 					wait !== undefined &&
@@ -8736,7 +8929,7 @@ export class OrchestratorService {
 							: [`> ${stop.detail.split("\n")[0] ?? ""}`]),
 						"",
 						`- 「${LIMIT_WAIT}」: リセット後に同じセッションで再開する。`,
-						`- 「${LIMIT_REOPEN}」: 別のプロファイルで担当を起動し直す。`,
+						`- 「${LIMIT_REOPEN}」: この担当を閉じ、リーダーが選ぶ別のプロファイルで新しい担当を起動する。`,
 					].join("\n"),
 					options: [LIMIT_WAIT, LIMIT_REOPEN],
 					recommendation: {
@@ -8819,21 +9012,29 @@ export class OrchestratorService {
 	 * with the reset each waits for: what profile usability reads as a CLI
 	 * stopped at its limit (`purposeUsability`'s `limitStops`). One whose
 	 * reset nobody said is stopped for a day (`UNKNOWN_RESET_MS`) from when
-	 * it was seen.
+	 * it was seen. With them, the CLIs whose stopped member 「閉じて開き直す」
+	 * closed, until their reset (`#reopenedLimits`).
 	 */
 	usageWaits(): readonly { readonly cli: string; readonly until: number }[] {
-		return this.#store()
-			.tasks()
-			.flatMap((task) => {
-				const wait = task.usageWait;
-				if (task.done !== undefined || wait === undefined) return [];
-				return [
-					{
-						cli: wait.cli,
-						until: wait.resetsAt ?? wait.since + UNKNOWN_RESET_MS,
-					},
-				];
-			});
+		const now = this.#now();
+		this.#reopenedLimits = this.#reopenedLimits.filter(
+			(one) => one.until > now,
+		);
+		return [
+			...this.#reopenedLimits,
+			...this.#store()
+				.tasks()
+				.flatMap((task) => {
+					const wait = task.usageWait;
+					if (task.done !== undefined || wait === undefined) return [];
+					return [
+						{
+							cli: wait.cli,
+							until: wait.resetsAt ?? wait.since + UNKNOWN_RESET_MS,
+						},
+					];
+				}),
+		];
 	}
 
 	/**
@@ -8922,13 +9123,18 @@ export class OrchestratorService {
 
 	/**
 	 * 「閉じて開き直す」 on a `usage_limit` (docs/orchestrator.md, "Usage
-	 * limits"): the task whose wait names `agentId` gets a member afresh —
-	 * the agent closed, the wait cleared, and a start (a member's run,
-	 * through `max_running`) of a new agent bound to the task, in the
-	 * Workspace the stopped one ran in, on the profile usage picks for the
-	 * purpose the stopped one's profile serves (`reopenProfile`). With no
-	 * usable profile, or the Workspace gone, the start fails as any does
-	 * (`start_failed`, to the leader). No wait naming the agent: nothing.
+	 * limits"): the task whose wait names `agentId` gives up its stopped
+	 * member — the agent closed and taken off the task, the wait cleared —
+	 * and gets a new one the way every member starts: the leader chooses
+	 * its profile, told by the loop's `start_member` once nobody holds the
+	 * task (`#startMemberText`). The handover (`limit_reopen`) waits on the
+	 * task as DevHub's words, carried to whichever member starts. The
+	 * stopped CLI stays at its limit until the reset (`#reopenedLimits`),
+	 * so a member's start on it is refused and `profile list` says so.
+	 * The wait is cleared once the agent is closed, never before: one
+	 * notice per stop. A close that fails is the leader's `start_failed`,
+	 * and the wait stands: the member is resumed at the reset. No wait
+	 * naming the agent: nothing.
 	 */
 	async #reopen(agentId: string, taskId: number): Promise<void> {
 		const store = this.#store();
@@ -8949,27 +9155,9 @@ export class OrchestratorService {
 		}
 		const record = task.agents.find((one) => one.agentId === agentId);
 		const live = this.ports.agents().find((one) => one.id === agentId);
-		const workspace =
-			live?.workspaceId ??
-			(record?.machine === undefined || record.folder === undefined
-				? undefined
-				: this.ports.workspaceAt?.(record.machine, record.folder));
-		const profile = this.ports.reopenProfile?.(record?.profileId);
-		store.setLoopFields(task.id, () => ({ usageWait: undefined }));
-		const refused =
-			profile === undefined
-				? `no profile of ${record?.profileId ?? "its"} purpose is usable now`
-				: workspace === undefined
-					? "the Workspace the stopped agent ran in is not open"
-					: undefined;
-		if (refused !== undefined) {
-			this.ports.log?.(
-				`[usage] %${String(task.id)}: ${LIMIT_REOPEN}: ${refused}`,
-			);
-			this.#startFailed(task.id, "reopen", refused);
-			this.observe();
-			return;
-		}
+		// The wait stands until its agent is on its way out: cleared before,
+		// the next pass reads the stop still standing as a new one and
+		// raises a second usage_limit over the answered one (#292).
 		if (live !== undefined && this.ports.closeAgent !== undefined) {
 			try {
 				await this.ports.closeAgent(agentId);
@@ -8983,36 +9171,39 @@ export class OrchestratorService {
 				return;
 			}
 		}
-		const taken = new Set(task.agents.map((one) => one.name));
-		const base = record?.name ?? "member";
-		let n = 2;
-		while (taken.has(`${base}-${String(n)}`)) n += 1;
-		const name = `${base}-${String(n)}`;
-		this.ports.log?.(
-			`[usage] %${String(task.id)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed; ${name} starts on ${profile!}`,
-		);
-		this.#memberRuns.accept(
+		const wait = task.usageWait;
+		if (wait !== undefined)
+			this.#reopenedLimits.push({
+				cli: wait.cli,
+				until: wait.resetsAt ?? wait.since + UNKNOWN_RESET_MS,
+			});
+		store.setLoopFields(task.id, () => ({ usageWait: undefined }));
+		// Off the task: closed, it would be the member the loop resumes, on
+		// the CLI at its limit.
+		if (record !== undefined) store.unbind(task.id, agentId, this.#now());
+		const from = record?.name ?? shortId(agentId);
+		this.#words(
 			task.id,
-			`reopen on ${profile!}`,
-			() =>
-				this.#runStart(task.id, {
-					verb: "agent-new",
-					command: {
-						verb: "agent-new",
-						workspace: workspace!,
-						profile: profile!,
-						name,
-						prompt: reopenMessage(task, record?.name ?? shortId(agentId)),
-						presentation: "gui",
-						managed: true,
-						task: task.id,
-					},
-					prepared: { workspaceId: workspace! },
-				}),
-			"start",
+			"devhub",
+			injected("limit_reopen", {
+				TASK: String(task.id),
+				TITLE: task.title,
+				FROM: from,
+			}),
+		);
+		this.ports.log?.(
+			`[usage] %${String(task.id)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed and taken off; the leader chooses the next member's profile`,
 		);
 		this.observe();
 	}
+
+	/**
+	 * The CLIs whose stopped member 「閉じて開き直す」 closed, each with the
+	 * reset it waited for: still at its limit until then (`usageWaits`),
+	 * though no task waits on it any more. Not kept across a restart of
+	 * DevHub: from then on the usage readout says it.
+	 */
+	#reopenedLimits: { readonly cli: string; readonly until: number }[] = [];
 
 	/**
 	 * The open tasks an agent of which is at work now — a turn, or words
@@ -9346,7 +9537,8 @@ export class OrchestratorService {
 			// works on the task; with an escalation open too — they are its
 			// own handling (a screening, a question).
 			const now = judge(facts);
-			if (this.#ephemeralDone(task, now, loopConditions(loopFacts))) continue;
+			if (this.#ephemeralDone(task, now, loopConditions(loopFacts), agents))
+				continue;
 			const settled = now === "quiescent" || now === "escalated";
 			if (now !== "quiescent") this.#activeAt.set(id, this.#observedAt);
 			const actions = loopStep(facts);
@@ -9394,17 +9586,25 @@ export class OrchestratorService {
 	 * it (`TaskAgent.workedAt` since its bind), its turn is over and the
 	 * task not moved by it (`no_progress`'s fact), nobody at
 	 * work on it, nothing due to it nor open on it (`quiescent`: no
-	 * escalation, no draft, no bug report) — its work is done. DevHub
-	 * closes it as `task done` does (`#closeNow`), its agents stopped,
-	 * instead of nagging the member. Whether it did (the pass moves on).
+	 * escalation, no draft, no bug report), and every agent of it ended its
+	 * work normally (`#endedNormally`) — its work is done. DevHub closes it
+	 * as `task done` does (`#closeNow`), its agents stopped, instead of
+	 * nagging the member. A member whose last turn failed, was interrupted,
+	 * stopped at a limit, or that went, has not ended its work: the task
+	 * goes on as any (its nudge, its stop's report), never closed as done.
+	 * Whether it did (the pass moves on).
 	 */
 	#ephemeralDone(
 		task: Task,
 		now: Judgment,
 		own: ReturnType<typeof loopConditions>,
+		agents: readonly LiveAgent[],
 	): boolean {
 		if (task.ephemeral !== true || now !== "quiescent") return false;
 		if (own !== "no_progress") return false;
+		const taken = agentsTaken(task, this.#store().tasks(), agents);
+		if (taken.length === 0 || !taken.every((one) => this.#endedNormally(one)))
+			return false;
 		// Its member worked on it since it was bound: one bound and never
 		// given work has done nothing yet.
 		if (
@@ -9428,6 +9628,22 @@ export class OrchestratorService {
 			this.#closeNow(task, "its member's turn ended", undefined),
 		);
 		return true;
+	}
+
+	/**
+	 * Whether an agent ended its work normally: a conversation DevHub reads,
+	 * at its prompt, its last turn completed — not failed, not interrupted —
+	 * and nothing stopping it (a failure, a usage limit) or being retried.
+	 */
+	#endedNormally(agent: LiveAgent): boolean {
+		return (
+			turnReadable(agent) &&
+			agent.status === "idle" &&
+			agent.lastTurn === "completed" &&
+			agent.stop === undefined &&
+			agent.limitStop === undefined &&
+			!this.#retrying.has(agent.id)
+		);
 	}
 
 	/**
@@ -9890,7 +10106,7 @@ export class OrchestratorService {
 				return Promise.resolve(false);
 			}
 			// The master's words among them: shown in the member's pane as the
-			// master's, never hidden by the band as DevHub's own (`HIDDEN_BY_BAND`).
+			// master's, not as DevHub's own.
 			const outcome = personWords
 				? this.ports.deliver(agentId, text, pictures, "person-words")
 				: this.ports.deliver(agentId, text, pictures);
@@ -10100,22 +10316,6 @@ export class OrchestratorService {
 			return;
 		}
 		this.#words(task.id, "person", words, pictures);
-		const router = this.orchestratorAgentId;
-		if (router !== undefined)
-			this.#copyInstruction(router, task.id, withPictureNote(words, pictures));
-	}
-
-	/** The master's instruction about task `task`, copied to the main leader `router` (`instruction_copy`). */
-	#copyInstruction(router: string, task: number, said: string): void {
-		this.#deliver(
-			router,
-			routerSummaryMessage([
-				summaryLine(
-					`%${String(task)}`,
-					injected("instruction_copy", { TASK: String(task), WORDS: said }),
-				),
-			]),
-		);
 	}
 
 	/**
@@ -11081,22 +11281,17 @@ export class OrchestratorService {
 			// Out of a state it may not leave yet: not dropped by the reading.
 			if (this.#breachOf(task) !== undefined) continue;
 			const why = `工程「${reading.state.name}」は drop: DevHub が外した (GitHub はそのまま)`;
-			this.#unattended(task.id, "工程の drop", this.#drop(task, why, true));
+			this.#unattended(task.id, "工程の drop", this.#drop(task, why));
 		}
 	}
 
 	/**
 	 * Task `task` dropped (`task drop`, docs/orchestrator.md "Completion"):
 	 * the cleanup (`#cleanup`) first, then it leaves the store with its
-	 * escalations withdrawn — not done, nothing said to the person. Logged;
-	 * `tell` also tells the main leader (a summary line).
+	 * escalations withdrawn — not done, nothing said to the person, nor to
+	 * the main leader. Logged.
 	 */
-	async #drop(
-		task: Task,
-		why: string,
-		tell: boolean,
-		discard = false,
-	): Promise<void> {
+	async #drop(task: Task, why: string, discard = false): Promise<void> {
 		const tag = `%${String(task.id)}「${task.title}」`;
 		this.#cleaning.add(task.id);
 		this.#decideEnd(task, "外す", { why });
@@ -11115,14 +11310,6 @@ export class OrchestratorService {
 		if (left === undefined || left.done !== undefined) return;
 		store.drop([task.id], this.#now());
 		this.ports.log?.(`[task.drop] ${tag}: ${why}`);
-		const router = this.orchestratorAgentId;
-		if (tell && router !== undefined)
-			this.#deliver(
-				router,
-				routerSummaryMessage([
-					summaryLine(`%${String(task.id)}`, `${tag} を外した — ${why}`),
-				]),
-			);
 		this.observe();
 	}
 
@@ -11507,11 +11694,35 @@ export class OrchestratorService {
 			},
 			(error: unknown) => {
 				done();
+				// Never a silent 未読込: each card it was to read failed, said
+				// on its tasks and its notice, and read again the next pass.
+				const reason = describeFailure(error);
 				this.ports.log?.(
-					`[devhub] github-unread: the sweep could not read its cards: ${describeFailure(error)}`,
+					`[devhub] github-unread: the sweep could not read its cards: ${reason}`,
 				);
+				const now = this.#now();
+				for (const url of urls)
+					this.#unreadable.set(issueUrlKey(url), { url, reason, at: now });
+				this.observe();
 			},
 		);
+	}
+
+	/**
+	 * Why task `task`'s cards are not read (`CardsUnread`,
+	 * statiolake/project-items#305): a card of it whose read failed
+	 * (`#unreadable`), in GitHub's words; else the rate limit holding the
+	 * reads on demand (`#dueHeld`); else a read on its way.
+	 */
+	#cardsUnread(task: Pick<Task, "issue" | "pulls">): CardsUnread {
+		for (const key of cardTreeOf(task.issue, task.pulls).cards) {
+			const failed = this.#unreadable.get(key);
+			if (failed !== undefined)
+				return { kind: "failed", reason: failed.reason };
+		}
+		return this.#dueHeld === undefined
+			? { kind: "reading" }
+			: { kind: "held", words: this.#dueHeld };
 	}
 
 	/**
@@ -12059,29 +12270,21 @@ export class OrchestratorService {
 
 	/**
 	 * `task drop T` (docs/orchestrator.md, "Completion"): giving work up, not
-	 * completing it. The leader — any of its sessions, a fork included —
-	 * drops a task with no card (an investigation before its Issue, a
-	 * request merged into another task); the main leader (`mainLeader`) any
-	 * task (its housekeeping: a duplicate, work merged or split elsewhere).
-	 * A task with an Issue leaves by its workflow (a `drop = true` state,
-	 * `done`): whose Issue it is — its assignees — is the workflow's
-	 * conditions to say, never read here. Either way only with nothing running: no
+	 * completing it. The leader — any of its sessions, a fork as well as the
+	 * main leader (statiolake/project-items#325) — drops any task: one with
+	 * no card (an investigation before its Issue, a request merged into
+	 * another task) or one with (its housekeeping: a duplicate, work merged
+	 * or split elsewhere). A task with an Issue also leaves by its workflow
+	 * (a `drop = true` state, `done`). Either way only with nothing running: no
 	 * agent of it at work, no member's run or start on it. Then the cleanup
 	 * (`#cleanup`: its agents stopped, its worktrees removed — refused while
 	 * one holds work not pushed), and the task leaves with its escalations
 	 * withdrawn; nothing is said to the person. An Issue still assigned to
 	 * the viewer can be tracked again by the leader.
 	 */
-	async dropTask(id: number, mainLeader = false): Promise<void> {
+	async dropTask(id: number): Promise<void> {
 		const task = this.#store().requireTask(id);
 		const name = `%${String(id)}`;
-		if (!mainLeader) {
-			const kept = this.#cardsOf(task).tree.roots;
-			if (kept.length > 0)
-				throw new PlanError(
-					`${name} は外せない: カードがある (${kept.join("、")})。リーダーが外せるのはカードのないタスクだけ。Issue のあるタスクはワークフローで終わる (工程の done、または drop = true の工程に当てはまれば DevHub が外す。重複などの片付けはメインリーダーの task drop)`,
-				);
-		}
 		if (
 			this.#busyTasks().has(id) ||
 			this.#memberRuns.working(id) ||
@@ -12093,17 +12296,9 @@ export class OrchestratorService {
 		if (this.#ending(task))
 			throw new PlanError(`${name} は後片付けの途中: 終わるのを待つ`);
 		this.ports.log?.(
-			mainLeader
-				? `[devhub] orchestrator: %${String(id)}「${task.title}」dropped by the main leader`
-				: `[devhub] orchestrator: %${String(id)}「${task.title}」dropped by the leader: it has no card`,
+			`[devhub] orchestrator: %${String(id)}「${task.title}」dropped by the leader`,
 		);
-		await this.#drop(
-			task,
-			mainLeader
-				? "タスクを外した (メインリーダーの片付け)"
-				: "タスクを外した (カードなし)",
-			false,
-		);
+		await this.#drop(task, "タスクを外した (リーダーの片付け)");
 	}
 
 	/**
@@ -12621,6 +12816,7 @@ export class OrchestratorService {
 			const entry: {
 				timer: { cancel(): void } | undefined;
 				run: { cancel(): void } | undefined;
+				unmet?: { readonly at: number; readonly words: string };
 			} = { timer: undefined, run: undefined };
 			this.#commands.set(key, entry);
 			const arm = () => {
@@ -12636,19 +12832,35 @@ export class OrchestratorService {
 					});
 					entry.run = started;
 					void started.exit
-						.catch(() => null)
-						.then((code) => {
+						.catch(
+							(failure: unknown): CommandRun => ({
+								kind: "not_run",
+								reason: failureText(failure),
+							}),
+						)
+						.then((ran) => {
 							entry.run = undefined;
 							if (this.#commands.get(key) !== entry) return;
+							const unmet = commandRunWords(ran);
 							const now = this.#store().gate(gate.id);
 							if (
-								code === 0 &&
+								unmet === undefined &&
 								now !== undefined &&
 								now.satisfied === undefined
 							) {
 								this.#gateMet(gate.id, this.#conditionRef(condition));
 								this.publish();
 								return;
+							}
+							// Why not, kept for the gate and logged when it changes:
+							// a command not found is not "not yet".
+							if (unmet !== undefined) {
+								if (entry.unmet?.words !== unmet)
+									this.ports.log?.(
+										`[gate] g${String(gate.id)} cmd:${condition.command}: not met: ${unmet}`,
+									);
+								entry.unmet = { at: this.#now(), words: unmet };
+								this.publish();
 							}
 							arm();
 						});
@@ -12894,6 +13106,10 @@ export class OrchestratorService {
 					? undefined
 					: moment.workspaceAt(agent.machine, agent.folder));
 			const session = agent.sessions.at(-1);
+			// Resumable is one fact: closed, with its CLI's session id and a
+			// CLI that resumes; what else is in the way (no record of where it
+			// ran, a session its CLI no longer keeps, a folder found gone, …)
+			// is read from its record alone (`obstacle`).
 			const resumes =
 				now === undefined &&
 				session !== undefined &&
@@ -13338,6 +13554,13 @@ export class OrchestratorService {
 			state: plan.gateState(gate.id) === "waiting" ? "waiting" : "open",
 			conditions: gate.conditions.map((one) => ({
 				words: conditionWords(one),
+				...(() => {
+					const unmet =
+						one.kind === "cmd"
+							? this.#commands.get(commandKey(gate.id, one))?.unmet
+							: undefined;
+					return unmet === undefined ? {} : { unmet };
+				})(),
 				...(() => {
 					const urls = this.#conditionUrls(one);
 					return urls.length === 0 ? {} : { urls };

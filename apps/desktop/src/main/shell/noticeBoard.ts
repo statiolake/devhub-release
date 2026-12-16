@@ -12,11 +12,10 @@
  *    notice: it recurred.
  * 3. A report with no `key` is an event: always a new notice.
  * 4. A notice leaves the screen when its time is up (`general.notice_seconds`),
- *    an error as an info; only one that shows progress (`stays`) waits,
- *    until what it shows ends and it is resolved. It also leaves when the
- *    person puts it away (×, Escape, `Cmd+Q Shift+D`), when a newer one needs
- *    its place (at most `NOTICE_STACK_LIMIT` on screen; a one-line info
- *    replaces the one before it), or when it closes.
+ *    an error as an info. It also leaves when the person puts it away (×,
+ *    Escape, `Cmd+Q Shift+D`), when a newer one needs its place (at most
+ *    `NOTICE_STACK_LIMIT` on screen; a one-line info replaces the one before
+ *    it), or when it closes.
  * 5. Leaving the screen closes nothing: the entry is in the notification
  *    history with the same words and the same buttons, pressable there for
  *    as long as the fact holds. An event closes once one of its actions was
@@ -28,6 +27,18 @@
  * 7. What the program itself said about a failure (`technical`) is not a
  *    sentence for the person: it goes to the journal, and the notice offers
  *    「詳細をコピー」 for a bug report (a one-line info has no buttons).
+ *
+ * 8. A notice bound to a condition (`conditions`) is apart from all of the
+ *    above: it is there exactly while its condition holds, never put away
+ *    by the clock or a newer one, and it is not an entry of the history (it
+ *    is never missed, and a condition that comes and goes would fill it).
+ *    Each source says its whole set, a pure function of its facts, whenever
+ *    they move; a notice is keyed by its condition. One that shows progress
+ *    (a build under way, a sign-in waiting on the person) is one of these.
+ *    It is drawn while it holds, but while what it is about is in front of
+ *    the person (`inView`) and once the person put it away (×, Escape,
+ *    `Cmd+Q Shift+D`): put away, it stays away for as long as its condition
+ *    holds, and a condition that holds again is a new notice, on screen.
  *
  * The page that draws the notices (`toasts.html`) is told the ones on screen,
  * whole, whenever they change, and when it (re)starts listening. The
@@ -92,24 +103,24 @@ interface NoticeWords {
 	readonly level?: NoticeLevel;
 }
 
-/** An event (no `key`), or a fact for as long as it holds (rules 1 to 3). */
-export interface PassingNotice extends NoticeWords {
+/** What `report` takes: an event (no `key`), or a fact for as long as it holds (rules 1 to 3). */
+export interface Notice extends NoticeWords {
 	readonly key?: string;
-	readonly stays?: never;
 }
 
 /**
- * A notice that shows progress (a build under way, a sign-in waiting on the
- * person): it stays on screen until what it shows ends, so it always has
- * the key it is resolved by.
+ * A notice on screen exactly while its condition holds (rule 8): keyed by
+ * the condition, so the same condition is the same notice as its words
+ * move. An info unless it says otherwise.
  */
-export interface StayingNotice extends NoticeWords {
+export interface ConditionNotice extends NoticeWords {
 	readonly key: string;
-	readonly stays: true;
+	/**
+	 * What it is about is on screen now: it holds, and is not drawn. The
+	 * same notice is drawn again when it is not (unless put away, rule 8).
+	 */
+	readonly inView?: true;
 }
-
-/** What `report` takes. */
-export type Notice = PassingNotice | StayingNotice;
 
 /** One line of the notification history, newest first: what the notice was. */
 export interface NoticeHistoryEntry {
@@ -132,7 +143,10 @@ interface Entry {
 	actions: readonly NoticeAction[];
 	technical: string | undefined;
 	level: NoticeLevel;
-	stays: boolean;
+	/** There exactly while its condition holds (rule 8). */
+	bound: boolean;
+	/** Bound, and put away by the person: off screen while it holds. */
+	away: boolean;
 	open: boolean;
 	shown: boolean;
 	unread: boolean;
@@ -142,7 +156,7 @@ interface Entry {
 function oneLine(entry: Entry): boolean {
 	return (
 		entry.level === "info" &&
-		!entry.stays &&
+		!entry.bound &&
 		entry.detail === undefined &&
 		entry.actions.length === 0
 	);
@@ -168,6 +182,8 @@ export interface NoticeBoardOptions {
 export class NoticeBoard {
 	readonly #entries: Entry[] = [];
 	readonly #open = new Map<string, Entry>();
+	/** The notices bound to conditions, by their source and key (rule 8). */
+	readonly #bound = new Map<string, Map<string, Entry>>();
 	#nextId = 1;
 	readonly #o: NoticeBoardOptions;
 
@@ -186,7 +202,6 @@ export class NoticeBoard {
 			open.technical = notice.technical;
 			open.actions = notice.actions ?? [];
 			open.level = level;
-			open.stays = notice.stays === true;
 			this.#o.changed();
 			return open.id;
 		}
@@ -199,7 +214,8 @@ export class NoticeBoard {
 			technical: notice.technical,
 			actions: notice.actions ?? [],
 			level,
-			stays: notice.stays === true,
+			bound: false,
+			away: false,
 			open: true,
 			shown: false,
 			unread: true,
@@ -225,6 +241,71 @@ export class NoticeBoard {
 		if (entry === undefined) return;
 		this.#close(entry, "resolved");
 		this.#o.changed();
+	}
+
+	/**
+	 * The notices bound to conditions that `source` says hold now, its whole
+	 * set (rule 8): one whose condition came is on screen, one still holding
+	 * takes its words and buttons in place, one no longer said is gone.
+	 */
+	conditions(source: string, notices: readonly ConditionNotice[]): void {
+		const before = this.#bound.get(source) ?? new Map<string, Entry>();
+		const now = new Map<string, Entry>();
+		let changed = false;
+		for (const notice of notices) {
+			const words = {
+				summary: notice.summary,
+				detail: notice.detail,
+				technical: notice.technical,
+				actions: notice.actions ?? [],
+				level: notice.level ?? ("info" as const),
+			};
+			const had = before.get(notice.key) ?? now.get(notice.key);
+			if (had !== undefined) {
+				if (
+					had.summary !== words.summary ||
+					had.detail !== words.detail ||
+					had.level !== words.level ||
+					had.actions.map((one) => one.label).join("\n") !==
+						words.actions.map((one) => one.label).join("\n")
+				)
+					changed = true;
+				Object.assign(had, words);
+				const drawn = notice.inView !== true && !had.away;
+				if (drawn !== had.shown) {
+					if (drawn) this.#show(had);
+					else had.shown = false;
+					changed = true;
+				}
+				now.set(notice.key, had);
+				continue;
+			}
+			const entry: Entry = {
+				id: this.#nextId++,
+				key: notice.key,
+				at: (this.#o.clock ?? Date.now)(),
+				...words,
+				bound: true,
+				away: false,
+				open: true,
+				shown: false,
+				unread: false,
+			};
+			this.#entries.unshift(entry);
+			if (notice.inView !== true) this.#show(entry);
+			now.set(notice.key, entry);
+			changed = true;
+		}
+		for (const [key, entry] of before) {
+			if (now.has(key)) continue;
+			entry.open = false;
+			entry.shown = false;
+			this.#entries.splice(this.#entries.indexOf(entry), 1);
+			changed = true;
+		}
+		if (now.size === 0) this.#bound.delete(source);
+		else this.#bound.set(source, now);
+		if (changed) this.#o.changed();
 	}
 
 	/**
@@ -299,10 +380,16 @@ export class NoticeBoard {
 		return kept;
 	}
 
-	/** Its time ran out, or the person put it away: off the screen. */
+	/**
+	 * Its time ran out, or the person put it away: off the screen. One
+	 * bound to a condition is not the clock's, and the person's stays away
+	 * while its condition holds (rule 8).
+	 */
 	hide(id: number, reason: "timeout" | "person"): void {
 		const entry = this.#entries.find((each) => each.id === id);
 		if (entry === undefined || !entry.shown) return;
+		if (entry.bound && reason === "timeout") return;
+		if (entry.bound) entry.away = true;
 		if (reason === "person") entry.unread = false;
 		entry.shown = false;
 		this.#o.changed();
@@ -330,7 +417,7 @@ export class NoticeBoard {
 	readAll(): void {
 		let changed = false;
 		for (const entry of this.#entries) {
-			if (!entry.unread && !entry.shown) continue;
+			if (entry.bound || (!entry.unread && !entry.shown)) continue;
 			entry.unread = false;
 			entry.shown = false;
 			changed = true;
@@ -349,26 +436,28 @@ export class NoticeBoard {
 				...(entry.detail === undefined ? {} : { detail: entry.detail }),
 				level: entry.level,
 				actions: this.#actions(entry).map((action) => action.label),
-				leaves: !entry.stays,
+				bound: entry.bound,
 			}));
 	}
 
 	/** The notification history, newest first. */
 	history(): NoticeHistoryEntry[] {
-		return this.#entries.map((entry) => ({
-			id: entry.id,
-			at: entry.at,
-			summary: entry.summary,
-			...(entry.detail === undefined ? {} : { detail: entry.detail }),
-			level: entry.level,
-			actions: this.#actions(entry).map((action) => action.label),
-			unread: entry.unread,
-		}));
+		return this.#entries
+			.filter((entry) => !entry.bound)
+			.map((entry) => ({
+				id: entry.id,
+				at: entry.at,
+				summary: entry.summary,
+				...(entry.detail === undefined ? {} : { detail: entry.detail }),
+				level: entry.level,
+				actions: this.#actions(entry).map((action) => action.label),
+				unread: entry.unread,
+			}));
 	}
 
 	/** How many entries the person has not seen: the bell's count. */
 	unread(): number {
-		return this.#entries.filter((entry) => entry.unread).length;
+		return this.#entries.filter((entry) => entry.unread && !entry.bound).length;
 	}
 
 	/**
@@ -414,7 +503,7 @@ export class NoticeBoard {
 			index -= 1
 		) {
 			const oldest = shown[index];
-			if (oldest !== undefined && oldest !== entry && !oldest.stays)
+			if (oldest !== undefined && oldest !== entry && !oldest.bound)
 				oldest.shown = false;
 		}
 	}
@@ -445,7 +534,8 @@ export class NoticeBoard {
 		// a fact that still stands and what is on screen are kept.
 		for (const spared of [
 			(entry: Entry) => entry.open,
-			(entry: Entry) => entry.shown || (entry.open && entry.key !== undefined),
+			(entry: Entry) =>
+				entry.bound || entry.shown || (entry.open && entry.key !== undefined),
 		])
 			for (
 				let index = this.#entries.length - 1;

@@ -19,14 +19,16 @@ import { chromeVariables } from "../../model/windowLayout.js";
 export const SHELL_SCHEME = "devhub-app";
 export { SHELL_ORIGIN } from "../../ipc/origins.js";
 
-/** The page is a Vite bundle: HTML, one script, one stylesheet, maybe fonts. */
-const CONTENT_TYPES: Readonly<Record<string, string>> = {
+/** The page is a Vite bundle: HTML, one script, one stylesheet, maybe fonts and images. */
+export const CONTENT_TYPES: Readonly<Record<string, string>> = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8",
 	".json": "application/json; charset=utf-8",
 	".svg": "image/svg+xml",
 	".png": "image/png",
+	// The loops the compositor turns (`scripts/motion_images.py`).
+	".webp": "image/webp",
 	".woff2": "font/woff2",
 	// The grid's bundled Symbols Nerd Font Mono, as Nerd Fonts ships it.
 	".ttf": "font/ttf",

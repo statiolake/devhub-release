@@ -109,7 +109,11 @@ export interface EditorHostPorts {
 	publishTheme(wire: EditorThemeWire): void;
 	theme(): PublishedTheme | undefined;
 	/** DevHub's monospace font (`[appearance] terminal_font_*`). */
-	font(): { readonly family: string; readonly size: number };
+	font(): {
+		readonly family: string;
+		readonly size: number;
+		readonly lineHeight: number;
+	};
 	readClipboard(): Promise<string>;
 	/** The key-binding table's part the Editor resolves, as the settings have it now. */
 	keybindings(): EditorKeybindingsWire;
@@ -542,7 +546,7 @@ export class EditorHost {
 				refs.filter((ref) => ref.on === "toolchain").map((ref) => ref.path),
 			);
 		});
-		// The file tree (FT1): listings, create, rename, delete, the open
+		// The file tree (FT1): listings, create, rename, copy, delete, the open
 		// directories followed, its questions and its place.
 		handle(CHANNELS.listEditorDirectory, (event, path: unknown) =>
 			this.filesOf(event.sender).machine.list(absolute(path)),
@@ -560,6 +564,9 @@ export class EditorHost {
 		);
 		handle(CHANNELS.renameEditorPath, (event, from: unknown, to: unknown) =>
 			this.filesOf(event.sender).machine.rename(absolute(from), absolute(to)),
+		);
+		handle(CHANNELS.copyEditorPath, (event, from: unknown, to: unknown) =>
+			this.filesOf(event.sender).machine.copy(absolute(from), absolute(to)),
 		);
 		handle(CHANNELS.deleteEditorPath, (event, path: unknown) =>
 			this.filesOf(event.sender).machine.remove(absolute(path)),
@@ -974,6 +981,7 @@ export class EditorHost {
 			theme: editorTheme(themeOfPublished(published)),
 			fontFamily: font.family,
 			fontSize: font.size,
+			lineHeight: font.lineHeight,
 		};
 	}
 

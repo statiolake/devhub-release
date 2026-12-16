@@ -5,20 +5,28 @@
  * folder or file glyph. The indent says the level; no guide is drawn. The
  * selection is the row primitive's, the current one's while the tree has
  * the keys. Every key is the window's listener's (`mount.tsx`), given to the
- * tree while its window is current; the filter's field (`/`) types
- * natively.
+ * tree while its window is current. Its search (`/` `?`) is typed in the
+ * one command line (`CommandLine.tsx`), run in the tree (`lineContext`).
+ * What is dropped on it is the tree's, as in Finder (`FileTree.dropRows`,
+ * `dropFiles`): a row is dragged with the Dragged state, and the folder
+ * that would take the drop wears the drop mark.
  */
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+} from "react";
+import { CommandLine } from "../CommandLine";
 import { createPortal } from "react-dom";
 import { baseName } from "./model";
 import { FileGlyph, FolderGlyph } from "./icons";
-import type { FileTree as Tree } from "./tree";
+import { TREE_ELEMENT_CLASS, type FileTree as Tree } from "./tree";
 import type { EditorController } from "../controller";
 import { filesBuffer } from "../../session/fileTree";
-
-/** The class of the filter's field, whose keys the page's listener leaves to it. */
-export const TREE_FILTER_INPUT = "devhub-editor-tree-filter-input";
 
 const ROW_PAD = 8;
 /**
@@ -26,6 +34,26 @@ const ROW_PAD = 8;
  * a child's twisty stands under its folder's glyph.
  */
 const INDENT = 24;
+
+/** What a row dragged from the tree carries: its path. */
+const ROW_DRAG_TYPE = "application/x-devhub-tree-path";
+
+/** What a drag over the tree carries that it takes: one of its rows, or the OS's files. */
+function dragKind(event: DragEvent): "row" | "files" | undefined {
+  const types = event.dataTransfer.types;
+  if (types.includes(ROW_DRAG_TYPE)) return "row";
+  if (types.includes("Files")) return "files";
+  return undefined;
+}
+
+/** The row under a drag (its path), or undefined below the rows. */
+function rowPathAt(event: DragEvent): string | undefined {
+  return (
+    (event.target as Element)
+      .closest<HTMLElement>("[data-path]")
+      ?.getAttribute("data-path") ?? undefined
+  );
+}
 
 /** The tree in each window that shows the `files` buffer. */
 export function FileTreeWindows({
@@ -65,11 +93,18 @@ function FileTreePane({ tree }: { readonly tree: Tree }) {
     () => tree.view(),
   );
   const rowsRef = useRef<HTMLDivElement | null>(null);
-  const filterRef = useRef<HTMLInputElement | null>(null);
-
+  /** The row being dragged, and the folder a drop would land in now. */
+  const [dragged, setDragged] = useState<string>();
+  const [landing, setLanding] = useState<string>();
   useEffect(() => {
-    tree.filterElement = filterRef.current;
+    tree.rowsElement = rowsRef.current;
   });
+  // One context per line opened: the line keeps the one it was made with.
+  const line = view.line;
+  const context = useMemo(
+    () => (line === undefined ? undefined : tree.lineContext(line)),
+    [tree, line],
+  );
 
   // The cursor's row stays in sight.
   useEffect(() => {
@@ -83,41 +118,59 @@ function FileTreePane({ tree }: { readonly tree: Tree }) {
 
   const selected = view.rows[view.cursor];
 
+  const over = (event: DragEvent) => {
+    const kind = dragKind(event);
+    if (kind === undefined) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect =
+      kind === "files" || event.altKey ? "copy" : "move";
+    setLanding(tree.dropFolder(rowPathAt(event)));
+  };
+  const dropped = (event: DragEvent) => {
+    const kind = dragKind(event);
+    if (kind === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const folder = tree.dropFolder(rowPathAt(event));
+    setLanding(undefined);
+    setDragged(undefined);
+    if (kind === "row") {
+      const path = event.dataTransfer.getData(ROW_DRAG_TYPE);
+      if (path !== "")
+        void tree.dropRows([path], folder, event.altKey ? "copy" : "move");
+    } else void tree.dropFiles([...event.dataTransfer.files], folder);
+  };
+
   return (
     <div
-      className="devhub-editor-tree"
+      className={TREE_ELEMENT_CLASS}
       data-focused={view.focused ? "" : undefined}
+      onDragOver={over}
+      onDrop={dropped}
+      onDragLeave={(event) => {
+        // Out of the tree: no folder takes it.
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setLanding(undefined);
+      }}
     >
       <div className="devhub-editor-tree-header" title={view.root}>
         {baseName(view.root)}
       </div>
-      {view.filtering || view.filter !== "" ? (
-        <div className="devhub-editor-tree-filter">
-          <input
-            ref={filterRef}
-            className={`mac-field ${TREE_FILTER_INPUT}`}
-            aria-label="ファイル名で絞り込み"
-            placeholder="絞り込み"
-            value={view.filter}
-            readOnly={!view.filtering}
-            tabIndex={view.filtering ? 0 : -1}
-            spellCheck={false}
-            onChange={(event) => {
-              tree.setFilter(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter" || event.key === "Escape") {
-                event.preventDefault();
-                tree.endFilter(event.key === "Enter");
-              }
-            }}
-          />
-        </div>
-      ) : null}
+      {line === undefined || context === undefined ? null : (
+        <CommandLine
+          kind={line}
+          start=""
+          note={view.lineNote}
+          context={context}
+        />
+      )}
       <div
         ref={rowsRef}
         className="devhub-editor-tree-rows"
+        data-drop-target={landing === view.root ? "" : undefined}
         role="tree"
         aria-label="ファイル"
         aria-activedescendant={
@@ -145,6 +198,19 @@ function FileTreePane({ tree }: { readonly tree: Tree }) {
               index === view.cursor && view.focused ? "" : undefined
             }
             title={row.path}
+            data-path={row.path}
+            draggable
+            data-dragged={dragged === row.path ? "" : undefined}
+            data-drop-target={landing === row.path ? "" : undefined}
+            onDragStart={(event) => {
+              event.dataTransfer.setData(ROW_DRAG_TYPE, row.path);
+              event.dataTransfer.effectAllowed = "copyMove";
+              setDragged(row.path);
+            }}
+            onDragEnd={() => {
+              setDragged(undefined);
+              setLanding(undefined);
+            }}
             style={{ paddingLeft: ROW_PAD + row.depth * INDENT }}
             onClick={() => {
               tree.clickRow(row.path);

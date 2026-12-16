@@ -35,6 +35,7 @@
 import type { IssuePair } from "../../model/issueDependencies.js";
 import { withOneOffs, type Standing } from "../../model/standing.js";
 import { parseSubject } from "../../model/subject.js";
+import type { FolderObstacle } from "../../model/resumeObstacle.js";
 import {
 	appendFileSync,
 	existsSync,
@@ -69,6 +70,7 @@ import {
 	type Escalation,
 	type EscalationScreener,
 	type EscalationAnsweredBy,
+	type LeaderCopy,
 	type NewEscalation,
 } from "../../model/escalations.js";
 import {
@@ -82,6 +84,8 @@ import {
 	unlinkPull,
 	syncPulls,
 	observedAgent,
+	withSessionGone,
+	withFolderGone,
 	recordTakes,
 	taskTaking,
 	type PresenceAgent,
@@ -292,7 +296,8 @@ export class DuplicateTask extends Error {
  * `file` without the closed escalations past the last `CLOSED_KEPT`: the
  * store holds every pending one and draft — each on its open task — and
  * the most recently closed, for the board's past, `escalation show` and
- * `escalation reraise`.
+ * `escalation reraise`; and every one whose answer the main leader is
+ * still owed (`Escalation.leaderCopy`), until it is delivered.
  */
 export function withoutClosed(file: TasksFile): {
 	readonly file: TasksFile;
@@ -302,7 +307,9 @@ export function withoutClosed(file: TasksFile): {
 		.filter((one) => closedAt(one) !== undefined)
 		.sort((a, b) => closedAt(b)! - closedAt(a)! || b.id - a.id);
 	const kept = new Set(closedOnes.slice(0, CLOSED_KEPT).map((one) => one.id));
-	const closed = closedOnes.filter((one) => !kept.has(one.id));
+	const closed = closedOnes.filter(
+		(one) => !kept.has(one.id) && one.leaderCopy === undefined,
+	);
 	if (closed.length === 0) return { file, closed };
 	const gone = new Set(closed.map((one) => one.id));
 	return {
@@ -1559,14 +1566,18 @@ export class TaskStore {
 	 * The managed agents open now: each bound agent's entry brought up to
 	 * date (its sessions, folder, branch), one that continues a recorded
 	 * session taking that entry's place under its new id, and every bound
-	 * agent not among them marked stopped. Writes only what moved.
+	 * agent not among them marked stopped. Writes only what moved. The
+	 * entries stopped by this observation, with a session, are answered: what
+	 * their CLI keeps and what their folder is are asked once now
+	 * (`TaskAgent.sessionGone`, `TaskAgent.folderGone`).
 	 */
 	observe(
 		live: readonly LiveTaskAgent[],
 		now: number,
 		/** Every Agent open now, followed or not (`recordTakes`'s `isOpen`). */
 		open: ReadonlySet<string>,
-	): void {
+	): readonly TaskAgent[] {
+		const stopped: TaskAgent[] = [];
 		const byId = new Map(live.map((one) => [one.agentId, one]));
 		const isOpen = (id: string) => open.has(id);
 		let changed = false;
@@ -1590,6 +1601,12 @@ export class TaskStore {
 						? entry
 						: observedAgent(entry, seen, now);
 				if (next !== entry) moved = true;
+				if (
+					entry.stoppedAt === undefined &&
+					next.stoppedAt !== undefined &&
+					next.sessions.length > 0
+				)
+					stopped.push(next);
 				return next;
 			});
 			if (!moved) return task;
@@ -1600,6 +1617,43 @@ export class TaskStore {
 					agents.findIndex((other) => other.agentId === one.agentId) === index,
 			);
 			return { ...task, agents: unique };
+		});
+		if (changed) this.#commit({ ...this.#file, tasks });
+		return stopped;
+	}
+
+	/**
+	 * The stopped agent `agentId` ran `session`, which its CLI no longer
+	 * keeps: recorded on each entry of it (`withSessionGone`), so the board
+	 * says so without asking the CLI again. Writes only what moved.
+	 */
+	sessionGone(agentId: string, session: string): void {
+		let changed = false;
+		const tasks = this.#file.tasks.map((task) => {
+			const next = withSessionGone(task, agentId, session);
+			if (next !== task) changed = true;
+			return next;
+		});
+		if (changed) this.#commit({ ...this.#file, tasks });
+	}
+
+	/**
+	 * The stopped agent `agentId`'s folder `folder` was asked, when it
+	 * stopped or when its resume was: `gone`, a file or of no one clone, or
+	 * undefined, a folder that serves. Recorded on each entry of it that ran
+	 * there (`withFolderGone`), so the board says so without asking the
+	 * filesystem. Writes only what moved.
+	 */
+	folderGone(
+		agentId: string,
+		folder: string,
+		gone: FolderObstacle | undefined,
+	): void {
+		let changed = false;
+		const tasks = this.#file.tasks.map((task) => {
+			const next = withFolderGone(task, agentId, folder, gone);
+			if (next !== task) changed = true;
+			return next;
 		});
 		if (changed) this.#commit({ ...this.#file, tasks });
 	}
@@ -1751,9 +1805,21 @@ export class TaskStore {
 		return { escalation, outcome: result.outcome };
 	}
 
-	/** The screener's verdict on escalation `id`, recorded (`Escalation.screener`). */
-	setScreener(id: number, screener: EscalationScreener): Escalation {
-		const next = { ...this.requireEscalation(id), screener };
+	/**
+	 * The screener's verdict on escalation `id`, recorded
+	 * (`Escalation.screener`), with its summary of it when it gave one
+	 * (`Escalation.summary`).
+	 */
+	setScreener(
+		id: number,
+		screener: EscalationScreener,
+		summary?: string,
+	): Escalation {
+		const next = {
+			...this.requireEscalation(id),
+			screener,
+			...(summary === undefined ? {} : { summary }),
+		};
 		this.#commit({
 			...this.#file,
 			escalations: this.#file.escalations.map((one) =>
@@ -1761,6 +1827,41 @@ export class TaskStore {
 			),
 		});
 		return next;
+	}
+
+	/**
+	 * The copy of the master's answer owed to the main leader on escalation
+	 * `id` (`Escalation.leaderCopy`): recorded, kept in the file, so a
+	 * restart still owes it. Cleared by `setLeaderTold`.
+	 */
+	setLeaderCopy(id: number, copy: LeaderCopy): void {
+		const found = this.requireEscalation(id);
+		const next: Escalation = { ...found, leaderCopy: copy };
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+	}
+
+	/**
+	 * The main leader got the master's answer to escalation `id` at `at`
+	 * (`Escalation.leaderTold`) — its copy, or the delivery itself: no copy
+	 * is owed any more, and none goes again. The first time stands.
+	 */
+	setLeaderTold(id: number, at: number): void {
+		const found = this.requireEscalation(id);
+		if (found.leaderTold !== undefined && found.leaderCopy === undefined)
+			return;
+		const { leaderCopy: _was, ...rest } = found;
+		const next: Escalation = { ...rest, leaderTold: found.leaderTold ?? at };
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
 	}
 
 	setEscalationAgent(id: number, agentId: string): Escalation {

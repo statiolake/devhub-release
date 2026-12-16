@@ -148,6 +148,7 @@ const SAMPLER = `(() => {
       drawn: pages.filter((p) => p.querySelector("canvas.grid-canvas") !== null).map((p) => p.dataset.regionKey),
       keyboard: regionOf(document.activeElement),
       commandLine: document.querySelectorAll(".devhub-command-line-layer *").length > 0,
+      tree: document.querySelector(".region[data-region='page']:not([data-hidden]) .devhub-editor-tree") !== null,
     });
     if (m.frames.length > 600) m.frames.splice(0, 300);
     loop();
@@ -236,6 +237,11 @@ try {
   /** The window's document, once the Workspace terminal's first picture is drawn. */
   const findPage = async () => {
     app.cli([paths.workspaceA], paths.workspaceA);
+    // It starts with nothing: its terminal, as the person starts one.
+    app.cli(
+      ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+      paths.workspaceA,
+    );
     for (let i = 0; i < 120; i += 1) {
       await sleep(500);
       // Asked again now and then: a start still settling can drop the first.
@@ -265,12 +271,13 @@ try {
   await sleep(300);
 
   /**
-   * `<D-q>` then `key`, and what followed: the time from the key going down
-   * to the first frame that looks another way (or, with `shows`, the
-   * first that has that drawn), and the panes of the frame before.
+   * `<D-q>` then `key` (`key` alone with `prefix` false), and what
+   * followed: the time from the key going down to the first frame that
+   * looks another way (or, with `shows`, the first that has that drawn),
+   * and the panes of the frame before.
    */
-  const press = async (key, then, shows) => {
-    xdotool("key", "super+q");
+  const press = async (key, then, shows, prefix = true) => {
+    if (prefix) xdotool("key", "super+q");
     // Read before xdotool starts: the key goes down a few ms later (its
     // own start), so what is measured is long by that, never short. Read
     // after, the frame that answers the key was often before it.
@@ -290,7 +297,7 @@ try {
       if (seen !== null) return seen;
       if (Date.now() > deadline)
         throw new Error(
-          `nothing changed on screen after <D-q>${key}: ${await page.evaluate("JSON.stringify({ look: window.__paneLatency.frames.at(-1).look, keys: window.__paneLatency.keys.slice(-6), active: document.activeElement?.outerHTML.slice(0, 200) })")}`,
+          `nothing changed on screen after ${prefix ? "<D-q>" : ""}${key}: ${await page.evaluate("JSON.stringify({ look: window.__paneLatency.frames.at(-1).look, keys: window.__paneLatency.keys.slice(-6), active: document.activeElement?.outerHTML.slice(0, 200) })")}`,
         );
       await sleep(50);
     }
@@ -397,13 +404,22 @@ try {
     xdotool("key", "ctrl+c");
     await sleep(500);
     // And beside them.
-    took.fold.push((await press("B")).ms);
+    took.fold.push((await press("b")).ms);
     await sleep(700);
-    took.unfold.push((await press("B")).ms);
+    took.unfold.push((await press("b")).ms);
     await sleep(700);
-    took.tree.push((await press("b")).ms);
+    // The file tree: no key from a terminal (`<D-b>` is the Editor's), so
+    // the command line's, timed from its Return; then `<D-b>` from the
+    // tree, which has the keys.
+    await press("colon", undefined, "commandLine");
+    await sleep(300);
+    xdotool("type", "--delay", "0", "toggle_file_tree");
+    await sleep(300);
+    took.tree.push((await press("Return", undefined, "tree", false)).ms);
     await sleep(900);
-    took.treeGone.push((await press("b")).ms);
+    took.treeGone.push(
+      (await press("super+b", undefined, undefined, false)).ms,
+    );
     await sleep(800);
   }
 

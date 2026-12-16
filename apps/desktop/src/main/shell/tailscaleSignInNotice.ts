@@ -5,12 +5,14 @@
  * `runtime/tailscaleCheck.ts`); this is only how it is said, and which
  * buttons go with it. One notice per machine, keyed by the machine, so two
  * Workspaces on one host are one notice — and the runtime already holds one
- * sign-in per host, so there is only ever one to say. It stays on screen
- * while it stands (`stays`): the person is the one it is waiting for, and a
- * notice the clock had put away would be a connection waiting in silence.
+ * sign-in per host, so there is only ever one to say. A sign-in waiting is
+ * a notice bound to its condition (`NoticeBoard.conditions`): on screen
+ * exactly while it waits, since the person is the one it is waiting for,
+ * and a notice put away would be a connection waiting in silence. One that
+ * failed is a fact, said once and kept in the history.
  */
 
-import type { Notice } from "./noticeBoard.js";
+import type { ConditionNotice, Notice } from "./noticeBoard.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import {
 	isTailscaleHost,
@@ -37,11 +39,19 @@ export interface SignInButtons {
 	readonly retry: () => void;
 }
 
+/** A sign-in's notice: bound to its waiting, or the fact of its failure. */
+export type SignInNotice =
+	| { readonly bound: true; readonly notice: ConditionNotice }
+	| {
+			readonly bound: false;
+			readonly notice: Notice & { readonly key: string };
+	  };
+
 export function tailscaleSignInNotice(
 	machine: RuntimeId,
 	signIn: TailscaleSignIn,
 	buttons: SignInButtons,
-): Notice & { readonly key: string } {
+): SignInNotice {
 	const key = tailscaleSignInKey(machine, signIn.kind);
 	switch (signIn.kind) {
 		case "waiting": {
@@ -71,31 +81,36 @@ export function tailscaleSignInNotice(
 				.filter((part) => part !== undefined && part !== "")
 				.join("\n");
 			return {
-				key,
-				// Nothing failed: the machine waits on the person, and the
-				// notice with it.
-				level: "info",
-				stays: true,
-				summary:
-					signIn.withinSeconds === undefined
-						? `${signIn.host} に接続するには、Tailscale への再サインインが必要です。`
-						: `${signIn.host} が Tailscale で DevHub の接続を確認しています。`,
-				...(detail === "" ? {} : { detail }),
-				...(signIn.url === undefined ? {} : { technical: signIn.said }),
-				actions: [
-					{ label: "キャンセル", run: buttons.cancel },
-					...(signIn.url === undefined
-						? []
-						: [{ label: `${to ?? ""} を開く`, run: buttons.open }]),
-				],
+				bound: true,
+				notice: {
+					key,
+					// Nothing failed: the machine waits on the person, and the
+					// notice with it.
+					level: "info",
+					summary:
+						signIn.withinSeconds === undefined
+							? `${signIn.host} に接続するには、Tailscale への再サインインが必要です。`
+							: `${signIn.host} が Tailscale で DevHub の接続を確認しています。`,
+					...(detail === "" ? {} : { detail }),
+					...(signIn.url === undefined ? {} : { technical: signIn.said }),
+					actions: [
+						{ label: "キャンセル", run: buttons.cancel },
+						...(signIn.url === undefined
+							? []
+							: [{ label: `${to ?? ""} を開く`, run: buttons.open }]),
+					],
+				},
 			};
 		}
 		case "failed":
 			return {
-				key,
-				summary: `Tailscale のサインインが完了しなかったため、${signIn.host} への接続を中止しました。`,
-				technical: signIn.reason,
-				actions: [{ label: "再サインイン", run: buttons.retry }],
+				bound: false,
+				notice: {
+					key,
+					summary: `Tailscale のサインインが完了しなかったため、${signIn.host} への接続を中止しました。`,
+					technical: signIn.reason,
+					actions: [{ label: "再サインイン", run: buttons.retry }],
+				},
 			};
 	}
 }
@@ -113,10 +128,12 @@ export interface SignInHolder {
 export interface TailscaleSignInNoticesOptions {
 	/** Every machine there is now; one let go of is not among them. */
 	readonly holders: () => readonly SignInHolder[];
-	/** Say a sign-in, and take it down when it is over (`noticeBoard.ts`). */
+	/** Say a failed sign-in, and take it down when it is over (`noticeBoard.ts`). */
 	readonly report: (notice: Notice) => void;
 	readonly resolve: (key: string) => void;
-	/** Put a standing sign-in's toast back on screen. */
+	/** The sign-ins waiting now, each bound to its waiting (`NoticeBoard.conditions`). */
+	readonly waiting: (notices: readonly ConditionNotice[]) => void;
+	/** Put a failed sign-in's toast back on screen. */
 	readonly again: (key: string) => void;
 	readonly openExternal: (url: string) => Promise<void>;
 	/**
@@ -148,18 +165,23 @@ export class TailscaleSignInNotices {
 
 	reconcile(): void {
 		const standing = new Set<string>();
+		const waiting: ConditionNotice[] = [];
 		for (const holder of this.#options.holders()) {
 			const signIn = holder.tailscaleSignIn();
 			if (signIn === undefined) continue;
-			const notice = tailscaleSignInNotice(
+			const said = tailscaleSignInNotice(
 				holder.id,
 				signIn,
 				this.#buttons(holder),
 			);
-			standing.add(notice.key);
-			this.#options.report(notice);
+			if (said.bound) waiting.push(said.notice);
+			else {
+				standing.add(said.notice.key);
+				this.#options.report(said.notice);
+			}
 			this.#options.standing(holder.id);
 		}
+		this.#options.waiting(waiting);
 		for (const key of this.#keys)
 			if (!standing.has(key)) this.#options.resolve(key);
 		this.#keys = standing;
@@ -167,9 +189,9 @@ export class TailscaleSignInNotices {
 
 	/**
 	 * The person went to `machine` — opened a Workspace on it, or chose one
-	 * — while its sign-in stands: its toast comes back on screen if it had
+	 * — while its sign-in failed: its toast comes back on screen if it had
 	 * been put away, because this is the person arriving where it is the
-	 * answer. Both waiting and not finished.
+	 * answer. One waiting is on screen while it waits.
 	 */
 	again(machine: RuntimeId): void {
 		const signIn = this.#options

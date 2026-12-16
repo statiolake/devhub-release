@@ -41,13 +41,10 @@
  *   it since it was queued), and logged.
  *   So is a failed one held for the person when its hold sends it to
  *   the router.
- * - **The fork's summary goes back to the router**, batched: kept pending
- *   (and handed to every later fork, so none is missed), and told to the
- *   router as one cheap message once `SUMMARY_BATCH` gather, a summary asks
- *   for the router (`ルーターへ:`), the router is about to be told something
- *   else, or the router is seen in a turn of its own (the person talking to
- *   it: they go right after) — never on a clock, so a quiet router costs
- *   nothing and its context grows only by summaries.
+ * - **The fork's summary goes nowhere but the log and the forks' list**
+ *   (`summaryLine`): the router is not told what its forks did. Its
+ *   context grows only by the master's answers to escalations
+ *   (`OrchestratorService.#tellAnswered`), so a quiet router costs nothing.
  * - **Anything that cannot be forked is carried by the router itself**, as
  *   a turn of the pool like a fork's (the setting off, a Codex
  *   orchestrator, no session yet, its file missing, a launch that failed,
@@ -70,9 +67,10 @@
 import { injected } from "../../model/injectedTexts.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { deliveryContext, type SessionContext } from "./sessionContext.js";
-import type {
-	InjectedOrigin,
-	TranscriptEntry,
+import {
+	reportsPromptCache,
+	type InjectedOrigin,
+	type TranscriptEntry,
 } from "../../model/conversation.js";
 import {
 	codexForkArgs,
@@ -81,7 +79,6 @@ import {
 import {
 	isState,
 	isPersonInput,
-	isScreening,
 	picturesOf,
 	subjectOf,
 	conditionsOf,
@@ -99,12 +96,8 @@ import { accountAfter } from "../../model/devhubEscalation.js";
 
 /** The most forks running at once; the rest wait, in order. */
 export const FORK_CAP = 3;
-/** Summaries gathered before the router is told them. */
-export const SUMMARY_BATCH = 8;
 /** The most of a fork's last message kept as its summary. */
 export const SUMMARY_MAX_CHARS = 600;
-/** A summary line that needs the router itself starts so. */
-export const ROUTER_FLAG = "リーダーへ:";
 
 /**
  * The arguments that fork `session` rather than resume it: a new session id
@@ -296,18 +289,18 @@ function overlaps(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 /**
  * The fork's first message: the delivery as the router would have read it
  * (the person's words first, exactly as typed), then DevHub's note — it is
- * the fork, it handles this delivery itself, and how to end — and the
- * summaries of earlier forks the router has not been told yet.
+ * the fork, it handles this delivery itself, and how to end. Nothing of
+ * the other forks: each reads the state as it is now (`task show`).
  */
 export function forkMessage(
 	delivery: ForkDelivery,
 	orchestratorId: string,
-	pending: readonly string[],
 ): string {
-	const note = [injected("fork_note", { LEADER: orchestratorId })];
-	const earlier =
-		pending.length === 0 ? [] : ["", injected("fork_pending"), ...pending];
-	return [delivery.texts.join("\n\n"), "", ...note, ...earlier].join("\n");
+	return [
+		delivery.texts.join("\n\n"),
+		"",
+		injected("fork_note", { LEADER: orchestratorId }),
+	].join("\n");
 }
 
 /** Whether a delivery goes to the gate checker, not a fork (`gate_checker`). */
@@ -335,7 +328,10 @@ export function gateCheckMessage(delivery: ForkDelivery): string {
 	);
 }
 
-/** A fork's last message as one summary line: `[リーダー] !12: …`. */
+/**
+ * A fork's last message as one summary line, `[リーダー] !12: …`: for the
+ * log and the forks' list only — the router is not told it.
+ */
 export function summaryLine(key: string, text: string | undefined): string {
 	const flat = (text ?? "")
 		.split("\n")
@@ -351,46 +347,22 @@ export function summaryLine(key: string, text: string | undefined): string {
 	return `[リーダー] ${key}: ${body}`;
 }
 
-/** Whether a summary asks for the router itself. */
-export function needsRouter(summary: string): boolean {
-	return summary.includes(ROUTER_FLAG);
-}
-
 /**
- * The origin `routerSummaryMessage` is written with (`INJECTED_ORIGINS`),
- * every time it is sent: what the main leader's pane tells it by, to hide
- * it on the person's word (`model/forkReports.ts`) — never its words.
+ * Whom a message to the router is written for: DevHub's own account
+ * (`event`: its events, and its summary of an answered escalation), or
+ * the person's own words it carries (`ForkDelivery.words`, an answer's
+ * words copied to it) — what the main leader's pane labels it by, never
+ * by its words.
  */
-export const SUMMARY_ORIGIN = "fork-summary" satisfies InjectedOrigin;
-
-/**
- * Whom a message to the router is written for: DevHub's events, the
- * summaries, or the person's own words it carries (`ForkDelivery.words`).
- */
-export type RouterOrigin = "event" | typeof SUMMARY_ORIGIN | "person-words";
+export type RouterOrigin = Extract<InjectedOrigin, "event" | "person-words">;
 
 /**
  * A message to the router with whom it is written for: the words and their
- * origin made in one place, so no sender can give the summaries' words
- * without their origin (statiolake/project-items#169).
+ * origin made in one place (statiolake/project-items#169).
  */
 export interface RouterMessage {
 	readonly text: string;
 	readonly origin: RouterOrigin;
-}
-
-/**
- * The router's message carrying the delivery leaders' summaries — or any
- * one-line record DevHub tells the main leader in their shape — written
- * with `SUMMARY_ORIGIN`, always.
- */
-export function routerSummaryMessage(
-	summaries: readonly string[],
-): RouterMessage {
-	return {
-		text: [injected("fork_summaries"), ...summaries].join("\n"),
-		origin: SUMMARY_ORIGIN,
-	};
 }
 
 export interface ForkPorts {
@@ -648,6 +620,8 @@ export interface ForkAgentNow {
 	 * cache (`LiveAgent.cacheWrittenAt`); absent while none has.
 	 */
 	readonly cacheWrittenAt?: number;
+	/** Its profile's CLI (`LiveAgent.kind`): whether it reports cache facts (`reportsPromptCache`). */
+	readonly kind?: string;
 }
 
 /** Whether an agent's status is a turn at it: at work, or asking the person. */
@@ -842,10 +816,6 @@ export class ForkPool {
 	readonly #ended: Ended[] = [];
 	/** DevHub is quitting (`dispose`): a fork's ending is DevHub going, not a failure. */
 	#disposed = false;
-	/** Summaries the router has not been told yet, oldest first. */
-	#pending: string[] = [];
-	/** The router the pending summaries are for. */
-	#pendingFor: string | undefined;
 	#seq = 0;
 
 	/** The agents as `observe` last saw them. */
@@ -879,11 +849,6 @@ export class ForkPool {
 		return running === undefined
 			? undefined
 			: deliveryContext(running.key, running.delivery.events);
-	}
-
-	/** The summaries the router has not been told. */
-	get pending(): readonly string[] {
-		return this.#pending;
 	}
 
 	/** Every fork in the order its delivery came: waiting, running, and failed ones not yet routed or dropped. */
@@ -930,6 +895,18 @@ export class ForkPool {
 	}
 
 	/**
+	 * Who `offer` would have carry `delivery` now: a fork, or — one that
+	 * cannot be forked (`#cannot`) — the router itself. Asked before the
+	 * delivery is made, when what it says depends on who reads it
+	 * (`answered_next`, for the main leader only).
+	 */
+	carrier(orchestratorId: string, delivery: ForkDelivery): "fork" | "router" {
+		return this.#cannot(orchestratorId, delivery) === undefined
+			? "fork"
+			: "router";
+	}
+
+	/**
 	 * Take `delivery` as a turn of orchestrator `orchestratorId`'s (started,
 	 * or waiting for a free slot or its subject): carried by a fork, or —
 	 * one that cannot be forked (`#cannot`) — by the router itself. Who
@@ -937,7 +914,7 @@ export class ForkPool {
 	 */
 	offer(orchestratorId: string, delivery: ForkDelivery): "fork" | "router" {
 		const why = this.#cannot(orchestratorId, delivery);
-		const carrier = why === undefined ? "fork" : "router";
+		const carrier = this.carrier(orchestratorId, delivery);
 		if (why !== undefined)
 			this.ports.log?.(
 				`[devhub] orchestrator delivery not forked: ${why}: the main leader carries it`,
@@ -1164,7 +1141,10 @@ export class ForkPool {
 	 * purpose (the same model) — has forks running and none of them has had
 	 * a first response of its own yet: `next` would write the same prompt
 	 * cache again, in parallel. Once one has, the cache is there and every
-	 * fork that waited goes. A fresh session forks nothing.
+	 * fork that waited goes. A fresh session forks nothing. A fork whose CLI
+	 * reports no cache facts (`reportsPromptCache`: not Claude Code) holds
+	 * nothing: no fact would ever let the others go, and they would run one
+	 * after another for no saving. Until its CLI is known, it holds.
 	 */
 	#warming(next: Waiting): boolean {
 		if (isFreshSession(next.purpose)) return false;
@@ -1172,12 +1152,24 @@ export class ForkPool {
 			(one) =>
 				one.carrier === "fork" &&
 				one.orchestratorId === next.orchestratorId &&
-				one.purpose === next.purpose,
+				one.purpose === next.purpose &&
+				this.#mayReportCache(one),
 		);
 		return (
 			same.some((one) => one.cached !== true) &&
 			!same.some((one) => one.cached === true)
 		);
+	}
+
+	/**
+	 * Whether a running fork's response may say it wrote the cache: its
+	 * agent's CLI reports cache facts, or its CLI is not known yet (not
+	 * started, not seen).
+	 */
+	#mayReportCache(one: Running): boolean {
+		const kind =
+			one.id === undefined ? undefined : this.#seen.get(one.id)?.kind;
+		return kind === undefined || reportsPromptCache(kind);
 	}
 
 	/** Why each waiting delivery waits, by key, as the pump reads them now. */
@@ -1206,7 +1198,7 @@ export class ForkPool {
 		this.#running.push(running);
 		const text = isGateCheck(waiting.purpose)
 			? gateCheckMessage(waiting.delivery)
-			: forkMessage(waiting.delivery, waiting.orchestratorId, this.#pending);
+			: forkMessage(waiting.delivery, waiting.orchestratorId);
 		this.ports
 			.start({
 				orchestratorId: waiting.orchestratorId,
@@ -1257,12 +1249,10 @@ export class ForkPool {
 	/**
 	 * A turn the router carries itself (`carrier: "router"`): in the pool
 	 * before anything is sent, so no pass in between reads its subjects free;
-	 * the pending summaries first, so the router reads them before what it is
-	 * sent; then each of its messages, the person's pictures with the first.
+	 * then each of its messages, the person's pictures with the first.
 	 */
 	#startRouter(waiting: Waiting): void {
 		const running = this.#openRouter(waiting);
-		this.flushSummaries(waiting.orchestratorId);
 		const pictures = picturesOf(waiting.delivery.events);
 		for (const [index, text] of waiting.delivery.texts.entries())
 			this.#sendRouter(
@@ -1803,15 +1793,8 @@ export class ForkPool {
 	 */
 	observe(agents: readonly ForkAgentNow[]): void {
 		const byId = new Map(agents.map((agent) => [agent.id, agent]));
-		// The router in a turn of its own (the person talking to it): the
-		// summaries go now, so it reads them right after — piggybacked on a
-		// turn it takes anyway, not on a clock.
 		const now = this.#now();
 		this.#seen = byId;
-		const router =
-			this.#pendingFor === undefined ? undefined : byId.get(this.#pendingFor);
-		if (router?.status === "working" && this.#pending.length > 0)
-			this.flushSummaries(this.#pendingFor!);
 		for (const running of [...this.#running]) {
 			if (running.carrier === "router") {
 				this.#watchRouter(running, byId, now);
@@ -1924,20 +1907,8 @@ export class ForkPool {
 					endedAt: this.#now(),
 					outcome: { kind: "done", summary: line },
 				});
-				// A gate check's answers are on the gates, a screening's on its
-				// escalation: the router is not told.
-				if (
-					isFreshSession(running.purpose) ||
-					running.delivery.events.every(isScreening)
-				) {
-					this.pump();
-					this.ports.changed?.();
-					return;
-				}
-				this.#pending.push(line);
-				this.#pendingFor = running.orchestratorId;
-				if (needsRouter(line) || this.#pending.length >= SUMMARY_BATCH)
-					this.flushSummaries(running.orchestratorId);
+				// The router is not told what its forks did: its context grows
+				// by the master's answers alone (`#tellAnswered`).
 				this.pump();
 				this.ports.changed?.();
 			},
@@ -2102,15 +2073,6 @@ export class ForkPool {
 	#drop(running: Running): void {
 		const at = this.#running.indexOf(running);
 		if (at >= 0) this.#running.splice(at, 1);
-	}
-
-	/** Tell the router the summaries pending, as one message. */
-	flushSummaries(orchestratorId: string): void {
-		if (this.#pending.length === 0) return;
-		const message = routerSummaryMessage(this.#pending);
-		this.#pending = [];
-		this.ports.deliver(orchestratorId, message.text, [], message.origin);
-		this.ports.changed?.();
 	}
 
 	/**

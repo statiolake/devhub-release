@@ -72,7 +72,7 @@ export class PageBoundary extends Component<
       >
         <Failure
           summary={error.summary}
-          actions={[{ label: "再読み込み", primary: true, run: reloadPage }]}
+          actions={{ primary: { label: "再読み込み", run: reloadPage } }}
           technical={[
             `${error.module} · ${error.code} · ${error.runtimeVersion}`,
             error.detail,

@@ -15,9 +15,11 @@
  */
 
 import { PANE_DECLARATIONS, PANE_EX } from "./paneCommands.js";
+import { settingsPath } from "./menuPath.js";
 import type { CommandLineEntryWire } from "../ipc/contract.js";
 import type { CommandDeclaration, CommandTable } from "./commandLine.js";
 import {
+  agentProfileCommandId,
   CATEGORY_LABELS,
   COMMANDS,
   type CommandId,
@@ -42,6 +44,29 @@ const NOT_ON_THE_LINE: ReadonlySet<CommandId> = new Set<CommandId>([
   "forward_prefix",
   "open_command_line",
 ]);
+
+/*
+ * What the person can do that is deliberately not a line's entry, and why
+ * (every other act of a button, a menu or `devhub --tell` the person runs
+ * is one of the entries above):
+ *
+ * - The menu bar's window roles (About, Services, Hide, Minimize, Zoom,
+ *   Enter Full Screen, Bring All to Front, Close Window) and the Edit
+ *   menu: the Mac's own, the same in every app, answered by the window
+ *   and by each surface's editing keys (`editingCommands.ts`).
+ * - A row menu's acts (`rowMenu.ts`) act on the row clicked, not on the
+ *   selection; each is the entry of the same name on the selection
+ *   (rename, unread, restart, continue, manage, copy link, stop, close).
+ * - An extension page's own actions (a row's menu, a toolbar's button, a
+ *   key in its view) belong to the page that draws them, as an Editor's
+ *   keys belong to it; the extension's commands are its `palette` entries.
+ * - A conversation's composer and its cards (send, interrupt, a
+ *   permission's answer) answer what is in front of them.
+ * - `devhub --tell secrets set|list|delete`: a secret is read from stdin
+ *   only, never from a line that is kept or shown.
+ * - `devhub --tell debug keys`, `perf`, `debug cpu-profile`: diagnostics
+ *   whose answer is a report for a terminal or a bug report.
+ */
 
 /**
  * The line's entries, in the order its completion lists them when nothing
@@ -74,10 +99,29 @@ export function commandLineEntries(input: {
     }[];
   }[];
   /**
+   * The configured, enabled extensions that do not run (not installed at
+   * their version, not allowed, damaged, another API), with why
+   * (`extensionNotRunning`): each its info entry, reading why, so an
+   * extension the settings name is never silently missing from the line.
+   * Running it says why with the way to Settings ▸ Extensions.
+   */
+  readonly notRunning?: readonly {
+    readonly repository: string;
+    readonly why: string;
+  }[];
+  /**
    * The commands the person's `commands.ts` registers: each a `user:`
    * entry, titled when its `register` gave one (`CommandOptions.title`).
    */
   readonly user?: readonly { readonly id: string; readonly title?: string }[];
+  /**
+   * The profiles the selected Agent can be switched to, its own left out
+   * (`AppController.agentProfileChoices`): each an `agent_profile:` entry.
+   */
+  readonly profiles?: readonly {
+    readonly id: string;
+    readonly label: string;
+  }[];
   /** The task entries offered on the task in view (`taskCommandOffers`). */
   readonly task?: {
     readonly id: number;
@@ -105,6 +149,17 @@ export function commandLineEntries(input: {
       words,
     });
   };
+  // The approval and pinned bytes of an extension, let go: its next
+  // install asks again (a release whose tag moved is installed only so).
+  const forget = (repository: string, title: string) => {
+    add(
+      extensionRowId(repository, { kind: "forget" }),
+      "拡張機能",
+      `${title} の承認を取り消す`,
+      false,
+      `Forget ${title} Approval`,
+    );
+  };
   for (const command of COMMANDS) {
     if (NOT_ON_THE_LINE.has(command.id) || !input.available(command.id))
       continue;
@@ -116,6 +171,14 @@ export function commandLineEntries(input: {
       command.english,
     );
   }
+  for (const profile of input.profiles ?? [])
+    add(
+      agentProfileCommandId(profile.id),
+      CATEGORY_LABELS.Agent,
+      `このエージェントのプロファイルを「${profile.label}」に切り替える`,
+      false,
+      `Switch Agent Profile to ${profile.label}`,
+    );
   for (const page of input.pages ?? [])
     add(pageCommandId(page.repository), "ページ", page.title);
   for (const offer of input.task?.offers ?? []) {
@@ -148,6 +211,15 @@ export function commandLineEntries(input: {
       false,
       `Show ${extension.title} Log`,
     );
+    forget(extension.repository, extension.title);
+  }
+  for (const extension of input.notRunning ?? []) {
+    add(
+      extensionRowId(extension.repository, { kind: "info" }),
+      "拡張機能",
+      `${extension.why}（${settingsPath("拡張機能")} で使えるようにする）`,
+    );
+    forget(extension.repository, extension.repository);
   }
   for (const command of input.user ?? []) {
     add(

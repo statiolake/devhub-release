@@ -45,7 +45,7 @@
  * script hears it as its opener's popup.
  */
 
-import { applyHolds } from "./agentHold.js";
+import { applyHolds, operatedTabs } from "./agentHold.js";
 import { AuditLog } from "./audit.js";
 import { AgentCursor } from "./agentCursor.js";
 import { CommentPins } from "./commentPins.js";
@@ -115,19 +115,28 @@ export interface WorkspaceBrowserOptions {
 	/** The window a popup with features opens over (`webviews.ts`, rule f). */
 	popupParent(): Electron.BaseWindow | undefined;
 	/**
-	 * A page asked to leave the web for another scheme (`mailto:`, an app's):
-	 * ask the person, and open it in the system when they say yes. Refused
-	 * outright while an Agent is driving.
+	 * A page the person follows asked to leave the web for another scheme
+	 * (`mailto:`, an app's): ask the person, and open it in the system when
+	 * they say yes. One an Agent follows never gets here (`handOut`).
 	 */
-	external(tab: BrowserTab, url: string): void;
+	external(url: string): void;
 	/** Keys the pane answers itself, on a tab's page (`browserKeys.ts`). */
 	keys(tab: BrowserTab, event: Electron.Event, input: Electron.Input): void;
 	/** The mouse's side button released over a tab's page: Back or Forward in it. */
 	history(tab: BrowserTab, direction: "back" | "forward"): void;
-	/** A press (`press`) or a key of the person's in a tab's page. */
+	/**
+	 * A press (`press`) or a key of the person's in a tab's page: one no
+	 * Agent operates (an operated page takes none, `operator`).
+	 */
 	personInput(tab: BrowserTab, press: boolean): void;
-	/** An Agent acts on a tab (`AgentBrowser.setActor`). */
+	/** An Agent acts on a tab (`AgentBrowser.touch`): it operates it from now. */
 	touched(tab: BrowserTab, agentId: string): void;
+	/**
+	 * The Agent operating a tab, by id, or nobody: its turn acted on it
+	 * (`model/appModel.ts` `touches`). A popup is its opener's
+	 * (`operatedTabs`).
+	 */
+	operator(tab: BrowserTab): string | undefined;
 	/**
 	 * The factor a document of a tab in `where` is drawn at: its Workspace's
 	 * (or its secret container's) for the site of `url` (`zoom.ts`).
@@ -194,6 +203,12 @@ interface Tab extends BrowserTab {
 	 * gone with the document and can no longer say (`documentRestarted`).
 	 */
 	committed?: string;
+	/**
+	 * It was made for a page (a `target=_blank` link, a link clicked in
+	 * DevHub, an Agent's `newTab`) and no page has committed in it yet: its
+	 * empty page is its element's, not anything of its own (`handOut`).
+	 */
+	awaitingFirstPage?: true;
 }
 
 /**
@@ -235,7 +250,6 @@ interface PendingTab {
 	/** Where in the strip it goes: its index there, when it had one. */
 	readonly at?: number;
 	readonly activate: boolean;
-	readonly actor?: string;
 	/**
 	 * It was a tab, made again by the id it had (the document started over,
 	 * or DevHub's last run): still that tab to whatever names it.
@@ -261,6 +275,14 @@ interface PendingTab {
 type LoadOutcome = unknown;
 
 /** A tab just made, and its first page's load. */
+/**
+ * When an opened tab is handed back: once its page has loaded (`loaded`,
+ * what an Agent's verb waits for), or once its first page has committed
+ * (`committed`: a tab the person opened is shown at once, and draws its page
+ * as it loads; a page that fails is its problem all the same, `adopt`).
+ */
+export type OpenedWhen = "loaded" | "committed";
+
 interface Made {
 	readonly tab: Tab;
 	readonly loaded: Promise<void>;
@@ -312,10 +334,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			{ on: options.agentsOn },
 		);
 		this.cursor = new AgentCursor({
-			driving: () => {
-				const state = this.control.state();
-				return !state.off && state.holder === "agent" && state.driving;
-			},
+			driving: (tab) => [...this.operated().keys()].some((one) => one === tab),
 			output: (cursor, glide) =>
 				options.overlay({ cursor, glideMs: glide.ms, glide: glide.n }),
 		});
@@ -327,15 +346,29 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	/** The person's comments, drawn over the tab in front (`commentPins.ts`). */
 	readonly pins: CommentPins;
 
-	setActor(tab: BrowserTab, name: string | undefined): void {
-		if (tab.actor === name) return;
-		tab.actor = name;
-		this.options.changed();
+	/** Agent `agentId` acts on `tab`: said to the host (`BrowserHost` `touched`). */
+	touch(tab: BrowserTab, agentId: string): void {
+		this.options.touched(tab, agentId);
 	}
 
-	/** An Agent acts on `tab`: said to the host (`BrowserHost` `touched`). */
-	touched(tab: BrowserTab, agentId: string): void {
-		this.options.touched(tab, agentId);
+	/** Every operated tab, with its Agent's id (`operatedTabs`). */
+	operated(): Map<BrowserTab, string> {
+		return operatedTabs(this.tabList, (tab) => this.options.operator(tab));
+	}
+
+	/** The Agent operating `tab`, by id, or nobody. */
+	operatorOf(tab: BrowserTab): string | undefined {
+		return this.operated().get(tab);
+	}
+
+	/**
+	 * Whom it operates moved (a turn acted, or ended, or the person took the
+	 * browser): the holds follow, and the document's pages.
+	 */
+	operationsChanged(): void {
+		applyHolds(this.tabList, this.operated());
+		this.cursor.sync();
+		this.options.changed();
 	}
 
 	tabs(): readonly BrowserTab[] {
@@ -377,7 +410,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		readonly partition: string;
 		readonly zoom: number;
 		readonly problem?: true;
+		readonly operated?: true;
 	}[] {
+		const operated = this.operated();
 		return [
 			...this.tabList
 				.filter((tab) => tab.popupWindow === undefined)
@@ -386,6 +421,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 					partition: tab.partition,
 					zoom: tab.zoom ?? 1,
 					...(tab.problem === undefined ? {} : { problem: true as const }),
+					...(operated.has(tab) ? { operated: true as const } : {}),
 				})),
 			...this.pending.map((one) => ({
 				tab: one.id,
@@ -411,13 +447,19 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	}
 
 	/**
-	 * The tabs of the last run being opened again (`reopen`). Everything
-	 * else that opens a page waits for them: asked for meanwhile, it is
-	 * decided among those tabs and comes after them, so the tab a link
-	 * brought to the front is not put behind the one that was in front when
-	 * DevHub last ran, and a link to a page one of them shows is that tab.
+	 * The tabs of the last run being opened again (`reopen`), and those of
+	 * them still to come (`coming`, by id and address). Nothing else waits
+	 * for them: a link clicked meanwhile — from the Orchestrator's screen,
+	 * the first thing that makes this Workspace's browser — opens at once,
+	 * not after every kept tab's page has committed one after another (a few
+	 * seconds with a handful of tabs). A link to a page one of them shows
+	 * waits for the reopening and is that tab (`openOrActivate`); a kept tab
+	 * goes to its own place in the strip (`at`), so one opened meanwhile
+	 * stays after them; and the tab in front when DevHub last ran comes to
+	 * the front only if nothing else was brought there meanwhile.
 	 */
 	private reopening: Promise<void> = Promise.resolve();
+	private coming: readonly { readonly id: number; readonly url: string }[] = [];
 
 	/**
 	 * Open again the tabs this browser had when DevHub last ran, on the full
@@ -429,21 +471,39 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		readonly ids: readonly number[];
 		readonly front: number;
 	}): Promise<void> {
+		const ids = new Set(kept.ids);
+		this.coming = kept.urls.map((url, index) => ({
+			id: kept.ids[index]!,
+			url,
+		}));
 		const done = (async () => {
 			const opened: BrowserTab[] = [];
-			for (const [index, url] of kept.urls.entries())
-				opened.push(
-					await this.open(url, {
-						container: FULL_SESSION,
-						activate: false,
-						id: kept.ids[index]!,
-					}),
-				);
+			try {
+				for (const [index, url] of kept.urls.entries()) {
+					opened.push(
+						await this.open(url, {
+							container: FULL_SESSION,
+							activate: false,
+							id: kept.ids[index]!,
+							at: index,
+							until: "committed",
+						}),
+					);
+					this.coming = this.coming.slice(1);
+				}
+			} finally {
+				this.coming = [];
+			}
 			const front = opened[kept.front];
-			if (front !== undefined) this.activate(front.id);
+			// Unless a tab opened meanwhile (a link) was brought forward.
+			if (
+				front !== undefined &&
+				(this.active === undefined || ids.has(this.active.id))
+			)
+				this.activate(front.id);
 		})();
 		// A tab that could not be made again is said by who asked (`done`);
-		// what waits is opened all the same.
+		// a link waiting for it is opened all the same.
 		this.reopening = done.catch(() => undefined);
 		return done;
 	}
@@ -455,10 +515,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			readonly incognito?: boolean;
 			readonly container?: number;
 			readonly named?: string;
-			readonly actor?: string;
+			readonly until?: OpenedWhen;
 		} = {},
 	): Promise<BrowserTab> {
-		await this.reopening;
 		return this.open(url, options);
 	}
 
@@ -469,19 +528,21 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			readonly incognito?: boolean;
 			readonly container?: number;
 			readonly named?: string;
-			readonly actor?: string;
 			/** The id it had when DevHub last ran: a pane showing it shows it again. */
 			readonly id?: number;
+			/** Its place in the strip, when it had one (`reopen`). */
+			readonly at?: number;
+			readonly until?: OpenedWhen;
 		} = {},
 	): Promise<BrowserTab> {
 		const { tab, loaded } = await this.make({
 			container: this.containerFor(options),
 			activate: options.activate !== false,
 			url,
-			...(options.actor === undefined ? {} : { actor: options.actor }),
 			...(options.id === undefined ? {} : { id: options.id }),
+			...(options.at === undefined ? {} : { at: options.at }),
 		});
-		await loaded;
+		if (options.until !== "committed") await loaded;
 		return tab;
 	}
 
@@ -510,21 +571,32 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * again as it comes forward: the person asked for the page.
 	 */
 	async openOrActivate(url: string, container: number): Promise<BrowserTab> {
-		await this.reopening;
 		const action = linkTabAction(
-			this.tabList
-				.filter((tab) => !tab.contents.isDestroyed())
-				.map((tab) => ({
-					id: tab.id,
-					container: tab.container,
-					url: shownOrAsked(tab),
-				})),
+			[
+				...this.tabList
+					.filter((tab) => !tab.contents.isDestroyed())
+					.map((tab) => ({
+						id: tab.id,
+						container: tab.container,
+						url: shownOrAsked(tab),
+					})),
+				// Kept from the last run and still to come: that tab, once there.
+				...this.coming.map((one) => ({ ...one, container: FULL_SESSION })),
+			],
 			this.active?.id,
 			url,
 			container,
 		);
-		if (action.kind === "open") return this.openTab(url, { container });
-		const tab = this.tabList.find((one) => one.id === action.id)!;
+		// The person waits for it: the tab is shown once its page has
+		// committed, and draws itself as it loads (its toolbar says it is
+		// loading), never after its last image has come.
+		if (action.kind === "open")
+			return this.openTab(url, { container, until: "committed" });
+		if (!this.tabList.some((one) => one.id === action.id)) await this.reopening;
+		const tab = this.tabList.find((one) => one.id === action.id);
+		// A kept tab that could not be made again: the page in a tab of its own.
+		if (tab === undefined)
+			return this.openTab(url, { container, until: "committed" });
 		this.activate(tab.id);
 		if (action.navigate !== undefined) {
 			void this.load(tab, action.navigate);
@@ -671,7 +743,6 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		readonly container: number;
 		readonly activate: boolean;
 		readonly opener?: Tab;
-		readonly actor?: string;
 		readonly id?: number;
 		readonly at?: number;
 		/**
@@ -704,7 +775,6 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				...(how.at === undefined ? {} : { at: how.at }),
 				activate: how.activate,
 				again: how.id !== undefined,
-				...(how.actor === undefined ? {} : { actor: how.actor }),
 				...(how.url === undefined
 					? {}
 					: {
@@ -766,6 +836,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			contents.off("render-process-gone", crashed);
 			contents.off("destroyed", gone);
 			contents.off("did-navigate", committed);
+			contents.off("will-redirect", redirected);
 		};
 		const take = (): boolean => {
 			end();
@@ -782,6 +853,18 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		let loading: Promise<LoadOutcome> = Promise.resolve(undefined);
 		let sent = false;
 		let timedOut = false;
+		/**
+		 * Where its first page's load went instead of a page, when it was
+		 * redirected out of the web (a link's page that sends to `slack:`):
+		 * held here, and handed out once it is a tab (`adopt`, `handOut`).
+		 */
+		let leftFor: string | undefined;
+		const redirected = (event: Electron.Event, url: string) => {
+			const where = this.whereTo(pending.container, url);
+			if (where === "go") return;
+			event.preventDefault();
+			if (where === "external") leftFor = url;
+		};
 		const committed = () => {
 			// The element's empty page is not the tab's: gone from its
 			// history, so Back never shows it.
@@ -804,6 +887,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			}, FIRST_PAGE_MS);
 			timer.unref?.();
 			contents.on("did-navigate", committed);
+			contents.on("will-redirect", redirected);
 			loading = contents.loadURL(pending.first.url, pending.first.options).then(
 				(): LoadOutcome => undefined,
 				(error: unknown): LoadOutcome => error,
@@ -816,6 +900,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 						loading,
 						timedOut,
 						committed: false,
+						...(leftFor === undefined ? {} : { leftFor }),
 					});
 			});
 		};
@@ -839,7 +924,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * A guest whose first page has committed (or whose load of it ended
 	 * without) becomes its tab, for everyone. `first` is that load, when it
 	 * was made for a page; one that failed is its problem, as `did-fail-load`
-	 * makes it later on (`wire`).
+	 * makes it later on (`wire`). One whose first load left the web
+	 * (`leftFor`) is handed out from here, as a tab's navigation is.
 	 */
 	private adopt(
 		pending: PendingTab,
@@ -848,6 +934,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			readonly loading: Promise<LoadOutcome>;
 			readonly timedOut: boolean;
 			readonly committed: boolean;
+			readonly leftFor?: string;
 		},
 	): void {
 		const opener = this.tabList.find((one) => one.id === pending.openerId);
@@ -861,7 +948,6 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			...this.folderOf(pending.container),
 			zoom: pending.zoom,
 			...(opener === undefined ? {} : { openerId: opener.id }),
-			...(pending.actor === undefined ? {} : { actor: pending.actor }),
 		};
 		const at =
 			pending.at !== undefined
@@ -878,6 +964,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		}
 		const asked = pending.first?.url;
 		if (asked !== undefined) tab.requested = asked;
+		if (asked !== undefined && first?.committed !== true)
+			tab.awaitingFirstPage = true;
 		// No page of its own committed yet: that empty page is the
 		// element's, gone from its history once one has.
 		if (first?.committed !== true)
@@ -915,6 +1003,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			},
 		);
 		pending.attached({ tab, loaded });
+		if (first?.leftFor !== undefined) this.handOut(tab, first.leftFor);
 	}
 
 	/**
@@ -980,7 +1069,6 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				container: tab.container,
 				activate: tab.id === front,
 				...(url === undefined || url === "" ? {} : { url }),
-				...(tab.actor === undefined ? {} : { actor: tab.actor }),
 			}).catch((error: unknown) => {
 				// Said, not hidden: the tab is not there after the restart.
 				console.error(
@@ -1017,17 +1105,14 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		contents.on("did-navigate", () => {
 			if (this.choosers.delete(tab.id)) this.options.changed();
 		});
-		// A page an Agent works on is a page in front (`agentHold.ts`); a
-		// popup comes in held when its opener is.
-		tab.mux.onClients(() => {
-			applyHolds(this.tabList);
-		});
-		applyHolds(this.tabList);
+		// A page an Agent operates is a page in front (`agentHold.ts`); a
+		// popup comes in operated when its opener is.
+		applyHolds(this.tabList, this.operated());
 		contents.setWindowOpenHandler((details) => {
 			const { url } = details;
 			const where = pageNavigable(url);
 			if (where === "external") {
-				this.options.external(tab, url);
+				this.handOut(tab, url);
 				return { action: "deny" };
 			}
 			if (where === "never") return { action: "deny" };
@@ -1075,26 +1160,19 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			if (items.length === 0) return;
 			electron.Menu.buildFromTemplate(items).popup();
 		});
-		// A local folder's page goes to another of its files as a page goes
-		// anywhere: what its profile serves is held to the folder there
-		// (`localFiles.ts`), and every other profile serves no file at all.
-		const navigable = (url: string) =>
-			this.localRoots.has(tab.container) && /^file:/iu.test(url)
-				? "go"
-				: pageNavigable(url);
 		const guard = (event: Electron.Event, url: string): void => {
-			const where = navigable(url);
+			const where = this.whereTo(tab.container, url);
 			if (where === "go") return;
 			event.preventDefault();
-			if (where === "external") this.options.external(tab, url);
+			if (where === "external") this.handOut(tab, url);
 		};
 		contents.on("will-navigate", guard);
 		contents.on("will-frame-navigate", (details) => {
-			const where = navigable(details.url);
+			const where = this.whereTo(tab.container, details.url);
 			if (where === "go") return;
 			details.preventDefault();
 			if (where === "external" && details.isMainFrame)
-				this.options.external(tab, details.url);
+				this.handOut(tab, details.url);
 		});
 		contents.on("will-redirect", guard);
 		for (const event of [
@@ -1121,6 +1199,13 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			// (`guestCommands.ts`): its Input commands in flight say which they
 			// are, and they are neither the person's chords nor the person.
 			if (tab.mux.agentInputActive()) return;
+			// An operated page takes none of the person's keys: they do
+			// nothing there and hand nothing over (`control.ts`). DevHub's
+			// chords were the router's already (`keyboard.ts`).
+			if (this.operatorOf(tab) !== undefined) {
+				event.preventDefault();
+				return;
+			}
 			this.options.keys(tab, event, input);
 			if (
 				isKeyInteraction(input) &&
@@ -1167,10 +1252,14 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			// its Input commands in flight say which they are.
 			if (!isPointerInteraction(input)) return;
 			if (tab.mux.agentInputActive()) return;
+			// An operated page is under its pane's guard, which takes the
+			// person's pointer (`OperatedGuard`, `BrowserPage.tsx`).
+			if (this.operatorOf(tab) !== undefined) return;
 			this.options.personInput(tab, input.type === "mouseDown");
 		});
 		contents.on("did-navigate", (_event, url) => {
 			tab.committed = url;
+			delete tab.awaitingFirstPage;
 			// A blank tab's first page takes the blank one's place in its
 			// history, however it was asked for (an address typed, an Agent,
 			// a script): Back from it does not show the empty page again.
@@ -1227,6 +1316,37 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			tab.mux.pageGone(details.reason);
 			this.setProblem(tab, { kind: "crashed", reason: details.reason });
 		});
+	}
+
+	/**
+	 * Where a page in `container` may go (`pageNavigable`). A local folder's
+	 * page goes to another of its files as a page goes anywhere: what its
+	 * profile serves is held to the folder there (`localFiles.ts`), and
+	 * every other profile serves no file at all.
+	 */
+	private whereTo(container: number, url: string): "go" | "external" | "never" {
+		return this.localRoots.has(container) && /^file:/iu.test(url)
+			? "go"
+			: pageNavigable(url);
+	}
+
+	/**
+	 * `tab`'s page goes outside DevHub (`mailto:`, an app's scheme): the one
+	 * road for every such navigation, a link, a redirect, a `window.open`.
+	 * Asked of the person; refused, unasked, while an Agent follows the page.
+	 * A tab made for a page that never came — its only navigation went
+	 * outside, as a `target=_blank` link redirected to `slack:` does — has
+	 * nothing to show: it closes whatever the answer, before the question,
+	 * which is then asked in the tab left in front (a blank one only when
+	 * none is left, `BrowserHost.askExternal`).
+	 */
+	private handOut(tab: Tab, url: string): void {
+		// A navigation heard twice (`will-navigate`, `will-frame-navigate`)
+		// after its tab closed for the first: handed out already.
+		if (!this.tabList.includes(tab)) return;
+		const operated = this.operatorOf(tab) !== undefined;
+		if (tab.awaitingFirstPage === true) this.closeTab(tab.id);
+		if (!operated) this.options.external(url);
 	}
 
 	/**
@@ -1326,7 +1446,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.pins.forget(tab);
 		this.choosers.delete(tab.id);
 		tab.mux.dispose();
-		applyHolds(this.tabList, [tab]);
+		applyHolds(this.tabList, this.operated(), [tab]);
 		const wasActive = this.active === tab;
 		if (wasActive) {
 			// The tab beside it: the next one, else the one before (a popup's
@@ -1380,17 +1500,13 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	}
 
 	/**
-	 * Whether what a tab's page does now is an Agent's doing: an Agent is
-	 * acting in this browser (and the person has not taken it over), or the
-	 * tab is in an Agent's container. Its download is saved in the
-	 * Workspace's folder, and its file chooser held for the Agent.
+	 * Whether what a tab's page does now is an Agent's doing: an Agent
+	 * operates it, or the tab is in an Agent's container. Its download is
+	 * saved in the Workspace's folder, and its file chooser held for the
+	 * Agent.
 	 */
 	agentActs(tab: BrowserTab): boolean {
-		const state = this.control.state();
-		return (
-			tab.owner !== undefined ||
-			(!state.off && state.holder === "agent" && state.driving)
-		);
+		return tab.owner !== undefined || this.operatorOf(tab) !== undefined;
 	}
 
 	/** A download of one of this browser's tabs, followed until it ends. */
@@ -1592,7 +1708,6 @@ export class AgentBrowser implements WorkspaceBrowser {
 			readonly incognito?: boolean;
 			readonly container?: number;
 			readonly named?: string;
-			readonly actor?: string;
 		} = {},
 	): Promise<BrowserTab> {
 		const front = this.activeTab();
@@ -1614,7 +1729,6 @@ export class AgentBrowser implements WorkspaceBrowser {
 							: this.browser.containerNamed(this.agent, "1");
 		return this.browser.openTab(url, {
 			...(options.activate === undefined ? {} : { activate: options.activate }),
-			...(options.actor === undefined ? {} : { actor: options.actor }),
 			container,
 		});
 	}
@@ -1672,10 +1786,9 @@ export class AgentBrowser implements WorkspaceBrowser {
 		if (this.fullAccess()) await this.browser.clearCookies();
 	}
 
-	/** This Agent acts on `tab` (`name`: as the strip says it), or no longer does. */
-	setActor(tab: BrowserTab, name: string | undefined): void {
-		this.browser.setActor(tab, name);
-		if (name !== undefined) this.browser.touched(tab, this.agent.id);
+	/** This Agent acts on `tab`: it operates the page until its turn ends. */
+	touch(tab: BrowserTab, agentId: string): void {
+		this.browser.touch(tab, agentId);
 	}
 }
 

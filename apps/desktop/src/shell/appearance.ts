@@ -23,6 +23,7 @@ import type { AppearanceBridge, PageBridge } from "../ipc/contract";
 import type { AppAppearance } from "../ipc/appShell";
 import { pageBridge } from "./bridge";
 import { terminalFontStack } from "./terminal/theme";
+import { measureFont } from "./grid/painter";
 
 export function applyPalette(
   root: HTMLElement,
@@ -82,13 +83,47 @@ export function applyMonoFont(root: HTMLElement, family: string): void {
 }
 
 /**
- * Keep `--font-mono` on the terminal's family for as long as this page is
- * open, a change in `settings.toml` included.
+ * The one line height of DevHub's monospace text: the terminal's row and the
+ * Editor's (`terminal_line_height`, `fontOptions` in `editor/monaco/options.ts`),
+ * as a multiple of the font's size, for code set at any size in a page — a
+ * conversation's code blocks, file previews, diffs and command output. The
+ * row is measured as the terminal measures it (`measureFont`: the font's line
+ * box times the setting, on whole device pixels) at the terminal's size, and
+ * the ratio carries it to the smaller sizes a conversation sets code in.
+ * `tokens.css` declares `--leading-code` as the line box alone (`normal`,
+ * the default setting) until a page is told.
+ */
+export function applyMonoLeading(
+  root: HTMLElement,
+  font: {
+    readonly family: string;
+    readonly size: number;
+    readonly lineHeight: number;
+  },
+): void {
+  const row = measureFont(
+    {
+      family: terminalFontStack(font.family),
+      size: font.size,
+      lineHeight: font.lineHeight,
+    },
+    root.ownerDocument.defaultView?.devicePixelRatio || 1,
+  );
+  root.style.setProperty(
+    "--leading-code",
+    String(Math.round((row.height / font.size) * 1000) / 1000),
+  );
+}
+
+/**
+ * Keep `--font-mono` on the terminal's family, and `--leading-code` on its
+ * line height (`applyMonoLeading`), for as long as this page is open, a
+ * change in `settings.toml` included.
  *
  * Installed outside React beside `installPalette`, for the same reason: the
  * family is a fact about the document, and every page with the appearance
  * sets its monospace text from it. An answer older than one already applied
- * is dropped, the way `useAppearance` drops it. A read that fails is not
+ * is dropped, the way the document's Model drops it (`model/documentModel.ts`). A read that fails is not
  * caught: it reaches the page's root failure handler as a rejection.
  */
 export function installMonoFont(document: Document): () => void {
@@ -98,6 +133,11 @@ export function installMonoFont(document: Document): () => void {
     if (appearance.sequence < lastSequence) return;
     lastSequence = appearance.sequence;
     applyMonoFont(document.documentElement, appearance.terminalFontFamily);
+    applyMonoLeading(document.documentElement, {
+      family: appearance.terminalFontFamily,
+      size: appearance.terminalFontSize,
+      lineHeight: appearance.terminalLineHeight,
+    });
   };
   const dispose = bridge.onAppearance(apply);
   void bridge.getAppearance().then(apply);

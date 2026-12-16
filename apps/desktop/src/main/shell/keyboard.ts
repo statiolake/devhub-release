@@ -55,6 +55,7 @@ import {
 	type PaneCommandName,
 } from "../../model/paneCommands.js";
 import { electron } from "../electron.js";
+import { type TerminalAccess } from "../../model/terminalModes.js";
 import { isModifierEvent, readKey } from "../../model/vimKeys.js";
 import {
 	extensionCommandOf,
@@ -64,7 +65,6 @@ import {
 } from "../../model/keybindings.js";
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
 import { editingCommandFor, type EditingRole } from "./editingCommands.js";
-import { altArrowDirection } from "./historyKeys.js";
 import { regionOf, type KeySurface } from "./keySurface.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
@@ -143,6 +143,10 @@ export interface ChordHost {
 	toggleBrowserAgents(workspaceId: string): void;
 	/** Whether Agents' files go to pages as the person approves each time, or as the Agent says. */
 	toggleBrowserFileSending(workspaceId: string): void;
+	/** Agents' access to the Workspace's terminals, Off or on again. */
+	toggleTerminalAgents(workspaceId: string): void;
+	/** Agents' access to the Workspace's terminals, as chosen. */
+	setTerminalAccess(workspaceId: string, access: TerminalAccess): void;
 	/** Pick an element of the browser's page to comment on, or stop picking. */
 	browserPickElement(workspaceId: string): void;
 	/** The Workspace's Editor, its Markdown preview opened or closed. */
@@ -213,8 +217,8 @@ export interface ChordHost {
 	/** Something a key could not do, said where the person sees it. */
 	reportKeyFailure(text: string): void;
 	/**
-	 * Back or Forward through the places the window has shown — `Cmd+[` and
-	 * `Cmd+]` on DevHub's own pages (`historyKeys.ts`).
+	 * Back or Forward through the places the window has shown — `Cmd+Q ,`
+	 * and `Cmd+Q .` (`navigate_back` / `navigate_forward`).
 	 *
 	 * Answers whether it took the key, on the zoom's terms: it declines while
 	 * a question is up, and a declined key travels on untouched.
@@ -260,6 +264,24 @@ export interface ChordHost {
 	installCli(): void;
 	/** Start the pty host afresh; every terminal attaches again. */
 	restartTerminals(): void;
+	/** The Agent's session in its other presentation (the row menu's Continue in …). */
+	continueAgent(agentId: string): void;
+	/** Direct talk with the Agent on or off, whichever it is not. */
+	toggleDirectTalk(agentId: string): void;
+	/** Look for a Workspace that is not available again. */
+	retryWorkspace(workspaceId: string): void;
+	/** Ask where a Workspace that is not available is now, and look there. */
+	locateWorkspace(workspaceId: string): void;
+	/** The title bar's Keep awake, on or off. */
+	keepAwake(on: boolean): void;
+	/** The Web Inspector on whatever the keyboard is in. */
+	openDeveloperTools(): void;
+	/** DevHub's help, in the system's browser. */
+	openHelp(): void;
+	/** Quit DevHub. */
+	quit(): void;
+	/** The Orchestrator's recheck of every escalation and its plan. */
+	recheckOrchestrator(): void;
 	/** The Orchestrator screen, its request composer open. */
 	openOrchestratorRequest(): void;
 	/** The Orchestrator's mode: the person's choice. */
@@ -404,6 +426,12 @@ function performEffect(
 		case "browser-pick-element":
 			host.browserPickElement(effect.workspaceId);
 			return;
+		case "toggle-terminal-agents":
+			host.toggleTerminalAgents(effect.workspaceId);
+			return;
+		case "set-terminal-access":
+			host.setTerminalAccess(effect.workspaceId, effect.access);
+			return;
 		case "toggle-markdown-preview":
 			host.toggleMarkdownPreview(effect.workspaceId);
 			return;
@@ -520,6 +548,33 @@ function performEffect(
 			return;
 		case "restart-terminals":
 			host.restartTerminals();
+			return;
+		case "continue-agent":
+			host.continueAgent(effect.agentId);
+			return;
+		case "toggle-direct-talk":
+			host.toggleDirectTalk(effect.agentId);
+			return;
+		case "retry-workspace":
+			host.retryWorkspace(effect.workspaceId);
+			return;
+		case "locate-workspace":
+			host.locateWorkspace(effect.workspaceId);
+			return;
+		case "keep-awake":
+			host.keepAwake(effect.on);
+			return;
+		case "open-developer-tools":
+			host.openDeveloperTools();
+			return;
+		case "open-help":
+			host.openHelp();
+			return;
+		case "quit":
+			host.quit();
+			return;
+		case "orchestrator-recheck":
+			host.recheckOrchestrator();
 			return;
 		case "orchestrator-request":
 			host.openOrchestratorRequest();
@@ -640,14 +695,8 @@ export function handleInput(
 		const stroke = strokeOf(input);
 		// No binding wants this key: it is the focused thing's own. Typed
 		// here, it is somebody being here (Back and Forward's history) —
-		// not a lone modifier, nor `Alt+Left`/`Alt+Right` off the Mac, which
-		// are Back and Forward where a binding takes them and a terminal's
-		// word motion where none does (`historyKeys.ts`).
-		if (
-			!isModifierCode(stroke.code) &&
-			(process.platform === "darwin" || altArrowDirection(stroke) === undefined)
-		)
-			host.interacted(surface);
+		// not a lone modifier.
+		if (!isModifierCode(stroke.code)) host.interacted(surface);
 		// The Mac's editing keys, on a surface that has no menu to answer
 		// them: DevHub's own chrome (`editingCommands.ts`). They are the text
 		// field's own keys, not the table's.

@@ -845,7 +845,7 @@
   const GRAPH_WORDS = {
     answer: "回答待ち",
     processing: "進行中",
-    direct: "直接対話中",
+    direct: "直接会話中",
     checking: "確認中",
     unread: "未読込",
     waiting: "待機",
@@ -1040,9 +1040,7 @@
     }),
     conversation: (o = {}) => ({
       page: "Rewrite the tab strip",
-      right: [
-        { icon: "eye", text: "リーダーの報告を隠す", on: Boolean(o.hiding) },
-      ],
+      right: [{ text: "直接会話モード", on: Boolean(o.direct) }],
     }),
     plan: (o = {}) => ({
       page: "Orchestrator",

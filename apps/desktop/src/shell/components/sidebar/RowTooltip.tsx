@@ -146,6 +146,10 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     releaseTooltip();
   }, []);
 
+  /** The countdown's clock, while a tooltip is up (`show`). */
+  const ticking = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const tick = useRef<() => void>(() => undefined);
+
   /** What the tooltip up now says, and about which element. */
   const shown = useRef<{ element: HTMLElement; text: string } | undefined>(
     undefined,
@@ -186,6 +190,11 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
         height: bottom - top,
       },
     });
+    // Counted down while it is up, and only then (`tick`).
+    if (ticking.current === undefined)
+      ticking.current = setInterval(() => {
+        tick.current();
+      }, LIVE_TICK_MS);
   }, []);
 
   const anchor = useRef<HTMLElement | null>(null);
@@ -261,21 +270,25 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
-    // A countdown in a tooltip that is up is drawn again as it changes.
-    const tick = setInterval(() => {
+    // A countdown in a tooltip that is up is drawn again as it changes;
+    // the row left, the clock stops.
+    const stopTicking = () => {
+      clearInterval(ticking.current);
+      ticking.current = undefined;
+    };
+    tick.current = () => {
       const current = shown.current;
-      if (
-        current === undefined ||
-        anchor.current !== current.element ||
-        current.element.dataset["tooltipCache"] === undefined
-      )
+      if (current === undefined || anchor.current !== current.element) {
+        stopTicking();
         return;
+      }
+      if (current.element.dataset["tooltipCache"] === undefined) return;
       const lines = tooltipFor(current.element);
       if (lines !== undefined && JSON.stringify(lines) !== current.text)
         show(current.element);
-    }, LIVE_TICK_MS);
+    };
     return () => {
-      clearInterval(tick);
+      stopTicking();
       cancelRest();
       // A tooltip outlives this component otherwise: it is drawn by the
       // window's tooltip, not here.

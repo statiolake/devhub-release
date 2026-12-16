@@ -41,7 +41,7 @@ function rowId(kind: "workspace" | "agent", id: string): string {
 export function TabPicker({ onDismiss }: TabPickerProps) {
   const { state, dispatch } = usePicker();
   // Each Workspace's tabs, from where its tree is said (the arrangement).
-  const { arrangement } = useWindowLayout();
+  const arrangement = useWindowLayout((layout) => layout.arrangement);
   // Before the first projection there is nothing to list. The sheet still
   // stands — it was asked for — and shows its own "nothing to go to" line.
   // In the Sidebar's order — Scratch first — which is also the order main

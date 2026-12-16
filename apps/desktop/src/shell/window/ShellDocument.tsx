@@ -27,14 +27,13 @@
  */
 
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
-import type { AppAppearance } from "../../ipc/appShell";
 import type { LayoutChild } from "../../model/windowLayout";
 import { sidebarTrailingEdge } from "../../model/windowLayout";
 import { AppShell } from "../AppShell";
@@ -57,7 +56,6 @@ import {
   mayTakeFocus,
   placedRegion,
   placeAgain,
-  regionKey,
   registerRegion,
   browserPageShown,
   setBrowserPages,
@@ -70,6 +68,7 @@ import { Region } from "./Region";
 import { StatusBar } from "../statusBar/StatusBar";
 import { StatusPage } from "../statusBar/registry";
 import {
+  regionKey,
   statusBarRect,
   statusPage,
   surfaceRect,
@@ -79,23 +78,15 @@ import { useLingering } from "../motion";
 import type { OpenModal } from "../../ipc/contract";
 import { watchSlots } from "./slots";
 import { editorTreeOptions } from "./editorTree";
+import { documentModel, useModel } from "../model/documentModel";
 import "./document.css";
 
 /** The Agent panes' zoom, from the appearance (`terminalZoom`). */
 function usePaneZoom(): number {
-  const [zoom, setZoom] = useState(1);
-  useEffect(() => {
-    let sequence = -1;
-    const apply = (appearance: AppAppearance) => {
-      if (appearance.sequence < sequence) return;
-      sequence = appearance.sequence;
-      setZoom(appearance.terminalZoom);
-    };
-    const off = shellBridge().onAppearance(apply);
-    void shellBridge().getAppearance().then(apply);
-    return off;
-  }, []);
-  return zoom;
+  return useModel(
+    ["appearance"],
+    (model) => model.appearance?.terminalZoom ?? 1,
+  );
 }
 
 /** The shell region: in the flow, the whole window, its ground under the pages. */
@@ -181,7 +172,7 @@ function ModalSlot({
 }
 
 function ModalLayer() {
-  const { modals } = useWindowLayout();
+  const modals = useWindowLayout((layout) => layout.modals);
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const drawn = useLingering(modals, (one) => one.id);
   const open = drawn.length > 0;
@@ -208,8 +199,22 @@ function useWebviews(ground: Rect): WebviewLayer | undefined {
     const element = document.getElementById("webviews");
     if (element === null)
       throw new Error("the document has no #webviews layer");
+    const bridge = shellBridge();
     const made = new WebviewLayer(element, {
-      bridge: shellBridge(),
+      bridge: {
+        browserGuestAttached: bridge.browserGuestAttached,
+        browserPageClosed: bridge.browserPageClosed,
+        raiseFailure: bridge.raiseFailure,
+        // A tab's page goes at the frame the arrangement that moves its
+        // panes to another tab is drawn (`atFrame`): never a frame of an
+        // empty pane between them (#286).
+        onBrowserGuests: (listener) =>
+          bridge.onBrowserGuests((wire) => {
+            documentModel().atFrame(() => {
+              listener(wire);
+            });
+          }),
+      },
       shown: browserPageShown,
       ground: () => groundNow.current,
     });
@@ -227,6 +232,96 @@ function useWebviews(ground: Rect): WebviewLayer | undefined {
   }, []);
   return layer;
 }
+
+/**
+ * One region of the document, with what it holds: drawn again only when its
+ * place (`child`, the last one's object where it did not move), its leaving,
+ * its zoom or the Workspace's instance changed. What it holds reads the
+ * rest of what it draws from the Model itself.
+ */
+const LaidRegion = memo(function LaidRegion({
+  child,
+  leaving,
+  lifted,
+  zoom,
+  workspaceId,
+  instance,
+}: {
+  readonly child: LayoutChild;
+  readonly leaving: boolean;
+  readonly lifted: boolean;
+  readonly zoom: number;
+  /** A tree's, a page's or an Editor's Workspace. */
+  readonly workspaceId: string | undefined;
+  /** A page's port to the UI host, or an Editor's instance. */
+  readonly instance: number | undefined;
+}) {
+  const identity = child.identity;
+  const key = regionKey(identity);
+  switch (identity.kind) {
+    case "shell":
+      return <ShellRegion />;
+    case "sidebar":
+      return (
+        <Region child={child} lifted={lifted}>
+          <SidebarApp />
+        </Region>
+      );
+    case "agents":
+      return (
+        <Region child={child}>
+          <StatusPage.Provider value="agents">
+            <AgentsApp shown={child.visible} />
+          </StatusPage.Provider>
+        </Region>
+      );
+    case "conversations":
+      return (
+        <Region child={child} zoom={zoom}>
+          <ConversationsApp shown={child.visible} />
+        </Region>
+      );
+    case "tree":
+      return (
+        <Region child={child}>
+          <PaneApp
+            workspaceId={workspaceId ?? ""}
+            width={child.rect.width}
+            height={child.rect.height}
+            zoom={zoom}
+          />
+        </Region>
+      );
+    case "page":
+      return (
+        <Region child={child} zoom={zoom} leaving={leaving}>
+          <StatusPage.Provider value={key}>
+            <PageApp
+              workspaceId={identity.workspaceId}
+              of={identity.of}
+              page={identity.page}
+              visible={child.visible}
+              // The Workspace's port for its pages, browser and group chat.
+              instance={instance}
+            />
+          </StatusPage.Provider>
+        </Region>
+      );
+    case "editor":
+      return (
+        <Region child={child}>
+          <EditorRegion
+            instance={instance ?? -1}
+            workspaceId={identity.workspaceId}
+          />
+        </Region>
+      );
+    case "picker":
+      // Not a region `windowRegions` lays: the questions are the modal
+      // layer.
+      throw new Error(`${key} is not a laid region`);
+  }
+});
 
 /**
  * What has the keys, for the command line (`docs/keybindings.md`, "Where it
@@ -251,7 +346,7 @@ function withTheKeys(): Element | null {
 }
 
 export function ShellDocument() {
-  const layout = useWindowLayout();
+  const layout = useWindowLayout((whole) => whole);
   const { arrangement, regions, size, state } = layout;
   // Where the grounds of panes that were are drawn while panes move.
   const ghosts = useRef<HTMLDivElement>(null);
@@ -353,79 +448,38 @@ export function ShellDocument() {
   );
 
   // Each region in the order `windowRegions` gives, which is the same
-  // whatever is on screen: no element is ever moved.
-  const region = (child: LayoutChild, leaving: boolean): ReactNode => {
+  // whatever is on screen: no element is ever moved. A region is drawn
+  // again only when what it is given changed (`LaidRegion`).
+  const region = (child: LayoutChild, leaving: boolean) => {
     const identity = child.identity;
     const key = regionKey(identity);
-    switch (identity.kind) {
-      case "shell":
-        return <ShellRegion key={key} />;
-      case "sidebar":
-        return (
-          <Region
-            key={key}
-            child={child}
-            lifted={state?.sidebar.overlay === true}
-          >
-            <SidebarApp />
-          </Region>
-        );
-      case "agents":
-        return (
-          <Region key={key} child={child}>
-            <StatusPage.Provider value="agents">
-              <AgentsApp />
-            </StatusPage.Provider>
-          </Region>
-        );
-      case "conversations":
-        return (
-          <Region key={key} child={child} zoom={zoom}>
-            <ConversationsApp />
-          </Region>
-        );
-      case "tree": {
-        const workspaceId = treeWorkspace.get(identity.editorKey);
-        if (workspaceId === undefined)
-          throw new Error(`${key} has no Workspace`);
-        return (
-          <Region key={key} child={child}>
-            <PaneApp workspaceId={workspaceId} rect={child.rect} zoom={zoom} />
-          </Region>
-        );
-      }
-      case "page":
-        return (
-          <Region key={key} child={child} zoom={zoom} leaving={leaving}>
-            <StatusPage.Provider value={key}>
-              <PageApp
-                workspaceId={identity.workspaceId}
-                of={identity.of}
-                page={identity.page}
-                visible={child.visible}
-                // The Workspace's port for its pages, browser and group chat.
-                instance={instances.get(`pageHost:${identity.workspaceId}`)}
-              />
-            </StatusPage.Provider>
-          </Region>
-        );
-      case "editor": {
-        const instance = instances.get(key);
-        if (instance === undefined) throw new Error(`${key} has no instance`);
-        return (
-          <Region key={`${key}:${String(instance)}`} child={child}>
-            <EditorRegion
-              instance={instance}
-              workspaceId={identity.workspaceId}
-            />
-          </Region>
-        );
-      }
-      case "picker":
-        // Not a region `windowRegions` lays: the questions are the modal
-        // layer.
-        throw new Error(`${key} is not a laid region`);
-    }
+    const workspaceId =
+      identity.kind === "tree"
+        ? treeWorkspace.get(identity.editorKey)
+        : identity.kind === "page" || identity.kind === "editor"
+          ? identity.workspaceId
+          : undefined;
+    const instance =
+      identity.kind === "page"
+        ? instances.get(`pageHost:${identity.workspaceId}`)
+        : identity.kind === "editor"
+          ? instances.get(key)
+          : undefined;
+    if (identity.kind === "tree" && workspaceId === undefined)
+      throw new Error(`${key} has no Workspace`);
+    if (identity.kind === "editor" && instance === undefined)
+      throw new Error(`${key} has no instance`);
+    return (
+      <LaidRegion
+        key={identity.kind === "editor" ? `${key}:${String(instance)}` : key}
+        child={child}
+        leaving={leaving}
+        lifted={identity.kind === "sidebar" && state?.sidebar.overlay === true}
+        zoom={zoom}
+        workspaceId={workspaceId}
+        instance={instance}
+      />
+    );
   };
 
   return (

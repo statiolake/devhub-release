@@ -20,10 +20,7 @@ import {
   DEFAULT_ACTION_TEMPLATE,
 } from "../model/agentActions";
 import type { SettingsClient } from "./client";
-import {
-  DEFAULT_ORCHESTRATOR_EVENTS,
-  DEFAULT_SCREENER_MODEL,
-} from "../model/orchestratorSettings";
+import { DEFAULT_ORCHESTRATOR_EVENTS } from "../model/orchestratorSettings";
 import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "../model/orchestratorPermissions";
 
 export function testConfig(
@@ -44,7 +41,6 @@ export function testConfig(
       root: "~/orchestrator",
       model: undefined,
       effort: undefined,
-      screenerModel: DEFAULT_SCREENER_MODEL,
       env: {},
       purposes: {},
       usageLimitPercent: 90,
@@ -64,7 +60,11 @@ export function testConfig(
       githubInterval: "90s",
       timers: [],
     },
-    terminal: { macOptionIsMeta: false, remoteClipboardRead: true },
+    terminal: {
+      macOptionIsMeta: false,
+      remoteClipboardRead: true,
+      agentAccess: "text",
+    },
     editor: { settings: {}, languages: {}, languageServers: {} },
     extensions: {},
     voice: { enabled: false, model: "small" },

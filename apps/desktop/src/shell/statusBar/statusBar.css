@@ -77,6 +77,29 @@
   height: var(--control-height-small);
 }
 
+/* Choices in the shared select (`choices.popup`): what they are of, then
+   the select at the bar's control height, flush with the item's edge. */
+.status-bar-popup {
+  padding-right: 0;
+}
+
+.status-bar-popup > .mac-popup {
+  height: var(--control-height-small);
+  min-height: var(--control-height-small);
+  line-height: var(--leading-tight);
+  font-size: inherit;
+}
+
+/* A set named by its glyph (a page that shows more than one): the glyph,
+   then the set at its own height, flush with the item's right edge. */
+.status-bar-set {
+  padding-right: 0;
+}
+
+.status-bar-set > .status-bar-choices {
+  height: var(--control-height-small);
+}
+
 /* The tone colours the icon alone; the words stay in the two inks. */
 .status-bar-item[data-tone="warning"] .status-bar-icon {
   color: var(--severity-warning);

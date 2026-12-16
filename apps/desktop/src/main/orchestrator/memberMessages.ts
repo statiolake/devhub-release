@@ -202,21 +202,3 @@ export function limitResumeMessage(
 		}),
 	);
 }
-
-/**
- * To the member 「閉じて開き直す」 started afresh: take the task over from
- * `from`, which stopped at its CLI's usage limit.
- */
-export function reopenMessage(
-	task: { readonly id: number; readonly title: string },
-	from: string,
-): string {
-	return spoken(
-		SYSTEM_NOTICE,
-		injected("limit_reopen", {
-			TASK: String(task.id),
-			TITLE: task.title,
-			FROM: from,
-		}),
-	);
-}

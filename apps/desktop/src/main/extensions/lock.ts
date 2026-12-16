@@ -71,7 +71,7 @@ export class ExtensionLock {
 			message:
 				`${repository} ${tag} は sha256 ${entry.sha256} でロックされていますが、アセットのハッシュが ${sha256} になっています: ` +
 				"タグが移動されました。新しい内容を信頼するなら、" +
-				`\`devhub --tell extensions forget ${repository}\` を実行してからインストールし直してください`,
+				`コマンドライン（:）で「${repository} の承認を取り消す」を実行してからインストールし直してください`,
 		};
 	}
 

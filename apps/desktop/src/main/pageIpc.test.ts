@@ -199,6 +199,46 @@ describe("the guard every handler is registered through", () => {
 		quiet.mockRestore();
 	});
 
+	it("leaves a request that failed once the shutdown let go of the runtimes unanswered, said as the quit's", async () => {
+		const said = vi.spyOn(console, "log").mockImplementation(() => undefined);
+		const quiet = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const fake = fakeIpc();
+		let lettingGo = false;
+		const guard = guardIpc(
+			fake.ipc as never,
+			trusted as never,
+			() => undefined,
+			undefined,
+			() => false,
+			() => undefined,
+			() => undefined,
+			() => undefined,
+			() => lettingGo,
+		);
+		guard.handle("devhub:pane:shown", () => {
+			throw new Error("tmux could not be started: DevHub is quitting");
+		});
+		const handler = fake.handlers.get("devhub:pane:shown")!;
+		// Before the runtimes are let go of, a failure is a failure.
+		await expect(
+			handler(event("devhub-app://shell/index.html")) as Promise<unknown>,
+		).rejects.toThrow(/DevHub is quitting/u);
+		lettingGo = true;
+		const answered = vi.fn();
+		void (
+			handler(event("devhub-app://shell/index.html")) as Promise<unknown>
+		).then(answered, answered);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(answered).not.toHaveBeenCalled();
+		expect(said).toHaveBeenCalledWith(
+			"[devhub] quit: the devhub:pane:shown request in flight ended on: tmux could not be started: DevHub is quitting",
+		);
+		said.mockRestore();
+		quiet.mockRestore();
+	});
+
 	it("names every failure of a handler, carrying its cause", async () => {
 		// The catch-all logs its cause's stack; not this test's to show.
 		const quiet = vi

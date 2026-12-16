@@ -10,6 +10,7 @@ import {
   estimateTokens,
   formatElapsed,
   formatTokens,
+  isRestoring,
 } from "./activity";
 import { assistant, put, tool, transcriptOf, user } from "./transcriptFixtures";
 
@@ -64,6 +65,24 @@ describe("deriveActivity", () => {
       put(tool("t", "Bash: ls", { status: "running" })),
     ]);
     expect(activityLabel(deriveActivity(t)!)).toBe("Bash を実行中…");
+  });
+  it("is the past being read before any turn, until a broken conversation stops reading it", () => {
+    const restoring: ConversationEvent = { type: "restoring", restoring: true };
+    const t = transcriptOf([restoring, put(user("u", "hi")), RUNNING]);
+    expect(deriveActivity(t)).toEqual({ phase: "restoring" });
+    expect(activityLabel(deriveActivity(t)!)).toBe("会話を読み込み中…");
+    const broken = transcriptOf([
+      restoring,
+      {
+        type: "state",
+        state: {
+          phase: "broken",
+          failure: { code: "protocol_mismatch", detail: "" },
+        },
+      },
+    ]);
+    expect(isRestoring(broken)).toBe(false);
+    expect(deriveActivity(broken)).toBeUndefined();
   });
 });
 

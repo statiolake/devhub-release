@@ -313,6 +313,27 @@ describe("every entry kind", () => {
     expect(screen.queryByText("エージェントに何をさせますか？")).toBeNull();
   });
 
+  it("says the past is being read, never what the pane is for, until the reader says it is all there", () => {
+    const reading = (restoring: boolean, ...events: ConversationEvent[]) =>
+      transcriptOf([{ type: "restoring", restoring }, ...events]);
+    const { redraw } = draw(reading(true));
+    expect(screen.queryByText("エージェントに何をさせますか？")).toBeNull();
+    expect(screen.getByText("会話を読み込み中…")).toBeInTheDocument();
+    // Part of the past is drawn: still said, at the transcript's end.
+    redraw(reading(true, put(user("u1", "fix the build"))));
+    expect(screen.getByText("会話を読み込み中…")).toBeInTheDocument();
+    expect(
+      document.querySelector(
+        '.conversation-transcript > .conversation-activity[data-phase="restoring"]',
+      ),
+    ).not.toBeNull();
+    // All of it: the line leaves the way a turn's does.
+    redraw(reading(false, put(user("u1", "fix the build"))));
+    expect(
+      document.querySelector('.conversation-activity[data-phase="restoring"]'),
+    ).toHaveAttribute("data-leaving");
+  });
+
   it("draws a tool call folded, with its input and each kind of output inside", () => {
     draw(
       transcriptOf([

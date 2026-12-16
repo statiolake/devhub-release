@@ -949,23 +949,23 @@ describe("a pane or a tab goes into another tab", () => {
   });
 });
 
-describe("a split leaves no pane under the minimum", () => {
-  // 120 columns by 40 rows; a pane keeps 20 columns and 8 rows.
-  const area = { cols: 120, rows: 40, least: { cols: 20, rows: 8 } };
+describe("a split: as asked, a narrow one stacked", () => {
+  // 120 columns by 40 rows; a split sideways keeps 20 columns.
+  const area = { cols: 120, rows: 40, least: { cols: 20 } };
   const term = (n: number) =>
     ({ id: `rsplit${String(n)}`, of: "terminal" }) as const;
-  /** `v` pressed again and again in the pane with the keys. */
-  const pressed = (times: number) => {
+  /** `key` pressed again and again in the pane with the keys. */
+  const pressed = (times: number, direction: "right" | "down" = "right") => {
     let layout = single(term(0));
     for (let n = 1; n <= times; n += 1) {
       const focused = layout.tabs[0]!.focused;
-      const at = splitPlace(layout, focused, "right", 0.5, area);
+      const at = splitPlace(layout, focused, direction, 0.5, area);
       layout = split(layout, at.of, at.direction, term(n), { focus: true });
     }
     return layout;
   };
 
-  it("as asked while there is room, then stacked, then in the pane with the most room; never a sliver", () => {
+  it("sideways while both parts keep the least width, then stacked under the pane, never refused", () => {
     // 120 → 60 | 60 → 60 | 30 | 30: the next would be 15 wide.
     const three = pressed(2);
     expect(layOut(three, area).map((one) => one.width)).toEqual([60, 30, 30]);
@@ -973,48 +973,33 @@ describe("a split leaves no pane under the minimum", () => {
       of: "rsplit2",
       direction: "down",
     });
-    // Pressed until it is refused: every tree on the way keeps the
-    // minimum, and the refusal comes only once it has been pressed often.
-    let made = 2;
-    for (;;) {
-      try {
-        pressed(made + 1);
-      } catch (refused) {
-        expect(refused).toBeInstanceOf(LayoutRefusal);
-        break;
-      }
-      made += 1;
-      for (const pane of layOut(pressed(made), area)) {
-        expect(pane.width).toBeGreaterThanOrEqual(20);
-        expect(pane.height).toBeGreaterThanOrEqual(8);
-      }
-      expect(made).toBeLessThan(60);
-    }
-    expect(made).toBeGreaterThanOrEqual(5);
+    // Pressed on and on: every one stacks in the pane with the keys, however
+    // low the panes come out; none goes to another pane, none is refused.
+    const many = pressed(12);
+    const panes = layOut(many, area);
+    expect(panes).toHaveLength(13);
+    for (const pane of panes) expect(pane.width).toBeGreaterThanOrEqual(20);
+    expect(Math.min(...panes.map((one) => one.height))).toBeLessThan(8);
   });
 
-  it("where a stack has no room either, the widest pane of the tab is divided", () => {
-    // rsplit2's column stacked down to 10 rows: 5 would be under 8.
-    let layout = pressed(2);
-    layout = split(layout, "rsplit2", "down", term(3), { focus: true });
-    layout = split(layout, "rsplit3", "down", term(4), { focus: true });
-    expect(splitPlace(layout, "rsplit4", "right", 0.5, area)).toEqual({
+  it("a split up or down is made as asked, however low its panes", () => {
+    const many = pressed(8, "down");
+    expect(layOut(many, area)).toHaveLength(9);
+    const small = { cols: 30, rows: 4, least: { cols: 20 } };
+    expect(splitPlace(single(term(0)), "rsplit0", "down", 0.5, small)).toEqual({
       of: "rsplit0",
-      direction: "right",
+      direction: "down",
     });
   });
 
-  it("where nothing can be divided, it is refused, saying why", () => {
-    const small = { cols: 30, rows: 12, least: { cols: 20, rows: 8 } };
-    expect(() =>
-      splitPlace(single(term(0)), "rsplit0", "right", 0.5, small),
-    ).toThrow(LayoutRefusal);
-    expect(() =>
-      splitPlace(single(term(0)), "rsplit0", "down", 0.5, small),
-    ).toThrow(/分割できません/);
+  it("a pane too narrow to divide sideways is stacked on, not refused", () => {
+    const small = { cols: 30, rows: 12, least: { cols: 20 } };
+    expect(splitPlace(single(term(0)), "rsplit0", "right", 0.5, small)).toEqual(
+      { of: "rsplit0", direction: "down" },
+    );
   });
 
-  it("a pane along the tab's edge is never a split's target: a split from it goes to the pane with the most room", () => {
+  it("a pane along the tab's edge is never a split's target: a split from it goes beside the pane with the most room", () => {
     // A 30-column tree at the left of a 90-column terminal.
     const beside = sidePane(
       split(single(term(0)), "rsplit0", "left", term(1), {
@@ -1023,34 +1008,25 @@ describe("a split leaves no pane under the minimum", () => {
       }),
       "rsplit1",
     );
-    // 15 columns would be under the minimum, and the tree is not stacked
-    // on: the terminal, with the most room, is divided.
     expect(splitPlace(beside, "rsplit1", "right", 0.5, area)).toEqual({
       of: "rsplit0",
       direction: "right",
     });
-    // Even where both halves of the tree would keep the minimum (40
-    // columns of 160), it is not divided: the terminal is.
-    const wide = { cols: 160, rows: 40, least: { cols: 20, rows: 8 } };
-    expect(splitPlace(beside, "rsplit1", "right", 0.5, wide)).toEqual({
+    expect(splitPlace(beside, "rsplit1", "down", 0.5, area)).toEqual({
+      of: "rsplit0",
+      direction: "down",
+    });
+    // Where that pane is too narrow to divide sideways, it is stacked on.
+    const narrow = { cols: 50, rows: 40, least: { cols: 20 } };
+    expect(splitPlace(beside, "rsplit1", "right", 0.5, narrow)).toEqual({
+      of: "rsplit0",
+      direction: "down",
+    });
+    // Alone in its tab, it is the one there is.
+    const alone = sidePane(single(term(0)), "rsplit0");
+    expect(splitPlace(alone, "rsplit0", "right", 0.5, area)).toEqual({
       of: "rsplit0",
       direction: "right",
-    });
-    // Nor stacked on downwards, nor chosen by step 3 from another pane.
-    expect(splitPlace(beside, "rsplit1", "down", 0.5, wide)).toEqual({
-      of: "rsplit0",
-      direction: "down",
-    });
-    // No pane of the tab can be divided sideways: refused, not stacked
-    // under the tree.
-    const narrow = { cols: 50, rows: 40, least: { cols: 20, rows: 8 } };
-    expect(() => splitPlace(beside, "rsplit1", "right", 0.5, narrow)).toThrow(
-      LayoutRefusal,
-    );
-    // A pane that is not along the edge is stacked on as before.
-    expect(splitPlace(beside, "rsplit0", "right", 0.5, narrow)).toEqual({
-      of: "rsplit0",
-      direction: "down",
     });
     // Read back from the state file, it is still the side pane.
     expect(
@@ -1058,41 +1034,6 @@ describe("a split leaves no pane under the minimum", () => {
         (one) => one.id === "rsplit1",
       )?.side,
     ).toBe(true);
-  });
-
-  it("a side pane is never picked by step 3, nor divided when alone; DevHub's own open still has its place", () => {
-    // A wide tree (120 of 160 columns) beside a narrow terminal.
-    const wideTree = sidePane(
-      split(single(term(0)), "rsplit0", "left", term(1), {
-        focus: true,
-        share: 0.75,
-      }),
-      "rsplit1",
-    );
-    const tight = { cols: 160, rows: 40, least: { cols: 30, rows: 30 } };
-    expect(() => splitPlace(wideTree, "rsplit0", "right", 0.5, tight)).toThrow(
-      LayoutRefusal,
-    );
-    expect(splitPlace(wideTree, "rsplit0", "right", 0.5, tight, true)).toEqual({
-      of: "rsplit0",
-      direction: "right",
-    });
-    const alone = sidePane(single(term(0)), "rsplit0");
-    const wide = { cols: 160, rows: 40, least: { cols: 20, rows: 8 } };
-    expect(() => splitPlace(alone, "rsplit0", "right", 0.5, wide)).toThrow(
-      LayoutRefusal,
-    );
-    expect(splitPlace(alone, "rsplit0", "right", 0.5, wide, true)).toEqual({
-      of: "rsplit0",
-      direction: "right",
-    });
-  });
-
-  it("an open DevHub makes is placed as asked where a person's split is refused", () => {
-    const small = { cols: 30, rows: 12, least: { cols: 20, rows: 8 } };
-    expect(
-      splitPlace(single(term(0)), "rsplit0", "right", 0.5, small, true),
-    ).toEqual({ of: "rsplit0", direction: "right" });
   });
 
   it("an area nobody measured has no minimum", () => {

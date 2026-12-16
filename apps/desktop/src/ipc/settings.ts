@@ -48,7 +48,7 @@ export interface SettingsAgentProfileWire {
 	readonly presentation: "default" | "tui" | "gui";
 	/** `hidden`: kept out of the person's agent-start pickers and menus. */
 	readonly hidden: boolean;
-	/** `description`: what work it suits ("" for none), for the orchestrator. */
+	/** `description`: what it is good and bad at ("" for none), for the orchestrator. */
 	readonly description: string;
 	/** `advisor` ("" for none): a `claude` profile's `--advisor` model. */
 	readonly advisor: string;
@@ -214,6 +214,8 @@ export interface SettingsConfigWire {
 		readonly macOptionIsMeta: boolean | "left";
 		/** `[terminal] remote_clipboard_read`. */
 		readonly remoteClipboardRead: boolean;
+		/** `[terminal] agent_access` (`model/terminalModes.ts`). */
+		readonly agentAccess: "off" | "text" | "full";
 	};
 	/**
 	 * `[editor]`: `settings` are the Editor's settings the file sets, by key
@@ -284,24 +286,12 @@ export interface SettingsConfigWire {
 		readonly model: string | undefined;
 		/** `effort`: its `--effort`. */
 		readonly effort: string | undefined;
-		/** `screener_model`: the screener's model. */
-		readonly screenerModel: string;
 		/** `env`: every orchestrator session's environment. */
 		readonly env: Readonly<Record<string, string>>;
 		/** `[orchestrator.purposes]`: the profiles of each purpose (`PURPOSES`, `model/orchestratorSettings.ts`), by priority. */
 		readonly purposes: Readonly<
 			Partial<
-				Record<
-					| "quick_text"
-					| "gate_checker"
-					| "handler"
-					| "chore"
-					| "research"
-					| "solver"
-					| "review_light"
-					| "review_deep",
-					readonly string[]
-				>
+				Record<"quick_text" | "screener" | "gate_checker", readonly string[]>
 			>
 		>;
 		/** `usage_limit_percent`: a provider at or over it is skipped (90). */

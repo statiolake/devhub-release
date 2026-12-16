@@ -8,41 +8,31 @@
  * rectangle is the same pure function of the three (`model/windowLayout.ts`),
  * so a drag moves every region it touches in the same frame, with no round
  * trip: main learns where the person let go, as an intent, and nothing else.
+ *
+ * All three are parts of the document's Model (`model/documentModel.ts`);
+ * the layout is derived from them once per change, whoever reads it, and a
+ * reader takes only its own part of it (`useWindowLayout`).
  */
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
 import type { OpenModal, WindowArrangementWire } from "../../ipc/contract";
 import {
+  regionKey,
   sidebarOverlayHolds,
   windowRegions,
   type LayoutChild,
   type LayoutInput,
   type LayoutSize,
   type LayoutState,
-  type TreeDividing,
 } from "../../model/windowLayout";
-import { shellBridge } from "./bridge";
+import {
+  documentModel,
+  useModel,
+  type LayoutPreview,
+  type Model,
+  type Part,
+} from "../model/documentModel";
+import { shareStructure } from "../model/sharedStructure";
 import { tooltipPlacement } from "../tooltip/tooltipState";
-
-/**
- * What the pointer says while it says it: a divider being dragged, the
- * compact Sidebar floating. Each is the document's own until the person
- * lets go, when main is told the result and the preview goes.
- */
-export interface LayoutPreview {
-  readonly sidebarWidth?: number;
-  readonly sidebarOverlay?: boolean;
-  /** A tree's seam being dragged (`PaneApp.tsx`). */
-  readonly dividing?: TreeDividing;
-}
 
 export interface WindowLayout {
   readonly arrangement: WindowArrangementWire | undefined;
@@ -57,17 +47,98 @@ export interface WindowLayout {
   readonly preview: LayoutPreview;
 }
 
-const WindowLayoutContext = createContext<WindowLayout | undefined>(undefined);
+/** The parts of the Model the layout is a function of. */
+export const LAYOUT_PARTS: readonly Part[] = [
+  "arrangement",
+  "modals",
+  "size",
+  "preview",
+];
 
-export function useWindowLayout(): WindowLayout {
-  const layout = useContext(WindowLayoutContext);
-  if (layout === undefined)
-    throw new Error("useWindowLayout outside the window's document");
+/**
+ * The regions, each the last one's object where it did not move: matched
+ * by what it is (`regionKey`), so a region that came or went renews no
+ * other.
+ */
+function shareRegions(
+  previous: readonly LayoutChild[],
+  next: readonly LayoutChild[],
+): readonly LayoutChild[] {
+  const byKey = new Map(
+    previous.map((child) => [regionKey(child.identity), child]),
+  );
+  let same = previous.length === next.length;
+  const out = next.map((child, index) => {
+    const shared = shareStructure(byKey.get(regionKey(child.identity)), child);
+    if (shared !== previous[index]) same = false;
+    return shared;
+  });
+  return same ? previous : out;
+}
+
+let laid:
+  | {
+      readonly from: Pick<Model, "arrangement" | "modals" | "size" | "preview">;
+      readonly layout: WindowLayout;
+    }
+  | undefined;
+
+/**
+ * The window's layout, from the Model: derived once per change of what it
+ * is a function of, whoever asks, and every region the last one's object
+ * where it did not move.
+ */
+export function windowLayout(model: Model): WindowLayout {
+  const { arrangement, modals, size, preview } = model;
+  if (
+    laid !== undefined &&
+    laid.from.arrangement === arrangement &&
+    laid.from.modals === modals &&
+    laid.from.size === size &&
+    laid.from.preview === preview
+  )
+    return laid.layout;
+  let layout: WindowLayout;
+  if (arrangement === undefined) {
+    layout = {
+      arrangement,
+      size,
+      state: undefined,
+      input: undefined,
+      regions: [],
+      modals,
+      preview,
+    };
+  } else {
+    const state = previewed(arrangement.state, preview);
+    const input: LayoutInput = {
+      windowSize: size,
+      state,
+      picker: modals.length > 0,
+      trees: arrangement.trees,
+      ...(preview.dividing === undefined ? {} : { dividing: preview.dividing }),
+      editors: arrangement.editors.map((one) => one.workspaceId),
+    };
+    layout = {
+      arrangement,
+      size,
+      state,
+      input,
+      regions: shareRegions(laid?.layout.regions ?? [], windowRegions(input)),
+      modals,
+      preview,
+    };
+  }
+  laid = { from: { arrangement, modals, size, preview }, layout };
   return layout;
 }
 
-function windowSize(): LayoutSize {
-  return { width: window.innerWidth, height: window.innerHeight };
+/**
+ * A view of the window's layout: the caller is drawn again only when what
+ * `select` derives from it changes (`useModel`).
+ */
+export function useWindowLayout<T>(select: (layout: WindowLayout) => T): T {
+  return useModel(LAYOUT_PARTS, (model) => select(windowLayout(model)));
 }
 
 /** A part of the preview; `null` for a part ends it. */
@@ -75,34 +146,14 @@ export type LayoutPreviewChange = {
   readonly [K in keyof LayoutPreview]?: LayoutPreview[K] | null;
 };
 
-let preview: LayoutPreview = {};
-const previewListeners = new Set<() => void>();
-
 /**
  * What the pointer is saying now changes: a divider moved, the compact
  * Sidebar floated. Drawn in the same frame by every region it moves.
  */
 export function previewLayout(change: LayoutPreviewChange): void {
-  const next: Record<string, unknown> = { ...preview };
-  for (const [key, value] of Object.entries(change))
-    if (value === null || value === undefined || value === false)
-      delete next[key];
-    else next[key] = value;
-  preview = next as LayoutPreview;
-  for (const listener of [...previewListeners]) listener();
+  documentModel().preview(change);
 }
 
-function watchPreview(listener: () => void): () => void {
-  previewListeners.add(listener);
-  return () => previewListeners.delete(listener);
-}
-
-function currentPreview(): LayoutPreview {
-  return preview;
-}
-
-/** The layout as drawn now: what `sidebarPointer` measures against. */
-let drawn: { size: LayoutSize; state: LayoutState } | undefined;
 /** Where the pointer last was in the window; undefined once it left it. */
 let pointer: { x: number; y: number } | undefined;
 
@@ -136,25 +187,13 @@ export function installPointerWatch(): () => void {
  */
 export function sidebarPointer(): { inside: boolean; active: boolean } {
   const active = document.hasFocus();
-  if (drawn === undefined || pointer === undefined)
+  const { size, state } = windowLayout(documentModel().get());
+  if (state === undefined || pointer === undefined)
     return { inside: false, active };
   return {
-    inside: sidebarOverlayHolds(
-      pointer,
-      drawn.size,
-      drawn.state,
-      tooltipPlacement(),
-    ),
+    inside: sidebarOverlayHolds(pointer, size, state, tooltipPlacement()),
     active,
   };
-}
-
-/** Tests only. */
-export function resetLayoutForTests(): void {
-  preview = {};
-  drawn = undefined;
-  pointer = undefined;
-  previewListeners.clear();
 }
 
 /** The state as drawn: the model's, with what the pointer is saying over it. */
@@ -172,79 +211,4 @@ export function previewed(
       ...(preview.sidebarOverlay === true ? { overlay: true } : {}),
     },
   };
-}
-
-export function WindowLayoutProvider({ children }: { children: ReactNode }) {
-  const [arrangement, setArrangement] = useState<
-    WindowArrangementWire | undefined
-  >(undefined);
-  const [size, setSize] = useState<LayoutSize>(windowSize);
-  const [modals, setModals] = useState<readonly OpenModal[]>([]);
-  const preview = useSyncExternalStore(watchPreview, currentPreview);
-
-  // The newest said: one asked for as the document starts is not ordered
-  // against one pushed meanwhile.
-  useEffect(
-    () =>
-      shellBridge().onWindowArrangement((next) => {
-        setArrangement((now) =>
-          now !== undefined && next.revision < now.revision ? now : next,
-        );
-      }),
-    [],
-  );
-  useEffect(() => shellBridge().onModals(setModals), []);
-  useEffect(() => {
-    const resized = () => {
-      setSize(windowSize());
-    };
-    window.addEventListener("resize", resized);
-    return () => {
-      window.removeEventListener("resize", resized);
-    };
-  }, []);
-
-  const value = useMemo((): WindowLayout => {
-    if (arrangement === undefined)
-      return {
-        arrangement,
-        size,
-        state: undefined,
-        input: undefined,
-        regions: [],
-        modals,
-        preview,
-      };
-    const state = previewed(arrangement.state, preview);
-    const input: LayoutInput = {
-      windowSize: size,
-      state,
-      picker: modals.length > 0,
-      trees: arrangement.trees,
-      ...(preview.dividing === undefined ? {} : { dividing: preview.dividing }),
-      editors: arrangement.editors.map((one) => one.workspaceId),
-    };
-    return {
-      arrangement,
-      size,
-      state,
-      input,
-      regions: windowRegions(input),
-      modals,
-      preview,
-    };
-  }, [arrangement, size, modals, preview]);
-
-  useEffect(() => {
-    drawn =
-      value.state === undefined
-        ? undefined
-        : { size: value.size, state: value.state };
-  }, [value]);
-
-  return (
-    <WindowLayoutContext.Provider value={value}>
-      {children}
-    </WindowLayoutContext.Provider>
-  );
 }

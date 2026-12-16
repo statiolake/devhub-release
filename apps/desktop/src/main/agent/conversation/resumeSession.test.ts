@@ -121,10 +121,14 @@ describe("/resume through a real host", () => {
 			},
 		});
 
+		// What it says of its past being read, in order.
+		const restoring: boolean[] = [];
 		const conversation = new AgentConversation(
 			hosted(new HostLink(new LocalRuntime(), directory)),
 			new ClaudeAdapter("boot-a"),
-			() => undefined,
+			(_, event) => {
+				if (event.type === "restoring") restoring.push(event.restoring);
+			},
 			resumeOff(),
 		);
 		conversation.start();
@@ -149,8 +153,14 @@ describe("/resume through a real host", () => {
 				"utf8",
 			),
 		);
+		// A first launch has no past to read: read at once.
+		expect(restoring).toEqual([false]);
 		await conversation.resumeSession(OTHER, history);
 		const resumed = conversation.reading().transcript;
+		// The other session's past was being read until the CLI had it, and
+		// is all there once the resume is over.
+		expect(restoring).toEqual([false, true, false]);
+		expect(resumed.restoring).toBe(false);
 		expect(resumed.session.sessionId).toBe(OTHER);
 		expect(texts(resumed)).not.toContain("> Say one");
 		expect(texts(resumed)).toContain("> List the files in src");
@@ -181,7 +191,10 @@ describe("/resume through a real host", () => {
 		again.start();
 		await until(
 			again,
-			(transcript) => transcript.entries.length === live.entries.length,
+			// The whole past read: what it shows is all of it (`restoring`).
+			(transcript) =>
+				transcript.entries.length === live.entries.length &&
+				!transcript.restoring,
 		);
 		expect(again.reading().transcript).toEqual(live);
 		expect(await link.sentLog()).toHaveLength(written);

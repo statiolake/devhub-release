@@ -282,7 +282,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"**同時に動く数の上限は見えない**",
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
-			"**そして 1 時間たったとき**",
+			"**そしてマスターが作業を再開して一括で再確認したとき**",
 			'devhub --tell bug new "<題>" --body -',
 			"「解決: …」",
 			"[gate.check]",

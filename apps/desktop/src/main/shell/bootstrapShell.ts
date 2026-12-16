@@ -480,6 +480,10 @@ export async function bootstrapShell(
 	controller.startUsageReaders();
 	// A Mac menu bar describes the key window, so it is rebuilt when the key
 	// window changes as well as when the model does.
-	electron.app.on("browser-window-focus", refreshMenu);
-	electron.app.on("browser-window-blur", refreshMenu);
+	electron.app.on("browser-window-focus", () => {
+		refreshMenu();
+	});
+	electron.app.on("browser-window-blur", () => {
+		refreshMenu();
+	});
 }

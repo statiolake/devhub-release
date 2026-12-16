@@ -86,25 +86,48 @@ describe("devhub --tell's arguments", () => {
 	});
 
 	it("takes --json before the subcommand", () => {
-		expect(parseTellArguments(["--json", "agents"])).toEqual({
+		expect(parseTellArguments(["--json", "agent", "list"])).toEqual({
 			kind: "tell",
-			command: { verb: "agents" },
+			command: { verb: "agent-list" },
 			json: true,
 		});
-		expect(parseTellArguments(["agents"])).toMatchObject({ json: false });
+		expect(parseTellArguments(["agent", "list"])).toMatchObject({
+			json: false,
+		});
 	});
 
 	it("reads the listings", () => {
-		expect(told("workspaces")).toEqual({ verb: "workspaces" });
-		expect(told("agents", "--workspace", "scratch")).toEqual({
-			verb: "agents",
+		expect(told("workspace", "list")).toEqual({ verb: "workspace-list" });
+		expect(told("agent", "list", "--workspace", "scratch")).toEqual({
+			verb: "agent-list",
 			workspace: "scratch",
 		});
-		expect(told("agents", "--workspace=~/src/app")).toEqual({
-			verb: "agents",
+		expect(told("agent", "list", "--workspace=~/src/app")).toEqual({
+			verb: "agent-list",
 			workspace: "~/src/app",
 		});
-		expect(told("commands")).toEqual({ verb: "commands" });
+		expect(told("command", "list")).toEqual({ verb: "command-list" });
+		expect(told("profile", "list")).toEqual({ verb: "profile-list" });
+		expect(told("workspace", "show", "app")).toEqual({
+			verb: "workspace-show",
+			workspace: "app",
+		});
+	});
+
+	it("knows the listings only as <noun> list, and one item only as show", () => {
+		for (const gone of [
+			"agents",
+			"workspaces",
+			"sessions",
+			"profiles",
+			"commands",
+		])
+			expect(refusal(gone)).toContain("not a --tell subcommand");
+		expect(refusal("agent", "status", "a1")).toContain("agent takes");
+		expect(refusal("workspace", "status", "w1")).toContain("workspace takes");
+		expect(refusal("profile", "show")).toContain("profile takes: list");
+		expect(refusal("command", "show")).toContain("command takes: list");
+		expect(refusal("session", "show")).toContain("session takes: list, meta");
 	});
 
 	it("reads workspace open, with and without a worktree", () => {
@@ -135,7 +158,7 @@ describe("devhub --tell's arguments", () => {
 			"--worktree-name names the folder of --worktree <branch>: give the branch too.",
 		);
 		expect(refusal("workspace", "remove", ".")).toBe(
-			"workspace takes: open, close, status, manage.",
+			"workspace takes: list, show, open, close, manage.",
 		);
 		expect(refusal("workspace", "open")).toContain("<path>");
 	});
@@ -165,11 +188,11 @@ describe("devhub --tell's arguments", () => {
 			workspace: "w1",
 			discardUnsaved: false,
 		});
-		expect(told("workspace", "status", "w1")).toEqual({
-			verb: "workspace-status",
+		expect(told("workspace", "show", "w1")).toEqual({
+			verb: "workspace-show",
 			workspace: "w1",
 		});
-		expect(refusal("workspace", "status")).toBe("missing <w>.");
+		expect(refusal("workspace", "show")).toBe("missing <w>.");
 		expect(told("workspace", "manage", "w1")).toEqual({
 			verb: "workspace-manage",
 			workspace: "w1",
@@ -434,8 +457,8 @@ describe("devhub --tell's arguments", () => {
 
 	it("refuses what it does not know, in a sentence", () => {
 		expect(refusal("launch-missiles")).toContain("not a --tell subcommand");
-		expect(refusal("agents", "--bogus")).toContain("--bogus");
-		expect(refusal("agents", "extra")).toContain("extra");
+		expect(refusal("agent", "list", "--bogus")).toContain("--bogus");
+		expect(refusal("agent", "list", "extra")).toContain("extra");
 		expect(refusal("agent", "dance")).toContain("agent takes");
 	});
 
@@ -503,8 +526,15 @@ describe("devhub --tell's orchestration commands", () => {
 			verb: "agent-restart",
 			agent: "A1",
 		});
-		expect(told("agent", "status", "A1")).toEqual({
-			verb: "agent-status",
+		// The switch of profile is the same restart, from a profile.
+		expect(told("agent", "restart", "A1", "--profile", "claude-work")).toEqual({
+			verb: "agent-restart",
+			agent: "A1",
+			profile: "claude-work",
+		});
+		expect(refusal("agent", "restart", "A1", "--profile")).toMatch(/--profile/);
+		expect(told("agent", "show", "A1")).toEqual({
+			verb: "agent-show",
 			agent: "A1",
 		});
 		expect(refusal("agent", "stop")).toMatch(/<agent>/);
@@ -553,10 +583,14 @@ describe("devhub --tell's orchestration commands", () => {
 	});
 
 	it("reads sessions and agent resume", () => {
-		expect(told("sessions")).toEqual({ verb: "sessions", limit: 20 });
+		expect(told("session", "list")).toEqual({
+			verb: "session-list",
+			limit: 20,
+		});
 		expect(
 			told(
-				"sessions",
+				"session",
+				"list",
 				"--workspace",
 				".",
 				"--profile",
@@ -565,7 +599,7 @@ describe("devhub --tell's orchestration commands", () => {
 				"5",
 			),
 		).toEqual({
-			verb: "sessions",
+			verb: "session-list",
 			workspace: ".",
 			profile: "codex",
 			limit: 5,
@@ -579,17 +613,17 @@ describe("devhub --tell's orchestration commands", () => {
 			name: "API",
 		});
 		expect(refusal("agent", "resume")).toMatch(/<session\|agent\|subject>/);
-		expect(refusal("sessions", "--limit", "0")).toMatch(/from 1/);
+		expect(refusal("session", "list", "--limit", "0")).toMatch(/from 1/);
 	});
 
 	it("is in the help", () => {
 		for (const line of [
-			"agent status <a>",
+			"agent show <a>",
 			"agent wait --any [<a>...]",
 			"agent wait --all [<a>...]",
 			"agent stop <a>",
 			"agent restart <a>",
-			"sessions [--workspace <w> | --all] [--profile <p>]",
+			"session list [--workspace <w> | --all] [--profile <p>]",
 			"agent resume <session>",
 		])
 			expect(TELL_USAGE).toContain(line);
@@ -1470,7 +1504,7 @@ describe("the help, the parser and the refusals agree", () => {
 describe("where sessions are looked up", () => {
 	it("is --workspace, as everywhere: --folder is not an option", () => {
 		for (const words of [
-			["sessions", "--folder", "/src/tools"],
+			["session", "list", "--folder", "/src/tools"],
 			["agent", "resume", "c1", "--folder", "/src/tools"],
 		])
 			expect(

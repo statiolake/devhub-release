@@ -494,18 +494,23 @@ describe("the DevHub control socket", () => {
 
 	it("answers a tell request with its sentence and its data", async () => {
 		expect(
-			await ask(socketPath, tell(["agents"], { origin: "local\tscratch\tA1" })),
+			await ask(
+				socketPath,
+				tell(["agent", "list"], { origin: "local\tscratch\tA1" }),
+			),
 		).toEqual({
 			ok: true,
 			message: "2 agents",
 			data: { agents: ["a", "b"] },
 			json: false,
 		});
-		expect(calls).toEqual(["tell agents from=local\tscratch\tA1"]);
+		expect(calls).toEqual(["tell agent-list from=local\tscratch\tA1"]);
 	});
 
 	it("says when --json was asked for, on success and on failure", async () => {
-		expect(await ask(socketPath, tell(["--json", "agents"]))).toMatchObject({
+		expect(
+			await ask(socketPath, tell(["--json", "agent", "list"])),
+		).toMatchObject({
 			ok: true,
 			json: true,
 		});
@@ -589,18 +594,18 @@ describe("the DevHub control socket", () => {
 		for (const argv of [
 			["agent", "stop", "a"],
 			["agent", "restart", "a"],
-			["agent", "status", "a"],
+			["agent", "show", "a"],
 			["agent", "wait", "--any"],
-			["sessions"],
+			["session", "list"],
 			["agent", "resume", "abcd"],
 		])
 			expect(await ask(socketPath, tell(argv))).toMatchObject({ ok: true });
 		expect(calls).toEqual([
 			"tell agent-stop",
 			"tell agent-restart",
-			"tell agent-status",
+			"tell agent-show",
 			"tell agent-wait-many",
-			"tell sessions",
+			"tell session-list",
 			"tell agent-resume",
 		]);
 	});
@@ -608,7 +613,7 @@ describe("the DevHub control socket", () => {
 	it("refuses a tell without the directory its paths were typed in", async () => {
 		const answer = await ask(
 			socketPath,
-			`${JSON.stringify({ kind: "tell", argv: ["agents"] })}\n`,
+			`${JSON.stringify({ kind: "tell", argv: ["agent", "list"] })}\n`,
 		);
 		expect(answer.ok).toBe(false);
 		expect(calls).toEqual([]);

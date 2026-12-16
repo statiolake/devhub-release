@@ -3147,7 +3147,14 @@ describe.skipIf(TMUX === undefined)(
       const after = await (
         await second.wiring.conversations.of(AGENT)
       ).snapshot();
-      expect(after.transcript).toEqual(before.transcript);
+      // The same transcript; only the moment each was read differs.
+      expect(after.transcript).toEqual({
+        ...before.transcript,
+        asOf: after.transcript.asOf,
+      });
+      expect(after.transcript.asOf).toBeGreaterThanOrEqual(
+        before.transcript.asOf!,
+      );
       // It was not greeted a second time: the greeting, and the one
       // question about its MCP servers the greeting's answer asked.
       const sent = await new HostLink(

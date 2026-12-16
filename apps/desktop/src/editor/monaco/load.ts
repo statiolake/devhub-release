@@ -400,6 +400,7 @@ interface DetailsOverlayInternals {
     readonly _type: HTMLElement;
     readonly _docs: HTMLElement;
     readonly isEmpty: boolean;
+    getLayoutInfo(): { readonly borderWidth: number };
     layout(width: number, height: number): void;
   };
   readonly _resizable: { readonly size: DetailsSize };
@@ -411,8 +412,22 @@ interface DetailsOverlayInternals {
   ): void;
 }
 
-/** The details panel's width bounds (`docs/design-language.md` "Completion menu"). */
-const DETAILS_WIDTH = { min: 240, max: 440 } as const;
+/**
+ * The details panel's width bounds (`docs/design-language.md` "Completion
+ * menu"): at most `--float-width`. Monaco's layout counts in pixels, so the
+ * token's value is said here once, and `designLanguage.test.ts` holds it
+ * equal to the token.
+ */
+export const DETAILS_WIDTH = { min: 240, max: 440 } as const;
+
+/**
+ * The menu's padding and the gap between the menu and its details panel:
+ * `--space-1` (`docs/design-language.md` "Completion menu", "Shape": no
+ * rounded shape flush against another). Monaco's layout counts in pixels,
+ * so the token's value is said here once, and `designLanguage.test.ts`
+ * holds it equal to the token.
+ */
+export const MENU_SPACE = 4;
 
 /** The room Monaco keeps between the panel and the page's edge (`getLayoutInfo`'s horizontal padding and border). */
 const DETAILS_MARGIN = 16;
@@ -444,7 +459,18 @@ function fitDetails(overlay: DetailsOverlayInternals): void {
       box(widget.domNode) - box(widget.domNode.querySelector(".body"));
     return Math.ceil(box(widget._type) + box(widget._docs) + frame);
   };
-  overlay._placeAtAnchor = (anchorBox, size, preferAlignAtTop) => {
+  overlay._placeAtAnchor = (menuBox, size, preferAlignAtTop) => {
+    // A second float `MENU_SPACE` beside the menu, never touching it:
+    // Monaco puts it flush (one edge width over the menu's), so the box it
+    // is placed at is the menu's, widened by the gap (and that edge) on
+    // each side and lengthened by it under, its top kept.
+    const edge = widget.getLayoutInfo().borderWidth;
+    const anchorBox = new DOMRect(
+      menuBox.left - (MENU_SPACE - edge),
+      menuBox.top,
+      menuBox.width + 2 * MENU_SPACE,
+      menuBox.height + MENU_SPACE + edge,
+    );
     if (overlay._userSize !== undefined || widget.isEmpty) {
       place(anchorBox, size, preferAlignAtTop);
       return;
@@ -488,16 +514,58 @@ function fitDetails(overlay: DetailsOverlayInternals): void {
     // narrower than asked), then once more at its text's height there.
     place(
       anchorBox,
-      { width, height: Math.max(anchorBox.height, size.height) },
+      { width, height: Math.max(menuBox.height, size.height) },
       preferAlignAtTop,
     );
-    const height = Math.max(anchorBox.height, contentHeight());
+    const height = Math.max(menuBox.height, contentHeight());
     if (height !== overlay._resizable.size.height)
       place(
         anchorBox,
         { width: overlay._resizable.size.width, height },
         preferAlignAtTop,
       );
+  };
+}
+
+/** The suggest widget (`suggestWidget.js`), as `padMenu` reads it. */
+interface MenuInternals {
+  getLayoutInfo(): {
+    readonly statusBarHeight: number;
+    readonly borderWidth: number;
+    readonly borderHeight: number;
+  };
+  _resize(width: number, height: number): void;
+  readonly element: { readonly size: DetailsSize };
+  readonly _list: { layout(height: number, width: number): void };
+  readonly _listElement: HTMLElement;
+}
+
+const paddedMenus = new WeakSet<object>();
+
+/**
+ * The menu padded `MENU_SPACE` above and below its rows (and, in
+ * `editor.css`, each row inset by it at the sides), so no row's rounded
+ * ground touches the menu's rounded edge. Monaco counts the menu's edge
+ * (`borderWidth`) in its height: that edge is the padding, drawn
+ * transparent, and its list is laid out inside it.
+ */
+function padMenu(menu: MenuInternals): void {
+  if (paddedMenus.has(menu)) return;
+  paddedMenus.add(menu);
+  const info = menu.getLayoutInfo.bind(menu);
+  menu.getLayoutInfo = () => ({
+    ...info(),
+    borderWidth: MENU_SPACE,
+    borderHeight: 2 * MENU_SPACE,
+  });
+  const resize = menu._resize.bind(menu);
+  menu._resize = (width, height) => {
+    resize(width, height);
+    const size = menu.element.size;
+    const { statusBarHeight, borderHeight } = menu.getLayoutInfo();
+    const list = size.height - statusBarHeight - borderHeight;
+    menu._list.layout(list, size.width);
+    menu._listElement.style.height = `${String(list)}px`;
   };
 }
 
@@ -538,6 +606,7 @@ export function suggestInternals(
       return late ? "late" : "whole";
     },
     details: (visible) => {
+      padMenu(widget.value as unknown as MenuInternals);
       fitDetails(widget.value._details);
       widget.value._setDetailsVisible(visible);
     },

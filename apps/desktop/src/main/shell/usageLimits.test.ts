@@ -12,7 +12,11 @@ import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
 import type { UsageLimitsWire } from "../../ipc/contract.js";
 import type { ConversationEvent } from "../../model/conversation.js";
 import type { AgentId, AgentProfileKind } from "../../model/domain.js";
-import { UsageLimits, usageLimitsListener } from "./usageLimits.js";
+import {
+	UsageLimits,
+	usageLimitsListener,
+	usageReadingListener,
+} from "./usageLimits.js";
 
 /** The events an adapter emits for a capture, in order. */
 function eventsOf(
@@ -275,5 +279,84 @@ describe("the usage report", () => {
 			{ ...window(10), seenAt: 5000 },
 		]);
 		expect(limits.report().clis[1]).toEqual({ cli: "codex" });
+	});
+});
+
+describe("the windows shown", () => {
+	const fiveHour = {
+		window: "5-hour",
+		durationMinutes: 300,
+		usedPercent: 40,
+		resetsAt: 9_000_000,
+	};
+	const week = {
+		window: "7-day",
+		durationMinutes: 7 * 24 * 60,
+		usedPercent: 20,
+		resetsAt: 90_000_000,
+	};
+	const shown = (limits: UsageLimits) =>
+		limits.wire().clis[0]!.windows?.map((one) => one.window);
+
+	it("drops a window the reader's latest reading no longer reports", () => {
+		const limits = new UsageLimits();
+		const listener = usageReadingListener(
+			limits,
+			() => undefined,
+			() => undefined,
+		);
+		listener.deliver("claude", { kind: "windows", windows: [fiveHour, week] });
+		expect(shown(limits)).toEqual(["5-hour", "7-day"]);
+		// The plan changed: the five-hour limit is gone.
+		listener.deliver("claude", { kind: "windows", windows: [week] });
+		expect(shown(limits)).toEqual(["7-day"]);
+		expect(limits.report().clis[0]!.windows?.map((one) => one.window)).toEqual([
+			"7-day",
+		]);
+	});
+
+	it("drops every window on a reading of no plan limits", () => {
+		const limits = new UsageLimits();
+		const listener = usageReadingListener(
+			limits,
+			() => undefined,
+			() => undefined,
+		);
+		listener.deliver("claude", { kind: "windows", windows: [fiveHour, week] });
+		listener.deliver("claude", { kind: "no_plan_limits" });
+		expect(shown(limits)).toBeUndefined();
+		expect(limits.wire().clis[0]!.note).toBe("no_plan_limits");
+	});
+
+	it("keeps every window when an attempt gives nothing: unread, not gone", () => {
+		const limits = new UsageLimits();
+		const listener = usageReadingListener(
+			limits,
+			() => undefined,
+			() => undefined,
+		);
+		listener.deliver("claude", { kind: "windows", windows: [fiveHour, week] });
+		listener.problem("claude", { at: 1, text: "could not read" });
+		expect(shown(limits)).toEqual(["5-hour", "7-day"]);
+	});
+
+	it("never drops a window on a GUI Agent's report, which may name one window only", () => {
+		const limits = new UsageLimits();
+		const listener = usageReadingListener(
+			limits,
+			() => undefined,
+			() => undefined,
+		);
+		listener.deliver("claude", { kind: "windows", windows: [fiveHour, week] });
+		const listen = usageLimitsListener(
+			limits,
+			() => "claude",
+			() => undefined,
+		);
+		listen("agent" as AgentId, 1, {
+			type: "usage",
+			usage: { rateLimits: [{ ...week, usedPercent: 25 }] },
+		} as unknown as ConversationEvent);
+		expect(shown(limits)).toEqual(["5-hour", "7-day"]);
 	});
 });

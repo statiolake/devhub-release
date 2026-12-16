@@ -6,6 +6,7 @@ import {
   lineWords,
 } from "./commandLineEntries.js";
 import {
+  agentProfileOf,
   COMMANDS,
   isBoundCommandId,
   pageCommandId,
@@ -15,6 +16,7 @@ import {
 } from "./commands.js";
 
 import { defaultBindings, type Binding } from "./keybindings.js";
+import { settingsPath } from "./menuPath.js";
 import { parseKeys, printKeys } from "./vimKeys.js";
 
 const bindings = defaultBindings("mac");
@@ -63,13 +65,32 @@ describe("the command line's entries", () => {
     expect(add?.category).toBe("ワークスペース");
     expect(add?.keys).toEqual(["⌘Q f"]);
     const back = entries().find((one) => one.name === "navigate_back");
-    // `⌘[` once, though it is bound in each region whose history it walks.
-    expect(back?.keys).toEqual(["⌘Q ,", "⌘["]);
+    // Only after the prefix: Back is DevHub's, not the page's.
+    expect(back?.keys).toEqual(["⌘Q ,"]);
   });
 
   it("leaves out what would do nothing now", () => {
     const names = entries((id) => id !== "rename_selection").map((e) => e.name);
     expect(names).not.toContain("rename_selection");
+  });
+
+  it("names each profile the selected Agent can be switched to (statiolake/project-items#318)", () => {
+    const listed = commandLineEntries({
+      bindings,
+      available: () => true,
+      profiles: [{ id: "claude-work", label: "Claude (仕事)" }],
+    }).find((entry) => entry.name === "agent_profile:claude-work");
+    expect(listed).toMatchObject({
+      title: "このエージェントのプロファイルを「Claude (仕事)」に切り替える",
+      category: "エージェント",
+      keys: [],
+    });
+    expect(agentProfileOf("agent_profile:claude-work")).toBe("claude-work");
+    expect(agentProfileOf("restart_agent")).toBeUndefined();
+    // None offered: none named.
+    expect(
+      entries().some((entry) => entry.name.startsWith("agent_profile:")),
+    ).toBe(false);
   });
 
   it("names an extension's page show_page", () => {
@@ -90,6 +111,77 @@ describe("the command line's entries", () => {
       ["show_page:me/pager", "ページ", "Pager", ["⌘Q x"]],
       ["show_page:me/always", "ページ", "Always", []],
     ]);
+  });
+
+  it("names an extension that does not run by its info entry, reading why, and completes it from its name", () => {
+    const listed = commandLineEntries({
+      bindings: [],
+      available: () => false,
+      notRunning: [
+        {
+          repository: "statiolake/review-relay",
+          why: "Review Relay v0.11.0 はインストール済みですが、まだ許可されていません",
+        },
+      ],
+    });
+    expect(listed.map((e) => [e.name, e.category, e.title])).toEqual([
+      [
+        "extension_info:statiolake/review-relay",
+        "拡張機能",
+        `Review Relay v0.11.0 はインストール済みですが、まだ許可されていません（${settingsPath("拡張機能")} で使えるようにする）`,
+      ],
+      [
+        "extension_forget:statiolake/review-relay",
+        "拡張機能",
+        "statiolake/review-relay の承認を取り消す",
+      ],
+    ]);
+    const found = complete(commandLineTable(listed), "review", 6, () => []);
+    expect(found.items[0]?.insert).toBe(
+      "extension_info:statiolake/review-relay",
+    );
+  });
+
+  it("finds an extension's page by its title and by its name", () => {
+    const listed = commandLineEntries({
+      bindings: [],
+      available: () => false,
+      pages: [{ repository: "statiolake/review-relay", title: "レビュー" }],
+    });
+    for (const typed of ["レビュー", "review", "show_page"])
+      expect(
+        complete(commandLineTable(listed), typed, typed.length, () => [])
+          .items[0]?.insert,
+      ).toBe("show_page:statiolake/review-relay");
+  });
+
+  it("reads a row as its title, then the name typed for it", () => {
+    const listed = commandLineEntries({
+      bindings: [],
+      available: () => false,
+      pages: [{ repository: "statiolake/review-relay", title: "レビュー" }],
+      extensions: [
+        {
+          repository: "statiolake/review-relay",
+          title: "Review",
+          palette: [{ id: "file", title: "Review: Open Current File" }],
+        },
+      ],
+      user: [{ id: "bare" }],
+    });
+    const rows = complete(commandLineTable(listed), "", 0, () => []).items;
+    const row = (insert: string) => rows.find((one) => one.insert === insert);
+    expect(row("show_page:statiolake/review-relay")).toMatchObject({
+      label: "レビュー",
+      name: "show_page:statiolake/review-relay",
+    });
+    expect(row("ext:statiolake/review-relay:file")).toMatchObject({
+      label: "Review: Open Current File",
+      name: "ext:statiolake/review-relay:file",
+    });
+    // Untitled: its name is the label, said once.
+    expect(row("user:bare")?.label).toBe("user:bare");
+    expect(row("user:bare")?.name).toBeUndefined();
   });
 
   it("names an extension's commands as a binding does, and its info and log", () => {
@@ -129,6 +221,14 @@ describe("the command line's entries", () => {
         [],
         false,
       ],
+      // `devhub --tell extensions forget`'s act, the person's, by name.
+      [
+        "extension_forget:me/rev",
+        "拡張機能",
+        "Review Relay の承認を取り消す",
+        [],
+        false,
+      ],
       // A person's command is titled when its `register` gives one.
       ["user:greet", "commands.ts", undefined, [], true],
       ["user:wave", "commands.ts", "手を振る", [], true],
@@ -137,6 +237,24 @@ describe("the command line's entries", () => {
       repository: "me/rev",
       action: { kind: "log" },
     });
+    expect(parseExtensionRowId("extension_forget:me/rev")).toEqual({
+      repository: "me/rev",
+      action: { kind: "forget" },
+    });
+  });
+
+  it("offers forgetting an extension that does not run, too: a moved tag is why it does not", () => {
+    const listed = commandLineEntries({
+      bindings: [],
+      available: () => false,
+      notRunning: [
+        { repository: "me/rev", why: "me/rev のタグが移動しました" },
+      ],
+    });
+    expect(listed.map((e) => e.name)).toEqual([
+      "extension_info:me/rev",
+      "extension_forget:me/rev",
+    ]);
   });
 
   it("names the task entries offered on the task in view, after DevHub's commands", () => {
@@ -199,6 +317,8 @@ describe("a line read against the entries", () => {
     expect(found.items[0]?.insert).toBe("toggle_sidebar");
     const add = complete(table, "add_workspace", 13, () => []).items[0];
     expect(add?.detail).toBe("⌘Q f");
+    expect(add?.label).toBe("ワークスペースを追加…");
+    expect(add?.name).toBe("add_workspace");
     // How it is typed (its signatures) as the details' code line; under
     // it what it does, where it belongs and its keys, from the
     // declaration: what `--help` says.

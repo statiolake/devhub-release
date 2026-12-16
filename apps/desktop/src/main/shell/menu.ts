@@ -6,9 +6,12 @@
  * shortcuts live nowhere else: a page that also listened for Cmd+, or Cmd+W
  * would be a second answer to the same key, and the two would drift.
  *
- * The menu is rebuilt whenever the model changes, because a menu item has to
- * say what is true now — Close Workspace is only meaningful with a workspace
- * selected, and it names the workspace it would close.
+ * A menu item has to say what is true now: Close Workspace is only
+ * meaningful with a workspace selected, so it is enabled only then. That is
+ * set on the item where it stands, never by building the bar again: the
+ * selection moves with every Workspace the person goes to, and a bar built
+ * for each would be main's work on every switch. The bar is built again only
+ * for what changes its items (the window in front, Settings' count).
  *
  * **Nothing here has an accelerator, deliberately.** A menu accelerator is a
  * key taken away from whatever is focused, and DevHub's surfaces are whole
@@ -27,6 +30,7 @@
 import { electron } from "../electron.js";
 import { EDITING_COMMAND_GROUPS } from "./editingCommands.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import type { CommandId } from "../../model/commands.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
 
 export interface MenuHost {
@@ -40,8 +44,12 @@ export interface MenuHost {
 	 * while the main window is.
 	 */
 	focusedWindow(): "shell" | "settings" | "none";
-	closeWorkspace(workspaceId: string): void;
-	openWorkspacePicker(): void;
+	/**
+	 * Run one of DevHub's commands, as its key and the command line do
+	 * (`keyboard.ts` `runCommand`): an item that is a command runs it, so
+	 * the menu is one more way to reach it, never a second implementation.
+	 */
+	runCommand(id: CommandId): void;
 	/**
 	 * Open Settings; `"Extensions"` opens it at Settings ▸ Extensions.
 	 */
@@ -51,8 +59,6 @@ export interface MenuHost {
 	 * Extensions (Install or Allow): the one quiet hint, on Settings….
 	 */
 	extensionsAwaiting(): number;
-	/** Open the Web Inspector on whatever the keyboard is currently in. */
-	openDeveloperTools(): void;
 }
 
 let host: MenuHost | undefined;
@@ -152,7 +158,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 					// is not a thing this item could mean on its own.
 					label: "開発者ツール",
 					click: () => {
-						menuHost.openDeveloperTools();
+						menuHost.runCommand("open_developer_tools");
 					},
 				},
 				{ type: "separator" },
@@ -165,7 +171,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 				{
 					label: "DevHub を終了",
 					click: () => {
-						electron.app.quit();
+						menuHost.runCommand("quit");
 					},
 				},
 			],
@@ -186,20 +192,19 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 							{
 								label: "ワークスペースを追加…",
 								click: () => {
-									menuHost.openWorkspacePicker();
+									menuHost.runCommand("add_workspace");
 								},
 							},
 							{ type: "separator" },
 							{
-								// Named for what it closes, and disabled when there is
-								// nothing selected to close, rather than closing
-								// something else.
-								label: workspace
-									? `「${workspace.label}」を閉じる`
-									: "ワークスペースを閉じる",
+								// The selected Workspace's, read when it is chosen, and
+								// disabled when there is nothing selected to close,
+								// rather than closing something else (`refreshMenu`).
+								id: CLOSE_WORKSPACE,
+								label: "ワークスペースを閉じる",
 								enabled: workspace !== undefined,
 								click: () => {
-									if (workspace) menuHost.closeWorkspace(workspace.id);
+									menuHost.runCommand("close_workspace");
 								},
 							},
 							{
@@ -244,9 +249,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 				{
 					label: "DevHub ヘルプ",
 					click: () => {
-						void electron.shell.openExternal(
-							"https://github.com/statiolake/devhub#readme",
-						);
+						menuHost.runCommand("open_help");
 					},
 				},
 			],
@@ -271,26 +274,35 @@ export function installMenu(next: MenuHost): void {
  */
 export function menuKey(
 	focused: ReturnType<MenuHost["focusedWindow"]>,
-	snapshot: AppSnapshotWire | undefined,
 	awaiting = 0,
 ): string {
-	const workspace = selectedWorkspace(snapshot);
-	return JSON.stringify([focused, workspace?.id, workspace?.label, awaiting]);
+	return JSON.stringify([focused, awaiting]);
 }
 
-/** The bar DevHub last installed, and what it was built from. */
-let installed: { readonly key: string } | undefined;
+/** Close Workspace's item, enabled in place as the selection moves. */
+const CLOSE_WORKSPACE = "close-workspace";
 
-export function refreshMenu(): void {
+/** The bar DevHub last installed, and what it was built from. */
+let installed:
+	| { readonly key: string; readonly menu: Electron.Menu }
+	| undefined;
+
+/**
+ * Bring the bar in line with the window in front and the selection, from
+ * `snapshot` when the caller has it in hand.
+ */
+export function refreshMenu(snapshot?: AppSnapshotWire): void {
 	if (!host) return;
-	const key = menuKey(
-		host.focusedWindow(),
-		host.snapshot(),
-		host.extensionsAwaiting(),
-	);
-	if (installed?.key === key) return;
-	noteMainActivity("menu rebuild");
-	const menu = electron.Menu.buildFromTemplate(template(host));
-	electron.Menu.setApplicationMenu(menu);
-	installed = { key };
+	const key = menuKey(host.focusedWindow(), host.extensionsAwaiting());
+	if (installed?.key !== key) {
+		noteMainActivity("menu rebuild");
+		const menu = electron.Menu.buildFromTemplate(template(host));
+		electron.Menu.setApplicationMenu(menu);
+		installed = { key, menu };
+		return;
+	}
+	const item = installed.menu.getMenuItemById(CLOSE_WORKSPACE);
+	if (item === null) return;
+	const enabled = selectedWorkspace(snapshot ?? host.snapshot()) !== undefined;
+	if (item.enabled !== enabled) item.enabled = enabled;
 }

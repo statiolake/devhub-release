@@ -19,6 +19,7 @@
  */
 
 import type { CliDefaults } from "../model/cliDefaults.js";
+import type { AgentProfileChoice } from "../model/profileChoices.js";
 import type {
 	ConversationEvent,
 	EntryId,
@@ -58,6 +59,8 @@ export const CONVERSATION_CHANNELS = {
 	readEmbedFile: "devhub:conversation:read-embed-file",
 	embedSignature: "devhub:conversation:embed-signature",
 	cliDefaults: "devhub:conversation:cli-defaults",
+	profileChoices: "devhub:conversation:profile-choices",
+	switchProfile: "devhub:conversation:switch-profile",
 	setCliDefault: "devhub:conversation:set-cli-default",
 	/**
 	 * main → page: `(batch)`, a `ConversationEventBatch` — every event of the
@@ -370,6 +373,20 @@ export interface ConversationApi {
 	 * DevHub starts on no model of its own.
 	 */
 	cliDefaults(agentId: string): Promise<CliDefaults | undefined>;
+	/**
+	 * The profiles the Agent can be switched to: its CLI's, each with what it
+	 * is for and what its plan has left as last read (`profileChoices.ts`).
+	 * Read when the picker opens; nothing is asked of a CLI for it.
+	 */
+	profileChoices(agentId: string): Promise<readonly AgentProfileChoice[]>;
+	/**
+	 * Switch the Agent to another profile of its CLI: its CLI started again on
+	 * the same session from it, the Agent, its pane and its conversation kept
+	 * (Restart Session from the profile), asking first on the confirmation
+	 * sheet when the Agent is not idle. Refused, in the person's words, before
+	 * anything is touched.
+	 */
+	switchProfile(agentId: string, profileId: string): Promise<void>;
 	/**
 	 * Make `value` the default `which` of the Agent's CLI's new sessions, in
 	 * DevHub's `settings.toml` (`[agents.<cli>]`). The session that asked is

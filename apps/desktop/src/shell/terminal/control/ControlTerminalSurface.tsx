@@ -94,6 +94,7 @@ import {
   terminalBoxes,
 } from "./terminalView";
 import { controlZStyle } from "./stacking";
+import { markKeys } from "../../window/paneKeys";
 import { motionMs } from "../../motion";
 import type { TerminalSurfaceProps } from "../TerminalSurface";
 import { pointerShape } from "../../grid/pointer";
@@ -215,6 +216,14 @@ export function ControlTerminalSurface({
   } | null>(null);
   const live = useRef({ hidden, appearance, colors, takesFocus });
   live.current = { hidden, appearance, colors, takesFocus };
+
+  // Its cursor is filled while its pane has the keys, a hollow block
+  // without them: the one answer every page's cursor reads (`paneKeys.ts`).
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    return markKeys(host);
+  }, []);
 
   // In the commit that draws the pane, not after its paint: the keyboard is
   // placed on a new pane with its card, and a key typed then has to find
@@ -385,7 +394,9 @@ export function ControlTerminalSurface({
     const drawFrame = () => {
       const changes = pendingChanges;
       pendingChanges = [];
-      if (changes.length === 0) return;
+      // Off screen nothing is drawn: the view keeps the state, and coming
+      // on screen paints it whole (`visible`).
+      if (changes.length === 0 || live.current.hidden) return;
       const merged = changes.reduce((a, b) => {
         for (const g of b.grids) a.grids.add(g);
         a.layout ||= b.layout;
@@ -1313,8 +1324,23 @@ export function ControlTerminalSurface({
       },
       visible(on) {
         send({ kind: "visible", visible: on });
-        if (!on) return;
-        // What changed while it was hidden was not told.
+        if (!on) {
+          // Off screen it holds no pixels (`GridPainter.release`).
+          painter.release();
+          inkCanvas.width = 0;
+          inkCanvas.height = 0;
+          return;
+        }
+        // Painted whole in the frame that shows it, from the view this page
+        // kept; what changed while it was hidden comes after, from the pty
+        // host.
+        pendingChanges.push({
+          ...emptyChanges(),
+          grids: new Set(view.state.grids.keys()),
+          layout: true,
+          cursor: true,
+        });
+        paint();
         refit();
         focusIfUnclaimed();
       },
@@ -1386,7 +1412,8 @@ export function ControlTerminalSurface({
     // read through `live`.
   }, [boundClient, surfaceKey, surfaceLabel, shown]);
 
-  useEffect(() => {
+  // In the commit that shows it: its picture is in that frame.
+  useLayoutEffect(() => {
     controllerRef.current?.visible(!hidden);
   }, [hidden]);
 
@@ -1471,33 +1498,31 @@ export function ControlTerminalSurface({
           summary="DevHub のターミナルが停止しました。"
           detail="ターミナルを動かすプロセスが続けて何度か終了したため、再起動していません。プログラムは tmux で動き続けています: ターミナルを再起動すると再接続します。"
           {...(error === undefined ? {} : { technical: error })}
-          actions={[
-            {
+          actions={{
+            primary: {
               label: "ターミナルを再起動",
-              primary: true,
               run: () => {
                 void boundClient.restart();
                 controllerRef.current?.focus();
               },
             },
-          ]}
+          }}
         />
       )}
       {connection === "disconnected" && !stopped && (
         <Failure
           summary="ターミナルが接続されていません。"
           {...(error === undefined ? {} : { detail: error })}
-          actions={[
-            {
+          actions={{
+            primary: {
               label: "再試行",
-              primary: true,
               run: () => {
                 controllerRef.current?.retry();
                 // The keys leave the button now, not once the view is there.
                 controllerRef.current?.focus();
               },
             },
-          ]}
+          }}
         />
       )}
     </div>

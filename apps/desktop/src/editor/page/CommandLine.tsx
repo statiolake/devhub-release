@@ -28,12 +28,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { CommandLineEntryWire } from "../../ipc/contract";
-import {
-  helpUsage,
-  readHead,
-  whoRuns,
-  type CommandDeclaration,
-} from "../../model/commandLine";
+import { whoRuns } from "../../model/commandLine";
 import { fuzzyMatch } from "../../model/fuzzy";
 import {
   commandLineTable,
@@ -50,6 +45,7 @@ import { commandTyped } from "./commandHistory";
 import { LineEditor } from "./lineEditor";
 import { lineLayer } from "./lineLayer";
 import "./editor.css";
+import { useKeysOffPanes } from "../../shell/window/keysOffPanes";
 
 /**
  * What a line typed here runs in: an Editor's current window, or a code
@@ -143,6 +139,9 @@ export function CommandLine({
   readonly context: LineContext;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  useKeysOffPanes();
+  useMenuBelowField(field, root);
   /** Close the line without running it (`leave`): when the keys go elsewhere. */
   const leaving = useRef<((refocus: boolean) => void) | undefined>(undefined);
   const theme = useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
@@ -159,7 +158,6 @@ export function CommandLine({
   // selected as it opens, so `<CR>` runs what is typed.
   const [typed, setTyped] = useState(start);
   const [selected, setSelected] = useState(-1);
-  const [entries, setEntries] = useState<readonly CommandLineEntryWire[]>([]);
   const rows = useMemo(
     () => (kind === ":" ? historyRows(context.history, typed) : []),
     [kind, context.history, typed],
@@ -193,7 +191,6 @@ export function CommandLine({
     ctx.entries().then(
       (got) => {
         entries = got;
-        if (open) setEntries(got);
       },
       (failed: unknown) => {
         if (open)
@@ -314,17 +311,9 @@ export function CommandLine({
   }, [kind, start, serial]);
 
   const search = kind !== ":";
-  // What the line would run: the selected row's command, else the one
-  // typed so far (a candidate selected in the menu is in the line).
-  const about = useMemo((): CommandDeclaration | undefined => {
-    if (kind !== ":") return undefined;
-    const table = commandLineTable(entries, {
-      commands: context.editorCommands,
-      here: context.target !== undefined,
-    });
-    return readHead(table, rows[selected] ?? typed).command;
-  }, [kind, entries, context, rows, selected, typed]);
-  const body = !search && (rows.length > 0 || about !== undefined);
+  // A command's meaning is the completion menu's details panel, beside the
+  // menu (`lineFeatures.ts`): the line has no preview of its own.
+  const body = !search && rows.length > 0;
   const notes = [
     search || edited ? undefined : note?.text,
     again?.why,
@@ -335,7 +324,6 @@ export function CommandLine({
       className="devhub-editor-page devhub-editor-cmdline"
       data-kind={search ? "search" : "command"}
       data-unworn={worn ? undefined : ""}
-      data-preview={about === undefined ? undefined : ""}
       onBlur={(event) => {
         // The keys went elsewhere (a click outside it, another region, a
         // sheet): closed, running nothing, as a quick input closes. A click
@@ -349,7 +337,7 @@ export function CommandLine({
           leaving.current?.(false);
       }}
     >
-      <div className="devhub-editor-cmdline-field">
+      <div ref={field} className="devhub-editor-cmdline-field">
         <span className="devhub-editor-cmdline-kind" aria-hidden="true">
           {search ? <SearchGlyph backward={kind === "?"} /> : ":"}
         </span>
@@ -406,32 +394,6 @@ export function CommandLine({
               </li>
             ))}
           </ul>
-          {about === undefined ? null : (
-            <aside
-              className="devhub-editor-cmdline-about"
-              aria-label="コマンドの説明"
-            >
-              <h3 className="devhub-editor-cmdline-about-name">{about.name}</h3>
-              {about.title === undefined ? null : (
-                <p className="devhub-editor-cmdline-about-title">
-                  {about.title}
-                </p>
-              )}
-              {about.english === undefined ? null : (
-                <p className="devhub-editor-cmdline-about-english">
-                  {about.english}
-                </p>
-              )}
-              <pre className="devhub-editor-cmdline-about-usage">
-                {helpUsage(about)}
-              </pre>
-              {about.keys === undefined || about.keys.length === 0 ? null : (
-                <p className="devhub-editor-cmdline-about-keys">
-                  {about.keys.join("、")}
-                </p>
-              )}
-            </aside>
-          )}
         </div>
       ) : null}
     </div>,
@@ -439,8 +401,40 @@ export function CommandLine({
   );
 }
 
+/**
+ * The completion menu below the field, `--space-1` clear of it (the
+ * language's Shape: rounded shapes never touch). Monaco hangs the menu
+ * under the cursor's line, and the field is taller than that line: how far
+ * the field's bottom is below the line's is measured, whatever the font,
+ * and `editor.css` drops the menu by it (`--cmdline-menu-drop`).
+ */
+function useMenuBelowField(
+  field: { readonly current: HTMLDivElement | null },
+  line: { readonly current: HTMLDivElement | null },
+): void {
+  useLayoutEffect(() => {
+    const fieldElement = field.current;
+    const lineElement = line.current;
+    const float = fieldElement?.parentElement;
+    if (!fieldElement || !lineElement || !float) return;
+    const measure = () => {
+      const drop =
+        fieldElement.getBoundingClientRect().bottom -
+        lineElement.getBoundingClientRect().bottom;
+      float.style.setProperty("--cmdline-menu-drop", `${String(drop)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(fieldElement);
+    observer.observe(lineElement);
+    return () => {
+      observer.disconnect();
+    };
+  }, [field, line]);
+}
+
 /** A magnifier, with an arrow up for `?` (searching backward). */
-function SearchGlyph({ backward }: { readonly backward: boolean }) {
+export function SearchGlyph({ backward }: { readonly backward: boolean }) {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" />

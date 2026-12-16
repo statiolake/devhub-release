@@ -227,7 +227,7 @@ describe("the ledger's rows (standingsNow)", () => {
       subject: "task 1",
       kind: "direct_talk",
       marks: "w1",
-      text: "直接対話が終わった",
+      text: "直接会話が終わった",
     };
     const kept = standingsNow([], [], READ_IN_FULL, 10, [talked]);
     expect(standingsNow(kept, [], READ_IN_FULL, 20)).toEqual(kept);

@@ -35,7 +35,12 @@ import {
 	type GuestPage,
 	GUEST_METHODS,
 } from "./guestCommands.js";
-import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
+import {
+	agentNavigable,
+	notNavigableMessage,
+	pageMethodAllowed,
+	PolicyRefusal,
+} from "./policy.js";
 import { PageWorlds } from "./worlds.js";
 
 export type DebuggerEventListener = (
@@ -94,7 +99,7 @@ export function refuseOnParameters(
 	if (method === "Page.navigate") {
 		const url = params["url"];
 		if (typeof url !== "string" || !agentNavigable(url)) {
-			return `Page.navigate to ${String(url)} is not offered: an Agent goes to http(s) pages and about:blank only.`;
+			return `Page.navigate: ${notNavigableMessage(String(url))}`;
 		}
 	}
 	return undefined;
@@ -163,7 +168,6 @@ export class DebuggerMux {
 	>();
 	/** The attachment is the mux's own (not one it found already made). */
 	private attachedHere = false;
-	private readonly clientListeners = new Set<() => void>();
 
 	/**
 	 * `page` is the page's own `webContents`: what its debugger does not
@@ -352,27 +356,11 @@ export class DebuggerMux {
 		this.abandon(reason);
 	}
 
-	/**
-	 * Whether an Agent has the page now: a client of its road is open (the
-	 * CLI's driver from its first verb on the tab, a script's, a CDP
-	 * session). The one fact `agentHold.ts` holds the page by.
-	 */
-	hasClients(): boolean {
-		return this.clientCount > 0;
-	}
-
-	/** Hear `hasClients` change; answers the unsubscribe. */
-	onClients(listener: () => void): () => void {
-		this.clientListeners.add(listener);
-		return () => this.clientListeners.delete(listener);
-	}
-
 	private clientsChanged(): void {
-		// The page has the focus while an Agent has it, and is as the
-		// window is once none has (`agentHold.ts`).
+		// The page has the focus while an Agent's client is open, and is as
+		// the window is once none is.
 		this.emulateFocus();
 		this.holdChoosers();
-		for (const listener of [...this.clientListeners]) listener();
 	}
 
 	/**
@@ -432,7 +420,6 @@ export class DebuggerMux {
 		this.abandon("closed");
 		this.listeners.clear();
 		this.commandListeners.clear();
-		this.clientListeners.clear();
 		this.chooserListeners.clear();
 		this.detach();
 	}

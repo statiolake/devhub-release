@@ -77,6 +77,13 @@ function readFacts(value: string): PageFacts {
 	const [command = "", cwd = "", ...title] = value.split(FIELD);
 	return { command, cwd, title: title.join(FIELD) };
 }
+/**
+ * The subscription that says a PTY wrote: its window's last activity (to
+ * the second) and where its screen stands, which move as it writes.
+ */
+const WROTE = "devhub-pty-wrote";
+const WROTE_FORMAT =
+	"#{window_activity}:#{history_size}:#{cursor_x}:#{cursor_y}";
 const PANES_FORMAT = `#{pane_id}${FIELD}#{window_id}${FIELD}#{${PTY_OPTION}}`;
 const MOUSE_FORMAT =
 	"#{mouse_any_flag}#{mouse_button_flag}#{mouse_standard_flag}#{mouse_sgr_flag}";
@@ -130,6 +137,14 @@ export class TmuxMachineStream implements PtyStream {
 
 	get ended(): boolean {
 		return this.#ended;
+	}
+
+	/**
+	 * Settles once the stream is up: subscribed, and every PTY there is
+	 * read. From then on it says what changes on the machine's PTYs.
+	 */
+	get started(): Promise<void> {
+		return this.#started;
 	}
 
 	async watch(
@@ -276,6 +291,11 @@ export class TmuxMachineStream implements PtyStream {
 			"-B",
 			`${FACTS}:%*:${FACTS_FORMAT}`,
 		]);
+		await this.#command([
+			"refresh-client",
+			"-B",
+			`${WROTE}:%*:${WROTE_FORMAT}`,
+		]);
 		await this.#readPanes();
 	}
 
@@ -317,6 +337,7 @@ export class TmuxMachineStream implements PtyStream {
 					this.#byWindow.set(window, id);
 					if (before === undefined && !this.#watchers.has(id))
 						void this.#output(pane, false);
+					if (before === undefined) this.#tell({ kind: "placed", id });
 				}
 				for (const [id, placed] of [...this.#byId]) {
 					if (seen.has(id)) continue;
@@ -456,8 +477,13 @@ export class TmuxMachineStream implements PtyStream {
 				return;
 			}
 			case "subscription-changed": {
-				if (event.name !== FACTS || event.pane === undefined) return;
+				if (event.pane === undefined) return;
 				const id = this.#byPane.get(event.pane);
+				if (event.name === WROTE) {
+					if (id !== undefined) this.#tell({ kind: "wrote", id });
+					return;
+				}
+				if (event.name !== FACTS) return;
 				if (id !== undefined)
 					this.#emit(id, {
 						kind: "changed",
@@ -507,6 +533,11 @@ export class TmuxMachineStream implements PtyStream {
 			this.#byWindow.delete(placed.window);
 		if (this.#exited.delete(id)) return;
 		this.#emit(id, { kind: "exited", id, exit: {} });
+	}
+
+	/** Said to the subscribers only: nothing a view of the PTY draws. */
+	#tell(event: PtyEvent): void {
+		for (const on of this.#subscribers) on(event);
 	}
 
 	#emit(id: string, event: PtyEvent): void {

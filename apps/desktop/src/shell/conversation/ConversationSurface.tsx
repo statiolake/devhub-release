@@ -42,6 +42,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   rewindTargets,
@@ -50,7 +51,8 @@ import {
   type UserEntry,
 } from "../../model/conversation";
 import { isImeComposing } from "../accessibility/ime";
-import { Composer, inputRefusal } from "./Composer";
+import { Composer, inputRefusal, type ComposerSend } from "./Composer";
+import { inputHistory } from "./commandCompletion";
 import { SkillWordsProvider } from "./skillTokens";
 import {
   AgentCwdProvider,
@@ -74,6 +76,7 @@ import { FindBar, type FindBarHandle } from "./FindBar";
 import { entryTree, NO_ENTRIES, type EntryTree } from "./entryTree";
 import { markScrollIntent, useFollowScroll } from "./followScroll";
 import { ActivityLine } from "./ActivityLine";
+import { isRestoring } from "./activity";
 import { useFreshEntries, useNoReplayOnShow } from "./freshEntries";
 import { IssueHistoryProvider, useIssueHistory } from "./issueHistory";
 import { IssuePlaceProvider, type IssuePlace } from "./issueLinks";
@@ -139,6 +142,7 @@ export function ConversationSurface({
   savedDraft,
   issues,
   ended,
+  composerSend,
 }: {
   readonly transcript: Transcript;
   readonly actions: ConversationActions;
@@ -163,6 +167,8 @@ export function ConversationSurface({
   readonly hidden: boolean;
   /** The Agent's name, for the screen reader. */
   readonly label: string;
+  /** Filled with what sends the composer's words now (`ComposerSend`). */
+  readonly composerSend?: RefObject<ComposerSend>;
 }) {
   const previousTree = useRef<EntryTree | undefined>(undefined);
   const tree = useMemo(() => {
@@ -182,13 +188,13 @@ export function ConversationSurface({
     () => new PathLinks(actions.resolvePaths, actions.reportFailure),
     [actions.resolvePaths, actions.reportFailure],
   );
-  const turnsEnded = useMemo(
-    () => transcript.entries.filter((each) => each.kind === "turn-end").length,
-    [transcript.entries],
-  );
+  // A turn ending is the turn's state leaving `running`: read off the
+  // state, not counted through every entry for each delta.
+  const running =
+    transcript.state.phase === "ready" && transcript.state.turn === "running";
   useEffect(() => {
-    pathLinks.askAgainAbsent();
-  }, [pathLinks, turnsEnded]);
+    if (!running) pathLinks.askAgainAbsent();
+  }, [pathLinks, running]);
 
   const surface = useRef<HTMLElement>(null);
   const subagents = useSubagentLayout(transcript, surface);
@@ -214,6 +220,12 @@ export function ConversationSurface({
     }
   }, [hidden, transcript]);
   useNoReplayOnShow(surface, hidden, maximized?.id);
+
+  // What the composer recalls is read when it recalls it: the transcript
+  // as it is then.
+  const latest = useRef(transcript);
+  latest.current = transcript;
+  const history = useCallback(() => inputHistory(latest.current), []);
 
   const composer = useRef<HTMLTextAreaElement>(null);
   const model = useRef<SettingPickerHandle>(null);
@@ -341,8 +353,6 @@ export function ConversationSurface({
     return false;
   };
 
-  const running =
-    transcript.state.phase === "ready" && transcript.state.turn === "running";
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeComposing(event)) return;
     if (findKey(event) || !running) return;
@@ -493,9 +503,13 @@ export function ConversationSurface({
                                     className="conversation-scroll"
                                     ref={scroller}
                                   >
+                                    {/* A past still being read is not an
+                                    empty conversation: the activity line
+                                    says it is being read. */}
                                     {topLevel.length === 0 &&
                                     transcript.sending.length === 0 &&
-                                    tree.unattached.length === 0 ? (
+                                    tree.unattached.length === 0 &&
+                                    !isRestoring(transcript) ? (
                                       <EmptyTranscript />
                                     ) : null}
                                     {/* Clips what a follow's glide moves past
@@ -585,7 +599,14 @@ export function ConversationSurface({
                                   ) : null}
                                   {ended === undefined ? (
                                     <Composer
-                                      transcript={transcript}
+                                      state={transcript.state}
+                                      session={transcript.session}
+                                      pending={transcript.pending}
+                                      backgroundTasks={
+                                        transcript.backgroundTasks
+                                      }
+                                      usage={transcript.usage}
+                                      history={history}
                                       openTask={openTask}
                                       inputRef={composer}
                                       pickers={pickers}
@@ -594,6 +615,7 @@ export function ConversationSurface({
                                       savedDraft={savedDraft}
                                       edits={edits}
                                       draftFlush={draftFlush}
+                                      composerSend={composerSend}
                                       onSend={jumpToLatest}
                                     />
                                   ) : null}

@@ -15,6 +15,7 @@
 import { useEffect, useState } from "react";
 import type { AgentActionWire } from "../../ipc/contract";
 import { TRIGGER_NAMES } from "../../model/agentActions";
+import { settingsPath } from "../../model/menuPath";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
 import { searchText } from "../../model/fuzzy";
@@ -73,7 +74,7 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
       items={items}
       busy={!loaded}
       emptyNoMatch="一致する設定済みアクションはありません。"
-      emptyNoItems="Agent Action が設定されていません。設定 ▸ アクションで記述できます。"
+      emptyNoItems={`Agent Action が設定されていません。${settingsPath("アクション")} で記述できます。`}
       onChoose={({ id }) => {
         void runAgentAction(agentId, id);
         onDismiss();

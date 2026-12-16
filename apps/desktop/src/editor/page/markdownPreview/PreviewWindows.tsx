@@ -105,6 +105,8 @@ function previewActions(
     setSetting: none,
     cliDefaults: () => Promise.resolve(undefined),
     setCliDefault: none,
+    profileChoices: () => Promise.resolve([]),
+    switchProfile: none,
     openResume: () => undefined,
     openMcp: () => undefined,
     restart: none,

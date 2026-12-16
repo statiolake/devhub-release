@@ -17,7 +17,7 @@
  * tells main the draft at once (`flushDraft`).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type {
   ConversationState,
   PendingId,
@@ -87,8 +87,12 @@ export function usePendingEdits(): {
   return { edits, reportEdit };
 }
 
-/** The held messages, oldest first; nothing when none is held. */
-export function QueuedMessages({
+/**
+ * The held messages, oldest first; nothing when none is held. Drawn again
+ * only when they or the state change, not with each delta of the answer
+ * above them.
+ */
+export const QueuedMessages = memo(function QueuedMessages({
   pending,
   state,
   reportEdit,
@@ -121,7 +125,7 @@ export function QueuedMessages({
       ))}
     </ol>
   );
-}
+});
 
 /**
  * One message DevHub holds, with what can be done to it: Send now, Edit (in

@@ -95,6 +95,14 @@ export interface MemberFacts {
   readonly headRead: boolean;
   /** The mode is off and the task is not pinned (`Suppression` off). */
   readonly off: boolean;
+  /**
+   * The task waits on someone: its member stopped at a usage limit until
+   * the reset, or stopped by a failure (`waitsOnPerson` in the service,
+   * what the slots read). Nothing of it is work then: a run accepted for
+   * it, words handed over or queued go nowhere until the member gets
+   * going again, so the task is never 処理中 while it stands.
+   */
+  readonly stands?: boolean;
 }
 
 /** Why a member reads as working: DevHub's run, a head read, a turn, or words queued for an agent. */
@@ -209,11 +217,13 @@ export function agentStopped(agent: MemberAgent): boolean {
 
 export function memberStateOf(facts: MemberFacts): MemberState {
   const working = new Set<WorkingWhy>();
-  if (facts.runs) working.add("run");
-  if (facts.headRead) working.add("head");
-  for (const agent of facts.agents) {
-    if (agentWorks({ ...agent, sending: false })) working.add("turn");
-    else if (agentWorks(agent)) working.add("queued");
+  if (facts.stands !== true) {
+    if (facts.runs) working.add("run");
+    if (facts.headRead) working.add("head");
+    for (const agent of facts.agents) {
+      if (agentWorks({ ...agent, sending: false })) working.add("turn");
+      else if (agentWorks(agent)) working.add("queued");
+    }
   }
   const asks = {
     prompt: facts.agents.some((one) => one.permission !== undefined),

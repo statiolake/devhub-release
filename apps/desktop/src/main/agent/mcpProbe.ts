@@ -57,7 +57,6 @@ export function machineProbe(
 		const answer = await runtime.exec({
 			argv,
 			...(cwd === undefined ? {} : { cwd }),
-			env: await runtime.environment(),
 			deadline: OperationDeadline.in(DEADLINE_MS),
 			cancel: new CancellationToken(),
 			limits: LIMITS,

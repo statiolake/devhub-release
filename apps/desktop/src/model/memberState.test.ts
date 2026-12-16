@@ -105,6 +105,16 @@ describe("a task's member (memberStateOf): the first that holds", () => {
       "waiting",
     ],
     ["DevHub's run on it", { runs: true }, "working"],
+    [
+      "its task waits on someone (a usage limit, a failure): what is on its way is no work (#290)",
+      {
+        stands: true,
+        runs: true,
+        headRead: true,
+        agents: [{ ...idle, sending: true }],
+      },
+      "idle",
+    ],
     ["a turn's end being read", { headRead: true }, "working"],
     ["an agent's turn", { agents: [working] }, "working"],
     [

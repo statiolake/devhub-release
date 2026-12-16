@@ -34,7 +34,13 @@ describe("a workspace whose workbench kept stopping", () => {
   afterEach(cleanup);
 
   it("says what stopped, about this workspace and not about DevHub", () => {
-    render(<Unavailable workspace={gaveUp()} actions={[]} onClose={vi.fn()} />);
+    render(
+      <Unavailable
+        workspace={gaveUp()}
+        actions={undefined}
+        onClose={vi.fn()}
+      />,
+    );
 
     expect(
       screen.getByText(/停止を繰り返したため、再起動を中止しました/),
@@ -47,7 +53,7 @@ describe("a workspace whose workbench kept stopping", () => {
     render(
       <Unavailable
         workspace={gaveUp()}
-        actions={[{ label: "再試行", primary: true, run: retry }]}
+        actions={{ primary: { label: "再試行", run: retry } }}
         onClose={vi.fn()}
       />,
     );

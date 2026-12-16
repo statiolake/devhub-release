@@ -60,6 +60,10 @@ export interface ExtensionServicesPorts {
 	agentBeside(
 		workspace: string,
 	): { readonly id: string; readonly name: string } | undefined;
+	/** Every Agent of the Workspace, in the Sidebar's order (`agents.list`). */
+	agentsOf(
+		workspace: string,
+	): readonly { readonly id: string; readonly name: string }[];
 	/** The Workspace an Agent belongs to; `undefined` for none (or the Orchestrator). */
 	workspaceOfAgent(agent: string): string | undefined;
 	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
@@ -344,6 +348,10 @@ export class ExtensionServices {
 			case "agents.beside": {
 				const id = this.#reachable(params, args[0], "its Agents");
 				return ports.agentBeside(id) ?? null;
+			}
+			case "agents.list": {
+				const id = this.#reachable(params, args[0], "its Agents");
+				return ports.agentsOf(id).map((one) => ({ ...one }));
 			}
 			case "agents.send": {
 				const agent = text(args[0], "the Agent's id");

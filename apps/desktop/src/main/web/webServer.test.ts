@@ -13,7 +13,7 @@ import { CONVERSATION_CHANNELS } from "../../ipc/conversation.js";
 import { wireParse } from "../../ipc/webWire.js";
 import type { WebConfig } from "../../model/config.js";
 import type { ConversationEvent } from "../../model/conversation.js";
-import { WEB_CALLS, type WebBrowserTargets } from "./webCalls.js";
+import { WEB_CALLS } from "./webCalls.js";
 import { WebConversations } from "./webConversations.js";
 import { hostAllowed, startWebServer, type WebServer } from "./webServer.js";
 import {
@@ -60,7 +60,6 @@ beforeEach(() => {
 	sessions = new WebSessions(webSessionsPath(dir));
 	asked.length = 0;
 	worked.length = 0;
-	pageHostAsked.length = 0;
 	drafts.length = 0;
 });
 
@@ -81,18 +80,7 @@ async function signIn(base: string): Promise<Response> {
 }
 
 const snapshot = { revision: 3, workspaces: [] };
-const pageHostAsked: unknown[][] = [];
 const drafts: [string, number[]][] = [];
-const browsers: WebBrowserTargets = {
-	browser: (workspaceId) => {
-		pageHostAsked.push(["browser", workspaceId]);
-		return { mode: "off", tabs: [] } as never;
-	},
-	browserMode: (workspaceId, mode) => {
-		pageHostAsked.push(["browserMode", workspaceId, mode]);
-		return Promise.resolve();
-	},
-};
 
 async function start(): Promise<string> {
 	const conversations = new WebConversations({
@@ -140,7 +128,6 @@ async function start(): Promise<string> {
 						},
 					]),
 				),
-			browsers: () => browsers,
 			escalationDrafts: (stream, ids) => {
 				drafts.push([stream, [...ids]]);
 			},
@@ -501,28 +488,22 @@ describe("what is the phone's own, by its stream", () => {
 	});
 });
 
-describe("a Workspace's browser from a phone", () => {
-	it("shows the browser and sets its mode to full, secret or off only", async () => {
+describe("a Workspace's switches from a phone", () => {
+	it("sets what its Agents may do through the window's own call, and nothing else of the browser", async () => {
 		const base = await start();
-		expect((await call(base, "browser.get", ["W"])).status).toBe(200);
-		expect((await call(base, "browser.setMode", ["W", "secret"])).status).toBe(
-			200,
-		);
-		// Stop: the kill switch is OFF (`docs/browser.md`).
-		expect((await call(base, "browser.setMode", ["W", "off"])).status).toBe(
-			200,
-		);
-		expect((await call(base, "browser.setMode", ["W", "all"])).status).toBe(
-			400,
-		);
-		expect((await call(base, "browser.get", [])).status).toBe(400);
-		// Nothing else of the browser: no navigation, no tabs opened.
-		expect((await call(base, "browser.navigate", ["W", "x"])).status).toBe(403);
-		expect(pageHostAsked).toEqual([
-			["browser", "W"],
-			["browserMode", "W", "secret"],
-			["browserMode", "W", "off"],
+		expect(
+			(await call(base, "setAgentAccess", ["W", { browser: "off" }])).status,
+		).toBe(200);
+		expect(
+			(await call(base, "setAgentAccess", ["W", { terminal: "full" }])).status,
+		).toBe(200);
+		expect(asked.slice(-2)).toEqual([
+			{ channel: CHANNELS.setAgentAccess, args: ["W", { browser: "off" }] },
+			{ channel: CHANNELS.setAgentAccess, args: ["W", { terminal: "full" }] },
 		]);
+		// No browser of its own: no tabs, no navigation, no second mode call.
+		for (const call_ of ["browser.get", "browser.setMode", "browser.navigate"])
+			expect((await call(base, call_, ["W"])).status).toBe(403);
 	});
 });
 

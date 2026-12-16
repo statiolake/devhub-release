@@ -38,6 +38,7 @@ import {
   SmartButtons,
 } from "./SmartButtons";
 import { agentsValue } from "./agentsFixture";
+import { holdingAll } from "../model/modelFixture";
 
 // The pane mounts a live terminal per running Agent, which wants a channel to
 // main; what floats over it is what is under test here.
@@ -387,9 +388,7 @@ describe("a GUI Agent on screen with no composer under it", () => {
       render(
         <AgentsValueProvider value={value()}>
           <AgentPane
-            holds={() => true}
-            snapshot={snapshot}
-            appearance={undefined}
+            holds={holdingAll(snapshot)}
             activeKey="agent:a-1"
             presentation="gui"
           />
@@ -985,9 +984,7 @@ describe("the box in an Agent's pane", () => {
     const pane = (stored: SmartButtonsSpot | undefined) => (
       <AgentsValueProvider value={value}>
         <AgentPane
-          holds={() => true}
-          snapshot={snapshotWith(stored)}
-          appearance={undefined}
+          holds={holdingAll(snapshotWith(stored))}
           activeKey="agent:a-1"
           presentation="tui"
         />

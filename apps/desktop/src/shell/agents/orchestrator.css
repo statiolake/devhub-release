@@ -1504,15 +1504,6 @@
   overflow-wrap: anywhere;
 }
 
-.orchestrator-answered-for-you {
-  margin: 0 0 var(--space-2);
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-caption);
-  color: var(--secondary);
-  overflow-wrap: anywhere;
-}
-
 .orchestrator-popover-note {
   margin: 0;
   color: var(--secondary);
@@ -1694,7 +1685,7 @@
 .ended-conversation {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: var(--z-raised);
   display: flex;
   flex-direction: column;
   background: var(--surface);

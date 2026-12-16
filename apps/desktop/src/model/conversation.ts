@@ -141,18 +141,17 @@ export type TranscriptEntry =
  * send before it was the Review extension's (`review`: no sender writes it
  * now; a line written then still says it), an extension (`extension`), the orchestrator agent's
  * fork request (`orchestrator`), or DevHub's orchestrator loop delivering
- * its events (`event`) — and, of those, the one message that carries the
- * delivery leaders' summaries to the main leader (`fork-summary`,
- * `routerSummaryMessage`): its own origin so that a pane can tell it from
- * the rest by what DevHub wrote, not by its words (`model/forkReports.ts`);
+ * its events (`event`) — and, of those, the message that carried the
+ * delivery leaders' summaries to the main leader in a session written before
+ * DevHub stopped sending them (`fork-summary`: no sender writes it now; a
+ * line written then still says it, and shows as any other);
  * and the person's comments on elements of a page in DevHub's browser,
  * sent from its comments drawer (`browser-comments`, `docs/browser.md`);
  * and a Workspace's group chat starting a member's group turn (`group`,
  * `docs/group-chat.md`); and the person's own words that DevHub's loop
  * carries to an agent to act on — an answer, an instruction, a request
  * (`person-words`, `personDeliveries`) — written apart from its events so
- * that the main leader's pane keeps them shown while it hides DevHub's own
- * messages (`model/forkReports.ts`, #187).
+ * that the pane says whose words they are (`EntryView.tsx`).
  */
 export const INJECTED_ORIGINS = [
   "injection",
@@ -1048,6 +1047,16 @@ export function promptCacheWrittenAt(
     : cache.expiresAt - cache.ttlSeconds * 1000;
 }
 
+/**
+ * Whether a profile's CLI says what its responses did with the prompt cache
+ * (`PromptCache`, read off each response's usage by the Claude adapter and
+ * Claude's transcripts): Claude Code's does; Codex, Cursor, OpenCode and a
+ * custom command say nothing of it, so no cache fact ever comes from them.
+ */
+export function reportsPromptCache(kind: string | undefined): boolean {
+  return kind === "claude";
+}
+
 export interface RateLimit {
   /**
    * Which window, in words: `5-hour`, `7-day`, or the CLI's own name for it.
@@ -1273,6 +1282,14 @@ export interface Transcript {
    */
   readonly turnStartedAt: number | undefined;
   /**
+   * DevHub is still reading the conversation's past, so what the entries
+   * hold is not all of it yet: the journal read again up to where it was on
+   * attaching, or the past of the session `/resume` went on with, until the
+   * CLI has it. DevHub's own, set by the one that reads (main's
+   * `AgentConversation`); the page says so until it is false.
+   */
+  readonly restoring: boolean;
+  /**
    * The moment this snapshot was read from the conversation, by the clock
    * the instants in it are of (`Conversation.snapshot`). A page whose own
    * clock differs (a phone) counts durations by this one (`sourceClock`).
@@ -1422,6 +1439,8 @@ export type ConversationEvent =
   | { readonly type: "mcp"; readonly mcp: McpState }
   /** Replaces the MCP sign-in whole. DevHub's own, not an adapter's. */
   | { readonly type: "mcp-sign-in"; readonly signIn: McpSignIn | undefined }
+  /** Whether DevHub is still reading the past (`Transcript.restoring`). DevHub's own. */
+  | { readonly type: "restoring"; readonly restoring: boolean }
   /** Replaces what DevHub will do about a usage limit whole. DevHub's own. */
   | { readonly type: "limit-resume"; readonly resume: LimitResume | undefined }
   /** Whether the CLI is compacting the conversation now. The adapter's. */
@@ -1524,6 +1543,17 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   limitResume: undefined,
   compacting: false,
   turnStartedAt: undefined,
+  restoring: false,
+};
+
+/**
+ * A conversation whose past nobody has read yet: what main's conversation
+ * starts from until it has read its journal, and what a page shows until its
+ * attachment answers.
+ */
+export const UNREAD_TRANSCRIPT: Transcript = {
+  ...EMPTY_TRANSCRIPT,
+  restoring: true,
 };
 
 /**
@@ -1707,6 +1737,9 @@ export class TranscriptFold {
         return;
       case "turn-open":
         this.#transcript = { ...transcript, turnOpen: event.open };
+        return;
+      case "restoring":
+        this.#transcript = { ...transcript, restoring: event.restoring };
         return;
       case "background-tasks":
         this.#transcript = {
@@ -2624,11 +2657,22 @@ export function creditStop(transcript: Transcript): boolean {
 
 /** Whether the most recent turn ended in failure. False before any turn has ended. */
 export function lastTurnFailed(transcript: Transcript): boolean {
+  return lastTurnOutcome(transcript) === "failed";
+}
+
+/**
+ * How the conversation's last turn ended (its `turn-end`): completed,
+ * interrupted (the person's stop, or DevHub's), or failed; undefined while
+ * no turn has ended.
+ */
+export function lastTurnOutcome(
+  transcript: Pick<Transcript, "entries">,
+): TurnOutcome | undefined {
   for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
     const entry = transcript.entries[index]!;
-    if (entry.kind === "turn-end") return entry.outcome === "failed";
+    if (entry.kind === "turn-end") return entry.outcome;
   }
-  return false;
+  return undefined;
 }
 
 /**

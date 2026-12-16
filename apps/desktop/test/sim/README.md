@@ -23,6 +23,7 @@ apps/desktop/test/sim/x.sh /tmp/sim-root key ctrl+k
 
 `--puppet` makes the harness's `fake` profile (the first Claude profile,
 which the Orchestrator's own sessions run) the puppet; point the purposes
-at `fake` in the tail. Keep the root short (a Unix socket path lives in it).
+at `fake` in the tail, and have the policy name `--profile fake` for the
+members it starts. Keep the root short (a Unix socket path lives in it).
 Agents find `devhub` on PATH (`<root>/bin/devhub`, written by `launch.mjs`).
 The fake GitHub is `../fakeGitHub/`.

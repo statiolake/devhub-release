@@ -36,6 +36,12 @@ describe("a web frame's answers (XT14)", () => {
 		);
 	});
 
+	it("says where the pointer moves in it, which the window around it does not hear", () => {
+		expect(FRAME_SCRIPT).toContain(
+			'window.addEventListener("pointermove", (event) => send({ kind: "pointer", x: event.clientX, y: event.clientY }), { passive: true });',
+		);
+	});
+
 	it("allows the frame its own token's files and no network, frame, worker or form", () => {
 		const csp = frameCsp("abcd-1234-abcd-1234");
 		expect(csp).toContain("default-src 'none'");

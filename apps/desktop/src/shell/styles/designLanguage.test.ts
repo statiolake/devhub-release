@@ -486,9 +486,9 @@ function held(
   if (wrong.length > 0) throw new Error(wrong.join("\n"));
 }
 
-/** An elevation, or a ring or line of 1–2px in one colour. */
+/** An elevation, or a ring or line of 1–2px (`--hairline` is 1) in one colour. */
 const RING =
-  /^(?:none|var\(--elevation-[a-z-]+\)|(?:inset )?(?:-?[012](?:px)? ){2,3}(?:[12]px )?(?:var\([^()]*\)|color-mix\((?:[^()]|\([^()]*\))*\)|transparent))$/u;
+  /^(?:none|var\(--elevation-[a-z-]+\)|(?:inset )?(?:(?:-?[012](?:px)?|var\(--hairline\)) ){2,3}(?:(?:[12]px|var\(--hairline\)) )?(?:var\([^()]*\)|color-mix\((?:[^()]|\([^()]*\))*\)|transparent))$/u;
 
 function lineFaults(css: string): string[] {
   const out: string[] = [];
@@ -507,18 +507,28 @@ function lineFaults(css: string): string[] {
 }
 
 /**
- * The plan's own lines, by the sheet that draws them: a dependency
+ * The lines the language names for one role each, by the sheet that draws
+ * them (`docs/design-language.md`, "Lines"). The plan's own: a dependency
  * (`--line-strong`), the unread edge (dashed, its `--line-strong` set as
  * the node's edge variable), and the asking ring, 3px outside the node's
  * edge (at rest in the node's variables, and lit when a node is arrived
- * at).
+ * at). And the mark of a pane an Agent acts on: its edge, 2px outside the
+ * focus edge, which stays inside it, and its glow; and its tab's line
+ * with its light (#276: the glow, not the colour, tells it from a group).
  */
-const PLAN_LINES: Readonly<Record<string, readonly string[]>> = {
+const NAMED_LINES: Readonly<Record<string, readonly string[]>> = {
   "shell/agents/orchestrator.css": [
     "stroke: var(--line-strong) (--line-strong)",
     "border-style: dashed (dashed)",
     "box-shadow: inset 0 0 0 1px var(--node-inner), 0 0 0 calc(2px + var(--hairline)) var(--node-ring) (not an elevation or a ring)",
     "box-shadow: inset 0 0 0 1px var(--node-call), 0 0 0 calc(2px + var(--hairline)) var(--selection-focused) (not an elevation or a ring)",
+  ],
+  "shell/pane/panePage.css": [
+    "box-shadow: 0 0 0 2px var(--touch), var(--touch-glow) (not an elevation or a ring)",
+    "box-shadow: 0 0 0 var(--hairline) var(--focus-ring), 0 0 0 calc(var(--hairline) + 2px) var(--touch), var(--touch-glow) (not an elevation or a ring)",
+  ],
+  "shell/components/tabStrip/tabStrip.css": [
+    "box-shadow: inset 0 -2px 0 var(--touch), inset 0 calc(-1 * var(--space-2)) var(--space-3) calc(-1 * var(--space-2)) var(--touch) (not an elevation or a ring)",
   ],
 };
 
@@ -585,21 +595,22 @@ function trackingFaults(css: string): string[] {
 }
 
 /** How many custom properties `tokens.css` declares. */
-const TOKEN_BOUND = 158;
+const TOKEN_BOUND = 162;
 
 describe("the language stays small", () => {
   // In a sheet other than the primitives': no dashed line, no border wider
   // than 2px, no `--line-strong` (a control's edge is the primitive's), and
   // a `box-shadow` only as an elevation or a ring of 1-2px.
-  // The Orchestrator's plan has two lines of its own that no other sheet
-  // may draw (`docs/design-language.md`, "Every line there is"): they are
-  // named here, not counted.
+  // The Orchestrator's plan has lines of its own that no other sheet may
+  // draw (`docs/design-language.md`, "Every line there is"), and a pane an
+  // Agent acts on its edge outside the focus edge ("Lines"): they are named
+  // here, not counted.
   it("lines have roles", () => {
     held(
       "lines",
       (css, file) =>
         lineFaults(css).filter(
-          (one) => !(PLAN_LINES[file] ?? []).includes(one),
+          (one) => !(NAMED_LINES[file] ?? []).includes(one),
         ),
       ["shell/styles/macos.css"],
     );
@@ -799,5 +810,85 @@ describe("no state changes what an item measures", () => {
       ".row.is-unread .label { font }",
       ".tab:has(.tab-unread) .label { font-weight }",
     ]);
+  });
+});
+
+describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => {
+  const EDITOR = read("editor/page/editor.css");
+  const LOAD = read("editor/monaco/load.ts");
+  const space1 = Number(/--space-1:\s*(\d+)px;/u.exec(TOKENS)?.[1]);
+
+  it("the completion menu's padding and its details' gap are `--space-1`, in the sheet and in Monaco's pixels", () => {
+    expect(Number(/export const MENU_SPACE = (\d+);/u.exec(LOAD)?.[1])).toBe(
+      space1,
+    );
+    const menu =
+      /\.devhub-editor-page \.monaco-editor \.suggest-widget \{([^}]*)\}/u.exec(
+        EDITOR,
+      )?.[1] ?? "";
+    expect(menu).toContain(
+      "border-block: var(--space-1) solid transparent !important;",
+    );
+    const row =
+      /\.devhub-editor-page \.monaco-editor \.suggest-widget \.monaco-list-row \{([^}]*)\}/u.exec(
+        EDITOR,
+      )?.[1] ?? "";
+    expect(row).toContain("left: var(--space-1);");
+    expect(row).toContain("width: calc(100% - 2 * var(--space-1));");
+  });
+
+  it("the command line's completion menu hangs below its field, `--space-1` clear, by the field's measured depth", () => {
+    const menu =
+      /\.devhub-editor-cmdline \.monaco-editor \.suggest-widget \{([^}]*)\}/u.exec(
+        EDITOR,
+      )?.[1] ?? "";
+    expect(menu).toContain(
+      "margin-top: calc(var(--cmdline-menu-drop, 0px) + var(--space-1));",
+    );
+    expect(read("editor/page/CommandLine.tsx")).toMatch(
+      /setProperty\("--cmdline-menu-drop"/u,
+    );
+  });
+
+  it("a float's widest is `--float-width`: the command line's menu, the details panel and the dialog", () => {
+    const width = Number(/--float-width:\s*(\d+)px;/u.exec(TOKENS)?.[1]);
+    expect(width).toBeGreaterThan(0);
+    expect(
+      Number(/DETAILS_WIDTH = \{ min: \d+, max: (\d+) \}/u.exec(LOAD)?.[1]),
+    ).toBe(width);
+    const menu =
+      /\.devhub-editor-page\.devhub-editor-cmdline \.monaco-editor \.suggest-widget \{([^}]*)\}/u.exec(
+        EDITOR,
+      )?.[1] ?? "";
+    expect(menu).toContain("min-width: var(--float-width);");
+    expect(read("shell/styles/macos.css")).toContain(
+      "width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));",
+    );
+  });
+
+  it("a picker's width is set aside by tokens, never the rows' or the preview's (#320)", () => {
+    expect(TOKENS).toMatch(/--picker-width:\s*640px;/u);
+    expect(TOKENS).toMatch(/--picker-width-preview:\s*960px;/u);
+    const css = read("shell/styles/macos.css");
+    expect(css).toContain(
+      "width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));",
+    );
+    expect(css).toContain(
+      "width: min(var(--picker-width-preview), calc(100vw - 2 * var(--gutter)));",
+    );
+    // Nothing in the sheet is sized by what it holds.
+    const sheet = css.slice(
+      css.indexOf(".picker {"),
+      css.indexOf("/* A row that cannot be chosen"),
+    );
+    expect(sheet).not.toMatch(
+      /(?:max-|min-)?width:\s*(?:max|fit|min)-content/u,
+    );
+  });
+
+  it("the command line is the list alone: no preview widens it", () => {
+    expect(EDITOR).not.toMatch(/devhub-editor-cmdline\[data-preview\]/u);
+    expect(EDITOR).not.toMatch(/devhub-editor-cmdline-about/u);
+    expect(read("editor/page/CommandLine.tsx")).not.toMatch(/data-preview/u);
   });
 });

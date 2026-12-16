@@ -34,6 +34,7 @@ import { mentionsIn, type GroupEntry } from "../../model/group";
 import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { usePageHost } from "./pageHostBridge";
+import { SEND_KEY } from "../conversation/messageKeys";
 
 const REMARK = [remarkGfm];
 
@@ -451,7 +452,7 @@ function Input({
         placeholder={
           group.members.length === 0
             ? "メンバーがいません"
-            : "@ でメンバーを指定 (なければ全員)。⌘Enter で送信"
+            : `@ でメンバーを指定 (なければ全員)。${SEND_KEY} で送信`
         }
         disabled={group.members.length === 0}
         value={text}

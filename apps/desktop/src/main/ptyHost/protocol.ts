@@ -83,11 +83,17 @@ export type ToPtyHost =
 /** PTYs that receive what the person types in any one of them. */
 export type BroadcastSet = readonly PtyViewSpec[];
 
-/** What main hears of a machine's PTYs: an ending, a title, a bell. */
-export type MachinePtyEvent = Extract<
-	PtyEvent,
-	{ readonly kind: "exited" | "changed" | "bell" }
->;
+/**
+ * What main hears of a machine's PTYs: an ending, a title, a bell, that one
+ * wrote or was added — and, once, that the stream is up (`watching`): from
+ * then on nothing changes on the machine's PTYs without a word here.
+ */
+export type MachinePtyEvent =
+	| Extract<
+			PtyEvent,
+			{ readonly kind: "exited" | "changed" | "bell" | "wrote" | "placed" }
+	  >
+	| { readonly kind: "watching" };
 
 export type FromPtyHost =
 	| {

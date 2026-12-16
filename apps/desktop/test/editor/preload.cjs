@@ -156,6 +156,8 @@ const editor = {
     ipcRenderer.invoke(channels.createEditorPath, path, directory),
   renameEditorPath: (from, to) =>
     ipcRenderer.invoke(channels.renameEditorPath, from, to),
+  copyEditorPath: (from, to) =>
+    ipcRenderer.invoke(channels.copyEditorPath, from, to),
   deleteEditorPath: (path) =>
     ipcRenderer.invoke(channels.deleteEditorPath, path),
   watchEditorDirectories: (paths) => {

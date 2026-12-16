@@ -90,7 +90,7 @@ export const DEVHUB_SKILLS: Readonly<
 	},
 	"devhub-browser": {
 		text: (cli) => browserSkillText(cli),
-		when: "you need a web page (prefer DevHub's browser to Playwright MCP, Chrome or a headless browser of your own)",
+		when: "you need to look at, test or screenshot a web page or a local dev server (DevHub's browser is the one to use: never install Playwright or puppeteer, nor write a script that starts a browser of its own)",
 	},
 };
 
@@ -220,7 +220,7 @@ export function codexGuiInstructions(
 export function devhubSkillText(cli: string): string {
 	return `---
 name: devhub
-description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session). The leader's skill, and any agent's the master asks to drive DevHub. Use when the user says /devhub or explicitly asks for another agent or workspace in DevHub. A member's own work is /devhub-member; the terminal and the panes beside you (右のターミナル, 下のターミナル) /devhub-terminal; the browser /devhub-browser. Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
+description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session). The leader's skill, and any agent's the master asks to drive DevHub. Use when the user says /devhub or explicitly asks for another agent or workspace in DevHub. A member's own work is /devhub-member; the terminal and the panes beside you (右のターミナル, 下のターミナル) /devhub-terminal; the browser /devhub-browser (to look at or screenshot a web page or a local dev server - never Playwright or puppeteer of your own). Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
 ---
 
 # /devhub - drive DevHub from here
@@ -230,7 +230,7 @@ You are running inside DevHub. This command talks to the running DevHub app:
     "${cli}"
 
 It is called \`devhub\` below; always run it by that full path, in double
-quotes (the path may contain spaces), e.g. \`"${cli}" --tell agents\`. Everything it
+quotes (the path may contain spaces), e.g. \`"${cli}" --tell agent list\`. Everything it
 does is something the master could do in DevHub's window; you are doing it for
 them.
 
@@ -258,7 +258,7 @@ pane or workspace in DevHub (a new agent they will see and talk to), or to
 hand an Issue on.
 
 Add \`--json\` right after \`--tell\` for machine-readable output (recommended
-when you parse results): \`devhub --tell --json agents\`.
+when you parse results): \`devhub --tell --json agent list\`.
 Full reference: \`devhub --tell help\`.
 
 **Pass every choice explicitly.** Commands that start something have no
@@ -268,8 +268,13 @@ defaults: \`agent new\` needs \`--workspace\`, \`--profile\`, \`--gui\` or
 \`--tui\`, \`--action\` and \`--managed\` or \`--unmanaged\`
 (\`--managed\`: the leader manages the agent; anyone else starting one
 for the master passes \`--unmanaged\`, and so no \`--task\`: an agent on a
-task is the leader's). Run \`profiles\`
-and \`issue actions\` first to see the values (and \`workspaces\` for W). A
+task is the leader's). Run \`profile list\`
+and \`issue actions\` first to see the values (and \`workspaces\` for W).
+Nothing picks a profile for you: choose it each time by what each one is
+good and bad at (its description) and what its plan has left, and only one
+marked \`member: yes\` for an agent on a task or the leader's (one that is
+bare, has no GUI or is at its limit is refused, with the ones that can run
+listed). A
 call missing one does nothing and says which flags, and their values. No \`--tell\` command opens a picker in the window
 or takes the master's screen: what you start appears in the Sidebar,
 unselected, and only \`focus\` (when the master asked to be shown something)
@@ -277,10 +282,10 @@ goes there.
 
 ## Look around
 
-    devhub --tell workspaces                # id, name, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
-    devhub --tell --json workspace status W # one workspace: Issue (lanes), PR (draft, review decision), unresolved conversations, CI counts, fetchedAt (null: unknown)
-    devhub --tell agents [--workspace W]    # id, name, kind, status, unread, open requests, meta
-    devhub --tell profiles                  # agent profiles: id, kind, --gui/--tui, available
+    devhub --tell workspace list            # id, name, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
+    devhub --tell --json workspace show W   # one workspace: Issue (lanes), PR (draft, review decision), unresolved conversations, CI counts, fetchedAt (null: unknown)
+    devhub --tell agent list [--workspace W] # id, name, kind, status, unread, open requests, meta
+    devhub --tell profile list              # agent profiles: id, kind, --gui/--tui, available, plan left, member: yes/no, strengths
     devhub --tell issue actions             # Issue actions: id, label, wording (and none)
 
 W is a workspace id, its folder path, its name, or \`scratch\`. Folder paths
@@ -442,7 +447,7 @@ is recorded in that agent's transcript as answered via devhub CLI by you
 
 When the master asks you to run or coordinate several DevHub agents, loop:
 
-    devhub --tell --json agents                    # or: agent status A (one agent in detail)
+    devhub --tell --json agent list                # or: agent show A (one agent in detail)
     devhub --tell --json agent wait --any [A B ...] [--workspace W] --timeout 600
     devhub --tell --json agent read A --since SINCE # the wait's since (null: --last 20)
     devhub --tell agent answer A REQ --option 1     # questions only
@@ -463,8 +468,10 @@ happens between two calls is missed - always read before waiting again.
   answer reaches the leader, which passes it on (\`agent answer\`).
 - \`agent stop A\` stops an agent that is done or going wrong;
   \`agent restart A\` starts its CLI again on the same session (stuck, or
-  after a configuration change). Either one stops a running turn; you cannot
-  stop or restart yourself. Prefer \`agent interrupt A\` to stop just a turn.
+  after a configuration change); \`agent restart A --profile P\` does it from
+  another profile of the same CLI (\`profile list\`), the conversation and
+  pane kept - another CLI's profile is a new agent. Either one stops a
+  running turn; you cannot stop or restart yourself. Prefer \`agent interrupt A\` to stop just a turn.
 - Close a workspace (as the window's Close Workspace; never your own):
 
       devhub --tell workspace close W --worktree keep --agents stop --terminals close --discard-unsaved
@@ -473,16 +480,16 @@ happens between two calls is missed - always read before waiting again.
   it applies (\`--worktree remove\` deletes a worktree's folder). Run it
   without them first: it closes nothing and lists the open questions; ask
   the master before stopping their agents or discarding unsaved work.
-- \`sessions [--workspace W] [--meta K=V]...\` lists earlier sessions (with the
+- \`session list [--workspace W] [--meta K=V]...\` lists earlier sessions (with the
   meta their stopped agents had); \`agent resume ID [--name N]\` goes on with one
   in a new GUI agent, its name and meta given back; \`session meta ID [set K V
-  | unset K]\` tags a stopped one. \`sessions --workspace PATH\` (a folder that is not open, by its path) / \`--all\` look beyond
+  | unset K]\` tags a stopped one. \`session list --workspace PATH\` (a folder that is not open, by its path) / \`--all\` look beyond
   your workspace; \`agent resume\` opens a closed folder unfocused.
 - The leader keeps its work as tasks (\`task list\`, \`task show T\`).
   Say where you stopped in your own reply.
-- **The main leader's housekeeping.** As the main leader (the Orchestrator
-  row's own session, and your CLI's subagents; never a fork) you may drop
-  (\`task drop\`) any task with nothing running — DevHub stops its agents
+- **The leader's housekeeping.** As the leader (the main leader, its CLI's
+  subagents, or a fork) you may drop (\`task drop\`) any task with nothing
+  running — DevHub stops its agents
   and removes its worktrees — after moving its links and agents to the task
   that keeps the work. Use it only for changes that keep the work the same:
   consolidating duplicate tasks or Issues, splitting or merging tasks,
@@ -493,7 +500,7 @@ happens between two calls is missed - always read before waiting again.
   \`"auto"\`: closed at once, unconfirmed).
 - **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
   on \`agent new\` and \`issue assign\`, then find them again with
-  \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
+  \`agent list --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
   KEY]\` reads or changes an agent's pairs; they show in its row's tooltip.
   Your own id is in \`DEVHUB_ORIGIN\` (its last field).
 
@@ -503,7 +510,7 @@ ${NUMBER_NOTATION}
 
 ## Other
 
-    devhub --tell commands            # DevHub's command line, by id
+    devhub --tell command list        # DevHub's command line, by id
     devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
     devhub --tell focus A             # select an agent (or a workspace W) in DevHub
     devhub --tell notify "Agent X finished the migration"
@@ -563,9 +570,11 @@ ${memberSkillScreener()}
 
 The screener's verdict and its reason are shown with the escalation. Sent
 back, its reason reaches you: complete it and raise it again, or go on
-by yourself. The leader, in turn, judges from what you wrote alone (it
-cannot read your transcript): it answers it itself, sends it back with
-what is missing, or releases it to the board.
+by yourself. Handed to the leader, it comes with the screener's reason;
+the leader judges from what you wrote alone (it cannot read your
+transcript) and decides it for the master wherever it can, sends it back
+with what is missing, or releases it to the board when only the master
+can decide it.
 Say what you were doing and why; what happened, with evidence (\`--attach
 FILE=CAPTION\` placed with \`![画面](FILE)\`, the PR's full URL); what is
 needed now; and what you will do once answered. No 前回 / 先ほど / 上記タスク,
@@ -592,8 +601,10 @@ withdrawn, nothing to raise again; it is shown again once that is over.
 **A shown escalation lasts only while you are stopped.** As soon as you work
 again — DevHub delivers you something (CI, a review, a comment, an
 instruction), the master writes to you, anything — DevHub withdraws it and
-tells you. It is also withdrawn once it is an hour old, but a DevHub bug
-(the person has most often settled it outside DevHub by then: look again).
+tells you. It is also withdrawn when the master, back at work, re-checks
+the board at once (「一括再確認」), and DevHub tells you: the person has
+most often settled it outside DevHub by then, so look again. It is never
+withdrawn for its age. When the task closes, it goes with it.
 If it still needs the person, raise it again: it is the same question
 asked again, so everything it carried is kept (its step or event, title,
 body, buttons, recommendation, links, attachments); \`--add\` appends to
@@ -708,7 +719,10 @@ yet and is not tracked: once you file it (\`gh issue create\`), tell the leader,
 which makes a task for it and binds you to it — a PR comes only after that; rename
 the branch yourself (\`git branch -m\`) before you push if the team names
 branches by Issue. Your terminal is /devhub-terminal; the browser is
-/devhub-browser.
+/devhub-browser: look at and screenshot web pages and local dev servers
+there (\`devhub --tell browser navigate http://localhost:3000/\`, \`wait-for
+--load\`, \`take-screenshot\`, then read the file it names), never with
+Playwright, puppeteer or a browser script of your own.
 `;
 }
 
@@ -756,6 +770,13 @@ sizing it asks too; in your own they do not. Your command waits for the
 answer (up to 90 s), and no answer is no: it fails saying the master did not
 allow it. Then do not try again in a loop: ask the master in your
 conversation.
+
+This is the workspace's terminal access at Text only, where every
+workspace starts unless the master set otherwise. The master sets it per
+workspace (\`pane list\` says it): at Full access running asks nothing; at
+Off you may not write to its terminals at all (no text, no key, no
+command) and every such command is refused at once, asking nobody. Only
+the master changes it.
 
 ## Builds, tests and tools: \`toolchain\`
 
@@ -850,7 +871,7 @@ Never type into a pane that is waiting for a password.
 export function browserSkillText(cli: string): string {
 	return `---
 name: devhub-browser
-description: DevHub's built-in browser (the ブラウザ tab on the right of your pane, signed in as the master) - navigate, snapshot, click, type, wait, screenshot, ask the master for a code, or run a Playwright script in it. Prefer it to Playwright MCP, Chrome or a headless browser of your own. Use for any web page you need to open or test.
+description: DevHub's built-in browser (the ブラウザ tab on the right of your pane, signed in as the master) - navigate, snapshot, click, type, wait, take a screenshot (a PNG file you read), ask the master for a code, or run a Playwright script in it. Use it to look at, test or screenshot any web page or a local dev server (http://localhost:…). Never install Playwright or puppeteer, nor write a script that starts a browser of its own, instead.
 ---
 
 # /devhub-browser - DevHub's browser
@@ -859,17 +880,34 @@ The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in doub
 
 Your workspace has a browser: DevHub's own, shown in a browser pane of
 your workspace's layout, signed in wherever the master signed in (one profile for all of
-DevHub). **Prefer it to Playwright MCP, Chrome (Claude in Chrome) or a
-headless browser of your own**, and to curl for pages behind the master's
-sign-in (staging consoles, dashboards, GitHub pages that need a session):
-the master sees it beside you and can take over. **It is off for agents until the master switches it on** for your
-workspace (the Agents' access, at the end of a browser pane's toolbar).
-Each workspace has its own switch, and every one is off again whenever DevHub
-starts: on in another workspace gives you nothing. While off,
-every command is refused with a message saying so — tell the master, do not
-retry. They can take it over at
-any moment (any key or click of theirs), and then your commands are refused
-until they hand it back.
+DevHub). **To look at or screenshot a web page or a local dev server, use
+it.** Do not install Playwright or puppeteer, nor write a script (\`.mjs\`,
+Python) that starts a browser of its own, and do not use Playwright MCP,
+Chrome (Claude in Chrome) or a headless browser instead; nor curl for pages
+behind the master's sign-in (staging consoles, dashboards, GitHub pages that
+need a session). The master sees it beside you and can take over.
+
+    devhub --tell browser navigate http://localhost:5173/
+    devhub --tell browser wait-for --load
+    devhub --tell browser take-screenshot --full-page   # "saved it as /…/page-….png": Read that file
+
+The screenshot is the viewport unless you say \`--full-page\`, or
+\`--ref e6\` for one element (a ref from \`snapshot\`); \`--filename F\` writes
+it where you say. The answer names the file: read it to see the page. A
+local HTML file is not opened as \`file:\` — serve its folder
+(\`python3 -m http.server 8000 --directory <folder>\`, in the background)
+and open \`http://localhost:8000/<file>\`.
+
+**It is off for agents until the master switches it on** for your workspace
+(its mode, Full or Secret Only, chosen in the status bar while a browser pane
+has the keys). Each workspace has its own mode, Off whenever DevHub starts
+unless the master's \`[browser] mode\` says otherwise: on in another
+workspace gives you nothing. While off, every command is refused with words
+to ask the master in — ask them, do not retry, and do not fall back to a
+browser of your own. From your first command on a page until your turn ends, the page is
+yours: the master's clicks, scrolls and keys there do nothing. They take it
+over only with its take-over button (or its key), and then your commands are
+refused until they hand it back.
 
 The commands are Playwright MCP's tools, as \`devhub --tell browser <verb>\`,
 with the same arguments and the same snapshot (\`[ref=eN]\` on each element):
@@ -878,14 +916,14 @@ with the same arguments and the same snapshot (\`[ref=eN]\` on each element):
     devhub --tell browser snapshot
     devhub --tell browser click --ref e6 --element "Sign in"
     devhub --tell browser type --ref e5 --text - --submit   # the text on stdin
-    devhub --tell browser wait-for --text "Plans"
+    devhub --tell browser wait-for --text "Plans"     # or --load: until the page has loaded
     devhub --tell browser tabs                # and: tabs new URL --incognito, tabs select N, tabs close N
     devhub --tell browser take-screenshot [--full-page] [--filename shot.png]
 
 **Nothing waits by itself.** Each verb does exactly what it says when you run
 it and answers with the page as it is at that moment — a click right after a
 navigation may find the old page. Wait explicitly with \`wait-for\` (\`--text\`,
-\`--text-gone\`, \`--time\`) before reading what a step changed. Refs are the
+\`--text-gone\`, \`--load\`, \`--time\`) before reading what a step changed. Refs are the
 element's own and stay the same across snapshots while it is in the page; a
 ref whose element went is refused with "take a new snapshot".
 
@@ -908,7 +946,7 @@ lists every verb. From a host, the same verbs work over the same socket.
 
 **Files.** No dialog is ever shown for you, and none can stop you:
 
-- **Downloads** you cause (a click on a download link) are saved, without
+- **Downloads** you cause (a click that starts a download) are saved, without
   asking, in your workspace's \`.devhub/downloads/\` (never over a file).
   The next answer says each one under \`### Downloads\` — saved where, still
   downloading, or failed and why — and \`devhub --tell browser downloads\`

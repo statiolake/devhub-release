@@ -281,7 +281,7 @@ export interface ExtensionContext {
 }
 
 export interface Workspaces {
-  /** Every open Workspace. `workspaces`. */
+  /** Every open Workspace, Scratch and the Orchestrator's included. `workspaces`. */
   list(): Promise<readonly WorkspaceInfo[]>;
   /** One Workspace by id. `workspaces`; rejects for an id that is not open. */
   get(id: string): Promise<Workspace>;
@@ -449,10 +449,22 @@ export interface Frames {
 }
 
 export interface Agents {
-  /** The Agent beside a Workspace, if one is. `ui.read`. */
+  /**
+   * The Agent beside a Workspace: the one with the keys when it is that
+   * Workspace's, else the one of it last with them, else its only Agent; or
+   * none. What a send goes to unless the person chose another. `ui.read`.
+   */
   beside(
     workspace: string,
   ): Promise<{ readonly id: string; readonly name: string } | undefined>;
+  /**
+   * Every Agent of a Workspace, in the Sidebar's order: what a page offers
+   * the person to choose a send's Agent from (the one `beside` answers
+   * chosen first). `ui.read`.
+   */
+  list(
+    workspace: string,
+  ): Promise<readonly { readonly id: string; readonly name: string }[]>;
   /**
    * Queues `text` for the Agent as the person's words, confirmed: it wakes an
    * idle Agent and waits for a busy one's turn. `agents.send`.

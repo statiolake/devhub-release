@@ -42,6 +42,7 @@ const ARGUMENT_KINDS: Readonly<Record<string, readonly ArgumentKind[]>> = {
   "commands.register": ["name", "shown"],
   "frames.serve": ["name"],
   "agents.beside": ["name"],
+  "agents.list": ["name"],
   "agents.send": ["name", "size"],
   "links.open": ["name"],
   "ui.notify": ["name", "shown"],

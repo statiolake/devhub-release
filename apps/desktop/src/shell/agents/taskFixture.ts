@@ -25,7 +25,9 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
   const place: TaskWire["plan"]["place"] =
     state === "waiting"
       ? { kind: "waiting", why: { kind: "gated" } }
-      : { kind: state };
+      : state === "unread"
+        ? { kind: "unread", why: { kind: "reading" } }
+        : { kind: state };
   return {
     id: 1,
     title: "ログイン画面の 500 エラーを直す",

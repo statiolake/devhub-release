@@ -36,9 +36,10 @@ function declared(selector: string, property: string): string | undefined {
 
 describe("the window's two chromes", () => {
   it("is stamped on the root, and is a bar DevHub draws when nothing says otherwise", () => {
-    expect(appShell).toContain(
-      'data-title-bar={appearance?.titleBar ?? "shown"}',
-    );
+    // The workbench's view model reads it, `shown` by default, and the root
+    // wears what it read.
+    expect(appShell).toContain('titleBar: appearance?.titleBar ?? "shown"');
+    expect(appShell).toContain("data-title-bar={view.titleBar}");
   });
 
   it("puts the bar above both the Sidebar and the content area", () => {

@@ -69,6 +69,7 @@ async function main() {
   assert.equal(CHANNELS.placeKeyboard, "devhub:place-keyboard");
   assert.equal(CHANNELS.getKeyboardPlacement, "devhub:get-keyboard-placement");
   assert.equal(CHANNELS.contentFocused, "devhub:content-focused");
+  assert.equal(CHANNELS.documentBatch, "devhub:document-batch");
   const shell = new ShellWindow(
     PRELOAD,
     pathToFileURL(fileURLToPath(new URL("page.html", OUT))).href,

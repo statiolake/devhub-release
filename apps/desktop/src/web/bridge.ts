@@ -34,7 +34,6 @@ import type {
 import {
   CHANNELS,
   type AgentsBridge,
-  type BrowserChromeWire,
   type ContextMenuRequestWire,
   type SidebarBridge,
 } from "../ipc/contract";
@@ -49,32 +48,8 @@ import type { VoiceApi } from "../ipc/voice";
 import { wireParse, wireStringify } from "../ipc/webWire";
 import { parentOf, routePath, type Route, type Router } from "./router";
 
-/**
- * A Workspace's browser from the phone (`docs/web-ui.md`, "The browser"):
- * the phone is no page host's page, so each call names its Workspace.
- */
-export interface WebBrowserApi {
-  browser(workspaceId: string): Promise<BrowserChromeWire>;
-  onBrowser(
-    workspaceId: string,
-    listener: (browser: BrowserChromeWire) => void,
-  ): () => void;
-  setBrowserMode(
-    workspaceId: string,
-    mode: BrowserChromeWire["mode"],
-  ): Promise<void>;
-  /**
-   * Stop the Workspace's Agents using its browser, now: its mode to OFF,
-   * the browser's kill switch (`docs/browser.md`, "On and off") — a command
-   * or script in flight stops at its next step, held ones are refused, its
-   * Agents' connections close. Tabs stay as they are.
-   */
-  stopBrowser(workspaceId: string): Promise<void>;
-}
-
 /** Everything the panes on the phone read. */
-export type WebBridge = SidebarBridge &
-  AgentsBridge & { readonly web: WebBrowserApi };
+export type WebBridge = SidebarBridge & AgentsBridge;
 
 /** What the page draws for the bridge: its menus, and what it says about the desktop. */
 export interface PhoneUi {
@@ -440,6 +415,9 @@ export function createWebBridge(options: {
     rewind: (agentId, message) => call("conversation.rewind", agentId, message),
     saveDraft: (agentId, text) => call("conversation.saveDraft", agentId, text),
     cliDefaults: (agentId) => call("conversation.cliDefaults", agentId),
+    profileChoices: (agentId) => call("conversation.profileChoices", agentId),
+    switchProfile: (agentId, profileId) =>
+      call("conversation.switchProfile", agentId, profileId),
     setCliDefault: (agentId, which, value) =>
       call("conversation.setCliDefault", agentId, which, value),
     mcp: (agentId, request) => command(agentId, { kind: "mcp", request }),
@@ -495,21 +473,6 @@ export function createWebBridge(options: {
     end: () => Promise.reject(notOnThePhone("音声入力")),
     cancel: () => Promise.reject(notOnThePhone("音声入力")),
     onUpdate: () => () => undefined,
-  };
-
-  const web: WebBrowserApi = {
-    browser: (workspaceId) => call("browser.get", workspaceId),
-    onBrowser: (workspaceId, listener) =>
-      stream.on("web:browser-changed", (payload) => {
-        const each = payload as {
-          workspaceId: string;
-          browser: BrowserChromeWire;
-        };
-        if (each.workspaceId === workspaceId) listener(each.browser);
-      }),
-    setBrowserMode: (workspaceId, mode) =>
-      call("browser.setMode", workspaceId, mode),
-    stopBrowser: (workspaceId) => call("browser.setMode", workspaceId, "off"),
   };
 
   const copy = async (text: string): Promise<void> => {
@@ -575,6 +538,9 @@ export function createWebBridge(options: {
     sendOrchestratorInstruction: (task, text, pictures) =>
       call("sendOrchestratorInstruction", task, text, pictures),
     setAgentDirect: (agentId, on) => call("setAgentDirect", agentId, on),
+    endDirectTalk: (agentId) => call("endDirectTalk", agentId),
+    setAgentAccess: (workspaceId, change) =>
+      call("setAgentAccess", workspaceId, change),
     // The questions being answered on the phone: held for the person, with
     // the window's own, while this page's stream is open.
     setEscalationDrafts: async (ids) => {
@@ -588,7 +554,6 @@ export function createWebBridge(options: {
 
     conversation,
     voice,
-    web,
     // An Agent's terminal is not drawn on the phone (`docs/web-ui.md`).
     terminal: {
       attach: () => Promise.reject(notOnThePhone("ターミナル")),

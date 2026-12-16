@@ -10,8 +10,8 @@
  * machine absolute paths `%` put in the command (`ShellRequestWire.paths`)
  * are renamed the same way, a path the container does not see being an
  * error rather than the machine's spelling. The command runs in the
- * target's `environment()` (its login environment: `PATH` and the rest), not
- * an empty one. The user's command
+ * target's own environment (its login environment: `PATH` and the rest),
+ * which its `exec` gives a request that names none. The user's command
  * is one argv word, never joined into a shell string by DevHub: the one
  * shell is the explicit `sh -c`, whose script only redirects stderr onto
  * stdout (so the output is in the order the command wrote it, as Vim's
@@ -86,7 +86,6 @@ export async function runShellRequests(
 						onMachine ? request.command : commandIn(target, request),
 					),
 					cwd,
-					env: await target.environment(),
 					...(request.stdin === undefined
 						? {}
 						: { stdin: Buffer.from(request.stdin, "utf8") }),

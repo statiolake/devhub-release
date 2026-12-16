@@ -18,6 +18,7 @@ import { ShellPageProvider, useShellPage } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
 import { Waiting } from "./components/shell/SurfaceState";
+import { useModel } from "./model/documentModel";
 
 export function AppShell() {
   return (
@@ -28,7 +29,25 @@ export function AppShell() {
 }
 
 function Workbench() {
-  const { state, appearance, dispatch } = useShellPage();
+  const { dispatch } = useShellPage();
+  // What the workbench draws, and nothing else of the Model: a snapshot in
+  // which none of it moved draws nothing here.
+  const view = useModel(
+    ["snapshot", "appearance"],
+    ({ snapshot, appearance }) =>
+      snapshot === undefined
+        ? undefined
+        : {
+            readiness: snapshot.readiness,
+            sidebarCollapsed: snapshot.sidebar.collapsed,
+            canGoBack: snapshot.history?.canGoBack ?? false,
+            canGoForward: snapshot.history?.canGoForward ?? false,
+            keepAwake: snapshot.keepAwake === true,
+            unreadNotifications: snapshot.unreadNotifications ?? 0,
+            sidebarDensity: appearance?.sidebarDensity ?? "compact",
+            titleBar: appearance?.titleBar ?? "shown",
+          },
+  );
   const onDispatch = useCallback(
     (intent: Parameters<typeof dispatch>[0]) => {
       void dispatch(intent);
@@ -36,7 +55,7 @@ function Workbench() {
     [dispatch],
   );
 
-  if (state.status === "loading") {
+  if (view === undefined) {
     return (
       <main className="app-shell app-shell-state">
         <section
@@ -54,9 +73,9 @@ function Workbench() {
   return (
     <main
       className="app-shell"
-      data-readiness={state.snapshot.readiness}
-      data-sidebar-density={appearance?.sidebarDensity ?? "compact"}
-      data-title-bar={appearance?.titleBar ?? "shown"}
+      data-readiness={view.readiness}
+      data-sidebar-density={view.sidebarDensity}
+      data-title-bar={view.titleBar}
     >
       {/* Nothing here says "over here". An unread Agent is announced by the
           window itself — a Dock badge, and a critical bounce while DevHub is
@@ -66,11 +85,11 @@ function Workbench() {
           nowhere else, so nothing here has to ask. With `hidden` the bar is
           not drawn and the Sidebar keeps the lights' band itself. */}
       <TitleBar
-        sidebarCollapsed={state.snapshot.sidebar.collapsed}
-        canGoBack={state.snapshot.history?.canGoBack ?? false}
-        canGoForward={state.snapshot.history?.canGoForward ?? false}
-        keepAwake={state.snapshot.keepAwake === true}
-        unreadNotifications={state.snapshot.unreadNotifications ?? 0}
+        sidebarCollapsed={view.sidebarCollapsed}
+        canGoBack={view.canGoBack}
+        canGoForward={view.canGoForward}
+        keepAwake={view.keepAwake}
+        unreadNotifications={view.unreadNotifications}
         onDispatch={onDispatch}
       />
       {/* And the same band in the other chrome, where there is no bar to be
@@ -82,7 +101,7 @@ function Workbench() {
           the two states in which no region is laid over it, and the seam of
           a split. */}
       <div className="app-shell-content">
-        <SurfaceViewport snapshot={state.snapshot} />
+        <SurfaceViewport />
       </div>
     </main>
   );

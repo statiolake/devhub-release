@@ -20,6 +20,7 @@
  */
 
 import { CHANNELS } from "../../ipc/contract.js";
+import type { DocumentTarget } from "./documentOutbox.js";
 
 export type RegionKind = "pageHost" | "editor";
 
@@ -47,7 +48,7 @@ export class RegionInstance {
 		readonly id: number,
 		readonly kind: RegionKind,
 		readonly workspaceId: string,
-		private readonly contents: () => Electron.WebContents | undefined,
+		private readonly contents: () => DocumentTarget | undefined,
 	) {}
 
 	/** A push to this instance alone: its id first, then the payload. */
@@ -93,9 +94,7 @@ export class RegionInstances {
 	/** Every instance main ended, by id: what a late request names. */
 	private readonly ended = new Map<number, RegionKind>();
 
-	constructor(
-		private readonly contents: () => Electron.WebContents | undefined,
-	) {}
+	constructor(private readonly contents: () => DocumentTarget | undefined) {}
 
 	/**
 	 * Make an instance for every Workspace of `kind` in `workspaceIds` that

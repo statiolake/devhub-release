@@ -32,6 +32,7 @@ import { NotTheAgentsTurn } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
 import {
 	agentNavigable,
+	notNavigableMessage,
 	PolicyRefusal,
 	refusedMethodMessage,
 } from "./policy.js";
@@ -285,6 +286,9 @@ class CdpSession {
 	): Promise<unknown> {
 		const length = typedLength(method, params);
 		const result = await this.browser.control.held(method, async () => {
+			// The Agent operates the page from its first command on it in a
+			// turn (`agentHold.ts`).
+			this.browser.touch(session.tab, this.agentId);
 			// Playwright's `page.bringToFront()`: the tab in front of DevHub's
 			// browser, as `Target.activateTarget` — never Chromium's own, which
 			// focuses the web contents and so takes the person's keyboard
@@ -387,12 +391,11 @@ class CdpSession {
 				const url =
 					typeof params["url"] === "string" ? params["url"] : "about:blank";
 				if (!agentNavigable(url))
-					throw new Error(
-						`Target.createTarget to ${url} is not offered: an Agent opens http(s) pages and about:blank only.`,
-					);
+					throw new Error(`Target.createTarget: ${notNavigableMessage(url)}`);
 				const tab = await this.browser.control.held("Target.createTarget", () =>
 					this.browser.openTab(url, { activate: true }),
 				);
+				this.browser.touch(tab, this.agentId);
 				this.browser.audit.record({
 					agentId: this.agentId,
 					road: "cdp",

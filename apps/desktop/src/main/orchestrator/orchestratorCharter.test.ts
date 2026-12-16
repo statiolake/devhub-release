@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SCREENER_CRITERIA } from "../../model/ruleCards.js";
 import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
 	CHARTER_ROLES,
@@ -94,7 +95,7 @@ describe("the charter, by role", () => {
 		expect(text).toContain("decisions search <語>");
 		expect(text).not.toContain("レビュー係");
 		// The fork inherits the charter: its note repeats none of it.
-		const message = forkMessage({ texts: ["x"], events: [] }, "o", []);
+		const message = forkMessage({ texts: ["x"], events: [] }, "o");
 		expect(message).not.toContain("decisions search");
 		expect(message).not.toContain("憲章");
 		expect(message).toContain("(fork。メインリーダーは o)");
@@ -102,6 +103,20 @@ describe("the charter, by role", () => {
 
 	it("tells the fork role about forking", () => {
 		expect(delegation(charterFor("fork")).length).toBeGreaterThan(0);
+	});
+
+	it("tells the leader no fork reports to the main leader, and only the master's answers reach it", () => {
+		const text = charterFor("fork");
+		expect(text).toContain(
+			"**fork の結果はメインリーダーに届かない** (報告はない)",
+		);
+		expect(text).toContain(
+			"メインリーダーの文脈に DevHub が自分から入れるのは、マスターがエスカレーションに答えたときのその答えだけで、1 度だけ届く",
+		);
+		expect(text).toContain("ほかのリーダーの結果は届かないので、今の状態は");
+		// No line asks the main leader to act, and no batch of summaries.
+		expect(text).not.toContain("リーダーへ:");
+		expect(text).not.toContain("ほかのリーダーの処理結果です");
 	});
 
 	it("encourages a handler to act on other tasks and escalations, its subject a focus, not a limit", () => {
@@ -131,7 +146,7 @@ describe("the charter, by role", () => {
 				"中継だけは無価値",
 				"取り消せることはすべて自分で決めて先に実行し",
 				"**エスカレーションはメンバーが上げる**",
-				"**メンバーのエスカレーションはあなたの番 (審査) に届く**",
+				"**メンバーのエスカレーションはスクリーナーのあとであなたの番 (審査) に届く**",
 				"あなたが答えるのは審査の escalation screen N answer だけ",
 				"他人への連絡や本番反映",
 				"**通知はひとつの梯子を上る**",
@@ -192,24 +207,30 @@ describe("the charter, by role", () => {
 		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
 	});
 
-	it("has the leader answer a plan-first member's plan itself, and release to the person only the three that are theirs (#89)", () => {
+	it("has the leader answer a plan-first member's plan itself, and release to the person only what only they can decide (#89)", () => {
 		const text = charterFor("fork");
+		// Delegated judgment is the default: the leader decides what it can,
+		// and releases only what the screener's criterion 3 says is the
+		// master's alone (the screener's criteria, said once).
 		expect(text).toContain(
-			"**審査でマスターに上げる (release する) のは 3 つだけ**",
+			"**代理判断が既定: あなたが決められることはあなたが決め、マスターに上げるのは上げなければならないものだけ**",
 		);
 		expect(text).toContain(
-			"(1) 取り消せない外への副作用 (本番への terraform apply",
+			"審査でマスターに上げる (release する) のは、スクリーナーの基準 3 (マスターにしか決められない) に当たるものだけ",
 		);
-		expect(text).toContain("(2) マスターの手が要る認証情報");
 		expect(text).toContain(
-			"(3) DevHub 自身の不具合 (エスカレーションではなく、メンバーに devhub --tell bug new で報告させる)",
+			"スクリーナーが「リーダーへ」で渡したのは、あなたが決められると見たから (理由が添えてある)",
+		);
+		expect(text).toContain(SCREENER_CRITERIA.toMaster.ja);
+		expect(text).toContain(
+			"DevHub 自身の不具合はエスカレーションではなく、メンバーに devhub --tell bug new で報告させる",
 		);
 		expect(text).toContain(
 			"それ以外はマスターに上げずあなたが判断して answer する",
 		);
 		// DevHub's rule-based kinds stay as they are.
 		expect(text).toContain(
-			"DevHub が規則で上げるもの (使用量の上限、ブラウザの引き継ぎ、CLI の権限の確認・質問) とイベントを止める問い (--event)",
+			"DevHub が規則で上げるもの (使用量の上限、ブラウザの引き継ぎ、CLI の権限の確認・質問) は審査を通らない",
 		);
 		expect(text).toContain("**方針の確認はあなたが答える**");
 		expect(text).toContain("[orchestrator] plan_first");
@@ -288,7 +309,7 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork");
 		for (const words of [
 			"**ささいな仕事は メンバー 1 人で終える**",
-			"agent new --task T --purpose review_light|review_deep",
+			"agent new --task T --profile <レビューが得意なもの>",
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
 			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new --step <工程> を上げ",
@@ -301,6 +322,25 @@ describe("the charter, by role", () => {
 			});
 		expect(text).not.toMatch(/review (done|verdict|require|skip)/u);
 		expect(text).not.toContain("タスクリーダー");
+	});
+
+	it("has the leader name each member's profile at every start, from profile list, never by an order (#287)", () => {
+		const text = charterFor("fork");
+		expect(text).toContain(
+			"**メンバーのプロファイルは起動のたびにあなたが選ぶ**",
+		);
+		expect(text).toContain("必ず --profile <id> を付ける");
+		expect(text).toContain("devhub --tell profile list");
+		expect(text).toContain("member:");
+		expect(DEFAULT_WORKER_GUIDE).toContain("member: yes");
+		// A page is looked at in DevHub's browser, by everyone (#326).
+		expect(text).toContain(
+			"DevHub のブラウザ (devhub --tell browser navigate <URL> / wait-for --load / take-screenshot、/devhub-browser) で",
+		);
+		expect(text).toContain("Playwright や puppeteer を入れたり");
+		expect(text).not.toContain("--purpose");
+		for (const gone of ["solver", "review_light", "review_deep", "chore"])
+			expect(text).not.toContain(gone);
 	});
 
 	it("puts the person's worker guide in the leader's charter, else the default", () => {
@@ -381,5 +421,40 @@ describe("what people and agents read names no category of 警報 / alarm (the o
 				where,
 				found: null,
 			});
+	});
+});
+
+describe("what agents read names only flags the CLI takes (#307: the charter named --purpose after it was retired)", () => {
+	it("the charter of every role, the worker guide, the skills, the injected texts and the help name no retired flag", async () => {
+		const { RETIRED_FLAGS } = await import("../cli/tell/command.js");
+		const { INJECTED_TEXTS } = await import("../../model/injectedTexts.js");
+		const { DEVHUB_SKILLS } = await import("../agent/devhubSkill.js");
+		const { orchestratorSkillText } = await import("./orchestratorSkill.js");
+		const texts: [string, string][] = [
+			...CHARTER_ROLES.map(
+				(role) => [`charter ${role}`, charterFor(role)] as [string, string],
+			),
+			["worker guide", DEFAULT_WORKER_GUIDE],
+			["help", TELL_USAGE],
+			["orchestrator skill", orchestratorSkillText("devhub")],
+			...Object.entries(DEVHUB_SKILLS).map(
+				([name, one]) =>
+					[`skill ${name}`, one.text("devhub")] as [string, string],
+			),
+			...Object.entries(INJECTED_TEXTS).map(
+				([name, one]) => [`injected ${name}`, one.text] as [string, string],
+			),
+		];
+		const retired = Object.keys(RETIRED_FLAGS);
+		expect(retired).toContain("--purpose");
+		for (const [where, text] of texts)
+			expect({
+				where,
+				found: retired.filter((flag) =>
+					new RegExp(`(?<![\\w-])${flag}(?![\\w-])`, "u").test(text),
+				),
+			}).toEqual({ where, found: [] });
+		// 「閉じて開き直す」 hands the next start to the leader's choice.
+		expect(charterFor("fork")).not.toContain("同じ用途");
 	});
 });

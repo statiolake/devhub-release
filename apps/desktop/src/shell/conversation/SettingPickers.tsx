@@ -29,6 +29,17 @@
  * highlighted row. When the profile's own arguments name the setting, they
  * win over `[agents.<cli>]`. The effort picker then only marks the profile
  * default. The model picker still lets the user set a default for other profiles.
+ *
+ * # The profile
+ *
+ * The same picker lists the profiles of the Agent's CLI
+ * (`model/profileChoices.ts`), each with what it is for and what its plan
+ * has left as last read on its second line, read when the picker opens.
+ * Choosing one switches the Agent to it: its CLI started again on this
+ * session from that profile, the conversation kept (Restart Session from
+ * the profile), asked about first on the sheet when it is busy. Another
+ * CLI's profiles are not listed: that is a new Agent. With one profile of
+ * its CLI there is nothing to switch to, and the profile is not shown.
  */
 
 import {
@@ -40,6 +51,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import type { AgentProfileChoice } from "../../model/profileChoices";
 import {
   CLI_WORDS,
   savedIn,
@@ -60,10 +72,14 @@ import { displayKeys } from "../../model/keyNotation";
 
 const SETTING_NAMES = ["model", "effort", "mode"] as const;
 
-export const SETTING_LABELS: Readonly<Record<SettingName, string>> = {
+/** What a picker chooses: one of the session's settings, or the profile. */
+type PickerName = SettingName | "profile";
+
+export const SETTING_LABELS: Readonly<Record<PickerName, string>> = {
   model: "モデル",
   effort: "Effort",
   mode: "権限",
+  profile: "プロファイル",
 };
 
 /**
@@ -71,22 +87,24 @@ export const SETTING_LABELS: Readonly<Record<SettingName, string>> = {
  * starts every session on a model and an effort it names, so only the
  * moment before the CLI has answered is not known.
  */
-export const UNKNOWN_VALUE: Readonly<Record<SettingName, string>> = {
+export const UNKNOWN_VALUE: Readonly<Record<PickerName, string>> = {
   model: "まだ不明",
   effort: "まだ不明",
   mode: "まだ不明",
+  profile: "まだ不明",
 };
 
-const UNKNOWN_HINT: Readonly<Record<SettingName, string>> = {
+const UNKNOWN_HINT: Readonly<Record<PickerName, string>> = {
   model: "エージェントがまだ応答していない: 応答するとモデルを表示",
   effort: "エージェントがまだ応答していない: 応答すると Effort を表示",
   mode: "最初のターンが始まると、エージェントが権限を知らせる",
+  profile: "プロファイルを読み込み中",
 };
 
 /** The settings that have a default for new sessions. */
 type DefaultName = "model" | "effort";
 
-function hasDefault(name: SettingName): name is DefaultName {
+function hasDefault(name: PickerName): name is DefaultName {
   return name === "model" || name === "effort";
 }
 
@@ -152,7 +170,10 @@ function shown(name: SettingName, session: SessionFacts): boolean {
   );
 }
 
-type SettingChoice = Setting["choices"][number];
+/** A row: a choice of the setting, with a second line where the list has one. */
+type SettingChoice = Setting["choices"][number] & {
+  readonly subtitle?: string;
+};
 
 /**
  * The rows a picker lists: the session's choices, and a current value the
@@ -175,7 +196,7 @@ function rowsOf(setting: Setting): readonly SettingChoice[] {
  * value — and whatever more there is to say about the value.
  */
 function settingTitle(
-  name: SettingName,
+  name: PickerName,
   ...more: readonly (string | undefined)[]
 ): string {
   const said = more.filter((part): part is string => part !== undefined);
@@ -194,7 +215,7 @@ function SettingWords({
   setting,
   labelId,
 }: {
-  readonly name: SettingName;
+  readonly name: PickerName;
   readonly setting: Setting;
   readonly labelId?: string;
 }) {
@@ -223,6 +244,7 @@ function SettingPicker({
   readonly pickerRef: RefObject<SettingPickerHandle | null>;
   readonly offer: DefaultOffer | undefined;
 }) {
+  const { setSetting, reportFailure } = useConversationActions();
   if (setting.choices.length === 0) {
     // Nothing to choose from: the value is a fact to read.
     const unknown = setting.current === undefined;
@@ -255,6 +277,9 @@ function SettingPicker({
       disabled={disabled}
       pickerRef={pickerRef}
       offer={offer}
+      choose={(id) => {
+        void setSetting(name, id).catch(reportFailure);
+      }}
     />
   );
 }
@@ -265,14 +290,19 @@ function ChoosableSetting({
   disabled,
   pickerRef,
   offer,
+  choose: chosen,
+  onOpen,
 }: {
-  readonly name: SettingName;
-  readonly setting: Setting;
+  readonly name: PickerName;
+  readonly setting: Setting & { readonly choices: readonly SettingChoice[] };
   readonly disabled: boolean;
-  readonly pickerRef: RefObject<SettingPickerHandle | null>;
+  readonly pickerRef?: RefObject<SettingPickerHandle | null>;
   readonly offer: DefaultOffer | undefined;
+  /** What choosing the row `id` other than the current one does. */
+  readonly choose: (id: string) => void;
+  /** The list is opened: what it lists may be read again now. */
+  readonly onOpen?: () => void;
 }) {
-  const { setSetting, reportFailure } = useConversationActions();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -292,13 +322,20 @@ function ChoosableSetting({
     if (row !== byDefault) offer?.set?.(row.id);
   };
 
-  const show = () => setHighlighted(Math.max(currentIndex, 0));
+  const show = () => {
+    onOpen?.();
+    setHighlighted(Math.max(currentIndex, 0));
+  };
   const close = () => setHighlighted(undefined);
   const choose = (row: SettingChoice) => {
     close();
     if (row.id === setting.current) return;
-    void setSetting(name, row.id).catch(reportFailure);
+    chosen(row.id);
   };
+  /** A list with second lines has them on every row (`.mac-list-row[data-lines]`). */
+  const lines = rows.some((row) => row.subtitle !== undefined)
+    ? "2"
+    : undefined;
 
   useImperativeHandle(pickerRef, () => ({
     open: () => {
@@ -428,6 +465,7 @@ function ChoosableSetting({
                 data-current={index === highlighted ? "" : undefined}
                 aria-checked={index === currentIndex}
                 className="mac-list-row conversation-setting-choice"
+                data-lines={lines}
                 title={row.detail}
                 // The keyboard stays on the button, so the list stays open.
                 onMouseDown={(event) => event.preventDefault()}
@@ -440,7 +478,14 @@ function ChoosableSetting({
                   className="mac-list-glyph mac-menu-check"
                   aria-hidden="true"
                 />
-                <span className="mac-list-title">{row.label}</span>
+                {lines === undefined ? (
+                  <span className="mac-list-title">{row.label}</span>
+                ) : (
+                  <span className="mac-list-text">
+                    <span className="mac-list-title">{row.label}</span>
+                    <span className="mac-list-subtitle">{row.subtitle}</span>
+                  </span>
+                )}
                 {offer === undefined ? null : row === byDefault ? (
                   <span
                     className="mac-caption conversation-setting-default"
@@ -475,6 +520,63 @@ function ChoosableSetting({
         </div>
       ) : null}
     </span>
+  );
+}
+
+/** A profile as the picker's row: its name, and what it is for and has left under it. */
+function profileRow(choice: AgentProfileChoice): SettingChoice {
+  const said = [choice.description, choice.left].filter(
+    (part): part is string => part !== undefined,
+  );
+  return {
+    id: choice.id,
+    label: choice.label,
+    subtitle: said.length === 0 ? "残りは未取得" : said.join(" — "),
+    ...(said.length === 0 ? {} : { detail: said.join("\n") }),
+  };
+}
+
+/**
+ * The profile, as one more picker: the profiles of the Agent's CLI, read
+ * when the page draws it and again each time the list opens (nothing is
+ * asked of a CLI for it: the plan's share left is as last read). Shown
+ * only when there is another profile to switch to.
+ */
+function ProfilePicker({ disabled }: { readonly disabled: boolean }) {
+  const { profileChoices, switchProfile, reportFailure } =
+    useConversationActions();
+  const [choices, setChoices] = useState<
+    readonly AgentProfileChoice[] | undefined
+  >(undefined);
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    let current = true;
+    profileChoices().then((read) => {
+      if (current) setChoices(read);
+    }, reportFailure);
+    return () => {
+      current = false;
+    };
+  }, [profileChoices, reportFailure, reads]);
+  if (choices === undefined || choices.length < 2) return null;
+  const setting = {
+    current: choices.find((choice) => choice.current)?.id,
+    choices: choices.map(profileRow),
+  };
+  return (
+    <ChoosableSetting
+      name="profile"
+      setting={setting}
+      disabled={disabled}
+      offer={undefined}
+      onOpen={() => setReads((count) => count + 1)}
+      choose={(id) => {
+        switchProfile(id).then(
+          () => setReads((count) => count + 1),
+          reportFailure,
+        );
+      }}
+    />
   );
 }
 
@@ -521,6 +623,7 @@ export function SettingPickers({
   };
   return (
     <div className="conversation-settings">
+      <ProfilePicker disabled={disabled} />
       {SETTING_NAMES.filter((name) => shown(name, session)).map((name) => (
         <SettingPicker
           key={name}

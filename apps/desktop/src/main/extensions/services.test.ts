@@ -74,6 +74,13 @@ function make(
 		},
 		agentBeside: (workspace) =>
 			workspace === "w1" ? { id: "a1", name: "Claude" } : undefined,
+		agentsOf: (workspace) =>
+			workspace === "w1"
+				? [
+						{ id: "a1", name: "Claude" },
+						{ id: "a2", name: "Codex" },
+					]
+				: [],
 		workspaceOfAgent: (agent) => (agent === "a1" ? "w1" : undefined),
 		sendToAgent: (agent, text) => {
 			sent.push(`${agent}:${text}`);
@@ -475,6 +482,14 @@ describe("main's services (XT10)", () => {
 			name: "Claude",
 		});
 		await expect(call("agents.beside", ["w2"])).rejects.toThrow(
+			/not a Workspace this part serves/u,
+		);
+		// Every Agent of it, for the person to choose a send's Agent from.
+		await expect(call("agents.list", ["w1"])).resolves.toEqual([
+			{ id: "a1", name: "Claude" },
+			{ id: "a2", name: "Codex" },
+		]);
+		await expect(call("agents.list", ["w2"])).rejects.toThrow(
 			/not a Workspace this part serves/u,
 		);
 		await call("agents.send", ["a1", "please look"]);

@@ -70,6 +70,8 @@ export interface PtyHostOptions {
 /** A machine's stream as the host keeps it. */
 export interface HostStream extends PtyStream {
 	stop(): void;
+	/** Settles once the stream is up and says what changes (`machineStream.ts`). */
+	readonly started: Promise<void>;
 }
 
 /** Which page a client is drawn on now, and the attachment it was given as. */
@@ -400,17 +402,26 @@ export class PtyHost {
 			this.#options.post({ type: "machine-ended", stream: key, reason: place });
 			return;
 		}
-		this.#watched.set(
-			key,
-			place.stream.subscribe((event) => {
-				if (
-					event.kind === "exited" ||
-					event.kind === "changed" ||
-					event.kind === "bell"
-				)
-					this.#options.post({ type: "pty-event", stream: key, event });
-			}),
-		);
+		const watch = place.stream.subscribe((event) => {
+			if (
+				event.kind === "exited" ||
+				event.kind === "changed" ||
+				event.kind === "bell" ||
+				event.kind === "wrote" ||
+				event.kind === "placed"
+			)
+				this.#options.post({ type: "pty-event", stream: key, event });
+		});
+		this.#watched.set(key, watch);
+		// Up, and heard from: said after whatever it said while starting.
+		void place.stream.started.then(() => {
+			if (this.#watched.get(key) === watch)
+				this.#options.post({
+					type: "pty-event",
+					stream: key,
+					event: { kind: "watching" },
+				});
+		});
 	}
 
 	/** Draw `control` on a page from now on, with the whole picture. */

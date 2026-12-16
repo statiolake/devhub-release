@@ -23,6 +23,7 @@ import {
   type WizardSheetControls,
   type WizardStep,
 } from "./wizardFlow";
+import { useKeysOffPanes } from "../../window/keysOffPanes";
 
 export interface WizardProps {
   /** The first question. Everything after it is that step's answer. */
@@ -53,6 +54,7 @@ function takeFocusOnce(node: HTMLElement | null): void {
 export function Wizard({ start, onFinished }: WizardProps) {
   const host = useFloatHost();
   const [screen, setScreen] = useState<Screen>();
+  useKeysOffPanes(Boolean(screen));
   // The flow is started once and outlives every render of it. A second run
   // would ask the same questions into a presenter nobody is reading.
   const started = useRef(false);

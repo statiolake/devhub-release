@@ -293,6 +293,17 @@ export const conversationApi: ConversationApi = {
 			CONVERSATION_CHANNELS.cliDefaults,
 			agentId,
 		) as ReturnType<ConversationApi["cliDefaults"]>,
+	profileChoices: (agentId) =>
+		ipcRenderer.invoke(
+			CONVERSATION_CHANNELS.profileChoices,
+			agentId,
+		) as ReturnType<ConversationApi["profileChoices"]>,
+	switchProfile: (agentId, profileId) =>
+		ipcRenderer.invoke(
+			CONVERSATION_CHANNELS.switchProfile,
+			agentId,
+			profileId,
+		) as Promise<void>,
 	setCliDefault: (agentId, which, value) =>
 		ipcRenderer.invoke(
 			CONVERSATION_CHANNELS.setCliDefault,

@@ -66,6 +66,7 @@ function wired(
 		readonly check?: () => Promise<TrustOutcome>;
 		readonly report?: (said: AgentSaid) => void;
 		readonly orchestratorSkill?: OrchestratorLaunchSkill;
+		readonly recordedSession?: string;
 	} = {},
 ) {
 	const model = new AppModel(
@@ -114,6 +115,7 @@ function wired(
 		...(trust.orchestratorSkill === undefined
 			? {}
 			: { orchestratorSkill: () => trust.orchestratorSkill }),
+		recordedSession: () => trust.recordedSession,
 		settings: AGENTS_OFF,
 		limitResumes: memoryRecords(),
 		heldMessages: memoryRecords(),
@@ -580,8 +582,15 @@ describe("launching a terminal Agent", () => {
 });
 
 describe("restarting a terminal Agent", () => {
-	function terminalAgent(kind: "claude" | "codex", args: readonly string[]) {
-		const setup = wired();
+	function terminalAgent(
+		kind: "claude" | "codex",
+		args: readonly string[],
+		recordedSession?: string,
+	) {
+		const setup = wired(
+			undefined,
+			recordedSession === undefined ? {} : { recordedSession },
+		);
 		setup.model.addAgent(
 			WORKSPACE,
 			AGENT,
@@ -684,6 +693,24 @@ describe("restarting a terminal Agent", () => {
 			`--append-system-prompt-file ${absent} could not be read`,
 		);
 		expect(setup.respawn).not.toHaveBeenCalled();
+	});
+
+	it("goes on with the session DevHub has on record once the CLI has exited, as a task's resume does", async () => {
+		vi.mocked(terminalSession).mockRejectedValueOnce(
+			new SessionNotResumable("no Claude runs in the pane"),
+		);
+		const { wiring, respawn } = terminalAgent("claude", [], "S-kept");
+
+		await wiring.restartTerminal(AGENT);
+
+		expect(respawn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				command: expect.objectContaining({
+					args: ["--resume", "S-kept"],
+				}),
+			}),
+			expect.anything(),
+		);
 	});
 
 	it("is refused, and nothing is killed, when the session cannot be told", async () => {

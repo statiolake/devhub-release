@@ -87,18 +87,23 @@ describe("the order of answers, everywhere DevHub asks", () => {
     expect(document.querySelector(".mac-answers.toast-actions")).not.toBeNull();
   });
 
-  it("an empty state's offered button is last, whatever order it was given in", () => {
+  it("an empty state's answers: the primary last, the one quiet one before it, nothing more", () => {
     render(
       <Empty
         title="ターミナルが終了しました"
-        actions={[
-          { label: "再起動", primary: true, run: () => undefined },
-          { label: "閉じる", run: () => undefined },
-        ]}
+        actions={{
+          primary: { label: "再起動", run: () => undefined },
+          quiet: { label: "閉じる", run: () => undefined },
+        }}
       />,
     );
-    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual(
-      ["閉じる", "再起動"],
-    );
+    expect(
+      screen
+        .getAllByRole("button")
+        .map((one) => [one.textContent, one.dataset.kind]),
+    ).toEqual([
+      ["閉じる", "quiet"],
+      ["再起動", "primary"],
+    ]);
   });
 });

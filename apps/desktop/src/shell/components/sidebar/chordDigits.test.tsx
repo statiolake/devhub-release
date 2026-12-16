@@ -12,9 +12,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
+import { modelCommitted } from "../../model/modelFixture";
 import { Sidebar } from "./Sidebar";
 import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
 
+// The document's Model hears the prefix once, for every test of the file.
 let pushArmed: ((armed: boolean) => void) | undefined;
 
 window.devhub = {
@@ -31,9 +33,11 @@ window.devhub = {
   releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
-  pushArmed = undefined;
+  // Disarmed for the next test: the Model outlives the render.
+  act(() => pushArmed?.(false));
+  await modelCommitted();
 });
 
 function workspace(n: number) {
@@ -106,17 +110,20 @@ describe("the digits the armed prefix puts on the rows", () => {
     expect(marks(container)).toEqual(["glyph", "glyph", "glyph", "glyph"]);
   });
 
-  it("numbers Scratch 0 and the workspaces from 1, then reverts", () => {
+  it("numbers Scratch 0 and the workspaces from 1, then reverts", async () => {
     const { container } = mount(3);
     act(() => pushArmed?.(true));
+    await modelCommitted();
     expect(marks(container)).toEqual(["0", "1", "2", "3"]);
     act(() => pushArmed?.(false));
+    await modelCommitted();
     expect(marks(container)).toEqual(["glyph", "glyph", "glyph", "glyph"]);
   });
 
-  it("stops at 9 and leaves later rows with their folder", () => {
+  it("stops at 9 and leaves later rows with their folder", async () => {
     const { container } = mount(11);
     act(() => pushArmed?.(true));
+    await modelCommitted();
     const armed = marks(container);
     expect(armed.slice(0, 10)).toEqual([
       "0",

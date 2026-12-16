@@ -14,7 +14,6 @@ import {
 	eventMessage,
 	noProgressFact,
 	limitResumeMessage,
-	reopenMessage,
 	returnedMessage,
 	SYSTEM_NOTICE,
 	spoken,
@@ -61,7 +60,15 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 	],
 	limitReopen: [
 		SYSTEM_NOTICE,
-		reopenMessage({ id: 4, title: "完了確認" }, "worker"),
+		// DevHub's words on the task, carried as a system notice.
+		spoken(
+			SYSTEM_NOTICE,
+			injected("limit_reopen", {
+				TASK: "4",
+				TITLE: "完了確認",
+				FROM: "worker",
+			}),
+		),
 	],
 };
 

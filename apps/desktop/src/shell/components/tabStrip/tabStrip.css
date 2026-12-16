@@ -60,9 +60,10 @@
 }
 
 /* An Agent acting on what the tab holds: a line in the Agent's colour
-   along its foot (`--touch`, one of the group colours), there from its
-   first act until its turn ends. It comes and goes with the tab's own
-   ground. */
+   along its foot (`--touch`, one of the group colours) and its light
+   rising from it inside the tab, there from its first act until its turn
+   ends. The light is what says "an Agent acts here": a group's line under
+   its tabs is flat (#276). It comes and goes with the tab's own ground. */
 .devhub-tab {
   transition:
     background var(--motion-fast) var(--ease-standard),
@@ -70,7 +71,10 @@
 }
 
 .devhub-tab[data-touched] {
-  box-shadow: inset 0 -2px 0 var(--touch);
+  box-shadow:
+    inset 0 -2px 0 var(--touch),
+    inset 0 calc(-1 * var(--space-2)) var(--space-3) calc(-1 * var(--space-2))
+      var(--touch);
 }
 
 /* A tab being dragged along the strip (`TabStrip.tsx`): dimmed in its

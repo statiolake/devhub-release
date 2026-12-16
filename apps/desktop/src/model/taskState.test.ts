@@ -19,12 +19,12 @@ describe("a task's state", () => {
     );
   });
 
-  it("is 直接対話中 while the person talks with its member, below a member's run only", () => {
+  it("is 直接会話中 while the person talks with its member, below a member's run only", () => {
     expect(
       taskStateWords(
         taskStateOf({ ...none, direct: true, leader: true, answer: true }),
       ),
-    ).toBe("直接対話中");
+    ).toBe("直接会話中");
     expect(
       taskStateWords(taskStateOf({ ...none, direct: true, member: true })),
     ).toBe("処理中");
@@ -122,12 +122,50 @@ describe("a task whose cards are not read yet", () => {
       waitReason: { kind: "cards", cards: { kind: "unknown" } },
     };
     const state = taskStateOf(unread);
-    expect(state).toEqual({ kind: "unread" });
-    expect(taskStateWords(state)).toBe("未読 (カード未読)");
-    expect(taskStateDisplayWords(state)).toBe("未読込");
+    // No reason given: a read on its way.
+    expect(state).toEqual({ kind: "unread", why: { kind: "reading" } });
+    expect(taskStateWords(state)).toBe(
+      "未読 (カード未読: GitHub から読み込み中)",
+    );
+    expect(taskStateDisplayWords(state)).toBe("読込中");
     // Below 回答待ち, above nothing else that waits.
     expect(taskStateOf({ ...unread, answer: true }).kind).toBe("answer");
     expect(taskStateOf({ ...unread, leader: true }).kind).toBe("checking");
+  });
+});
+
+describe("why a task's cards are not read (statiolake/project-items#305)", () => {
+  it("says a failed read with GitHub's words and the rate limit with its reset: never a bare 未読込", async () => {
+    const { taskStateDisplayWords, cardsUnreadWords } = await import(
+      "./taskState.js"
+    );
+    const unread: TaskStateFacts = {
+      ...none,
+      waitReason: { kind: "cards", cards: { kind: "unknown" } },
+    };
+    const failed = taskStateOf({
+      ...unread,
+      unread: { kind: "failed", reason: "Could not resolve to an Issue" },
+    });
+    expect(failed).toEqual({
+      kind: "unread",
+      why: { kind: "failed", reason: "Could not resolve to an Issue" },
+    });
+    expect(taskStateDisplayWords(failed)).toBe("読込失敗");
+    expect(taskStateWords(failed)).toContain(
+      "GitHub から読めない: Could not resolve to an Issue",
+    );
+    const held = taskStateOf({
+      ...unread,
+      unread: { kind: "held", words: "GitHub の rate limit: 残り 3/5000" },
+    });
+    expect(taskStateDisplayWords(held)).toBe("読込待ち");
+    expect(
+      cardsUnreadWords({
+        kind: "held",
+        words: "GitHub の rate limit: 残り 3/5000",
+      }),
+    ).toBe("GitHub の rate limit: 残り 3/5000");
   });
 });
 

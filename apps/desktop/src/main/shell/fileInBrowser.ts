@@ -30,6 +30,7 @@ import {
 	withDetail,
 } from "../../model/wire.js";
 import { isUnder } from "../agent/mcpServers.js";
+import { settingsPath } from "../../model/menuPath.js";
 import {
 	BROWSER_OPENER_LABELS,
 	isHtmlFile,
@@ -69,7 +70,7 @@ export function outsideFolder(path: string, folder: string): string {
 
 /** Why a file in a folder not trusted is not opened in a browser. */
 export function folderNotTrusted(folder: string): string {
-	return `${folder} は信頼されていないため、その中のファイルはブラウザで開きません。設定 ▸ 信頼 でフォルダを信頼してから開いてください。`;
+	return `${folder} は信頼されていないため、その中のファイルはブラウザで開きません。${settingsPath("信頼")} でフォルダを信頼してから開いてください。`;
 }
 
 /** Why a file of no Workspace's folder is not opened in a browser. */

@@ -37,6 +37,7 @@ import {
   type WorkspaceLayout,
 } from "../../model/layoutTree";
 import {
+  regionKey,
   treePanes,
   type LayoutChild,
   type LayoutInput,
@@ -63,7 +64,6 @@ import {
   type PaneTops,
 } from "../grid/paneScene";
 import { arrive } from "../motion";
-import { regionKey } from "./keyboard";
 import { takeDropOrigin } from "./paneDropOrigin";
 
 interface Running {
@@ -137,6 +137,7 @@ function elementsOf(
       workspaceId,
       of: node.of,
       page: pageOf(node),
+      pane: node.id,
     });
     page = [
       ...document.querySelectorAll<HTMLElement>(".region[data-region='page']"),

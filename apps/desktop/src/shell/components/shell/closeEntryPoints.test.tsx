@@ -141,18 +141,7 @@ function mount(where: "sidebar" | "surface", row: Row) {
         ) : (
           <Unavailable
             workspace={snapshotWith(row).workspaces[1]}
-            actions={
-              row.state.kind === "unavailable"
-                ? [
-                    {
-                      label: "閉じる",
-                      run: () => {
-                        closeWorkspace(WORKSPACE_ID);
-                      },
-                    },
-                  ]
-                : undefined
-            }
+            actions={undefined}
             onClose={() => {
               closeWorkspace(WORKSPACE_ID);
             }}
@@ -191,9 +180,11 @@ describe("closing a Workspace, from wherever it is asked for", () => {
     expect(closesAsked(mounted)).toHaveLength(1);
   });
 
-  it("asks the same close from the Unavailable pane", () => {
-    const mounted = mount("surface", UNAVAILABLE);
-    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+  it("leaves an unavailable Workspace's close to the Sidebar's button: its pane offers no close of its own", () => {
+    mount("surface", UNAVAILABLE);
+    expect(screen.queryByRole("button", { name: /閉じる/ })).toBeNull();
+    const mounted = mount("sidebar", UNAVAILABLE);
+    fireEvent.click(screen.getByRole("button", { name: /^widget を閉じる$/ }));
     expect(mounted.closeWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(closesAsked(mounted)).toHaveLength(1);
   });

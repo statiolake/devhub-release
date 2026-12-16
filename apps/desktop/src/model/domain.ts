@@ -4,6 +4,7 @@ import type {
   PromptCache,
   QuestionAsk,
   SessionRuns,
+  TurnOutcome,
 } from "./conversation.js";
 import { TerminalPanes } from "./terminalActivity.js";
 import { isFollowedKind } from "./sessionNames.js";
@@ -1654,6 +1655,8 @@ export interface AgentObservation {
   readonly limitStop?: AgentLimitStop;
   /** A GUI Agent's conversation stands stopped by a failure (`AgentStop`). */
   readonly stop?: AgentStop;
+  /** How a GUI Agent's last turn ended (`lastTurnOutcome`). */
+  readonly lastTurn?: TurnOutcome;
   /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
   /**
@@ -1842,6 +1845,7 @@ export class Agent {
   private questionValue: QuestionAsk | undefined;
   private limitStopValue: AgentLimitStop | undefined;
   private stopValue: AgentStop | undefined;
+  private lastTurnValue: TurnOutcome | undefined;
   private injectionValue: AgentInjection = NO_INJECTION;
   /**
    * The ids of the actions a person ticked as automatic for this Agent: sent
@@ -1883,7 +1887,12 @@ export class Agent {
   private constructor(
     readonly id: AgentId,
     readonly workspaceId: WorkspaceId,
-    readonly profile: AgentProfile,
+    /**
+     * The profile its CLI runs from. It changes only by a switch of profile
+     * (`switchProfile`): another profile of the same CLI, on the same
+     * session, the Agent, its pane and its conversation kept.
+     */
+    private profileValue: AgentProfile,
     /**
      * How this Agent is shown, fixed when it was launched.
      *
@@ -1892,7 +1901,8 @@ export class Agent {
      * for — which a launch may have turned the other way for this one Agent.
      */
     readonly presentation: AgentPresentation,
-    readonly ordinal: number,
+    /** Its number among its Workspace's Agents of its profile; a switch of profile numbers it again. */
+    private ordinalValue: number,
     nameOverride: string | undefined,
     named: boolean,
     private statusValue: AgentStatus,
@@ -1989,6 +1999,31 @@ export class Agent {
     copy.managedValue = this.managedValue;
     copy.failureValue = this.failureValue;
     return copy;
+  }
+
+  get profile(): AgentProfile {
+    return this.profileValue;
+  }
+
+  get ordinal(): number {
+    return this.ordinalValue;
+  }
+
+  /**
+   * Run from another profile of the same CLI from now on (a switch of
+   * profile: `restart_agent` with a profile), numbered `ordinal` among its
+   * Workspace's Agents of that profile. Another CLI is refused: a session
+   * goes on only under the CLI that keeps it.
+   */
+  switchProfile(profile: AgentProfile, ordinal: number): void {
+    if (profile.kind !== this.profileValue.kind) {
+      throw invalid(DomainErrorCode.InvalidProfile);
+    }
+    if (!Number.isInteger(ordinal) || ordinal === 0) {
+      throw invalid(DomainErrorCode.InvalidOrdinal);
+    }
+    this.profileValue = profile;
+    this.ordinalValue = ordinal;
   }
 
   get displayName(): string {
@@ -2110,6 +2145,16 @@ export class Agent {
   /** Read by main only (the orchestrator, the profile picker): no revision. */
   setStop(stop: AgentStop | undefined): void {
     this.stopValue = stop;
+  }
+
+  /** How its conversation's last turn ended (`lastTurnOutcome`), if one has. */
+  get lastTurn(): TurnOutcome | undefined {
+    return this.lastTurnValue;
+  }
+
+  /** Read by main only (the orchestrator): no revision. */
+  setLastTurn(outcome: TurnOutcome | undefined): void {
+    this.lastTurnValue = outcome;
   }
 
   /** The model and effort its session runs on (`sessionRuns`); GUI only. */

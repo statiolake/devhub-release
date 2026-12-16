@@ -17,6 +17,7 @@ import { shellBridge } from "../window/bridge";
 import { useAgentsPart } from "./AgentsContext";
 import { obstacleSaid } from "../../model/resumeObstacle";
 import { issuePlaceOf } from "../conversation/issueLinks";
+import { Waiting } from "../components/shell/SurfaceState";
 
 /** No Workspace to resolve a bare `#12` against: the Agent has ended. */
 const NO_ISSUES = issuePlaceOf(undefined, []);
@@ -124,6 +125,8 @@ export function EndedConversation({
       setSetting: () => ended(name),
       cliDefaults: () => Promise.resolve(undefined),
       setCliDefault: () => ended(name),
+      profileChoices: () => Promise.resolve([]),
+      switchProfile: () => ended(name),
       openResume: () => undefined,
       openMcp: () => undefined,
       restart: () => ended(name),
@@ -198,9 +201,11 @@ export function EndedConversation({
         />
       ) : (
         <div className="ended-conversation-body">
-          <p className="ended-conversation-note">
-            {read.kind === "reading" ? "会話を読んでいます…" : read.why}
-          </p>
+          {read.kind === "reading" ? (
+            <Waiting label="会話を読み込み中…" late />
+          ) : (
+            <p className="ended-conversation-note">{read.why}</p>
+          )}
           {bar}
         </div>
       )}

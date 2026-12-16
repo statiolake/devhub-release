@@ -108,7 +108,6 @@ export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
 	): Promise<Buffer> => {
 		const answer = await runtime.exec({
 			argv: ["/bin/sh", "-c", script, "sh", ...args],
-			env: await runtime.environment(),
 			deadline: OperationDeadline.in(30_000),
 			cancel: new CancellationToken(),
 			limits: {

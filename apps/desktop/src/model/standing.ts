@@ -36,6 +36,7 @@
  */
 
 import { clockTime } from "./clockTime.js";
+import { DIRECT_TALK } from "./directTalk.js";
 import { formatDevhubLink } from "./devhubLink.js";
 import { taskSubject } from "./subject.js";
 
@@ -137,7 +138,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
     "完了・外すときの後片付けが worktree に残った作業で止まった",
   ),
   gate_overdue: { title: "ゲートが予定を過ぎた", first: "leader", via: "own" },
-  direct_talk: leaderOneOff("マスターとの直接対話が終わった", "event"),
+  direct_talk: leaderOneOff(`マスターとの${DIRECT_TALK}が終わった`, "event"),
   report_withdrawn: leaderOneOff(
     "リーダーの報告を取り下げた (マスターが一括で再確認した、またはメンバーが動き出した)",
     "event",

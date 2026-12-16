@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentWire, AppSnapshot } from "../../ipc/appShell";
 import { AgentPane } from "./AgentPane";
 import { ApiBillingBand } from "./ConversationPane";
+import { holdingAll } from "../model/modelFixture";
 
 vi.mock("./ConversationPane", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./ConversationPane")>();
@@ -85,9 +86,7 @@ describe("the API band", () => {
   it("stays over the conversation between turns, for either reason, and goes once it is off the API", () => {
     const pane = (snap: AppSnapshot) => (
       <AgentPane
-        holds={() => true}
-        snapshot={snap}
-        appearance={undefined}
+        holds={holdingAll(snap)}
         activeKey="agent:gui-1"
         presentation="gui"
       />

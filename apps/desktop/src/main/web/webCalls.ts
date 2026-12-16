@@ -26,7 +26,7 @@
  *   no page host's page: what it is, and what its Agents may do with it.
  */
 
-import { CHANNELS, type BrowserChromeWire } from "../../ipc/contract.js";
+import { CHANNELS } from "../../ipc/contract.js";
 import { CONVERSATION_CHANNELS } from "../../ipc/conversation.js";
 import type { AgentId } from "../../model/domain.js";
 import type { ConversationWork } from "../shell/conversationIpc.js";
@@ -62,6 +62,8 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	sendOrchestratorRequest: CHANNELS.sendOrchestratorRequest,
 	sendOrchestratorInstruction: CHANNELS.sendOrchestratorInstruction,
 	setAgentDirect: CHANNELS.setAgentDirect,
+	endDirectTalk: CHANNELS.endDirectTalk,
+	setAgentAccess: CHANNELS.setAgentAccess,
 	resumeAgent: CHANNELS.resumeAgent,
 	startOrchestrator: CHANNELS.startOrchestrator,
 	restartOrchestrator: CHANNELS.restartOrchestrator,
@@ -104,9 +106,6 @@ const CONVERSATION_CALLS: Readonly<Record<string, string>> = Object.fromEntries(
 		.map(([name, channel]) => [`conversation.${name}`, channel]),
 );
 
-/** A Workspace's browser moved: `{ workspaceId, browser }`. The phone's own push. */
-export const WEB_BROWSER_CHANGED = "web:browser-changed";
-
 /** The pushes a phone's stream carries, by the window's channel. */
 export const WEB_PUSHES: ReadonlySet<string> = new Set([
 	CHANNELS.snapshotChanged,
@@ -117,23 +116,7 @@ export const WEB_PUSHES: ReadonlySet<string> = new Set([
 	CHANNELS.agentActionsChanged,
 	CHANNELS.orchestratorBoardChanged,
 	CHANNELS.themeChanged,
-	WEB_BROWSER_CHANGED,
 ]);
-
-/** A Workspace's browser, as the phone reaches it: by the Workspace. */
-export interface WebBrowserTargets {
-	/** The Workspace's browser as its toolbar draws it, never made by asking (`BrowserHost.chrome`). */
-	browser(workspaceId: string): BrowserChromeWire;
-	/**
-	 * What its Agents may do with it: the tab row's dropdown (`PageHostAction`
-	 * `browser-mode`). `off` is the kill switch (`docs/browser.md`, "On and
-	 * off"): what its Agents are doing with it stops at once.
-	 */
-	browserMode(
-		workspaceId: string,
-		mode: "full" | "secret" | "off",
-	): Promise<void>;
-}
 
 export interface WebCallTargets {
 	/** The window's handler for an invoke channel (`pageIpcHandler`). */
@@ -142,8 +125,6 @@ export interface WebCallTargets {
 	): ((event: never, ...args: unknown[]) => unknown) | undefined;
 	/** The conversations' work, once the Agents are wired. */
 	conversationWork(): ConversationWork | undefined;
-	/** The Workspaces' browsers, once they are there. */
-	browsers(): WebBrowserTargets | undefined;
 	/**
 	 * The escalations a phone's page has an unsent answer for, by its
 	 * stream: held for the person with the window's own
@@ -154,11 +135,6 @@ export interface WebCallTargets {
 	/** What Copy Link (or Copy Markdown Link) copies for a `devhub:` link: copied by the phone, to its own clipboard. */
 	devhubLinkText(link: string, markdown: boolean): string;
 }
-
-/** The browser's calls: each names its Workspace first. */
-const BROWSER_CALLS = new Set(["browser.get", "browser.setMode"]);
-
-const BROWSER_MODES: ReadonlySet<unknown> = new Set(["full", "secret", "off"]);
 
 /** What a phone's request stands for to a handler: no page of the window. */
 const PHONE_EVENT = Object.freeze({ sender: null, senderFrame: null });
@@ -194,7 +170,6 @@ export async function runWebCall(
 			throw new CallRefused(503, "DevHub はまだ起動中です。");
 		return await run(agentId as AgentId, ...rest);
 	}
-	if (BROWSER_CALLS.has(call)) return await browserCall(targets, call, args);
 	if (call === "devhubLinkText") {
 		const [link, markdown] = args;
 		if (typeof link !== "string")
@@ -204,31 +179,10 @@ export async function runWebCall(
 	throw new CallRefused(403, `${call} is not available on the phone.`);
 }
 
-async function browserCall(
-	targets: WebCallTargets,
-	call: string,
-	args: readonly unknown[],
-): Promise<unknown> {
-	const [workspaceId, mode] = args;
-	if (typeof workspaceId !== "string" || workspaceId === "")
-		throw new CallRefused(400, "A browser request names a Workspace.");
-	const browsers = targets.browsers();
-	if (browsers === undefined)
-		throw new CallRefused(503, "DevHub はまだ起動中です。");
-	if (call === "browser.get") return browsers.browser(workspaceId);
-	if (!BROWSER_MODES.has(mode))
-		throw new CallRefused(400, "The browser's mode is full, secret or off.");
-	return await browsers.browserMode(
-		workspaceId,
-		mode as "full" | "secret" | "off",
-	);
-}
-
 /** Every call the page may name, for the doc and the tests. */
 export const WEB_CALLS: readonly string[] = [
 	...Object.keys(CHANNEL_CALLS),
 	...Object.keys(CONVERSATION_CALLS),
-	...BROWSER_CALLS,
 	"setEscalationDrafts",
 	"devhubLinkText",
 	"conversation.attach",

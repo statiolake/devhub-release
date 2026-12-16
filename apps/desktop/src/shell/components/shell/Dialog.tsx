@@ -43,6 +43,7 @@ import { useFloatHost } from "./floatHost";
 import { useInitialFocus } from "../../picker/initialFocus";
 import { isImeComposing } from "../../accessibility/ime";
 import { spokenFailure } from "../../failure";
+import { useKeysOffPanes } from "../../window/keysOffPanes";
 
 export interface DialogAnswer {
   readonly id: string;
@@ -144,6 +145,7 @@ export function Dialog({
   onCancel,
 }: DialogProps) {
   const host = useFloatHost();
+  useKeysOffPanes();
   const headingId = useId();
   const questionId = useId();
   const [text, setText] = useState(field?.initial ?? "");

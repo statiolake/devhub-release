@@ -1,11 +1,16 @@
 /**
  * The screener (`docs/orchestrator.md`, "Screening: the screener, then the
- * leader"): a light model that reads a member's escalation before anyone
- * else, in a session of its own with no history (a `quick_text` step,
- * `main/orchestrator/quickAsk.ts`). It sees only what the escalation
+ * leader"): a session of its own with no history that reads a member's
+ * escalation before anyone else, on `[orchestrator.purposes] screener`'s
+ * profile (unset: `quick_text`'s) as that profile is
+ * (`main/orchestrator/quickAsk.ts`). It sees only what the escalation
  * carries — its kind, title, body, buttons, links and how many files are
  * attached — and judges it by `SCREENER_CRITERIA` (`model/ruleCards.ts`):
- * back to its raiser, straight to the master, or to the leader.
+ * back to its raiser, straight to the master, or to the leader. In the
+ * same reply it summarises the escalation (statiolake/project-items#304):
+ * kept on it (`Escalation.summary`), never shown to the person, it is
+ * what the main leader is told the escalation was when the master
+ * answers it (`OrchestratorService.#sendLeaderCopy`).
  *
  * Pure: the question and the reading of its reply.
  */
@@ -17,6 +22,9 @@ import {
   type ScreenerVerdict,
 } from "./escalations.js";
 import { SCREENER_CARDS, SCREENER_CRITERIA } from "./ruleCards.js";
+
+/** The label of the summary section of the screener's reply. */
+const SUMMARY_LABEL = "要約:";
 
 /** What of an escalation the screener is shown: its own text, nothing else. */
 export type ScreenedText = Pick<
@@ -57,7 +65,7 @@ export function screenerPrompt(
       (verdict) => `- ${verdict}: ${SCREENER_CARDS[verdict].when.ja}。`,
     ),
     "",
-    `答え方: 1 行目に判定の語だけ (${SCREENER_VERDICTS.join(" / ")})。2 行目に理由を日本語で 1 文。ほかには何も書かない。`,
+    `答え方: 1 行目に判定の語だけ (${SCREENER_VERDICTS.join(" / ")})。2 行目に理由を日本語で 1 文。3 行目に「${SUMMARY_LABEL}」とだけ書き、4 行目から 3 行以内でこのエスカレーションの要約を日本語で: マスターに何を決めてほしいか、その拠り所 (効いている事実)、選択肢。要約は判定によらず必ず書く。ほかには何も書かない。`,
     "",
     "--- エスカレーション ---",
     `種類: ${about}`,
@@ -86,19 +94,23 @@ export function screenerPrompt(
   ].join("\n");
 }
 
-/** The screener's reply, read: its verdict and reason, or why it does not read. */
+/** The screener's reply, read: its verdict, reason and summary, or why it does not read. */
 export type ScreenerReply =
   | {
       readonly kind: "verdict";
       readonly verdict: ScreenerVerdict;
       readonly reason: string;
+      /** The escalation, summarised for the main leader (`Escalation.summary`). */
+      readonly summary: string;
     }
   | { readonly kind: "unreadable"; readonly why: string };
 
 /**
  * The reply read: its first line one verdict word (Markdown emphasis,
- * quotes and a trailing colon aside), the rest the reason, one sentence
- * or a few lines joined. Anything else does not read — never guessed.
+ * quotes and a trailing colon aside), then the reason (one sentence or a
+ * few lines joined) up to the line labelled `要約:`, and after that label
+ * the summary. Anything else — no verdict, no reason, no summary — does
+ * not read: never guessed.
  */
 export function screenerReplyOf(reply: string): ScreenerReply {
   const lines = reply
@@ -118,14 +130,46 @@ export function screenerReplyOf(reply: string): ScreenerReply {
       kind: "unreadable",
       why: `スクリーナーの答えの 1 行目が判定 (${SCREENER_VERDICTS.join(" / ")}) でない: ${JSON.stringify(first.slice(0, 80))}`,
     };
-  const reason = rest.join(" ").trim();
+  const label = rest.findIndex((line) => summaryHead(line) !== undefined);
+  const reason = (label === -1 ? rest : rest.slice(0, label)).join(" ").trim();
   if (reason === "")
     return {
       kind: "unreadable",
       why: `スクリーナーが ${word} の理由を書かなかった`,
     };
-  return { kind: "verdict", verdict: word, reason };
+  const summary =
+    label === -1
+      ? ""
+      : [summaryHead(rest[label] ?? "") ?? "", ...rest.slice(label + 1)]
+          .filter((line) => line !== "")
+          .join("\n")
+          .trim();
+  if (summary === "")
+    return {
+      kind: "unreadable",
+      why: "スクリーナーがエスカレーションの要約を書かなかった",
+    };
+  return { kind: "verdict", verdict: word, reason, summary };
+}
+
+/**
+ * A line that opens the summary section (`要約:`, Markdown emphasis or a
+ * heading mark aside): what follows the label on it (maybe nothing), or
+ * `undefined` for any other line.
+ */
+function summaryHead(line: string): string | undefined {
+  const match = /^(?:#+\s*)?[*_]*要約[*_]*\s*[:：][*_]*\s*(.*)$/u.exec(line);
+  return match === null ? undefined : (match[1] ?? "").trim();
 }
 
 /** Who released an escalation the screener sent straight to the master (`Escalation.screened.by`). */
 export const SCREENER_BY = "screener";
+
+/**
+ * The release note of an escalation the screener sent straight to the
+ * master (`Escalation.screened.reason`): its reason is one fact, kept on
+ * the screener's verdict (`Escalation.screener.reason`) — the board, the
+ * CLI and the log read it there.
+ */
+export const SCREENER_RELEASE_NOTE =
+  "スクリーナーの判定による (理由はスクリーナーの判定にある)";

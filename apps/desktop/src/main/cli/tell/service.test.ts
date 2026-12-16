@@ -1,5 +1,6 @@
-import { ResumeRefused } from "../../../model/resumeObstacle.js";
+import { ResumeRefused, obstacleSaid } from "../../../model/resumeObstacle.js";
 import { planFirstMessage } from "../../orchestrator/memberMessages.js";
+import { type TerminalAccess } from "../../../model/terminalModes.js";
 import type { CheckoutAnswer } from "../../shell/git.js";
 import { injected } from "../../../model/injectedTexts.js";
 import { GRANT_HEAD } from "../../../model/orchestratorPermissions.js";
@@ -12,7 +13,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { answerAbout } from "../../orchestrator/events.js";
+import { answerAbout, answeredNext } from "../../orchestrator/events.js";
 import type { StartCommand } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -101,7 +102,7 @@ function observeAll(
 		observeWork(
 			live: readonly LiveTaskAgent[],
 			open: ReadonlySet<string>,
-		): void;
+		): unknown;
 	},
 	live: readonly LiveTaskAgent[],
 ): void {
@@ -252,6 +253,15 @@ class FakeConversation implements TellConversation {
 
 class FakePorts implements TellPorts {
 	calls: string[] = [];
+	/** Each Workspace's terminal access the person chose (`TerminalAccessStore`). */
+	accesses = new Map<string, TerminalAccess>();
+	terminalAccess = {
+		access: (workspaceId: string): TerminalAccess =>
+			this.accesses.get(workspaceId) ?? "text",
+		set: (workspaceId: string, access: TerminalAccess) => {
+			this.accesses.set(workspaceId, access);
+		},
+	};
 	/** No groups unless a test gives some (the group tests use the real service). */
 	group: TellGroupPorts = {
 		ask: () => {
@@ -472,9 +482,15 @@ class FakePorts implements TellPorts {
 					}
 				: { escalation: escalationWire(done.escalation) };
 		},
-		dropTask: (id, mainLeader) => this.service.dropTask(id, mainLeader),
+		dropTask: (id) => this.service.dropTask(id),
 		cleanupTask: (id, discard) => this.service.cleanupTask(id, discard),
 		pickAgent: (taskId, liveOnly) => this.service.pickAgent(taskId, liveOnly),
+		sessionGone: (agentId, session) => {
+			this.service.sessionGone(agentId, session);
+		},
+		folderGone: (agentId, folder, gone) => {
+			this.service.folderGone(agentId, folder, gone);
+		},
 		resumeTarget: (text) => {
 			const found = this.service.resumeTarget(text);
 			return found === undefined
@@ -663,16 +679,6 @@ class FakePorts implements TellPorts {
 	resetAgentName(agentId: string) {
 		this.calls.push(`reset-name ${agentId}`);
 		return Promise.resolve();
-	}
-	/** `[orchestrator.purposes] solver` (the default of the orchestrator's starts). */
-	agentProfileSetting: string | undefined = undefined;
-	orchestratorAgentProfile() {
-		return this.agentProfileSetting;
-	}
-	/** `[orchestrator.purposes]`, each purpose's picked profile. */
-	purposeSetting: Partial<Record<string, string>> = {};
-	orchestratorPurposeProfile(purpose: string) {
-		return this.purposeSetting[purpose];
 	}
 	/** `[orchestrator] plan_first`: the profiles whose members settle their plan first. */
 	planFirstSetting: readonly string[] = [];
@@ -902,6 +908,12 @@ class FakePorts implements TellPorts {
 			? Promise.reject(this.restarted)
 			: Promise.resolve(this.restarted);
 	}
+	switchProfile(agentId: string, profileId: string) {
+		this.calls.push(`switch ${agentId} ${profileId}`);
+		return this.restarted instanceof Error
+			? Promise.reject(this.restarted)
+			: Promise.resolve(this.restarted);
+	}
 	/** The sessions `resumeSession` was asked to go on with, as listed. */
 	resumed: TellPastSession[] = [];
 	/** Each profile's earlier sessions, or why they could not be read. */
@@ -969,9 +981,47 @@ class FakePorts implements TellPorts {
 			];
 		return Promise.resolve("resumed-agent");
 	}
+	/**
+	 * Whether the CLI keeps a session, by id; unset, it does when a listing
+	 * here has it.
+	 */
+	present = new Map<string, boolean>();
+	#listedSession(session: string): TellPastSession | undefined {
+		for (const listed of [...this.past.values(), ...this.pastIn.values()])
+			if (!(listed instanceof Error)) {
+				const found = listed.find((one) => one.id === session);
+				if (found !== undefined) return found;
+			}
+		return undefined;
+	}
+	sessionPresent(
+		folder: string,
+		machine: string,
+		profileId: string,
+		session: string,
+	) {
+		this.calls.push(`present ${machine}:${folder} ${profileId} ${session}`);
+		return Promise.resolve(
+			this.present.get(session) ?? this.#listedSession(session) !== undefined,
+		);
+	}
+	knownSession(_profileId: string, session: string) {
+		const listed = this.#listedSession(session);
+		return {
+			...(listed?.meta === undefined ? {} : { meta: listed.meta }),
+			...(listed?.managed === true ? { managed: true } : {}),
+			...(listed?.model === undefined ? {} : { model: listed.model }),
+			...(listed?.liveAgentId === undefined
+				? {}
+				: { liveAgentId: listed.liveAgentId }),
+		};
+	}
 	/** What is on disk; anything else is absent. */
 	paths = new Map<string, "directory" | "file">();
+	/** How many times the filesystem was asked (`pathKind`). */
+	pathsAsked = 0;
 	pathKind(path: string): Promise<"directory" | "file" | "absent"> {
+		this.pathsAsked += 1;
 		return Promise.resolve(this.paths.get(path) ?? "absent");
 	}
 	/** The worktrees DevHub removed, by folder: the clone each was of. */
@@ -979,11 +1029,6 @@ class FakePorts implements TellPorts {
 	removedWorktree(folder: string) {
 		const clone = this.removed.get(folder);
 		return clone === undefined ? undefined : { clone, worktree: folder };
-	}
-	/** The branches each clone can see, by its root; a clone not here sees none. */
-	cloneBranches = new Map<string, ReadonlySet<string>>();
-	branches(root: string): Promise<ReadonlySet<string>> {
-		return Promise.resolve(this.cloneBranches.get(root) ?? new Set());
 	}
 	/** The pairs `setSessionMeta` kept, by session id. */
 	sessionMeta = new Map<string, Record<string, string>>();
@@ -1112,7 +1157,7 @@ describe("devhub --tell, in the app", () => {
 
 	it("lists workspaces as text and as data", async () => {
 		const { service } = setup();
-		const answer = await service.run({ verb: "workspaces" }, undefined);
+		const answer = await service.run({ verb: "workspace-list" }, undefined);
 		expect(answer.message).toContain(
 			"* w1  app  /src/app  (branch 12-fix, 1 agent)",
 		);
@@ -1124,18 +1169,18 @@ describe("devhub --tell, in the app", () => {
 
 	it("lists agents with their open requests, and filters by workspace", async () => {
 		const { service } = setup();
-		const all = await service.run({ verb: "agents" }, undefined);
+		const all = await service.run({ verb: "agent-list" }, undefined);
 		expect(all.message).toContain(
 			"aaaa1111-0000  Claude 1  claude/gui  working for 0s  2 request(s)  2 new  in app",
 		);
 		expect(all.message).toContain("Shell  shell/tui  idle for 0s  in Scratch");
 		const scratch = await service.run(
-			{ verb: "agents", workspace: "scratch" },
+			{ verb: "agent-list", workspace: "scratch" },
 			undefined,
 		);
 		expect(scratch.message).not.toContain("Claude 1");
 		await expect(
-			service.run({ verb: "agents", workspace: "nope" }, undefined),
+			service.run({ verb: "agent-list", workspace: "nope" }, undefined),
 		).rejects.toThrow(/no open workspace/);
 	});
 
@@ -1170,23 +1215,23 @@ describe("devhub --tell, in the app", () => {
 			}),
 		);
 		const fromBox = await service.run(
-			{ verb: "agents", workspace: "/src/app" },
+			{ verb: "agent-list", workspace: "/src/app" },
 			tellCaller(undefined, "ssh:box"),
 		);
 		expect(fromBox.message).toBe("No agents are running.");
 		const fromHere = await service.run(
-			{ verb: "agents", workspace: "/src/app" },
+			{ verb: "agent-list", workspace: "/src/app" },
 			callerFromOrigin("local\tw1\tnone"),
 		);
 		expect(fromHere.message).toContain("Claude 1");
 		// A caller that cannot say where it is gets every machine's, and
 		// a name that is two of them is refused rather than guessed.
 		await expect(
-			service.run({ verb: "agents", workspace: "/src/app" }, undefined),
+			service.run({ verb: "agent-list", workspace: "/src/app" }, undefined),
 		).rejects.toThrow(/names 2 workspaces/);
 		await expect(
 			service.run(
-				{ verb: "agents", workspace: "/src/app" },
+				{ verb: "agent-list", workspace: "/src/app" },
 				tellCaller(undefined, "ssh:elsewhere"),
 			),
 		).rejects.toThrow(
@@ -1204,9 +1249,9 @@ describe("devhub --tell, in the app", () => {
 			),
 		).rejects.toThrow(
 			[
-				"--workspace is required: app (w1), scratch (scratch-id) (see devhub --tell workspaces)",
-				"--profile is required: claude, codex, cursor (see devhub --tell profiles)",
-				"--gui or --tui is required: --gui, --tui (see devhub --tell profiles)",
+				"--workspace is required: app (w1), scratch (scratch-id) (see devhub --tell workspace list)",
+				"--profile is required: claude, codex, cursor (see devhub --tell profile list)",
+				"--gui or --tui is required: --gui, --tui (see devhub --tell profile list)",
 				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
 			].join("\n"),
 		);
@@ -1221,7 +1266,7 @@ describe("devhub --tell, in the app", () => {
 				coordinator,
 			),
 		).rejects.toThrow(
-			"--gui or --tui is required: claude has --tui, --gui (see devhub --tell profiles)",
+			"--gui or --tui is required: claude has --tui, --gui (see devhub --tell profile list)",
 		);
 		await expect(
 			service.run(
@@ -1344,7 +1389,7 @@ describe("devhub --tell, in the app", () => {
 			"app (w1) is under the orchestrator's management.",
 		);
 		expect(managed.data).toEqual({ workspaceId: "w1", managed: true });
-		const listed = await service.run({ verb: "workspaces" }, undefined);
+		const listed = await service.run({ verb: "workspace-list" }, undefined);
 		expect(listed.message).toContain("managed");
 		await expect(
 			service.run(
@@ -1440,7 +1485,7 @@ describe("devhub --tell, in the app", () => {
 				undefined,
 			),
 		).rejects.toThrow(
-			"there is no agent profile called 'gpt': claude, codex, cursor (see devhub --tell profiles)",
+			"there is no agent profile called 'gpt': claude, codex, cursor (see devhub --tell profile list)",
 		);
 		expect(ports.calls).toEqual([]);
 	});
@@ -1876,7 +1921,7 @@ describe("devhub --tell, in the app", () => {
 	it("lists and runs command-line commands, refusing unknown ones", async () => {
 		const { service, ports } = setup();
 		expect(
-			(await service.run({ verb: "commands" }, undefined)).message,
+			(await service.run({ verb: "command-list" }, undefined)).message,
 		).toContain("next_agent  Navigate: Next agent");
 		await service.run(
 			{ verb: "run", command: "refresh_repositories" },
@@ -2120,6 +2165,46 @@ describe("agent stop and agent restart", () => {
 		expect(answer.message).toBe(
 			"Restarted Claude 1's session (aaaa1111-0000); it was working, and its turn stopped with it.",
 		);
+	});
+
+	it("switch its profile the window's way: the same restart, from the profile (statiolake/project-items#318)", async () => {
+		const { service, ports } = setup();
+		ports.restarted = { busy: true };
+		const answer = await viaSocket(
+			service,
+			["agent", "restart", "aaaa", "--profile", "claude-work"],
+			coordinator,
+		);
+		expect(ports.calls).toEqual(["switch aaaa1111-0000 claude-work"]);
+		expect(answer.message).toBe(
+			"Claude 1 (aaaa1111) をプロファイル claude-work に切り替え、同じ会話を続けている。working だったので、そのターンはここで止まった。",
+		);
+		expect(answer.data).toEqual({
+			agentId: "aaaa1111-0000",
+			restarted: true,
+			profile: "claude-work",
+			busy: true,
+		});
+		// What the window refuses (another CLI's profile) is said as it is.
+		ports.calls.length = 0;
+		ports.restarted = new Error(
+			"この会話は claude のものですが、プロファイル「Codex」は codex を起動します。会話は別の CLI では続けられないため、codex で始めるには新しいエージェントが必要です。claude のプロファイルなら切り替えられます。",
+		);
+		await expect(
+			viaSocket(
+				service,
+				["agent", "restart", "aaaa", "--profile", "codex"],
+				coordinator,
+			),
+		).rejects.toThrow(/新しいエージェントが必要です/u);
+		// Not itself, as a restart.
+		await expect(
+			viaSocket(
+				service,
+				["agent", "restart", "Claude 1", "--profile", "claude-work"],
+				self,
+			),
+		).rejects.toThrow(/cannot restart itself/);
 	});
 
 	it("refuse an agent stopping or restarting itself, before asking the window", async () => {
@@ -2436,7 +2521,7 @@ describe("workspace PR and review facts", () => {
 		const { service } = withFacts();
 		const answer = await viaSocket(
 			service,
-			["--json", "workspaces"],
+			["--json", "workspace", "list"],
 			undefined,
 		);
 		expect(answer.data).toMatchObject({
@@ -2455,11 +2540,11 @@ describe("workspace PR and review facts", () => {
 		);
 	});
 
-	it("are in workspace status, in detail and as the same row", async () => {
+	it("are in workspace show, in detail and as the same row", async () => {
 		const { service } = withFacts();
 		const answer = await viaSocket(
 			service,
-			["workspace", "status", "app"],
+			["workspace", "show", "app"],
 			undefined,
 		);
 		expect(answer.message).toBe(
@@ -2480,7 +2565,7 @@ describe("workspace PR and review facts", () => {
 			agents: ["aaaa1111-0000"],
 			github,
 		});
-		const list = await viaSocket(service, ["workspaces"], undefined);
+		const list = await viaSocket(service, ["workspace", "list"], undefined);
 		expect((list.data as { workspaces: unknown[] }).workspaces[0]).toEqual(
 			answer.data,
 		);
@@ -2811,7 +2896,7 @@ describe("agent wait --all", () => {
 	});
 });
 
-describe("agent status", () => {
+describe("agent show", () => {
 	it("gives one agent's state in one call, with a stable --json shape", async () => {
 		const { service, ports, conversation, advance } = setup();
 		conversation.reported = {
@@ -2835,14 +2920,14 @@ describe("agent status", () => {
 				recacheTokens: 1000,
 			},
 		});
-		await viaSocket(service, ["agents"], coordinator);
+		await viaSocket(service, ["agent", "list"], coordinator);
 		advance(90_000);
 		withAgent(ports, "aaaa1111-0000", { status: "waiting" });
-		await viaSocket(service, ["agents"], coordinator);
+		await viaSocket(service, ["agent", "list"], coordinator);
 		advance(30_000);
 		const answer = await viaSocket(
 			service,
-			["--json", "agent", "status", "aaaa"],
+			["--json", "agent", "show", "aaaa"],
 			coordinator,
 		);
 		expect(answer.data).toEqual({
@@ -2910,7 +2995,7 @@ describe("agent status", () => {
 		conversation.broken = "protocol_mismatch: line 3";
 		const broken = await viaSocket(
 			service,
-			["agent", "status", "aaaa"],
+			["agent", "show", "aaaa"],
 			undefined,
 		);
 		expect(broken.data).toMatchObject({
@@ -2920,7 +3005,7 @@ describe("agent status", () => {
 		expect(broken.message).toContain("failure   broken: protocol_mismatch");
 		const shell = await viaSocket(
 			service,
-			["agent", "status", "Shell"],
+			["agent", "show", "Shell"],
 			undefined,
 		);
 		expect(shell.data).toMatchObject({
@@ -2933,9 +3018,13 @@ describe("agent status", () => {
 		});
 	});
 
-	it("is each row's state in agents --json", async () => {
+	it("is each row's state in agent list --json", async () => {
 		const { service } = setup();
-		const answer = await viaSocket(service, ["--json", "agents"], undefined);
+		const answer = await viaSocket(
+			service,
+			["--json", "agent", "list"],
+			undefined,
+		);
 		const rows = (answer.data as { agents: { id: string; state: unknown }[] })
 			.agents;
 		expect(rows.map((row) => row.id)).toEqual([
@@ -2944,7 +3033,7 @@ describe("agent status", () => {
 			"cccc3333-0000",
 		]);
 		expect(rows[0]!.state).toEqual(
-			(await viaSocket(service, ["agent", "status", "aaaa"], undefined)).data,
+			(await viaSocket(service, ["agent", "show", "aaaa"], undefined)).data,
 		);
 	});
 });
@@ -3137,7 +3226,7 @@ describe("agent read, long entries", () => {
 	});
 });
 
-describe("sessions and agent resume", () => {
+describe("session list and agent resume", () => {
 	function withSessions() {
 		const made = setup();
 		made.advance(10 * 3_600_000);
@@ -3150,14 +3239,14 @@ describe("sessions and agent resume", () => {
 		const { service, ports } = withSessions();
 		const answer = await viaSocket(
 			service,
-			["sessions", "--workspace", "w1", "--limit", "3"],
+			["session", "list", "--workspace", "w1", "--limit", "3"],
 			coordinator,
 		);
 		expect(ports.calls).toEqual(["sessions w1 claude", "sessions w1 codex"]);
 		expect(answer.message.split("\n")).toEqual([
 			'x1dd-0001  codex  1h ago  "Refactor the store"',
 			'c1aa-0001  claude  2h ago  "Fix the login timeout"  branch 12-fix',
-			'c2bb-0002  claude  5h ago  ""  (API)  worktree /src/app-13-api (13-api), gone: checked out again on resume',
+			'c2bb-0002  claude  5h ago  ""  (API)  worktree /src/app-13-api (13-api), gone: made again on resume',
 			"(1 more: --limit)",
 		]);
 		expect(answer.data).toMatchObject({
@@ -3179,21 +3268,21 @@ describe("sessions and agent resume", () => {
 	it("defaults to the caller's workspace, takes one profile, and says what could not be read", async () => {
 		const { service, ports } = withSessions();
 		ports.past.set("codex", new Error("codex is not installed"));
-		const answer = await viaSocket(service, ["sessions"], self);
+		const answer = await viaSocket(service, ["session", "list"], self);
 		expect(ports.calls[0]).toBe("sessions w1 claude");
 		expect(answer.message).toContain(
 			"(codex's sessions could not be read: codex is not installed)",
 		);
 		expect(answer.message).toContain('"Elsewhere"  in /tmp/other  not open');
 		ports.calls = [];
-		await viaSocket(service, ["sessions", "--profile", "claude"], self);
+		await viaSocket(service, ["session", "list", "--profile", "claude"], self);
 		expect(ports.calls).toEqual(["sessions w1 claude"]);
 		await expect(
-			viaSocket(service, ["sessions", "--profile", "nope"], self),
+			viaSocket(service, ["session", "list", "--profile", "nope"], self),
 		).rejects.toThrow(/no agent profile called 'nope'/);
-		await expect(viaSocket(service, ["sessions"], undefined)).rejects.toThrow(
-			/needs --workspace/,
-		);
+		await expect(
+			viaSocket(service, ["session", "list"], undefined),
+		).rejects.toThrow(/needs --workspace/);
 	});
 
 	it("resumes one in a new GUI agent, the picker's way, by id or a prefix", async () => {
@@ -3231,7 +3320,7 @@ describe("sessions and agent resume", () => {
 
 	it("lists a stopped agent's metadata with its session, and filters by it", async () => {
 		const { service } = withMeta();
-		const all = await viaSocket(service, ["sessions"], self);
+		const all = await viaSocket(service, ["session", "list"], self);
 		expect(all.message).toContain(
 			'c1aa-0001  claude  2h ago  "Fix the login timeout"  branch 12-fix  parent=orch-1 issue=12',
 		);
@@ -3252,7 +3341,7 @@ describe("sessions and agent resume", () => {
 		});
 		const one = await viaSocket(
 			service,
-			["sessions", "--meta", "parent=orch-1", "--meta", "issue=12"],
+			["session", "list", "--meta", "parent=orch-1", "--meta", "issue=12"],
 			self,
 		);
 		expect(
@@ -3260,7 +3349,7 @@ describe("sessions and agent resume", () => {
 		).toEqual(["c1aa-0001"]);
 		const two = await viaSocket(
 			service,
-			["sessions", "--meta", "parent=orch-1", "--limit", "1"],
+			["session", "list", "--meta", "parent=orch-1", "--limit", "1"],
 			self,
 		);
 		expect(two.data).toMatchObject({
@@ -3269,7 +3358,7 @@ describe("sessions and agent resume", () => {
 		});
 		const none = await viaSocket(
 			service,
-			["sessions", "--meta", "parent=nobody"],
+			["session", "list", "--meta", "parent=nobody"],
 			self,
 		);
 		expect(none.message).toBe(
@@ -3366,7 +3455,9 @@ describe("sessions and agent resume", () => {
 		expect(
 			parseTellArguments(["session", "meta", "c1aa", "set", "k", "a\u0007"]),
 		).toMatchObject({ kind: "invalid", message: /one line of text/ });
-		expect(parseTellArguments(["sessions", "--meta", "nokey"])).toMatchObject({
+		expect(
+			parseTellArguments(["session", "list", "--meta", "nokey"]),
+		).toMatchObject({
 			kind: "invalid",
 		});
 	});
@@ -3392,7 +3483,7 @@ describe("sessions and agent resume", () => {
 	});
 });
 
-describe("sessions and agent resume beyond the caller's workspace", () => {
+describe("session list and agent resume beyond the caller's workspace", () => {
 	/** w1 at /src/app, w2 at /src/api; sessions of other folders besides. */
 	function withFolders() {
 		const made = setup();
@@ -3454,7 +3545,7 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 		const { service, ports } = withFolders();
 		const other = await viaSocket(
 			service,
-			["sessions", "--workspace", "w2"],
+			["session", "list", "--workspace", "w2"],
 			self,
 		);
 		expect(ports.calls).toEqual(["sessions w2 claude", "sessions w2 codex"]);
@@ -3463,7 +3554,7 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 		ports.calls = [];
 		const folder = await viaSocket(
 			service,
-			["sessions", "--workspace", "/src/tools/"],
+			["session", "list", "--workspace", "/src/tools/"],
 			self,
 		);
 		expect(ports.calls).toEqual([
@@ -3483,11 +3574,15 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 		});
 		// An open folder is its workspace's listing.
 		ports.calls = [];
-		await viaSocket(service, ["sessions", "--workspace", "/src/api"], self);
+		await viaSocket(
+			service,
+			["session", "list", "--workspace", "/src/api"],
+			self,
+		);
 		expect(ports.calls[0]).toBe("sessions w2 claude");
 
 		ports.calls = [];
-		const all = await viaSocket(service, ["sessions", "--all"], self);
+		const all = await viaSocket(service, ["session", "list", "--all"], self);
 		expect(ports.calls).toEqual([
 			"sessions-in everywhere local:/src/app claude",
 			"sessions-in everywhere local:/src/app codex",
@@ -3510,7 +3605,7 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 		});
 		const tagged = await viaSocket(
 			service,
-			["sessions", "--all", "--meta", "parent=orch-1", "--limit", "1"],
+			["session", "list", "--all", "--meta", "parent=orch-1", "--limit", "1"],
 			self,
 		);
 		expect(tagged.data).toMatchObject({
@@ -3519,21 +3614,25 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 		});
 		const none = await viaSocket(
 			service,
-			["sessions", "--workspace", "/src/tools", "--meta", "parent=x"],
+			["session", "list", "--workspace", "/src/tools", "--meta", "parent=x"],
 			self,
 		);
 		expect(none.message).toBe(
 			"No earlier session in /src/tools (not open) carries parent=x.",
 		);
 		await expect(
-			viaSocket(service, ["sessions", "--workspace", "/src/nowhere"], self),
+			viaSocket(
+				service,
+				["session", "list", "--workspace", "/src/nowhere"],
+				self,
+			),
 		).rejects.toThrow(/\/src\/nowhere does not exist on local/);
 		expect(
-			parseTellArguments(["sessions", "--all", "--workspace", "w1"]),
+			parseTellArguments(["session", "list", "--all", "--workspace", "w1"]),
 		).toMatchObject({ kind: "invalid", message: /give one/ });
-		expect(parseTellArguments(["sessions", "--all"])).toMatchObject({
+		expect(parseTellArguments(["session", "list", "--all"])).toMatchObject({
 			kind: "tell",
-			command: { verb: "sessions", all: true, limit: 20 },
+			command: { verb: "session-list", all: true, limit: 20 },
 		});
 		expect(
 			parseTellArguments([
@@ -3641,7 +3740,8 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 		expect(ports.calls).toContain(
 			"resume-in local:/src/tools claude c7aa-0007 worktree /src/tools_15-x (gone)",
 		);
-		// No branch recorded: nothing to check out, and said why.
+		// No branch recorded: made again all the same, on a branch cut anew
+		// (named after its folder, `sessionWorktree.ts`).
 		ports.pastIn.set("everywhere /src/app claude", [
 			{
 				...PAST["claude"]![0]!,
@@ -3651,13 +3751,14 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 				resumableHere: false,
 			},
 		]);
-		await expect(
-			viaSocket(
-				service,
-				["agent", "resume", "c8bb", "--profile", "claude"],
-				self,
-			),
-		).rejects.toThrow(/did not record which branch/);
+		await viaSocket(
+			service,
+			["agent", "resume", "c8bb", "--profile", "claude"],
+			self,
+		);
+		expect(ports.calls.at(-1)).toBe(
+			"resume-in local:/src/api claude c8bb-0008 worktree /src/api_16-y (gone)",
+		);
 	});
 
 	it("refuses a target more than one clone could take, naming them, and resumes with --workspace", async () => {
@@ -3712,6 +3813,47 @@ describe("sessions and agent resume beyond the caller's workspace", () => {
 			"resume-in local:/src/my_app claude c9cc-0009 worktree /src/my_app_17-z (gone)",
 		);
 	});
+
+	it("follows its own guidance: --workspace <clone> resumes a gone worktree's session the clone's listing does not have (#291)", async () => {
+		const { service, ports } = withFolders();
+		ports.paths.set("/src/my", "directory");
+		ports.paths.set("/src/my_app", "directory");
+		// Removed outside DevHub: the clone's listing does not have it, the
+		// listing of every folder does.
+		ports.pastIn.set("everywhere /src/app claude", [
+			{
+				id: "c9cc-0009",
+				title: "Which clone",
+				updatedAt: 1,
+				cwd: "/src/my_app_17-z",
+				branch: "17-z",
+				resumableHere: false,
+			},
+		]);
+		await expect(
+			viaSocket(
+				service,
+				["agent", "resume", "c9cc", "--profile", "claude"],
+				self,
+			),
+		).rejects.toThrow(/--workspace is required/);
+		await viaSocket(
+			service,
+			[
+				"agent",
+				"resume",
+				"c9cc",
+				"--workspace",
+				"/src/my_app",
+				"--profile",
+				"claude",
+			],
+			self,
+		);
+		expect(ports.calls.at(-1)).toBe(
+			"resume-in local:/src/my_app claude c9cc-0009 worktree /src/my_app_17-z (gone)",
+		);
+	});
 });
 
 describe("no command line answers a permission prompt", () => {
@@ -3725,17 +3867,17 @@ describe("no command line answers a permission prompt", () => {
 		["agent", "interrupt", "aaaa"],
 		["agent", "read", "aaaa"],
 		["agent", "requests", "aaaa"],
-		["agent", "status", "aaaa"],
+		["agent", "show", "aaaa"],
 		["agent", "wait", "aaaa", "--timeout", "1"],
 		["agent", "wait", "--any", "--timeout", "1"],
 		["agent", "wait", "--any", "aaaa", "--until", "waiting", "--timeout", "1"],
 		["agent", "wait", "--all", "--timeout", "1"],
 		["agent", "stop", "aaaa"],
 		["agent", "restart", "aaaa"],
-		["sessions", "--workspace", "w1"],
+		["session", "list", "--workspace", "w1"],
 		["agent", "resume", "c1aa-0001", "--workspace", "w1"],
-		["agents"],
-		["commands"],
+		["agent", "list"],
+		["command", "list"],
 		["run", "next_agent"],
 		["focus", "aaaa"],
 		["notify", "allow req-2"],
@@ -4194,8 +4336,8 @@ describe("no --tell call opens a picker", () => {
 		).rejects.toThrow(
 			[
 				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
-				"--profile is required: claude, codex, cursor (see devhub --tell profiles)",
-				"--gui or --tui is required: --gui, --tui (see devhub --tell profiles)",
+				"--profile is required: claude, codex, cursor (see devhub --tell profile list)",
+				"--gui or --tui is required: --gui, --tui (see devhub --tell profile list)",
 				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
 				"--action <id> is required: what the new agent is told first. One of: issue_assignment (Work on the Issue: このIssueを読み、実装をしてください。); review (Review it: Review {{ISSUE_URL}} and leave comments.); none (start the agent and tell it nothing)",
 			].join("\n"),
@@ -4485,14 +4627,14 @@ describe("no --tell call opens a picker", () => {
 				coordinator,
 			),
 		).rejects.toThrow(
-			"--profile is required: session c1aa-0001 is a claude session, and claude, claude-fast all run claude (see devhub --tell profiles)",
+			"--profile is required: session c1aa-0001 is a claude session, and claude, claude-fast all run claude (see devhub --tell profile list)",
 		);
 		expect(ports.calls.filter((call) => call.startsWith("resume"))).toEqual([]);
 	});
 });
 
 describe("profiles and issue actions", () => {
-	it("shows each profile's description, purposes and hidden flag to the orchestrator", async () => {
+	it("shows each profile's description, purposes, hidden flag and whether a member may run on it to the orchestrator", async () => {
 		const { service, ports } = setup();
 		const profiles = ports.profiles.bind(ports);
 		ports.profiles = () => [
@@ -4508,19 +4650,75 @@ describe("profiles and issue actions", () => {
 				purposes: ["quick_text"],
 			},
 		];
-		const answer = await viaSocket(service, ["profiles"], coordinator);
+		const answer = await viaSocket(service, ["profile", "list"], coordinator);
 		expect(answer.message).toContain(
-			"luna  Luna  codex  --tui --gui (window default: GUI)  purpose quick_text  hidden  available\n  cheap text work: summaries, classification",
+			"luna  Luna  codex  --tui --gui (window default: GUI)  purpose quick_text  hidden  available\n  left: not known\n  member: yes\n  cheap text work: summaries, classification",
 		);
+	});
+
+	it("says what each profile's plan has left, and why one cannot start now, beside its strengths (#287)", async () => {
+		const { service, ports } = setup();
+		const profiles = ports.profiles.bind(ports);
+		// The service's clock (`setup`): a reset 2 hours on is said as a time.
+		const now = 0;
+		const reset = now + 2 * 60 * 60_000;
+		ports.profiles = () => [
+			{
+				...profiles()[0]!,
+				description: "careful design and review; slow and costly",
+				left: {
+					kind: "windows",
+					windows: [
+						{ window: "5-hour", percent: 4, resetsAt: reset },
+						{ window: "7-day", percent: 61, resetsAt: null },
+					],
+				},
+				limited: { why: "5-hour 96%", until: reset },
+			},
+			{
+				...profiles()[1]!,
+				description: "fast implementation",
+				left: { kind: "none" },
+			},
+		];
+		const answer = await viaSocket(service, ["profile", "list"], coordinator);
+		const lines = answer.message.split("\n");
+		expect(lines[1]).toMatch(
+			/^ {2}left: 5-hour 4% \(resets \d\d:\d\d\), 7-day 61%; not usable now: 5-hour 96% until \d\d:\d\d$/u,
+		);
+		// At its limit now: no member may start on it until the reset.
+		expect(lines[2]).toMatch(
+			/^ {2}member: no — it is at its limit: 5-hour 96% until \d\d:\d\d$/u,
+		);
+		expect(lines[3]).toBe("  careful design and review; slow and costly");
+		expect(lines[5]).toBe("  left: no plan limits");
+		expect(lines[6]).toBe("  member: yes");
+		expect(lines[7]).toBe("  fast implementation");
+		expect(answer.data).toMatchObject({
+			profiles: [
+				{
+					left: { kind: "windows" },
+					limited: { why: "5-hour 96%" },
+					member: expect.stringContaining("at its limit"),
+				},
+				{ left: { kind: "none" }, member: null },
+			],
+		});
 	});
 
 	it("lists the profiles the agent picker offers, with the default mode and why one cannot start", async () => {
 		const { service, ports } = setup();
-		const answer = await viaSocket(service, ["profiles"], coordinator);
+		const answer = await viaSocket(service, ["profile", "list"], coordinator);
 		expect(answer.message.split("\n")).toEqual([
 			"claude  Claude  claude  --tui --gui (window default: GUI)  available",
+			"  left: not known",
+			"  member: yes",
 			"codex  Codex  codex  --tui --gui (window default: GUI)  available",
+			"  left: not known",
+			"  member: yes",
 			"cursor  Cursor  cursor  --tui (window default: TUI)  unavailable: DevHub could not find cursor-agent on this Mac.",
+			"  left: not known",
+			"  member: no — it runs a cursor CLI, which has no GUI (the orchestrator's side starts GUI agents only)",
 		]);
 		expect(answer.data).toEqual({
 			profiles: [
@@ -4532,6 +4730,7 @@ describe("profiles and issue actions", () => {
 					presentations: ["tui", "gui"],
 					available: true,
 					unavailable: null,
+					member: null,
 				},
 				{
 					id: "codex",
@@ -4541,6 +4740,7 @@ describe("profiles and issue actions", () => {
 					presentations: ["tui", "gui"],
 					available: true,
 					unavailable: null,
+					member: null,
 				},
 				{
 					id: "cursor",
@@ -4550,6 +4750,8 @@ describe("profiles and issue actions", () => {
 					presentations: ["tui"],
 					available: false,
 					unavailable: "DevHub could not find cursor-agent on this Mac.",
+					member:
+						"it runs a cursor CLI, which has no GUI (the orchestrator's side starts GUI agents only)",
 				},
 			],
 		});
@@ -4627,7 +4829,7 @@ describe("agent rename and agent meta", () => {
 		});
 		const filtered = await viaSocket(
 			service,
-			["--json", "agents", "--meta", "ticket=123"],
+			["--json", "agent", "list", "--meta", "ticket=123"],
 			coordinator,
 		);
 		const rows = (
@@ -4640,7 +4842,7 @@ describe("agent rename and agent meta", () => {
 		});
 		const status = await viaSocket(
 			service,
-			["agent", "status", "aaaa"],
+			["agent", "show", "aaaa"],
 			coordinator,
 		);
 		expect(status.message).toContain("meta      role=code reviewer ticket=123");
@@ -4653,7 +4855,7 @@ describe("agent rename and agent meta", () => {
 			(
 				await viaSocket(
 					service,
-					["agents", "--meta", "ticket=123"],
+					["agent", "list", "--meta", "ticket=123"],
 					coordinator,
 				)
 			).message,
@@ -4736,13 +4938,13 @@ describe("agent rename and agent meta", () => {
 		expect(managed.data).toEqual({ agentId: "aaaa1111-0000", managed: true });
 		const status = await viaSocket(
 			service,
-			["agent", "status", "Claude 1"],
+			["agent", "show", "Claude 1"],
 			coordinator,
 		);
 		expect(status.message).toContain(
 			"managed   yes: under the orchestrator's management",
 		);
-		const listed = await viaSocket(service, ["agents"], coordinator);
+		const listed = await viaSocket(service, ["agent", "list"], coordinator);
 		expect(listed.message).toMatch(/aaaa1111-0000 .* managed/u);
 		// Nothing takes it out: there is no such verb.
 		expect(() =>
@@ -5110,21 +5312,21 @@ describe("callers DevHub did not start", () => {
 			tellCaller("local\tw1\taaaa1111-0000", undefined, "me"),
 		).toThrow(/--as is for callers DevHub did not start/u);
 		expect(
-			parseTellArguments(["--as", "claude-desktop", "--json", "agents"]),
+			parseTellArguments(["--as", "claude-desktop", "--json", "agent", "list"]),
 		).toEqual({
 			kind: "tell",
-			command: { verb: "agents" },
+			command: { verb: "agent-list" },
 			json: true,
 			as: "claude-desktop",
 		});
-		expect(parseTellArguments(["--as", "has space", "agents"]).kind).toBe(
-			"invalid",
-		);
+		expect(
+			parseTellArguments(["--as", "has space", "agent", "list"]).kind,
+		).toBe("invalid");
 		// And across the socket: the words go as typed, and the app reads them.
 		const request = parseControlRequest(
 			JSON.stringify({
 				kind: "tell",
-				argv: ["--as", "claude-desktop", "agents"],
+				argv: ["--as", "claude-desktop", "agent", "list"],
 				cwd: "/",
 				home: "/h",
 			}),
@@ -5134,7 +5336,7 @@ describe("callers DevHub did not start", () => {
 			tellFromWords(request.argv, request.cwd, request.home, undefined),
 		).toMatchObject({ kind: "tell", as: "claude-desktop" });
 		expect(
-			tellFromWords(["--as", "a b", "agents"], "/", "/h", undefined),
+			tellFromWords(["--as", "a b", "agent", "list"], "/", "/h", undefined),
 		).toMatchObject({
 			kind: "invalid",
 			message: expect.stringMatching(/--as takes a name/u),
@@ -5417,13 +5619,13 @@ describe("the Orchestrator row from the command line", () => {
 		expect(ports.service.task(1)).toBeUndefined();
 		const shown = await run(["task", "show", "1"]);
 		expect(shown.message).toMatch(
-			/^%1 「移行の作業」 closed: 外す at \S+ \(タスクを外した \(メインリーダーの片付け\)\)\nread only \(in the archive\): its record: 'devhub --tell task show 1'; its log: 'devhub --tell decisions search %1'\n\nas stored when it closed:\n\{/u,
+			/^%1 「移行の作業」 closed: 外す at \S+ \(タスクを外した \(リーダーの片付け\)\)\nread only \(in the archive\): its record: 'devhub --tell task show 1'; its log: 'devhub --tell decisions search %1'\n\nas stored when it closed:\n\{/u,
 		);
 		expect(shown.data).toMatchObject({ kind: "task", id: 1, how: "外す" });
 		await expect(
 			run(["task", "edit", "1", "--title", "別の名前"]),
 		).rejects.toThrow(
-			/^%1 「移行の作業」 closed: 外す at \S+ \(タスクを外した \(メインリーダーの片付け\)\)\. What is closed is read only: nothing changed \(its record: 'devhub --tell task show 1'; its log: 'devhub --tell decisions search %1'\)\. Work that goes on is a new task: 'devhub --tell task new'\.$/u,
+			/^%1 「移行の作業」 closed: 外す at \S+ \(タスクを外した \(リーダーの片付け\)\)\. What is closed is read only: nothing changed \(its record: 'devhub --tell task show 1'; its log: 'devhub --tell decisions search %1'\)\. Work that goes on is a new task: 'devhub --tell task new'\.$/u,
 		);
 		// One that never was is still none; the next number is new.
 		await expect(run(["task", "show", "9"])).rejects.toThrow(/there is no %9/u);
@@ -6532,6 +6734,8 @@ describe("the Orchestrator row from the command line", () => {
 				"withdraw",
 				"gateMetHow",
 				"closed",
+				"sessionGone",
+				"folderGone",
 			].sort(),
 		);
 		// Nothing a tell command can carry reaches an answer.
@@ -6773,8 +6977,11 @@ describe("the Orchestrator row from the command line", () => {
 		// Shown at the next pass (no raiser to wait for).
 		ports.service.observe();
 		await ports.service.answer(1, "a");
+		// The answer, once: the main leader carries it, so no copy besides;
+		// after the words, as DevHub's, what it does with them (#321).
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
 			`!1 「a」\n${answerAbout({ id: 1, title: "仕事" }, 1, "one")}`,
+			answeredNext(1),
 		]);
 		ports.delivered = [];
 		ports.service.request("b");
@@ -7221,10 +7428,10 @@ describe("the orchestrator's workspace, by name", () => {
 		];
 	};
 
-	it('is addressed as "orchestrator" by workspaces, workspace status and agent new', async () => {
+	it('is addressed as "orchestrator" by workspaces, workspace show and agent new', async () => {
 		const { service, ports } = setup();
 		withOrchestrator(ports);
-		const listed = await service.run({ verb: "workspaces" }, undefined);
+		const listed = await service.run({ verb: "workspace-list" }, undefined);
 		expect(listed.message).toContain(
 			"orch-ws  Orchestrator  /Users/me/orchestrator",
 		);
@@ -7233,7 +7440,7 @@ describe("the orchestrator's workspace, by name", () => {
 		});
 		const status = await viaSocket(
 			service,
-			["workspace", "status", "orchestrator"],
+			["workspace", "show", "orchestrator"],
 			undefined,
 		);
 		expect(status.message).toMatch(/^Orchestrator \(orch-ws\)/u);
@@ -7607,7 +7814,15 @@ describe("resuming the agent that did a task's work", () => {
 		withAgent(ports, "aaaa1111-0000", {});
 		// Open now: nothing to resume.
 		const open = await viaSocket(service, ["agent", "resume", "%1"], self);
-		expect(open.message).toMatch(/is open now: nothing to resume/u);
+		expect(open.message).toMatch(/は起動中で、再開するものはない/u);
+		// Its profile changes in place, by the switch; its model through a
+		// stop and a resume (statiolake/project-items#316, #318).
+		expect(open.message).toContain(
+			"プロファイルを替えるには devhub --tell agent restart aaaa1111 --profile <プロファイル>",
+		);
+		expect(open.message).toContain(
+			"モデルを替えるには devhub --tell agent stop aaaa1111 で止めてから、devhub --tell agent resume aaaa1111 --model <モデル> で再開する",
+		);
 		const other = setup();
 		worked(other.ports);
 		other.ports.paths.set("/src/app_128", "directory");
@@ -7853,18 +8068,18 @@ describe("resuming the agent that did a task's work", () => {
 		).toEqual([]);
 	});
 
-	it("shows an agent's model, and whether it is the profile's, in agents and agent status", async () => {
+	it("shows an agent's model, and whether it is the profile's, in agents and agent show", async () => {
 		const { service, ports } = setup();
 		withAgent(ports, "aaaa1111-0000", {
 			model: "haiku",
 			chosenModel: "haiku",
 			profileModel: "opus",
 		});
-		const list = await viaSocket(service, ["agents"], self);
+		const list = await viaSocket(service, ["agent", "list"], self);
 		expect(list.message).toContain("model haiku");
 		const status = await viaSocket(
 			service,
-			["--json", "agent", "status", "aaaa"],
+			["--json", "agent", "show", "aaaa"],
 			self,
 		);
 		expect(status.message).toContain(
@@ -7882,7 +8097,7 @@ describe("resuming the agent that did a task's work", () => {
 		// [agents.claude] model = "opus" put it on the command line; the
 		// profile names none and no --model was given.
 		withAgent(ports, "aaaa1111-0000", { model: "opus" });
-		const status = await viaSocket(service, ["agent", "status", "aaaa"], self);
+		const status = await viaSocket(service, ["agent", "show", "aaaa"], self);
 		expect(status.message).not.toContain("chosen");
 		expect(status.message).toContain(
 			"\nmodel     opus, as its start named it: the profile's then, DevHub's default ([agents] in settings.toml) or the session it resumes (the profile names none now; no --model was given)",
@@ -8208,9 +8423,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		resumableHere: false,
 		worktree: {
 			root: folder,
-			...(branch === undefined
-				? { lost: "branch_unrecorded" as const }
-				: { branch }),
+			...(branch === undefined ? {} : { branch }),
 			present: false,
 		},
 	});
@@ -8231,8 +8444,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			...(branch === undefined ? {} : { branch }),
 			session: "c1aa-0001",
 		};
-		// The clone still sees the branch its worktree was on.
-		ports.cloneBranches.set("/src/app", new Set(["main", "128-fix"]));
 		ports.service.bindTask(task.id, [was.agentId]);
 		observeAll(ports.service, [was]);
 		observeAll(ports.service, []);
@@ -8289,46 +8500,126 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		expect(built.ports.calls.join("\n")).not.toMatch(/resume/);
 	});
 
-	it("says what is in the way of resuming a task's stopped agent, as one typed answer the board and the resume share", async () => {
+	it("says what is in the way of resuming a task's stopped agent from its record alone, as one typed answer the board and the resume share", () => {
 		const agent = {
+			name: "Claude 1",
+			kind: "claude",
+			session: "c1aa-0001",
+			sessionGone: false,
+			folderGone: undefined,
 			folder: "/src/app_128",
 			machine: "local",
-			branch: "128-fix",
 			profileId: "claude",
 		};
 		const { ports, service } = leftIn("/src/app_128", "128-fix");
-		// Its worktree is gone and its branch with it.
-		ports.cloneBranches.clear();
-		expect(await service.taskAgentObstacle(agent)).toEqual({
-			kind: "branch_gone",
-			folder: "/src/app_128",
-			branch: "128-fix",
-		});
-		// The clone still sees the branch: it can be made again.
-		ports.cloneBranches.set("/src/app", new Set(["main", "128-fix"]));
-		expect(await service.taskAgentObstacle(agent)).toBeUndefined();
-		// The folder is there.
-		ports.cloneBranches.clear();
-		ports.paths.set("/src/app_128", "directory");
-		expect(await service.taskAgentObstacle(agent)).toBeUndefined();
+		const asked = ports.calls.length;
+		const pathsAsked = ports.pathsAsked;
+		// Nothing on record: nothing known in the way, whatever is on disk.
+		expect(service.taskAgentObstacle(agent)).toBeUndefined();
 		ports.paths.set("/src/app_128", "file");
-		expect(await service.taskAgentObstacle(agent)).toEqual({
+		expect(service.taskAgentObstacle(agent)).toBeUndefined();
+		// Its folder found a file (at its stop, or by a resume).
+		expect(
+			service.taskAgentObstacle({
+				...agent,
+				folderGone: { kind: "folder_file", folder: "/src/app_128/" },
+			}),
+		).toEqual({ kind: "folder_file", folder: "/src/app_128" });
+		// Found gone with no clone to make it again.
+		const noClone = {
+			...agent,
+			folder: "/elsewhere/proj_128",
+			folderGone: {
+				kind: "clone_unknown",
+				folder: "/elsewhere/proj_128",
+				clones: [],
+			},
+		} as const;
+		expect(service.taskAgentObstacle(noClone)).toEqual({
+			kind: "clone_unknown",
+			folder: "/elsewhere/proj_128",
+			clones: [],
+		});
+		// A record of another folder than the one it ran in says nothing.
+		expect(
+			service.taskAgentObstacle({ ...noClone, folder: "/src/app_128" }),
+		).toBeUndefined();
+		// The clone known now in memory counts: the workspace /src/app is open,
+		// so a worktree of it found gone is made again from it.
+		expect(
+			service.taskAgentObstacle({
+				...agent,
+				folderGone: {
+					kind: "clone_unknown",
+					folder: "/src/app_128",
+					clones: [],
+				},
+			}),
+		).toBeUndefined();
+		// A worktree DevHub removed is on its record, whatever it was named.
+		ports.removed.set("/elsewhere/proj_128", "/src/elsewhere");
+		expect(service.taskAgentObstacle(noClone)).toBeUndefined();
+		ports.removed.delete("/elsewhere/proj_128");
+		expect(
+			service.taskAgentObstacle({ ...agent, profileId: "retired" }),
+		).toEqual({ kind: "profile_gone", profile: "retired" });
+		// Whether the CLI keeps the session is the record's too.
+		ports.present.set("c1aa-0001", false);
+		expect(service.taskAgentObstacle(agent)).toBeUndefined();
+		expect(service.taskAgentObstacle({ ...agent, sessionGone: true })).toEqual({
+			kind: "session_gone",
+			cli: expect.any(String),
+			folder: "/src/app_128",
+		});
+		expect(service.taskAgentObstacle({ ...agent, session: undefined })).toEqual(
+			{ kind: "no_session", agent: "Claude 1" },
+		);
+		// A record from before DevHub kept where it ran.
+		expect(
+			service.taskAgentObstacle({
+				...agent,
+				folder: undefined,
+				profileId: undefined,
+			}),
+		).toEqual({ kind: "place_unknown", agent: "Claude 1" });
+		expect(service.taskAgentObstacle({ ...agent, kind: "cursor" })).toEqual({
+			kind: "cli_unresumable",
+			cli: "cursor",
+		});
+		// Neither the filesystem nor the CLI's store was asked.
+		expect(ports.pathsAsked).toBe(pathsAsked);
+		expect(ports.calls.slice(asked)).toEqual([]);
+	});
+
+	it("asks what a stopped task agent's folder is once, of the filesystem, for its record", async () => {
+		const { ports, service } = leftIn("/src/app_128", "128-fix");
+		// Gone, and its one clone (the open workspace /src/app) makes it again.
+		expect(
+			await service.folderObstacle("/src/app_128", "local"),
+		).toBeUndefined();
+		ports.paths.set("/src/app_128", "directory");
+		expect(
+			await service.folderObstacle("/src/app_128", "local"),
+		).toBeUndefined();
+		ports.paths.set("/src/app_128", "file");
+		expect(await service.folderObstacle("/src/app_128/", "local")).toEqual({
 			kind: "folder_file",
 			folder: "/src/app_128",
 		});
 		expect(
-			await service.taskAgentObstacle({
-				...agent,
-				folder: "/elsewhere/proj_128",
-			}),
+			await service.folderObstacle("/elsewhere/proj_128", "local"),
 		).toEqual({
 			kind: "clone_unknown",
 			folder: "/elsewhere/proj_128",
 			clones: [],
 		});
-		expect(
-			await service.taskAgentObstacle({ ...agent, profileId: "retired" }),
-		).toEqual({ kind: "profile_gone", profile: "retired" });
+		ports.paths.set("/src/my", "directory");
+		ports.paths.set("/src/my_app", "directory");
+		expect(await service.folderObstacle("/src/my_app_128", "local")).toEqual({
+			kind: "clone_unknown",
+			folder: "/src/my_app_128",
+			clones: ["/src/my", "/src/my_app"],
+		});
 	});
 
 	it("carries a stopped agent with something in the way as not resumable, with what, on the board", () => {
@@ -8341,11 +8632,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		expect(member()).toMatchObject({ live: false, resumable: true });
 		expect(member().obstacle).toBeUndefined();
 
-		const obstacle = {
-			kind: "branch_gone",
-			folder: "/src/app_128",
-			branch: "128-fix",
-		} as const;
+		const obstacle = { kind: "profile_gone", profile: "retired" } as const;
 		ports.service.setResumeObstacles(new Map([["dddd4444-0000", obstacle]]));
 		expect(member()).toMatchObject({ resumable: false, obstacle });
 
@@ -8370,16 +8657,9 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		});
 		expect(noClone.message).toMatch(/which no longer exists on local/u);
 
-		const unrecorded = await refusal(leftIn("/src/app_128", undefined));
-		expect(unrecorded).toBeInstanceOf(ResumeRefused);
-		expect(unrecorded.obstacle).toEqual({
-			kind: "branch_unrecorded",
-			folder: "/src/app_128",
-		});
-
-		// The clone lists nothing of it any more: its CLI dropped the session.
+		// Asked by the id, its CLI no longer keeps the session.
 		const dropped = leftIn("/src/app_128", "128-fix");
-		dropped.ports.past.set("claude", []);
+		dropped.ports.present.set("c1aa-0001", false);
 		const gone = await refusal(dropped);
 		expect(gone).toBeInstanceOf(ResumeRefused);
 		expect(gone.obstacle).toMatchObject({
@@ -8387,6 +8667,108 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			folder: "/src/app_128",
 		});
 		expect(gone.message).toMatch(/its CLI no longer has it there/u);
+		// The record says so now: the board's pill stops offering it.
+		expect(
+			dropped.ports.service
+				.tasks()
+				.flatMap((task) => task.agents)
+				.find((one) => one.agentId === "dddd4444-0000")?.sessionGone,
+		).toBe("c1aa-0001");
+	});
+
+	it("refuses agent resume %T of a record without its folder or profile with the obstacle typed, said in Japanese", async () => {
+		// A record written before DevHub kept where its agent ran.
+		const built = leftIn("/src/app_128", "128-fix");
+		const base = built.ports.orchestrator;
+		(built.ports as { orchestrator: TellPorts["orchestrator"] }).orchestrator =
+			{
+				...base,
+				resumeTarget: (text) => {
+					const found = base.resumeTarget?.(text);
+					if (found === undefined) return undefined;
+					const {
+						folder: _folder,
+						machine: _machine,
+						profileId: _profile,
+						...agent
+					} = found.agent;
+					return { ...found, agent };
+				},
+			};
+		const refused = (await resumeTask(built).catch(
+			(error: unknown) => error,
+		)) as ResumeRefused;
+		expect(refused).toBeInstanceOf(ResumeRefused);
+		expect(refused.obstacle).toEqual({
+			kind: "place_unknown",
+			agent: "128 login fix",
+		});
+		expect(obstacleSaid(refused.obstacle)).toMatch(
+			/記録されていないため、会話を続けられません/u,
+		);
+		expect(refused.message).toMatch(/recorded without its folder or profile/u);
+	});
+
+	it("agent resume %T goes on with a session no listing shows: the CLI is asked by its id (#317)", async () => {
+		// Older than the newest a listing offers: no listing has it, and the
+		// CLI still keeps it.
+		const built = leftIn("/src/app_128", "128-fix");
+		built.ports.past.set("claude", []);
+		built.ports.present.set("c1aa-0001", true);
+		await resumeTask(built);
+		expect(built.ports.calls).toContain(
+			"present local:/src/app_128 claude c1aa-0001",
+		);
+		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
+		expect(bound(built.ports, built.task.id)).toContain("resumed-agent");
+	});
+
+	it("agent resume %T tears down a broken row on the session first, then starts it afresh on the id", async () => {
+		const built = leftIn("/src/app_128", "128-fix");
+		built.ports.past.set("claude", [
+			{ ...left("/src/app_128", "128-fix"), liveAgentId: "eeee5555-0000" },
+		]);
+		built.ports.spaces = built.ports.spaces.map((space, at) =>
+			at === 0
+				? {
+						...space,
+						agents: [
+							...space.agents,
+							agent({
+								id: "eeee5555-0000",
+								name: "128 login fix",
+								failure: { code: "conversation_stopped", detail: undefined },
+							}),
+						],
+					}
+				: space,
+		);
+		await resumeTask(built);
+		const stop = built.ports.calls.indexOf("stop eeee5555-0000");
+		const resume = built.ports.calls.indexOf("resume w1 claude c1aa-0001");
+		expect(stop).toBeGreaterThanOrEqual(0);
+		expect(resume).toBeGreaterThan(stop);
+	});
+
+	it("agent resume %T leaves a well row on the session alone, and says it is open", async () => {
+		const built = leftIn("/src/app_128", "128-fix");
+		built.ports.past.set("claude", [
+			{ ...left("/src/app_128", "128-fix"), liveAgentId: "eeee5555-0000" },
+		]);
+		built.ports.spaces = built.ports.spaces.map((space, at) =>
+			at === 0
+				? {
+						...space,
+						agents: [
+							...space.agents,
+							agent({ id: "eeee5555-0000", name: "128 login fix" }),
+						],
+					}
+				: space,
+		);
+		const answer = await resumeTask(built);
+		expect(JSON.stringify(answer)).toContain("alreadyRunning");
+		expect(built.ports.calls.join("\n")).not.toMatch(/^stop |^resume /mu);
 	});
 
 	it("agent resume %T checks the worktree out again when its folder is gone", async () => {
@@ -8406,31 +8788,42 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		expect(bound(built.ports, built.task.id)).toContain("resumed-agent");
 	});
 
-	it("agent resume %T refuses what the board's pill says is in the way, whatever branch the CLI last wrote in the session", async () => {
-		// The task's record says 128-fix, which is gone; the session's own
-		// last line says main, which the clone has checked out. Going by the
-		// session would run it in the clone's main checkout.
+	it("agent resume %T makes a worktree whose branch is gone again: the branch is the record's, cut again where it is gone", async () => {
+		// The task's record says 128-fix, which may be gone; the session's own
+		// last line says main. The worktree is made again on 128-fix
+		// (`resumeFolder` cuts it from the default branch when it is gone),
+		// never resumed in the clone's main checkout.
 		const built = leftIn("/src/app_128", "128-fix");
-		built.ports.cloneBranches.set("/src/app", new Set(["main"]));
 		built.ports.past.set("claude", [left("/src/app_128", "main")]);
-		const pill = await built.service.taskAgentObstacle({
-			folder: "/src/app_128",
-			machine: "local",
+		expect(
+			built.service.taskAgentObstacle({
+				name: "Claude 1",
+				kind: "claude",
+				session: "c1aa-0001",
+				sessionGone: false,
+				folderGone: undefined,
+				folder: "/src/app_128",
+				machine: "local",
+				profileId: "claude",
+			}),
+		).toBeUndefined();
+		await resumeTask(built);
+		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
+		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
+			root: "/src/app_128",
 			branch: "128-fix",
-			profileId: "claude",
+			present: false,
 		});
-		const refused = (await resumeTask(built).catch(
-			(error: unknown) => error,
-		)) as ResumeRefused;
-		expect(refused).toBeInstanceOf(ResumeRefused);
-		expect(refused.obstacle).toEqual(pill);
-		expect(refused.obstacle).toEqual({
-			kind: "branch_gone",
-			folder: "/src/app_128",
-			branch: "128-fix",
+	});
+
+	it("agent resume %T makes a worktree whose session recorded no branch again", async () => {
+		const built = leftIn("/src/app_128", undefined);
+		await resumeTask(built);
+		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
+		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
+			root: "/src/app_128",
+			present: false,
 		});
-		expect(built.ports.calls.some((c) => c.startsWith("resume"))).toBe(false);
-		expect(built.ports.resumed).toEqual([]);
 	});
 
 	it("agent resume %T makes the worktree again on the branch the task's record names, not the one the CLI last wrote", async () => {
@@ -8449,10 +8842,18 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		const built = leftIn("/elsewhere/named", "128-fix");
 		built.ports.removed.set("/elsewhere/named", "/src/app");
 		expect(
-			await built.service.taskAgentObstacle({
+			built.service.taskAgentObstacle({
+				name: "Claude 1",
+				kind: "claude",
+				session: "c1aa-0001",
+				sessionGone: false,
+				folderGone: {
+					kind: "clone_unknown",
+					folder: "/elsewhere/named",
+					clones: [],
+				},
 				folder: "/elsewhere/named",
 				machine: "local",
-				branch: "128-fix",
 				profileId: "claude",
 			}),
 		).toBeUndefined();
@@ -8476,29 +8877,54 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		await expect(resumeTask(many)).rejects.toThrow(
 			/--workspace is required: session c1aa-0001 ran in \/src\/my_app_128, which no longer exists/,
 		);
-		const noBranch = leftIn("/src/app_128", undefined);
-		await expect(resumeTask(noBranch)).rejects.toThrow(
-			/did not record which branch/,
-		);
 		const file = leftIn("/src/app_128", "128-fix");
 		file.ports.paths.set("/src/app_128", "file");
 		await expect(resumeTask(file)).rejects.toThrow(
 			/ran in \/src\/app_128, which is now a file/,
 		);
-		// Its branch was deleted after its worktree was removed: said before
-		// anything is listed or opened.
-		const noBranchLeft = leftIn("/src/app_128", "128-fix");
-		noBranchLeft.ports.cloneBranches.clear();
-		await expect(resumeTask(noBranchLeft)).rejects.toThrow(
-			/cannot be resumed: the worktree \/src\/app_128 no longer exists, and its branch 128-fix is gone too/,
-		);
-		for (const built of [noClone, many, noBranch, noBranchLeft, file]) {
+		for (const built of [noClone, many, file]) {
 			expect(built.ports.calls.some((c) => c.startsWith("resume"))).toBe(false);
 			// A folder that is not there is never asked for its sessions.
 			expect(built.ports.calls.some((c) => c.startsWith("sessions-in"))).toBe(
 				false,
 			);
 		}
+		// What the resume found is the record's now: the board's pill reads it.
+		const recorded = (built: ReturnType<typeof leftIn>) =>
+			built.ports.service
+				.tasks()
+				.flatMap((task) => task.agents)
+				.find((one) => one.agentId === "dddd4444-0000")?.folderGone;
+		expect(recorded(noClone)).toEqual({
+			kind: "clone_unknown",
+			folder: "/elsewhere/proj_128",
+			clones: [],
+		});
+		expect(recorded(many)).toEqual({
+			kind: "clone_unknown",
+			folder: "/src/my_app_128",
+			clones: ["/src/my", "/src/my_app"],
+		});
+		expect(recorded(file)).toEqual({
+			kind: "folder_file",
+			folder: "/src/app_128",
+		});
+	});
+
+	it("agent resume %T drops a folder record the folder no longer bears out", async () => {
+		const built = leftIn("/src/app_128", "128-fix");
+		built.ports.service.folderGone("dddd4444-0000", "/src/app_128", {
+			kind: "folder_file",
+			folder: "/src/app_128",
+		});
+		built.ports.paths.set("/src/app_128", "directory");
+		await resumeTask(built);
+		expect(
+			built.ports.service
+				.tasks()
+				.flatMap((task) => task.agents)
+				.some((one) => one.folderGone !== undefined),
+		).toBe(false);
 	});
 
 	it("a queued start, carried out by DevHub, binds the agent it launched", async () => {
@@ -8521,12 +8947,11 @@ describe("a start with a task is never untasked, not for an instant", () => {
 	});
 });
 
-describe("[orchestrator.purposes]: the profile of the orchestrator's starts", () => {
-	function world(setting: string | undefined) {
+describe("a member's profile: the leader's choice at every start (#287)", () => {
+	function world() {
 		const ports = new FakePorts();
 		ports.conversations.get("aaaa1111-0000")!.pending = [];
 		ports.service.assign("bbbb2222-0000");
-		ports.agentProfileSetting = setting;
 		const service = new TellService(ports, {
 			now: () => 0,
 			sleep: () => Promise.resolve(),
@@ -8544,21 +8969,57 @@ describe("[orchestrator.purposes]: the profile of the orchestrator's starts", ()
 		"worker",
 		...(profile === undefined ? [] : ["--profile", profile]),
 	];
+	/** The fake's profiles, with a description each and `more` after them. */
+	const described = (
+		ports: FakePorts,
+		more: readonly TellProfile[] = [],
+	): void => {
+		const own = ports.profiles();
+		ports.profiles = () => [
+			...own.map((one) => ({
+				...one,
+				description: `${one.id}: good at its own things`,
+			})),
+			...more,
+		];
+	};
 
-	it("is the profile of a start from the orchestrator's side that names none", async () => {
-		const { ports, service } = world("codex");
-		await viaSocket(service, start(), coordinator);
+	it("starts on the profile the leader names", async () => {
+		const { ports, service } = world();
+		await viaSocket(service, start("codex"), coordinator);
 		expect(ports.calls).toContain("create w1 codex gui name worker");
 	});
 
-	it("gives way to an explicit --profile", async () => {
-		const { ports, service } = world("codex");
-		await viaSocket(service, start("claude"), coordinator);
-		expect(ports.calls).toContain("create w1 claude gui name worker");
+	it("refuses a start from the orchestrator's side that names none, listing the profiles a member may run on now with what each is good at and has left", async () => {
+		const { ports, service } = world();
+		described(ports, [
+			{
+				id: "luna-bare",
+				name: "Luna (bare)",
+				kind: "codex",
+				presentation: "gui",
+				presentations: ["gui"],
+				bare: true,
+			},
+		]);
+		const refused = await viaSocket(service, start(), coordinator).then(
+			() => "",
+			(error: unknown) => (error instanceof Error ? error.message : ""),
+		);
+		expect(refused).toMatch(
+			/--profile is required: choose the member's profile yourself, by what each is good and bad at and what its plan has left\. Profiles a member may run on now:/u,
+		);
+		expect(refused).toContain("claude: good at its own things");
+		expect(refused).toContain("codex: good at its own things");
+		expect(refused).toContain("left: not known");
+		// Not one a member cannot run on: no GUI, bare.
+		expect(refused).not.toMatch(/^cursor /mu);
+		expect(refused).not.toMatch(/^luna-bare /mu);
+		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
 	});
 
-	it("is never the person's: their start still names its profile", async () => {
-		const { ports, service } = world("codex");
+	it("never picks one for the person either: their start still names its profile", async () => {
+		const { ports, service } = world();
 		await expect(
 			service.run(
 				{
@@ -8569,83 +9030,60 @@ describe("[orchestrator.purposes]: the profile of the orchestrator's starts", ()
 				},
 				undefined,
 			),
-		).rejects.toThrow(/--profile is required/u);
+		).rejects.toThrow(/--profile is required: claude, codex, cursor/u);
 		expect(ports.calls).toEqual([]);
 	});
 
-	it("absent, a start from the orchestrator's side names its profile, as before", async () => {
-		const { service } = world(undefined);
-		await expect(viaSocket(service, start(), coordinator)).rejects.toThrow(
-			/--profile is required/u,
+	it("refuses a profile at its limit now from the orchestrator's side, saying until when and what else there is; the person's own start is theirs to judge", async () => {
+		const { ports, service } = world();
+		const own = ports.profiles();
+		ports.profiles = () =>
+			own.map((one) =>
+				one.id === "codex"
+					? { ...one, limited: { why: "primary 96%", until: 3_600_000 } }
+					: one,
+			);
+		const refused = await viaSocket(service, start("codex"), coordinator).then(
+			() => "",
+			(error: unknown) => (error instanceof Error ? error.message : ""),
 		);
+		expect(refused).toMatch(
+			/codex cannot run a member now: it is at its limit: primary 96% until \d\d:\d\d\. Choose another/u,
+		);
+		expect(refused).toMatch(/Profiles a member may run on now:\nclaude /u);
+		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
+		await service.run(
+			{
+				verb: "agent-new",
+				workspace: "w1",
+				presentation: "gui",
+				profile: "codex",
+				managed: false,
+			},
+			undefined,
+		);
+		expect(
+			ports.calls.some((one) => one.startsWith("create w1 codex gui")),
+		).toBe(true);
 	});
 
-	it("--purpose starts on the purpose's profile, on agent new and issue assign", async () => {
-		const { ports, service } = world("claude");
-		ports.purposeSetting = { research: "codex", quick_text: "claude" };
-		await viaSocket(
-			service,
-			[...start(), "--purpose", "research"],
-			coordinator,
-		);
-		expect(ports.calls).toContain("create w1 codex gui name worker");
-		ports.calls = [];
-		const task = ports.service.newTask({ title: "T", issue: ASSIGNED_ISSUE });
-		const assign = FULL_ASSIGN.filter(
-			(one, at) =>
-				one !== "--tui" &&
-				!(one === "--profile" || FULL_ASSIGN[at - 1] === "--profile"),
-		).concat(["--gui", "--purpose", "research", "--task", String(task.id)]);
-		await viaSocket(service, assign, coordinator);
-		const assigned = JSON.parse(
-			ports.calls[0]!.slice("assign ".length),
-		) as IssueAssignRequest;
-		expect(assigned.profile).toBe("codex");
-	});
-
-	it("refuses --purpose with --profile, an unknown purpose, and a purpose with no profile", async () => {
-		const { service } = world("claude");
-		await expect(
-			Promise.resolve().then(() =>
-				viaSocket(
-					service,
-					[...start("claude"), "--purpose", "research"],
-					coordinator,
+	it("refuses --purpose and --tier, naming --profile and profile list", async () => {
+		const { service } = world();
+		for (const [flag, value] of [
+			["--purpose", "research"],
+			["--tier", "deep"],
+		] as const)
+			await expect(
+				Promise.resolve().then(() =>
+					viaSocket(service, [...start(), flag, value], coordinator),
 				),
-			),
-		).rejects.toThrow(/--purpose and --profile both choose the profile/u);
-		await expect(
-			Promise.resolve().then(() =>
-				viaSocket(service, [...start(), "--purpose", "fast"], coordinator),
-			),
-		).rejects.toThrow(
-			/--purpose takes quick_text, chore, research, solver, review_light, review_deep/u,
-		);
-		await expect(
-			viaSocket(service, [...start(), "--purpose", "chore"], coordinator),
-		).rejects.toThrow(/--purpose chore has no profile/u);
-		// The handler purposes are DevHub's own, not a worker's.
-		await expect(
-			Promise.resolve().then(() =>
-				viaSocket(
-					service,
-					[...start(), "--purpose", "gate_checker"],
-					coordinator,
-				),
-			),
-		).rejects.toThrow(/--purpose takes quick_text, chore/u);
-		// The old flag says what replaced it.
-		await expect(
-			Promise.resolve().then(() =>
-				viaSocket(service, [...start(), "--tier", "deep"], coordinator),
-			),
-		).rejects.toThrow(
-			/--tier is gone: name the work's purpose with --purpose \(quick_text, chore, research, solver, review_light, review_deep\)/u,
-		);
+			).rejects.toThrow(
+				`${flag} is gone: name the profile with --profile, chosen by what each is good at and what its plan has left (devhub --tell profile list).`,
+			);
 	});
 
 	it("never starts an agent that works on a bare profile: --profile naming one is refused, the person's own start is not", async () => {
-		const { ports, service } = world("claude");
+		const { ports, service } = world();
 		const own = ports.profiles();
 		ports.profiles = () => [
 			...own,
@@ -8661,13 +9099,8 @@ describe("[orchestrator.purposes]: the profile of the orchestrator's starts", ()
 		await expect(
 			viaSocket(service, start("luna-bare"), coordinator),
 		).rejects.toThrow(
-			/luna-bare is a bare profile \(no tools, so no devhub CLI\).*give quick_text a second profile that is not bare/u,
+			/luna-bare cannot run a member now: it is bare \(no tools, so no devhub CLI: a member on it could never report\)/u,
 		);
-		// A purpose that gives one (a port that did not leave it out) is refused too.
-		ports.purposeSetting = { quick_text: "luna-bare" };
-		await expect(
-			viaSocket(service, [...start(), "--purpose", "quick_text"], coordinator),
-		).rejects.toThrow(/luna-bare is a bare profile/u);
 		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
 		// The person's own GUI Agent, for no task, may start on one.
 		await service.run(
@@ -8683,27 +9116,12 @@ describe("[orchestrator.purposes]: the profile of the orchestrator's starts", ()
 		expect(
 			ports.calls.some((one) => one.startsWith("create w1 luna-bare gui")),
 		).toBe(true);
-		// `profiles` says which is bare.
-		const listed = await service.run({ verb: "profiles" }, undefined);
+		// `profile list` says which is bare, and that no member runs on it.
+		const listed = await service.run({ verb: "profile-list" }, undefined);
 		expect(listed.message).toMatch(/^luna-bare .* bare {2}/mu);
-	});
-
-	it("starts a worker by each worker purpose, on review_light and review_deep too", async () => {
-		const { ports, service } = world("claude");
-		ports.purposeSetting = {
-			solver: "claude",
-			review_light: "codex",
-			review_deep: "claude",
-		};
-		for (const [purpose, kind] of [
-			["solver", "claude"],
-			["review_light", "codex"],
-			["review_deep", "claude"],
-		] as const) {
-			ports.calls = [];
-			await viaSocket(service, [...start(), "--purpose", purpose], coordinator);
-			expect(ports.calls).toContain(`create w1 ${kind} gui name worker`);
-		}
+		expect(listed.message).toMatch(
+			/^luna-bare [^\n]*\n {2}left: not known\n {2}member: no — it is bare/mu,
+		);
 	});
 });
 
@@ -9581,7 +9999,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			await expect(
 				viaSocket(service, start(task.id, "nosuch"), coordinator),
 			).rejects.toThrow(
-				/no open workspace is called "nosuch": it is no workspace's id \(or the first four or more characters of one\) or name, and not scratch or orchestrator\. Run 'devhub --tell workspaces' to see them\. A folder's path is accepted too \(absolute, \.\/x, \.\.\/x or ~\/x\)/u,
+				/no open workspace is called "nosuch": it is no workspace's id \(or the first four or more characters of one\) or name, and not scratch or orchestrator\. Run 'devhub --tell workspace list' to see them\. A folder's path is accepted too \(absolute, \.\/x, \.\.\/x or ~\/x\)/u,
 			);
 			await expect(
 				viaSocket(service, start(task.id, "/src/gone"), coordinator),
@@ -9595,7 +10013,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			// A command that acts on an open Workspace says how to open it.
 			await expect(
 				service.run(
-					{ verb: "workspace-status", workspace: "/src/lib" },
+					{ verb: "workspace-show", workspace: "/src/lib" },
 					undefined,
 				),
 			).rejects.toThrow(
@@ -9860,7 +10278,7 @@ describe("the session context: live first, its defaults, its rules and its recor
 		]);
 	});
 
-	it("a member raises unconstrained: a title and a body go to a leader turn's screening; only an empty body is refused", async () => {
+	it("a member raises unconstrained: a title and a body go to the screener; only an empty body is refused", async () => {
 		const { service, ports, a } = world();
 		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
 		const made = await viaSocket(
@@ -9877,14 +10295,14 @@ describe("the session context: live first, its defaults, its rules and its recor
 			],
 			WORKER,
 		);
-		// The task's draft, then a leader turn's screening once shown.
+		// The task's draft, then the screener's reading once shown.
 		expect(made.data).toMatchObject({
 			taskId: a.id,
 			state: "draft",
 			agentId: "aaaa1111-0000",
 		});
 		expect(made.message).toMatch(
-			/A leader turn then screens it from what it says/u,
+			/The screener then reads it from what it says alone/u,
 		);
 		await expect(
 			viaSocket(
@@ -10066,7 +10484,7 @@ describe("the session context: live first, its defaults, its rules and its recor
 			viaSocket(service, ["agent", "read", "aaaa1111-0000"], SCREENER),
 		).rejects.toThrow(/does not read an agent's conversation \(agent-read\)/u);
 		await expect(
-			viaSocket(service, ["agent", "status", "aaaa1111-0000"], SCREENER),
+			viaSocket(service, ["agent", "show", "aaaa1111-0000"], SCREENER),
 		).rejects.toThrow(/does not read an agent's conversation/u);
 		const done = await viaSocket(
 			service,
@@ -10514,7 +10932,7 @@ describe("the verbs that are the person's alone (card for the person, class act)
 		workspaceId: undefined,
 	} as const;
 
-	it("are the secrets, the extensions and DevHub's own debugging", () => {
+	it("are the secrets, the extensions, the files pages may take and DevHub's own debugging", () => {
 		expect([...personActs].sort()).toEqual(
 			[
 				"debug-cpu-profile",
@@ -10522,6 +10940,9 @@ describe("the verbs that are the person's alone (card for the person, class act)
 				"extensions-forget",
 				"extensions-list",
 				"extensions-update",
+				"file-sending",
+				"terminal-access",
+				"perf",
 				"secrets-delete",
 				"secrets-list",
 				"secrets-set",
@@ -10554,6 +10975,24 @@ describe("the verbs that are the person's alone (card for the person, class act)
 		await expect(
 			service.run({ verb: "debug-keys" }, undefined),
 		).resolves.toMatchObject({ message: "keys" });
+	});
+
+	it("terminal-access says and sets a Workspace's terminal access, for the person", async () => {
+		const { service, ports } = setup();
+		await expect(
+			service.run(
+				{ verb: "terminal-access", workspace: "/src/app" },
+				undefined,
+			),
+		).resolves.toMatchObject({
+			message: expect.stringMatching(/terminal access is Text only \(text\)/u),
+		});
+		const set = await service.run(
+			{ verb: "terminal-access", access: "off", workspace: "/src/app" },
+			undefined,
+		);
+		expect(set.data).toMatchObject({ terminalAccess: "off" });
+		expect([...ports.accesses.values()]).toEqual(["off"]);
 	});
 });
 
@@ -10831,7 +11270,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 			isFork: (id: string) => id === "handler-0000",
 		};
 		// A question is the person's own here: a leader raises none. Done and
-		// drop as a fork asks them: the main leader's need no card read.
+		// drop as a fork asks them.
 		const run = (args: string[]) =>
 			viaSocket(
 				service,
@@ -11043,7 +11482,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		expect(ports.service.escalations()).toEqual([]);
 	});
 
-	it("a fork's task drop of a task with an Issue is refused whoever is assigned, and reads no card for it: the refusal is about the task, not a reading", async () => {
+	it("a fork drops a task with an Issue whoever is assigned (#325), and reads no card for it: a drop is about the task, not a reading", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
 		// The card is read while the task is made: the read must not adopt it.
@@ -11052,17 +11491,10 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 			calls.push(url);
 			return Promise.resolve();
 		};
-		for (const read of [
-			() => readElsewhere(ports, 42),
-			() => readBlocked(ports, CARD),
-		]) {
-			read();
-			calls.length = 0;
-			await expect(run(["task", "drop", "1"])).rejects.toThrow(
-				/%1 は外せない: カードがある .*リーダーが外せるのはカードのないタスクだけ/u,
-			);
-			expect(calls).toEqual([]);
-		}
+		readElsewhere(ports, 42);
+		calls.length = 0;
+		expect((await run(["task", "drop", "1"])).message).toMatch(/^Dropped %1/u);
+		expect(calls).toEqual([]);
 	});
 
 	it("reads nothing again for a command that is not refused, nor for a refusal that is not about a card", async () => {
@@ -11183,7 +11615,7 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 	});
 });
 
-describe("the main leader's housekeeping: task drop, never a close without the workflow", () => {
+describe("the leader's housekeeping: task drop, never a close without the workflow", () => {
 	function world() {
 		const { service, ports } = setup();
 		ports.conversations.get("aaaa1111-0000")!.pending = [];
@@ -11196,7 +11628,7 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 	}
 	const fork = callerFromOrigin("local\tscratch\thandler-0000");
 
-	it("drops as the main leader (its subagents share its origin); a fork drops a task with no card; nobody closes without the workflow", async () => {
+	it("drops as the main leader (its subagents share its origin) or a fork, cards or not (#325); nobody closes without the workflow", async () => {
 		const { service, ports } = world();
 		ports.service.newTask({ title: "重複 A" });
 		ports.service.newTask({ title: "重複 B" });
@@ -11236,9 +11668,8 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 		await expect(
 			viaSocket(service, ["task", "done", "3", "--body", BRIEF], coordinator),
 		).rejects.toThrow(/工程がまだ決まらない/u);
-		// A task with a card, whoever is assigned, is the main leader's
-		// housekeeping only; a role claimed in the environment changes
-		// nothing: only the live id counts.
+		// A task with a card, whoever is assigned, is any leader's
+		// housekeeping: a fork drops it as the main leader does (#325).
 		ports.items = [
 			{
 				item: {
@@ -11254,20 +11685,10 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 			},
 		];
 		ports.service.observe();
-		const claimed = tellCaller(
-			"local\tscratch\thandler-0000",
-			undefined,
-			undefined,
-			"role=router",
-		);
-		for (const caller of [fork, claimed])
-			await expect(
-				viaSocket(service, ["task", "drop", "3"], caller),
-			).rejects.toThrow(/%3 は外せない: カードがある/u);
-		expect(ports.service.tasks().map((one) => one.id)).toEqual([3]);
 		expect(
-			(await viaSocket(service, ["task", "drop", "3"], coordinator)).message,
+			(await viaSocket(service, ["task", "drop", "3"], fork)).message,
 		).toMatch(/^Dropped %3/u);
+		expect(ports.service.tasks()).toEqual([]);
 	});
 
 	it("task cleanup — the one command that discards a held cleanup's leftovers — is the leader's or the person's (no agent), never a member's", async () => {
@@ -11365,7 +11786,7 @@ describe("devhub --tell while DevHub quits", () => {
 			"DevHub is quitting: nothing is changed now. Ask again once it is running.",
 		);
 		await expect(
-			service.run({ verb: "workspaces" }, undefined),
+			service.run({ verb: "workspace-list" }, undefined),
 		).resolves.toBeDefined();
 	});
 });

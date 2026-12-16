@@ -17,7 +17,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AppAppearance } from "../ipc/appShell";
 import { defaultAppearance } from "../model/config";
-import { applyMonoFont, installMonoFont } from "./appearance";
+import { applyMonoFont, applyMonoLeading, installMonoFont } from "./appearance";
+import { measureFont } from "./grid/painter";
 import { terminalFontStack } from "./terminal/theme";
 
 // Vitest runs from the package root, and the stylesheets are files, not
@@ -37,9 +38,21 @@ function sources(directory: string, extensions: readonly string[]): string[] {
 const mono = () =>
   document.documentElement.style.getPropertyValue("--font-mono");
 
-function appearance(sequence: number, family: string): AppAppearance {
-  return { sequence, terminalFontFamily: family } as AppAppearance;
+function appearance(
+  sequence: number,
+  family: string,
+  lineHeight = 1,
+): AppAppearance {
+  return {
+    sequence,
+    terminalFontFamily: family,
+    terminalFontSize: 13,
+    terminalLineHeight: lineHeight,
+  } as AppAppearance;
 }
+
+const leading = () =>
+  document.documentElement.style.getPropertyValue("--leading-code");
 
 /** A page's bridge with the appearance on it, pushed by hand. */
 function stubBridge(initial: AppAppearance) {
@@ -136,6 +149,56 @@ describe("the monospace family", () => {
     )) {
       if (path.endsWith(".test.tsx")) continue;
       expect(read(path), path).not.toMatch(/fontFamily\s*:/);
+    }
+  });
+});
+
+describe("the monospace line height (#313)", () => {
+  it("is the terminal's row as a multiple of its size, from terminal_line_height", () => {
+    applyMonoLeading(document.documentElement, {
+      family: "Example Mono",
+      size: 13,
+      lineHeight: 1.5,
+    });
+    const row = measureFont(
+      { family: terminalFontStack("Example Mono"), size: 13, lineHeight: 1.5 },
+      window.devicePixelRatio || 1,
+    );
+    expect(Number(leading())).toBeCloseTo(row.height / 13, 3);
+    const tall = Number(leading());
+    applyMonoLeading(document.documentElement, {
+      family: "Example Mono",
+      size: 13,
+      lineHeight: 1,
+    });
+    expect(Number(leading())).toBeLessThan(tall);
+  });
+
+  it("is read from the appearance and follows every change to it", async () => {
+    const bridge = stubBridge(appearance(1, "Example Mono", 1));
+    const dispose = installMonoFont(document);
+    await expect.poll(leading).not.toBe("");
+    const before = Number(leading());
+    bridge.push(appearance(2, "Example Mono", 1.6));
+    expect(Number(leading())).toBeGreaterThan(before);
+    dispose();
+  });
+
+  it("is declared as the font's line box before a page is told", () => {
+    const tokens = read("src/shell/styles/tokens.css");
+    expect(/\n\s*--leading-code:\s*([^;]+);/.exec(tokens)?.[1]).toBe("normal");
+  });
+
+  it("is what every block of code in a conversation is set at", () => {
+    const css = read("src/shell/conversation/conversation.css").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/font-family:\s*var\(--font-mono\)/.test(body!)) continue;
+      const height = /line-height:\s*([^;]+);/.exec(body!)?.[1];
+      if (height === undefined) continue;
+      expect(height, selector!.trim()).toBe("var(--leading-code)");
     }
   });
 });

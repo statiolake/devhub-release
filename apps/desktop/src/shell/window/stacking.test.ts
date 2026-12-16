@@ -161,3 +161,30 @@ describe("what is over a browser's page", () => {
       expect(selector).toMatch(/title-bar|window-drag-strip/u);
   });
 });
+
+describe("a pane's furniture over its page", () => {
+  // The tree's own UI is drawn in a region under the pages' regions: what
+  // it lays over a pane is at the chrome tier, over whatever the page
+  // draws inside (an extension's page is a raised box, its headings
+  // sticky), whatever the kind.
+  it.each([".pane-edge", ".pane-drop", ".pane-dim", ".pane-handle"])(
+    "%s is at the chrome tier",
+    (selector) => {
+      // Every rule of its own (`.pane-handle` is also in a list above).
+      const css = readFileSync("src/shell/pane/panePage.css", "utf8");
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+      const body = [
+        ...css.matchAll(new RegExp(`\\n${escaped}\\s*\\{[^}]*\\}`, "gu")),
+      ]
+        .map((found) => found[0])
+        .join("\n");
+      expect(body).toMatch(/position:\s*absolute;/u);
+      expect(body).toContain("z-index: var(--z-chrome);");
+    },
+  );
+
+  it("no page draws at the chrome tier or over it but its floats", () => {
+    const page = readFileSync("src/editor/page/extensionPage/page.css", "utf8");
+    expect(page).not.toMatch(/z-index:\s*var\(--z-(chrome|sidebar)\)/u);
+  });
+});

@@ -28,7 +28,8 @@ import {
 import type { LayoutChild, LayoutRect } from "../../model/windowLayout";
 import { PageBoundary } from "../PageBoundary";
 import { useLeave } from "../motion";
-import { regionKey, regionShown, registerRegion } from "./keyboard";
+import { regionShown, registerRegion } from "./keyboard";
+import { regionKey } from "../../model/windowLayout";
 
 function placed(rect: LayoutRect): CSSProperties {
   return {
@@ -75,6 +76,7 @@ export function Region({
     const own = element.current;
     if (visible && own !== null) regionShown(own);
   }, [visible]);
+  useHeldStill(element, visible);
   useLeave(element, leaving);
   const rect = child.rect;
   return (
@@ -113,4 +115,43 @@ export function Region({
       <div className="region-no-drag" aria-hidden="true" />
     </div>
   );
+}
+
+/**
+ * What turns for ever in a region hidden stands still until it is shown.
+ *
+ * A hidden region is skipped (`content-visibility: hidden`, `document.css`),
+ * and what is skipped has its style no longer worked out, so no rule can
+ * stop what was already turning in it: a spinner shown when the region was
+ * hidden (a terminal still connecting, a working Agent's mark in another
+ * Workspace's tabs) kept the document drawing a frame at every refresh of
+ * the screen, its own and every other's work, for as long as the window was
+ * open, while nothing of it was seen. So each animation that repeats without
+ * end is held at a rate of zero while the region is hidden, and set going
+ * again when it is shown. One that ends ends by itself and is left alone:
+ * what waits for its end (a glide, a leaving) still sees it end. A rate,
+ * not `pause()`: a paused CSS animation stops following its
+ * `animation-play-state` (a button's spinner turns only while it is busy).
+ */
+function useHeldStill(
+  element: { readonly current: HTMLElement | null },
+  visible: boolean,
+): void {
+  useLayoutEffect(() => {
+    const own = element.current;
+    if (visible || own === null || typeof own.getAnimations !== "function")
+      return;
+    const held = own
+      .getAnimations({ subtree: true })
+      .filter(
+        (animation) =>
+          animation.playbackRate !== 0 &&
+          animation.effect?.getComputedTiming().iterations === Infinity,
+      )
+      .map((animation) => ({ animation, rate: animation.playbackRate }));
+    for (const { animation } of held) animation.playbackRate = 0;
+    return () => {
+      for (const { animation, rate } of held) animation.playbackRate = rate;
+    };
+  }, [element, visible]);
 }

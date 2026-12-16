@@ -6,7 +6,6 @@ import {
 import { DEFAULT_TERMINAL_MARGIN } from "./config.js";
 import { FILE_SETTINGS, LANGUAGE_FILE_SETTINGS } from "./editorSettings.js";
 import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "./orchestratorPermissions.js";
-import { DEFAULT_SCREENER_MODEL } from "./orchestratorSettings.js";
 import { describeSchema } from "./schema.js";
 import { LANGUAGE_SECTION, type SettingDeclaration } from "./settingLayers.js";
 import { settingsFilesWhere } from "./workspaceSettings.js";
@@ -177,7 +176,8 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "appearance.terminal_font_family",
         type: "string (CSS font family list)",
         default: '"ui-monospace"',
-        means: "The terminals' font.",
+        means:
+          "The terminals' and the Editor's font, and DevHub's monospace text.",
         example: '"JetBrains Mono, ui-monospace"',
         machine: true,
       },
@@ -185,14 +185,15 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "appearance.terminal_font_size",
         type: "number 9-24",
         default: "13",
-        means: "The terminals' font size in px.",
+        means: "The terminals' and the Editor's font size in px.",
         example: "14",
       },
       {
         key: "appearance.terminal_line_height",
         type: "number 1-2",
         default: "1",
-        means: "Line height, as a multiple of the font size.",
+        means:
+          "The line height of DevHub's monospace text — the terminals, the Editor, and code, file previews, diffs and command output in a conversation — as a multiple of the font's own line box.",
         example: "1.2",
       },
       {
@@ -293,6 +294,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means:
           "Programs on SSH hosts may read this Mac's clipboard (docs/clipboard.md).",
         example: "false",
+      },
+      {
+        key: "terminal.agent_access",
+        type: "string",
+        default: '"text"',
+        means:
+          'What Agents may do with a Workspace\'s terminals, as each Workspace starts — a new one, and every one whenever DevHub starts: "full" (type and run without asking), "text" (type text; anything that runs — Return, a control key, a command — asks you first, except in a pane you left to that Agent) or "off" (write nothing). You always type and run anything yourself. Each Workspace may change its own (Full access · Text only · Off in the status bar of its terminals and Agents), for this run (docs/terminal-permission.md).',
+        example: '"full"',
       },
     ],
   },
@@ -440,7 +449,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "string",
         default: '"off"',
         means:
-          'What Agents may do with the built-in browser, as each Workspace starts — a new one, and every one whenever DevHub starts: "full" (every tab, the full-session container, DevHub\'s kept profile, included), "secret" (secret containers 1, 2, 3 … only — the incognito tabs) or "off". You can always open any container yourself. Each Workspace may change its own (Full · Secret Only · Off in the status bar while a browser pane has the keys), for this run.',
+          'What Agents may do with the built-in browser, as each Workspace starts — a new one, and every one whenever DevHub starts: "full" (every tab, the full-session container, DevHub\'s kept profile, included), "secret" (secret containers 1, 2, 3 … only — the incognito tabs) or "off". You can always open any container yourself. Each Workspace may change its own (Full · Secret Only · Off in the status bar of its browser panes and Agents), for this run.',
         example: '"secret"',
       },
     ],
@@ -488,7 +497,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "keybindings[].keys",
         type: "string: a key sequence in Vim notation",
         means:
-          "The keys: `<D-q>N` (⌘Q then N), `<D-[>`, `gd`, `<C-w>n`. One binding per sequence per place: none is a prefix of another.",
+          "The keys: `<D-q>N` (⌘Q then N), `<D-b>`, `gd`, `<C-w>n`. One binding per sequence per place: none is a prefix of another.",
         example: '"<D-q><D-j>"',
       },
       {
@@ -502,7 +511,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "keybindings[].command",
         type: 'string: a command id, or "" to remove the default on these keys there',
         means:
-          "DevHub's (`devhub --tell commands`), `ext:<owner/repo>:<id>`, `user:<id>` (your `commands.ts`), the Editor's `<kind>:<id>`, or `keys`.",
+          "DevHub's (`devhub --tell command list`), `ext:<owner/repo>:<id>`, `user:<id>` (your `commands.ts`), the Editor's `<kind>:<id>`, or `keys`.",
         example: '"show_terminal"',
       },
       {
@@ -780,14 +789,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].hidden",
         type: "boolean (default false)",
         means:
-          "Kept out of the New Agent pickers and menus; [orchestrator.purposes] and the orchestrator can still use it.",
+          "Kept out of the New Agent pickers and menus; [orchestrator.purposes] and the orchestrator can still use it (profile list shows it to the leader choosing a member's profile).",
         example: "true",
       },
       {
         key: "agent_profiles[].description",
         type: "string (at most 300)",
         means:
-          "What work it suits, shown to the orchestrator in devhub --tell profiles.",
+          "What it is good and bad at: what the leader chooses each member's profile by, at every start, beside what its plan has left (devhub --tell profile list, and the refusal of a start that names none, which lists the profiles a member may run on now). Write it for that choice: the work it suits, the work it does poorly.",
         example: '"cheap and fast: mechanical edits, lookups"',
       },
       {
@@ -801,7 +810,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].bare",
         type: 'boolean (kind claude or codex; not with presentation = "tui")',
         means:
-          "Start its sessions bare: GUI only, no tools, a one-line system prompt in place of the CLI's, no settings, CLAUDE.md / AGENTS.md, MCP servers, skills, plugins or hooks, and none of DevHub's own instructions or skills. Model and effort stay the profile's (its args, [agents.<cli>]). For questions that need only words, fastest and cheapest — the quick_text purpose's profile for DevHub's quick questions. Never an agent that works: with no tools it has no devhub CLI and could never report, so a member, a gate checker or a reopened agent picked by purpose skips it (the next profile of the purpose, then its fallbacks), and --profile naming it for a task or from the orchestrator's side is refused. The person's own GUI Agent may start on one. Absent: false.",
+          "Start its sessions bare: GUI only, no tools, a one-line system prompt in place of the CLI's, no settings, CLAUDE.md / AGENTS.md, MCP servers, skills, plugins or hooks, and none of DevHub's own instructions or skills. Model and effort stay the profile's (its args, [agents.<cli>]). For questions that need only words, fastest and cheapest — the quick_text purpose's profile for DevHub's quick questions. Never an agent that works: with no tools it has no devhub CLI and could never report, so the gate checker skips it (as if its list did not name it), profile list marks it member: no, and --profile naming it for a task or from the orchestrator's side is refused. The person's own GUI Agent may start on one. Absent: false.",
         example: "true",
       },
     ],
@@ -953,14 +962,6 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '"high"',
       },
       {
-        key: "orchestrator.screener_model",
-        type: "string",
-        default: JSON.stringify(DEFAULT_SCREENER_MODEL),
-        means:
-          "The screener's --model: the light model that reads each member's escalation first, from its text alone, and sends it back, to the person or to the leader. It runs on the quick_text profile, this model over it when that profile is Claude's (another kind runs its own).",
-        example: '"sonnet"',
-      },
-      {
         key: "orchestrator.env",
         type: "table NAME = string",
         default: "{}",
@@ -972,7 +973,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number 1–100",
         default: "90",
         means:
-          "A provider whose usage window is at or over this percent is skipped by [orchestrator.purposes] until it resets.",
+          "A provider whose usage window is at or over this percent is skipped by [orchestrator.purposes], and a member's start on one of its profiles is refused (profile list: member: no), until it resets.",
         example: "85",
       },
       {
@@ -992,9 +993,9 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.worker_guide",
         type: "string (multi-line)",
         means:
-          "Your policy, in natural language, for choosing each member's purpose or profile: put into the leader's charter; the leader then picks --purpose (or --profile when the guide says so) per agent. Unset: a short built-in default. [orchestrator.purposes] stays the recommended profiles per purpose.",
+          "Your policy, in natural language, for choosing each member's profile: put into the leader's charter, which has the leader choose --profile at every start from each profile's description and what its plan has left (profile list). Unset: a short built-in default.",
         example:
-          '"""\n実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は安いモデルで。\n"""',
+          '"""\n残りが同じくらいなら Claude を優先。設計の判断が要る仕事は説明に「設計」とあるものから。\n"""',
       },
       {
         key: "orchestrator.plan_first",
@@ -1056,55 +1057,27 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: '[orchestrator.purposes] <purpose> = ["<profile id>", …]',
     docs: "docs/orchestrator.md#purposes-orchestratorpurposes",
-    note: 'Each purpose is an ordered list of profile ids (one id is fine too). A new session takes the first usable profile of the purpose\'s list (never a bare one, except for DevHub\'s own quick_text questions), then of each fallback\'s, on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). Every chain ends at solver. These are members\' recommended profiles (plus the gate checker\'s); the leader and its forks run on [orchestrator] model / effort, and orchestrator.worker_guide says in words how the leader picks a member\'s purpose or profile. The old `[orchestrator.tiers]`, `purposes.handler` and `purposes.screener` (the screener runs on quick_text, its model `orchestrator.screener_model`) are refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["quick-bare", "claude-haiku"]  # the quick questions: the bare one; text-only members: claude-haiku\ngate_checker = ["claude-haiku", "codex-mini"]\nchore = ["claude-sonnet", "codex-mini"]\nresearch = ["claude-max"]\nsolver = ["claude-max", "codex-pro"]\nreview_light = ["codex-pro", "claude-sonnet"]\nreview_deep = ["claude-max", "codex-pro"]\n\n[[agent_profiles]]\nid = "quick-bare"\ndisplay_name = "Quick (bare)"\nkind = "claude"\nargs = ["--model", "haiku", "--effort", "low"]  # a small model, low effort\nbare = true\nhidden = true\n```',
+    note: 'The profiles of DevHub\'s own launches, where no leader is there to choose: its quick text steps, the screener and the gate checker. Each purpose is an ordered list of profile ids (one id is fine too); a new session takes the first usable profile of the list (the screener\'s, then quick_text\'s), on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). A member\'s profile is no purpose\'s: the leader chooses it at every start from each profile\'s description and what its plan has left (devhub --tell profile list) and names it with --profile; one that is bare, has no GUI or is at its limit now is refused. The leader and its forks run on [orchestrator] model / effort. A purpose only picks the profile: its model, tools and bare are the profile\'s own. The old `[orchestrator.tiers]`, `purposes.handler` and the members\' purposes (`chore`, `research`, `solver`, `review_light`, `review_deep`) are refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["quick-bare"]  # the quick questions\nscreener = ["quick-bare"]  # the screener; unset: quick_text\'s\ngate_checker = ["claude-haiku", "codex-mini"]\n\n[[agent_profiles]]\nid = "quick-bare"\ndisplay_name = "Quick (bare)"\nkind = "claude"\nargs = ["--model", "haiku", "--effort", "low"]  # a small model, low effort\nbare = true\nhidden = true\n```',
     keys: [
       {
         key: "orchestrator.purposes.quick_text",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "DevHub's short text steps, each a fresh GUI session on this profile (mark it bare = true): picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed; no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), judging a member's long turn for the 10-minute wait audit (unset: no check), and text-only agents (--purpose quick_text). The quick questions take this list's first usable profile, bare or not, and nothing else; a text-only agent skips bare profiles (it needs the devhub CLI to report), so for those agents list a second profile that is not bare: [\"quick-bare\", \"claude-haiku\"]. Falls back to chore, then solver (for those agents). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "DevHub's short text steps, each a fresh GUI session on this profile (mark it bare = true): picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and judging a member's long turn for the 10-minute wait audit (unset: no check). They take this list's first usable profile, bare or not, and nothing else. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.purposes.screener",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "The screener: a fresh GUI session that reads each member's escalation first, from its text alone, and sends it back, to the person or to the leader. It takes this list's first usable profile, bare or not (a one-shot text answer, no devhub CLI), and runs it as the profile is (its own model and args). Unset or none usable: quick_text's list; none there either: the leader screens it alone.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.gate_checker",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind. Falls back to chore, then solver; none: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
-        example: '["claude"]',
-      },
-      {
-        key: "orchestrator.purposes.chore",
-        type: "a GUI profile's id, or a list of them by priority",
-        means:
-          "Agents on a simple, mechanical chore (--purpose chore). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
-        example: '["claude"]',
-      },
-      {
-        key: "orchestrator.purposes.research",
-        type: "a GUI profile's id, or a list of them by priority",
-        means:
-          "Agents that investigate and report, changing no code (--purpose research). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
-        example: '["claude"]',
-      },
-      {
-        key: "orchestrator.purposes.solver",
-        type: "a GUI profile's id, or a list of them by priority",
-        means:
-          "Agents that implement (--purpose solver); also an agent started without --purpose or --profile. The end of every chain; none: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
-        example: '["claude"]',
-      },
-      {
-        key: "orchestrator.purposes.review_light",
-        type: "a GUI profile's id, or a list of them by priority",
-        means:
-          "Agents reviewing a change for plain mistakes (--purpose review_light). Falls back to review_deep, then solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
-        example: '["claude"]',
-      },
-      {
-        key: "orchestrator.purposes.review_deep",
-        type: "a GUI profile's id, or a list of them by priority",
-        means:
-          "Agents reviewing at the level of analysis and design (--purpose review_deep). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind, never a bare profile (it answers with the devhub CLI). Unset: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
     ],

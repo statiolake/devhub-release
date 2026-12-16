@@ -290,7 +290,9 @@ describe("install", () => {
 		const again = { ...env, gh: fakeGh({ "v1.0.0": moved }) };
 		await expect(
 			installExtension(again, "me/sample.devhub", "v1.0.0"),
-		).rejects.toThrow(/タグが移動されました.*forget me\/sample\.devhub/su);
+		).rejects.toThrow(
+			/タグが移動されました.*「me\/sample\.devhub の承認を取り消す」/su,
+		);
 		env.lock.forget("me/sample.devhub");
 		await expect(
 			installExtension(again, "me/sample.devhub", "v1.0.0"),
@@ -729,8 +731,23 @@ describe("the service the settings window asks", () => {
 		expect(extensionMismatch(service.local("me/sample.devhub")!)).toBe(
 			"未許可",
 		);
+		// The command line names each that does not run, with why; one
+		// turned off is not the line's.
+		expect(service.notRunning().map((one) => one.repository)).toEqual([
+			"me/sample.devhub",
+			"me/other.devhub",
+		]);
+		expect(service.notRunning()[0]?.why).toMatch(
+			/ v1\.0\.0 はインストール済みですが、まだ許可されていません$/u,
+		);
+		expect(service.notRunning()[1]?.why).toBe(
+			"me/other.devhub v2.0.0 はインストールされていません",
+		);
 		await service.allow("me/sample.devhub", "v1.0.0");
 		expect(service.mismatched()).toEqual(["me/other.devhub"]);
+		expect(service.notRunning().map((one) => one.repository)).toEqual([
+			"me/other.devhub",
+		]);
 		// The settings name another tag than the one installed.
 		config = {
 			...config,

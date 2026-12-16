@@ -203,8 +203,16 @@ export function featuresProbe(c: EditorController) {
           .map(label),
         focused: label(focused),
         background: el ? getComputedStyle(el).backgroundColor : null,
-        /** The float's edge is its elevation: no line, the shadow. */
-        edge: el ? getComputedStyle(el).borderTopWidth : null,
+        /**
+         * The float's edge is its elevation: no line, the shadow. The line
+         * drawn: a transparent border is its `--space-1` padding (`padMenu`),
+         * no line.
+         */
+        edge: el
+          ? getComputedStyle(el).borderTopColor === "rgba(0, 0, 0, 0)"
+            ? "0px"
+            : getComputedStyle(el).borderTopWidth
+          : null,
         shadow: el ? getComputedStyle(el).boxShadow : null,
         selected: focused ? getComputedStyle(focused).backgroundColor : null,
         cursor: focused ? getComputedStyle(focused).cursor : null,

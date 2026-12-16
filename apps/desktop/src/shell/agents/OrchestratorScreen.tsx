@@ -87,9 +87,15 @@ import { barFoot } from "./revealNode";
 import { popoverView } from "../../model/orchestratorView";
 import { obstacleSaid } from "../../model/resumeObstacle";
 import {
+  DIRECT_TALK,
+  DIRECT_TALK_END,
+  DIRECT_TALK_STATE,
+} from "../../model/directTalk";
+import {
   QUEUED_TITLE,
   QUEUED_WORDS,
   TASK_STATE_DISPLAY_WORDS,
+  cardsUnreadWords,
   taskStateDisplayWords,
 } from "../../model/taskState";
 import { findUrls } from "../../model/urlText";
@@ -120,20 +126,27 @@ import {
 } from "./planGraph";
 import { useGraphPriorityDrag } from "./graphPriorityDrag";
 import { memory, releaseOrchestratorMemory } from "./orchestratorMemory";
+import { displayKeys } from "../../model/keyNotation";
 
 export { span };
 
-/** The clock the ages are drawn against, ticking every half minute. */
-function useNow(): number {
+/**
+ * The clock the ages are drawn against, ticking every half minute while the
+ * board is shown, and read again the moment it is shown: a board kept but
+ * hidden draws no age, so its clock stands.
+ */
+function useNow(shown: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!shown) return;
+    setNow(Date.now());
     const timer = setInterval(() => {
       setNow(Date.now());
     }, 30_000);
     return () => {
       clearInterval(timer);
     };
-  }, []);
+  }, [shown]);
   return now;
 }
 
@@ -149,8 +162,11 @@ export { NAV_MS } from "./navStack";
  */
 export function OrchestratorBoard({
   snapshot,
+  shown = true,
 }: {
   readonly snapshot: AppSnapshot;
+  /** False while its pane is kept but not on screen. */
+  readonly shown?: boolean;
 }) {
   const board = useAgentsPart("board");
   const reportFailure = useAgentsPart("reportFailure");
@@ -207,6 +223,7 @@ export function OrchestratorBoard({
           pane={section}
           snapshot={snapshot}
           workspaces={snapshot.workspaces}
+          onScreen={shown}
         />
       </OpenEnded.Provider>
       {ended === undefined ? null : (
@@ -466,7 +483,7 @@ function TaskEntries({
             ? {}
             : {
                 "aria-keyshortcuts": offer.entry.key,
-                title: `${offer.entry.title} (${offer.entry.key})`,
+                title: `${offer.entry.title} (${displayKeys(offer.entry.key)})`,
               })}
           onClick={() => {
             runTaskOffer(task, offer, reportFailure);
@@ -668,16 +685,19 @@ function StackPage({
   pane,
   snapshot,
   workspaces: drawnWorkspaces,
+  onScreen,
 }: {
   readonly pane: RefObject<HTMLElement | null>;
   readonly snapshot: AppSnapshot;
   readonly workspaces: AppSnapshot["workspaces"];
+  /** False while the board is kept but not on screen. */
+  readonly onScreen: boolean;
 }) {
   const board = useAgentsPart("board");
   const dispatch = useAgentsPart("dispatch");
   const workspaces = useSameShape(drawnWorkspaces);
   const taskCommands = useSameShape(snapshot.taskCommands ?? NO_TASK_COMMANDS);
-  const now = useNow();
+  const now = useNow(onScreen);
   const under = useRef<HTMLDivElement>(null);
   const all = useMemo(
     () => [...board.answer, ...board.inProgress, ...board.waiting],
@@ -1932,7 +1952,6 @@ function GraphPopover({
             data-kind="quiet"
             data-size="small"
             onClick={back.go}
-            title="戻る (Alt+Left)"
           >
             ‹ 戻る
             {back.to === undefined ? "" : `: ${back.to.label}`}
@@ -2054,6 +2073,20 @@ function GateDetails({
       {/* Who satisfies it, and for one DevHub cannot check itself, when it
           was last checked and when it will be next: said as words. */}
       <p className="orchestrator-popover-line">担当: {gate.by}</p>
+      {/* A command that ran and did not meet it: when, and why. */}
+      {gate.conditions.flatMap((one) =>
+        one.unmet === undefined
+          ? []
+          : [
+              <p
+                key={`unmet:${one.words}`}
+                className="orchestrator-popover-line"
+                data-unmet=""
+              >
+                {`${one.short} — ${clockText(one.unmet.at)} の実行では満たされていない: ${one.unmet.words}`}
+              </p>,
+            ],
+      )}
       {gate.check === undefined ? null : (
         <p className="orchestrator-popover-line" data-check="">
           {gate.check.lastAt === undefined
@@ -2348,34 +2381,6 @@ function noAnswer(): void {
 }
 
 /**
- * The escalations a member wrote that the leader's screening turn
- * released to the person (`escalation screen … release`): that the
- * leader's screening passed them, and why, so the person sees they were
- * screened first.
- */
-export function PassedByScreening({ task }: { readonly task: TaskWire }) {
-  const passed = task.escalations.filter(
-    (one) => one.screened !== undefined && one.state !== "withdrawn",
-  );
-  if (passed.length === 0) return null;
-  return (
-    <ul
-      className="orchestrator-answered-for-you"
-      aria-label="リーダーの審査からあなたに回された質問"
-    >
-      {passed.map((one) => (
-        <li key={one.id} data-screened-by={one.screened!.by}>
-          <strong>リーダーの審査からあなたに回された</strong>: “{one.title}”{" "}
-          <span className="orchestrator-card-id">!{one.id}</span>
-          <br />
-          あなたに回された理由: {one.screened!.reason}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/**
  * What a question was raised in, as DevHub recorded it: a small line — for
  * a member's, the screener's verdict and its reason
  * (`docs/orchestrator.md`, "Screening: the screener, then the leader").
@@ -2416,9 +2421,11 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
 
 /**
  * The person talks with a task's agent directly (`TaskAgentWire.directTalk`):
- * said beside its pill, with the end of it — the same act as the switch on
- * its conversation's banner (`OrchestratorService.setDirectTalk` off), after
- * which the held deliveries go and the leader catches up (`direct_talk`).
+ * said beside its pill, with the end of it — the switch on its conversation's
+ * status bar turned off (`OrchestratorService.setDirectTalk`), after which
+ * the held deliveries go and the leader catches up (`direct_talk`). Unlike
+ * the switch, it does not send the composer's words, which are not in view
+ * here: they stay, and main says so in a notice (`endDirectTalk`).
  */
 function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
   const reportFailure = useAgentsPart("reportFailure");
@@ -2431,11 +2438,11 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
       disabled={ending}
       data-busy={ending ? "" : undefined}
       aria-busy={ending || undefined}
-      title={`${agent.name} と直接対話中: Orchestrator からの配信を保留中。`}
+      title={`${agent.name} と${DIRECT_TALK_STATE}: Orchestrator からの指示を保留中。終了しても入力欄の文は送らない。`}
       onClick={() => {
         setEnding(true);
         shellBridge()
-          .setAgentDirect(agent.agentId, false)
+          .endDirectTalk(agent.agentId)
           .catch((error: unknown) => {
             reportFailure(error);
           })
@@ -2444,7 +2451,7 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
           });
       }}
     >
-      <BusyGlyph>直接対話を終了</BusyGlyph>
+      <BusyGlyph>{DIRECT_TALK_END}</BusyGlyph>
     </button>
   );
 }
@@ -2504,7 +2511,7 @@ function AgentPill({
       status={agent.status as AgentStatus | undefined}
       title={`${
         agent.live
-          ? `${agent.name} を表示 — 直接対話する`
+          ? `${agent.name} を表示 — ${DIRECT_TALK}する`
           : agent.resumable
             ? `${agent.name} は停止中: 会話を表示 — 再開できる`
             : agent.obstacle !== undefined
@@ -2856,6 +2863,17 @@ const TaskView = memo(function TaskView({
           />
           {task.queued === true ? <QueuedMark /> : null}
         </div>
+        {/* Its cards not read: why, never a bare 読込中 that does not move
+            (statiolake/project-items#305). */}
+        {task.plan.place?.kind === "unread" &&
+        task.plan.place.why.kind !== "reading" ? (
+          <p
+            className="orchestrator-reading-stale"
+            data-unread={task.plan.place.why.kind}
+          >
+            {cardsUnreadWords(task.plan.place.why)}
+          </p>
+        ) : null}
         {task.trustWait === undefined ? null : (
           <p className="orchestrator-reading-stale" data-trust-wait>
             開始は {task.trustWait} についての信頼の回答待ち

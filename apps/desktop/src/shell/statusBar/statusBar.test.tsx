@@ -19,6 +19,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fitted, ordered, StatusBar } from "./StatusBar";
 import { hintParts, installLinkHint, linkDestination } from "./linkHint";
+import { browserModeItem, terminalAccessItem } from "./agentAccess";
+import { fileSendingStatus } from "../pageHost/BrowserPage";
 import {
   clearStatus,
   registerStatus,
@@ -167,6 +169,81 @@ describe("the status bar", () => {
     expect(choose).not.toHaveBeenCalled();
     fireEvent.click(fast!);
     expect(choose).toHaveBeenCalledExactlyOnceWith("fast");
+  });
+
+  it("draws the file sending as one popup led by what it is of, its labels saying what happens (#310)", () => {
+    const send = vi.fn();
+    registerStatus("p", [fileSendingStatus("ask", send)]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    const item = document.querySelector('[data-item="browser.file-sending"]')!;
+    expect(item).toHaveClass("status-bar-popup");
+    expect(item).toHaveTextContent("ファイル送信");
+    expect(item.querySelector(".mac-segmented")).toBeNull();
+    const select = item.querySelector<HTMLSelectElement>("select.mac-popup")!;
+    expect(select.value).toBe("ask");
+    expect([...select.options].map((one) => one.textContent)).toEqual([
+      "送る前に確かめる",
+      "確かめずに送る",
+    ]);
+    fireEvent.change(select, { target: { value: "agent" } });
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      kind: "browser-file-sending",
+      sending: "agent",
+    });
+  });
+
+  it("offers the terminals' and the browser's choices in one order, the most an Agent may do first (#309)", () => {
+    registerStatus("p", [
+      terminalAccessItem("text", () => undefined, 1),
+      browserModeItem("off", () => undefined, 2),
+    ]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    const labels = (name: RegExp) =>
+      [
+        ...screen
+          .getByRole("radiogroup", { name })
+          .querySelectorAll("[aria-checked]"),
+      ].map((one) => one.textContent);
+    expect(labels(/ターミナルでエージェントができること/u)).toEqual([
+      "Full access",
+      "Text only",
+      "Off",
+    ]);
+    expect(labels(/ブラウザでエージェントができること/u)).toEqual([
+      "Full",
+      "Secret Only",
+      "Off",
+    ]);
+  });
+
+  it("leads a set with its glyph when the item carries one, so two sets read apart", () => {
+    registerStatus("p", [
+      terminalAccessItem("text", () => undefined, 1),
+      browserModeItem("off", () => undefined, 2),
+    ]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    const sets = [...document.querySelectorAll(".status-bar-set")];
+    expect(sets).toHaveLength(2);
+    for (const set of sets) {
+      expect(
+        set.querySelector(".status-bar-icon svg, .status-bar-icon *"),
+      ).not.toBeNull();
+      expect(set.querySelector(".mac-segmented")).not.toBeNull();
+    }
+    expect(
+      screen
+        .getByRole("radiogroup", {
+          name: /ターミナルでエージェントができること/u,
+        })
+        .querySelector('[aria-checked="true"]'),
+    ).toHaveTextContent("Text only");
+    expect(
+      screen
+        .getByRole("radiogroup", {
+          name: /ブラウザでエージェントができること/u,
+        })
+        .querySelector('[aria-checked="true"]'),
+    ).toHaveTextContent("Off");
   });
 
   it("an item with no command is not pressable; Escape gives the keys back", () => {

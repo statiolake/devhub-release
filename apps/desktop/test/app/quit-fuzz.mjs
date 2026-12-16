@@ -236,8 +236,21 @@ async function startWork(scenario, app, paths, next) {
       // The quit's delay counts from the burst running (`inFlight.ready`): a
       // quit before it, while DevHub still makes the terminal, has nothing
       // of the terminal's under way to prove anything about (seeds 289, 412).
-      inFlight.push(cliAsync(app, [paths.workspaceA], paths.workspaceA));
+      // The Workspace starts with nothing: its terminal, as the person
+      // starts one, once it is open.
+      const opened = cliAsync(app, [paths.workspaceA], paths.workspaceA);
+      inFlight.push(opened);
+      inFlight.push(
+        opened.then(() =>
+          cliAsync(
+            app,
+            ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+            paths.workspaceA,
+          ),
+        ),
+      );
       const burst = (async () => {
+        await opened;
         for (let i = 0; i < 60; i++) {
           // The Workspace's terminal: a window of the PTY session, of kind
           // terminal (an Agent's are its others).

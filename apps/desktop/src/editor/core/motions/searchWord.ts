@@ -116,7 +116,7 @@ function startFor(ctx: MotionContext, head: Pos, word: Word): Pos {
 
 /**
  * The `count`th match of `pattern` from `from`, as `n` finds it (`editor.wrap_scan`,
- * `editor.ignore_case`; the messages of a wrap or a miss); `undefined` (with the
+ * `editor.ignore_case`; the message of a miss); `undefined` (with the
  * error) when there is none.
  */
 export function searchCount(
@@ -147,13 +147,8 @@ export function searchCount(
         );
       return undefined;
     }
-    if (found.wrapped) {
-      ctx.message(
-        backwards
-          ? "上まで検索したので下に戻ります"
-          : "下まで検索したので上に戻ります",
-      );
-    }
+    // Going round says nothing: the status bar's count (`3/17`) says
+    // where the match is (`actions/highlight.ts`, `activeSearchCount`).
     at = found.match.start;
   }
   return at;

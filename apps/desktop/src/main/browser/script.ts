@@ -28,7 +28,7 @@ import { Worker } from "node:worker_threads";
 import { NotTheAgentsTurn } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
 import type { BrowserDriver, DriverAnswer, DriverCaller } from "./driver.js";
-import { agentNavigable } from "./policy.js";
+import { agentNavigable, notNavigableMessage } from "./policy.js";
 import { API_SOURCE, WORKER_SOURCE } from "./scriptWorker.js";
 import type { BrowserTab, WorkspaceBrowser } from "./types.js";
 
@@ -523,7 +523,7 @@ class ScriptHost implements ScriptPort {
 				async () => {
 					// Stopped while it waited for the person: nothing more is done.
 					if (this.stopped !== undefined) throw new Error(this.stopped);
-					this.browser.setActor(tab, this.caller.agentName);
+					this.browser.touch(tab, this.caller.agentId);
 					return run();
 				},
 			);
@@ -552,9 +552,7 @@ class ScriptHost implements ScriptPort {
 			case "newTab": {
 				const url = String(args["url"]);
 				if (!agentNavigable(url))
-					throw new Error(
-						`browser.newTab: ${url} is not a page an agent may open: http(s) and about:blank only.`,
-					);
+					throw new Error(`browser.newTab: ${notNavigableMessage(url)}`);
 				const shut = this.gate();
 				if (shut !== undefined) throw new NotTheAgentsTurn(shut);
 				await this.browser.control.held("opening a tab", async () => {
@@ -567,8 +565,8 @@ class ScriptHost implements ScriptPort {
 					...(typeof args["container"] === "string"
 						? { named: args["container"] }
 						: {}),
-					actor: this.caller.agentName,
 				});
+				this.browser.touch(tab, this.caller.agentId);
 				this.browser.audit.record({
 					agentId: this.caller.agentId,
 					road: "script",
@@ -635,9 +633,7 @@ class ScriptHost implements ScriptPort {
 			case "reload": {
 				const url = op === "goto" ? String(args["url"]) : tab.contents.getURL();
 				if (op === "goto" && !agentNavigable(url))
-					throw new Error(
-						`page.goto: ${url} is not a page an agent may open: http(s) and about:blank only.`,
-					);
+					throw new Error(`page.goto: ${notNavigableMessage(url)}`);
 				return this.act(tab, op, url, undefined, async () => {
 					const until = String(args["waitUntil"] ?? "load");
 					if (!["load", "domcontentloaded", "commit"].includes(until))

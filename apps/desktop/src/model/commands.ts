@@ -58,13 +58,15 @@
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
  * | (command line only)         | `toggle_browser_agents`   |
  * | (command line only)         | `toggle_browser_file_sending` |
+ * | (command line only)         | `toggle_terminal_agents`  |
+ * | (command line only)         | `terminal_access_full` / `_text` / `_off` |
  * | (command line only)         | `browser_pick_element`    |
  * | `Cmd+Q E`                   | `focus_editor`            |
  * | (command line only)         | `focus_sidebar`           |
  * | (command line only)         | `focus_status_bar`        |
  * | `Cmd+Q Cmd+S`               | `resume_picker`           |
- * | `Cmd+Q Shift+B`             | `toggle_sidebar`          |
- * | `Cmd+Q B`                   | `toggle_file_tree`        |
+ * | `Cmd+Q B`                   | `toggle_sidebar`          |
+ * | `Cmd+B` (in the Editor)     | `toggle_file_tree`        |
  * | `Cmd+Q F`                   | `add_workspace`           |
  * | `Cmd+Q Shift+A`             | `add_agent`               |
  * | `Cmd+Q I`                   | `open_issue_picker`       |
@@ -146,10 +148,10 @@
  * chord with nothing to act on.
  *
  * **`Cmd+Q ,` and `Cmd+Q .` are Back and Forward.** The keys under `<` and
- * `>`; `h` and `l` go to the pane that way. `Cmd+[` and `Cmd+]` still work
- * unprefixed on DevHub's own pages (`main/shell/historyKeys.ts`), but over a
- * workbench the brackets belong to VS Code, so the chords are what reach
- * history from there; being letters after the prefix they take nothing from it.
+ * `>`; `h` and `l` go to the pane that way. They have no key without the
+ * prefix: a key of DevHub's that is not the page's own is always after the
+ * prefix, so every key without it is the page's (`docs/keybindings.md`,
+ * "Only the prefix"; `commands.test.ts` holds the defaults to it).
  *
  * **`Cmd+Q G` is the same list as a picker.** Stepping is for the neighbour;
  * the picker is for the one you can name. It is the ordinary picker component,
@@ -228,7 +230,7 @@
  * a person chose. With a workspace row or Scratch selected the chord is a
  * no-op, like every other chord with nothing to act on.
  *
- * **`Cmd+Q Shift+B` collapses the Sidebar to an icon rail, and never to nothing.**
+ * **`Cmd+Q B` collapses the Sidebar to an icon rail, and never to nothing.**
  * The width a workbench gets back is most of it, and what stays is the column
  * that answers the two questions the Sidebar exists to answer at a glance:
  * what is open, and which Agent wants you. A Sidebar that vanished would take
@@ -311,9 +313,10 @@
  * cannot be on a key and missing from the command line. A command may also be
  * *command line only* — no default key — when it already has a gesture somewhere
  * else and a chord for it would take a key some other command wants — or is
- * rare enough not to be worth a key. Eleven are today, and
+ * rare enough not to be worth a key, or is what a button or a menu item
+ * does (Keep awake, Developer Tools, Quit, a Workspace's Retry).
  * `LINE_ONLY_COMMANDS` names them so that a command cannot lose its key by
- * accident: `focus_sidebar`, whose `S` was taken for a while and is left
+ * accident; among them `focus_sidebar`, whose `S` was taken for a while and is left
  * unbound now (a click on a row is its other gesture), `open_log`, which
  * is for the moment something went wrong, `open_recently_closed`, the
  * picker over what `Cmd+Q Cmd+Shift+T` reopens one at a time,
@@ -322,7 +325,7 @@
  * tokens, `install_cli`, which is run once per install,
  * `restart_terminals`, which is for terminals that have stopped, and the
  * Orchestrator's three modes, which the board header also sets. (Back and Forward were
- * once command line only too; they are `Cmd+Q H` / `L` now, see below.)
+ * once command line only too; they are `Cmd+Q ,` / `.` now, see below.)
  * `:` is matched as the
  * character, so it is Shift+; on a US layout and the unshifted key beside L on
  * a JIS one, and both are the same stroke here.
@@ -356,23 +359,7 @@
 
 import type { DefaultKeys, Region } from "./keybindings.js";
 import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
-
-/** Where `Cmd+[` and `Cmd+]` walk the app's history: the regions whose only history it is. */
-export const APP_HISTORY_REGIONS: readonly Region[] = [
-  "shell",
-  "sidebar",
-  "agents",
-  "conversations",
-  "terminal",
-];
-
-/** Where `Alt+Left`/`Alt+Right` do, off the Mac: those with no terminal in them. */
-const ALT_ARROW_HISTORY_REGIONS: readonly Region[] = [
-  "shell",
-  "sidebar",
-  "agents",
-  "conversations",
-];
+import { DIRECT_TALK_MODE } from "./directTalk.js";
 
 /** Where the terminal zoom keys are the Agent panes' (`model/terminalZoom.ts`). */
 const TERMINAL_ZOOM_REGIONS: readonly Region[] = [
@@ -414,7 +401,12 @@ export type CommandId =
   | "mark_agent_unread"
   | "close_selection"
   | "restart_agent"
+  | "continue_in_terminal"
+  | "continue_in_gui"
+  | "toggle_direct_talk"
   | "close_workspace"
+  | "retry_workspace"
+  | "locate_workspace"
   | "toggle_workspace_managed"
   | "reopen_closed"
   | "open_recently_closed"
@@ -437,6 +429,10 @@ export type CommandId =
   | "browser_take_over"
   | "toggle_browser_agents"
   | "toggle_browser_file_sending"
+  | "toggle_terminal_agents"
+  | "terminal_access_full"
+  | "terminal_access_text"
+  | "terminal_access_off"
   | "browser_pick_element"
   | "refresh_repositories"
   | "dismiss_alert"
@@ -448,6 +444,10 @@ export type CommandId =
   | "open_token_manager"
   | "install_cli"
   | "restart_terminals"
+  | "toggle_keep_awake"
+  | "open_developer_tools"
+  | "open_help"
+  | "quit"
   | "orchestrator_request"
   | "orchestrator_full"
   | "orchestrator_saving"
@@ -455,6 +455,7 @@ export type CommandId =
   | "orchestrator_mode"
   | "orchestrator_restart"
   | "orchestrator_clean_restart"
+  | "orchestrator_recheck"
   | "show_chord_help"
   | "open_command_line"
   | "navigate_back"
@@ -783,13 +784,50 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // The current Workspace's ファイル送信 (`model/browserFiles.ts`):
-    // 毎回選ぶ and エージェントに任せる, one to the other. Command line only;
+    // 送る前に確かめる and 確かめずに送る, one to the other. Command line only;
     // the status bar's choices, while a browser pane has the keys, are the
     // same switch.
     id: "toggle_browser_file_sending",
     label:
-      "エージェントのファイル送信（毎回選ぶ／エージェントに任せる）を切り替える",
-    english: "Toggle Agent File Sending (Ask Each Time / Leave to Agent)",
+      "エージェントのファイル送信（送る前に確かめる／確かめずに送る）を切り替える",
+    english:
+      "Toggle Agent File Sending (Confirm Before Sending / Send Without Confirming)",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // The current Workspace's terminal access (`model/terminalModes.ts`),
+    // Off or on (`[terminal] agent_access`, else Text only), as the
+    // browser's switch. Command line only; the status bar's Full access ·
+    // Text only · Off, and the three below, choose any of the three.
+    id: "toggle_terminal_agents",
+    label: "エージェントのターミナル操作のオン/オフを切り替える",
+    english: "Toggle Agent Terminal Access",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    id: "terminal_access_full",
+    label: "エージェントのターミナル操作: Full access",
+    english: "Agent Terminal Access: Full Access",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    id: "terminal_access_text",
+    label: "エージェントのターミナル操作: Text only",
+    english: "Agent Terminal Access: Text Only",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    id: "terminal_access_off",
+    label: "エージェントのターミナル操作: Off",
+    english: "Agent Terminal Access: Off",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -854,18 +892,20 @@ export const COMMANDS: readonly CommandDefinition[] = [
     english: "Collapse or Expand Sidebar",
     needs: "nothing",
     category: "View",
-    defaultKeys: ["<D-q>B"],
+    defaultKeys: ["<D-q>b"],
   },
 
   {
     // The Workspace's file tree, a pane at the left edge of the tab on
     // screen, whatever the tab holds (`docs/editor.md` "The file tree").
+    // `Cmd+B` in the Editor, as an editor's explorer key; the command line
+    // reaches it from any pane.
     id: "toggle_file_tree",
     label: "ファイルツリーを表示する、または隠す",
     english: "Show or Hide File Tree",
     needs: "workspace",
     category: "View",
-    defaultKeys: ["<D-q>b"],
+    defaultKeys: [{ keys: "<D-b>", in: ["editor"] }],
   },
 
   {
@@ -974,12 +1014,64 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["<D-q>R"],
   },
   {
+    // The Agent row menu's Continue in Terminal / Continue in GUI
+    // (`agentContinuation` says which an Agent has): the same session in
+    // the other presentation. Command line only: see `LINE_ONLY_COMMANDS`.
+    id: "continue_in_terminal",
+    label: "ターミナルで続ける",
+    english: "Continue in Terminal",
+    needs: "agent",
+    category: "Agent",
+    defaultKeys: [],
+  },
+  {
+    id: "continue_in_gui",
+    label: "GUI で続ける",
+    english: "Continue in GUI",
+    needs: "agent",
+    category: "Agent",
+    defaultKeys: [],
+  },
+  {
+    // The conversation's status bar switch (`DIRECT_TALK_MODE`), on an
+    // Agent the Orchestrator answers for. The switch names its own Agent
+    // and is the phone's page too, whose Agent is not the window's
+    // selection, so it calls the service this command calls
+    // (`OrchestratorService.setDirectTalk`). Command line only: see
+    // `LINE_ONLY_COMMANDS`.
+    id: "toggle_direct_talk",
+    label: `${DIRECT_TALK_MODE}を切り替える`,
+    english: "Toggle Direct Talk",
+    needs: "agent",
+    category: "Agent",
+    defaultKeys: [],
+  },
+  {
     id: "close_workspace",
     label: "このワークスペースを閉じる",
     english: "Close Workspace",
     needs: "workspace",
     category: "Workspace",
     defaultKeys: ["<D-q>W"],
+  },
+  {
+    // The two answers of a Workspace that is not available (its folder
+    // gone): look again, or say where it is now. Command line only: see
+    // `LINE_ONLY_COMMANDS`.
+    id: "retry_workspace",
+    label: "このワークスペースを再試行",
+    english: "Retry Workspace",
+    needs: "workspace",
+    category: "Workspace",
+    defaultKeys: [],
+  },
+  {
+    id: "locate_workspace",
+    label: "このワークスペースの場所を探す…",
+    english: "Locate Workspace…",
+    needs: "workspace",
+    category: "Workspace",
+    defaultKeys: [],
   },
   {
     // The row menu's Manage with Orchestrator: the managed flag, set — the
@@ -1170,6 +1262,44 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The title bar's switch that keeps the Mac awake while Agents work
+    // (`main/shell/keepAwake.ts`). Command line only: see
+    // `LINE_ONLY_COMMANDS`.
+    id: "toggle_keep_awake",
+    label: "スリープ防止を切り替える",
+    english: "Toggle Keep Awake",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // The menu bar's DevHub ▸ 開発者ツール, ヘルプ ▸ DevHub ヘルプ and
+    // DevHub ▸ 終了 (`menu.ts`, which runs these). Command line only: see
+    // `LINE_ONLY_COMMANDS`.
+    id: "open_developer_tools",
+    label: "開発者ツール",
+    english: "Developer Tools",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    id: "open_help",
+    label: "DevHub ヘルプ",
+    english: "DevHub Help",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    id: "quit",
+    label: "DevHub を終了",
+    english: "Quit DevHub",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
     // The board's +: a request to the orchestrator, in a small composer on
     // the Orchestrator screen (the request is kept on its task until sent). `+`, the
     // button's own mark; it goes to the screen first.
@@ -1235,6 +1365,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The board's status item 一括再確認 (`OrchestratorService.recheck`,
+    // which the item calls itself: the board is the phone's page too, which
+    // has no command line). Command line only: see `LINE_ONLY_COMMANDS`.
+    id: "orchestrator_recheck",
+    label: "一括再確認",
+    english: "Recheck All",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
     id: "show_chord_help",
     label: "キーボードショートカット",
     english: "Keyboard Shortcuts",
@@ -1255,22 +1396,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["<D-q>:"],
   },
   {
-    // `H` / `L` are Vim's left and right, the way Vimium's H / L walk the
-    // history. In the regions whose only history is the app's, Back is also
-    // `Cmd+[` unprefixed (and `Alt+Left` off the Mac, as browsers and file
-    // managers there spell it; not in a terminal, where it is the shell's
-    // word motion): in the Editor the brackets are its own, so the chord is
-    // the way to reach it from there.
+    // The window's history, from anywhere: `,` and `.` are the keys under
+    // `<` and `>`. Only after the prefix: Back is DevHub-wide, not the
+    // page's, so it takes no key a page could want (`Cmd+[` is a terminal
+    // program's, an editor's, a browser tab's own Back; `Alt+Left` a
+    // shell's word motion). See "Only the prefix" in `docs/keybindings.md`.
     id: "navigate_back",
     label: "戻る",
     english: "Back",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: [
-      "<D-q>,",
-      { keys: "<D-[>", in: APP_HISTORY_REGIONS },
-      { keys: "<M-Left>", in: ALT_ARROW_HISTORY_REGIONS, on: "other" },
-    ],
+    defaultKeys: ["<D-q>,"],
   },
   {
     id: "navigate_forward",
@@ -1278,11 +1414,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     english: "Forward",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: [
-      "<D-q>.",
-      { keys: "<D-]>", in: APP_HISTORY_REGIONS },
-      { keys: "<M-Right>", in: ALT_ARROW_HISTORY_REGIONS, on: "other" },
-    ],
+    defaultKeys: ["<D-q>."],
   },
   {
     // The Agent panes' zoom: the one terminal size their text is drawn at
@@ -1369,6 +1501,10 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "orchestrator_clean_restart",
   "toggle_browser_agents",
   "toggle_browser_file_sending",
+  "toggle_terminal_agents",
+  "terminal_access_full",
+  "terminal_access_text",
+  "terminal_access_off",
   "browser_pick_element",
   "attach_container",
   "detach_container",
@@ -1377,6 +1513,16 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "toggle_markdown_preview",
   "open_in_builtin_browser",
   "open_in_system_browser",
+  "continue_in_terminal",
+  "continue_in_gui",
+  "toggle_direct_talk",
+  "retry_workspace",
+  "locate_workspace",
+  "toggle_keep_awake",
+  "open_developer_tools",
+  "open_help",
+  "quit",
+  "orchestrator_recheck",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(
@@ -1423,26 +1569,51 @@ export function pageCommandRepository(id: PageCommandId): string {
 }
 
 /**
+ * A switch of the selected Agent to another profile of its CLI, as the
+ * command line names it: `agent_profile:<profile id>`, one entry per profile
+ * it can be switched to (`AppController.agentProfileChoices`). The same act
+ * as the agent page's profile picker and `devhub --tell agent restart
+ * --profile`. Not a command a key is bound to: the profiles are the
+ * person's settings, so only the line names them.
+ */
+export type AgentProfileCommandId = `agent_profile:${string}`;
+
+const AGENT_PROFILE_COMMAND = /^agent_profile:([A-Za-z0-9_.-]+)$/;
+
+export function agentProfileCommandId(profile: string): AgentProfileCommandId {
+  return `agent_profile:${profile}`;
+}
+
+/** The profile an `agent_profile:` entry switches to, or undefined for any other name. */
+export function agentProfileOf(id: string): string | undefined {
+  return AGENT_PROFILE_COMMAND.exec(id)?.[1];
+}
+
+/**
  * What the command line offers of an extension beside its commands (which
  * are `ext:<owner/repo>:<id>`, as a binding names them): its info and log,
- * and a `command.task` entry on the task in view. Not a command a key can be
- * bound to: only the command line names them, as `extension_info:<owner/repo>`,
- * `extension_log:<owner/repo>` and `task:<owner/repo>:<id>`.
+ * the forgetting of its approval and pinned bytes (`devhub --tell
+ * extensions forget`'s, the person's), and a `command.task` entry on the
+ * task in view. Not a command a key can be bound to: only the command line
+ * names them, as `extension_info:<owner/repo>`, `extension_log:<owner/repo>`,
+ * `extension_forget:<owner/repo>` and `task:<owner/repo>:<id>`.
  */
 export type ExtensionRowId =
   | `extension_info:${string}`
   | `extension_log:${string}`
+  | `extension_forget:${string}`
   | `task:${string}`;
 
 export type ExtensionRowAction =
   /** A `command.task` entry, on the task the command line was opened on. */
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "info" }
-  | { readonly kind: "log" };
+  | { readonly kind: "log" }
+  | { readonly kind: "forget" };
 
 const REPOSITORY = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+";
 const EXTENSION_ROW = new RegExp(
-  `^(?:extension_(info|log):(${REPOSITORY})|task:(${REPOSITORY}):([A-Za-z0-9_.-]+))$`,
+  `^(?:extension_(info|log|forget):(${REPOSITORY})|task:(${REPOSITORY}):([A-Za-z0-9_.-]+))$`,
 );
 
 export function extensionRowId(
@@ -1466,7 +1637,10 @@ export function parseExtensionRowId(id: ExtensionRowId): {
   if (match === null) throw new Error(`${id} is not an extension's row`);
   const [, what, managed, tasked, entry] = match;
   return what !== undefined
-    ? { repository: managed, action: { kind: what as "info" | "log" } }
+    ? {
+        repository: managed,
+        action: { kind: what as "info" | "log" | "forget" },
+      }
     : { repository: tasked, action: { kind: "task", id: entry } };
 }
 

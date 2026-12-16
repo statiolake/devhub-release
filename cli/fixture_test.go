@@ -30,7 +30,7 @@ func TestRequestFixture(t *testing.T) {
 		{Kind: KindAddAgent, Profile: "claude"},
 		{Kind: KindVersion},
 		{Kind: KindMetrics},
-		{Kind: KindTell, Args: []string{"--json", "agents"}},
+		{Kind: KindTell, Args: []string{"--json", "agent", "list"}},
 	} {
 		request, ok := RequestFor(command, "/work", "/home/u", "", Caller{})
 		if !ok {

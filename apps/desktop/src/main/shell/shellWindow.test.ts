@@ -183,17 +183,32 @@ const fake = (shell: ShellWindow): FakeWindow =>
 
 /** What the document was last told about where the keyboard goes. */
 function lastPlacement(shell: ShellWindow): KeyboardPlacementWire | undefined {
-	return fake(shell)
-		.sent.filter(([channel]) => channel === CHANNELS.placeKeyboard)
+	return said(shell)
+		.filter(([channel]) => channel === CHANNELS.placeKeyboard)
 		.at(-1)?.[1] as KeyboardPlacementWire | undefined;
+}
+
+/**
+ * What the document has been told, each part of a turn's one message
+ * (`documentOutbox.ts`) as its own: the turn ended.
+ */
+function said(shell: ShellWindow): [string, unknown][] {
+	shell.document.flush();
+	return fake(shell).sent.flatMap(([channel, payload]) =>
+		channel === CHANNELS.documentBatch
+			? (payload as [string, unknown[]][]).map(
+					([one, args]) => [one, args[0]] as [string, unknown],
+				)
+			: [[channel, payload] as [string, unknown]],
+	);
 }
 
 /** What the document was last told the window holds. */
 function lastArrangement(
 	shell: ShellWindow,
 ): WindowArrangementWire | undefined {
-	return fake(shell)
-		.sent.filter(([channel]) => channel === CHANNELS.windowArrangementChanged)
+	return said(shell)
+		.filter(([channel]) => channel === CHANNELS.windowArrangementChanged)
 		.at(-1)?.[1] as WindowArrangementWire | undefined;
 }
 
@@ -240,9 +255,9 @@ describe("the keyboard in the window's document", () => {
 
 	it("does not tell it again for a pass that moves nothing about it", () => {
 		showAgent(shell);
-		const told = fake(shell).sent.length;
+		const told = said(shell).length;
 		showAgent(shell);
-		expect(fake(shell).sent.length).toBe(told);
+		expect(said(shell).length).toBe(told);
 	});
 
 	/**
@@ -275,6 +290,7 @@ describe("the keyboard in the window's document", () => {
 			workspaceId: W,
 			of: "editor",
 			page: "1",
+			pane: "p1",
 		};
 		expect(lastPlacement(shell)?.identity).toEqual(pane);
 		shell.syncEditorViews([W]);
@@ -322,6 +338,12 @@ describe("the keyboard in the window's document", () => {
 			placed: false,
 		});
 		expect(shell.focusedRegion()).toBe("terminal");
+		// An Editor's window (its file tree's too) is the Editor's.
+		shell.regionFocused({
+			region: { kind: "page", of: "editor", terminal: false },
+			placed: false,
+		});
+		expect(shell.focusedRegion()).toBe("editor");
 		// The tree's own UI (its strip, a placeholder) is the document's ground.
 		shell.regionFocused({ region: { kind: "tree" }, placed: false });
 		expect(shell.focusedRegion()).toBe("shell");
@@ -390,17 +412,15 @@ describe("the keyboard in the window's document", () => {
 });
 
 describe("what the document is told the window holds", () => {
-	it("says every Workspace's tree once, in the window or not, and counts each saying", () => {
+	it("says every Workspace's tree once, and counts each saying", () => {
 		const shell = newShell();
 		const pane = { kind: "pane", id: "p1", of: "terminal" } as const;
 		const layout = { tabs: [{ root: pane, focused: "p1" }], active: 0 };
-		shell.syncTrees(
-			[{ editorKey: "/a", workspaceId: W, layout }],
-			[{ workspaceId: "other", layout }],
-		);
+		shell.syncTrees([
+			{ editorKey: "/a", workspaceId: W, layout },
+			{ editorKey: "/b", workspaceId: "other", layout },
+		]);
 		const first = lastArrangement(shell);
-		expect(first?.trees).toEqual([{ editorKey: "/a", workspaceId: W, layout }]);
-		expect(first?.others).toEqual([{ workspaceId: "other", layout }]);
 		expect(treeOf(first, W)).toEqual(layout);
 		expect(treeOf(first, "other")).toEqual(layout);
 		expect(treeOf(first, "none")).toBeUndefined();
@@ -409,10 +429,10 @@ describe("what the document is told the window holds", () => {
 			tabs: [{ root: pane, focused: "p1" }, ...layout.tabs],
 			active: 1,
 		};
-		shell.syncTrees(
-			[{ editorKey: "/a", workspaceId: W, layout }],
-			[{ workspaceId: "other", layout: next }],
-		);
+		shell.syncTrees([
+			{ editorKey: "/a", workspaceId: W, layout },
+			{ editorKey: "/b", workspaceId: "other", layout: next },
+		]);
 		const second = lastArrangement(shell);
 		expect(treeOf(second, "other")).toEqual(next);
 		expect(second!.revision).toBeGreaterThan(first!.revision);
@@ -433,9 +453,9 @@ describe("what the document is told the window holds", () => {
 			{ workspaceId: W, instance: expect.any(Number) },
 		]);
 		// A pass that changes nothing says nothing.
-		const told = fake(shell).sent.length;
+		const told = said(shell).length;
 		shell.syncPageHosts([W]);
-		expect(fake(shell).sent.length).toBe(told);
+		expect(said(shell).length).toBe(told);
 	});
 
 	it("names a region again, with a new instance, once the document starts over", () => {

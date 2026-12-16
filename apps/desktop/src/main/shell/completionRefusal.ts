@@ -38,7 +38,7 @@ export type CompletionRefusal =
  *
  * Whatever main has drawn, by either route, reaches the request in the same
  * words and marked `reported`, so the page that asked does not raise it a
- * second time (`pageModel`'s `dispatch`) and `devhub` prints exactly what the
+ * second time (the document Model's `dispatch`) and `devhub` prints exactly what the
  * person saw.
  */
 export function completionRefusal(

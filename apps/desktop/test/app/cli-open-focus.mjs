@@ -128,9 +128,13 @@ async function fromDocument(expression) {
   return value;
 }
 
-/** A composer is an Agent's place's: the Editor's own input is a textarea too. */
+/**
+ * A composer is an Agent's place's: the Editor's own input is a textarea
+ * too. The one on screen: every Workspace's Agents are mounted, the hidden
+ * ones' regions with them.
+ */
 const COMPOSER =
-  ".region[data-of='agent'] textarea.conversation-composer-input";
+  ".region[data-of='agent']:not([data-hidden]) textarea.conversation-composer-input";
 
 async function until(what, check, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -234,6 +238,11 @@ try {
   // while the keys are moved to it, and the terminal holds them meanwhile
   // (statiolake/project-items#184).
   app.cli([paths.workspaceB], paths.workspaceB);
+  // A Workspace starts with nothing: its terminal, as the person starts one.
+  app.cli(
+    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceB],
+    paths.workspaceB,
+  );
   const paneB = await paneIn(paths.workspaceB);
   app.cli(["--agent", "fake", "--"], paths.workspaceB);
   await until("the Agent's composer", () =>
@@ -315,6 +324,11 @@ try {
 
   // The other Workspace in its own view, its terminal holding the keys.
   app.cli([paths.workspaceA], paths.workspaceA);
+  // A Workspace starts with nothing: its terminal, as the person starts one.
+  app.cli(
+    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+    paths.workspaceA,
+  );
   const paneA = await paneIn(paths.workspaceA);
   await until("the terminal drawn", () =>
     inDocument("!!document.querySelector('.control-grids .grid-canvas')"),
@@ -380,6 +394,8 @@ try {
   mkdirSync(join(gamma, "src"), { recursive: true });
   writeFileSync(join(gamma, "src", "main.ts"), "export const one = 1;\n");
   app.cli([gamma], gamma);
+  // A Workspace starts with nothing: its terminal, as the person starts one.
+  app.cli(["--tell", "pane", "tab", "new", "--workspace", gamma], gamma);
   await paneIn(gamma);
   app.cli(["--agent", "fake", "--"], gamma);
   const composerHas = (marker) =>

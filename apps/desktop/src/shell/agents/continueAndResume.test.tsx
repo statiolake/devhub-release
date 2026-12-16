@@ -32,12 +32,18 @@ vi.mock("../conversation/ConversationSurface", () => ({
 }));
 
 const reportFailure = vi.fn();
-vi.mock("./AgentsContext", () => ({
-  useAgents: () => ({
+vi.mock("./AgentsContext", () => {
+  const value = () => ({
     reportFailure,
     repositoryStatus: { sequence: 0, workspaces: [] },
-  }),
-}));
+    // No board: a pane drawn alone.
+    board: undefined,
+  });
+  return {
+    useAgents: value,
+    useAgentsPart: (key: keyof ReturnType<typeof value>) => value()[key],
+  };
+});
 
 const HERE: PastSessionWire = {
   id: "s-here",
@@ -74,7 +80,14 @@ beforeEach(() => {
   reportFailure.mockReset();
   for (const fn of Object.values(bridge)) fn.mockClear();
   surfaceActions = undefined;
-  window.devhub = { conversation: bridge };
+  window.devhub = {
+    conversation: bridge,
+    // The document's snapshot, which the pane's status items read (its
+    // Workspace's switches): never answered here, so it has none.
+    onSnapshot: () => () => undefined,
+    replay: () => new Promise(() => undefined),
+    getSnapshot: () => new Promise(() => undefined),
+  };
   vi.stubGlobal(
     "ResizeObserver",
     class {

@@ -306,6 +306,70 @@ export function searchCount(
   return { kind: "count", index, total: all.length };
 }
 
+/** The matches the status bar last counted, per buffer: counted again only when the buffer, the pattern or its case changed. */
+const counted = new WeakMap<
+  object,
+  {
+    readonly key: string;
+    readonly starts: readonly Pos[];
+  }
+>();
+
+/**
+ * The status bar's count of the last search (`docs/editor.md` "Search"),
+ * while it is on (a last search that `:noh` or `CTRL-L` did not switch
+ * off): how many matches the buffer has and which of them the cursor is at
+ * (`12/24`): the last that starts at or before `head`, 0 before the first.
+ * Nothing with no last search, an invalid pattern, or a buffer too long
+ * to count (`SEARCH_COUNT_LINES`). Counted once per buffer version and
+ * pattern; the cursor's place among the matches is a binary search.
+ */
+export function activeSearchCount(
+  host: Pick<HighlightHost, "buffer" | "option" | "get">,
+  head: Pos,
+):
+  | {
+      readonly pattern: string;
+      readonly index: number;
+      readonly total: number;
+    }
+  | undefined {
+  const last = host.get(lastSearch);
+  if (last === undefined || host.get(switchedOff) === last) return undefined;
+  if (last.pattern === "" || regexError(last.pattern) !== undefined)
+    return undefined;
+  if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
+  const matchCase = searchMatchCase(
+    last,
+    host.option(ignorecase),
+    host.option(smartcase),
+  );
+  const key = JSON.stringify([
+    host.buffer.getVersionId(),
+    last.pattern,
+    matchCase,
+  ]);
+  let kept = counted.get(host.buffer);
+  if (kept?.key !== key) {
+    kept = {
+      key,
+      starts: allMatches(host.buffer, last.pattern, matchCase).map(
+        (m) => m.start,
+      ),
+    };
+    counted.set(host.buffer, kept);
+  }
+  const starts = kept.starts;
+  let low = 0;
+  let high = starts.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (comparePos(starts[mid]!, head) <= 0) low = mid + 1;
+    else high = mid;
+  }
+  return { pattern: last.pattern, index: low, total: starts.length };
+}
+
 /**
  * The command line's text changed: preview it. The match to go to is the
  * `"incsearch"` highlight; with `editor.highlight_search` on, the other matches of the

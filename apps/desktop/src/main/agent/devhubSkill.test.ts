@@ -62,7 +62,7 @@ describe("the /devhub skill", () => {
 	it("is a skill named devhub that runs this DevHub's launcher, quoted", () => {
 		const text = devhubSkillText(skill.cli);
 		expect(text.startsWith("---\nname: devhub\ndescription: ")).toBe(true);
-		expect(text).toContain(`"${skill.cli}" --tell agents`);
+		expect(text).toContain(`"${skill.cli}" --tell agent list`);
 		expect(text).toContain("123-fix-login-timeout");
 		expect(text).toContain("delegate");
 		expect(text).toContain("answer in DevHub");
@@ -138,18 +138,53 @@ describe("the /devhub skill", () => {
 		expect(devhubSkillText(skill.cli)).not.toContain("browser snapshot");
 		const text = browserSkillText(skill.cli);
 		expect(text).toContain("name: devhub-browser");
-		// DevHub's own browser before any other.
-		expect(text).toContain("Prefer it to Playwright MCP, Chrome");
+		// DevHub's own browser for every look at a page (#326): never a
+		// Playwright or puppeteer of the agent's own, with the shortest road
+		// to a screenshot first.
+		expect(text).toContain(
+			"**To look at or screenshot a web page or a local dev server, use\nit.**",
+		);
+		expect(text).toContain("Do not install Playwright or puppeteer");
+		expect(text).toMatch(
+			/description: .*screenshot.*local dev server.*Never install Playwright or puppeteer/u,
+		);
+		expect(text).toContain("devhub --tell browser wait-for --load");
+		expect(text).toContain("devhub --tell browser take-screenshot --full-page");
+		expect(text).toContain(
+			"(`python3 -m http.server 8000 --directory <folder>`, in the background)",
+		);
+		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain("screenshot");
+		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain(
+			"never install Playwright or puppeteer",
+		);
+		expect(codexDevhubInstructions(skill)).toContain(
+			"never install Playwright or puppeteer",
+		);
 		expect(text).toContain("devhub --tell browser snapshot");
 		expect(text).toContain("**Nothing waits by itself.**");
 		expect(text).toContain("off for agents until the master switches it on");
-		expect(text).toContain("Each workspace has its own switch");
+		expect(text).toContain("Each workspace has its own mode");
+		expect(text).toContain("do not fall back to a\nbrowser of your own");
+		expect(text).not.toContain("\\`");
 		expect(text).toContain("browser ask");
 		expect(text).toContain("--incognito");
 		expect(text).toContain("cdp-endpoint");
 		expect(text).toContain("devhub --tell browser run sign-in.js");
 		expect(text).toContain("**No implicit waits here either:**");
 		expect(text).toContain("not supported in DevHub's\nbrowser");
+	});
+
+	it("sends a member and a /devhub reader to DevHub's browser for a page, never a Playwright of their own", () => {
+		const member = memberSkillText(skill.cli);
+		expect(member).toContain(
+			"look at and screenshot web pages and local dev servers",
+		);
+		expect(member).toContain(
+			"never with\nPlaywright, puppeteer or a browser script of your own",
+		);
+		expect(devhubSkillText(skill.cli)).toContain(
+			"the browser /devhub-browser (to look at or screenshot a web page or a local dev server - never Playwright or puppeteer of your own)",
+		);
 	});
 
 	it("points Codex at the same file", () => {

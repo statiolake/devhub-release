@@ -2,7 +2,7 @@
  * `devhub:` links on the Agents page: what they resolve against and where a
  * click goes (`shell/conversation/DevhubLink.tsx` draws them).
  *
- * Resolved against the page's own snapshot and board, so a chip names the
+ * Resolved against the document's snapshot and board, so a chip names the
  * place as it is now. Where a click goes is `model/devhubLinkNavigation.ts`'s,
  * the same function a link from outside DevHub is followed by.
  */
@@ -17,7 +17,8 @@ import {
   DevhubLinksProvider,
   type DevhubLinks,
 } from "../conversation/DevhubLink";
-import { useAgents } from "./AgentsContext";
+import { useAgentsPart } from "./AgentsContext";
+import { useModel } from "../model/documentModel";
 import { shellBridge } from "../window/bridge";
 
 export { linkPlaces, navigateLink, type LinkNavigationPorts };
@@ -28,8 +29,13 @@ export function AgentsDevhubLinks({
 }: {
   readonly children: ReactNode;
 }) {
-  const { state, board, dispatch, reportFailure } = useAgents();
-  const snapshot = state.status === "ready" ? state.snapshot : undefined;
+  const dispatch = useAgentsPart("dispatch");
+  const reportFailure = useAgentsPart("reportFailure");
+  // The places as they are now: a new object only when one of them moved,
+  // not with every snapshot.
+  const places = useModel(["snapshot", "board"], ({ snapshot, board }) =>
+    linkPlaces(snapshot, board),
+  );
   const value = useMemo<DevhubLinks>(() => {
     const ports: LinkNavigationPorts = {
       dispatch,
@@ -38,7 +44,7 @@ export function AgentsDevhubLinks({
       sessionAgent: (session) => shellBridge().devhubSessionAgent(session),
     };
     return {
-      places: linkPlaces(snapshot, board),
+      places,
       navigate: (target) => navigateLink(target, ports),
       sessionAgent: ports.sessionAgent,
       closed: (kind, id) => shellBridge().devhubClosed(kind, id),
@@ -49,6 +55,6 @@ export function AgentsDevhubLinks({
       openFileIn: (path, where, workspaceId) =>
         shellBridge().openFileInBrowser(path, where, { workspaceId }),
     };
-  }, [snapshot, board, dispatch, reportFailure]);
+  }, [places, dispatch, reportFailure]);
   return <DevhubLinksProvider value={value}>{children}</DevhubLinksProvider>;
 }

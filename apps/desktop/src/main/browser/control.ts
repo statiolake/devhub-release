@@ -2,12 +2,15 @@
  * Who has an Agent's browser: the Agent, or the person (`docs/browser.md`,
  * "Take-over and hand-back").
  *
- * The rule is the person's input first. There is no lock for the person to
- * break: a key or a press of theirs in the page while the Agent drives is a
- * take-over, as is `Cmd+Q Cmd+T` or the pane's button. From then until they hand
- * back, the CLI refuses the Agent's verbs and the CDP endpoint holds its
- * commands. An Agent that needs the person (`browser ask`) hands the browser
- * over itself and waits for the hand-back.
+ * The rule is the person's explicit word. A page an Agent operates (its
+ * turn acted on it, `model/appModel.ts` `touches`) takes none of the
+ * person's input — a press, a scroll, a key there does nothing and hands
+ * nothing over — so the Agent is never interrupted by a stray click. The
+ * person takes over with the toolbar's 引き継ぐ or `Cmd+Q Cmd+T`; from then
+ * until they hand back, the CLI refuses the Agent's verbs and the CDP
+ * endpoint holds its commands. An Agent that needs the person
+ * (`browser ask`) hands the browser over itself and waits for the
+ * hand-back.
  *
  * Switched off is apart from both: Agents' access to DevHub's browser is
  * off (the default — each Workspace has its own switch, off when DevHub
@@ -20,9 +23,7 @@
  */
 
 import { browserModeLabel } from "../../model/browserModes.js";
-
-/** How long after an Agent's last action the pane still says it is driving. */
-export const DRIVING_LINGER_MS = 2_000;
+import { commandById } from "../../model/commands.js";
 
 export type BrowserHolder = "agent" | "person";
 
@@ -44,8 +45,6 @@ export interface BrowserControlState {
 	readonly ask?: BrowserAsk;
 	/** Agents' access is switched off. */
 	readonly off: boolean;
-	/** An Agent action in flight, or answered under `DRIVING_LINGER_MS` ago. */
-	readonly driving: boolean;
 	/** What the Agent did last, in its words: `clicked button "Sign in"`. */
 	readonly lastAction?: string;
 	/** CDP connections open for this Agent. */
@@ -63,20 +62,26 @@ export type AskAnswer =
 /** The Agent may not act now, and why: said to it as is. */
 export class NotTheAgentsTurn extends Error {}
 
-/** What an Agent is told while the browser is off for Agents. */
-export const OFF_MESSAGE = `the person has this workspace's browser switched off for agents (its mode is ${browserModeLabel("off")}): it accepts nothing from an agent until they choose ${browserModeLabel("full")} or ${browserModeLabel("secret")} for this workspace (the choices at the right of the status bar while a browser pane has the keys, or 'Toggle Agent Browser Control' in the command palette, with this workspace current). Each workspace has its own mode, and each starts as the settings' [browser] mode says (${browserModeLabel("off")} unless set).`;
+/** The command line's switch, by the name the person sees. */
+const TOGGLE_LABEL = commandById("toggle_browser_agents")?.label;
+if (TOGGLE_LABEL === undefined)
+	throw new Error("no toggle_browser_agents command to name in OFF_MESSAGE");
+
+/**
+ * What an Agent is told while the browser is off for Agents: the fact, and
+ * what to do — ask the person, in words it can pass on as they are, never a
+ * browser of its own (Playwright, puppeteer, a headless one) instead.
+ */
+export const OFF_MESSAGE = `the person has this workspace's browser switched off for agents (its mode is ${browserModeLabel("off")}): it accepts nothing from an agent until they choose ${browserModeLabel("full")} or ${browserModeLabel("secret")} for this workspace. Do not use a browser of your own instead (no Playwright, puppeteer or headless browser, no browser script): ask the person, in these words, and go on once they have: 「このワークスペースのブラウザをエージェントが使えるようにしてください: ブラウザのペインを選び、ステータスバー右のブラウザのスイッチで ${browserModeLabel("full")} か ${browserModeLabel("secret")} を選びます (コマンドラインの「${TOGGLE_LABEL}」でも切り替えられます)。」`;
 
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";
 	private askValue: BrowserAsk | undefined;
 	private askAnswer: ((answer: AskAnswer) => void) | undefined;
 	private offValue = true;
-	private inFlight = 0;
-	private lastActionAt = 0;
 	private lastActionValue: string | undefined;
 	private connectionsValue = 0;
 	private waiters: Array<() => void> = [];
-	private lingerTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly changed: () => void;
 	private readonly now: () => number;
 	private readonly offListeners = new Set<() => void>();
@@ -95,19 +100,11 @@ export class BrowserControl {
 			holder: this.holder,
 			...(this.askValue === undefined ? {} : { ask: this.askValue }),
 			off: this.offValue,
-			driving: this.driving(),
 			...(this.lastActionValue === undefined
 				? {}
 				: { lastAction: this.lastActionValue }),
 			connections: this.connectionsValue,
 		};
-	}
-
-	private driving(): boolean {
-		if (this.offValue || this.holder === "person") return false;
-		return (
-			this.inFlight > 0 || this.now() - this.lastActionAt < DRIVING_LINGER_MS
-		);
 	}
 
 	/**
@@ -149,38 +146,14 @@ export class BrowserControl {
 		label: string,
 		action: () => Promise<T>,
 	): Promise<T> {
-		this.inFlight += 1;
-		this.lastActionValue = label;
-		if (this.inFlight === 1) this.changed();
-		try {
-			return await action();
-		} finally {
-			this.inFlight -= 1;
-			this.lastActionAt = this.now();
-			this.scheduleLinger();
-		}
-	}
-
-	private scheduleLinger(): void {
-		if (this.lingerTimer !== undefined) clearTimeout(this.lingerTimer);
-		this.lingerTimer = setTimeout(() => {
-			this.lingerTimer = undefined;
+		if (this.lastActionValue !== label) {
+			this.lastActionValue = label;
 			this.changed();
-		}, DRIVING_LINGER_MS + 20);
-		this.lingerTimer.unref?.();
+		}
+		return action();
 	}
 
-	/**
-	 * The person pressed or typed in the page. A take-over when the Agent is
-	 * driving; nothing otherwise. Answers whether it took over.
-	 */
-	personInput(): boolean {
-		if (!this.driving()) return false;
-		this.takeOver();
-		return true;
-	}
-
-	/** `Cmd+Q Cmd+T` or the button, with the Agent holding the browser. */
+	/** `Cmd+Q Cmd+T` or the toolbar's 引き継ぐ, with the Agent holding the browser: the one take-over. */
 	takeOver(): void {
 		if (this.holder === "person") return;
 		this.holder = "person";

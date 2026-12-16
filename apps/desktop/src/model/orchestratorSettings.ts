@@ -13,7 +13,6 @@
 
 import type { GitHubApiWire } from "../ipc/contract.js";
 import { CLAUDE_EFFORTS } from "./cliDefaults.js";
-import { MODEL_ALIASES, modelProblem } from "./agentModel.js";
 import { apiLimited, rateVerdict } from "./githubBudget.js";
 import { isSlug, ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
 import {
@@ -47,13 +46,6 @@ export interface OrchestratorConfig {
   /** Its `--effort` (`CLAUDE_EFFORTS`); absent: `[agents.claude] effort`. */
   readonly effort: string | undefined;
   /**
-   * The model the screener runs on (`model/screener.ts`): its one
-   * `--model` over the `quick_text` profile its session starts on, when
-   * that profile is Claude's (another kind runs its profile's own). Default
-   * `DEFAULT_SCREENER_MODEL`, Claude's lightest.
-   */
-  readonly screener_model: string;
-  /**
    * The environment of every orchestrator session (the router and its forks): `CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000"`, say.
    * Over DevHub's own launch environment.
    */
@@ -66,10 +58,11 @@ export interface OrchestratorConfig {
    */
   readonly init_prompt: string | undefined;
   /**
-   * The person's policy, in their own words, for choosing a member's purpose
-   * or profile (`--purpose`, `--profile`): 「実装は通常は Sonnet、重ければ
-   * Opus。レビュー系は Codex が得意」. Put in the leader's charter (section
-   * 14); absent: the charter's short default (`DEFAULT_WORKER_GUIDE`).
+   * The person's policy, in their own words, for choosing a member's
+   * profile (`--profile`, named at every start beside each profile's
+   * `description` and what its plan has left): 「残りが同じくらいなら
+   * Claude を優先」. Put in the leader's charter (section 14); absent: the
+   * charter's short default (`DEFAULT_WORKER_GUIDE`).
    */
   readonly worker_guide: string | undefined;
   /**
@@ -123,11 +116,11 @@ export interface OrchestratorConfig {
    */
   readonly fork_deliveries: boolean;
   /**
-   * `[orchestrator.purposes]`: the profiles each purpose (`PURPOSES`) runs
-   * on, by priority. DevHub fixes which purpose its own launches use
-   * (`deliveryPurpose` for gate checks, `quick_text` for its short text steps);
-   * the orchestrator names an agent's with `--purpose` (`solver` without
-   * one). See `pickPurposeProfile`.
+   * `[orchestrator.purposes]`: the profiles each of DevHub's own launches
+   * (`PURPOSES`) runs on, by priority (`deliveryPurpose` for gate checks,
+   * `quick_text` for its short text steps, `screener` for the screener).
+   * A member's profile is never one of these: the leader names it at each
+   * start (`--profile`). See `pickPurposeProfile`.
    */
   readonly purposes: OrchestratorPurposes;
   /**
@@ -151,50 +144,36 @@ export interface OrchestratorConfig {
 }
 
 /**
- * What DevHub (or the orchestrator) starts a session for. Each is mapped to
- * its own profiles, so a cheap profile can check gates while a strong one
- * solves, and the person tunes one use without moving the others:
+ * What DevHub itself starts a session for, where no leader is there to
+ * choose: each is mapped to its own profiles, so a cheap profile answers
+ * DevHub's quick questions while the person tunes one use without moving
+ * the others:
  *
  * - `quick_text`: DevHub's short natural-language steps, each a fresh GUI
  *   session on a (typically bare) profile (`quickAsk.ts`): a decision's
  *   summary, the open escalations a worded answer touches, the wait audit's
- *   judgment; also text-only agents;
+ *   judgment;
+ * - `screener`: the screener (`model/screener.ts`), a `quick_text`-like step
+ *   that reads a member's escalation before the leader; unset, it runs on
+ *   `quick_text`'s profiles;
  * - `gate_checker`: a delivery of `gate.check` events alone — a short fresh
  *   session (not a fork) on a lightweight model, any kind, that only says
  *   whether each gate's condition is met (`orchestratorCharter.ts`, `gate`);
- *   whether a gate is still right is the plan review's;
- * - `chore`: an agent on a simple, mechanical chore;
- * - `research`: an agent that investigates and reports, changing nothing;
- * - `solver`: an agent that implements (the default agent);
- * - `review_light`: an agent reviewing a change for plain mistakes;
- * - `review_deep`: an agent reviewing at the level of analysis and design.
+ *   whether a gate is still right is the plan review's.
  *
- * There is no `handler` nor `screener`: every other delivery — the
+ * A member's profile is no purpose's: the leader chooses it at each start,
+ * from each profile's `description` (what it is good and bad at) and what
+ * its plan has left (`profile list`), and names it (`--profile`); DevHub
+ * checks it can run a member now (`memberProfileProblem`) and refuses it
+ * otherwise. There is no `handler` either: every other delivery — the
  * leader's screening of a member's escalation included — is a fork of the
- * router on `[orchestrator] model` / `effort`; the screener before it is a
- * `quick_text` step on `[orchestrator] screener_model`.
+ * router on `[orchestrator] model` / `effort`.
+ *
+ * A purpose only chooses the profile; what the profile is (its model, tools,
+ * `bare`) is its own, and no purpose changes it.
  */
-export const PURPOSES = [
-  "quick_text",
-  "gate_checker",
-  "chore",
-  "research",
-  "solver",
-  "review_light",
-  "review_deep",
-] as const;
+export const PURPOSES = ["quick_text", "screener", "gate_checker"] as const;
 export type Purpose = (typeof PURPOSES)[number];
-/** The purposes the orchestrator may start an agent for (`--purpose`). */
-export const AGENT_PURPOSES: readonly Purpose[] = [
-  "quick_text",
-  "chore",
-  "research",
-  "solver",
-  "review_light",
-  "review_deep",
-];
-/** An agent started without `--purpose` or `--profile`. */
-export const DEFAULT_PURPOSE: Purpose = "solver";
 /**
  * Each purpose's profiles, by priority: the first usable now is the one a new
  * session starts on (`pickPurposeProfile`). The file takes one id or a list.
@@ -208,22 +187,26 @@ export function isPurpose(value: string): value is Purpose {
 }
 
 /**
- * DevHub's fixed fallbacks, the purpose itself first, used when a purpose
- * is unset or every profile of it is unusable. An agent's chain ends at
- * `solver` (`quick_text` and the gate checker's through `chore`); when no
- * purpose in the chain names a profile, the orchestrator's own launch
- * (`[orchestrator] model`). A step that is only an optimisation reads
- * `quick_text` alone and is skipped without it (`relatedEscalations`, the decision summary).
+ * Each purpose's chain, the purpose itself first: the purposes whose lists
+ * a new session of it picks from. The screener falls to `quick_text`'s
+ * profiles; nothing else falls anywhere. When no purpose in the chain
+ * names a profile: the quick steps are skipped (`relatedEscalations`, the
+ * decision summary, the wait audit; the screener `failed`), and the gate
+ * checker runs on the orchestrator's own launch (`[orchestrator] model`).
  */
 export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
-  quick_text: ["quick_text", "chore", "solver"],
-  gate_checker: ["gate_checker", "chore", "solver"],
-  chore: ["chore", "solver"],
-  research: ["research", "solver"],
-  solver: ["solver"],
-  review_light: ["review_light", "review_deep", "solver"],
-  review_deep: ["review_deep", "solver"],
+  quick_text: ["quick_text"],
+  screener: ["screener", "quick_text"],
+  gate_checker: ["gate_checker"],
 };
+
+/**
+ * DevHub's one-shot text steps (`main/orchestrator/quickAsk.ts`): one text
+ * answer, no CLI, so a bare profile is fine for each (they pick from their
+ * chain as configured; only the gate checker's leaves bare profiles out,
+ * `workingPurposes`).
+ */
+export type QuickStep = "quick_text" | "screener";
 
 /** Why a profile cannot start a session now. */
 export interface Unusable {
@@ -317,11 +300,10 @@ export function planFirstProfile(
 /**
  * `purposes` as an agent that works picks from: every bare profile
  * (`[[agent_profiles]] bare = true`, no tools and so no `devhub` CLI) left
- * out. A member, a gate checker or a reopened agent must use tools and
- * report, so on a purpose whose profiles are all bare it falls to the
- * purpose's fallbacks (`PURPOSE_FALLBACK`), as for an unset purpose. Only
- * DevHub's own quick_text questions run on a bare profile
- * (`docs/agent-gui.md`, "Bare profiles").
+ * out. The gate checker must use the CLI to answer (`task gate pass`), so
+ * on a list whose profiles are all bare it is as unset. Only DevHub's own
+ * one-shot steps (`QuickStep`: quick_text, the screener) run on a bare
+ * profile (`docs/agent-gui.md`, "Bare profiles").
  */
 export function workingPurposes(
   purposes: OrchestratorPurposes,
@@ -333,15 +315,6 @@ export function workingPurposes(
       (profiles ?? []).filter((profile) => !bare(profile)),
     ]),
   );
-}
-
-/** The first profile `purpose`'s chain names, usable or not; undefined: none. */
-export function purposeProfile(
-  purposes: OrchestratorPurposes,
-  purpose: Purpose,
-): string | undefined {
-  const pick = pickPurposeProfile(purposes, purpose);
-  return pick.kind === "profile" ? pick.profile : undefined;
 }
 
 /** The default of `[orchestrator] usage_limit_percent`. */
@@ -587,14 +560,14 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
     "nothing is said by GitHub itself: an item no task covers gets a task made by DevHub, its state is `devhub --tell status`",
   "item.unowned":
     "gone: an open item assigned to you on a registered Project that no task's cards cover gets a task of its own, made by DevHub (its title, the item linked)",
-  "workspace.*": "a Workspace's state is read with `workspace status`",
-  "workspace.opened": "a Workspace's state is read with `workspace status`",
-  "workspace.closed": "a Workspace's state is read with `workspace status`",
+  "workspace.*": "a Workspace's state is read with `workspace show`",
+  "workspace.opened": "a Workspace's state is read with `workspace show`",
+  "workspace.closed": "a Workspace's state is read with `workspace show`",
   "workspace.issue_assigned":
-    "a Workspace's state is read with `workspace status`",
+    "a Workspace's state is read with `workspace show`",
   "workspace.branch_changed":
-    "a Workspace's state is read with `workspace status`",
-  "workspace.pr_linked": "a Workspace's state is read with `workspace status`",
+    "a Workspace's state is read with `workspace show`",
+  "workspace.pr_linked": "a Workspace's state is read with `workspace show`",
   "agent.turn_ended":
     "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "agent.asked":
@@ -689,14 +662,10 @@ export function orchestratorLaunchProfile(
   };
 }
 
-/** The screener's model unless set: Claude's lightest alias (`MODEL_ALIASES`, cheapest first). */
-export const DEFAULT_SCREENER_MODEL: string = MODEL_ALIASES[0];
-
 export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   root: DEFAULT_ORCHESTRATOR_ROOT,
   model: undefined,
   effort: undefined,
-  screener_model: DEFAULT_SCREENER_MODEL,
   env: {},
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
@@ -722,7 +691,6 @@ export const ORCHESTRATOR_KEYS = [
   "root",
   "model",
   "effort",
-  "screener_model",
   "env",
   "event_prompt",
   "init_prompt",
@@ -762,8 +730,6 @@ export function orchestratorProblem(
     !(CLAUDE_EFFORTS as readonly string[]).includes(config.effort)
   )
     return "effort";
-  if (modelProblem(config.screener_model) !== undefined)
-    return "screener_model";
   if (promptProblem(config.event_prompt)) return "event_prompt";
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
@@ -1108,8 +1074,6 @@ export function orchestratorDocument(
     const value = config[key];
     if (value !== undefined) document[key] = value;
   }
-  if (config.screener_model !== DEFAULT_SCREENER_MODEL)
-    document["screener_model"] = config.screener_model;
   if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
   if (config.plan_first.length > 0)
     document["plan_first"] = [...config.plan_first];

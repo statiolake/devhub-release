@@ -46,10 +46,6 @@ import { CancellationToken } from "../../terminal/ports.js";
 import { RuntimeFileError, type Runtime } from "../../runtime/runtime.js";
 import { isTaskNotificationText } from "./claude/decode.js";
 import { SessionNotResumable, SessionsUnreadable } from "./failures.js";
-import {
-	worktreeLost,
-	type WorktreeLost,
-} from "../../../model/resumeObstacle.js";
 import { appServerArgs } from "./codex/argv.js";
 import { decodeLine, Reader, threadListResponse } from "./codex/decode.js";
 import type { ThreadListParams } from "./codex/protocol/v2/ThreadListParams.js";
@@ -107,14 +103,11 @@ export interface SessionWorktree {
 	readonly root: string;
 	/** The branch checked out there, or the one the CLI last recorded. */
 	readonly branch?: string;
-	/** The folder is still one of the repository's worktrees. */
-	readonly present: boolean;
 	/**
-	 * The folder is gone and cannot be made again, and why
-	 * (`model/resumeObstacle.ts`): the session is listed saying so, not
-	 * offered. Set only by a listing told the repository's branches.
+	 * The folder is still one of the repository's worktrees. When it is not,
+	 * a resume makes it again (`shell/sessionWorktree.ts`).
 	 */
-	readonly lost?: WorktreeLost;
+	readonly present: boolean;
 }
 
 /**
@@ -158,11 +151,6 @@ export interface RepositoryWorktrees {
 		readonly path: string;
 		readonly branch?: string;
 	}[];
-	/**
-	 * The branches the clone can see, its own and its remotes'
-	 * (`visibleBranches`): what a removed worktree is made again from.
-	 */
-	readonly branches: ReadonlySet<string>;
 }
 
 /**
@@ -485,7 +473,6 @@ export function placeSessions(
 				: repository.removed.find((one) => within(one.path, cwd));
 		if (gone !== undefined) {
 			const branch = gone.branch ?? session.branch;
-			const lost = worktreeLost(branch, repository.branches);
 			placed.push({
 				...session,
 				resumableHere: false,
@@ -493,7 +480,6 @@ export function placeSessions(
 					root: gone.path,
 					...(branch === undefined ? {} : { branch }),
 					present: false,
-					...(lost === undefined ? {} : { lost }),
 				},
 			});
 			continue;
@@ -502,7 +488,6 @@ export function placeSessions(
 		if (cwd !== undefined && cwd.startsWith(prefix)) {
 			const segment = cwd.slice(prefix.length).split("/")[0] ?? "";
 			if (segment.length > 0) {
-				const lost = worktreeLost(session.branch, repository.branches);
 				placed.push({
 					...session,
 					resumableHere: false,
@@ -510,7 +495,6 @@ export function placeSessions(
 						root: `${prefix}${segment}`,
 						...(session.branch === undefined ? {} : { branch: session.branch }),
 						present: false,
-						...(lost === undefined ? {} : { lost }),
 					},
 				});
 				continue;
@@ -570,7 +554,6 @@ export async function previewPastSession(
 						`${await codexHome(runtime, profile)}/sessions`,
 						id,
 					],
-		env: await runtime.environment(),
 		deadline: OperationDeadline.in(10_000),
 		cancel: new CancellationToken(),
 		limits: {
@@ -860,7 +843,6 @@ async function paneRecords(
 			directory,
 			files === "lsof" ? "lsof" : "",
 		],
-		env: await runtime.environment(),
 		deadline: OperationDeadline.in(15_000),
 		cancel: new CancellationToken(),
 		limits: {
@@ -1311,7 +1293,6 @@ async function listClaudeSessions(
 			scope === "here" && !across ? "1" : "2",
 			...(across ? claudeRepositoryProjects(cwd, repository) : []),
 		],
-		env: await runtime.environment(),
 		deadline: OperationDeadline.in(15_000),
 		cancel: new CancellationToken(),
 		limits: {
@@ -1498,6 +1479,114 @@ export async function claudeSessionPresent(
 }
 
 /**
+ * Whether Codex still keeps thread `$2` under its home `$1`: a rollout named
+ * for it in one of the folders after them (`codexThreadFolders`), live or
+ * archived. Each is one folder's listing, never a walk of the tree. Exit 0
+ * with its path, 1 when there is none.
+ */
+const CODEX_THREAD_PRESENT_SCRIPT = `cd "$1" 2>/dev/null || exit 1
+id=$2
+shift 2
+for d in "$@"; do
+	for f in $d/rollout-*-"$id".jsonl; do
+		[ -f "$f" ] && { printf '%s\n' "$f"; exit 0; }
+	done
+done
+exit 1
+`;
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * The folders under Codex's home that can hold thread `thread`'s rollout,
+ * as `CODEX_THREAD_PRESENT_SCRIPT` lists them: `sessions/YYYY/MM/DD` of the
+ * day it started, and `archived_sessions`. A thread id Codex makes is a
+ * UUIDv7, whose first 48 bits are the time it was made: the day's folder
+ * is named in the machine's local time, so the day before and after are
+ * asked too. An id of another shape (an older Codex's) names no day: every
+ * day's folder is listed, three levels down and no deeper.
+ */
+export function codexThreadFolders(thread: string): readonly string[] {
+	const v7 = /^([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-/iu.exec(thread);
+	if (v7 === null) return ["sessions/*/*/*", "archived_sessions"];
+	const made = Number.parseInt(`${v7[1]!}${v7[2]!}`, 16);
+	const day = (at: number) => {
+		const date = new Date(at);
+		const two = (n: number) => String(n).padStart(2, "0");
+		return `sessions/${String(date.getUTCFullYear())}/${two(date.getUTCMonth() + 1)}/${two(date.getUTCDate())}`;
+	};
+	return [
+		day(made),
+		day(made - DAY_MS),
+		day(made + DAY_MS),
+		"archived_sessions",
+	];
+}
+
+/**
+ * Whether `profile`'s CLI still keeps `session`, which ran in `folder`:
+ * asked by its id, of the CLI's own store, never by looking for it in a
+ * listing — a listing offers the newest few (`LISTED`), so a session
+ * older than those is still there for the CLI to go on with
+ * (statiolake/project-items#317).
+ *
+ * - Claude: its file under `folder`'s project directory
+ *   (`claudeSessionPresent`; a folder that is gone keeps its path's).
+ * - Codex: a rollout named for the thread, in the day's folder under its
+ *   home's `sessions` its id names, or in `archived_sessions`
+ *   (`codexThreadFolders`).
+ * - OpenCode: `opencode session list` in `folder` names it; a folder that is
+ *   gone has no project to ask, and the launch says what OpenCode answers.
+ */
+export async function sessionPresent(
+	runtime: Runtime,
+	profile: SessionProfile,
+	folder: string,
+	session: string,
+): Promise<boolean> {
+	if (!/^[A-Za-z0-9_-]+$/.test(session)) {
+		throw new Error(`${JSON.stringify(session)} is not a session id`);
+	}
+	const kind = resumableKind(profile.kind);
+	if (kind === "claude")
+		return claudeSessionPresent(runtime, profile, folder, session);
+	if (kind === "opencode") {
+		if ((await runtime.stat(folder)) !== "directory") return true;
+		const cwd = await runtime.realpath(folder);
+		return (await listOpencode(runtime, profile, cwd)).some(
+			(one) => one.id === session,
+		);
+	}
+	const home = await codexHome(runtime, profile);
+	const answer = await askMachine(
+		runtime,
+		`DevHub could not look for Codex thread ${session}`,
+	)({
+		argv: [
+			"/bin/sh",
+			"-c",
+			CODEX_THREAD_PRESENT_SCRIPT,
+			"sh",
+			home,
+			session,
+			...codexThreadFolders(session),
+		],
+		deadline: OperationDeadline.in(15_000),
+		cancel: new CancellationToken(),
+		limits: {
+			stdoutBytes: 16 * 1024,
+			stderrBytes: 16 * 1024,
+			overflow: { kind: "truncate" },
+		},
+	});
+	if (answer.code === 0) return true;
+	if (answer.code === 1) return false;
+	throw new SessionsUnreadable(
+		`DevHub could not look for Codex thread ${session} under ${home}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+	);
+}
+
+/**
  * Copy `$1/$3.jsonl` (and the session's own folder of subagent and tool
  * records, `$1/$3/`, when there is one) into `$2`, unless `$2` has it already.
  */
@@ -1542,7 +1631,6 @@ export async function carryClaudeSession(
 		`DevHub could not carry Claude's session ${session} over to ${to}`,
 	)({
 		argv: ["/bin/sh", "-c", CARRY_SCRIPT, "sh", source, target, session],
-		env: await runtime.environment(),
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),
 		limits: {

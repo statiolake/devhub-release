@@ -141,6 +141,8 @@ import {
   type TomlValue,
 } from "./tomlDocument.js";
 import { DEFAULT_NOTICE_SECONDS } from "../ipc/contract.js";
+import { TERMINAL_ACCESSES, type TerminalAccess } from "./terminalModes.js";
+import { BROWSER_MODE_IDS, type BrowserMode } from "./browserModes.js";
 
 /**
  * The shape this build writes.
@@ -391,12 +393,14 @@ export interface ConfiguredAgentProfile {
   readonly presentation: AgentPresentation | undefined;
   /**
    * Kept out of the person's agent-start pickers and menus: a profile for
-   * `[orchestrator.purposes]` and the orchestrator's starts only. Absent: shown.
+   * `[orchestrator.purposes]` and the orchestrator's starts only (the
+   * leader still sees it in `profile list`). Absent: shown.
    */
   readonly hidden?: boolean;
   /**
-   * What work it suits, in a short line: shown to the orchestrator
-   * (`devhub --tell profiles`) when it picks an agent's purpose.
+   * What it is good and bad at, in a short line: what the leader chooses a
+   * member's profile by at each start, beside what its plan has left
+   * (`devhub --tell profile list`, and a start's refusal that lists them).
    */
   readonly description?: string;
   /**
@@ -610,7 +614,9 @@ export interface AppearanceConfig {
    *
    * That is xterm.js, which DevHub's terminal used to be. The panes take
    * the same row (`shell/grid/cellFont.ts`, `cellMetrics`) but set the text
-   * on the font's own baseline, centred in it.
+   * on the font's own baseline, centred in it. The Editor takes the same row
+   * too (`editor/monaco/options.ts`, `fontOptions`): one line height for
+   * DevHub's monospace text.
    */
   readonly terminalLineHeight: number;
   /**
@@ -675,17 +681,13 @@ export interface TerminalConfig {
    * (`docs/clipboard.md`, "Security").
    */
   readonly remoteClipboardRead: boolean;
+  /**
+   * `[terminal] agent_access`: what a Workspace's Agents may do with its
+   * terminals as each Workspace starts (`model/terminalModes.ts`); each
+   * Workspace may change its own from the status bar, for this run.
+   */
+  readonly agentAccess: TerminalAccess;
 }
-
-/**
- * What a Workspace's Agents may do with the built-in browser (`docs/browser.md`):
- * `full` — use every tab, the full-session container (DevHub's kept profile)
- * included; `secret` — secret containers (1, 2, 3 …: each its own in-memory
- * profile) only, the full session out of reach; `off` — nothing. It is about
- * Agents only: the person opens any container whatever it says.
- */
-export const BROWSER_MODES = ["full", "secret", "off"] as const;
-export type BrowserMode = (typeof BROWSER_MODES)[number];
 
 /**
  * `[browser]`: the mode new Workspaces start in (`off` by default); each
@@ -1231,6 +1233,7 @@ export function defaultConfig(): Config {
     terminal: {
       macOptionIsMeta: DEFAULT_MAC_OPTION_IS_META,
       remoteClipboardRead: true,
+      agentAccess: "text",
     },
     editor: { settings: {}, languages: {}, languageServers: {} },
     extensions: {},
@@ -1389,9 +1392,13 @@ export const DROP_RULE =
 const LEADER_FORKS =
   "リーダーのターンは（メンバーのエスカレーションのリーダーによる審査も）すべて、`orchestrator.model` と `orchestrator.effort` で動くリーダーのフォークです。そのモデルを使うなら、そちらに書いてください。";
 
-/** Where `[orchestrator.tiers]` went: a profile per purpose. */
+/** How a member's profile is chosen: by the leader, at each start. */
+const MEMBER_PROFILE_CHOSEN =
+  "メンバーのプロファイルは、起動のたびにリーダーが各プロファイルの得意・不得意（`[[agent_profiles]]` の `description`）と、そのプランの残りの使用量から選びます。用途ごとの順序はもう使いません。得意・不得意は各プロファイルの `description` に書いてください。";
+
+/** Where `[orchestrator.tiers]` went: DevHub's own launches per purpose; members, the leader's choice. */
 function purposesMoved(): string {
-  return `用途ごとのプロファイルになりました。\`[orchestrator.purposes]\` に ${PURPOSES.map((one) => `\`${one}\``).join("、")} を（それぞれプロファイル ID かその順序付きリスト、例: \`solver = ["claude-max", "codex-pro"]\`）、それと \`orchestrator.usage_limit_percent\` を書きます。`;
+  return `DevHub 自身の起動は用途ごとのプロファイルになりました。\`[orchestrator.purposes]\` に ${PURPOSES.map((one) => `\`${one}\``).join("、")} を（それぞれプロファイル ID かその順序付きリスト、例: \`gate_checker = ["claude-haiku", "codex-mini"]\`）、それと \`orchestrator.usage_limit_percent\` を書きます。${MEMBER_PROFILE_CHOSEN}`;
 }
 
 /** Where a blocking lane went: `work`, a state of the Project's workflow. */
@@ -1564,13 +1571,14 @@ export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
     removed:
       "フォークはすべて要約をメインリーダーに返し、それをレビューするものはありません。",
   },
-  // Leaders are forks of the router, on its model: no `handler`; the
-  // screener is a `quick_text` step on its own model: no `screener` purpose.
+  // Leaders are forks of the router, on its model: no `handler`.
   "orchestrator.purposes.handler": { removed: LEADER_FORKS },
-  "orchestrator.purposes.screener": {
-    removed:
-      "スクリーナーは quick_text のプロファイルで動き、そのモデルは `orchestrator.screener_model` で決めます。",
-  },
+  // A member's profile is the leader's choice at each start, not an order.
+  "orchestrator.purposes.chore": { removed: MEMBER_PROFILE_CHOSEN },
+  "orchestrator.purposes.research": { removed: MEMBER_PROFILE_CHOSEN },
+  "orchestrator.purposes.solver": { removed: MEMBER_PROFILE_CHOSEN },
+  "orchestrator.purposes.review_light": { removed: MEMBER_PROFILE_CHOSEN },
+  "orchestrator.purposes.review_deep": { removed: MEMBER_PROFILE_CHOSEN },
 };
 
 /** `path` is `pattern`'s, a `*` segment any one key. */
@@ -3416,9 +3424,18 @@ export function interpretConfig(document: unknown): Config {
   const terminalTable = requireTable(table["terminal"] ?? {}, "terminal");
   checkKeys(
     terminalTable,
-    ["mac_option_is_meta", "remote_clipboard_read"],
+    ["mac_option_is_meta", "remote_clipboard_read", "agent_access"],
     "terminal",
   );
+  const agentAccess = optionalString(
+    terminalTable,
+    "agent_access",
+    "terminal",
+    "text",
+  );
+  if (!(TERMINAL_ACCESSES as readonly string[]).includes(agentAccess)) {
+    fail("invalid_type", "terminal.agent_access");
+  }
   const macOptionIsMeta =
     terminalTable["mac_option_is_meta"] ?? DEFAULT_MAC_OPTION_IS_META;
   if (!isMacOptionIsMeta(macOptionIsMeta)) {
@@ -3496,7 +3513,7 @@ export function interpretConfig(document: unknown): Config {
   const browserTable = requireTable(table["browser"] ?? {}, "browser");
   checkKeys(browserTable, ["mode"], "browser");
   const browserMode = optionalString(browserTable, "mode", "browser", "off");
-  if (!(BROWSER_MODES as readonly string[]).includes(browserMode)) {
+  if (!(BROWSER_MODE_IDS as readonly string[]).includes(browserMode)) {
     fail("invalid_type", "browser.mode");
   }
   const voiceTable = requireTable(table["voice"] ?? {}, "voice");
@@ -3645,6 +3662,7 @@ export function interpretConfig(document: unknown): Config {
         "terminal",
         true,
       ),
+      agentAccess: agentAccess as TerminalAccess,
     },
     web,
     editor: {
@@ -3674,9 +3692,6 @@ export function interpretConfig(document: unknown): Config {
       root: orchestratorText("root") ?? DEFAULT_ORCHESTRATOR.root,
       model: orchestratorText("model"),
       effort: orchestratorText("effort"),
-      screener_model:
-        orchestratorText("screener_model")?.trim() ??
-        DEFAULT_ORCHESTRATOR.screener_model,
       env: (() => {
         const table = requireTable(
           orchestratorTable["env"] ?? {},
@@ -4023,6 +4038,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
     terminal: {
       mac_option_is_meta: config.terminal.macOptionIsMeta,
       remote_clipboard_read: config.terminal.remoteClipboardRead,
+      agent_access: config.terminal.agentAccess,
     },
     editor: {
       ...editorSettingsTable(config.editor.settings),

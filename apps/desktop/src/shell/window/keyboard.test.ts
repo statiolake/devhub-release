@@ -7,7 +7,10 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { KeyboardPlacementWire } from "../../ipc/contract";
+import type {
+  KeyboardCheckWire,
+  KeyboardPlacementWire,
+} from "../../ipc/contract";
 import type { ChildIdentity } from "../../model/windowLayout";
 import {
   browserPageShown,
@@ -18,6 +21,7 @@ import {
   registerRegion,
   resetKeyboardForTests,
   setBrowserPages,
+  SETTLE_MS,
 } from "./keyboard";
 
 beforeAll(() => {
@@ -69,6 +73,7 @@ describe("placing the keyboard", () => {
       onPlaceKeyboard: () => () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: () => undefined,
+      keyboardChecked: () => undefined,
     });
     other.focus();
     place(at({ kind: "agents" }));
@@ -136,6 +141,7 @@ describe("the keyboard placed on a browser tab's pane (#216)", () => {
     workspaceId: "w1",
     of: "browser",
     page: "7",
+    pane: "p1",
   };
   /** The pane (a tab of its strip, its address) and its page in the layer under the regions. */
   function pane() {
@@ -238,6 +244,7 @@ describe("what main is told", () => {
       onPlaceKeyboard: () => () => undefined,
       contentFocused: told,
       keyboardLanded: () => undefined,
+      keyboardChecked: () => undefined,
     });
     a.focus();
     a2.focus();
@@ -258,6 +265,7 @@ describe("what main is told", () => {
       onPlaceKeyboard: () => () => undefined,
       contentFocused: told,
       keyboardLanded: () => undefined,
+      keyboardChecked: () => undefined,
     });
     place(at({ kind: "conversations" }));
     row.focus();
@@ -278,6 +286,7 @@ describe("what main is told", () => {
       onPlaceKeyboard: () => () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: () => undefined,
+      keyboardChecked: () => undefined,
     });
     place(at({ kind: "conversations" }));
     row.focus();
@@ -294,12 +303,14 @@ describe("a placement landing", () => {
       onPlaceKeyboard: () => () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: (sequence) => landed.push(sequence),
+      keyboardChecked: () => undefined,
     });
     const pane: ChildIdentity = {
       kind: "page",
       workspaceId: "w",
       of: "terminal",
       page: "9",
+      pane: "9",
     };
     place(at(pane, 4));
     // Its region is not drawn yet: the keys go on waiting in main.
@@ -312,5 +323,142 @@ describe("a placement landing", () => {
       expect(document.activeElement).toBe(element);
       element.remove();
     });
+  });
+});
+
+describe("a landed placement, checked once settled (#288)", () => {
+  const terminal: ChildIdentity = {
+    kind: "page",
+    workspaceId: "w",
+    of: "terminal",
+    page: "3",
+    pane: "3",
+  };
+
+  function watched() {
+    const checks: KeyboardCheckWire[] = [];
+    installKeyboard({
+      onPlaceKeyboard: () => () => undefined,
+      contentFocused: () => undefined,
+      keyboardLanded: () => undefined,
+      keyboardChecked: (check) => checks.push(check),
+    });
+    return checks;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("says nothing when the focus stays on the pane's input", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const checks = watched();
+    const home = input(true);
+    regionOf(terminal, home);
+    place(at(terminal, 1));
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(document.activeElement).toBe(home);
+    expect(checks).toEqual([]);
+  });
+
+  it("places it again when the focus was taken after it landed, says so, and says when it holds", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const checks = watched();
+    const home = input(true);
+    regionOf(terminal, home);
+    const elsewhere = input();
+    regionOf({ kind: "sidebar" }, elsewhere);
+    place(at(terminal, 2));
+    elsewhere.focus();
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(checks).toEqual([
+      expect.objectContaining({
+        kind: "missed",
+        retried: false,
+        sequence: 2,
+        active: "textarea in sidebar",
+        documentFocused: true,
+      }),
+    ]);
+    // Placed again, once: on the pane's input now.
+    expect(document.activeElement).toBe(home);
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(checks.at(-1)).toEqual({ kind: "held" });
+  });
+
+  it("says it again, for the person, when it misses after being placed again", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const checks = watched();
+    const home = input(true);
+    const { element } = regionOf(terminal, home);
+    place(at(terminal, 3));
+    // Something keeps the focus on the region, not its input.
+    element.focus();
+    vi.advanceTimersByTime(SETTLE_MS);
+    element.focus();
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(
+      checks.map((check) => check.kind === "missed" && check.retried),
+    ).toEqual([false, true]);
+    expect(checks[1]).toEqual(
+      expect.objectContaining({
+        home: `textarea in ${String(element.dataset["regionKey"])}`,
+      }),
+    );
+    // Nothing more: the person is told, and 「もう一度」 is theirs.
+    vi.advanceTimersByTime(SETTLE_MS * 4);
+    expect(checks).toHaveLength(2);
+  });
+
+  it("leaves the focus to the person who pressed the pointer since", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const checks = watched();
+    regionOf(terminal, input(true));
+    const elsewhere = input();
+    regionOf({ kind: "sidebar" }, elsewhere);
+    place(at(terminal, 4));
+    elsewhere.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    elsewhere.focus();
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(checks).toEqual([]);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("waits for the window's focus before checking", () => {
+    vi.useFakeTimers();
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const checks = watched();
+    regionOf(terminal, input(true));
+    const elsewhere = input();
+    regionOf({ kind: "sidebar" }, elsewhere);
+    place(at(terminal, 5));
+    elsewhere.focus();
+    vi.advanceTimersByTime(SETTLE_MS * 4);
+    expect(checks).toEqual([]);
+    focused.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(checks).toEqual([
+      expect.objectContaining({ kind: "missed", retried: false }),
+    ]);
+  });
+
+  it("checks only the newest placement", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const checks = watched();
+    regionOf(terminal, input(true));
+    const row = input(true);
+    regionOf({ kind: "sidebar" }, row);
+    place(at(terminal, 6));
+    place(at({ kind: "sidebar" }, 7));
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(document.activeElement).toBe(row);
+    expect(checks).toEqual([]);
   });
 });

@@ -36,8 +36,10 @@
 
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
+import { type TerminalAccess } from "../../model/terminalModes.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
+import { agentContinuation } from "../../model/domain.js";
 import {
 	commandById,
 	isSelectEntryCommand,
@@ -130,6 +132,12 @@ export type ChordEffect =
 			readonly workspaceId: string;
 	  }
 	| { readonly kind: "browser-pick-element"; readonly workspaceId: string }
+	| { readonly kind: "toggle-terminal-agents"; readonly workspaceId: string }
+	| {
+			readonly kind: "set-terminal-access";
+			readonly workspaceId: string;
+			readonly access: TerminalAccess;
+	  }
 	/** Close the terminal pane with the keyboard, and its session with it. */
 	/**
 	 * Put the keyboard on the Sidebar's selected row.
@@ -212,6 +220,15 @@ export type ChordEffect =
 	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
 	| { readonly kind: "install-cli" }
 	| { readonly kind: "restart-terminals" }
+	| { readonly kind: "continue-agent"; readonly agentId: string }
+	| { readonly kind: "toggle-direct-talk"; readonly agentId: string }
+	| { readonly kind: "retry-workspace"; readonly workspaceId: string }
+	| { readonly kind: "locate-workspace"; readonly workspaceId: string }
+	| { readonly kind: "keep-awake"; readonly on: boolean }
+	| { readonly kind: "open-developer-tools" }
+	| { readonly kind: "open-help" }
+	| { readonly kind: "quit" }
+	| { readonly kind: "orchestrator-recheck" }
 	/** The Orchestrator screen, with its request composer open. */
 	| { readonly kind: "orchestrator-request" }
 	/** The Orchestrator's mode, as the person chooses it. */
@@ -531,8 +548,39 @@ export function resolveChord(
 		case "restart_agent":
 			return agent ? { kind: "restart-agent", agentId: agent.id } : undefined;
 
+		case "continue_in_terminal":
+		case "continue_in_gui":
+			// The row menu's rule (`agentContinuation`): the other presentation
+			// of a healthy Agent DevHub follows.
+			return agent !== undefined &&
+				agentContinuation(agent) ===
+					(commandId === "continue_in_terminal" ? "terminal" : "gui")
+				? { kind: "continue-agent", agentId: agent.id }
+				: undefined;
+
+		case "toggle_direct_talk":
+			// The conversation's switch: on an Agent the Orchestrator answers
+			// for, or one in direct talk now (main refuses, and says why, one
+			// that is on no task).
+			return agent !== undefined &&
+				(agent.direct === true || agent.managed === true)
+				? { kind: "toggle-direct-talk", agentId: agent.id }
+				: undefined;
+
 		case "close_workspace":
 			return closeWorkspace(snapshot, workspace);
+
+		case "retry_workspace":
+		case "locate_workspace":
+			// The answers of a Workspace that is not available, and only then.
+			if (workspace?.state.kind !== "unavailable") return undefined;
+			return {
+				kind:
+					commandId === "retry_workspace"
+						? "retry-workspace"
+						: "locate-workspace",
+				workspaceId: workspace.id,
+			};
 
 		case "toggle_workspace_managed":
 			// The small thing if you are standing on one, as Close is: the
@@ -645,6 +693,19 @@ export function resolveChord(
 
 		case "restart_terminals":
 			return { kind: "restart-terminals" };
+		case "toggle_keep_awake":
+			return { kind: "keep-awake", on: snapshot.keepAwake !== true };
+		case "open_developer_tools":
+			return { kind: "open-developer-tools" };
+		case "open_help":
+			return { kind: "open-help" };
+		case "quit":
+			return { kind: "quit" };
+		case "orchestrator_recheck":
+			// The board's rule: only while an orchestrator runs.
+			return snapshot.orchestratorAgentId === undefined
+				? undefined
+				: { kind: "orchestrator-recheck" };
 		case "orchestrator_request":
 			return { kind: "orchestrator-request" };
 		case "orchestrator_full":
@@ -731,6 +792,21 @@ export function resolveChord(
 		case "browser_take_over":
 			if (!workspace) return undefined;
 			return { kind: "browser-take-over", workspaceId: workspace.id };
+
+		case "toggle_terminal_agents":
+			// The current Workspace's switch: each Workspace has its own.
+			if (!workspace) return undefined;
+			return { kind: "toggle-terminal-agents", workspaceId: workspace.id };
+
+		case "terminal_access_off":
+		case "terminal_access_text":
+		case "terminal_access_full":
+			if (!workspace) return undefined;
+			return {
+				kind: "set-terminal-access",
+				workspaceId: workspace.id,
+				access: commandId.slice("terminal_access_".length) as TerminalAccess,
+			};
 
 		case "browser_pick_element":
 			if (!workspace) return undefined;

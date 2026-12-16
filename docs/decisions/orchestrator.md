@@ -112,7 +112,7 @@ older `unmanage`, `ladder`, `task-needs-handling` and a deadline's
 `byDevhub` with no rule included; an unknown rule refuses the file), and
 the predicates are `kind` comparisons (`coexists`, `kindKey` for one per
 kind). Direct talk is the member's `directTalk` ("What is on the task"):
-no escalation, 直接対話中 on the board, the loop idle for the task while
+no escalation, 直接会話中 on the board, the loop idle for the task while
 it holds, `direct_talk` to the leader at its end; a stored `direct-mode`
 escalation becomes the fact once, converting the file to version 6, and `supersede`,
 `DIRECT_PERSON_ONLY` and 「もう終わった」 are gone. `task.needs_handling`
@@ -1094,13 +1094,97 @@ what a leader fork could, at the cost of another full session per report.
 What is kept from it is what worked: it cannot read the transcript, it
 never rewrites the report, the release checks are DevHub's. What is not
 repeated: no classification (the kind is what the escalation carries),
-no agent session, CLI, charter, role or purpose of its own — it is one
-`quick_text` step with no tools that sees the text alone and answers a
+no agent session, CLI, charter or role of its own — it is one one-shot
+text step, like `quick_text`'s, that sees the text alone and answers a
 word and a sentence; and its criteria are rule cards, not a charter of
 its own.
+
+Its profile is a purpose again, `[orchestrator.purposes] screener` (unset:
+`quick_text`'s list), picked as every purpose is. The owner rejected a
+first cut that had `[orchestrator] screener_model` override the model of
+the `quick_text` profile (Claude's only): which profile runs is chosen per
+purpose; what a profile is (its model, tools, `bare`) is the profile's
+own, and no purpose changes it. `screener_model` is gone with no alias (an
+old key is reported as unknown); a bare profile is fine for the screener,
+as for the quick questions — only purposes for members that work skip
+bare ones.
 
 | Mechanism (where)                                                       | Fate   | In this spec                                                                                                                     |
 | ----------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | every member's escalation to a leader turn (`screening` notice at once) | change | the screener first (`#runScreeners`); the notice only once it handed it on (`leader`, `failed`, a `master` it could not release) |
 | the leader's release criteria, written in the charter                   | change | `SCREENER_CRITERIA` in `model/ruleCards.ts`, read by the screener's prompt, the charter, the member skill and this spec          |
-| `purposes.screener` refused as "screening is a leader turn"             | change | still refused, pointing at `[orchestrator] screener_model`                                                                       |
+| `purposes.screener` refused as "screening is a leader turn"             | change | a purpose again: the screener's profiles (unset: `quick_text`'s)                                                                 |
+
+## The main leader is told the master's answers, and nothing else
+
+The owner, once the screener read members' escalations first:
+「screenerが入ったのでリーダーへの報告を削る」 — the reports to the leader are
+removed, not hidden. Every leader turn is a fork of the main leader's
+conversation, so what DevHub writes there is what every later fork
+carries; it was mostly records of the forks' own work. What stays is what
+the main leader cannot read back for itself: the master's decisions. When
+the master answers an escalation, the main leader gets a `quick_text`
+summary of the escalation (a fresh session, the escalation's own text) and
+the master's words as written, in one message (the owner, #293:
+「2つに分かれているので質問文の部分だけ見てメインリーダーが誤解する。結合して渡して」
+— two messages let the main leader read the question without its answer):
+the summary first, then the words under a heading that says they are the
+master's own, verbatim. A summary that cannot be made is replaced by
+the escalation's own title and body, said so — never dropped.
+
+Not when the main leader carries the delivery itself (#314:
+「回答がリーダーに二回届くことがあるらしい」): the copy was sent then too, as
+the record, and the words reached it twice; and a copy already sent went
+again when the answer, not yet consumed, was said again (a restart, a
+turn let go). The one rule now: each agent gets the master's answer once.
+The main leader carrying the delivery has it there (its escalation answer
+names the escalation and quotes the words, so the question is not read
+without its answer either); the escalation records that the main leader
+has it (`Escalation.leaderTold`), and no copy goes after that.
+
+The screener's 「リーダーへ」 stays, and is the default: the owner wants the
+leader's judgment on the master's behalf promoted (「代理判断は促進したい」).
+「あなたへ」 is for what only the master can decide (criterion 3); the
+leader decides everything else and raises only what it must. The
+screener's reason is one fact (`Escalation.screener.reason`), carried in
+the leader's screening message, on the board's row, in `escalation show`
+and the log; a release by the screener names whose it was, not the reason
+again.
+
+| Mechanism (where)                                                                                  | Fate   | In this spec                                                                                                    |
+| -------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------- |
+| the forks' summaries batched to the main leader (`fork_summaries`, `SUMMARY_BATCH`, `リーダーへ:`) | drop   | "Forked turns": a fork's summary goes to the log and the forks' list only                                       |
+| earlier forks' summaries in a fork's first message (`fork_pending`)                                | drop   | "Forked turns": a fork reads the state as it is now                                                             |
+| the master's answer copied as a summary line (`#copyAnswer`)                                       | change | "What reaches the main leader": one message, the escalation's summary then the words verbatim (`#tellAnswered`) |
+| the master's instruction copied to the main leader (`instruction_copy`)                            | drop   | the decision log has it                                                                                         |
+| a task closed by `done = "self"` or dropped, told to the main leader                               | drop   | the log (`[task.done]`, `[task.drop]`); no anomaly was carried by either                                        |
+| the screener's criterion 3, "straight to the master"                                               | change | "only the master can decide it"; everything else, and whatever is in doubt, the leader decides                  |
+
+## A member's profile is the leader's choice at every start (#287)
+
+A member's profile was DevHub's pick: the first usable profile of a
+purpose's ordered list (`chore`, `research`, `solver`, `review_light`,
+`review_deep`, with fixed fallbacks ending at `solver`), the leader naming
+only the purpose (`--purpose`, `solver` when it named neither). The owner
+(#287): 「順番通りで選ぶんじゃなくて都度リーダーが得意さによって選ぶのがいい」
+— the leader chooses each time, by what each profile is good at.
+
+So the leader names `--profile` at every start, from `profile list`: each
+profile's `description` (its strengths and weaknesses) and what its plan
+has left, and whether a member may run on it now (`member: yes / no`, one
+rule: not bare, has a GUI, not at its limit). DevHub checks the choice and
+refuses a start without one, or on a profile a member cannot run on now,
+with the profiles that can, each with what the choice needs. It never picks
+silently: a default would be the old order again, under another name. The
+purposes stay where no leader is there to choose: DevHub's quick
+questions, the screener and the gate checker. 「閉じて開き直す」 no longer
+starts a member itself: it closes the stopped agent and takes it off the
+task, and the leader, told by `start_member`, chooses the next member's
+profile.
+
+| Mechanism (where)                                                                          | Fate   | In this spec                                                                                                |
+| ------------------------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------- |
+| `[orchestrator.purposes]` `chore` / `research` / `solver` / `review_light` / `review_deep` | drop   | refused on load (`retired_key`): strengths go in each profile's `description`                               |
+| `--purpose`, and `solver` as the default of a start from the orchestrator's side           | drop   | "Choosing a member's profile": `--profile`, always; refused without it, with the candidates                 |
+| `PURPOSE_FALLBACK`'s chains to `chore` / `solver`                                          | change | only the screener falls (to `quick_text`); the gate checker, unset, runs on the orchestrator's own profile  |
+| 「閉じて開き直す」's start on the old profile's purpose (`reopenProfile`)                  | change | "Usage limits": the agent closed and unbound, the handover waiting on the task, the leader's `start_member` |

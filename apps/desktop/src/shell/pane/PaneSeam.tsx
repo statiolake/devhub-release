@@ -14,7 +14,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { PixelSeam } from "../../model/layoutTree";
-import { useDragShield, type DragShield } from "../window/dragShield";
+import {
+  useDragShield,
+  useOverDividerShield,
+  type DragShield,
+} from "../window/dragShield";
 
 export function PaneSeam({
   seam,
@@ -44,6 +48,7 @@ export function PaneSeam({
     abandon.current();
   }, []);
   useDragShield(shield, abandonDrag);
+  const over = useOverDividerShield();
 
   const start = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -97,6 +102,7 @@ export function PaneSeam({
 
   return (
     <div
+      {...over}
       className="mac-sash pane-border"
       data-axis={seam.axis}
       data-dragging={dragging ? "" : undefined}

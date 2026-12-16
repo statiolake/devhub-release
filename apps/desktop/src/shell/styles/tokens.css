@@ -272,7 +272,9 @@
                 button over the row, a drop marker, a sash).
      - sticky:  a header that sticks while what it heads scrolls.
      - chrome:  a page's fixed furniture over its content: a seam, a find
-                widget, a pane's status, a docked panel.
+                widget, a pane's status, a docked panel; a pane's edge,
+                drop mark, dimmed card and handle over whatever its page
+                draws (`pane/panePage.css`).
      - sidebar: the Sidebar, its hover-expanded card included.
      - popover: a floating panel beside what opened it (a board node's
                 details, a hover card, the Editor's hover).
@@ -472,9 +474,24 @@
   --veil-blur: 8px;
   --statusline-height: 24px;
   --measure: 720px; /* the widest a column of prose is set */
+  /* The widest a float grows: a dialog, the completion menu's details and
+     the command line's completion menu (a title and its name read whole). */
+  --float-width: 440px;
+  /* The picker's two widths (`Picker.tsx`): the list alone, and with a
+     preview beside it — room set aside whatever the rows or the preview
+     hold, so neither ever widens or narrows the sheet; what does not fit
+     wraps, is cut with an ellipsis or scrolls inside it. Never wider than
+     the window less a gutter each side. */
+  --picker-width: 640px;
+  --picker-width-preview: 960px;
   --leading-tight: 16px;
   --leading: 20px;
   --leading-heading: 28px;
+  /* Monospace text's line height, the terminal's and the Editor's
+     (`terminal_line_height`) as a multiple of the font size: `normal` (the
+     font's line box, the default setting) until `applyMonoLeading` sets it
+     from the appearance. Every block of code a page sets reads it. */
+  --leading-code: normal;
   --radius-small: 4px; /* a tag, a keycap, a small icon button, a tooltip */
   --radius-medium: 6px; /* a row, a control, a tab, a menu */
   --radius-large: 10px; /* a panel: a pane, a picker, a dialog, a notice */

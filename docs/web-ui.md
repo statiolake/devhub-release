@@ -5,7 +5,8 @@ Tailscale — so that the person can do from the phone nearly what they do at
 the desk: see the Agents, read and talk to one in its conversation (pictures
 included, both ways), answer its questions and permission prompts, follow
 the Orchestrator, open every row's menu, and set — or stop — what the
-Workspace's Agents do with its browser. It is **off by default**.
+Workspace's Agents do with its browser and its terminals. It is **off by
+default**.
 
 It is DevHub's own renderer, not a second app. The page is built from the
 same React components the window's pages draw — the Sidebar, the
@@ -25,15 +26,15 @@ side. A phone shows **one pane at a time**, each filling the screen:
 - **Conversation** (`/agent/<id>`): the Agent's pane as on the desktop — a
   GUI Agent's conversation (entries, questions, the composer, interrupt,
   held messages, permission prompts). A back arrow at the top left returns to
-  the Sidebar; **Browser** at the top right is the Workspace's browser (see
-  "The browser").
+  the Sidebar; the pane's status bar is a sheet from its foot (see "The
+  status sheet").
 
 The Orchestrator (`/orchestrator`, a task `/task/<id>`) is the window's
 Orchestrator board in the place of the conversation.
 
 **A Workspace's other panes are not on the phone** — no Review, browser
-tab, terminal or Editor. Of them the phone keeps only the browser's mode
-and its stop. What the phone asks that such a pane would show (a file
+tab, terminal or Editor. Of them the phone keeps only what the Workspace's
+Agents may do with its browser and its terminals, in the status sheet. What the phone asks that such a pane would show (a file
 opened in the Editor, say) is shown there, on the desktop ("What a phone
 may do").
 
@@ -129,7 +130,8 @@ On the list:
   instruction, direct mode, resume a task's Agent, start and restart it, its
   mode, its forks, pins, a file it names (on the desktop), an escalation's
   pictures.
-- **Browser**, naming the Workspace: read it, and set its mode (below).
+- **The Workspace's switches** (`setAgentAccess`): the browser's mode and
+  the terminals' access, as the window's status bar sets them (below).
 - **The page's own, by its stream**: the escalations it has an answer being
   typed for (`setEscalationDrafts`), held for the person with the window's
   own — the Orchestrator holds the union — until the stream closes; and
@@ -175,25 +177,36 @@ Not on it — answered by the page itself, or with no way to the phone yet:
   task's popover on the Orchestrator screen, for an instruction or an
   answer (`docs/orchestrator.md`, "Pictures with the person's words").
 
-## The browser
+## The status sheet
 
-**Browser** in the conversation's bar names the Workspace's mode (Full,
-Secret Only, Off) and opens a panel under the bar:
+The window's status bar is on the phone as a sheet (`StatusSheet.tsx`):
+**a swipe up from the bottom edge**, or a press or swipe on the handle at
+the pane's foot, opens it; the scrim, Escape or 閉じる closes it. It lists
+the items the pane on screen registered (`shell/statusBar/registry.ts`) —
+the same items, from the same pages, as the window's bar draws — stacked,
+left side first, each usable there: a set of choices as a segmented
+control, a switch, a command, a card opened under its row. A finger has no
+tooltip, so each row says its item's under it.
 
-- what the Workspace's Agents may do with it, **Full**, **Secret Only** or
-  **Off** — the desktop status bar's choices, `[browser] mode`
-  (`docs/browser.md`, "On and off");
-- who is using it now;
-- **Stop browser use now**: the mode to Off, the browser's kill switch — a
+A conversation's items are its switches (hold the Orchestrator's
+instructions while it is held) and what its Workspace lets its Agents do
+(statiolake/project-items#239) — on the phone only: it has no terminal or
+browser to focus, where the window's bar shows each (#312):
+
+- the **terminals' access**, **Full access**, **Text only** or **Off**
+  (`docs/terminal-permission.md`);
+- the **browser's mode**, **Full**, **Secret Only** or **Off**
+  (`docs/browser.md`, "On and off"). Off is the browser's kill switch — a
   command or `browser run` script in flight stops at its next step, held
   commands are refused, an ask is answered, the Workspace's Agents' CDP
-  connections close; the tabs stay as they are. There is no stop apart from
-  Off in DevHub, and none was added: Off is it.
+  connections close; the tabs stay as they are. There is no stop apart
+  from Off. Under it the sheet says which Agents are using the browser
+  now (the pages they act on, `WorkspaceWire.touches`), or that none is;
+  the window's tooltip says the same.
 
-Its calls name the Workspace (`browser.get`, `browser.setMode`): the
-window's handlers find the Workspace from the region that asked, and the
-phone is no region of the window. Its pushes reach the phone as the
-window's browser panes are told them (`BrowserHost.onChanged`).
+Both are set with the window's own call (`setAgentAccess`, naming the
+Workspace), and the snapshot says them back (`WorkspaceWire.agentAccess`),
+so the phone and the window draw them from the one fact.
 
 ## When the page cannot start, or stops
 
@@ -314,7 +327,7 @@ every network the machine is on.
 
 - `apps/desktop/web.html`, `src/web/`: the page — its router (`router.ts`),
   its bridge (`bridge.ts`), the layout (`WebApp.tsx`) around the desktop's
-  components, the browser's control (`BrowserControl.tsx`), menus and the
+  components, the status sheet (`StatusSheet.tsx`), menus and the
   desktop's notices (`phoneUi.tsx`), the long press (`longPress.ts`),
   where the page stands as it starts (`pageStart.ts`).
   `src/ipc/webWire.ts`: bytes on the wire.

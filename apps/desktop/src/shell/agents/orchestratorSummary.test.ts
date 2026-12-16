@@ -31,7 +31,7 @@ describe("the summary's counts", () => {
       ]),
     );
     const counts = groups.flatMap((one) => one.counts);
-    expect(counts.map((one) => one.label)).not.toContain("未読込");
+    expect(counts.map((one) => one.label)).not.toContain("読込中");
     expect(counts.map((one) => one.label)).not.toContain("待機");
     expect(counts.map((one) => one.count)).toEqual(counts.map(() => 0));
   });

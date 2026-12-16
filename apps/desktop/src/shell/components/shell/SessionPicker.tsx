@@ -25,7 +25,6 @@ import type {
 } from "../../../ipc/contract";
 import { Picker, type PickerItem } from "./Picker";
 import {
-  lostRow,
   said,
   sessionDetail,
   SessionPreview,
@@ -115,13 +114,11 @@ export function SessionPicker({
             session.worktree?.branch ?? session.branch ?? "",
             session.cwd ?? "",
           ]),
-          ...(there
-            ? lostRow(session)
-            : session.resumableHere
-              ? {}
-              : {
-                  unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたディレクトリ"} の中だけです。`,
-                }),
+          ...(there || session.resumableHere
+            ? {}
+            : {
+                unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたディレクトリ"} の中だけです。`,
+              }),
         };
       }),
     [sessions, scope, cli, onChooseElsewhere],

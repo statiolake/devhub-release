@@ -10,14 +10,14 @@
  * otherwise wait for timers that do not fire, frames that are not drawn, or
  * a page that paused itself on `visibilitychange`, and fail.
  *
- * "An Agent is working on it" is a fact DevHub already keeps: the tab's
- * debugger has a client of an Agent's road (`DebuggerMux.hasClients`).
- * - It begins when the Agent takes the page: the CLI's driver's first verb
- *   on the tab, a script's first call, or a CDP session attaching.
- * - It ends when every such client has let go: the tab closed, the CDP
- *   session detached or its connection closed, or the Agent gone (its driver
- *   and CDP token go with it, `BrowserHost.agentGone`).
- * - A popup opened from a held page is held with it.
+ * "An Agent is working on it" is the one fact of an operated page: an
+ * Agent's turn acted on it (`model/appModel.ts` `touches`, read through
+ * `BrowserHost`'s `operator`).
+ * - It begins at the Agent's first act on the page in a turn: a verb of the
+ *   CLI's driver, a script's call, a CDP command.
+ * - It ends when that turn does (the prompt is the person's again), when the
+ *   person takes the browser over, or with the Agent.
+ * - A popup opened from an operated page is operated with it.
  *
  * While held, a page gets three things, and loses them when the hold ends:
  * - It is not throttled: `setBackgroundThrottling(false)` on its contents.
@@ -74,37 +74,47 @@ export function heldPageCount(): number {
 }
 
 /**
- * Held tabs, out of `tabs`: each with an Agent's client open, and each
- * popup whose opener is held.
+ * The operated tabs, out of `tabs`, each with the Agent operating it (by
+ * id): each `operator` names, and each popup whose opener is operated, by
+ * the opener's Agent.
  */
-export function heldTabs(tabs: readonly BrowserTab[]): Set<BrowserTab> {
-	const held = new Set(tabs.filter((tab) => tab.mux.hasClients()));
+export function operatedTabs(
+	tabs: readonly BrowserTab[],
+	operator: (tab: BrowserTab) => string | undefined,
+): Map<BrowserTab, string> {
+	const operated = new Map<BrowserTab, string>();
+	for (const tab of tabs) {
+		const agent = operator(tab);
+		if (agent !== undefined) operated.set(tab, agent);
+	}
 	let grew = true;
 	while (grew) {
 		grew = false;
 		for (const tab of tabs) {
-			if (held.has(tab) || tab.openerId === undefined) continue;
+			if (operated.has(tab) || tab.openerId === undefined) continue;
 			const opener = tabs.find((one) => one.id === tab.openerId);
-			if (opener !== undefined && held.has(opener)) {
-				held.add(tab);
+			const agent = opener === undefined ? undefined : operated.get(opener);
+			if (agent !== undefined) {
+				operated.set(tab, agent);
 				grew = true;
 			}
 		}
 	}
-	return held;
+	return operated;
 }
 
 /**
- * Make each tab as the hold says, now: level-triggered, so calling it
- * again changes nothing that is already so. `gone` tabs are let go.
+ * Make each tab as the hold says, now: `held` are the operated ones
+ * (`operatedTabs`). Level-triggered, so calling it again changes nothing
+ * that is already so. `gone` tabs are let go.
  */
 export function applyHolds(
 	tabs: readonly BrowserTab[],
+	held: ReadonlyMap<BrowserTab, string>,
 	gone: readonly BrowserTab[] = [],
 ): void {
-	const held = heldTabs(tabs);
 	for (const tab of [...tabs, ...gone]) {
-		const on = held.has(tab);
+		const on = held.has(tab) && !gone.includes(tab);
 		if (on) heldPages.add(tab);
 		else heldPages.delete(tab);
 		// A page starts as the platform has it (throttled, told the truth):

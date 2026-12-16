@@ -7,8 +7,9 @@
  * every one of them — a reader who has seen one has seen them all.
  *
  * The shape is the Finder's empty view, not a card: a large quiet glyph, what
- * this is, one fact, and its button (one, but for a Workspace that cannot
- * be reached, which is answered three ways). There is no
+ * this is, one fact, and at most two answers — one primary, the way on, and
+ * one quiet beside it (`SurfaceAnswers`); anything more is reached where it
+ * lives (the Sidebar's row). There is no
  * second form inside it: what a bug report needs (`technical`) is the
  * program's own words, so it goes to the log, never under the sentence.
  */
@@ -18,8 +19,16 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 export interface SurfaceAction {
   readonly label: string;
-  readonly primary?: boolean;
   readonly run: () => void;
+}
+
+/**
+ * A state's answers: at most one primary (the way on, under Return) and one
+ * quiet one beside it — the shape itself allows no third.
+ */
+export interface SurfaceAnswers {
+  readonly primary?: SurfaceAction;
+  readonly quiet?: SurfaceAction;
 }
 
 function Frame({
@@ -34,7 +43,7 @@ function Frame({
   readonly glyph: ReactNode;
   readonly title: string;
   readonly message?: string;
-  readonly actions?: readonly SurfaceAction[];
+  readonly actions?: SurfaceAnswers;
   readonly role: "status" | "alert";
   readonly tone?: "quiet" | "failure";
   readonly technical?: string;
@@ -63,12 +72,13 @@ function Frame({
     primary.current?.focus();
   }, [title, message]);
 
-  const button = (action: SurfaceAction) => (
+  const button = (action: SurfaceAction, kind: "primary" | "quiet") => (
     <button
       key={action.label}
-      ref={action.primary ? primary : undefined}
+      ref={kind === "primary" ? primary : undefined}
       type="button"
       className="mac-button"
+      data-kind={kind}
       onClick={action.run}
     >
       {action.label}
@@ -81,13 +91,20 @@ function Frame({
       </span>
       <p className="mac-empty-title">{title}</p>
       {message ? <p className="mac-empty-message">{message}</p> : null}
-      {actions && actions.length > 0 ? (
+      {actions !== undefined &&
+      (actions.primary !== undefined || actions.quiet !== undefined) ? (
         <Answers
           className="mac-empty-actions"
           by={{
-            // The one the pane offers first goes on; the others are beside it.
-            default: actions.filter((one) => one.primary).map(button),
-            alternative: actions.filter((one) => !one.primary).map(button),
+            // The primary goes on; the quiet one is beside it.
+            default:
+              actions.primary === undefined
+                ? []
+                : [button(actions.primary, "primary")],
+            alternative:
+              actions.quiet === undefined
+                ? []
+                : [button(actions.quiet, "quiet")],
           }}
         />
       ) : null}
@@ -135,7 +152,7 @@ export function Failure({
 }: {
   readonly summary: string;
   readonly detail?: string;
-  readonly actions?: readonly SurfaceAction[];
+  readonly actions?: SurfaceAnswers;
   /** Identifiers and raw words for a bug report: written to the log. */
   readonly technical?: string;
 }) {
@@ -165,7 +182,7 @@ export function Empty({
 }: {
   readonly title: string;
   readonly message?: string;
-  readonly actions?: readonly SurfaceAction[];
+  readonly actions?: SurfaceAnswers;
 }) {
   return (
     <Frame

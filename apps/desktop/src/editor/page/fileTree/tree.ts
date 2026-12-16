@@ -24,6 +24,13 @@
  *   folders on the way), or a confirmation whose first row, the one Return
  *   takes, is Cancel. A rename moves the buffers of what it renamed to the
  *   new path, so they stay the same buffers, still modified or not.
+ * - **Dropping** behaves as Finder and VS Code's Explorer do, never as an
+ *   open (statiolake/project-items#324): a row dragged onto a folder (a
+ *   file row: its folder; below the rows: the root) is moved there, copied
+ *   with Option; files dragged from the OS are copied there (this Mac's
+ *   files: refused for a Workspace on another machine). The folder that
+ *   would take it wears the drop mark. A name the folder already has is
+ *   refused and said, never overwritten. The file operations have no undo.
  */
 
 import type {
@@ -33,6 +40,12 @@ import type {
   QuickPickRequestWire,
 } from "../../../ipc/contract";
 import type { Key } from "../../core/types";
+import type { CmdlineEnv } from "../../core/cmdline";
+import type { BoundCommands, SharedServices } from "../../core/execute";
+import { patternMatchCase } from "../../core/search";
+import type { LineContext } from "../CommandLine";
+import type { LineNote } from "../controller";
+import { searchNote } from "../lineSearch";
 import {
   andThen,
   normalisePath,
@@ -47,31 +60,53 @@ import { filesWindow } from "../../session/fileTree";
 import {
   baseName,
   cursorIndex,
+  dropFolder,
+  dropMoves,
+  findRow,
   initialTree,
   isWithin,
   movedBuffers,
   parentOf,
   renamed,
   reveal,
+  rowSearchCount,
   setRoot,
   shownDirectories,
   treeKey,
   treeRows,
   withListing,
+  type DropWay,
   type TreeEffect,
   type TreeRow,
+  type TreeSearch,
   type TreeState,
 } from "./model";
 import { errorNotice, type EditorNotice } from "../notices";
+
+/** The tree's element (`FileTree.tsx`): what is dropped on it is the tree's. */
+export const TREE_ELEMENT_CLASS = "devhub-editor-tree";
+
+/** Whether `target` is in the tree: a drop there is the tree's, never the page's open. */
+export function overTree(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(`.${TREE_ELEMENT_CLASS}`) !== null
+  );
+}
 
 /** What the tree needs of main (`EditorBridge`). */
 export interface TreePorts {
   list(path: string): Promise<EditorListingWire>;
   create(path: string, directory: boolean): Promise<EditorPathDoneWire>;
   rename(from: string, to: string): Promise<EditorPathDoneWire>;
+  copy(from: string, to: string): Promise<EditorPathDoneWire>;
   remove(path: string): Promise<EditorPathDoneWire>;
   watch(directories: readonly string[]): void;
   ask(request: QuickPickRequestWire): Promise<number | string>;
+  /** A file dragged from the OS: its path on this Mac (Electron's `webUtils.getPathForFile`). */
+  pathForFile(file: File): string;
+  /** The Workspace's machine when it is not this Mac: the OS's files cannot be copied there. */
+  readonly remote: string | undefined;
 }
 
 /** What the tree needs of the editor (`EditorController`). */
@@ -92,6 +127,19 @@ export interface TreeEditor {
   markJump(window: WindowId): void;
   /** A question (`:s///c`) or a shell command waits for the editor's key: the tree takes none. */
   waitsForKey(): boolean;
+  /** What the search line is given: the Editor's registers and settings (its case options too). */
+  lineServices(): SharedServices;
+  /** DevHub's commands for the line's own bindings. */
+  readonly lineCommands: BoundCommands;
+  /** The Editor's histories: the search line's is its `/` lines. */
+  cmdlineEnv(): CmdlineEnv;
+}
+
+/** What the status bar says of the tree's search: the row among those it finds (`3/17`). */
+export interface TreeSearchCount {
+  readonly pattern: string;
+  readonly index: number;
+  readonly total: number;
 }
 
 /** What the pane draws. */
@@ -103,9 +151,10 @@ export interface TreeView {
   readonly cursor: number;
   /** Whether the tree has the keys. */
   readonly focused: boolean;
-  /** The filter's field is open (`/`). */
-  readonly filtering: boolean;
-  readonly filter: string;
+  /** The search line is open (`/` `?`). */
+  readonly line: "/" | "?" | undefined;
+  /** What the line typed so far finds, at its end (`3/17`). */
+  readonly lineNote: LineNote | undefined;
   /** The root could not be listed: why. */
   readonly failed?: string;
 }
@@ -115,12 +164,16 @@ export class FileTree {
   /** Whether its window was there when the session last changed. */
   private openNow = false;
   private focusedNow = false;
-  private filteringNow = false;
+  /** The search line open: its kind, and the row the cursor was on (`<Esc>` goes back to it). */
+  private lineNow:
+    | { readonly kind: "/" | "?"; readonly from: string | undefined }
+    | undefined;
+  private lineNoteNow: LineNote | undefined;
   private viewNow: TreeView | undefined;
   private readonly listeners = new Set<() => void>();
   private followed = "";
-  /** The filter's field (`FileTree.tsx`). */
-  filterElement: HTMLInputElement | null = null;
+  /** The rows' scrolling element (`FileTree.tsx`): its height is the page `<C-d>` halves. */
+  rowsElement: HTMLElement | null = null;
   /** A question is out in the quick pick: keys wait for its answer. */
   private asking = false;
 
@@ -146,7 +199,7 @@ export class FileTree {
     if (open && !this.openNow) this.ensureRoot();
     this.openNow = open;
     this.focusedNow = focused;
-    if (!open) this.filteringNow = false;
+    if (!open) this.lineNow = undefined;
     this.followDirectories();
     this.changed();
   }
@@ -205,24 +258,119 @@ export class FileTree {
   /** A key while the tree has the keys. */
   handleKey(key: Key): void {
     if (this.asking) return;
-    const step = treeKey(this.state, key);
+    const step = treeKey(this.state, key, this.halfPage());
     this.state = step.state;
     this.changed();
     for (const effect of step.effects) this.carry(effect);
   }
 
-  /** The filter's text changed (`/`): live. */
-  setFilter(text: string): void {
-    this.state = { ...this.state, filter: text };
-    this.changed();
+  /** Half the rows the view shows (at least one). */
+  private halfPage(): number {
+    const element = this.rowsElement;
+    const row = element?.querySelector<HTMLElement>("[data-index]");
+    if (!element || !row || row.offsetHeight === 0) return 1;
+    return Math.max(1, Math.floor(element.clientHeight / row.offsetHeight / 2));
   }
 
-  /** The filter's field is done: `<CR>` keeps the filter, `<Esc>` clears it. */
-  endFilter(keep: boolean): void {
-    this.filteringNow = false;
-    if (!keep) this.state = { ...this.state, filter: "" };
-    this.changed();
-    this.focus();
+  // ---- the search line ---------------------------------------------------------
+
+  /** `pattern` read as the Editor reads a search: its case and wrap options. */
+  private searchOf(pattern: string, backwards: boolean): TreeSearch {
+    const { options } = this.editor.lineServices();
+    return {
+      pattern,
+      backwards,
+      matchCase: patternMatchCase(
+        pattern,
+        options.getGlobal("editor.ignore_case") === true,
+        options.getGlobal("editor.smart_case") === true,
+      ),
+      wrap: options.getGlobal("editor.wrap_scan") === true,
+    };
+  }
+
+  /** The cursor on the row `text` finds from where the line was opened, or back there. */
+  private seek(text: string): TreeSearch | undefined {
+    const line = this.lineNow;
+    if (line === undefined) return undefined;
+    // `//` (or `??`): the last search's pattern again, as the Editor's.
+    const pattern = text === "" ? (this.state.search?.pattern ?? "") : text;
+    const search = this.searchOf(pattern, line.kind === "?");
+    const at = { ...this.state, cursor: line.from };
+    const rows = treeRows(at);
+    const from = cursorIndex(at, rows);
+    const found = findRow(rows, search, from, search.backwards, true);
+    this.state = {
+      ...this.state,
+      cursor: found === undefined ? line.from : rows[found]?.path,
+    };
+    this.lineNoteNow =
+      text === ""
+        ? undefined
+        : searchNote(rowSearchCount(rows, search, found ?? -1));
+    return search;
+  }
+
+  /**
+   * What the one command line (`CommandLine.tsx`) is opened with here: the
+   * tree is what it runs in. As it is typed the cursor goes to the row it
+   * finds (`seek`); `<CR>` stays there and keeps the search for `n` `N`,
+   * `<Esc>` goes back to the row it was opened on. The keys come back to
+   * the tree either way.
+   */
+  lineContext(kind: "/" | "?"): LineContext {
+    const closed = () => {
+      this.lineNow = undefined;
+      this.lineNoteNow = undefined;
+    };
+    return {
+      target: {
+        handleLine: (text) => {
+          const search = this.seek(text);
+          closed();
+          if (search !== undefined && search.pattern !== "")
+            this.state = { ...this.state, search };
+          this.changed();
+        },
+        cancelLine: () => {
+          const from = this.lineNow?.from;
+          closed();
+          this.state = { ...this.state, cursor: from };
+          this.changed();
+        },
+        lineOpen: () => this.lineNow !== undefined,
+        // The tree gives no line its keys back: the keys going anywhere close it.
+        keepsLineAt: () => false,
+        // The tree's keys are the line's while it is open: none comes here.
+        lineOpened: () => () => undefined,
+        lineEdited: () => undefined,
+        previewSearch: (_kind, text) => {
+          this.seek(text);
+          this.changed();
+        },
+        focus: () => {
+          this.focus();
+        },
+      },
+      entries: () => Promise.resolve([]),
+      editorCommands: [],
+      history: this.editor.cmdlineEnv().history(kind),
+      cancel: () => undefined,
+      commands: this.editor.lineCommands,
+      shared: this.editor.lineServices(),
+    };
+  }
+
+  /** What the status bar says of the search: none while its line is open (the line says it). */
+  searchCount(): TreeSearchCount | undefined {
+    const search = this.state.search;
+    if (!this.openNow || this.lineNow !== undefined || search === undefined)
+      return undefined;
+    const rows = treeRows(this.state);
+    const count = rowSearchCount(rows, search, cursorIndex(this.state, rows));
+    return count?.kind === "count"
+      ? { pattern: search.pattern, index: count.index, total: count.total }
+      : undefined;
   }
 
   /**
@@ -248,6 +396,86 @@ export class FileTree {
     if (row === undefined || row.directory || window === undefined) return;
     this.editor.apply(goToWindow(this.editor.session, window));
     this.editor.focus();
+  }
+
+  // ---- dropping -----------------------------------------------------------------
+
+  /** The folder a drop over the row at `path` lands in (below the rows: undefined). */
+  dropFolder(path: string | undefined): string {
+    return dropFolder(this.state, path);
+  }
+
+  /**
+   * Rows of the tree dropped on `folder`: moved there, or copied (`way`).
+   * Each that cannot go is said, with why; the rest go.
+   */
+  async dropRows(
+    paths: readonly string[],
+    folder: string,
+    way: DropWay,
+  ): Promise<void> {
+    if (this.editor.waitsForKey()) return;
+    await this.carryDrop(paths, folder, way);
+  }
+
+  /** Files from the OS dropped on `folder`: copied there. */
+  async dropFiles(files: readonly File[], folder: string): Promise<void> {
+    const paths = files
+      .map((file) => this.ports.pathForFile(file))
+      .filter((path) => path !== "");
+    if (paths.length === 0) return;
+    if (this.ports.remote !== undefined) {
+      this.editor.report({
+        summary: `このワークスペースは ${this.ports.remote} にあるため、この Mac のファイルはコピーできません`,
+        detail: paths.join("\n"),
+      });
+      return;
+    }
+    await this.carryDrop(paths, folder, "copy");
+  }
+
+  private async carryDrop(
+    paths: readonly string[],
+    folder: string,
+    way: DropWay,
+  ): Promise<void> {
+    const verb = way === "move" ? "移動" : "コピー";
+    const refused: string[] = [];
+    let last: string | undefined;
+    for (const move of dropMoves(this.state, paths, folder, way)) {
+      if (move.kind === "stay") continue;
+      if (move.kind === "refused") {
+        refused.push(move.why);
+        continue;
+      }
+      const done =
+        way === "move"
+          ? await this.ports.rename(move.from, move.to)
+          : await this.ports.copy(move.from, move.to);
+      if (done.kind !== "done") {
+        refused.push(`${baseName(move.from)}: ${done.reason}`);
+        continue;
+      }
+      if (way === "move") {
+        this.moveBuffers(move.from, move.to);
+        this.state = renamed(this.state, move.from, move.to);
+        const left = parentOf(move.from);
+        if (this.state.listings.has(left)) this.list(left);
+      }
+      last = move.to;
+    }
+    if (last !== undefined) {
+      if (this.state.listings.has(folder)) this.list(folder);
+      const shown = reveal(this.state, last);
+      this.state = shown.state;
+      for (const effect of shown.effects) this.carry(effect);
+      this.changed();
+    }
+    if (refused.length > 0)
+      this.editor.report({
+        summary: `${verb}できなかったものがあります`,
+        detail: refused.join("\n"),
+      });
   }
 
   // ---- main's answers ----------------------------------------------------------
@@ -278,11 +506,22 @@ export class FileTree {
       case "delete":
         void this.remove(effect.path);
         break;
-      case "filter":
-        this.filteringNow = true;
+      case "search":
+        this.lineNow = {
+          kind: effect.backwards ? "?" : "/",
+          from: this.state.cursor,
+        };
+        this.lineNoteNow = undefined;
         this.changed();
-        requestAnimationFrame(() => this.filterElement?.focus());
         break;
+      case "scroll": {
+        // Scrolled before the cursor's row is brought into sight
+        // (`FileTree.tsx`), so the cursor keeps its place in the view.
+        const element = this.rowsElement;
+        const row = element?.querySelector<HTMLElement>("[data-index]");
+        if (element && row) element.scrollTop += effect.rows * row.offsetHeight;
+        break;
+      }
       case "close":
         this.close();
         break;
@@ -518,8 +757,8 @@ export class FileTree {
       rows,
       cursor: cursorIndex(this.state, rows),
       focused: this.focusedNow,
-      filtering: this.filteringNow,
-      filter: this.state.filter,
+      line: this.lineNow?.kind,
+      lineNote: this.lineNoteNow,
       ...(root?.kind === "failed" ? { failed: root.reason } : {}),
     };
   }

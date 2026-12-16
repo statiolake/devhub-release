@@ -12,7 +12,8 @@
  * heard: `message` (`devhub.post`, to the part's `onMessage`), `ready` (the
  * document loaded: the part's `frame.post`s waiting are sent), `entered`
  * (it took the focus: its region is the page's current one), `leave`
- * (`<Esc><Esc>`) and `error` (what the frame's
+ * (`<Esc><Esc>`), `pointer` (where the pointer moved in it, which the
+ * window does not hear: said as a move over the iframe) and `error` (what the frame's
  * scripts threw or rejected and did not handle, with its stack). A file that
  * could not be had is said over the frame, never left blank; so is each
  * unhandled error, in order (the first is most often the cause), one that
@@ -34,6 +35,8 @@ interface FrameScriptMessage {
   readonly message?: unknown;
   readonly key?: unknown;
   readonly text?: unknown;
+  readonly x?: unknown;
+  readonly y?: unknown;
 }
 
 /** An error the frame's scripts left unhandled, and how often it came. */
@@ -127,6 +130,20 @@ export function FrameView({
         page.clickView(region);
       } else if (data.kind === "leave") {
         page.leaveFrame(region);
+      } else if (data.kind === "pointer") {
+        // The window hears no pointer over a frame: where it is in the
+        // frame is said as a move over the frame's element, so what reads
+        // the window's pointer (a pane's handle, `PaneApp.tsx`) reads it
+        // here too.
+        const box = iframe.current?.getBoundingClientRect();
+        if (box !== undefined)
+          iframe.current?.dispatchEvent(
+            new PointerEvent("pointermove", {
+              bubbles: true,
+              clientX: box.left + Number(data.x),
+              clientY: box.top + Number(data.y),
+            }),
+          );
       } else if (data.kind === "error") {
         const text = String(data.text);
         setThrown((before) =>

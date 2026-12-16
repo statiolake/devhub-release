@@ -21,6 +21,16 @@ on one that is not on its list with a reason; it also fails on any
 `rg`, `ssh`, `python`, `perl` or `ruby` by name, and on a `?? "ssh"`-style
 default that would fall back to the PATH's ssh.
 
+## What an Agent is told to run
+
+Words DevHub hands an Agent (a skill, a refusal) may name a command the Agent
+runs itself, in its own shell; DevHub never starts it. Each is listed with its
+reason in the guard test's `AGENT_RUNS`:
+
+- `python3 -m http.server` — the Agent serves a local HTML file's folder over
+  http so DevHub's browser opens it (`browser/policy.ts`'s
+  `notNavigableMessage`, the devhub-browser skill in `agent/devhubSkill.ts`).
+
 ## What DevHub carries
 
 | binary                                                                                                                                                                                                                 | here (this Mac)                                                                                                                                                                                                                                                                                                    | on an SSH host                                                                                                                                                                                                             |

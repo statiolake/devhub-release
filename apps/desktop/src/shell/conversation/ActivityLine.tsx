@@ -23,6 +23,12 @@ export const ACTIVITY_EXIT_MS = 180;
  * child, so a following transcript keeps it in view and one scrolled up is
  * not moved. When the turn ends it fades for a moment, then is gone, its
  * room kept empty for the next turn's line.
+ *
+ * While DevHub still reads the conversation's past (`isRestoring`) the line
+ * says so in place of any turn's, and goes the same way once the reader says
+ * the past is all there: a conversation opened again, or gone on with by
+ * `/resume`, never looks whole while it is not. Before anything of it has
+ * been read it is the transcript's only line.
  */
 export function ActivityLine({
   transcript,
@@ -59,10 +65,14 @@ export function ActivityLine({
     return <div className="conversation-activity-slot" aria-hidden="true" />;
   const label = activityLabel(shown);
   const tokens = estimateTokens(transcript);
-  const meta = [
-    ...(startedAt === undefined ? [] : [formatElapsed(now - startedAt)]),
-    ...(tokens > 0 ? [`↓ ~${formatTokens(tokens)} トークン`] : []),
-  ].join(" · ");
+  // The past being read is no turn: nothing of one is counted.
+  const meta =
+    shown.phase === "restoring"
+      ? ""
+      : [
+          ...(startedAt === undefined ? [] : [formatElapsed(now - startedAt)]),
+          ...(tokens > 0 ? [`↓ ~${formatTokens(tokens)} トークン`] : []),
+        ].join(" · ");
   return (
     <div
       className="conversation-activity"

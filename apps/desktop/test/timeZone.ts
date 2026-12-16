@@ -21,18 +21,15 @@ export function pinTimeZone(timeZone: string): void {
   const spies: { mockRestore(): void }[] = [];
   beforeAll(() => {
     for (const name of FORMATTERS) {
-      // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own `this` below
       const format = Date.prototype[name];
       spies.push(
-        vi
-          .spyOn(Date.prototype, name)
-          .mockImplementation(function (
-            this: Date,
-            locales?: Intl.LocalesArgument,
-            options?: Intl.DateTimeFormatOptions,
-          ) {
-            return format.call(this, locales, { timeZone, ...options });
-          }),
+        vi.spyOn(Date.prototype, name).mockImplementation(function (
+          this: Date,
+          locales?: Intl.LocalesArgument,
+          options?: Intl.DateTimeFormatOptions,
+        ) {
+          return format.call(this, locales, { timeZone, ...options });
+        }),
       );
     }
   });

@@ -14,29 +14,44 @@
  * (`main/shell/keySurface.ts`). A browser tab's page is a `<webview>`,
  * focused like any element: its keys then go to its guest, which main hears
  * directly.
+ *
+ * # One placement acts, the newest
+ *
+ * Placements come through the document's Model (`model/documentModel.ts`),
+ * applied with the arrangement at the frame: two said within a frame (a
+ * question closing, then the pane its answer made) are one move, to the
+ * second. And a browser page's focus is not the document's to finish:
+ * `webview.focus()` hands it to the guest, which takes it a moment later,
+ * after whatever the document focused since. So the page asked for is held
+ * (`askedPage`), and when it takes the focus after the keyboard was placed
+ * elsewhere, the focus goes where the keyboard is (`pageTookFocus`): only
+ * the newest placement ever holds the keys, in whatever order Chromium
+ * finishes.
+ *
+ * # A landed placement is checked
+ *
+ * Landing says main's held keys may go (`keyboardLanded`): the focus was
+ * where the placement put it at that moment. Something can take it after
+ * (#288: a new pane drawn as placed, its cursor hollow, the keys going
+ * elsewhere). So once the focus has settled (`SETTLE_MS`) the placement is
+ * checked (`keysHeld`): the focus in the placed region's input, in a
+ * document that has the focus. One that does not hold is placed again,
+ * once; one that still does not is said to main (`keyboardChecked`), which
+ * logs where the focus was and tells the person, with 「もう一度」. Every
+ * miss is said, the first included, so none passes silently. While the
+ * window is not focused no key reaches it anyway: the check waits for its
+ * focus. A press of the pointer since the landing is the person putting
+ * the focus somewhere: the check is theirs no more.
  */
 
-import type { ChildIdentity } from "../../model/windowLayout";
+import { regionKey, type ChildIdentity } from "../../model/windowLayout";
 import { inCommandLine } from "../../editor/page/lineLayer";
 import type {
   ContentFocusWire,
   FocusedRegionWire,
+  KeyboardCheckWire,
   KeyboardPlacementWire,
 } from "../../ipc/contract";
-
-/** The key a region is registered and marked by (`data-region-key`). */
-export function regionKey(identity: ChildIdentity): string {
-  switch (identity.kind) {
-    case "tree":
-      return `tree:${identity.editorKey}`;
-    case "page":
-      return `page:${identity.workspaceId}:${identity.of}:${identity.page}`;
-    case "editor":
-      return `${identity.kind}:${identity.workspaceId}`;
-    default:
-      return identity.kind;
-  }
-}
 
 interface Registered {
   readonly element: HTMLElement;
@@ -52,6 +67,19 @@ let placing = false;
 let report: (focus: ContentFocusWire) => void = () => undefined;
 /** Tell main the focus is where its placement put it (`keyboardLanded`). */
 let landedAt: (sequence: number) => void = () => undefined;
+/** Tell main how a landed placement held (`keyboardChecked`). */
+let checked: (check: KeyboardCheckWire) => void = () => undefined;
+/** How long after landing the focus has settled, and the check reads it. */
+export const SETTLE_MS = 150;
+/** The pending check, if any: only the newest placement's runs. */
+let pendingCheck: (() => void) | undefined;
+/** A check missed, and none has held since: main is told when one does. */
+let missing = false;
+/**
+ * The browser page the document last asked to take the focus, until it has
+ * (`pageTookFocus`).
+ */
+let askedPage: HTMLElement | undefined;
 /** The webview of each browser tab (`webviewLayer.ts`). */
 let browserPage: (
   workspaceId: string,
@@ -128,15 +156,125 @@ export function placingKeyboard(): boolean {
 }
 
 export function place(next: KeyboardPlacementWire): void {
+  placeChecked(next, false);
+}
+
+/** Place, and check once settled that it held (`checkLater`). */
+function placeChecked(next: KeyboardPlacementWire, retried: boolean): void {
   placing = true;
+  let landed = false;
   try {
     // The keys typed since main placed the keyboard wait there for this
     // (`main/shell/heldKeys.ts`). A region not drawn yet says it as it
     // comes (`registerRegion`).
-    if (land(next)) landedAt(next.sequence);
+    landed = land(next);
+    if (landed) landedAt(next.sequence);
   } finally {
     placing = false;
   }
+  if (landed) checkLater(next, retried);
+}
+
+/**
+ * Check `next` once the focus has settled: placed again on a first miss,
+ * said to main on every miss. Replaces any check pending: only the newest
+ * placement's runs. A pointer pressed meanwhile cancels it (the person put
+ * the focus somewhere); a window without the focus defers it to when it
+ * has it.
+ */
+function checkLater(next: KeyboardPlacementWire, retried: boolean): void {
+  pendingCheck?.();
+  const landedAtMs = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pressed = () => {
+    cancel();
+  };
+  const focused = () => {
+    window.removeEventListener("focus", focused);
+    timer = setTimeout(run, SETTLE_MS);
+  };
+  const cancel = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    document.removeEventListener("pointerdown", pressed, true);
+    window.removeEventListener("focus", focused);
+    if (pendingCheck === cancel) pendingCheck = undefined;
+  };
+  const run = () => {
+    timer = undefined;
+    if (placement !== next) {
+      cancel();
+      return;
+    }
+    if (!document.hasFocus()) {
+      window.addEventListener("focus", focused);
+      return;
+    }
+    cancel();
+    const region = regions.get(regionKey(next.identity))?.element;
+    if (keysHeld(next, region)) {
+      if (missing) {
+        missing = false;
+        checked({ kind: "held" });
+      }
+      return;
+    }
+    missing = true;
+    const home =
+      region === undefined
+        ? undefined
+        : [...region.querySelectorAll<HTMLElement>("[data-focus-home]")].find(
+            drawn,
+          );
+    checked({
+      kind: "missed",
+      retried,
+      region: regionKey(next.identity),
+      sequence: next.sequence,
+      active: described(document.activeElement),
+      documentFocused: document.hasFocus(),
+      home: home === undefined ? undefined : described(home),
+      afterMs: Math.round(performance.now() - landedAtMs),
+    });
+    if (!retried) placeChecked(next, true);
+  };
+  pendingCheck = cancel;
+  document.addEventListener("pointerdown", pressed, true);
+  timer = setTimeout(run, SETTLE_MS);
+}
+
+/**
+ * Whether the keys reach what `next` placed them on: the focus in its
+ * region, on its input when it has one drawn (the region element itself is
+ * not one then), or in the browser page it placed them in, or in the
+ * command line typed for it. A region not drawn (hidden, gone) is not
+ * checked: it lands as it comes (`regionShown`, `registerRegion`).
+ */
+function keysHeld(
+  next: KeyboardPlacementWire,
+  region: HTMLElement | undefined,
+): boolean {
+  const active = document.activeElement;
+  if (inCommandLine(active)) return true;
+  const page = placedPage(next.identity);
+  if (page !== undefined && (active === page || askedPage === page))
+    return true;
+  if (region === undefined || !drawn(region)) return true;
+  if (active === null || !region.contains(active)) return false;
+  if (active !== region) return true;
+  return ![...region.querySelectorAll("[data-focus-home]")].some(drawn);
+}
+
+/** An element as the log says it: its tag, classes and region. */
+function described(element: Element | null): string {
+  if (element === null) return "nothing";
+  const classes = [...element.classList]
+    .slice(0, 3)
+    .map((name) => `.${name}`)
+    .join("");
+  const key =
+    element.closest<HTMLElement>("[data-region-key]")?.dataset["regionKey"];
+  return `${element.tagName.toLowerCase()}${classes}${key === undefined ? "" : ` in ${key}`}`;
 }
 
 function land(next: KeyboardPlacementWire): boolean {
@@ -171,11 +309,17 @@ function land(next: KeyboardPlacementWire): boolean {
     }
     const page = browserPage(identity.workspaceId, Number(identity.page));
     if (page !== undefined && !page.hasAttribute("data-hidden")) {
-      if (active !== page) page.focus();
+      if (active !== page) {
+        askedPage = page;
+        page.focus();
+      }
       return true;
     }
   }
-  if (region.element.contains(document.activeElement)) return true;
+  // Within the region already, on something in it: it stays there. On the
+  // region element itself, the keys reach nothing of it: to its input.
+  const active = document.activeElement;
+  if (active !== region.element && region.element.contains(active)) return true;
   focusWithin(region.element);
   return true;
 }
@@ -299,6 +443,29 @@ function focused(event: FocusEvent): void {
   say(regionWire(registered, target));
 }
 
+/** The browser page `identity` places the keyboard on, if it is one. */
+function placedPage(identity: ChildIdentity): HTMLElement | undefined {
+  if (identity.kind !== "page" || identity.of !== "browser") return undefined;
+  return browserPage(identity.workspaceId, Number(identity.page));
+}
+
+/**
+ * The focus moved (`focus`, `focusout`, the window's `blur`): a page the document asked for may
+ * have taken it only now, after the keyboard was placed elsewhere. Read once
+ * the move has settled, in a microtask. A page the person clicked was never
+ * asked for, and keeps it: main places the keyboard there.
+ */
+function pageTookFocus(): void {
+  queueMicrotask(() => {
+    const asked = askedPage;
+    if (asked === undefined || document.activeElement !== asked) return;
+    askedPage = undefined;
+    if (placement === undefined || placedPage(placement.identity) === asked)
+      return;
+    place(placement);
+  });
+}
+
 /** Whether the focus is somewhere the person types text. */
 function typing(element: Element | null): boolean {
   if (element === null) return false;
@@ -337,6 +504,7 @@ export function installKeyboard(bridge: {
   ): () => void;
   contentFocused(focus: ContentFocusWire): void;
   keyboardLanded(sequence: number): void;
+  keyboardChecked(check: KeyboardCheckWire): void;
 }): () => void {
   report = (focus) => {
     bridge.contentFocused(focus);
@@ -344,12 +512,24 @@ export function installKeyboard(bridge: {
   landedAt = (sequence) => {
     bridge.keyboardLanded(sequence);
   };
+  checked = (check) => {
+    bridge.keyboardChecked(check);
+  };
   document.addEventListener("focusin", focused, true);
+  // A webview taking the focus fires `focus` on it (not always), and no
+  // `focusin`; the element it took it from, `focusout`; the window, `blur`,
+  // as the focus goes into another frame.
+  document.addEventListener("focus", pageTookFocus, true);
+  document.addEventListener("focusout", pageTookFocus, true);
+  window.addEventListener("blur", pageTookFocus);
   document.addEventListener("pointerup", choseInSidebar, true);
   const off = bridge.onPlaceKeyboard(place);
   return () => {
     off();
     document.removeEventListener("focusin", focused, true);
+    document.removeEventListener("focus", pageTookFocus, true);
+    document.removeEventListener("focusout", pageTookFocus, true);
+    window.removeEventListener("blur", pageTookFocus);
     document.removeEventListener("pointerup", choseInSidebar, true);
   };
 }
@@ -359,8 +539,13 @@ export function resetKeyboardForTests(): void {
   regions.clear();
   lastFocused.clear();
   placement = undefined;
+  askedPage = undefined;
   reported = undefined;
   report = () => undefined;
   landedAt = () => undefined;
+  checked = () => undefined;
+  pendingCheck?.();
+  pendingCheck = undefined;
+  missing = false;
   browserPage = () => undefined;
 }

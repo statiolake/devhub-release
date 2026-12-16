@@ -50,7 +50,11 @@ import {
 	opensInTheBrowser,
 	personUrl,
 } from "./browserHost.js";
-import { browserReadsStdin, parseBrowserWords } from "./cliCommand.js";
+import {
+	BROWSER_USAGE,
+	browserReadsStdin,
+	parseBrowserWords,
+} from "./cliCommand.js";
 import { BrowserControl, NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
 import { DebuggerMux, GateClosed, refuseOnParameters } from "./debuggerMux.js";
 import {
@@ -136,6 +140,11 @@ describe("what an Agent may send a page", () => {
 		]) {
 			expect(refuseOnParameters("Page.navigate", { url }), url).toMatch(
 				/http\(s\)/,
+			);
+			// What to do instead: a local file served on localhost, never a
+			// browser of the Agent's own.
+			expect(refuseOnParameters("Page.navigate", { url }), url).toContain(
+				"python3 -m http.server",
 			);
 			expect(agentNavigable(url), url).toBe(false);
 		}
@@ -274,9 +283,20 @@ describe("what an Agent may send a page", () => {
 		attached = false;
 		sent.length = 0;
 		await client.send("Runtime.evaluate", { expression: "2" });
-		expect(sent.map((one) => one.method)).toEqual([
-			"Emulation.setFocusEmulationEnabled",
-			"Runtime.evaluate",
+		const methods = sent.map((one) => one.method);
+		expect(methods[0]).toBe("Emulation.setFocusEmulationEnabled");
+		expect(
+			methods.filter((one) => one === "Emulation.setFocusEmulationEnabled"),
+		).toHaveLength(1);
+		expect(methods).toContain("Runtime.evaluate");
+		// The page's file chooser is held again with it (#279).
+		expect(
+			sent.filter((one) => one.method === "Page.setInterceptFileChooserDialog"),
+		).toEqual([
+			{
+				method: "Page.setInterceptFileChooserDialog",
+				params: { enabled: true },
+			},
 		]);
 	});
 
@@ -430,6 +450,29 @@ describe("the audit log", () => {
 describe("who has the browser", () => {
 	const control = (on = true) => new BrowserControl(() => undefined, { on });
 
+	it("puts DevHub's browser first in --help for a look at a page (#326)", () => {
+		expect(BROWSER_USAGE).toContain(
+			"To look at or screenshot a web page or a local dev server, use this browser:\n  do not install Playwright or puppeteer, and do not write a browser script.",
+		);
+		expect(BROWSER_USAGE).toContain("    browser wait-for --load\n");
+		expect(BROWSER_USAGE).toContain(
+			"do not\n  use a browser of your own instead",
+		);
+	});
+
+	it("says, while off, to ask the person in their words and not to use a browser of its own", () => {
+		expect(OFF_MESSAGE).toContain("switched off for agents");
+		expect(OFF_MESSAGE).toContain(
+			"no Playwright, puppeteer or headless browser",
+		);
+		expect(OFF_MESSAGE).toMatch(
+			/「このワークスペースのブラウザをエージェントが使えるようにしてください: .*Full か Secret Only を選びます.*」/u,
+		);
+		expect(OFF_MESSAGE).toContain(
+			"「エージェントのブラウザ操作のオン/オフを切り替える」",
+		);
+	});
+
 	it("is off for Agents until the person switches it on", async () => {
 		const off = control(false);
 		expect(off.state().off).toBe(true);
@@ -444,16 +487,16 @@ describe("who has the browser", () => {
 		await expect(off.act("click", async () => "done")).resolves.toBe("done");
 	});
 
-	it("is the person's at their first input while an Agent drives, and refuses the CLI until handed back", async () => {
+	it("is the person's only at the take-over, never by an act under way, and refuses the CLI until handed back", async () => {
 		const browser = control();
-		expect(browser.personInput()).toBe(false);
 		let release!: () => void;
 		const running = browser.act(
 			"click",
 			() => new Promise<void>((done) => (release = done)),
 		);
-		expect(browser.state().driving).toBe(true);
-		expect(browser.personInput()).toBe(true);
+		expect(browser.state().holder).toBe("agent");
+		expect(browser.state().lastAction).toBe("click");
+		browser.takeOver();
 		release();
 		await running;
 		expect(browser.state().holder).toBe("person");
@@ -502,7 +545,7 @@ describe("who has the browser", () => {
 	it("knows which Agent asks, and declines only that ask by name and time (a browser_handover's answer)", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData, { agents: { a1: "w1", a2: "w1" } });
-		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		host.setMode("w1", "secret");
 		const browser = fakeBrowser(host, "w1");
 		expect(host.askOf("a1")).toBeUndefined();
 		const asked = browser.ask("Sign in to the console", "a1");
@@ -529,7 +572,7 @@ describe("who has the browser", () => {
 	it("withdraws an ask whose asking command went away (interrupted, killed): the question goes, the browser stays the person's", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData);
-		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		host.setMode("w1", "secret");
 		const browser = fakeBrowser(host, "w1");
 		const gone = new AbortController();
 		const asked = host.run(
@@ -551,7 +594,7 @@ describe("who has the browser", () => {
 	it("withdraws an ask whose Agent went (closed, stopped)", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData);
-		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		host.setMode("w1", "secret");
 		const browser = fakeBrowser(host, "w1");
 		const asked = host.run(
 			"a1",
@@ -648,6 +691,13 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 			verb: "wait-for",
 			text: "Welcome",
 			time: 1.5,
+			load: false,
+			handedBack: false,
+		});
+		// Until the page has loaded: what a screenshot after a navigate waits on.
+		expect(parseBrowserWords(["wait-for", "--load"])).toEqual({
+			verb: "wait-for",
+			load: true,
 			handedBack: false,
 		});
 		expect(
@@ -946,6 +996,7 @@ function hostFor(
 				isDestroyed: () => false,
 				send: () => undefined,
 			} as unknown as Electron.WebContents,
+			document: { isDestroyed: () => false, send: () => undefined },
 			// A page host's instance: what is sent to it, by its Workspace.
 			pageHost: (id: string) =>
 				pages.get(id) as unknown as RegionInstance | undefined,
@@ -957,7 +1008,7 @@ function hostFor(
 		}),
 		showTab: () => undefined,
 		showBeside: () => undefined,
-		tabsChanged: () => undefined,
+		tabsChanged: () => Promise.resolve(),
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
 		workspaceOfAgent: (agentId) => agents[agentId],
@@ -965,6 +1016,7 @@ function hostFor(
 		askPerson: () => Promise.resolve(undefined),
 		touched: () => undefined,
 		handedOver: () => undefined,
+		operator: () => undefined,
 		failed: (error) => {
 			throw error;
 		},
@@ -985,7 +1037,8 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 			guests: () => [],
 			downloads: () => [],
 			onTabClosed: () => () => undefined,
-			setActor: () => undefined,
+			operated: () => new Map(),
+			operatorOf: () => undefined,
 			audit: { record: () => undefined },
 		},
 	);
@@ -1001,7 +1054,7 @@ describe("the mode for Agents", () => {
 			mode: "off",
 			tabs: [],
 		});
-		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		host.setMode("w1", "secret");
 		expect(host.agentsOn("w1")).toBe(true);
 		expect(told).toEqual([
 			[
@@ -1018,7 +1071,7 @@ describe("the mode for Agents", () => {
 		expect(() =>
 			readFileSync(join(userData, "browser.json"), "utf8"),
 		).toThrow();
-		await host.act("w1", { kind: "browser-mode", mode: "off" });
+		host.setMode("w1", "off");
 		expect(told.at(-1)).toEqual([
 			"devhub:page-host:changed",
 			expect.objectContaining({

@@ -51,6 +51,7 @@ import {
 	errorToWire,
 	type CallMethod,
 	type EngineQuestion,
+	type CliProfile,
 	type EngineSettings,
 	type ExecAnswer,
 	type FromEngine,
@@ -111,6 +112,8 @@ export interface ConversationServices {
 	prepareHost(): Promise<PreparedHost>;
 	/** A host started in the place of that one (`ReplaceHost`). */
 	replaceHost: ReplaceHost;
+	/** The CLI its host starts now (`cli`), at each start. */
+	cli(): Promise<CliProfile>;
 	/** Its CLI's environment now (`process-env`), at each start. */
 	processEnv(): Promise<Readonly<Record<string, string>>>;
 	/** The host of an Agent on another machine, which main reaches. */
@@ -160,6 +163,8 @@ interface Proxy {
 	readonly spec: Omit<OpenSpec, "record" | "held" | "instructions">;
 	readonly services: ConversationServices;
 	facts: ConversationFacts;
+	/** The session last told of (`onSession`): a replay to it is not told again. */
+	named: string | undefined;
 	instructions: string | undefined;
 	host: ConversationHost | undefined;
 }
@@ -275,6 +280,7 @@ export class EngineClient {
 			spec,
 			services,
 			facts: FIRST_FACTS,
+			named: undefined,
 			instructions: services.instructions(),
 			host: undefined,
 		};
@@ -430,7 +436,14 @@ export class EngineClient {
 		switch (message.type) {
 			case "facts": {
 				const proxy = this.#proxies.get(message.agentId);
-				if (proxy !== undefined) proxy.facts = message.facts;
+				if (proxy === undefined) return;
+				proxy.facts = message.facts;
+				const session = message.facts.sessionId;
+				if (session !== undefined && session !== proxy.named) {
+					proxy.named = session;
+					for (const listener of this.#sessions)
+						listener(message.agentId, session);
+				}
 				return;
 			}
 			case "usage":
@@ -468,6 +481,20 @@ export class EngineClient {
 		return () => this.#usage.delete(listener);
 	}
 
+	readonly #sessions = new Set<(agentId: AgentId, session: string) => void>();
+
+	/**
+	 * Each conversation's CLI session, as the engine reports it: told when
+	 * its facts name one they did not before (its first, or another after
+	 * `/resume`). A conversation opened again on a new engine replays to the
+	 * session it had, which its proxy keeps (`Proxy.named`), so it is not
+	 * told again.
+	 */
+	onSession(listener: (agentId: AgentId, session: string) => void): () => void {
+		this.#sessions.add(listener);
+		return () => this.#sessions.delete(listener);
+	}
+
 	#hostOf(proxy: Proxy): ConversationHost {
 		return (proxy.host ??= proxy.services.host());
 	}
@@ -502,6 +529,8 @@ export class EngineClient {
 					question.why,
 				);
 				value = null;
+			} else if (question.kind === "cli") {
+				value = await proxy.services.cli();
 			} else if (question.kind === "process-env") {
 				value = await proxy.services.processEnv();
 			} else if (question.kind === "launch-env") {

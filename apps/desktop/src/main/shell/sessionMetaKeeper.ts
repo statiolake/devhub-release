@@ -4,9 +4,13 @@
  *
  * - **On every save** (`sweep`): an Agent whose pairs or name changed since
  *   the sweep last saw it has them written down under its session — the one
- *   its record resumed (`resumedSession`), else the one its CLI names
- *   (`sessionOf`, asked only once it has pairs). So they are there once it is
- *   stopped, and once it is closed (`closed` writes them again then).
+ *   its CLI named (`sessionNamed`), else the one its record resumed
+ *   (`resumedSession`), else, for a terminal Agent, the one read from its
+ *   processes (`sessionOf`, asked once per change and only once it has
+ *   pairs). A GUI Agent whose CLI has named none yet is not asked: its CLI
+ *   says so when it does (`sessionNamed`), which writes them down then. So
+ *   they are there once it is stopped, and once it is closed (`closed`
+ *   writes them again then).
  * - **An Agent started since DevHub did on a session with pairs** and none
  *   of its own — New Agent's earlier sessions, `agent resume`, Reopen
  *   Closed — is given them back (`restore`), the way `sweepSessionNames`
@@ -47,7 +51,11 @@ export interface KeptAgent {
 export interface SessionMetaKeeperPorts {
 	/** Every Agent open now. */
 	agents(): readonly KeptAgent[];
-	/** The CLI session an Agent runs, as its CLI names it; undefined: not yet. */
+	/**
+	 * The CLI session an Agent runs, as its CLI names it; undefined: not yet.
+	 * Asked of a terminal Agent (read from its processes) and by `set`; a GUI
+	 * Agent's comes by `sessionNamed`.
+	 */
 	sessionOf(agentId: string): Promise<string | undefined>;
 	/** Give an Agent these pairs and its managed flag (after the save that found them). */
 	restore(agentId: string, meta: AgentMeta, managed: boolean): void;
@@ -106,7 +114,8 @@ export class SessionMetaKeeper {
 			const kind = cliKind(agent.profile.kind);
 			if (kind === undefined) continue;
 			const resumed = resumedSession(kind, agent.profile.args);
-			if (resumed !== undefined)
+			// What its CLI named (`sessionNamed`) over what it was started on.
+			if (resumed !== undefined && !this.#sessions.has(agent.id))
 				this.#sessions.set(agent.id, { kind, session: resumed });
 			const seen = this.#swept.has(agent.id);
 			if (
@@ -141,15 +150,14 @@ export class SessionMetaKeeper {
 				this.modelOf(agent) === undefined
 			)
 				continue;
+			// A GUI Agent's CLI has named no session yet: it says so when it
+			// does (`sessionNamed`), which writes these down then.
+			if (agent.presentation === "gui") continue;
 			const agentId = agent.id;
 			this.#track(
 				this.ports.sessionOf(agentId).then((session) => {
-					if (session === undefined) {
-						// Not named yet by its CLI: asked again on a later save.
-						if (agent.presentation === "gui") this.#swept.delete(agentId);
-						return;
-					}
-					this.#write(agentId, kind, session);
+					// None read: its close asks again (`closed`).
+					if (session !== undefined) this.#write(agentId, kind, session);
 				}),
 			);
 		}
@@ -159,6 +167,19 @@ export class SessionMetaKeeper {
 				this.#sessions.delete(agentId);
 			}
 		}
+	}
+
+	/**
+	 * Agent `agent`'s CLI named `session` (its first, or another after
+	 * `/resume`): known from now on, and its pairs and name written down
+	 * under it. False when it was known already.
+	 */
+	sessionNamed(agent: KeptAgent, session: string): boolean {
+		const kind = cliKind(agent.profile.kind);
+		if (kind === undefined) return false;
+		if (this.#sessions.get(agent.id)?.session === session) return false;
+		this.#write(agent.id, kind, session);
+		return true;
 	}
 
 	/** An Agent is being closed on `session`: its pairs and name, written down. */

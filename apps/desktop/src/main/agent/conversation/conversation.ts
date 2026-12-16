@@ -145,6 +145,7 @@
 import {
 	TranscriptInvariantError,
 	TranscriptFold,
+	UNREAD_TRANSCRIPT,
 	pendingId,
 	rewindTargets,
 	type ConversationEvent,
@@ -496,7 +497,7 @@ export class AgentConversation {
 	 * of the messages DevHub wrote: the adapter's fold keeps the one
 	 * account, checks each event against it, and says when it breaks.
 	 */
-	readonly #fold = new TranscriptFold(undefined, { ledger: false });
+	readonly #fold = new TranscriptFold(UNREAD_TRANSCRIPT, { ledger: false });
 	#revision = 0;
 	/** `ConversationFacts.written`: lines written to the host, replayed ones too. */
 	#written = 0;
@@ -517,6 +518,11 @@ export class AgentConversation {
 	 * length then. Until it is read that far, the conversation is restoring.
 	 */
 	#restoringUntil = 0;
+	/**
+	 * `/resume` is under way: the other session's past is being read, until
+	 * the CLI has it (`resumeSession`).
+	 */
+	#resuming = false;
 	#turnstile: Promise<unknown> = Promise.resolve();
 
 	#cancel = new CancellationToken();
@@ -1387,6 +1393,17 @@ export class AgentConversation {
 	}
 
 	/**
+	 * Say whether the past is still being read (`Transcript.restoring`), each
+	 * time what decides it may have changed: until the conversation is
+	 * restored, and while `/resume` reads another session's.
+	 */
+	#sayRestoring(): void {
+		const restoring = !this.#restored() || this.#resuming;
+		if (restoring !== this.#transcript.restoring)
+			this.#apply({ type: "restoring", restoring });
+	}
+
+	/**
 	 * Inside the turnstile only, at the moment the conversation is restored
 	 * (`#restored`): what is held goes on — the sleeping CLI is woken for
 	 * it, or the oldest is written if the Agent is idle.
@@ -1459,12 +1476,29 @@ export class AgentConversation {
 					"The Agent is in the middle of a turn. Stop it before going on with another session.",
 				);
 			}
-			return this.#carryOut(
-				this.#adapter.resumeSession(session, history),
-				`it went on with session ${session}`,
-			);
+			this.#resuming = true;
+			this.#sayRestoring();
+			try {
+				return await this.#carryOut(
+					this.#adapter.resumeSession(session, history),
+					`it went on with session ${session}`,
+				);
+			} catch (error: unknown) {
+				this.#resumed();
+				throw error;
+			}
 		});
-		await resumed.over;
+		try {
+			await resumed.over;
+		} finally {
+			this.#resumed();
+		}
+	}
+
+	/** `/resume` is over, done or not: the other session's past is all there is. */
+	#resumed(): void {
+		this.#resuming = false;
+		this.#sayRestoring();
 	}
 
 	/**
@@ -1728,6 +1762,7 @@ export class AgentConversation {
 					}
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
+					this.#sayRestoring();
 					if (this.#restored()) await this.#heldGoOn();
 				});
 				this.#recovered();
@@ -1769,7 +1804,10 @@ export class AgentConversation {
 						if (wasRestored && this.#transcript.pending.length > 0)
 							await this.#wakeNow();
 					}
-					if (!wasRestored && this.#restored()) await this.#heldGoOn();
+					if (!wasRestored && this.#restored()) {
+						this.#sayRestoring();
+						await this.#heldGoOn();
+					}
 					// A line an earlier DevHub read had its replies written then;
 					// they are in `in.log`, and fed back above as sent.
 					return offset <= this.#answeredUpTo ? [] : step.replies;

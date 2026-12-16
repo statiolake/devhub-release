@@ -6,7 +6,7 @@
  * Every control in this column raises an intent, and an intent has an
  * *outcome*: a snapshot to apply, a question to put on the modal layer, or a
  * failure to hand back. The page's model client is the one thing that knows
- * what to do with each of them — `useProjection` in `shell/model/pageModel.ts`
+ * what to do with each of them — the Model's `dispatch` in `shell/model/documentModel.ts`
  * — so a control that reaches past it for the raw bridge throws all three
  * away.
  *

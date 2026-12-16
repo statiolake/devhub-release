@@ -530,6 +530,28 @@ describe("the picker", () => {
     ).toBeVisible();
   });
 
+  it("keeps a preview's room once a row of its source had one, whatever rows come after (#320)", () => {
+    const previewed: readonly PickerItem[] = [
+      { ...ITEMS[0]!, preview: { kind: "text", text: "a".repeat(400) } },
+      ITEMS[1]!,
+    ];
+    const props = {
+      title: "新規エージェント",
+      question: "Which agent profile should the new agent start from?",
+      emptyNoMatch: "No agent profiles match.",
+      onChoose: vi.fn(),
+      onCancel: vi.fn(),
+    };
+    const { rerender } = render(<Picker {...props} items={ITEMS} />);
+    const aside = () => document.querySelector(".picker-body.has-aside");
+    expect(aside()).toBeNull();
+    rerender(<Picker {...props} items={previewed} />);
+    expect(aside()).not.toBeNull();
+    // The rows with a preview gone: the column stays, empty.
+    rerender(<Picker {...props} items={ITEMS} />);
+    expect(aside()).not.toBeNull();
+  });
+
   it("numbers a question that is one of several, and only then", () => {
     renderPicker({ step: 3 });
     expect(screen.getByText("ステップ 3")).toBeVisible();

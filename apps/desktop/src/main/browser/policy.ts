@@ -157,3 +157,13 @@ export const BROWSER_METHODS = [
 export function agentNavigable(url: string): boolean {
 	return /^https?:\/\//iu.test(url) || url === "about:blank";
 }
+
+/**
+ * What a refused navigation says, on every road (each prefixes what it
+ * was asked): which URLs an Agent opens, and how it opens what it wanted —
+ * a local HTML file served over http by the Agent, so it never reaches for
+ * a browser of its own instead.
+ */
+export function notNavigableMessage(url: string): string {
+	return `${url} is not a page an agent may open: http(s) and about:blank only. To look at a local HTML file, serve its folder over http in the background (python3 -m http.server 8000 --directory <folder>) and open http://localhost:8000/<file>; a dev server is its http://localhost:<port>/ address.`;
+}

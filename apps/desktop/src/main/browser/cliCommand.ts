@@ -20,7 +20,14 @@ import { END_OF_OPTIONS, optionShaped } from "../cli/words.js";
 export class BrowserUsage extends Error {}
 
 export const BROWSER_USAGE = `browser (the workspace's browser, in a browser pane beside you: Playwright MCP's tools)
-  browser navigate <url>                       browser_navigate
+  To look at or screenshot a web page or a local dev server, use this browser:
+  do not install Playwright or puppeteer, and do not write a browser script.
+    browser navigate http://localhost:5173/
+    browser wait-for --load
+    browser take-screenshot --full-page        saved as a PNG: read that file
+  browser navigate <url>                       browser_navigate: http(s), about:blank
+                                               (a local HTML file: serve its folder
+                                               over http, open it on localhost)
   browser navigate-back | navigate-forward     browser_navigate_back
   browser reload
   browser snapshot                             browser_snapshot: the page's accessibility
@@ -36,11 +43,16 @@ export const BROWSER_USAGE = `browser (the workspace's browser, in a browser pan
   browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …]
   browser select-option --ref e7 --value a [--value b] [--element …]
   browser fill-form --fields <json|->          [{"name","type","ref","value"}, …]
-  browser wait-for [--time S] [--text T] [--text-gone T] [--handed-back]
+  browser wait-for [--time S] [--text T] [--text-gone T] [--load] [--handed-back]
                                                the only waiting there is: no verb waits
-                                               by itself
+                                               by itself (--load: until the page has
+                                               loaded)
   browser tabs [list | new [<url>] [--incognito | --container <name>] [--background] | select <index> | close [<index>]]
   browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page]
+                                               the viewport, the full page, or the
+                                               element --ref names; written to F (else
+                                               a temporary file) and the answer says
+                                               where. From a host, --json carries it
   browser evaluate --function <js|-> [--ref e6 --element …]
   browser console-messages | network-requests
   browser handle-dialog --accept|--dismiss [--prompt-text T]
@@ -64,8 +76,9 @@ export const BROWSER_USAGE = `browser (the workspace's browser, in a browser pan
                                                top; what it returns comes back). No
                                                implicit waits; default timeout 60000 ms
   Every verb takes --tab <index>. Refused while the person has your workspace's
-  browser switched off for agents (each workspace has its own switch, off whenever
-  DevHub starts), or has taken it over.`;
+  browser switched off for agents (each workspace has its own mode, Off unless
+  [browser] mode says otherwise): then ask the person to switch it on, and do not
+  use a browser of your own instead. Refused too while they have taken it over.`;
 
 interface Flags {
 	readonly positional: string[];
@@ -363,21 +376,23 @@ export function parseBrowserWords(
 			const given = flags(
 				rest,
 				["--time", "--text", "--text-gone"],
-				["--handed-back"],
+				["--load", "--handed-back"],
 			);
 			none(given);
 			const time = single(given, "--time");
 			const text = single(given, "--text");
 			const textGone = single(given, "--text-gone");
+			const load = given.switches.has("--load");
 			const handedBack = given.switches.has("--handed-back");
 			if (
 				time === undefined &&
 				text === undefined &&
 				textGone === undefined &&
+				!load &&
 				!handedBack
 			)
 				throw new BrowserUsage(
-					"wait-for takes --time, --text, --text-gone or --handed-back.",
+					"wait-for takes --time, --text, --text-gone, --load or --handed-back.",
 				);
 			if (time !== undefined && !/^\d+(\.\d+)?$/u.test(time))
 				throw new BrowserUsage("--time takes seconds.");
@@ -386,6 +401,7 @@ export function parseBrowserWords(
 				...(time === undefined ? {} : { time: Number(time) }),
 				...(text === undefined ? {} : { text }),
 				...(textGone === undefined ? {} : { textGone }),
+				load,
 				handedBack,
 				...tabOf(given),
 			};
@@ -544,7 +560,7 @@ export function parseBrowserWords(
 		}
 		default:
 			throw new BrowserUsage(
-				`${verb === undefined ? "browser takes a verb" : `${verb} is not a browser verb`}: navigate, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, status, log, cdp-endpoint, run ('devhub --tell help' has them all).`,
+				`${verb === undefined ? "browser takes a verb" : `${verb} is not a browser verb`}: navigate, navigate-back, navigate-forward, reload, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, status, log, cdp-endpoint, run ('devhub --tell help' has them all).`,
 			);
 	}
 }

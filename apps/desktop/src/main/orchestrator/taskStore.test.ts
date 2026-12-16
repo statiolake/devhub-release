@@ -1381,6 +1381,71 @@ describe("the closed escalations kept: the last CLOSED_KEPT", () => {
 	});
 });
 
+describe("an answer's copy owed to the main leader, kept on its escalation", () => {
+	it("keeps a closed escalation whose copy is owed past CLOSED_KEPT, reads it back after a restart, and lets it go once delivered", () => {
+		const store = TaskStore.inMemory();
+		const raise = (n: number) =>
+			store.raiseByDevhub(
+				{
+					condition: {
+						subject: "devhub",
+						kind: "devhub_bug",
+						marks: `x${String(n)}`,
+					},
+					title: `不具合 ${String(n)}`,
+					markdown: "失敗した",
+				},
+				n,
+			).escalation;
+		const owed = raise(1);
+		store.withdraw(owed.id, "済んだ", 1_001);
+		const copy = {
+			who: "答えは別のリーダーの番が受けて動きます (中継は要りません)。",
+			words: [{ text: "今夜で", option: "今夜", pictures: ["a.png"] }],
+		};
+		store.setLeaderCopy(owed.id, copy);
+		for (let n = 2; n <= CLOSED_KEPT + 3; n += 1)
+			store.withdraw(raise(n).id, "済んだ", 1_000 + n);
+		expect(store.escalation(owed.id)?.leaderCopy).toEqual(copy);
+		const restarted = TaskStore.inMemory(
+			tasksFromJson(JSON.parse(JSON.stringify(store.file))),
+		);
+		expect(restarted.escalation(owed.id)?.leaderCopy).toEqual(copy);
+		restarted.setLeaderTold(owed.id, 2_000);
+		expect(restarted.escalation(owed.id)).toBeUndefined();
+		// The archive keeps that the main leader has it: no copy again.
+		const record = restarted.closed("escalation", owed.id);
+		expect(
+			record?.kind === "escalation" ? record.record : undefined,
+		).toMatchObject({ leaderTold: 2_000 });
+	});
+
+	it("records once that the main leader has an answer: the owed copy goes with it, the first time stands", () => {
+		const store = TaskStore.inMemory();
+		const { escalation } = store.raiseByDevhub(
+			{
+				condition: { subject: "devhub", kind: "devhub_bug", marks: "x" },
+				title: "不具合",
+				markdown: "失敗した",
+			},
+			1,
+		);
+		store.setLeaderCopy(escalation.id, {
+			who: "答えは別のリーダーの番が受けて動きます (中継は要りません)。",
+			words: [{ text: "今夜で" }],
+		});
+		store.setLeaderTold(escalation.id, 10);
+		expect(store.escalation(escalation.id)?.leaderCopy).toBeUndefined();
+		expect(store.escalation(escalation.id)?.leaderTold).toBe(10);
+		store.setLeaderTold(escalation.id, 20);
+		expect(store.escalation(escalation.id)?.leaderTold).toBe(10);
+		const restarted = TaskStore.inMemory(
+			tasksFromJson(JSON.parse(JSON.stringify(store.file))),
+		);
+		expect(restarted.escalation(escalation.id)?.leaderTold).toBe(10);
+	});
+});
+
 describe("an empty gate, deleted the moment it holds nothing", () => {
 	const wait = (store: TaskStore, before: readonly string[], what = "Bob") =>
 		store.createGate(

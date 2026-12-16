@@ -147,6 +147,11 @@ try {
   /** The window's document, once the Workspace terminal's first picture is drawn. */
   const findPage = async () => {
     app.cli([paths.workspaceA], paths.workspaceA);
+    // It starts with nothing: its terminal, as the person starts one.
+    app.cli(
+      ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+      paths.workspaceA,
+    );
     for (let i = 0; i < 120; i += 1) {
       await sleep(500);
       // Asked again now and then: a start still settling can drop the first.

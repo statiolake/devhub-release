@@ -17,6 +17,7 @@
  */
 
 import type { CliDefaults } from "../../model/cliDefaults";
+import type { AgentProfileChoice } from "../../model/profileChoices";
 import { createContext, useContext } from "react";
 import type {
   ContextMenuRequestWire,
@@ -124,6 +125,18 @@ export interface ConversationActions {
     setting: "model" | "effort",
     value: string,
   ) => Promise<void>;
+  /**
+   * The profiles this Agent can be switched to: its CLI's, with what each
+   * is for and what its plan has left as last read. Empty where there is no
+   * switch (an ended conversation, a float).
+   */
+  readonly profileChoices: () => Promise<readonly AgentProfileChoice[]>;
+  /**
+   * Switch to another profile of its CLI: the CLI started again on this
+   * session from it, the conversation and the pane kept, asked about first
+   * on the confirmation sheet when the Agent is not idle.
+   */
+  readonly switchProfile: (profileId: string) => Promise<void>;
   /** Open the picker of earlier sessions this Agent can go on with (`/resume`). */
   readonly openResume: () => void;
   /** Open the MCP panel: the Agent's MCP servers and what can be done about each (`/mcp`). */

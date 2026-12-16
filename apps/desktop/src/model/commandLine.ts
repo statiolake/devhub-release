@@ -939,7 +939,16 @@ export function helpMarkdown(command: CommandDeclaration): string {
 export interface CompletionItem {
   /** What replaces the part being typed. */
   readonly insert: string;
+  /** What the row reads: a command's title, else what it inserts. */
   readonly label: string;
+  /**
+   * The name typed for it, when the label is its title
+   * (`show_page:statiolake/review-relay` under 「レビュー」): after the label,
+   * secondary, in the code role.
+   */
+  readonly name?: string;
+  /** What typing is matched against (none: the label): a command's name and its words. */
+  readonly match?: string;
   /**
    * What it is, as LSP names a completion's kind (`function`, `property`,
    * `enummember`, `field`, `keyword`, `file`, `folder`, ...): the menu's
@@ -973,7 +982,7 @@ export type CandidateLookup = (
 function ranked(
   items: readonly CompletionItem[],
   typed: string,
-  text: (item: CompletionItem) => string = (item) => item.label,
+  text: (item: CompletionItem) => string = (item) => item.match ?? item.label,
 ): readonly CompletionItem[] {
   const seen = new Set<string>();
   return items
@@ -1049,23 +1058,18 @@ export function complete(
   const head = readHead(table, before);
   const typingName = head.command === undefined || caret <= head.nameEnd;
   if (typingName) {
-    // A row is the command's name and its first key at the right (where
-    // it belongs would read alike on most rows: it is the details'); its
-    // usage and help beside the menu; matched by name, what it does and
-    // where it belongs.
-    const all = table.all();
-    const words = new Map(
-      all.map((c) => [
-        c.name,
-        `${c.title ?? ""} ${c.english ?? ""} ${c.category ?? ""}`,
-      ]),
-    );
-    const items = all.map((c) => {
+    // A row reads what the command does (its title), then its name as
+    // typed, then its first key at the right (where it belongs would read
+    // alike on most rows: it is the details'); its usage and help beside
+    // the menu; matched by name, what it does and where it belongs.
+    const items = table.all().map((c): CompletionItem => {
       const detail = c.keys?.[0];
       const description = helpMarkdown(c);
       return {
         insert: c.name,
-        label: c.name,
+        label: c.title ?? c.name,
+        ...(c.title === undefined ? {} : { name: c.name }),
+        match: `${c.name} ${c.title ?? ""} ${c.english ?? ""} ${c.category ?? ""}`,
         kind: c.needs === "editor" ? "method" : "function",
         ...(detail === undefined ? {} : { detail }),
         signature: helpUsage(c),
@@ -1075,11 +1079,7 @@ export function complete(
     return {
       from: head.nameStart,
       to: caret,
-      items: ranked(
-        items,
-        before.slice(head.nameStart),
-        (item) => `${item.label} ${words.get(item.insert) ?? ""}`,
-      ),
+      items: ranked(items, before.slice(head.nameStart)),
     };
   }
   const command = head.command;

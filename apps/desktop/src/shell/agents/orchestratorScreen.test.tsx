@@ -111,11 +111,9 @@ const copyText = vi.fn((_text: string) => Promise.resolve());
 const openLinkedFile = vi.fn(() => Promise.resolve());
 const openOrchestratorFile = vi.fn(() => Promise.resolve());
 const runTaskCommand = vi.fn(() => Promise.resolve());
-const setAgentDirect = vi.fn((_agentId: string, _direct: boolean) =>
-  Promise.resolve(),
-);
+const endDirectTalk = vi.fn((_agentId: string) => Promise.resolve());
 window.devhub = {
-  setAgentDirect,
+  endDirectTalk,
   showContextMenu,
   copyText,
   openLinkedFile,
@@ -915,9 +913,9 @@ describe("the Orchestrator board", () => {
               live: false,
               resumable: false,
               obstacle: {
-                kind: "branch_gone",
+                kind: "clone_unknown",
                 folder: "/src/app_128",
-                branch: "128-fix",
+                clones: [],
               },
               stoppedAt: NOW,
             },
@@ -933,7 +931,7 @@ describe("the Orchestrator board", () => {
     expect(pill).not.toHaveTextContent("再開可能");
     expect(pill).toHaveAttribute(
       "title",
-      "retry-fix は停止中で、再開できない: ワークツリー app_128 は削除済みで、ブランチ 128-fix ももうないため、作り直せません。",
+      "retry-fix は停止中で、再開できない: ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
     );
     // Reachable without hover: the press opens its ended conversation,
     // whose 「再開」 goes to main, whose refusal is the notice with the
@@ -941,7 +939,7 @@ describe("the Orchestrator board", () => {
     fireEvent.click(pill);
     const ended = document.querySelector<HTMLElement>(".ended-conversation")!;
     expect(ended).toHaveTextContent(
-      "ワークツリー app_128 は削除済みで、ブランチ 128-fix ももうないため、作り直せません。",
+      "ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
     );
     expect(resumeAgent).not.toHaveBeenCalled();
     fireEvent.click(within(ended).getByRole("button", { name: "再開" }));
@@ -2597,7 +2595,7 @@ describe("the answer composer", () => {
       fireEvent.click(screen.getByRole("button", { name: /直接話している/u }));
       const popover = screen.getByRole("dialog", { name: /直接話している/u });
       const end = within(popover).queryByRole("button", {
-        name: "直接対話を終了",
+        name: "直接会話を終了",
       });
       if (!talking) {
         expect(end).toBeNull();
@@ -2606,7 +2604,9 @@ describe("the answer composer", () => {
         expect(end?.closest(".orchestrator-popover-places")).not.toBeNull();
         expect(end?.closest(".mac-answers")).toBeNull();
         fireEvent.click(end!);
-        expect(setAgentDirect).toHaveBeenCalledWith("agent-7", false);
+        // It ends the talk without sending the composer's words, which the
+        // board does not show: main keeps them and says so.
+        expect(endDirectTalk).toHaveBeenCalledWith("agent-7");
       }
       cleanup();
     }
@@ -3436,7 +3436,7 @@ describe("the グラフ tab", () => {
           ? one.text
           : `${one.text ?? ""} ${String(one.count)}`,
       );
-    // Whose move it is, and no more: what only waits (待機, 未読込, ゲート,
+    // Whose move it is, and no more: what only waits (待機, 読込中, ゲート,
     // 放置) is not counted in the bar.
     expect(groups).toEqual([
       "回答待ち 1",
@@ -3445,7 +3445,7 @@ describe("the グラフ tab", () => {
       "メンバー 1/5",
       "リーダー 1",
     ]);
-    expect(groups.join(" ")).not.toMatch(/待機|未読込|ゲート|放置/u);
+    expect(groups.join(" ")).not.toMatch(/待機|読込中|ゲート|放置/u);
   });
 
   it("counts the leader's check queue: handlers of their cap, deliveries waiting", () => {
@@ -5224,6 +5224,41 @@ describe("the グラフ tab", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(answerEscalation).toHaveBeenCalled();
+  });
+
+  it("says on a gate's details why its command's last run did not meet it (statiolake/project-items#315)", () => {
+    const ran = Date.now() - 5 * 60_000;
+    const { stalled: _stalled, ...gateBase } = PLAN.plan.gates[0]!;
+    mount({
+      ...PLAN,
+      plan: {
+        gates: [
+          {
+            ...gateBase,
+            conditions: [
+              {
+                words: "cmd 'gh pr checks 9'",
+                short: "「gh pr checks 9」が成功したら",
+                full: "「gh pr checks 9」が成功したら",
+                unmet: {
+                  at: ran,
+                  words:
+                    "コマンドが見つからない (終了コード 127)「sh: 1: gh: not found」",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    toGraph();
+    const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
+    gate.focus();
+    fireEvent.keyDown(gate, { key: "Enter" });
+    const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
+    expect(popover.querySelector("[data-unmet]")).toHaveTextContent(
+      "の実行では満たされていない: コマンドが見つからない (終了コード 127)「sh: 1: gh: not found」",
+    );
   });
 
   it("opens a gate's details over it from the keyboard: every condition, who, when, what waits", () => {

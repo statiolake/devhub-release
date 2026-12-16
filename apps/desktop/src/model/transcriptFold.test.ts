@@ -8,6 +8,7 @@ import {
   EMPTY_TRANSCRIPT,
   TranscriptFold,
   TranscriptInvariantError,
+  UNREAD_TRANSCRIPT,
   applyEvent,
   entryId,
   type ConversationEvent,
@@ -152,6 +153,16 @@ const STREAM: ConversationEvent[] = [
 ];
 
 describe("a TranscriptFold", () => {
+  it("keeps whether the past is still being read, from the unread start until the reader says it is all there", () => {
+    const fold = new TranscriptFold(UNREAD_TRANSCRIPT);
+    expect(fold.current.restoring).toBe(true);
+    fold.apply(READY);
+    expect(fold.current.restoring).toBe(true);
+    fold.apply({ type: "restoring", restoring: false });
+    expect(fold.snapshot()).toEqual(applyEvent(EMPTY_TRANSCRIPT, READY));
+    expect(EMPTY_TRANSCRIPT.restoring).toBe(false);
+  });
+
   it("folds a stream to what applyEvent folds it to, at every step", () => {
     const fold = new TranscriptFold();
     let pure: Transcript = EMPTY_TRANSCRIPT;

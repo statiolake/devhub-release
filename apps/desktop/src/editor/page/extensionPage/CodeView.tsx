@@ -26,6 +26,7 @@ import {
   viewOptions,
 } from "./viewParts";
 import { layoutOnResize } from "../layoutOnResize";
+import { fontOptions } from "../../monaco/options";
 
 export default function CodeView({
   page,
@@ -104,8 +105,7 @@ export default function CodeView({
       viewLanguage(node.language, node.source),
     );
     editor.updateOptions({
-      fontFamily: theme.fontFamily,
-      fontSize: theme.fontSize,
+      ...fontOptions(theme),
       lineNumbers: (n) => String(n + firstLine - 1),
       glyphMargin: (node.marks ?? []).length > 0,
     });

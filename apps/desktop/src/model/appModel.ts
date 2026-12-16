@@ -84,6 +84,7 @@ import {
   promptCacheWrittenAt,
   type PermissionAsk,
   type PromptCache,
+  type TurnOutcome,
   type QuestionAsk,
   type SessionRuns,
 } from "./conversation.js";
@@ -236,6 +237,13 @@ export interface WorkspaceSnapshot {
  * or — a browser's tab — until the person has the browser
  * (`AppModel.touchPage`). The tab and every pane showing the page wear
  * that Agent's colour (`shell/pane/PaneApp.tsx`).
+ *
+ * A browser's tab touched is a page the Agent **operates**
+ * (`docs/browser.md`, "Operated pages"): the one fact the browser reads
+ * for everything an Agent at work there changes — the page held in front
+ * (`main/browser/agentHold.ts`), the person's input kept from it, the
+ * toolbar's 「が操作中」, the hidden page still drawn, and the notice of a
+ * page operated off screen (`model/conditionNotices.ts`).
  */
 export type PageTouches = Readonly<Record<string, AgentId>>;
 
@@ -464,11 +472,25 @@ export interface RosterAgent {
   readonly limitStop?: AgentLimitStop;
   /** The failure its conversation stands stopped by (`AgentStop`); GUI only. */
   readonly stop?: AgentStop;
+  /** How its conversation's last turn ended (`lastTurnOutcome`); GUI only. */
+  readonly lastTurn?: TurnOutcome;
 }
 
 /** No terminal on screen (`AppModel.terminalsOnScreen`). */
 const NO_LABELS: Readonly<Record<string, string>> = Object.freeze({});
 const NO_TOUCHES: PageTouches = Object.freeze({});
+
+/**
+ * The statuses an Agent's turn ends in: the prompt is the person's again
+ * (`idle`), its turn is over with work of its own still going
+ * (`background`), or it failed. `waiting` is inside a turn: it asked the
+ * person and goes on with the answer.
+ */
+const TURN_ENDS: ReadonlySet<AgentStatus> = new Set<AgentStatus>([
+  "idle",
+  "background",
+  "error",
+]);
 const NOTHING_ON_SCREEN: ReadonlySet<string> = new Set();
 
 export class AppModel {
@@ -1150,6 +1172,28 @@ export class AppModel {
   }
 
   /**
+   * The Agent beside a Workspace's pages: what an extension's page
+   * (`agents.beside`) and the review's send go to. The Agent with the keys
+   * when it is this Workspace's; else the one of it last with the keys,
+   * since the page that asks is itself what has the keys while the person
+   * acts in it; else the Workspace's only Agent. An Agent in another
+   * Workspace is never beside, and with several and none ever selected
+   * there is no telling which is meant: none.
+   */
+  agentBeside(workspaceId: WorkspaceId): AgentId | undefined {
+    const context = this.selectionValue.context;
+    if (
+      context.kind === "agent" &&
+      this.workspaceForAgent(context.agentId)?.id === workspaceId
+    )
+      return context.agentId;
+    const last = this.lastAgentIn(workspaceId);
+    if (last !== undefined) return last;
+    const agents = this.workspace(workspaceId)?.agents ?? [];
+    return agents.length === 1 ? agents[0]?.id : undefined;
+  }
+
+  /**
    * Put back the Agent a workspace was last in, from the state file.
    *
    * No check that the Agent is still there: `lastAgentIn` already asks that of
@@ -1210,6 +1254,7 @@ export class AppModel {
           ? {}
           : { limitStop: agent.limitStop }),
         ...(agent.stop === undefined ? {} : { stop: agent.stop }),
+        ...(agent.lastTurn === undefined ? {} : { lastTurn: agent.lastTurn }),
       }));
     });
   }
@@ -1479,6 +1524,7 @@ export class AppModel {
     // started from the command line (`IntentFocus`), which goes nowhere.
     if (focus !== "none") {
       this.selectionValue = { context: { kind: "agent", agentId: id } };
+      this.lastAgentByWorkspace.set(owner, id);
       this.recordSelection();
     }
     this.bumpRevision();
@@ -1557,6 +1603,30 @@ export class AppModel {
     if (agent.rename(displayName)) {
       this.bumpRevision();
     }
+  }
+
+  /**
+   * Agent `id` runs from `profile` from now on (a switch of profile, done
+   * by its restart: `Coordinator`'s `restart_agent` with a profile). Another
+   * profile numbers it as the next of that profile in its Workspace, as an
+   * Agent started from it would be; the same profile (its arguments read
+   * again) keeps its number.
+   */
+  switchAgentProfile(id: AgentId, profile: AgentProfile): void {
+    const agent = this.requireAgent(id);
+    if (agent.profile.id === profile.id) {
+      agent.switchProfile(profile, agent.ordinal);
+      this.bumpRevision();
+      return;
+    }
+    const key = ordinalKey(agent.workspaceId, profile.id);
+    const ordinal = this.nextAgentOrdinals.get(key) ?? 1;
+    if (ordinal === Number.MAX_SAFE_INTEGER) {
+      fail(DomainErrorCode.OrdinalExhausted);
+    }
+    agent.switchProfile(profile, ordinal);
+    this.nextAgentOrdinals.set(key, ordinal + 1);
+    this.bumpRevision();
   }
 
   resetAgentName(id: AgentId): void {
@@ -1667,9 +1737,17 @@ export class AppModel {
     // Agent is failing puts that failure in its pane instead.
     let changed =
       failure === undefined ? agent.clearFailure() : agent.fail(failure);
-    if (agent.setStatus(status)) changed = true;
-    // A turn that ended leaves what it touched.
-    if (status !== "working" && this.untouch((agentId) => agentId === id))
+    const moved = agent.setStatus(status);
+    if (moved) changed = true;
+    // A turn that ended leaves what it touched: the status moving into one
+    // that hands the prompt back (`TURN_ENDS`). Not a reading that says it
+    // again, which would end a touch made before the reading caught up with
+    // the turn.
+    if (
+      moved &&
+      TURN_ENDS.has(status) &&
+      this.untouch((agentId) => agentId === id)
+    )
       changed = true;
     if (attention && !this.isAgentVisible(id) && agent.setUnread(status)) {
       changed = true;
@@ -1929,6 +2007,7 @@ export class AppModel {
         observation.limitStop,
       );
       this.requireAgent(observation.agentId).setStop(observation.stop);
+      this.requireAgent(observation.agentId).setLastTurn(observation.lastTurn);
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,
@@ -2140,10 +2219,14 @@ export class AppModel {
 
   /**
    * Agent `agentId` acts on a page of its Workspace: a pane or a terminal by
-   * `pane`/`term` (main's `PaneService`), a browser tab by its verbs and
-   * scripts (`AgentBrowser.setActor`). Kept until its turn ends — a touch
-   * outside a turn is none — or, for a browser tab, until the person has the
-   * browser (`handOverPages`). The last Agent to act on a page has it.
+   * `pane`/`term` (main's `PaneService`), a browser tab by its verbs,
+   * scripts and CDP commands (`AgentBrowser.touch`). Kept until its turn
+   * ends — its status next moves into one of `TURN_ENDS`, whatever the
+   * reading said at the act (a screen read lags the turn's start) — or, for
+   * a browser tab, until the person has the browser (`handOverPages`). An
+   * Agent whose turns are not read (`unknown`: no detector for its screen)
+   * keeps it until it ends or the person takes the page. The last Agent to
+   * act on a page has it.
    */
   touchPage(
     workspaceId: WorkspaceId,
@@ -2151,12 +2234,21 @@ export class AppModel {
     page: string,
     agentId: AgentId,
   ): void {
-    if (this.agent(agentId)?.status !== "working") return;
+    if (this.agent(agentId) === undefined) return;
     const before = this.touchesValue.get(workspaceId) ?? NO_TOUCHES;
     const key = pageTouchKey(of, page);
     if (before[key] === agentId) return;
     this.touchesValue.set(workspaceId, { ...before, [key]: agentId });
     this.bumpRevision();
+  }
+
+  /** The Agent acting on a page of a Workspace's, or nobody (`touchPage`). */
+  toucherOf(
+    workspaceId: WorkspaceId,
+    of: PageKind,
+    page: string,
+  ): AgentId | undefined {
+    return this.touchesValue.get(workspaceId)?.[pageTouchKey(of, page)];
   }
 
   /** The person has a Workspace's pages of a kind (they took the browser): no Agent touches them. */

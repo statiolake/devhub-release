@@ -123,6 +123,13 @@ export function statusLine(
 }
 
 /** What the status bar says besides the current window's `StatusLine` (VS Code's right-hand items). */
+/** A search's matches, as the status bar counts them: which one the cursor is at, of how many (`12/24`). */
+export interface SearchCount {
+  readonly pattern: string;
+  readonly index: number;
+  readonly total: number;
+}
+
 export interface StatusBar extends StatusLine {
   /** The language's name (`TypeScript`, `Plain Text`). */
   readonly language: string;
@@ -134,6 +141,8 @@ export interface StatusBar extends StatusLine {
   readonly eol: string;
   /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
+  /** While a search is on: the cursor's match among all of them (`activeSearchCount`, the file tree's `searchCount`). */
+  readonly search?: SearchCount;
   /** `rust-analyzer: textDocument/definition` while a command has waited for it 300 ms. */
   readonly waiting?: string;
   /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */

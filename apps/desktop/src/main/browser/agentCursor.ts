@@ -212,7 +212,7 @@ export class AgentCursor {
 	private readonly output: (state: CursorState, glide: Glide) => void;
 
 	constructor(options: {
-		/** An Agent drives this tab now, switched on, nobody else holding it. */
+		/** An Agent operates this tab now (`WorkspaceBrowserImpl.operated`). */
 		readonly driving: (tab: CursorTab) => boolean;
 		/**
 		 * What the document is to draw now, the cursor gliding as `glide`

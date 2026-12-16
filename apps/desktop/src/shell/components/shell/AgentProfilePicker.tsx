@@ -61,7 +61,6 @@ import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
 import {
   said,
-  lostRow,
   sessionDetail,
   SessionPreview,
   sessionTitle,
@@ -214,7 +213,6 @@ export function AgentProfilePicker({
               session.title,
             ]),
             accessory: presentationAccessory(profile),
-            ...lostRow(session),
           },
         });
       }
@@ -293,10 +291,16 @@ export function AgentProfilePicker({
         </>
       }
       onActiveChange={onActiveChange}
-      // Beside the list only when there is a session to point at.
-      {...(sessionCount === 0
+      // Beside the list whenever the sheet lists sessions at all, from the
+      // moment it opens: the listings answer later, and a preview that came
+      // with the first session widened the sheet under the pointer (#320).
+      {...(listings.size === 0
         ? {}
-        : { aside: <SessionPreview preview={preview} empty={false} /> })}
+        : {
+            aside: (
+              <SessionPreview preview={preview} empty={sessionCount === 0} />
+            ),
+          })}
       onChoose={(choice) => {
         if (choice.id === OPEN_EDITOR_ROW && onOpenEditor !== undefined) {
           onOpenEditor();

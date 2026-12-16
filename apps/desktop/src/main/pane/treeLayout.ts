@@ -65,7 +65,6 @@ import {
 	paneIdsOf,
 	rotate,
 	selectTab,
-	single,
 	split,
 	pageOf,
 	swap,
@@ -129,21 +128,6 @@ export class TreeLayout implements PaneLayout {
 	private readonly queues = new Map<string, Promise<unknown>>();
 	/** The Workspaces read once in this run: a pane gone at the first is lost. */
 	private readonly read = new Set<string>();
-	/**
-	 * The Workspaces that start with a terminal and have not got it yet,
-	 * the one fact a first terminal is started from (`begin`). `folder`: it
-	 * was opened as a folder (`opened`), the terminal comes even beside a
-	 * page that got there first. `empty`: it was seen holding nothing
-	 * (`shown`, of one in `whenSeen`), the terminal comes if a reading
-	 * still finds nothing.
-	 */
-	private readonly wanting = new Map<string, "folder" | "empty">();
-	/**
-	 * The Workspaces that get a terminal when they are next seen with
-	 * nothing laid out: made or restored holding nothing (`empty`), or the
-	 * person closed their last pane.
-	 */
-	private readonly whenSeen = new Set<string>();
 	private readonly host: TreeLayoutHost;
 	/** Each Workspace's panes' labels, as last published. */
 	private readonly labels = new Map<string, ReadonlyMap<string, string>>();
@@ -159,17 +143,7 @@ export class TreeLayout implements PaneLayout {
 	private readonly ports: ReadonlyMap<PageKind, PageKindPort>;
 
 	constructor(host: TreeLayoutHost, ports: readonly PageKindPort[]) {
-		this.host = {
-			...host,
-			// Every write of a tree passes here: one left with nothing, and
-			// nothing lost, gets a terminal when it is seen again.
-			setLayout: (workspaceId, layout, ended) => {
-				if (layout === undefined && ended === undefined)
-					this.whenSeen.add(workspaceId);
-				else this.whenSeen.delete(workspaceId);
-				host.setLayout(workspaceId, layout, ended);
-			},
-		};
+		this.host = host;
 		this.ports = new Map(ports.map((port) => [port.of, port]));
 	}
 
@@ -253,86 +227,16 @@ export class TreeLayout implements PaneLayout {
 	}
 
 	/**
-	 * The Workspace was opened as a folder and holds nothing yet: it
-	 * starts with its terminal. Recorded as the open is accepted, so what
-	 * it starts with is the request's, not whichever came first after it:
-	 * its page being measured (`shown`), or a page opened in it (a file
-	 * right after the folder). A Workspace nobody opened this way starts
-	 * with the page that is shown or taken in first, and no shell.
-	 */
-	opened(workspaceId: string): void {
-		this.wanting.set(workspaceId, "folder");
-	}
-
-	/**
-	 * The Workspace came into being, or was restored, holding nothing and
-	 * not opened as a folder (for an Agent, unseen, Scratch's new day): it
-	 * gets a terminal if it still holds nothing when its page is seen.
-	 */
-	empty(workspaceId: string): void {
-		this.whenSeen.add(workspaceId);
-	}
-
-	/**
 	 * The Workspace's tree as its requests so far leave it: asked by one
-	 * that reads the tree (`current`) to decide where its page goes, so
-	 * it decides on the terminal an opened folder starts with, not on the
-	 * moment before it.
+	 * that reads the tree (`current`) to decide where its page goes.
 	 */
 	async settled(workspaceId: string): Promise<void> {
 		await this.serial(workspaceId, () => Promise.resolve());
 	}
 
-	/**
-	 * The terminal an opened folder starts with (`opened`), before
-	 * anything else of the Workspace's turn: alone, or left of a page a
-	 * reading found there already, as that page would be right of it had
-	 * it come a moment later.
-	 */
-	private async begin(workspaceId: string): Promise<void> {
-		const why = this.wanting.get(workspaceId);
-		if (why === undefined) return;
-		this.wanting.delete(workspaceId);
-		try {
-			await this.agreed(workspaceId);
-			const layout = this.host.layout(workspaceId);
-			if (
-				this.host.ended(workspaceId) !== undefined ||
-				(layout !== undefined &&
-					(why === "empty" ||
-						leaves(layout).some((one) => one.of === "terminal")))
-			)
-				return;
-			await this.placed(
-				workspaceId,
-				{ kind: "new", of: "terminal" },
-				this.area(workspaceId),
-				(page) => {
-					const now = this.host.layout(workspaceId);
-					this.host.setLayout(
-						workspaceId,
-						now === undefined
-							? single(page)
-							: split(now, now.tabs[now.active]!.focused, "left", page, {
-									focus: false,
-								}),
-					);
-				},
-			);
-		} catch (failure: unknown) {
-			this.host.anomaly(
-				`The terminal the Workspace starts with could not be started: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
-		}
-	}
-
 	private serial<T>(workspaceId: string, step: () => Promise<T>): Promise<T> {
 		const before = this.queues.get(workspaceId) ?? Promise.resolve();
-		const turn = async () => {
-			await this.begin(workspaceId);
-			return step();
-		};
-		const next = before.then(turn, turn);
+		const next = before.then(step, step);
 		this.queues.set(
 			workspaceId,
 			next.catch(() => undefined),
@@ -591,18 +495,11 @@ export class TreeLayout implements PaneLayout {
 	}
 
 	/**
-	 * The Workspace's page is seen (`shown`): its first pane's id once the
-	 * terminal it starts with, if it starts with one, is laid out (`begin`,
-	 * from the recorded facts `wanting` and `whenSeen`: nothing is inferred
-	 * here from an empty tree); undefined when it holds nothing.
+	 * The Workspace's page is seen (`shown`): its tree agreed with its
+	 * pages, and the focused pane's id; undefined when it holds nothing —
+	 * an empty Workspace stays empty: nothing is started for it.
 	 */
 	async ensure(workspaceId: string): Promise<string | undefined> {
-		if (
-			this.whenSeen.delete(workspaceId) &&
-			!this.wanting.has(workspaceId) &&
-			this.host.layout(workspaceId) === undefined
-		)
-			this.wanting.set(workspaceId, "empty");
 		return this.serial(workspaceId, async () => {
 			await this.agreed(workspaceId);
 			const layout = this.host.layout(workspaceId);
@@ -752,12 +649,6 @@ export class TreeLayout implements PaneLayout {
 			 * pane can be made, it opens over `of` instead.
 			 */
 			readonly orOver?: boolean;
-			/**
-			 * An open DevHub makes itself, not a split the person asked
-			 * for: where no pane has room it is made as asked, never
-			 * refused (`splitPlace`).
-			 */
-			readonly open?: boolean;
 		},
 	): Promise<string> {
 		const now = this.host.layout(workspaceId);
@@ -807,14 +698,7 @@ export class TreeLayout implements PaneLayout {
 				const at =
 					options.bound === true || options.edge === true || size !== undefined
 						? { of, direction }
-						: splitPlace(
-								layout,
-								of,
-								direction,
-								0.5,
-								area,
-								options.open === true || options.orOver === true,
-							);
+						: splitPlace(layout, of, direction, 0.5, area);
 				const beside = split(layout, at.of, at.direction, page, {
 					...(share === undefined ? {} : { share }),
 					focus: options.focus,
@@ -959,6 +843,12 @@ export class TreeLayout implements PaneLayout {
 		},
 	): Promise<string> {
 		return this.serial(workspaceId, async () => {
+			// This run's first reading comes before what it makes: what a
+			// previous run left and is gone is said then, and a page made now
+			// that ends before any other reading is never taken for one that
+			// was not there when DevHub started (an empty Workspace's first
+			// terminal is made here, with no reading before it).
+			if (!this.read.has(workspaceId)) await this.agreed(workspaceId);
 			// What the new tab is like: the pane the keyboard is in.
 			const before = this.host.layout(workspaceId);
 			const from = before?.tabs[before.active]?.focused;
@@ -1232,7 +1122,7 @@ export class TreeLayout implements PaneLayout {
 
 	/**
 	 * The Workspace's page measured its area (`setArea`) and is on screen:
-	 * the terminal it starts with is started, if it has not got it (`ensure`).
+	 * its tree is agreed with its pages (`ensure`).
 	 */
 	async shown(workspaceId: string, area: LayoutArea): Promise<void> {
 		this.setArea(workspaceId, area);

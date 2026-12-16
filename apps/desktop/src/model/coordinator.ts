@@ -16,6 +16,7 @@
  *   window of them replays from its cursor and is told when the gap is real.
  */
 
+import { obstacleSaid } from "./resumeObstacle.js";
 import {
   agentRestart,
   interruptsNothing,
@@ -296,7 +297,8 @@ type AgentAct =
       readonly presentation: AgentPresentation;
       readonly session: string | undefined;
     }
-  | { readonly kind: "restart" };
+  /** With `profile`: a switch of profile (`restart_agent`'s). */
+  | { readonly kind: "restart"; readonly profile?: AgentProfile };
 
 /** The question `askAbout` raises about `act` on `agentId`. */
 function purposeOf(agentId: AgentId, act: AgentAct): ConfirmationPurpose {
@@ -487,6 +489,8 @@ export class AppCoordinator {
    * leaves the session where it was.
    */
   private readonly replacedByLaunch = new Map<OperationId, AgentId>();
+  /** Restarts that switched their Agent's profile (`startAgentRestart`). */
+  private readonly reprofiled = new Set<OperationId>();
   /** The same, once its launch is running: stopped when that launch's save is over. */
   private readonly stopAfterPersist = new Map<OperationId, AgentId>();
   private readonly launchProfiles = new Map<
@@ -590,10 +594,24 @@ export class AppCoordinator {
     return subscription;
   }
 
-  subscribeFrom(cursor: number): CoordinatorSubscription {
+  /**
+   * The events after `cursor`, and the cursor after them: what a reader
+   * that keeps its own projection takes (main's `drain`), with no
+   * snapshot made for it.
+   */
+  eventsFrom(cursor: number): {
+    readonly cursor: number;
+    readonly events: readonly SequencedCoordinatorEvent[];
+  } {
     return {
       cursor: this.nextSequence,
       events: this.events.filter((event) => event.sequence > cursor),
+    };
+  }
+
+  subscribeFrom(cursor: number): CoordinatorSubscription {
+    return {
+      ...this.eventsFrom(cursor),
       historyGap:
         this.events.length > 0 && cursor + 1 < this.events[0].sequence,
       snapshot: this.snapshot(),
@@ -838,8 +856,14 @@ export class AppCoordinator {
         return this.retryStop(intent.agentId, id);
       case "restart_agent":
         // Refused before anything is asked, as a continue is.
-        this.restartable(intent.agentId);
-        return this.askAbout(intent.agentId, { kind: "restart" }, id);
+        this.restartable(intent.agentId, intent.profile);
+        return this.askAbout(
+          intent.agentId,
+          intent.profile === undefined
+            ? { kind: "restart" }
+            : { kind: "restart", profile: intent.profile },
+          id,
+        );
       case "confirm_restart_agent":
         return this.confirmAgentAct(intent.confirmationId, "restart", id);
       case "mark_agent_unread":
@@ -1302,7 +1326,7 @@ export class AppCoordinator {
       case "continue":
         return this.beginContinue(agent, act.presentation, act.session, id);
       case "restart":
-        return this.startAgentRestart(agent, id);
+        return this.startAgentRestart(agent, id, act.profile);
     }
   }
 
@@ -1311,10 +1335,22 @@ export class AppCoordinator {
    * says so — the one rule, which the pane and the Sidebar offer by too. A
    * refusal says why.
    */
-  private restartable(agentId: AgentId): void {
+  private restartable(agentId: AgentId, profile?: AgentProfile): void {
     const agent = this.model.agent(agentId);
     if (!agent || !this.model.workspaceForAgent(agentId)) {
       throw domainRefusal(DomainErrorCode.UnknownAgent);
+    }
+    // A switch of profile stays on its CLI: the session is that CLI's.
+    if (profile !== undefined && profile.kind !== agent.profile.kind) {
+      throw domainRefusal(
+        DomainErrorCode.InvalidAgentControlTransition,
+        obstacleSaid({
+          kind: "profile_cli_mismatch",
+          profile: profile.displayName,
+          ran: agent.profile.kind,
+          runs: profile.kind,
+        }),
+      );
     }
     const restart = agentRestart({
       displayName: agent.displayName,
@@ -1330,13 +1366,29 @@ export class AppCoordinator {
     }
   }
 
-  /** Actually restart it. The one second half, whether or not anything was asked. */
-  private startAgentRestart(agent: AgentId, id: OperationId): IntentOutcome {
+  /**
+   * Actually restart it. The one second half, whether or not anything was
+   * asked. A switch of profile is the model's first, so the CLI started
+   * again is started from it (`restartTerminal` and the GUI host read the
+   * Agent's profile at each start); it is written down with the restart's
+   * completion, and a restart that failed leaves it switched, its next
+   * Restart Session starting the new profile again.
+   */
+  private startAgentRestart(
+    agent: AgentId,
+    id: OperationId,
+    profile?: AgentProfile,
+  ): IntentOutcome {
     const token = this.startOperation(
       "restart_agent",
       { kind: "agent", agentId: agent },
       id,
     );
+    if (profile !== undefined) {
+      this.model.switchAgentProfile(agent, profile);
+      this.reprofiled.add(id);
+      this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    }
     this.emitEffect({ kind: "restart_agent", token, agentId: agent });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
   }
@@ -1582,6 +1634,11 @@ export class AppCoordinator {
     );
     const snapshot = this.snapshot();
     this.emit({ kind: "operation_completed", token });
+    // A switch of profile is written down once the CLI runs from it.
+    if (this.reprofiled.delete(token.operationId)) {
+      this.queuePersist(token.operationId);
+      return { kind: "updated", snapshot };
+    }
     return { kind: "noop", snapshot };
   }
 
@@ -1621,6 +1678,7 @@ export class AppCoordinator {
     this.resolvedProfiles.delete(id);
     this.launchProfiles.delete(id);
     this.replacedByLaunch.delete(id);
+    this.reprofiled.delete(id);
     this.stopAfterPersist.delete(id);
     this.closeRequests.delete(id);
     this.confirmationRequests.delete(id);

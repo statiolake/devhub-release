@@ -211,7 +211,7 @@ export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 	handler:
 		"anything; its subject is the default and a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on); while it screens an escalation, never an agent's conversation",
 	router:
-		"anything; every act recorded. As the main leader (its CLI's subagents too) it alone drops a task without the master's OK (task drop), for housekeeping that changes no work",
+		"anything; every act recorded. Like every leader session (a fork too), it drops a task without the master's OK (task drop), for housekeeping that changes no work",
 };
 
 // Who may do what is each verb's card's (`VerbCard.class`, `model/ruleCards.ts`).

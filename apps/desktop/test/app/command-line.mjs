@@ -253,6 +253,13 @@ async function inSettings(expression) {
   );
 }
 /**
+ * Whether a menu row (its `aria-label`) offers the command `name`: a row
+ * reads the command's title, then its name, then its key and kind, so the
+ * name ends the first part, alone or after the title.
+ */
+const offers = (row, name) =>
+  (row ?? "").split(", ")[0].split(" ").at(-1) === name;
+/**
  * The command line as the person sees it, wherever it is: null when none is
  * up. What a test compares two entry points by: the layer it is in, its
  * markup, its box, its computed look, the line typed, the menu.
@@ -421,7 +428,13 @@ try {
     // `terminal:first-paint` mark). Until then main and the document are
     // still starting, and a key typed then waits behind that work on its
     // way to the document, as no later key does: that wait is the start's,
-    // not the first line's.
+    // not the first line's. A Workspace starts with nothing: it opened,
+    // its terminal started as the person starts one.
+    app.cli([paths.workspaceA], paths.workspaceA);
+    app.cli(
+      ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+      paths.workspaceA,
+    );
     await until("the tab's terminal drawn, the start over", () =>
       inDocument(
         `performance.getEntriesByName("devhub:terminal:first-paint").length > 0`,
@@ -476,7 +489,7 @@ try {
     key("Tab");
     const offered = await lineSays("the menu", (now) => now.menu.length > 0);
     assert.ok(
-      offered.menu.some((row) => row.startsWith("open_settings")),
+      offered.menu.some((row) => offers(row, "open_settings")),
       JSON.stringify(offered.menu),
     );
     // The item <Tab> selected is in the line. <CR> takes it: the menu
@@ -565,7 +578,7 @@ try {
     assert.deepEqual(now.selected, [], JSON.stringify(now));
     assert.equal(now.text, "open_settin");
     assert.ok(
-      now.menu.some((row) => row.startsWith("open_settings")),
+      now.menu.some((row) => offers(row, "open_settings")),
       JSON.stringify(now.menu),
     );
     key("ctrl+e");
@@ -706,12 +719,13 @@ try {
           `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")?.dataset.of === "${of}"`,
         ),
       );
-    // The terminal the Workspace began with: gone to at the end.
-    const [first] = await paneOf("terminal");
-    assert.ok(first, "the Workspace's first terminal");
-    // A terminal beside the window, with the keys.
+    // A terminal beside the window, with the keys: gone to at the end.
     await act(["split", "right", "--focus"]);
     await focusedIs("terminal");
+    const first = await inDocument(
+      `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")?.dataset.pane`,
+    );
+    assert.ok(first, "the terminal beside the window");
     await until("the terminal with the keys", () =>
       inDocument(
         `document.activeElement?.closest(".pane-page[data-of='terminal']") != null`,
@@ -1028,7 +1042,7 @@ try {
     );
   });
 
-  await test("<D-q>b shows the file tree at the left edge of a tab of terminals alone; a file chosen opens in a new pane right of it; <D-q>b again takes the tree away", async () => {
+  await test("toggle_file_tree from the command line shows the file tree at the left edge of a tab of terminals alone; a file chosen opens in a new pane right of it; <D-b> in the Editor takes the tree away", async () => {
     const panes = () =>
       inDocument(
         `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => { const box = one.getBoundingClientRect(); return { id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined, left: Math.round(box.left), right: Math.round(box.right), height: Math.round(box.height), tree: one.querySelector(".devhub-editor-tree") !== null }; })`,
@@ -1060,9 +1074,11 @@ try {
         ? now[0]
         : undefined;
     });
-    // The tree: left of the terminal, as tall, with the keys.
-    key("super+q");
-    key("b");
+    // The tree: left of the terminal, as tall, with the keys. Its key is
+    // the Editor's (<D-b>); from a terminal the command line reaches it.
+    await open();
+    type("toggle_file_tree");
+    key("Return");
     // The panes glide to their places (`docs/pane-motion.md`): the tree is
     // at the left edge once the terminal has stopped where it goes.
     let before;
@@ -1116,9 +1132,8 @@ try {
         `[...document.querySelectorAll(".region:not([data-hidden]) .view-lines")].some((one) => one.textContent.replace(/\\u00a0/g, " ").includes("chosen in the tree"))`,
       ),
     );
-    // `<D-q>b` from the window: the tree goes, the rest stays.
-    key("super+q");
-    key("b");
+    // `<D-b>` from the Editor's window: the tree goes, the rest stays.
+    key("super+b");
     await until("the tree gone", async () => {
       const now = await panes();
       return now?.length === 2 && !now.some((one) => one.tree);
@@ -1322,7 +1337,7 @@ try {
     type("setl");
     key("Tab");
     await lineSays("the Editor's command named", (now) =>
-      now.menu.some((row) => row.startsWith("setlanguage")),
+      now.menu.some((row) => offers(row, "setlanguage")),
     );
     key("ctrl+e");
     key("ctrl+u");

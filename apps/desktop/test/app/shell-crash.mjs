@@ -240,6 +240,11 @@ try {
   const fileA = join(paths.workspaceA, "src/core/core0.ts");
   const onDiskBefore = readFileSync(fileA, "utf8");
   app.cli([paths.workspaceA], paths.workspaceA);
+  // A Workspace starts with nothing: its terminal, as the person starts one.
+  app.cli(
+    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
+    paths.workspaceA,
+  );
   await paneIn(paths.workspaceA);
   app.cli(["src/core/core0.ts"], paths.workspaceA);
   await until("the Editor showing core0.ts", () =>
@@ -270,10 +275,17 @@ try {
   const gamma = join(paths.home, "work", "gamma");
   mkdirSync(join(gamma, "src"), { recursive: true });
   app.cli([gamma], gamma);
+  // A Workspace starts with nothing: its terminal, as the person starts one.
+  app.cli(["--tell", "pane", "tab", "new", "--workspace", gamma], gamma);
   const paneC = await paneIn(gamma);
 
   // Workspace B: a GUI Agent that has answered, on screen.
   app.cli([paths.workspaceB], paths.workspaceB);
+  // A Workspace starts with nothing: its terminal, as the person starts one.
+  app.cli(
+    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceB],
+    paths.workspaceB,
+  );
   await paneIn(paths.workspaceB);
   app.cli(["--agent", "fake", "--"], paths.workspaceB);
   await until("the Agent's composer", () =>

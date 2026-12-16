@@ -18,6 +18,8 @@ import { LANDING_BOUND_MS } from "./heldKeys.js";
 import { HOST_NOT_REPLACED_ADVICE } from "../../model/agentFailureWords.js";
 import { browserKeyOf } from "../../model/browserKeys.js";
 import { MODES } from "../../model/orchestratorModes.js";
+import { settingsPath } from "../../model/menuPath.js";
+import { type CommandRun, lastErrorLine } from "../../model/gateConditions.js";
 import {
 	historyPath,
 	readHistory,
@@ -32,6 +34,7 @@ import {
 	type SettingDeclaration,
 } from "../../model/settingLayers.js";
 import type {
+	BrowserTabRef,
 	CommandLineEntryWire,
 	CommandLineNowWire,
 	EditorSettingsWire,
@@ -53,6 +56,8 @@ import {
 import { mainKeyTrace } from "../diagnostics/mainKeyTrace.js";
 import { AgentCreations } from "./agentCreations.js";
 import { formatKeyTrace, type KeyTraceEntry } from "../../model/keyTrace.js";
+import { formatPerfReport, type PagePerf } from "../../model/perfRecord.js";
+import { mainPerf, startMainPerf } from "../perfRecorder.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import {
 	exitWithError,
@@ -112,6 +117,7 @@ import {
 	EMPTY_BOARD,
 	type ContextMenuRequestWire,
 	type ContentFocusWire,
+	type KeyboardCheckWire,
 	type UsageLimitsWire,
 	type WorkspacePickerEvent,
 	type ClosedLinkWire,
@@ -289,6 +295,14 @@ import {
 	type Config,
 } from "../../model/config.js";
 import {
+	BROWSER_MODE_IDS,
+	type BrowserMode,
+} from "../../model/browserModes.js";
+import {
+	TERMINAL_ACCESSES,
+	type TerminalAccess,
+} from "../../model/terminalModes.js";
+import {
 	applySnapshot,
 	hydrateModel,
 	startState,
@@ -326,6 +340,7 @@ import {
 	shellWindow,
 	shellWindowIfCreated,
 	shellDocument,
+	toDocument,
 	type ContentFocus,
 } from "./shellWindow.js";
 import { pagesClosed, runtimesLetGo, type ShutdownStep } from "./lifecycle.js";
@@ -345,6 +360,7 @@ import {
 	type TaskCommandContextWire,
 	type TaskCommandsWire,
 } from "../../ipc/extensionManifest.js";
+import { extensionNotRunning } from "../../ipc/extensions.js";
 import {
 	taskCommandContext,
 	taskCommandOffers,
@@ -397,6 +413,7 @@ import {
 	leaves,
 	paneIdsOf,
 	pageOf,
+	pageTouchKey,
 	type PageKind,
 	type WorkspaceLayout,
 	LockedRefusal,
@@ -445,6 +462,8 @@ const LINK_COPIED_MS = 3_000;
  * the next that lands (`saveState`).
  */
 const STATE_NOT_SAVED = "state_not_saved";
+/** A keyboard placement that did not hold, placed again (`keyboardChecked`). */
+const KEYBOARD_MISSED = "keyboard_missed";
 /** `settings.toml` refused: one notice until an edit is accepted. */
 const SETTINGS_REFUSED = "settings_refused";
 
@@ -499,6 +518,7 @@ import {
 import { remoteProfileTag } from "../terminal/launcher.js";
 import { controlSocketPath, type OpenAnswer } from "../cli/protocol.js";
 import { PaneWaits } from "../pane/paneWaits.js";
+import { TerminalAccessStore } from "../pane/terminalAccess.js";
 import { OperationDeadline } from "../terminal/command.js";
 import {
 	cacheKeepSettingsOf,
@@ -611,6 +631,12 @@ import {
 	relatedPrompt,
 } from "../orchestrator/quickAsk.js";
 import {
+	OWN_SESSION_KEY,
+	orphanedOwnSessions,
+	startOwnSession,
+	type OwnSessionRole,
+} from "../orchestrator/ownSessions.js";
+import {
 	NoRouterSession,
 	PurposesExhausted,
 	forkActivity,
@@ -646,7 +672,7 @@ import {
 	registerConversationIpc,
 	type ConversationWork,
 } from "./conversationIpc.js";
-import { WEB_BROWSER_CHANGED, type WebCallTargets } from "../web/webCalls.js";
+import type { WebCallTargets } from "../web/webCalls.js";
 import {
 	WebConversations,
 	type EnginePortEnd,
@@ -663,6 +689,7 @@ import {
 import { VoiceSetup } from "../voice/voiceSetup.js";
 import { voiceModelDirectory, voiceModelPins } from "../voice/voiceModels.js";
 import { AgentDrafts } from "../agent/conversation/drafts.js";
+import { DIRECT_TALK } from "../../model/directTalk.js";
 import {
 	INJECTION_RECORDS,
 	unfinishedSends,
@@ -701,6 +728,7 @@ import {
 	REQUEST_LIMIT,
 	followOf,
 	type LiveTaskAgent,
+	type TaskAgent,
 } from "../../model/tasks.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
@@ -783,6 +811,7 @@ import {
 	carryClaudeSession,
 	claudeHistory,
 	claudeSessionPresent,
+	sessionPresent,
 	listPastSessions,
 	listsSessions,
 	previewPastSession,
@@ -798,6 +827,10 @@ import {
 	ResumeRefused,
 	type ResumeObstacle,
 } from "../../model/resumeObstacle.js";
+import {
+	type AgentProfileChoice,
+	profileLeftWords,
+} from "../../model/profileChoices.js";
 import {
 	removedWorktreeAt,
 	rememberRemovedWorktree,
@@ -861,6 +894,7 @@ import {
 import { bundledSshPath, bundledToolsRelease } from "../runtime/bundledSsh.js";
 import { onSshNotice } from "../runtime/sshClient.js";
 import { TailscaleSignInNotices } from "./tailscaleSignInNotice.js";
+import { operatedBrowserNotices } from "../browser/operatedNotices.js";
 import { SessionSweeper, sweepAccounting } from "./sessionSweep.js";
 import { changeSocket, machineName } from "./socketChange.js";
 import {
@@ -884,7 +918,6 @@ import {
 import {
 	ensureWorktree,
 	listBranchCandidates,
-	visibleBranches,
 	repositoryName,
 	issueBranchPlan,
 	fetchBranchFrom,
@@ -937,10 +970,10 @@ import type {
 } from "../../model/config.js";
 import {
 	orchestratorLaunchProfile,
-	DEFAULT_PURPOSE,
 	PURPOSES,
 	pickPurposeProfile,
-	purposeProfile,
+	PURPOSE_FALLBACK,
+	type QuickStep,
 	planFirstProfile,
 	workingPurposes,
 	type OrchestratorPurposes,
@@ -1004,6 +1037,7 @@ import {
 	type TellCloseAnswers,
 	type TellClosed,
 	type TellPorts,
+	type TellProfile,
 	type TellWorkspace,
 } from "../cli/tell/service.js";
 import {
@@ -1024,6 +1058,8 @@ import {
 	extensionCommandOf,
 	boundLines,
 	keysForCommand,
+	keysByLine,
+	type KeysByLine,
 	MainKeymap,
 	USER_COMMANDS_REPOSITORY,
 	type ExtensionCommand,
@@ -1050,6 +1086,7 @@ import {
 	COMMANDS,
 	isBoundCommandId,
 	isCommandId,
+	agentProfileOf,
 	isExtensionRowId,
 	isPageCommandId,
 	pageCommandRepository,
@@ -1129,9 +1166,6 @@ const SESSION_AT_CLOSE_TIMEOUT_MS = 3_000;
  */
 class ReopenRefused extends Error {}
 
-/** How long after a save of the tasks the resume obstacles are read again. */
-const RESUME_OBSTACLES_DELAY_MS = 5_000;
-
 /**
  * The same promise, with "it never answered" as one of its answers.
  *
@@ -1195,6 +1229,8 @@ interface CommandLineNow {
 	readonly entries: readonly CommandLineEntryWire[];
 	readonly workspaceId: WorkspaceId | undefined;
 	readonly taskId: number | undefined;
+	/** The selected Agent, whose profile an `agent_profile:` entry switches. */
+	readonly agentId: string | undefined;
 }
 
 /** How long the shutdown waits for the effects under way to end. */
@@ -1303,11 +1339,6 @@ export class AppController {
 	private terminalsWiring: TerminalWiring | undefined;
 	private paneServiceValue: PaneService | undefined;
 	private terminalLayoutValue: TreeLayout | undefined;
-	/**
-	 * The Workspaces whose terminal page is on screen: each keeps its page,
-	 * hidden, while another is on screen.
-	 */
-	private readonly terminalShown = new Set<string>();
 	/** Theme: Preview… (`themePreview.ts`). */
 	private readonly themePreview = new ThemePreview({
 		theme: () => shellThemeIfInstalled(),
@@ -1349,6 +1380,28 @@ export class AppController {
 	 * The last keys and where each went (`devhub --tell debug keys`): every
 	 * page's ring, the pty host's and main's, merged by time.
 	 */
+	async perfReport(): Promise<string> {
+		const pages: PagePerf[] = [];
+		const window = shellWindowIfCreated()?.window;
+		const shell =
+			window === undefined || window.isDestroyed()
+				? undefined
+				: window.webContents;
+		if (shell !== undefined)
+			try {
+				const got = (await Promise.race([
+					shell.executeJavaScript(
+						"window.__devhubPerf ? window.__devhubPerf() : null",
+					),
+					new Promise((resolve) => setTimeout(() => resolve(null), 1000)),
+				])) as PagePerf | null;
+				if (got !== null) pages.push(got);
+			} catch {
+				// a page that cannot answer has nothing to add
+			}
+		return formatPerfReport(pages, mainPerf());
+	}
+
 	async keyTrace(): Promise<string> {
 		const entries: KeyTraceEntry[] = [...mainKeyTrace.entries()];
 		entries.push(...((await this.ptyHost?.keyTrace()) ?? []));
@@ -1447,6 +1500,13 @@ export class AppController {
 	 */
 	private readonly attention = new WindowAttention(platformDock());
 	private readonly keepAwake = new KeepAwake(platformPowerBlocker());
+	/** What each Workspace's Agents may do with its terminals (`model/terminalModes.ts`). */
+	private readonly terminalAccess = new TerminalAccessStore({
+		configured: () => this.config.terminal.agentAccess,
+		changed: () => {
+			this.publishSnapshot();
+		},
+	});
 
 	private shellFocused = false;
 	private readonly liveNotifications = new Set<Electron.Notification>();
@@ -1623,6 +1683,15 @@ export class AppController {
 	private loops: RunningLoops | undefined;
 	/** Each machine's output clock, round to round (`PaneActivityTracker`). */
 	private readonly paneTrackers = new Map<RuntimeId, PaneActivityTracker>();
+	/**
+	 * Each machine's last terminal listing, with what its PTY stream had said
+	 * when it was taken (`MachineWatch.heard`): read again by the next rounds
+	 * for as long as the stream has said nothing since.
+	 */
+	private readonly terminalListings = new Map<
+		RuntimeId,
+		{ readonly heard: number; readonly reading: readonly PtyInfo[] }
+	>();
 	private readonly terminalActivityFailures = new FailureOnce();
 	private stopWatchingConfig: (() => void) | undefined;
 	/** `editor-settings.toml`'s watch, stopped with the config's. */
@@ -1705,6 +1774,7 @@ export class AppController {
 				return {
 					window: shell.window,
 					contents: shell.window.webContents,
+					document: shell.document,
 					pageHost: (workspaceId) => shell.regions.of("pageHost", workspaceId),
 					pageHostInstance: (id) => shell.regions.get(id, "pageHost"),
 					pageHostWorkspaces: () => shell.pageHostWorkspaces(),
@@ -1735,7 +1805,7 @@ export class AppController {
 					);
 				});
 			},
-			tabsChanged: (workspaceId) => {
+			tabsChanged: async (workspaceId) => {
 				const layout = this.terminalLayoutValue;
 				if (
 					layout === undefined ||
@@ -1744,11 +1814,14 @@ export class AppController {
 					)
 				)
 					return;
-				void layout.list(workspaceId).catch((failure: unknown) => {
-					this.report(
-						this.noticeOf(errorWire(failure, "ブラウザのペーンの更新")),
-					);
-				});
+				await layout.list(workspaceId).then(
+					() => undefined,
+					(failure: unknown) => {
+						this.report(
+							this.noticeOf(errorWire(failure, "ブラウザのペーンの更新")),
+						);
+					},
+				);
 			},
 			touched: (workspaceId, tab, agentId) => {
 				this.dispatchOwn({
@@ -1766,7 +1839,16 @@ export class AppController {
 					of: "browser",
 				});
 			},
+			operator: (workspaceId, tab) =>
+				this.coordinator.model.toucherOf(
+					parseWorkspaceId(workspaceId),
+					"browser",
+					String(tab),
+				),
 			browserConfig: () => this.config.browser,
+			modeChanged: () => {
+				this.publishSnapshot();
+			},
 			workspaceExists: (workspaceId) =>
 				this.coordinator.model.workspace(parseWorkspaceId(workspaceId)) !==
 				undefined,
@@ -1885,12 +1967,12 @@ export class AppController {
 			instance: (id) => shellWindow().regions.get(id, "editor"),
 			editorPages: () => shellWindowIfCreated()?.regions.list("editor") ?? [],
 			publishTheme: (wire) => {
-				shellDocument()?.send(CHANNELS.editorThemeChanged, wire);
+				toDocument(CHANNELS.editorThemeChanged, wire);
 			},
 			keybindings: () =>
 				editorKeybindingsWire(this.config.keybindings, this.mainKeymap),
 			publishKeybindings: (wire) => {
-				shellDocument()?.send(CHANNELS.editorKeybindingsChanged, wire);
+				toDocument(CHANNELS.editorKeybindingsChanged, wire);
 			},
 			runBoundCommand: (workspaceId, command, args) =>
 				this.runCommandFromEditor(workspaceId, command, args),
@@ -1918,7 +2000,7 @@ export class AppController {
 				}),
 			settings: () => this.editorSettingsWire(),
 			publishSettings: (wire) => {
-				shellDocument()?.send(CHANNELS.editorSettingsChanged, wire);
+				toDocument(CHANNELS.editorSettingsChanged, wire);
 			},
 			setRunSetting: (key, value, language) => {
 				this.setRunSetting(key, value, language);
@@ -2144,14 +2226,7 @@ export class AppController {
 					return extensionStorage.set(...args);
 				},
 			},
-			workspaces: () =>
-				this.coordinator.model.workspaces
-					.filter(
-						(one) =>
-							one.id !== this.coordinator.model.scratchWorkspaceId &&
-							one.id !== this.coordinator.model.orchestratorWorkspaceId,
-					)
-					.map((one) => this.workspaceInfoWire(one)),
+			workspaces: () => this.extensionWorkspaces(),
 			places: async (workspaceId) => {
 				const workspace = this.coordinator.model.workspace(
 					parseWorkspaceId(workspaceId),
@@ -2187,6 +2262,11 @@ export class AppController {
 			ask: (request) =>
 				shellWindowIfCreated()?.modals.ask(request) ?? Promise.resolve(-1),
 			agentBeside: (workspaceId) => this.agentBesideIn(workspaceId),
+			agentsOf: (workspaceId) =>
+				(
+					this.coordinator.model.workspace(parseWorkspaceId(workspaceId))
+						?.agents ?? []
+				).map((agent) => ({ id: agent.id, name: agent.displayName })),
 			workspaceOfAgent: (agentId) => {
 				const id = parseAgentId(agentId);
 				if (this.isOrchestratorAgent(id)) return undefined;
@@ -2560,10 +2640,7 @@ export class AppController {
 		// be read is said and the lines typed now start a new one.
 		try {
 			this.commandLineHistory = readHistory(historyPath(userDataPath));
-			shellDocument()?.send(
-				CHANNELS.commandLineHistoryChanged,
-				this.commandLineHistory,
-			);
+			toDocument(CHANNELS.commandLineHistoryChanged, this.commandLineHistory);
 		} catch (error) {
 			console.error(
 				`[devhub] the command line's history could not be read: ${error instanceof Error ? error.message : String(error)}`,
@@ -2992,6 +3069,7 @@ export class AppController {
 				);
 			},
 			sessionContext: (agentId) => this.sessionContextOf(agentId),
+			recordedSession: (agentId) => this.recordedSessionOf(agentId),
 			ptys: tmuxPtyServers((machine) =>
 				terminalRuntimes.for(runtimeById(machine)),
 			),
@@ -3013,6 +3091,10 @@ export class AppController {
 			signInOf,
 			startChanged: (_agentId, machine) => {
 				void this.reconcileAgentsOn(machine);
+			},
+			ptysHeard: (machine) => this.terminalsWiring?.machines.heard(machine),
+			ptysListed: (machine, ids) => {
+				this.terminalsWiring?.machines.listed(machine, ids);
 			},
 			locateProfile: async (machine, profile) => {
 				if (posix.isAbsolute(profile.command)) return profile;
@@ -3098,6 +3180,11 @@ export class AppController {
 			// `/restart`: the question, when there is one, goes to the same
 			// sheet as the Sidebar's Restart Session and the chord's.
 			restart: (agentId) => this.requestRestartAgent(agentId),
+			// The profile picker: the same restart from another profile of
+			// its CLI, asked about on the same sheet.
+			profileChoices: (agentId) => this.agentProfileChoices(agentId),
+			switchProfile: (agentId, profileId) =>
+				this.requestSwitchProfile(agentId, profileId),
 			// `/resume` on another worktree's session: there, in a new Agent.
 			resumeElsewhere: (agentId, session) =>
 				this.resumeAgentSessionElsewhere(agentId, session),
@@ -3160,6 +3247,12 @@ export class AppController {
 			usageLimits(agentId, 0, { type: "usage", usage });
 		this.agentWiring.conversations.registry.onUsage(usageOf);
 		engine?.onUsage(usageOf);
+		// The session each GUI Agent's CLI names, when it names it.
+		const sessionNamed = (agentId: AgentId, session: string) => {
+			this.sessionNamed(agentId, session);
+		};
+		this.agentWiring.conversations.registry.onSession(sessionNamed);
+		engine?.onSession(sessionNamed);
 		// Everything restored from the state file describes the previous run,
 		// and the sessions on the socket are what is left of it. Nothing has to
 		// be told which session belongs where: each carries its own workspace
@@ -3237,6 +3330,9 @@ export class AppController {
 		// owns sessions on, and a crash between the sweep and the first save
 		// must not be what makes DevHub forget where they are.
 		startupTrace("main:wired");
+		// No call that starts one of DevHub's own sessions outlives a
+		// restart: every such row the state brought back is closed.
+		this.closeOrphanedOwnSessions();
 		await this.saveState();
 		this.stopHearingReconnections = onRuntimeConnected((machine) => {
 			this.machineConditions.connected(machine);
@@ -3410,18 +3506,12 @@ export class AppController {
 
 	/** Make `today` Scratch. See `AppModel.adoptScratchDay`. */
 	private async adoptScratchDay(today: ScratchDay): Promise<void> {
-		const before = new Set<string>(
-			this.coordinator.model.workspaces.map((workspace) => workspace.id),
-		);
 		await this.dispatchAwaiting({
 			type: "adopt_scratch_day",
 			workspaceId: today.workspace.id,
 			location: today.workspace.location,
 			selectedPath: today.workspace.selectedPath,
 		});
-		// (The tree not made yet says it of every Workspace as it is made.)
-		if (this.terminalLayoutValue !== undefined)
-			this.workspacesBegin(before, false);
 		if (today.failure !== undefined) {
 			await this.dispatchAwaiting({
 				type: "workspace_root_unreadable",
@@ -3473,32 +3563,24 @@ export class AppController {
 	/**
 	 * Wire the menu bar to the same model everything else uses.
 	 *
-	 * Every command here is an ordinary intent, dispatched exactly as the page
-	 * dispatches its own; only opening the picker is pushed to the page, because
-	 * the picker is a page dialog and nothing in the model knows about it.
+	 * An item that is one of DevHub's commands runs it through the path its
+	 * key takes (`runCommand`), so File ▸ Close Workspace is `close_workspace`
+	 * and cannot go around the worktree rule its key keeps.
 	 */
 	installMenuBar(): void {
 		installMenu({
 			snapshot: () => this.snapshot(),
 			focusedWindow: () => (settingsWindowIsFocused() ? "settings" : "shell"),
-			// The menu item is the same command as the chord and the sidebar's
-			// button, so it is the same line. It used to go straight to
-			// `requestCloseWorkspace`, around the worktree rule — so File ▸ Close
-			// Workspace left a worktree's folder on disk and every other way of
-			// closing the same row deleted it.
-			closeWorkspace: (workspaceId) => {
-				this.closeWorkspaceOrWorktree(workspaceId);
-			},
-			openWorkspacePicker: () => {
-				this.send(CHANNELS.menuCommand, "open_workspace_picker");
+			runCommand: (id) => {
+				const host = this.chordHost;
+				if (host === undefined)
+					throw new Error("the menu runs a command before the keys are wired");
+				runCommand(host, id, [], "explicit");
 			},
 			openSettings: (section) => {
 				openSettingsWindow(section);
 			},
 			extensionsAwaiting: () => this.extensionsAwaitingValue,
-			openDeveloperTools: () => {
-				this.openDeveloperTools();
-			},
 		});
 	}
 
@@ -3704,6 +3786,12 @@ export class AppController {
 			toggleBrowserFileSending: (workspaceId) => {
 				this.browsers?.toggleFileSending(workspaceId);
 			},
+			toggleTerminalAgents: (workspaceId) => {
+				this.terminalAccess.toggle(workspaceId);
+			},
+			setTerminalAccess: (workspaceId, access) => {
+				this.terminalAccess.set(workspaceId, access);
+			},
 			togglePlace: (place) => {
 				// A selection change like any other, to a place only the model
 				// remembers — so it arrives exactly the way `selectContext` does.
@@ -3890,6 +3978,60 @@ export class AppController {
 			restartTerminals: () => {
 				this.terminalsWiring?.service.restart();
 			},
+			continueAgent: (agentId) => {
+				void this.continueAgentElsewhere(parseAgentId(agentId)).catch(report);
+			},
+			toggleDirectTalk: (agentId) => {
+				try {
+					const orchestrator = this.requireOrchestrator();
+					orchestrator.setDirectTalk(
+						agentId,
+						!orchestrator.isDirectTalk(agentId),
+					);
+				} catch (error: unknown) {
+					report(error);
+				}
+			},
+			retryWorkspace: (workspaceId) => {
+				this.dispatchOwn(
+					intentFromWire({ type: "retry_workspace", workspaceId }),
+				);
+			},
+			locateWorkspace: (workspaceId) => {
+				void this.pickFolder()
+					.then((path) => {
+						if (path !== undefined)
+							this.dispatchOwn(
+								intentFromWire({
+									type: "locate_workspace",
+									workspaceId,
+									path,
+								}),
+							);
+					})
+					.catch(report);
+			},
+			keepAwake: (on) => {
+				this.dispatchOwn(intentFromWire({ type: "keep_awake", on }));
+			},
+			openDeveloperTools: () => {
+				this.openDeveloperTools();
+			},
+			openHelp: () => {
+				void electron.shell
+					.openExternal("https://github.com/statiolake/devhub#readme")
+					.catch(report);
+			},
+			quit: () => {
+				electron.app.quit();
+			},
+			recheckOrchestrator: () => {
+				try {
+					this.requireOrchestrator().recheck();
+				} catch (error: unknown) {
+					report(error);
+				}
+			},
 			setOrchestratorMode: (mode) => {
 				this.orchestrator?.setMode(mode);
 			},
@@ -4030,6 +4172,7 @@ export class AppController {
 	 */
 	private applyChordLayout(): void {
 		this.mainKeymap = new MainKeymap(this.config.keybindings, keyPlatform());
+		this.keysByLine = keysByLine(this.mainKeymap.bindings);
 		setKeymap(this.mainKeymap);
 		this.editors?.publishKeybindings();
 		// The file's layer of the Editor's settings is this file's.
@@ -4038,6 +4181,9 @@ export class AppController {
 
 	/** The table main's layer resolves now (`model/keybindings.ts`). */
 	private mainKeymap = new MainKeymap([], keyPlatform());
+
+	/** `mainKeymap`'s keys by the line each runs: what the document's key hints read. */
+	private keysByLine: KeysByLine = keysByLine(this.mainKeymap.bindings);
 
 	/**
 	 * The settings set for this run (`:setglobal`, `:setlanguage`, an
@@ -4625,14 +4771,6 @@ export class AppController {
 					this.browsers?.tabUrl(workspaceId, Number(tab)),
 			}),
 		]);
-		// The Workspaces there already (restored, Scratch) that hold nothing
-		// and lost nothing: a terminal when they are seen (`TreeLayout.empty`).
-		for (const workspace of this.coordinator.model.workspaces)
-			if (
-				host.layout(workspace.id) === undefined &&
-				host.ended(workspace.id) === undefined
-			)
-				this.terminalLayoutValue.empty(workspace.id);
 		return this.terminalLayoutValue;
 	}
 
@@ -4681,6 +4819,7 @@ export class AppController {
 					agentId: parseAgentId(agentId),
 				});
 			},
+			terminalAccess: (workspaceId) => this.terminalAccess.access(workspaceId),
 			anomaly: (message) => {
 				console.log(`[devhub] ${message}`);
 				this.stands("pane-caller", message, {
@@ -4776,7 +4915,7 @@ export class AppController {
 			await answer;
 		} catch (failure: unknown) {
 			if (!unspoken || !(failure instanceof LockedRefusal)) throw failure;
-			shellDocument()?.send(CHANNELS.lockRefused);
+			toDocument(CHANNELS.lockRefused);
 		}
 	}
 
@@ -4790,7 +4929,7 @@ export class AppController {
 				if (failure instanceof LockedRefusal) {
 					// A key: the lock's mark. Typed: the refusal's own sentence,
 					// which is no failure of the command line's.
-					if (byKey) shellDocument()?.send(CHANNELS.lockRefused);
+					if (byKey) toDocument(CHANNELS.lockRefused);
 					else this.report({ summary: failure.message, level: "info" });
 					return;
 				}
@@ -4887,6 +5026,23 @@ export class AppController {
 	}
 
 	/**
+	 * The configured, enabled extensions that do not run and why: the
+	 * command line names each (`commandLineEntries`), never leaves it out.
+	 * A lock that cannot be read is said by the running extensions and the
+	 * settings window, so here there is none to name.
+	 */
+	private extensionsNotRunning(): readonly {
+		readonly repository: string;
+		readonly why: string;
+	}[] {
+		try {
+			return this.extensionServiceValue?.notRunning() ?? [];
+		} catch {
+			return [];
+		}
+	}
+
+	/**
 	 * `show_page` of an extension the settings name that does not run
 	 * because it is not installed, not allowed or damaged: said as that,
 	 * with a button to Settings ▸ Extensions, where its Install or Allow is.
@@ -4902,23 +5058,14 @@ export class AppController {
 			// A lock that cannot be read: the window says it.
 			local = undefined;
 		}
-		if (local === undefined || !local.enabled || local.state === "installed")
-			return false;
-		const name = local.title ?? repository;
-		const why =
-			local.state === "not-installed"
-				? local.installedTag === undefined
-					? `${name} はインストールされていません`
-					: `${name} ${local.version} はインストールされていません（インストール済みは ${local.installedTag}）`
-				: local.state === "not-allowed"
-					? `${name} ${local.version} はインストール済みですが、まだ許可されていません`
-					: `${name} ${local.version} を実行できません: ${local.problems.join("; ")}`;
+		const why = local === undefined ? undefined : extensionNotRunning(local);
+		if (why === undefined) return false;
 		const source = extensionSettingsSource(repository);
 		// Pressed again: said again, not swallowed as the same condition.
 		this.resolve(source);
 		this.report({
 			key: source,
-			summary: `${why}。設定 ▸ 拡張機能 でインストールして許可すると、ページが開きます。`,
+			summary: `${why}。${settingsPath("拡張機能")} でインストールして許可すると使えます。`,
 			actions: [
 				{
 					label: "拡張機能を開く",
@@ -5024,7 +5171,6 @@ export class AppController {
 		// (Beside a pane of a locked tab it is made in an ordinary tab.)
 		await tree.split(workspaceId, pane, "right", {
 			focus: false,
-			open: true,
 			what: { kind: "existing", of: "browser", page: tab },
 		});
 	}
@@ -5158,7 +5304,7 @@ export class AppController {
 	): Promise<void> {
 		const tree = this.terminalLayout();
 		// Where it goes is read from the tree: as the requests before this
-		// one leave it (a folder just opened has its terminal).
+		// one leave it.
 		await tree.settled(workspaceId);
 		const layout = tree.current(workspaceId);
 		const tab = layout?.tabs[layout.active];
@@ -5179,7 +5325,6 @@ export class AppController {
 			await tree.split(workspaceId, beside, "right", {
 				focus,
 				what,
-				open: true,
 				...(over ? { orOver: true } : {}),
 			});
 	}
@@ -5288,12 +5433,47 @@ export class AppController {
 	 * ask it here rather than each deciding, because two answers to one question
 	 * is how the split ended up focusing the wrong pane once already.
 	 */
+	/**
+	 * A placement the document said landed, checked once the focus settled
+	 * (`shell/window/keyboard.ts`): a miss is logged with what the document
+	 * saw; one that missed again after it was placed again stands as a
+	 * notice until a check holds, its 「もう一度」 placing it once more.
+	 */
+	private keyboardChecked(check: KeyboardCheckWire): void {
+		if (check.kind === "held") {
+			this.resolve(KEYBOARD_MISSED);
+			return;
+		}
+		const said = `placement ${String(check.sequence)} on ${check.region} landed, but ${String(check.afterMs)} ms later the focus is on ${check.active} (document focused: ${String(check.documentFocused)}; the region's input: ${check.home ?? "none"})`;
+		if (!check.retried) {
+			console.error(`[devhub] keyboard: ${said}; placed again.`);
+			return;
+		}
+		console.error(`[devhub] keyboard: ${said}, again after placing it again.`);
+		this.report({
+			key: KEYBOARD_MISSED,
+			summary: "キーがペーンに届いていません。",
+			detail: "「もう一度」で、選んでいるペーンにキーを置き直します。",
+			technical: said,
+			actions: [
+				{
+					label: "もう一度",
+					run: () => {
+						this.placeKeyboardOnSurface();
+					},
+				},
+			],
+		});
+	}
+
 	private placeKeyboardOnSurface(): void {
-		this.keyboardInSidebar = false;
 		// The arrangement said "the Sidebar" a moment ago and says something
 		// else now, so the window is told the new one before it is asked to
-		// act on it.
-		this.publishLayoutState();
+		// act on it. Said only then: otherwise the arrangement is the one the
+		// last change of the projection said.
+		const left = this.keyboardInSidebar;
+		this.keyboardInSidebar = false;
+		if (left) this.publishLayoutState();
 		shellWindow().focusSurface();
 	}
 
@@ -5331,7 +5511,7 @@ export class AppController {
 	 */
 	private openCommandLine(): void {
 		if (!shellWindow().window.isFocused()) shellWindow().raise();
-		shellDocument()?.send(CHANNELS.openCommandLine);
+		toDocument(CHANNELS.openCommandLine);
 	}
 
 	/** What the command line names now, for any line of the document (`commandLineNow`). */
@@ -5361,10 +5541,7 @@ export class AppController {
 					`[devhub] the command line's history could not be written: ${error instanceof Error ? error.message : String(error)}`,
 				);
 			}
-		shellDocument()?.send(
-			CHANNELS.commandLineHistoryChanged,
-			this.commandLineHistory,
-		);
+		toDocument(CHANNELS.commandLineHistoryChanged, this.commandLineHistory);
 	}
 
 	/**
@@ -5418,9 +5595,19 @@ export class AppController {
 				);
 			}
 		}
+		// The selected Agent, as Restart Session finds it: the profiles of its
+		// CLI it can be switched to (read from the settings, nothing asked).
+		const restart = resolveChord("restart_agent", snapshot);
+		const agentId =
+			restart?.kind === "restart-agent" ? restart.agentId : undefined;
+		const profiles =
+			agentId === undefined
+				? []
+				: this.agentProfileChoices(agentId).filter((one) => !one.current);
 		const entries = commandLineEntries({
 			bindings: this.mainKeymap.bindings,
 			available: (id) => resolveChord(id, snapshot) !== undefined,
+			profiles,
 			pages: this.pageExtensionsValue.flatMap((extension) =>
 				extension.manifest.page === undefined
 					? []
@@ -5431,6 +5618,7 @@ export class AppController {
 							},
 						],
 			),
+			notRunning: this.extensionsNotRunning(),
 			...(taskId === undefined
 				? {}
 				: {
@@ -5452,7 +5640,7 @@ export class AppController {
 						})),
 			user,
 		});
-		return { entries, workspaceId, taskId };
+		return { entries, workspaceId, taskId, agentId };
 	}
 
 	/**
@@ -5484,8 +5672,33 @@ export class AppController {
 			this.runPaneLine(this.panes().run(read.invocation, PERSON_OWN));
 			return undefined;
 		}
+		const profile = agentProfileOf(name);
+		if (profile !== undefined) {
+			if (now.agentId !== undefined)
+				this.requestSwitchProfile(now.agentId, profile).catch(fail);
+			return undefined;
+		}
 		if (isExtensionRowId(name)) {
 			const extensionRow = parseExtensionRowId(name);
+			// One that does not run: why, and the way to Settings ▸ Extensions.
+			if (
+				extensionRow.action.kind === "info" &&
+				this.pointToExtensionSettings(extensionRow.repository)
+			)
+				return undefined;
+			if (extensionRow.action.kind === "forget") {
+				// `devhub --tell extensions forget`'s act, the person's.
+				const forgotten = this.extensionService().forget(
+					extensionRow.repository,
+				);
+				if (forgotten) this.extensionsChanged();
+				return forgotten
+					? undefined
+					: {
+							kind: "refused",
+							why: `${extensionRow.repository} の承認は記録されていません`,
+						};
+			}
 			if (extensionRow.action.kind === "task") {
 				if (now.taskId !== undefined)
 					this.runTaskCommand(
@@ -5529,8 +5742,8 @@ export class AppController {
 		const fail = (failure: unknown): void => {
 			this.report(this.commandFailure(failure, "コマンドの実行"));
 		};
-		if (row.action.kind === "task") {
-			fail(new Error("a task entry runs on a task, not a Workspace"));
+		if (row.action.kind === "task" || row.action.kind === "forget") {
+			fail(new Error(`${row.action.kind} is not a Workspace's row`));
 			return;
 		}
 		const kind = row.action.kind;
@@ -6091,11 +6304,13 @@ export class AppController {
 	 *
 	 * Two things, both about Agents the sweep has not seen as they are now:
 	 *
-	 * - **A named Agent** has its session written down under its name. A
-	 *   resumed one says its session in its own record (`resumedSession`); a
-	 *   GUI Agent's conversation knows it once its CLI has named one; a
-	 *   terminal Agent's is read from its processes, once per name. Its close
+	 * - **A named Agent** has its session written down under its name: the
+	 *   one its CLI named (`sessionNamed`), else the one its record resumed
+	 *   (`resumedSession`), else a terminal Agent's, read from its processes
+	 *   once per name. A GUI Agent whose CLI has named none yet is not asked:
+	 *   `sessionNamed` writes it down when its CLI names one. Its close
 	 *   writes it down again (`closedAgentOf`), which catches the rest.
+	 *   Nothing here asks a GUI Agent's conversation anything.
 	 * - **An Agent started on a session that had a name** — from New Agent's
 	 *   earlier sessions, `/resume` in another worktree, `devhub` — is given
 	 *   that name back, as Reopen Closed gives it back. Only an Agent started
@@ -6137,17 +6352,18 @@ export class AppController {
 			if (seen && swept.get(agent.id) === name) continue;
 			swept.set(agent.id, name);
 			if (name === undefined) continue;
-			if (resumed !== undefined) {
-				this.rememberSessionName(kind, resumed, name);
+			const known = this.sessionMeta.sessionKnown(agent.id) ?? resumed;
+			if (known !== undefined) {
+				this.rememberSessionName(kind, known, name);
 				continue;
 			}
+			// Its CLI has named no session yet: `sessionNamed` writes the
+			// name down when it does.
+			if (agent.presentation === "gui") continue;
 			const agentId = agent.id;
 			void this.sessionAtClose(agentId).then((session) => {
-				if (session === undefined) {
-					// Not named yet by its CLI: asked again on a later save.
-					if (agent.presentation === "gui") swept.delete(agentId);
-					return;
-				}
+				// None read: its close asks again (`closedAgentOf`).
+				if (session === undefined) return;
 				const now = this.coordinator.model.agent(agentId);
 				if (now?.named !== true) return;
 				const before = this.state.session_names;
@@ -6160,6 +6376,26 @@ export class AppController {
 		for (const agentId of [...swept.keys()]) {
 			if (!agents.some((agent) => agent.id === agentId)) swept.delete(agentId);
 		}
+	}
+
+	/**
+	 * A GUI Agent's CLI named its session `session` — its first, or another
+	 * after `/resume` (`ConversationRegistry.onSession`,
+	 * `EngineClient.onSession`): the session-meta keeper knows it from now
+	 * on and writes the Agent's pairs down under it, and a named Agent's name
+	 * is written down for it. Once per session named; the save path never
+	 * asks for it (`sweepSessionNames`).
+	 */
+	private sessionNamed(agentId: AgentId, session: string): void {
+		const agent = this.coordinator.model.agent(agentId);
+		if (agent === undefined) return;
+		const kind = agent.profile.kind;
+		if (!isFollowedKind(kind)) return;
+		if (!this.sessionMeta.sessionNamed(agent, session)) return;
+		if (!agent.named) return;
+		const before = this.state.session_names;
+		this.rememberSessionName(kind, session, agent.displayName);
+		if (this.state.session_names !== before) this.saveStateSaid();
 	}
 
 	/**
@@ -6247,9 +6483,8 @@ export class AppController {
 	}
 
 	/**
-	 * Refuse (`ResumeRefused`) when Claude no longer keeps the session where
-	 * it ran. Codex keeps threads where no cheap question finds them; its
-	 * launch says so itself (`claudeSessionPresent`).
+	 * Refuse (`ResumeRefused`) when the CLI no longer keeps the session where
+	 * it ran, asked of its store by the id (`sessionPresent`).
 	 */
 	private async sessionKept(request: ResumeElsewhereWire): Promise<void> {
 		if (request.cwd === undefined) return;
@@ -6257,10 +6492,7 @@ export class AppController {
 			request.place,
 			request.profileId,
 		);
-		if (profile.kind !== "claude") return;
-		if (
-			await claudeSessionPresent(runtime, profile, request.cwd, request.session)
-		)
+		if (await sessionPresent(runtime, profile, request.cwd, request.session))
 			return;
 		throw new ResumeRefused({
 			kind: "session_gone",
@@ -6273,11 +6505,10 @@ export class AppController {
 	 * A person's resume of a session of another worktree (the New Agent
 	 * sheet's row, `/resume`): `resumeSessionElsewhere`, and a refusal said.
 	 *
-	 * A refused resume opened and drew nothing, so nothing is taken back:
-	 * the notice says what is in the way and, where the conversation can
-	 * still be gone on with, offers it as the notice's answer. Where the
-	 * Agent works then differs from where the session ran, so it is never
-	 * done without that answer. Undefined: it was refused, and said.
+	 * A removed worktree is made again (`resumeFolder`), so what refuses it
+	 * is the CLI no longer keeping the session: that has opened and drawn
+	 * nothing, so nothing is taken back, and the notice says so.
+	 * Undefined: it was refused, and said.
 	 */
 	private async resumeElsewhereAnswered(
 		request: ResumeElsewhereWire,
@@ -6286,58 +6517,13 @@ export class AppController {
 			return await this.resumeSessionElsewhere(request);
 		} catch (error: unknown) {
 			if (!(error instanceof ResumeRefused)) throw error;
-			const here = error.obstacle.kind !== "session_gone";
 			this.report({
 				summary: errorWireAt("conversation_not_resumable").summary,
-				detail: here
-					? `${obstacleSaid(error.obstacle)}\n会話はこのワークスペース（${placeLabel(request.place)}）で続けられます。`
-					: obstacleSaid(error.obstacle),
+				detail: obstacleSaid(error.obstacle),
 				technical: `session ${request.session} (${request.profileId}) ran in ${request.cwd ?? request.worktree.root}; worktree ${request.worktree.root}, branch ${request.worktree.branch ?? "(none recorded)"}; refused: ${error.obstacle.kind}: ${error.message}`,
-				...(here
-					? {
-							actions: [
-								{
-									label: "このワークスペースで続ける",
-									run: () => this.resumeSessionHere(request),
-								},
-							],
-						}
-					: {}),
 			});
 			return undefined;
 		}
-	}
-
-	/**
-	 * The answer to a resume refused for its worktree: the session gone on
-	 * with in the Workspace its list was read for, carried where its CLI
-	 * looks for it there.
-	 */
-	private async resumeSessionHere(request: ResumeElsewhereWire): Promise<void> {
-		const { runtime, profile } = await this.sessionsProfile(
-			request.place,
-			request.profileId,
-		);
-		if (profile.kind === "claude" && request.cwd !== undefined) {
-			await carryClaudeSession(
-				runtime,
-				profile,
-				request.cwd,
-				request.place.path,
-				request.session,
-			);
-		}
-		const opening = requestedLocation(request.place);
-		await this.openFolder(opening, undefined, "below-selection", "for-agent");
-		await this.dispatchAwaiting({
-			type: "create_agent",
-			workspaceId: this.openedWorkspaceId(opening),
-			profileId: agentProfileId(request.profileId),
-			...(request.presentation === undefined
-				? {}
-				: { agentPresentation: agentPresentation(request.presentation) }),
-			resume: sessionId(request.session),
-		});
 	}
 
 	/**
@@ -6346,6 +6532,8 @@ export class AppController {
 	 * (`ResumeRefused`) opened and drew nothing: it is one notice in the
 	 * person's words (`obstacleSaid`; the CLI's own sentence is the journal's),
 	 * and the board reads the obstacles again so the pill stops offering it.
+	 * What is not in the way is torn down first (`agent resume`: a broken row
+	 * on the session is stopped), then the CLI started afresh on the id.
 	 * Undefined: refused, and said.
 	 */
 	private async resumeTaskAgent(agentId: string): Promise<string | undefined> {
@@ -6356,13 +6544,19 @@ export class AppController {
 				undefined,
 			);
 		} catch (error: unknown) {
+			// What a machine or the CLI answered on the way (its sessions not
+			// read, a launch the CLI refused) is the person's news in its own
+			// named words, never a bare error.
+			if (error instanceof NamedFailure) {
+				this.report(this.noticeOf(error.wire));
+				return undefined;
+			}
 			if (!(error instanceof ResumeRefused)) throw error;
 			this.report({
 				summary: errorWireAt("conversation_not_resumable").summary,
 				detail: obstacleSaid(error.obstacle),
 				technical: error.message,
 			});
-			void this.refreshResumeObstacles();
 			return undefined;
 		}
 		const running = (answer.data as { agentId?: unknown } | undefined)?.agentId;
@@ -6427,50 +6621,99 @@ export class AppController {
 		return { kind: "events", events };
 	}
 
-	private obstaclesTimer: ReturnType<typeof setTimeout> | undefined;
-
 	/**
-	 * The obstacles are to be read again, soon: saves come in bursts, and
-	 * each reading asks every stopped agent's machine about its folder.
+	 * The task records brought up to date with the work agents open now
+	 * (`OrchestratorService.observeWork`); those it marked stopped are asked
+	 * once what their CLI keeps and what their folder is (`askedAtStop`).
 	 */
-	private resumeObstaclesDue(): void {
-		if (this.obstaclesTimer !== undefined) return;
-		this.obstaclesTimer = setTimeout(() => {
-			this.obstaclesTimer = undefined;
-			void this.refreshResumeObstacles().catch((error: unknown) => {
-				console.warn(`[resume] ${failureText(error)}`);
-			});
-		}, RESUME_OBSTACLES_DELAY_MS);
-		this.obstaclesTimer.unref();
+	private observeWork(live: readonly LiveTaskAgent[]): void {
+		const stopped = this.orchestrator?.observeWork(live, this.openAgentIds());
+		if (stopped !== undefined && stopped.length > 0)
+			void this.askedAtStop(stopped);
 	}
 
-	private obstaclesReading: Promise<void> | undefined;
-	private obstaclesAgain = false;
+	/**
+	 * What stands in the way of going on with each just-stopped task agent,
+	 * asked once now and written on its record, the facts the board's pill
+	 * reads: whether its CLI keeps the session it ran, asked of the CLI's
+	 * store by the id (`sessionPresent`) — a CLI that stopped before it wrote
+	 * its session down keeps none — (`TaskAgent.sessionGone`), and what its
+	 * folder is (`TellService.folderObstacle`: a file, or gone with no one
+	 * clone to make it again; `TaskAgent.folderGone`). They change after
+	 * that only by what the person does outside DevHub, so they are asked
+	 * again only by a resume; a worktree DevHub removes is on its own record
+	 * (`removed_worktrees`), which the board reads in memory. Not read (a
+	 * machine that does not answer): the record says nothing, the resume
+	 * asks, and the log says why.
+	 */
+	private async askedAtStop(stopped: readonly TaskAgent[]): Promise<void> {
+		const service = new TellService(
+			this.tellPorts(),
+			undefined,
+			this.tellMemory,
+		);
+		await Promise.all(
+			stopped.map(async (agent) => {
+				const session = agent.sessions.at(-1);
+				if (
+					session === undefined ||
+					!isFollowedKind(agent.kind) ||
+					agent.folder === undefined ||
+					agent.machine === undefined
+				)
+					return;
+				const folder = agent.folder;
+				const machine = agent.machine;
+				await Promise.all([
+					(async () => {
+						try {
+							this.orchestrator?.folderGone(
+								agent.agentId,
+								folder,
+								await service.folderObstacle(folder, machine),
+							);
+						} catch (error: unknown) {
+							console.warn(
+								`[resume] could not ask what ${agent.name} (${agent.agentId})'s folder ${folder} is: ${failureText(error)}`,
+							);
+						}
+					})(),
+					(async () => {
+						if (
+							agent.profileId === undefined ||
+							this.configuredProfile(agent.profileId) === undefined
+						)
+							return;
+						try {
+							const { runtime, profile } = await this.sessionsProfile(
+								tellPlace(folder, machine),
+								agent.profileId,
+							);
+							if (await sessionPresent(runtime, profile, folder, session))
+								return;
+							this.orchestrator?.sessionGone(agent.agentId, session);
+						} catch (error: unknown) {
+							console.warn(
+								`[resume] could not ask whether ${agent.name} (${agent.agentId})'s CLI keeps session ${session}: ${failureText(error)}`,
+							);
+						}
+					})(),
+				]);
+			}),
+		);
+		this.refreshResumeObstacles();
+	}
 
 	/**
 	 * Read again what is in the way of resuming each task's stopped agent
 	 * and put it on the board (`OrchestratorService.setResumeObstacles`): on
-	 * launch, on every save of the tasks, and after a resume was refused.
-	 * One reading at a time; asked for while one runs, it runs once more
-	 * after it.
+	 * launch, on every save of the state, and when a record of one changed
+	 * (its stop asked, a resume refused). From each record and what main
+	 * holds in memory (`TellService.taskAgentObstacle`): nothing is asked of
+	 * the filesystem or a CLI's store here — that is done when it stops and
+	 * when it is resumed (`askedAtStop`, `agent resume`).
 	 */
-	refreshResumeObstacles(): Promise<void> {
-		if (this.obstaclesReading !== undefined) {
-			this.obstaclesAgain = true;
-			return this.obstaclesReading;
-		}
-		this.obstaclesReading = (async () => {
-			do {
-				this.obstaclesAgain = false;
-				await this.readResumeObstacles();
-			} while (this.obstaclesAgain);
-		})().finally(() => {
-			this.obstaclesReading = undefined;
-		});
-		return this.obstaclesReading;
-	}
-
-	private async readResumeObstacles(): Promise<void> {
+	refreshResumeObstacles(): void {
 		const orchestrator = this.orchestrator;
 		if (orchestrator === undefined) return;
 		const service = new TellService(
@@ -6478,40 +6721,32 @@ export class AppController {
 			undefined,
 			this.tellMemory,
 		);
-		const found = new Map<string, ResumeObstacle>();
-		await Promise.all(
-			orchestrator
-				.taskWires()
-				.flatMap((task) => task.agents)
-				.map(async (agent) => {
-					const { folder, machine, profileId } = agent;
-					if (
-						agent.live ||
-						!(agent.resumable || agent.obstacle !== undefined) ||
-						folder === undefined ||
-						machine === undefined ||
-						profileId === undefined
-					)
-						return;
-					try {
-						const obstacle = await service.taskAgentObstacle({
-							folder,
-							machine,
-							profileId,
-							...(agent.branch === undefined ? {} : { branch: agent.branch }),
-						});
-						if (obstacle !== undefined) found.set(agent.agentId, obstacle);
-					} catch (error: unknown) {
-						// Not read (a machine that does not answer) is not "nothing in
-						// the way": what was last read stands, and the log says why.
-						console.warn(
-							`[resume] could not read what resuming ${agent.name} (${agent.agentId}) needs: ${failureText(error)}`,
-						);
-						if (agent.obstacle !== undefined)
-							found.set(agent.agentId, agent.obstacle);
-					}
-				}),
+		const records = new Map(
+			(this.taskStore?.tasks() ?? []).flatMap((task) =>
+				task.agents.map((one) => [one.agentId, one] as const),
+			),
 		);
+		const found = new Map<string, ResumeObstacle>();
+		for (const agent of orchestrator
+			.taskWires()
+			.flatMap((task) => task.agents)) {
+			if (agent.live || !(agent.resumable || agent.obstacle !== undefined))
+				continue;
+			const record = records.get(agent.agentId);
+			const obstacle = service.taskAgentObstacle({
+				name: agent.name,
+				kind: agent.kind,
+				session: agent.session,
+				sessionGone:
+					record?.sessionGone !== undefined &&
+					record.sessionGone === record.sessions.at(-1),
+				folderGone: record?.folderGone,
+				folder: agent.folder,
+				machine: agent.machine,
+				profileId: agent.profileId,
+			});
+			if (obstacle !== undefined) found.set(agent.agentId, obstacle);
+		}
 		orchestrator.setResumeObstacles(found);
 	}
 
@@ -6662,6 +6897,22 @@ export class AppController {
 	}
 
 	/**
+	 * The CLI session DevHub has on record for open Agent `agentId`: the one
+	 * the session-meta keeper knows it runs, else the last its task's record
+	 * names (what `agent resume` goes on with). Undefined: none recorded.
+	 */
+	private recordedSessionOf(agentId: AgentId): string | undefined {
+		return (
+			this.sessionMeta.sessionKnown(agentId) ??
+			this.taskStore
+				?.tasks()
+				.flatMap((task) => task.agents)
+				.findLast((one) => one.agentId === agentId)
+				?.sessions.at(-1)
+		);
+	}
+
+	/**
 	 * The session an Agent's CLI is in, asked while it is still running: a
 	 * GUI Agent's conversation knows it, a terminal Agent's is read from its
 	 * processes. Best effort and bounded — a close is never held up for long
@@ -6700,7 +6951,7 @@ export class AppController {
 		if (agent.named && session !== undefined) {
 			this.rememberSessionName(agent.profile.kind, session, agent.displayName);
 		}
-		// And its metadata, for 'sessions --meta' and whoever goes on with it.
+		// And its metadata, for 'session list --meta' and whoever goes on with it.
 		this.sessionMeta.closed(agent, session);
 		// And the work it did, with the session to bring it back on: its
 		// task's entry, brought up to date with what it ran before it goes.
@@ -6708,13 +6959,10 @@ export class AppController {
 			(one) => one.agentId === agentId,
 		);
 		if (closing !== undefined)
-			this.orchestrator?.observeWork(
-				[
-					...this.liveWorkAgents().filter((one) => one.agentId !== agentId),
-					{ ...closing, ...(session === undefined ? {} : { session }) },
-				],
-				this.openAgentIds(),
-			);
+			this.observeWork([
+				...this.liveWorkAgents().filter((one) => one.agentId !== agentId),
+				{ ...closing, ...(session === undefined ? {} : { session }) },
+			]);
 		return {
 			profile_id: agent.profile.id,
 			profile_kind: agent.profile.kind,
@@ -6905,14 +7153,13 @@ export class AppController {
 					return answer === 0;
 				},
 				onBuild: (building) => {
-					if (!building) this.resolve(condition);
-					else
-						this.report({
-							key: condition,
-							summary: `${this.machineCalled(docker.machine)} で ${folder} の Dev Container をビルドしています…`,
-							level: "info",
-							stays: true,
-						});
+					if (building)
+						this.containerBuilds.set(
+							condition,
+							`${this.machineCalled(docker.machine)} で ${folder} の Dev Container をビルドしています…`,
+						);
+					else this.containerBuilds.delete(condition);
+					this.sayContainerBuilds();
 				},
 			});
 			if (outcome.kind === "declined") return;
@@ -6925,7 +7172,24 @@ export class AppController {
 			});
 		} catch (error: unknown) {
 			this.publishContainerFailure(error);
+		} finally {
+			// However it ended, nothing builds for it any more.
+			if (this.containerBuilds.delete(condition)) this.sayContainerBuilds();
 		}
+	}
+
+	/**
+	 * The Dev Container builds under way, by their condition's key: what
+	 * each says. Its notice is bound to it (`NoticeBoard.conditions`).
+	 */
+	private readonly containerBuilds = new Map<string, string>();
+
+	/** The builds under way, as the notices bound to them. */
+	private sayContainerBuilds(): void {
+		this.board.conditions(
+			"devcontainer-build",
+			[...this.containerBuilds].map(([key, summary]) => ({ key, summary })),
+		);
 	}
 
 	/**
@@ -7033,7 +7297,7 @@ export class AppController {
 		this.send(CHANNELS.terminalScrollMode, pageSurfaceKey(id, focused.page));
 	}
 
-	/** `toggle_file_tree` (`<D-q>b`; `pane/fileTreePane.ts`). */
+	/** `toggle_file_tree` (`<D-b>` in the Editor; `pane/fileTreePane.ts`). */
 	async toggleFileTree(workspaceId: string): Promise<void> {
 		const id = parseWorkspaceId(workspaceId);
 		const did = await toggleFileTreePane(
@@ -7109,20 +7373,29 @@ export class AppController {
 		await this.showWorkspacePage(workspaceId, "terminal", { focus: true });
 	}
 
-	/** The Agent on screen in `workspaceId`, if one is: what `agents.beside` and the review's send go to. */
+	/** The Agent beside `workspaceId`'s pages (`AppModel.agentBeside`): what `agents.beside` and the review's send go to. */
 	private agentBesideIn(
 		workspaceId: string,
 	): { readonly id: string; readonly name: string } | undefined {
 		const model = this.coordinator.model;
-		const context = model.selection.context;
-		if (context.kind !== "agent") return undefined;
-		const agent = model.agent(context.agentId);
-		if (
-			agent === undefined ||
-			model.workspaceForAgent(agent.id)?.id !== workspaceId
-		)
-			return undefined;
-		return { id: agent.id, name: agent.displayName };
+		const id = model.agentBeside(parseWorkspaceId(workspaceId));
+		const agent = id === undefined ? undefined : model.agent(id);
+		return agent === undefined
+			? undefined
+			: { id: agent.id, name: agent.displayName };
+	}
+
+	/**
+	 * The open Workspaces as an extension has them (`workspaces.list`,
+	 * `workspaces.get`, a Workspace's storage): every one whose hosts run
+	 * (`publishLayoutState`), Scratch and the Orchestrator row's included,
+	 * since an extension's page opens in their trees and its `onOpen` is
+	 * told their Workspace: one it is told of is one it can ask about.
+	 */
+	private extensionWorkspaces(): readonly WorkspaceInfoWire[] {
+		return this.coordinator.model.workspaces
+			.filter((one) => one.close.kind !== "running")
+			.map((one) => this.workspaceInfoWire(one));
 	}
 
 	/** A Workspace's facts as an extension has them: the folder the machine's. */
@@ -7449,10 +7722,11 @@ export class AppController {
 	}
 
 	/**
-	 * Make a closed worktree again on its branch, at the path it had, and
-	 * answer where it is. What can never work — the repository or the branch
-	 * gone, the path taken by something else — is a refusal; anything else (a
-	 * host that did not answer) is a failure the entry survives.
+	 * Make a closed worktree again on its branch (cut again from the default
+	 * branch when it is gone: `resumeFolder`), at the path it had, and answer
+	 * where it is. What can never work — the repository gone, the path taken
+	 * by something else — is a refusal; anything else (a host that did not
+	 * answer) is a failure the entry survives.
 	 */
 	private async remakeClosedWorktree(
 		requested: WorkspacePlaceWire,
@@ -7471,9 +7745,6 @@ export class AppController {
 				{ root: requested.path, branch: worktree.branch },
 			);
 		} catch (error: unknown) {
-			if (error instanceof ResumeRefused) {
-				throw new ReopenRefused(obstacleSaid(error.obstacle));
-			}
 			if (
 				error instanceof NamedFailure &&
 				error.wire.code === "workspace_unavailable"
@@ -7581,15 +7852,15 @@ export class AppController {
 			place.kind === "local"
 				? { kind: "local", path: place.path }
 				: { kind: "ssh", host: place.host, path: place.path };
-		if (agent.profile_kind === "claude") {
+		// Asked of the CLI by the id, whatever its kind (`sessionPresent`).
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (workspace !== undefined && isFollowedKind(agent.profile_kind)) {
 			const { runtime, profile } = await this.sessionsProfile(
 				requested,
 				agent.profile_id,
 			);
-			const workspace = this.coordinator.model.workspace(workspaceId);
 			if (
-				workspace !== undefined &&
-				!(await claudeSessionPresent(
+				!(await sessionPresent(
 					runtime,
 					profile,
 					workspace.root,
@@ -7597,7 +7868,11 @@ export class AppController {
 				))
 			) {
 				throw new ReopenRefused(
-					`「${agent.display_name}」のセッション（${resumable.session}）は、Claude にもう残っていません（${placeLabel(requested)}）。`,
+					`「${agent.display_name}」: ${obstacleSaid({
+						kind: "session_gone",
+						cli: profile.displayName,
+						folder: placeLabel(requested),
+					})}`,
 				);
 			}
 		}
@@ -7773,6 +8048,9 @@ export class AppController {
 		for (const id of this.paneTrackers.keys()) {
 			if (!hosts.has(id)) this.paneTrackers.delete(id);
 		}
+		for (const id of this.terminalListings.keys()) {
+			if (!hosts.has(id)) this.terminalListings.delete(id);
+		}
 		return [...hosts.values()];
 	}
 
@@ -7793,9 +8071,24 @@ export class AppController {
 		try {
 			runtime = await wiring.runtimes.for(runtimeById(machine));
 			if (!runtime.adapterAvailable) return;
-			reading = (await new TmuxPtyServer(runtime).list()).ptys.filter(
-				(pty) => pty.kind === "terminal",
-			);
+			// Asked only when the machine's stream has said something since the
+			// last listing, or is not heard from: a terminal that wrote, started
+			// or ended a program, or went, is said by it (`machineStream.ts`);
+			// going quiet is the time passing, which the tracker reads.
+			const heard = wiring.machines.heard(machine);
+			const kept = this.terminalListings.get(machine);
+			if (heard !== undefined && kept?.heard === heard) {
+				reading = kept.reading;
+			} else {
+				const listing = await new TmuxPtyServer(runtime).list();
+				reading = listing.ptys.filter((pty) => pty.kind === "terminal");
+				if (heard === undefined) this.terminalListings.delete(machine);
+				else this.terminalListings.set(machine, { heard, reading });
+				wiring.machines.listed(
+					machine,
+					listing.ptys.map((pty) => pty.id),
+				);
+			}
 		} catch (error) {
 			// A round in flight once the shutdown lets go of the runtimes ends on
 			// that (`lifecycle.ts`): said, not counted against the machine.
@@ -8154,19 +8447,19 @@ export class AppController {
 	private toolSeen = new Map<string, number>();
 
 	/**
-	 * One `quick_text` step (`quickAsk.ts`): the reply of a fresh GUI session
-	 * on the purpose's first usable profile, on `quick_text` alone (no
-	 * fallback); undefined: none usable. `model`: run on it over a Claude
-	 * profile's own (the screener's, `[orchestrator] screener_model`).
+	 * One one-shot text step (`quickAsk.ts`), `quick_text` or the screener:
+	 * the reply of a fresh GUI session on the first usable profile of the
+	 * step's chain (`PURPOSE_FALLBACK`), bare or not, run as the profile is;
+	 * undefined: none usable.
 	 */
 	private quickText(
 		prompt: string,
-		model?: string,
+		step: QuickStep = "quick_text",
 	): Promise<string | undefined> {
 		return quickAsk(
 			{
 				start: (question) =>
-					this.creatingAgent(() => this.startQuickSession(question, model)),
+					this.creatingAgent(() => this.startQuickSession(question, step)),
 				transcript: async (agentId) => {
 					const wiring = this.agentWiring;
 					if (wiring === undefined)
@@ -8178,15 +8471,7 @@ export class AppController {
 					).transcript;
 				},
 				close: (agentId) => {
-					const agent = this.coordinator.model.agent(parseAgentId(agentId));
-					if (agent === undefined) return;
-					void stopAsTheRowDoes(agent, (intent) =>
-						this.dispatchAwaiting(intent),
-					).catch(
-						this.sayFailure(
-							`quick_text のセッション ${agent.displayName} を閉じる処理`,
-						),
-					);
+					this.closeOwnSession(agentId);
 				},
 			},
 			prompt,
@@ -8194,23 +8479,65 @@ export class AppController {
 	}
 
 	/**
-	 * A `quick_text` question's own session: a GUI agent in the
-	 * orchestrator's Workspace on the purpose's profile — a helper under the
-	 * Orchestrator row while it runs (as the gate checker is), its session
-	 * kept with `purpose=quick_text` (and the orchestrator as its `parent`)
-	 * once it is closed, for `--tell sessions` and the Token Manager — with
-	 * `prompt` queued as its first message. Its id; undefined: no usable
-	 * profile.
+	 * Close one of DevHub's own sessions (`orchestrator/ownSessions.ts`): a
+	 * `quick_text` step's, the screener's, a gate check's or a delivery's
+	 * fork. Its row goes; what DevHub kept about it as a fork goes with it.
+	 * A close that fails is said, with the session's name.
+	 */
+	private closeOwnSession(agentId: string): void {
+		const forget = () => {
+			this.orchestratorForkIds.delete(agentId);
+			this.orchestratorForkSources.delete(agentId);
+			this.orchestratorFreshIds.delete(agentId);
+		};
+		const agent = this.coordinator.model.agent(parseAgentId(agentId));
+		if (agent === undefined) {
+			forget();
+			return;
+		}
+		void stopAsTheRowDoes(agent, (intent) => this.dispatchAwaiting(intent))
+			.then(forget)
+			.catch(
+				this.sayFailure(
+					`DevHub 自身のセッション ${agent.displayName} を閉じる処理`,
+				),
+			);
+	}
+
+	/**
+	 * DevHub's own sessions the state file brought back (`orphanedOwnSessions`):
+	 * no call that started one outlives a restart, so each is closed.
+	 */
+	private closeOrphanedOwnSessions(): void {
+		for (const agent of orphanedOwnSessions(
+			this.coordinator.model.workspaces.flatMap((one) => one.agents),
+		)) {
+			console.warn(
+				`[devhub] own session ${agent.displayName} (${String(agent.id)}, ${OWN_SESSION_KEY}=${agent.meta?.[OWN_SESSION_KEY] ?? ""}) left from the last run: closed`,
+			);
+			this.closeOwnSession(String(agent.id));
+		}
+	}
+
+	/**
+	 * A one-shot step's own session: a GUI agent in the orchestrator's
+	 * Workspace on its chain's profile — a helper under the Orchestrator row
+	 * while it runs (as the gate checker is), its session kept with
+	 * `purpose=<step>` (and the orchestrator as its `parent`) once it is
+	 * closed, for `--tell session list` and the Token Manager — with `prompt`
+	 * queued as its first message. Its id; undefined: no usable profile.
 	 */
 	private async startQuickSession(
 		prompt: string,
-		screenerModel?: string,
+		step: QuickStep,
 	): Promise<string | undefined> {
+		// Bare profiles are not filtered (`workingPurposes` is for agents
+		// that work): a one-shot text answer needs no CLI.
 		const pick = pickPurposeProfile(
 			this.config.orchestrator.purposes,
-			"quick_text",
+			step,
 			(id, pass) => this.profileUnusable(id, pass),
-			["quick_text"],
+			PURPOSE_FALLBACK[step],
 		);
 		if (pick.kind !== "profile") return undefined;
 		const profile = this.configuredProfile(pick.profile);
@@ -8221,51 +8548,64 @@ export class AppController {
 			workspaceId === undefined ? undefined : model.workspace(workspaceId);
 		if (workspace === undefined)
 			throw new Error(
-				"the orchestrator's Workspace is not open: a quick_text session runs there",
+				`the orchestrator's Workspace is not open: a ${step} session runs there`,
 			);
-		const before = this.modelOrLaunchingAgentIds();
-		await this.dispatchAwaiting({
-			type: "create_agent",
-			workspaceId: workspace.id,
-			profileId: agentProfileId(profile.id),
-			focus: "none",
-			agentPresentation: "gui",
-			// Only a Claude profile takes a model (`modelKindProblem`):
-			// another kind runs its own.
-			...(screenerModel === undefined || profile.kind !== "claude"
-				? {}
-				: { model: { name: screenerModel, chosen: false } }),
+		return startOwnSession({
+			create: async () => {
+				const before = this.modelOrLaunchingAgentIds();
+				await this.dispatchAwaiting({
+					type: "create_agent",
+					workspaceId: workspace.id,
+					profileId: agentProfileId(profile.id),
+					focus: "none",
+					agentPresentation: "gui",
+				});
+				const created = this.coordinator.model.workspaces
+					.flatMap((one) => one.agents)
+					.find((agent) => !before.has(agent.id));
+				if (created === undefined)
+					throw new Error(`DevHub did not start the ${step} session`);
+				return String(created.id);
+			},
+			mark: (id) => this.markOwnSession(id, step),
+			setup: async (created) => {
+				const id = parseAgentId(created);
+				await this.dispatchAwaiting({
+					type: "rename_agent",
+					agentId: id,
+					displayName: step,
+				});
+				const orchestratorId = this.orchestrator?.orchestratorAgentId;
+				if (orchestratorId !== undefined)
+					await this.dispatchAwaiting({
+						type: "set_agent_meta",
+						agentId: id,
+						key: "parent",
+						value: orchestratorId,
+					});
+				if (
+					agents()?.queueInjection(id, prompt, "orchestrator", false) ===
+					undefined
+				)
+					throw new Error("DevHub's agents are not running");
+			},
+			close: (id) => {
+				this.closeOwnSession(id);
+			},
 		});
-		const created = this.coordinator.model.workspaces
-			.flatMap((one) => one.agents)
-			.find((agent) => !before.has(agent.id));
-		if (created === undefined)
-			throw new Error("DevHub did not start the quick_text session");
-		const id = created.id;
-		await this.dispatchAwaiting({
-			type: "rename_agent",
-			agentId: id,
-			displayName: "quick_text",
-		});
+	}
+
+	/** Mark `agentId` as DevHub's own session, with its role (`OWN_SESSION_KEY`). */
+	private async markOwnSession(
+		agentId: string,
+		role: OwnSessionRole,
+	): Promise<void> {
 		await this.dispatchAwaiting({
 			type: "set_agent_meta",
-			agentId: id,
-			key: "purpose",
-			value: "quick_text",
+			agentId: parseAgentId(agentId),
+			key: OWN_SESSION_KEY,
+			value: role,
 		});
-		const orchestratorId = this.orchestrator?.orchestratorAgentId;
-		if (orchestratorId !== undefined)
-			await this.dispatchAwaiting({
-				type: "set_agent_meta",
-				agentId: id,
-				key: "parent",
-				value: orchestratorId,
-			});
-		if (
-			agents()?.queueInjection(id, prompt, "orchestrator", false) === undefined
-		)
-			throw new Error("DevHub's agents are not running");
-		return String(id);
 	}
 
 	/** What a token report needs of the app besides the index. */
@@ -8408,6 +8748,7 @@ export class AppController {
 			...model,
 			...(taskCommands.length === 0 ? {} : { taskCommands }),
 			...(unreadNotifications === 0 ? {} : { unreadNotifications }),
+			keysByLine: this.keysByLine,
 		};
 		const fallback = this.apiFallback;
 		const accounts = this.claudeAccounts;
@@ -8464,16 +8805,21 @@ export class AppController {
 		};
 		return {
 			...wire,
-			workspaces: wire.workspaces.map((workspace) =>
-				workspace.agents.some(
+			workspaces: wire.workspaces.map((workspace) => ({
+				...(workspace.agents.some(
 					(agent) =>
 						via(agent.id) !== undefined ||
 						fallback?.askOf(agent.id) !== undefined ||
 						movedTo(agent.id) !== undefined,
 				)
 					? { ...workspace, agents: workspace.agents.map(billed) }
-					: workspace,
-			),
+					: workspace),
+				agentAccess: {
+					browser:
+						this.browsers?.mode(workspace.id) ?? this.config.browser.mode,
+					terminal: this.terminalAccess.access(workspace.id),
+				},
+			})),
 		};
 	}
 
@@ -8810,14 +9156,20 @@ export class AppController {
 	 * pane looked cramped rather than bigger (`model/terminalZoom.ts`).
 	 */
 	/**
-	 * The Editor's font: DevHub's monospace family and size. The Editor pages,
-	 * an extension page's views and `ui.theme()` all wear this one.
+	 * The Editor's font: DevHub's monospace family, size and line height, the
+	 * terminal panes' own. The Editor pages, an extension page's views and
+	 * `ui.theme()` all wear this one.
 	 */
-	private editorFont(): { readonly family: string; readonly size: number } {
+	private editorFont(): {
+		readonly family: string;
+		readonly size: number;
+		readonly lineHeight: number;
+	} {
 		const appearance = this.appearance();
 		return {
 			family: appearance.terminalFontFamily,
 			size: appearance.terminalFontSize,
+			lineHeight: appearance.terminalLineHeight,
 		};
 	}
 
@@ -8847,7 +9199,7 @@ export class AppController {
 	/**
 	 * The profiles the person's pickers and menus offer: a `hidden` one is
 	 * left out (it is for `[orchestrator.purposes]` and the orchestrator's own
-	 * starts). `all`: every one, for `devhub --tell profiles`.
+	 * starts). `all`: every one, for `devhub --tell profile list`.
 	 */
 	agentProfiles(all = false): AgentProfiles {
 		this.profileSequence += 1;
@@ -8889,7 +9241,7 @@ export class AppController {
 	private send(channel: string, payload: unknown): void {
 		// No page is drawn on once they are closed (`lifecycle.ts`).
 		if (pagesClosed()) return;
-		shellDocument()?.send(channel, payload);
+		toDocument(channel, payload);
 		for (const listener of this.webListeners) listener(channel, payload);
 	}
 
@@ -8900,7 +9252,6 @@ export class AppController {
 
 	/** Hear what the window's pages are told, for the phone's (`WebServerOptions.onPush`). */
 	onWebPush(listener: (channel: string, payload: unknown) => void): () => void {
-		this.hearWebBrowsers();
 		this.webListeners.add(listener);
 		return () => {
 			this.webListeners.delete(listener);
@@ -8928,25 +9279,6 @@ export class AppController {
 				} else this.escalationDrafts.set(`phone:${stream}`, ids);
 				this.holdEscalationDrafts();
 			},
-			browsers: () => {
-				this.hearWebBrowsers();
-				const browsers = this.browsers;
-				if (browsers === undefined) return undefined;
-				const open = (workspaceId: string) => {
-					if (
-						!this.coordinator.model.workspaces.some(
-							(workspace) => workspace.id === workspaceId,
-						)
-					)
-						throw new Error(`the workspace ${workspaceId} is not open`);
-					return workspaceId;
-				};
-				return {
-					browser: (workspaceId) => browsers.chrome(open(workspaceId)),
-					browserMode: (workspaceId, mode) =>
-						browsers.act(open(workspaceId), { kind: "browser-mode", mode }),
-				};
-			},
 		};
 	}
 
@@ -8962,20 +9294,6 @@ export class AppController {
 		for (const ids of this.escalationDrafts.values())
 			for (const id of ids) held.add(id);
 		this.orchestrator?.setTyping([...held]);
-	}
-
-	/** The browsers' pushes, for the phone (`WEB_BROWSER_CHANGED`), heard once. */
-	private webBrowsersHeard = false;
-
-	private hearWebBrowsers(): void {
-		if (this.webBrowsersHeard) return;
-		const browsers = this.browsers;
-		if (browsers === undefined) return;
-		this.webBrowsersHeard = true;
-		browsers.onChanged((workspaceId, browser) => {
-			for (const listener of this.webListeners)
-				listener(WEB_BROWSER_CHANGED, { workspaceId, browser });
-		});
 	}
 
 	/**
@@ -9019,7 +9337,7 @@ export class AppController {
 		// No page is drawn on once they are closed (`lifecycle.ts`); a failure
 		// is said on the log by `report` instead.
 		if (pagesClosed()) return;
-		shellDocument()?.send(channel, payload);
+		toDocument(channel, payload);
 	}
 
 	/**
@@ -9190,6 +9508,9 @@ export class AppController {
 		resolve: (key) => {
 			this.resolve(key);
 		},
+		waiting: (notices) => {
+			this.board.conditions("tailscale-sign-in", notices);
+		},
 		again: (key) => {
 			this.board.again(key);
 		},
@@ -9256,8 +9577,9 @@ export class AppController {
 	private snapshotSent: string | undefined;
 
 	private publishSnapshot(): void {
-		this.sendSnapshot(this.snapshot());
-		this.projectionChanged();
+		const snapshot = this.snapshot();
+		this.sendSnapshot(snapshot);
+		this.projectionChanged(snapshot);
 	}
 
 	/**
@@ -9265,10 +9587,11 @@ export class AppController {
 	 *
 	 * The menu describes the model, so it is rebuilt, and so on below. Each is
 	 * idempotent, and each is here rather than at each place a snapshot is
-	 * sent, so none can be forgotten at one of them.
+	 * sent, so none can be forgotten at one of them. Each reads the one
+	 * snapshot this change is (`snapshot`), made once.
 	 */
-	private projectionChanged(): void {
-		refreshMenu();
+	private projectionChanged(snapshot: AppSnapshotWire = this.snapshot()): void {
+		refreshMenu(snapshot);
 		this.arrivedAtWorkspace();
 		this.syncOrchestratorSoon();
 		this.syncGroupsSoon();
@@ -9281,16 +9604,16 @@ export class AppController {
 		// so it is answered here, where everything that follows the projection
 		// is answered, rather than by a page that can only be seen when there
 		// is no view over it. See `windowAttention.ts`.
-		this.attention.observe(this.snapshot());
+		this.attention.observe(snapshot);
 		// The title bar's Keep awake switch, onto the power save blocker.
-		this.keepAwake.observe(this.snapshot());
-		this.agentNotifier.observe(this.snapshot());
+		this.keepAwake.observe(snapshot);
+		this.agentNotifier.observe(snapshot);
 		this.agentFailures.observe(
-			this.snapshot().workspaces.flatMap((workspace) => workspace.agents),
+			snapshot.workspaces.flatMap((workspace) => workspace.agents),
 		);
 		// The arrangement is a function of the projection like everything else
 		// here, so it is said here rather than at each place a selection moves.
-		this.publishLayoutState();
+		this.publishLayoutState(snapshot);
 		// The window's name says which Workspace, and what in it, so it moves
 		// whenever the projection does — here rather than at each place that
 		// changes a selection, for the same reason the menu is rebuilt here.
@@ -9354,7 +9677,7 @@ export class AppController {
 		// entry could disagree — about the very thing a title is for. The
 		// window's own page is the one that letters it; one that has just
 		// started reads it (`getWindowTitle`).
-		shell.window.webContents.send(CHANNELS.windowTitleChanged, title);
+		toDocument(CHANNELS.windowTitleChanged, title);
 	}
 
 	/**
@@ -9372,10 +9695,9 @@ export class AppController {
 	 * pointer is in the page, and the model learns where the person stopped
 	 * rather than where they are. See `CHANNELS.previewLayout`.
 	 */
-	publishLayoutState(): void {
+	publishLayoutState(snapshot: AppSnapshotWire = this.snapshot()): void {
 		const shell = shellWindowIfCreated();
 		if (!shell || shell.window.isDestroyed()) return;
-		const snapshot = this.snapshot();
 		const appearance = this.config.appearance;
 		const layout = snapshot.layout;
 		// The projection names a workbench by its *surface key*, which is the
@@ -9408,31 +9730,22 @@ export class AppController {
 				),
 			),
 		);
-		this.terminalShown.clear();
-		// The Workspace's terminal is its editor area.
-		if (editorKey !== undefined) this.terminalShown.add(editorKey);
+		// Every Workspace's tree is in the window, the one on screen shown and
+		// every other kept, hidden: coming to a Workspace is showing what is
+		// there, never making it (`windowRegions`). What a tree's panes hold
+		// that costs (a browser's pages, a terminal's view) is held while it
+		// is on screen, or once it has been (below, and each page's own).
 		this.wantOrchestratorWorkspace(snapshot);
-		const trees = this.coordinator.model.workspaces.flatMap((workspace) => {
-			if (!this.terminalShown.has(workspace.key)) return [];
+		const trees = this.coordinator.model.workspaces.map((workspace) => {
 			const tree = this.coordinator.model.terminalLayout(workspace.id);
-			return [
-				{
-					editorKey: workspace.key,
-					workspaceId: workspace.id,
-					...(tree === undefined ? {} : { layout: tree }),
-				},
-			];
+			return {
+				editorKey: workspace.key,
+				workspaceId: workspace.id,
+				...(tree === undefined ? {} : { layout: tree }),
+			};
 		});
-		// Every other Workspace's tree, said in the same arrangement: a tree
-		// is said once (`WindowArrangementWire.others`).
-		const others = this.coordinator.model.workspaces.flatMap((workspace) => {
-			if (this.terminalShown.has(workspace.key)) return [];
-			const tree = this.coordinator.model.terminalLayout(workspace.id);
-			return tree === undefined
-				? []
-				: [{ workspaceId: workspace.id, layout: tree }];
-		});
-		shell.syncTrees(trees, others);
+		const shown = trees.find((tree) => tree.editorKey === editorKey);
+		shell.syncTrees(trees);
 		// Each broadcasting tab's terminals, said to the pty host, where the
 		// person's typing is written (`ptyHost/host.ts`): every Workspace's,
 		// on screen or not, as its tree has them now.
@@ -9459,12 +9772,11 @@ export class AppController {
 		// extension's page, the group chat, a browser tab): that port is the
 		// Workspace's region instance (`shell/pageHost/pageHostBridge.tsx`), kept
 		// from then on like a terminal's view.
-		for (const tree of trees)
-			if (
-				tree.layout !== undefined &&
-				leaves(tree.layout).some((place) => ON_THE_PORT.has(place.of))
-			)
-				this.pageHostShown.add(tree.workspaceId);
+		if (
+			shown?.layout !== undefined &&
+			leaves(shown.layout).some((place) => ON_THE_PORT.has(place.of))
+		)
+			this.pageHostShown.add(shown.workspaceId);
 		// A Workspace closed (a done task's worktree among them) holds nothing.
 		for (const id of [...this.pageHostShown]) {
 			if (model.workspace(parseWorkspaceId(id)) === undefined) {
@@ -9476,12 +9788,11 @@ export class AppController {
 		// window of its. Each is the most recently used; the pages of the few
 		// most recent live (`editorPages.ts`).
 		const onScreen = new Set<string>();
-		for (const tree of trees)
-			if (
-				tree.layout !== undefined &&
-				leaves(tree.layout).some((place) => place.of === "editor")
-			)
-				onScreen.add(tree.workspaceId);
+		if (
+			shown?.layout !== undefined &&
+			leaves(shown.layout).some((place) => place.of === "editor")
+		)
+			onScreen.add(shown.workspaceId);
 		for (const id of onScreen)
 			this.editorRecency = touched(this.editorRecency, id);
 		this.editorOnScreen = onScreen;
@@ -9525,7 +9836,53 @@ export class AppController {
 		// Whether a browser's page is on screen may have moved with it: what
 		// is drawn over the page follows (`BrowserHost.screenChanged`).
 		this.browsers?.screenChanged();
+		// Which pages Agents operate is the model's (`touches`): the browsers
+		// follow it when it moved, every Workspace's.
+		const operations = JSON.stringify(
+			snapshot.workspaces.map((workspace) =>
+				Object.entries(workspace.touches ?? {}).filter(([key]) =>
+					key.startsWith(pageTouchKey("browser", "")),
+				),
+			),
+		);
+		if (operations !== this.operationsSaid) {
+			this.operationsSaid = operations;
+			this.browsers?.operationsChanged();
+		}
+		// A browser operated is a notice while it is so, drawn while it is
+		// off screen: said whole, here, where both what is operated and what
+		// is on screen have just been settled.
+		const labels = this.workspaceLabels();
+		this.board.conditions(
+			"browser-operated",
+			operatedBrowserNotices({
+				browsers: (this.browsers?.operatedTabs() ?? []).map((one) => ({
+					workspaceId: one.workspaceId,
+					label: labels.get(one.workspaceId) ?? one.workspaceId,
+					operated: one.tabs,
+				})),
+				shown: (workspaceId, tab) => shell.browserInView(workspaceId, tab),
+				open: (workspaceId, tab) => {
+					this.pageInPane(
+						parseWorkspaceId(workspaceId),
+						"browser",
+						String(tab),
+						true,
+					).catch((failure: unknown) => {
+						this.report(
+							this.noticeOf(errorWire(failure, "ブラウザのタブの表示")),
+						);
+					});
+				},
+				takeOver: (workspaceId) => {
+					this.browsers?.takeOver(workspaceId);
+				},
+			}),
+		);
 	}
+
+	/** The browsers' operated pages as they were last followed (`publishLayoutState`). */
+	private operationsSaid = "";
 
 	/**
 	 * The Workspaces' browsers (`main/browser/`), once their host is up:
@@ -9763,7 +10120,7 @@ export class AppController {
 		// The system's appearance can change as DevHub quits; nothing is
 		// drawn once the pages are closed (`lifecycle.ts`).
 		if (pagesClosed()) return;
-		shellDocument()?.send(CHANNELS.themeChanged, palette);
+		toDocument(CHANNELS.themeChanged, palette);
 		for (const listener of this.webListeners)
 			listener(CHANNELS.themeChanged, palette);
 	}
@@ -10418,7 +10775,7 @@ export class AppController {
 	 * failure not drawn — instead of performed or published.
 	 */
 	private drainAfterPagesClosed(): void {
-		const subscription = this.coordinator.subscribeFrom(this.cursor);
+		const subscription = this.coordinator.eventsFrom(this.cursor);
 		this.cursor = subscription.cursor;
 		for (const { event } of subscription.events) {
 			if (event.kind === "effect" && event.effect.kind === "persist_state")
@@ -10458,17 +10815,15 @@ export class AppController {
 						"the coordinator did not settle: an effect chain is cycling",
 					);
 				}
-				const subscription = this.coordinator.subscribeFrom(this.cursor);
+				const subscription = this.coordinator.eventsFrom(this.cursor);
 				if (subscription.events.length === 0) break;
 				this.cursor = subscription.cursor;
-				let latest: AppSnapshotWire | undefined;
+				let moved = false;
 				const effects: Effect[] = [];
 				for (const { event } of subscription.events) {
 					switch (event.kind) {
 						case "snapshot":
-							// `snapshot()`, not the event's own: it adds what main alone
-							// knows of an Agent (API billing, its Claude account).
-							latest = this.snapshot();
+							moved = true;
 							break;
 						case "error":
 							this.report(this.noticeOf(event.error.wire));
@@ -10493,10 +10848,14 @@ export class AppController {
 							break;
 					}
 				}
+				// The projection as the round left it, made once: `snapshot()`,
+				// not an event's own, since it adds what main alone knows of an
+				// Agent (API billing, its Claude account).
+				const latest = moved ? this.snapshot() : undefined;
 				if (latest) {
 					noteMainActivity("snapshot publish");
 					this.sendSnapshot(latest);
-					this.projectionChanged();
+					this.projectionChanged(latest);
 					this.tellMemory.observe(
 						latest.workspaces.flatMap((workspace) => workspace.agents),
 						Date.now(),
@@ -10698,8 +11057,8 @@ export class AppController {
 		// Who works on what, under which session: kept past the agent. A GUI
 		// agent an open task's record takes is the orchestrator's.
 		if (this.taskStore !== undefined) this.adoptTaskAgents(this.taskStore);
-		this.resumeObstaclesDue();
-		this.orchestrator?.observeWork(this.liveWorkAgents(), this.openAgentIds());
+		this.refreshResumeObstacles();
+		this.observeWork(this.liveWorkAgents());
 		await this.saveState();
 	}
 
@@ -11639,8 +11998,6 @@ export class AppController {
 				: { location: closing.location, attachment: closing.container };
 		let reopenable: ClosedEntryRecord | undefined;
 		try {
-			// Its terminal page is no longer kept.
-			if (closing !== undefined) this.terminalShown.delete(closing.key);
 			// What reopening it needs, its Agents' sessions included, read
 			// while they are still running. A worktree this close deletes is
 			// remembered as its branch, read now while git still knows it,
@@ -12091,13 +12448,6 @@ export class AppController {
 				? { reason: "explicit" as const }
 				: {}),
 		});
-		// A folder opened for itself starts with its terminal, whatever is
-		// opened in it next (`TreeLayout.opened`); one opened for an Agent
-		// starts with the Agent.
-		this.workspacesBegin(
-			openBefore,
-			withAgent === undefined && opening === "explicit",
-		);
 		if (anchor !== undefined) {
 			const workspaceId = this.openedWorkspaceId(location);
 			// Only a row this open made. A folder that was open already is
@@ -12127,22 +12477,6 @@ export class AppController {
 	 * in the background, as any Workspace not on screen does). Answers which
 	 * Workspace it is: a new one, or the open one whose folder this is.
 	 */
-	/**
-	 * The Workspaces a request just made are told to the tree, which is
-	 * where what a Workspace starts with is recorded: `folder`, it was
-	 * opened for itself and starts with its terminal (`TreeLayout.opened`);
-	 * else it holds nothing until something is put in it or it is seen
-	 * (`TreeLayout.empty`). Every request that makes a Workspace says it
-	 * here: the two opens and Scratch's new day.
-	 */
-	private workspacesBegin(before: ReadonlySet<string>, folder: boolean): void {
-		const tree = this.terminalLayout();
-		for (const workspace of this.coordinator.model.workspaces) {
-			if (before.has(workspace.id)) continue;
-			if (folder) tree.opened(workspace.id);
-			else tree.empty(workspace.id);
-		}
-	}
 
 	private async openFolderUnfocused(
 		location: RequestedWorkspaceLocation,
@@ -12169,7 +12503,6 @@ export class AppController {
 			workspace.location.kind === location.kind &&
 			(workspace.location.kind !== "ssh" ||
 				(location.kind === "ssh" && workspace.location.host === location.host));
-		this.workspacesBegin(before, false);
 		const made = this.coordinator.model.workspaces.find(
 			(workspace) => !before.has(workspace.id) && sameMachine(workspace),
 		);
@@ -13015,6 +13348,153 @@ export class AppController {
 				`the profile ${agent.profile.id} this Agent was started from is no longer in the settings`,
 			);
 		return configured.args;
+	}
+
+	/**
+	 * The profiles Agent `agentId` can be switched to: every configured
+	 * profile of its CLI, its own first marked current, each with what it is
+	 * for and what its CLI's plan has left as last read (`profileLeft`, as
+	 * `profile list` says it; nothing is asked for this). Another CLI's are
+	 * not offered: a session goes on only under the CLI that keeps it.
+	 */
+	agentProfileChoices(agentId: string): readonly AgentProfileChoice[] {
+		const agent = this.cliAgent(agentId);
+		// The Orchestrator runs from `[orchestrator]`, not from a profile.
+		if (agent.profile.id === ORCHESTRATOR_LAUNCH_ID) return [];
+		const kind = agent.profile.kind;
+		const now = Date.now();
+		return this.config.agentProfiles
+			.filter(
+				(profile) =>
+					profile.kind === kind &&
+					(profile.bare === true) === agent.profile.bare &&
+					(profile.hidden !== true || profile.id === agent.profile.id),
+			)
+			.map((profile) => {
+				const left = this.profileLeft(profile.id, profile.kind);
+				return {
+					id: profile.id,
+					label: profile.display_name,
+					current: profile.id === agent.profile.id,
+					...(profile.description === undefined
+						? {}
+						: { description: profile.description }),
+					...((): { left?: string } => {
+						const words = profileLeftWords(left, now);
+						return words === undefined ? {} : { left: words };
+					})(),
+				};
+			});
+	}
+
+	/**
+	 * Switch Agent `agentId` to the profile `profileId` of the same CLI:
+	 * its CLI started again on the same session from that profile, the
+	 * Agent, its pane and its conversation kept (`restart_agent` with a
+	 * profile). Everything that refuses it is said here, before anything is
+	 * asked or touched: no such profile, a profile of another CLI (a new
+	 * Agent is the way to that one), a bare profile for one that is not or
+	 * the other way, and a session the new profile's CLI does not keep where
+	 * the old one's does. Its session is asked of the CLI's store now, by
+	 * its id, never on a draw.
+	 */
+	private async profileToSwitchTo(
+		agentId: string,
+		profileId: string,
+	): Promise<AgentProfile> {
+		const agent = this.cliAgent(agentId);
+		if (agent.profile.id === ORCHESTRATOR_LAUNCH_ID)
+			throw namedFailureAt(
+				"agent_profile_unavailable",
+				"Orchestrator はプロファイルではなく、設定の Orchestrator にあるモデル・Effort・環境で動くため、プロファイルは切り替えられません。",
+			);
+		const configured = this.configuredProfile(profileId);
+		if (configured === undefined || profileId === ORCHESTRATOR_LAUNCH_ID)
+			throw namedFailureAt(
+				"agent_profile_unavailable",
+				`「${profileId}」というエージェントプロファイルはありません。`,
+			);
+		if (configured.kind !== agent.profile.kind)
+			throw namedFailureAt(
+				"agent_profile_unavailable",
+				obstacleSaid({
+					kind: "profile_cli_mismatch",
+					profile: configured.display_name,
+					ran: agent.profile.kind,
+					runs: configured.kind,
+				}),
+			);
+		if ((configured.bare === true) !== agent.profile.bare)
+			throw namedFailureAt(
+				"agent_profile_unavailable",
+				configured.bare === true
+					? `「${configured.display_name}」はツールのない素のセッションのプロファイルで、「${agent.displayName}」の会話はツールを使うため切り替えられません。新しいエージェントを始めてください。`
+					: `「${agent.displayName}」はツールのない素のセッションで、「${configured.display_name}」はツールを使うプロファイルのため切り替えられません。新しいエージェントを始めてください。`,
+			);
+		const workspace = this.coordinator.model.workspaceForAgent(agent.id);
+		if (workspace === undefined)
+			throw new Error(`the Workspace of ${agent.displayName} is not open`);
+		const wiring = this.agentWiring;
+		// The session it is in: the conversation's, or the pane's (else the
+		// one on record, once the CLI has exited). None yet: it starts afresh.
+		const session =
+			wiring === undefined || !isFollowedKind(agent.profile.kind)
+				? undefined
+				: agent.presentation === "gui"
+					? await wiring.conversations.session(agent.id)
+					: await wiring
+							.terminalSession(agent.id)
+							.catch(() => this.recordedSessionOf(agent.id));
+		const resolved = await this.profileOn(
+			workspace.location,
+			profileId,
+			[],
+			session,
+			agent.profile.chosenModel === undefined
+				? undefined
+				: { name: agent.profile.chosenModel, chosen: true },
+		);
+		if (resolved.kind === "failed")
+			throw namedFailureAt(resolved.code, resolved.detail);
+		if (session !== undefined) {
+			// Two profiles of one CLI can keep their sessions in two places
+			// (a CODEX_HOME of its own): refused when the new one's store does
+			// not have it and the old one's does. Neither having it says
+			// nothing (an account's own folder): the CLI is asked at its start.
+			const runtime = runtimeFor(workspace.location);
+			const folder = workspace.root;
+			if (
+				!(await sessionPresent(runtime, resolved.profile, folder, session)) &&
+				(await sessionPresent(runtime, agent.profile, folder, session))
+			)
+				throw namedFailureAt(
+					"agent_profile_unavailable",
+					`「${configured.display_name}」の ${configured.kind} はセッションを別の場所に保存していて、「${agent.displayName}」の会話がそこにないため切り替えられません。そのプロファイルで始めるには新しいエージェントを始めてください。`,
+				);
+		}
+		return resolved.profile;
+	}
+
+	/**
+	 * The person's switch of profile (the agent page's profile picker, the
+	 * command line's `agent_profile:<id>`): asked first, on the one sheet,
+	 * when the Agent is busy, as Restart Session is.
+	 */
+	async requestSwitchProfile(
+		agentId: string,
+		profileId: string,
+	): Promise<void> {
+		const profile = await this.profileToSwitchTo(agentId, profileId);
+		this.raiseCloseConfirmation(
+			this.outcomeOf(
+				await this.dispatchSettled({
+					type: "restart_agent",
+					agentId: parseAgentId(agentId),
+					profile,
+				}),
+			),
+			agentId,
+		);
 	}
 
 	/**
@@ -14263,23 +14743,7 @@ export class AppController {
 				return forkActivity(transcript.entries);
 			},
 			close: (forkId) => {
-				const agent = this.coordinator.model.agent(parseAgentId(forkId));
-				const forget = () => {
-					this.orchestratorForkIds.delete(forkId);
-					this.orchestratorForkSources.delete(forkId);
-					this.orchestratorFreshIds.delete(forkId);
-				};
-				if (agent === undefined) {
-					forget();
-					return;
-				}
-				void stopAsTheRowDoes(agent, (intent) => this.dispatchAwaiting(intent))
-					.then(forget)
-					.catch(
-						this.sayFailure(
-							`オーケストレーターのフォーク ${agent.displayName} を閉じる処理`,
-						),
-					);
+				this.closeOwnSession(forkId);
 			},
 		};
 	}
@@ -14378,59 +14842,72 @@ export class AppController {
 			before,
 			fresh,
 		};
-		let forkId: string | undefined;
-		try {
-			await this.dispatchAwaiting({
-				type: "create_agent",
-				workspaceId: workspace.id,
-				profileId,
-				extraArgs: args,
-				focus: "none",
-				agentPresentation: "gui",
-				// The orchestrator's setting or its own session's: carried on,
-				// not chosen for this fork.
-				...(model === undefined
-					? {}
-					: { model: { name: model, chosen: false } }),
-			});
-			forkId = this.coordinator.model.workspaces
-				.flatMap((one) => one.agents)
-				.find((agent) => !before.has(agent.id))?.id;
-			if (forkId !== undefined) {
-				this.orchestratorForkIds.add(forkId);
-				if (fresh !== undefined) this.orchestratorFreshIds.set(forkId, fresh);
-				if (session !== undefined)
-					this.orchestratorForkSources.set(forkId, session);
-			}
-		} finally {
-			this.orchestratorForkStarting = undefined;
-		}
-		if (forkId === undefined) throw new Error("DevHub did not start the fork");
-		const id = parseAgentId(forkId);
-		await this.dispatchAwaiting({
-			type: "rename_agent",
-			agentId: id,
-			displayName: request.label,
+		return startOwnSession({
+			create: async () => {
+				let forkId: string | undefined;
+				try {
+					await this.dispatchAwaiting({
+						type: "create_agent",
+						workspaceId: workspace.id,
+						profileId,
+						extraArgs: args,
+						focus: "none",
+						agentPresentation: "gui",
+						// The orchestrator's setting or its own session's: carried on,
+						// not chosen for this fork.
+						...(model === undefined
+							? {}
+							: { model: { name: model, chosen: false } }),
+					});
+					forkId = this.coordinator.model.workspaces
+						.flatMap((one) => one.agents)
+						.find((agent) => !before.has(agent.id))?.id;
+					if (forkId !== undefined) {
+						this.orchestratorForkIds.add(forkId);
+						if (fresh !== undefined)
+							this.orchestratorFreshIds.set(forkId, fresh);
+						if (session !== undefined)
+							this.orchestratorForkSources.set(forkId, session);
+					}
+				} finally {
+					this.orchestratorForkStarting = undefined;
+				}
+				if (forkId === undefined)
+					throw new Error("DevHub did not start the fork");
+				return forkId;
+			},
+			mark: (forkId) =>
+				this.markOwnSession(forkId, gate ? "gate_checker" : "delivery"),
+			setup: async (forkId) => {
+				const id = parseAgentId(forkId);
+				await this.dispatchAwaiting({
+					type: "rename_agent",
+					agentId: id,
+					displayName: request.label,
+				});
+				await this.dispatchAwaiting({
+					type: "set_agent_meta",
+					agentId: id,
+					key: "parent",
+					value: orchestrator.id,
+				});
+				if (
+					agents()?.queueInjection(
+						id,
+						request.text,
+						"orchestrator",
+						false,
+						false,
+						undefined,
+						request.pictures,
+					) === undefined
+				)
+					throw new Error("DevHub's agents are not running");
+			},
+			close: (forkId) => {
+				this.closeOwnSession(forkId);
+			},
 		});
-		await this.dispatchAwaiting({
-			type: "set_agent_meta",
-			agentId: id,
-			key: "parent",
-			value: orchestrator.id,
-		});
-		if (
-			agents()?.queueInjection(
-				id,
-				request.text,
-				"orchestrator",
-				false,
-				false,
-				undefined,
-				request.pictures,
-			) === undefined
-		)
-			throw new Error("DevHub's agents are not running");
-		return forkId;
 	}
 
 	/**
@@ -14767,17 +15244,6 @@ export class AppController {
 					? conversation.followAgain()
 					: conversation.restart());
 			},
-			reopenProfile: (profileId) => {
-				const purposes = this.config.orchestrator.purposes;
-				const purpose =
-					PURPOSES.find(
-						(one) =>
-							profileId !== undefined &&
-							(purposes[one] ?? []).includes(profileId),
-					) ?? "solver";
-				const pick = this.pickPurpose(purpose);
-				return pick.kind === "profile" ? pick.profile : undefined;
-			},
 			// A managed agent's permission prompt or question, answered on the board: the
 			// same command the person's answer in its conversation sends.
 			// The person's pictures with their words, kept once in the folder
@@ -14961,9 +15427,8 @@ export class AppController {
 				await conversation.command({ kind: "interrupt" });
 			},
 			attachmentCount: (id) => this.escalationFileCount(id),
-			// The screener: a `quick_text` step on its own model.
-			screener: (prompt) =>
-				this.quickText(prompt, this.config.orchestrator.screener_model),
+			// The screener: a one-shot step on its own purpose's profile.
+			screener: (prompt) => this.quickText(prompt, "screener"),
 			// A start held for a slot, carried out by the command's own path
 			// (`TellService.runQueued`), as its caller asked it.
 			purposesActive: () => this.purposesActive(),
@@ -15002,7 +15467,12 @@ export class AppController {
 					: undefined;
 			},
 			// A burst of them, in order, from the one that started it on.
-			// A 待機 task's cmd: condition, on its agent's machine (or here).
+			// A 待機 task's cmd: condition, on its agent's machine (or here),
+			// in that machine's environment (`Runtime.environment`: here the
+			// login environment a terminal gets, there the host's) — not an
+			// empty one, whose PATH finds none of the person's tools
+			// (statiolake/project-items#315). How it ended, said: not found,
+			// another exit, past its time, never ran.
 			runWaitCommand: ({ command, machine, folder, timeoutMs }) => {
 				const cancel = new CancellationToken();
 				const id: RuntimeId =
@@ -15013,12 +15483,30 @@ export class AppController {
 					.exec({
 						argv: ["/bin/sh", "-c", command],
 						...(folder === undefined ? {} : { cwd: folder }),
+						// No env: the machine's own (`ExecRequest.env`). The
+						// deadline runs from when the machine answered: its
+						// connection is not the run's.
 						deadline: OperationDeadline.in(timeoutMs),
 						cancel,
 						limits: WAIT_COMMAND_LIMITS,
 					})
-					.then((result) => result.code)
-					.catch(() => null);
+					.then(
+						(result): CommandRun =>
+							result.code === null
+								? {
+										kind: "not_run",
+										reason: `シグナル ${result.signal ?? "?"} で止まった`,
+									}
+								: {
+										kind: "exited",
+										code: result.code,
+										stderr: lastErrorLine(result.stderr.toString("utf8")),
+									},
+						(failure: unknown): CommandRun =>
+							failure instanceof PortFailure && failure.code === "timed_out"
+								? { kind: "timed_out" }
+								: { kind: "not_run", reason: failureText(failure) },
+					);
 				return { exit, cancel: () => cancel.cancel() };
 			},
 			// An escalation's premise: its branches' heads, read with git in
@@ -15125,7 +15613,7 @@ export class AppController {
 		this.syncOrchestrator();
 		this.taskStore = store;
 		this.adoptTaskAgents(store);
-		this.resumeObstaclesDue();
+		this.refreshResumeObstacles();
 		this.releaseTerminalAgents(store);
 	}
 
@@ -15353,6 +15841,7 @@ export class AppController {
 					? {}
 					: { limitStop: agent.limitStop }),
 				...(agent.stop === undefined ? {} : { stop: agent.stop }),
+				...(agent.lastTurn === undefined ? {} : { lastTurn: agent.lastTurn }),
 				...(ask === undefined
 					? {}
 					: {
@@ -15613,18 +16102,68 @@ export class AppController {
 		);
 	}
 
+	/**
+	 * What `profileId`'s CLI has left of its plan, from the usage readout
+	 * as last read (`usageLimits`: the same windows `profileUnusable`
+	 * reads, Claude's account windows alone), and why it cannot start a
+	 * session now, as the purposes' pick says it: for `profile list`, so
+	 * whoever chooses a profile reads both its strengths (`description`)
+	 * and what it has left.
+	 */
+	private profileLeft(
+		profileId: string,
+		kind: string,
+	): Pick<TellProfile, "left" | "limited"> {
+		const cli = this.usageLimits.wire().clis.find((one) => one.cli === kind);
+		const left: TellProfile["left"] =
+			cli === undefined || cli.note === "cli_not_found"
+				? undefined
+				: cli.note === "no_plan_limits"
+					? { kind: "none" }
+					: {
+							kind: "windows",
+							windows: accountWindows(kind, cli.windows ?? []).map((one) => ({
+								window: one.window,
+								percent:
+									one.usedPercent === undefined
+										? null
+										: Math.max(0, 100 - one.usedPercent),
+								resetsAt: one.resetsAt ?? null,
+							})),
+						};
+		const unusable = this.profileUnusable(profileId, "paid");
+		return {
+			...(left === undefined ? {} : { left }),
+			...(unusable === undefined || "route" in unusable
+				? {}
+				: {
+						limited: {
+							why: unusable.why,
+							...(unusable.until === undefined
+								? {}
+								: { until: unusable.until }),
+						},
+					}),
+		};
+	}
+
 	/** Each profile's start problem (not installed, …), as last checked. */
 	private readonly profileUsability = new Map<string, string>();
 	/** Each purpose's profile as last picked, so a switch is logged once. */
 	private readonly purposePicks = new Map<Purpose, string>();
 
-	/** Check every purpose's profile can be resolved here (its CLI found). */
+	/**
+	 * Check every profile can be resolved here (its CLI found): a purpose's,
+	 * and every one the leader may choose for a member (`profile list`'s
+	 * `not usable now`, which a member's start refuses).
+	 */
 	private async refreshProfileUsability(): Promise<void> {
-		const ids = new Set(
-			Object.values(this.config.orchestrator.purposes).flatMap(
+		const ids = new Set([
+			...Object.values(this.config.orchestrator.purposes).flatMap(
 				(one) => one ?? [],
 			),
-		);
+			...this.config.agentProfiles.map((one) => one.id),
+		]);
 		for (const id of ids) {
 			const resolved = await this.profileOn(
 				workspaceLocation({ kind: "local", path: homedir() }),
@@ -15690,7 +16229,7 @@ export class AppController {
 	}
 
 	/**
-	 * `[orchestrator.purposes]` as an agent that works picks from: no bare
+	 * `[orchestrator.purposes]` as the gate checker picks from: no bare
 	 * profile (`workingPurposes`). Only `startQuickSession` reads the
 	 * purposes as configured.
 	 */
@@ -15699,14 +16238,6 @@ export class AppController {
 			this.config.orchestrator.purposes,
 			(id) => this.configuredProfile(id)?.bare === true,
 		);
-	}
-
-	/** An agent's profile for `purpose`: the usable one, else the first named; never bare. */
-	private profileForPurpose(purpose: Purpose): string | undefined {
-		const pick = this.pickPurpose(purpose);
-		return pick.kind === "profile"
-			? pick.profile
-			: purposeProfile(this.workingPurposes(), purpose);
 	}
 
 	/** Why the window's Start cannot start one now; undefined when it can. */
@@ -16095,10 +16626,18 @@ export class AppController {
 							}
 						: { escalation: escalationWire(done.escalation) };
 				},
-				dropTask: (id, mainLeader) => orchestrator().dropTask(id, mainLeader),
+				dropTask: (id) => orchestrator().dropTask(id),
 				cleanupTask: (id, discard) => orchestrator().cleanupTask(id, discard),
 				pickAgent: (taskId, liveOnly) =>
 					orchestrator().pickAgent(taskId, liveOnly),
+				sessionGone: (agentId, session) => {
+					orchestrator().sessionGone(agentId, session);
+					this.refreshResumeObstacles();
+				},
+				folderGone: (agentId, folder, gone) => {
+					orchestrator().folderGone(agentId, folder, gone);
+					this.refreshResumeObstacles();
+				},
 				resumeTarget: (text) => {
 					const o = orchestrator();
 					const found = o.resumeTarget(text);
@@ -16279,6 +16818,7 @@ export class AppController {
 							...(purposes.length === 0 ? {} : { purposes: [...purposes] }),
 						};
 					})(),
+					...this.profileLeft(profile.id, profile.kind),
 				})),
 			profileProblem: async (profileId, workspaceId) => {
 				const location =
@@ -16376,10 +16916,6 @@ export class AppController {
 					agentId: parseAgentId(agentId),
 				});
 			},
-			// An agent's purpose: its first usable profile now; every one
-			// exhausted, the first named (the start says why it fails).
-			orchestratorAgentProfile: () => this.profileForPurpose(DEFAULT_PURPOSE),
-			orchestratorPurposeProfile: (purpose) => this.profileForPurpose(purpose),
 			planFirst: (profile) =>
 				planFirstProfile(this.config.orchestrator, profile),
 			manageAgent: async (agentId) => {
@@ -16540,6 +17076,7 @@ export class AppController {
 			},
 			secretsChanged: () => this.secretsChanged(),
 			keyTrace: () => this.keyTrace(),
+			perfReport: () => this.perfReport(),
 			cpuProfile: async (seconds) => {
 				const userDataPath = this.userDataPath;
 				if (userDataPath === undefined)
@@ -16561,6 +17098,12 @@ export class AppController {
 					const answer = await this.panes().runWords(name, words, caller);
 					if (answer.declined === true) throw new Error(answer.message);
 					return answer;
+				},
+			},
+			terminalAccess: {
+				access: (workspaceId) => this.terminalAccess.access(workspaceId),
+				set: (workspaceId, access) => {
+					this.terminalAccess.set(workspaceId, access);
 				},
 			},
 			browser: {
@@ -16592,6 +17135,13 @@ export class AppController {
 			restartAgent: (agentId) =>
 				restartAsTheMenuDoes(this.cliAgent(agentId), (intent) =>
 					this.dispatchAwaiting(intent),
+				),
+			// The switch of profile: the same restart, from the profile.
+			switchProfile: async (agentId, profileId) =>
+				restartAsTheMenuDoes(
+					this.cliAgent(agentId),
+					(intent) => this.dispatchAwaiting(intent),
+					await this.profileToSwitchTo(agentId, profileId),
 				),
 			closeWorkspace: (workspaceId, answers) =>
 				this.closeWorkspaceFromCli(workspaceId, answers),
@@ -16661,6 +17211,21 @@ export class AppController {
 					await this.listingContext(runtime, place.path, profile.kind),
 				);
 			},
+			sessionPresent: async (folder, machine, profileId, session) => {
+				const { runtime, profile } = await this.sessionsProfile(
+					tellPlace(folder, machine),
+					profileId,
+				);
+				return sessionPresent(runtime, profile, folder, session);
+			},
+			knownSession: (profileId, session) => {
+				const kind = this.configuredProfile(profileId)?.kind;
+				return (
+					(isFollowedKind(kind)
+						? this.sessionMeta.known(kind).get(session)
+						: undefined) ?? {}
+				);
+			},
 			resumeSessionIn: (folder, machine, profileId, session, model, context) =>
 				this.creatingAgent(async () => {
 					const place = tellPlace(folder, machine);
@@ -16712,10 +17277,6 @@ export class AppController {
 				return gone === undefined
 					? undefined
 					: { clone: gone.repository, worktree: gone.path };
-			},
-			branches: async (root, machine) => {
-				const runtime = runtimeFor(workspaceLocation(tellPlace(root, machine)));
-				return visibleBranches(await this.gitCommand(runtime), root);
 			},
 			setSessionMeta: (profileId, session, key, value) => {
 				const kind = this.configuredProfile(profileId)?.kind;
@@ -16824,7 +17385,7 @@ export class AppController {
 
 	/**
 	 * An Agent's model, the one its start chose, and its profile's own, for
-	 * `--tell agents` (absent: none), to say where its model came from.
+	 * `--tell agent list` (absent: none), to say where its model came from.
 	 */
 	private agentModels(
 		agentId: AgentId,
@@ -16846,7 +17407,7 @@ export class AppController {
 		};
 	}
 
-	/** The open Workspaces as `--tell workspaces` reports them. */
+	/** The open Workspaces as `--tell workspace list` reports them. */
 	private tellWorkspaces(): readonly TellWorkspace[] {
 		const snapshot = this.snapshot();
 		const context = this.coordinator.model.selection.context;
@@ -17260,6 +17821,8 @@ export class AppController {
 		this.orchestrator?.settingsChanged();
 		this.followGitHub();
 		this.applyChordLayout();
+		// The key hints read the bindings with the snapshot.
+		this.sendSnapshot(this.snapshot());
 		// Before the pages are told, because this one is not a message to a page:
 		// it changes what the OS appearance is for the whole process, and every
 		// workbench and the shell's own chrome follow from that.
@@ -17813,6 +18376,8 @@ export class AppController {
 	}
 
 	private registerIpc(): void {
+		// The perf record's main half: every request answered from here on.
+		startMainPerf();
 		// Every handler's failure crosses to the page as a named one
 		// (`pageIpc`'s `requestFailure`), whoever registered it.
 		const ipc = pageIpc();
@@ -17882,7 +18447,7 @@ export class AppController {
 				const { cols, rows, least } = (area ?? {}) as Record<string, unknown>;
 				const small = (least ?? {}) as Record<string, unknown>;
 				if (
-					![cols, rows, small.cols, small.rows].every(
+					![cols, rows, small.cols].every(
 						(one) => typeof one === "number" && Number.isInteger(one),
 					)
 				)
@@ -17890,7 +18455,7 @@ export class AppController {
 				await this.terminalLayout().shown(paneWorkspace(workspaceId), {
 					cols: cols as number,
 					rows: rows as number,
-					least: { cols: small.cols as number, rows: small.rows as number },
+					least: { cols: small.cols as number },
 				});
 			},
 		);
@@ -18438,11 +19003,86 @@ export class AppController {
 			}
 		});
 		// Direct talk, from an agent's banner: the person's act.
+		// The status bar's choices, the window's and the phone's sheet: the
+		// person's own act, as `devhub --tell terminal-access` is.
+		handle(
+			CHANNELS.setAgentAccess,
+			(_event, workspaceId: unknown, change: unknown) => {
+				try {
+					if (
+						typeof workspaceId !== "string" ||
+						this.coordinator.model.workspace(parseWorkspaceId(workspaceId)) ===
+							undefined
+					)
+						throw new Error("the workspace is not open");
+					const asked = change as Record<string, unknown> | null;
+					const browser = asked?.["browser"];
+					const terminal = asked?.["terminal"];
+					if (
+						typeof browser === "string" &&
+						(BROWSER_MODE_IDS as readonly string[]).includes(browser)
+					) {
+						const browsers = this.browsers;
+						if (browsers === undefined)
+							throw new Error("DevHub's browser is not running yet");
+						browsers.setMode(workspaceId, browser as BrowserMode);
+						return;
+					}
+					if (
+						typeof terminal === "string" &&
+						(TERMINAL_ACCESSES as readonly string[]).includes(terminal)
+					) {
+						this.terminalAccess.set(workspaceId, terminal as TerminalAccess);
+						return;
+					}
+					throw new Error(
+						"an access change names the browser's mode or the terminals' access",
+					);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		handle(CHANNELS.setAgentDirect, (_event, agentId: unknown, on: unknown) => {
 			try {
 				if (typeof agentId !== "string" || typeof on !== "boolean")
 					throw new Error("direct talk names an agent and on or off");
 				this.requireOrchestrator().setDirectTalk(agentId, on);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
+		// From the board, where the composer is not in view: its words are not
+		// sent (the person did not see them), and a notice says they are there,
+		// so they are not forgotten.
+		handle(CHANNELS.endDirectTalk, (_event, agentId: unknown) => {
+			try {
+				if (typeof agentId !== "string" || agentId === "")
+					throw new Error("ending direct talk names an agent");
+				this.requireOrchestrator().setDirectTalk(agentId, false);
+				if (this.drafts.get(agentId).trim() === "") return;
+				const name =
+					this.coordinator.model.agent(parseAgentId(agentId))?.displayName ??
+					agentId;
+				this.report({
+					level: "info",
+					summary: `${name} との${DIRECT_TALK}を終了しました。入力欄に送っていない文が残っています。`,
+					actions: [
+						{
+							label: "会話を表示",
+							run: () =>
+								this.dispatchAwaiting(
+									intentFromWire({
+										type: "select_context",
+										context: { kind: "agent", agentId },
+										reason: "explicit",
+									}),
+								).then(() => {
+									this.bringToFront();
+								}),
+						},
+					],
+				});
 			} catch (error: unknown) {
 				throw namedFailure(error);
 			}
@@ -18907,6 +19547,22 @@ export class AppController {
 			if (event.sender !== shellDocument()) return;
 			shellWindow().keyboardLanded(sequence);
 		});
+		// A landed placement that did not hold (#288): logged with where the
+		// focus was, every time; one that missed again after the document
+		// placed it again is the person's to know, with 「もう一度」.
+		receive(CHANNELS.keyboardChecked, (event, check: KeyboardCheckWire) => {
+			if (event.sender !== shellDocument()) return;
+			this.keyboardChecked(check);
+		});
+		// The pointer rests on a link: its origin's connection made ahead of
+		// the click, in the profile a click opens it in (the tab's own, for a
+		// link in a tab's page). A link that would not open in DevHub's
+		// browser (mail, another app's) connects nothing.
+		receive(CHANNELS.linkRested, (event, url: unknown, inTab: unknown) => {
+			if (event.sender !== shellDocument() || typeof url !== "string") return;
+			if (outsideLink(url).kind !== "web") return;
+			this.browsers?.preconnect(url, browserTabRef(inTab));
+		});
 		// The document asks what the window holds, as it starts, and where
 		// the keyboard goes (`onWindowArrangement`, `onPlaceKeyboard`).
 		handle(CHANNELS.getWindowArrangement, () => shellWindow().arrangement());
@@ -19330,4 +19986,13 @@ function isTerminalLink(value: unknown): value is TerminalLinkWire {
 		(wire?.["kind"] === "url" && typeof wire["url"] === "string") ||
 		(wire?.["kind"] === "file" && typeof wire["path"] === "string")
 	);
+}
+
+/** A tab the document named (`linkRested`), or none when it named none or something else. */
+function browserTabRef(value: unknown): BrowserTabRef | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { workspaceId, tab } = value as Record<string, unknown>;
+	return typeof workspaceId === "string" && Number.isInteger(tab)
+		? { workspaceId, tab: tab as number }
+		: undefined;
 }

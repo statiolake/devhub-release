@@ -14,6 +14,8 @@ import type { PixelSeam } from "../../src/model/layoutTree";
 import { STATUS_BAR_HEIGHT } from "../../src/model/windowLayout";
 import { PaneSeam } from "../../src/shell/pane/PaneSeam";
 import { BrowserOverlay } from "../../src/shell/pageHost/BrowserOverlay";
+import { OperatedGuard } from "../../src/shell/pageHost/BrowserPage";
+import { documentModel } from "../../src/shell/model/documentModel";
 import { WebviewLayer } from "../../src/shell/pageHost/webviewLayer";
 import { shellBridge } from "../../src/shell/window/bridge";
 import "../../src/shell/styles/tokens.css";
@@ -24,6 +26,8 @@ import "../../src/shell/styles/shell.css";
 
 interface Slot {
   readonly workspaceId: string;
+  /** Who operates the tab it shows: its pane lies a guard over the page. */
+  readonly actor: string | undefined;
   /** The tab its pane shows: the browser's tab in front, as main says. */
   readonly tab: number | undefined;
   readonly rect: {
@@ -39,6 +43,8 @@ declare global {
     testSlot?: (workspaceId: string, slot: Pick<Slot, "rect"> | null) => void;
     /** The tab a Workspace's pane shows, or none. */
     testFront?: (workspaceId: string, tab: number | null) => void;
+    /** Who operates the tab a Workspace's pane shows, by name, or nobody. */
+    testOperator?: (workspaceId: string, actor: string | null) => void;
     /**
      * A tree's seam (`PaneSeam`) at `seam`, with a conversation's stand-in
      * left of it, or neither (`null`). The first share of what it previews
@@ -54,8 +60,13 @@ const root = document.getElementById("root");
 if (layerElement === null || root === null)
   throw new Error("the browser's test document has no #webviews or #root");
 
+// This document has no snapshot of main's (the keys a tooltip names are
+// the defaults): its Model asks main for none.
+documentModel().seed({ snapshot: undefined });
+
 const slots = new Map<string, Pick<Slot, "rect">>();
 const fronts = new Map<string, number>();
+const operators = new Map<string, string>();
 const layer = new WebviewLayer(layerElement, {
   bridge: shellBridge(),
   // As the window's document: the ground is the content area, which stops
@@ -104,6 +115,10 @@ function SlotView({ slot }: { readonly slot: Slot }) {
       }}
     >
       <BrowserOverlay workspaceId={slot.workspaceId} />
+      {/* As the pane draws it over a page an Agent operates (`BrowserPane`). */}
+      {slot.actor === undefined ? null : (
+        <OperatedGuard actor={slot.actor} act={() => undefined} />
+      )}
     </div>
   );
 }
@@ -115,6 +130,7 @@ function Slots() {
       [...slots].map(([workspaceId, slot]) => ({
         workspaceId,
         tab: fronts.get(workspaceId),
+        actor: operators.get(workspaceId),
         ...slot,
       }));
     window.testSlot = (workspaceId, slot) => {
@@ -125,6 +141,11 @@ function Slots() {
     window.testFront = (workspaceId, tab) => {
       if (tab === null) fronts.delete(workspaceId);
       else fronts.set(workspaceId, tab);
+      setShown(drawn());
+    };
+    window.testOperator = (workspaceId, actor) => {
+      if (actor === null) operators.delete(workspaceId);
+      else operators.set(workspaceId, actor);
       setShown(drawn());
     };
   }, []);

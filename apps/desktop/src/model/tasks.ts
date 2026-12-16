@@ -62,6 +62,7 @@ import { bugReportFrom, type BugReport } from "./bugReports.js";
 import { taskSubject } from "./subject.js";
 import { FOLLOWED_KINDS } from "./sessionNames.js";
 import type { SessionRuns } from "./conversation.js";
+import type { FolderObstacle } from "./resumeObstacle.js";
 import {
   ESTIMATES,
   Plan,
@@ -113,6 +114,22 @@ export interface TaskAgent {
   readonly seenAt?: number;
   /** Gone from the window (stopped, closed, its CLI ended) since. */
   readonly stoppedAt?: number;
+  /**
+   * The session (the last of `sessions`) its CLI was found no longer to
+   * keep: asked of the CLI's store once when it stopped, and again only
+   * when a resume of it is asked for (`sessionPresent`). The board reads
+   * this record, never the CLI's store (`resumeObstacle.ts`). Dropped when
+   * it runs again.
+   */
+  readonly sessionGone?: string;
+  /**
+   * Its folder (`folder`), found a file or gone with no one clone to make
+   * it again: asked once when it stopped, and again only when a resume of
+   * it is asked for, which writes what it found (or drops this when the
+   * folder serves). The board reads this record, never the filesystem
+   * (`resumeObstacle.ts`). Dropped when it runs again.
+   */
+  readonly folderGone?: FolderObstacle;
   /**
    * When it last started or ended a turn of work (not upkeep): what
    * `pickTaskAgent` reads as who did the work most recently.
@@ -989,7 +1006,12 @@ export function bindAgent(
     sessions: [],
     boundAt: now,
   };
-  const { stoppedAt: _stopped, ...live } = entry;
+  const {
+    stoppedAt: _stopped,
+    sessionGone: _gone,
+    folderGone: _folder,
+    ...live
+  } = entry;
   // An agent on the task: the start that failed is answered.
   const { startFailure: _failure, ...open } = task;
   return {
@@ -1437,6 +1459,63 @@ export function holderOf<
 }
 
 /**
+ * `task` with its stopped agent `agentId` recorded as running `session`, a
+ * session its CLI no longer keeps (`TaskAgent.sessionGone`). The same task
+ * when no entry of it is that agent on that session, or it says so already.
+ */
+export function withSessionGone(
+  task: Task,
+  agentId: string,
+  session: string,
+): Task {
+  let moved = false;
+  const agents = task.agents.map((entry) => {
+    if (
+      entry.agentId !== agentId ||
+      entry.sessions.at(-1) !== session ||
+      entry.sessionGone === session
+    )
+      return entry;
+    moved = true;
+    return { ...entry, sessionGone: session };
+  });
+  return moved ? { ...task, agents } : task;
+}
+
+/** One folder, however many slashes end it. */
+function sameFolder(one: string, other: string): boolean {
+  return one.replace(/\/+$/u, "") === other.replace(/\/+$/u, "");
+}
+
+/**
+ * `task` with its stopped agent `agentId`'s folder recorded as found
+ * (`TaskAgent.folderGone`): `gone`, a folder that is a file or of no one
+ * clone, or undefined, a folder that serves. Only an entry that ran in
+ * that folder takes it. The same task when nothing moved.
+ */
+export function withFolderGone(
+  task: Task,
+  agentId: string,
+  folder: string,
+  gone: FolderObstacle | undefined,
+): Task {
+  let moved = false;
+  const agents = task.agents.map((entry) => {
+    if (
+      entry.agentId !== agentId ||
+      entry.folder === undefined ||
+      !sameFolder(entry.folder, folder) ||
+      JSON.stringify(entry.folderGone) === JSON.stringify(gone)
+    )
+      return entry;
+    moved = true;
+    const { folderGone: _was, ...rest } = entry;
+    return gone === undefined ? rest : { ...rest, folderGone: gone };
+  });
+  return moved ? { ...task, agents } : task;
+}
+
+/**
  * `entry` brought up to date with what is seen of it now (`live`, under its
  * id or continuing one of its sessions), or marked stopped when it is not
  * seen; the same entry when nothing moved.
@@ -1558,6 +1637,29 @@ export const EMPTY_TASKS: TasksFile = {
   edges: [],
 };
 
+/**
+ * A record's `folderGone`, when it is one; anything else is no record of
+ * it (the resume asks again).
+ */
+function folderGoneFrom(
+  value: unknown,
+): { readonly folderGone: FolderObstacle } | Record<string, never> {
+  if (!isRecord(value) || typeof value["folder"] !== "string") return {};
+  const folder = value["folder"];
+  if (value["kind"] === "folder_file")
+    return { folderGone: { kind: "folder_file", folder } };
+  const clones = value["clones"];
+  if (
+    value["kind"] === "clone_unknown" &&
+    Array.isArray(clones) &&
+    clones.every((one) => typeof one === "string")
+  )
+    return {
+      folderGone: { kind: "clone_unknown", folder, clones: clones as string[] },
+    };
+  return {};
+}
+
 function agentFrom(value: unknown, where: string): TaskAgent {
   if (!isRecord(value)) refuse(`${where} is not an agent.`);
   const agentId = value["agentId"];
@@ -1601,6 +1703,8 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     ...(typeof value["stoppedAt"] === "number"
       ? { stoppedAt: value["stoppedAt"] }
       : {}),
+    ...text("sessionGone"),
+    ...folderGoneFrom(value["folderGone"]),
     ...(typeof value["workedAt"] === "number"
       ? { workedAt: value["workedAt"] }
       : {}),

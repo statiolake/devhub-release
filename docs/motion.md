@@ -88,6 +88,21 @@ slow (2.4 s), scales and fades an absolutely placed `::after` (nothing
 moves), and every node ripples in step; under Reduce Motion its glow
 stays, still (`docs/orchestrator.md`, "The screen").
 
+The spinner and the caret of a growing answer are animated images, not CSS
+animations: an animated WebP (full alpha, drawn at 2x) used as the mask
+over the colour token, so the theme's colour is theirs as a glyph's is
+(`scripts/motion_images.py` draws them from the tokens;
+`shell/styles/motion/`). A CSS animation that never ends costs the
+document's thread on every frame drawn for anything else (its style,
+pre-paint and layerisation are worked out again), and React's
+`animationiteration` listener at its root makes each turn a frame of its
+own; an image is turned by the compositor alone. Measured on Xvfb (software
+compositing) with one conversation streaming, three spinners and the caret:
+the document's thread 258 ms/s with the CSS loops, 217 ms/s with the
+images, 213 ms/s with no loop at all; at rest, 11.5 ms/s and 12.5 frames/s
+against 2.6 ms/s and 2 frames/s. A loop that stays a CSS animation keeps
+to `transform` and `opacity`.
+
 A theme change is not a motion: the new colours land in one frame
 (`applyPalette` turns transitions off while the variables change).
 

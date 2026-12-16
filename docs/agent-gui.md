@@ -145,22 +145,29 @@ of it as a terminal. (`main/agent/conversation/bare.ts` holds what follows.)
 
 **A bare profile never runs an agent that works.** With no tools it has no
 `devhub` CLI, so a member could never report, a gate checker never read a
-gate. Purposes are picked accordingly (`workingPurposes`,
-`model/orchestratorSettings.ts`): a member (`--purpose`, or the default
-`solver`), the gate checker and a reopened member pick from
-`[orchestrator.purposes]` with every bare profile left out — the next
-profile of the purpose, then its fallbacks (`quick_text` → `chore` →
-`solver`), as for a purpose that is unset; with nothing left, a member's start is
-refused, saying so (`--purpose … has no profile: … a profile that is not
-bare`). `--profile` naming a bare profile for a task or from the
-orchestrator's side is refused (`devhub --tell profiles` marks it `bare`).
-Only DevHub's own quick questions read the `quick_text` list as written
-(its first usable profile, bare or not). The person's own GUI Agent may
-start on a bare profile. So to have both:
+gate. A member's profile is the one the leader names at every start
+(`docs/orchestrator.md`, "Choosing a member's profile"): `--profile` naming
+a bare profile for a task or from the orchestrator's side is refused, and
+`devhub --tell profile list` marks it `bare` and `member: no`. The gate
+checker picks from `[orchestrator.purposes] gate_checker` with every bare
+profile left out (`workingPurposes`, `model/orchestratorSettings.ts`; a
+list of bare ones is as unset). Only DevHub's own quick questions and the
+screener read their lists as written (the first usable profile, bare or
+not). The person's own GUI Agent may start on a bare profile. So to have
+both — bare quick questions, and text-only members on a profile with
+tools:
 
 ```toml
 [orchestrator.purposes]
-quick_text = ["quick-bare", "claude-haiku"]  # quick questions: quick-bare; text-only members: claude-haiku
+quick_text = ["quick-bare"]  # quick questions
+
+[[agent_profiles]]
+id = "claude-haiku"                          # the leader may choose it for text-only members
+display_name = "Claude Haiku"
+kind = "claude"
+presentation = "gui"
+args = ["--model", "haiku"]
+description = "short text work with tools: summaries, classification, lookups"
 
 [[agent_profiles]]
 id = "quick-bare"
@@ -2308,7 +2315,7 @@ With two OpenCode terminals in one folder, the one written to last is taken.
   repository (`not a git repository`) lists its own sessions only. Any
   other failure of git there (no git on the machine, a refusal, a timeout)
   refuses the listing with git's reason, in the sheet's note, in `devhub
---tell sessions` and on the log (`[sessions]`), rather than listing this
+--tell session list` and on the log (`[sessions]`), rather than listing this
   folder's sessions alone as if there were no other worktrees.
 - **Another worktree's session** says which, after its time: `topic
 (worktree widget_topic)`, or `old (worktree widget_old, removed — made
@@ -2320,7 +2327,12 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   or a remote's checked out as a local branch tracking it), at the folder
   it ran in when that path is free, which is where Claude looks for the
   session; otherwise at DevHub's usual name for the branch's worktree, or
-  in the worktree that branch is checked out in already. Claude keeps a
+  in the worktree that branch is checked out in already. A branch that is
+  gone everywhere is cut again under its name from the default branch,
+  and a session that recorded none gets one named for its folder, cut the
+  same way: the conversation goes on there and its Agent puts the work
+  back (what was only on the deleted branch is not brought back). A
+  removed worktree is never in the way of a resume. Claude keeps a
   session under the directory it ran in and resumes only what is under the
   one it is started in, so when the folder differs the session's file is
   copied under the new one's name (the original is left). `/resume` inside
@@ -2329,37 +2341,34 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   the workspace picker's Command gesture list the folder's own sessions
   only.
 - **A resume is checked before anything is drawn**
-  (`model/resumeObstacle.ts`, one check and one sentence per obstacle). A
-  removed worktree whose branch is gone everywhere, or whose session
-  recorded none, cannot be made again: the listing reads the clone's
-  branches once and says so on the row, which is not offered (the
-  unavailable row; `devhub --tell sessions` says "not resumable there").
-  The facts are read again when a row is chosen, since they may have
-  changed after the list was drawn: `resumeFolder` refuses
-  (`ResumeRefused`) before a worktree is made, and a session Claude no
-  longer keeps where it ran is refused before that. A refusal has opened
-  and drawn nothing, so nothing is taken back; it is one notice
-  (「このセッションを続けられません。」) with the obstacle's sentence, the
-  program's detail in the journal, and, for a worktree that cannot be made
-  again, the answer 「このワークスペースで続ける」: the conversation goes
-  on in the Workspace the list was read for (Claude's session copied under
-  its name). Where the Agent works is then not where the session ran, so
-  that is never done without the answer. A session its CLI no longer keeps
-  has no answer. Any other failure of the resume (a machine that does not
-  answer) is reported by whoever asked; the New Agent sheet no longer drops
-  it.
+  (`model/resumeObstacle.ts`, one check and one sentence per obstacle).
+  A session Claude no longer keeps where it ran is refused before a
+  worktree is made (`ResumeRefused`). A refusal has opened and drawn
+  nothing, so nothing is taken back; it is one notice
+  (「このセッションを続けられません。」) with the obstacle's sentence and the
+  program's detail in the journal. Any other failure of the resume (a
+  machine that does not answer) is reported by whoever asked; the New
+  Agent sheet no longer drops it.
 - **A task's agent whose folder is gone** (`agent resume %T`, the task's
   pill) is listed by the one clone it was a worktree of, never by the
   folder itself: a folder that is not there has no real path and lists
-  nothing. No such clone, more than one, a file in its place, or a branch
-  that is gone is said before any session is listed or anything opened.
+  nothing. No such clone, more than one, or a file in its place is said
+  before any session is listed or anything opened; a branch that is gone
+  is cut again, as for a session's row.
   These refusals are typed (`ResumeRefused`, carrying the obstacle): the
   CLI prints its own English sentence, and the window words it from the
   one table (`obstacleSaid`), never from the message. The pill reads the
-  same check: main asks `taskAgentObstacle` for every stopped agent with a
-  session on launch, a few seconds after each save of the tasks and after
-  a refused resume, and puts the answer on the board
-  (`TaskAgentWire.obstacle`). Such an agent reads 「停止中 ·
+  same check from the task's record: what the folder is (a file, or gone
+  with no one clone to make it again) is asked of the filesystem once when
+  the agent stops (`TellService.folderObstacle`) and again when it is
+  resumed, which writes what it finds (`TaskAgent.folderGone`, dropped
+  when the folder serves). Main reads `taskAgentObstacle` from the records
+  and what it holds in memory — the profiles, the open workspaces, the
+  worktrees DevHub removed (`removed_worktrees`), so opening the clone or
+  DevHub's own removal of the worktree is seen at once — on launch, on
+  each save of the state and whenever a record changes, and puts the
+  answer on the board (`TaskAgentWire.obstacle`); drawing a pill never
+  probes a folder. Such an agent reads 「停止中 ·
   再開できない」, not 「再開可能」, with the obstacle's sentence in its
   tooltip (and in the Sidebar row's facts). The pill can still be pressed,
   since a tooltip is out of reach without a pointer: the press asks main,
@@ -2368,8 +2377,36 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   it is. `agent resume %T` makes the same check first, so it refuses what
   the pill says is in the way, and makes a removed worktree again on the
   branch the task's record names; it never goes by the branch the CLI last
-  wrote in the session, which may be one checked out in another folder. Whether the CLI still keeps the session is not
-  read ahead (that is a listing per agent): it is said when resumed.
+  wrote in the session, which may be one checked out in another folder.
+- **Resumable is one fact** (statiolake/project-items#317): DevHub has the
+  CLI's session id, the CLI resumes sessions, a profile of that CLI is
+  configured and the folder is there or can be made again. Whether the
+  CLI still keeps the session is asked of its own store by the id
+  (`sessionPresent`: Claude's file under the folder's project directory, a
+  Codex rollout named for the thread — in the day's folder its UUIDv7 id
+  names, and the days beside it, or in `archived_sessions`, never a walk
+  of the tree; OpenCode's listing of the folder) — never by looking for it
+  in a listing, which offers only the newest few (`LISTED`): a member's
+  session older than those used to be refused as gone while the CLI still
+  had it. It is asked only when it matters: once when the agent stops (a
+  CLI that stopped before it wrote the session down keeps none), and again
+  when the person or the leader resumes it. The answer is the task's
+  record (`TaskAgent.sessionGone`), which the pill reads: drawing the
+  board, or reading its obstacles on a save, never asks the CLI's store. A resume that finds the session gone refuses and writes the
+  record, so the pill stops offering it. Each check that fails is an
+  obstacle of the one table (`model/resumeObstacle.ts`), said with what
+  the person can do (open the clone, put the profile back, start a new
+  agent) — a record from before DevHub kept where its agent ran included;
+  the pill does not offer what one of them refuses.
+- **Resume tears down, then starts afresh.** A row still running the
+  session — the task's own, or another known to run it — is left alone
+  when it is well (`agent resume` says it is open). When it is broken (a
+  failure on its row: the CLI exited, its host or journal was lost; or a
+  Stop that did not finish) it is stopped first, its pane and CLI ended,
+  and the CLI is started again on the session id: never a second CLI
+  beside a leftover of itself, and never an error instead. A failure on
+  the way that is a machine's or a CLI's answer (sessions not readable, a
+  launch refused) is its own named notice, not a bare error.
 - **Typing** narrows the rows by title (and by profile and branch), the New
   rows too. The highlighted session is previewed beside the list, as
   `/resume` previews it.
@@ -2580,10 +2617,14 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   the session the CLI is in now — read from the pane's own processes, as
   Continue in GUI reads it: Claude with `--resume <session id>`, Codex with
   `resume <thread id>`, OpenCode with `--session <session id>`, in place of any session the profile's arguments or its
-  first launch picked. A CLI DevHub cannot tell the session of (Codex before
-  its first turn, a Claude too old to keep its record, a pane with no CLI left
-  in it) is not restarted: the restart is refused with that reason, and
-  nothing is killed — it never starts a new conversation in its place. The
+  first launch picked. Once the CLI has exited the pane has no session to
+  read, and the session DevHub has on record for the Agent is the one it goes
+  on with — the one the session-meta keeper knows it runs, else the last its
+  task's record names, as `agent resume` goes on with. A CLI DevHub cannot
+  tell the session of and has none on record for (Codex before its first
+  turn, a Claude too old to keep its record) is not restarted: the restart is
+  refused with that reason, and nothing is killed — it never starts a new
+  conversation in its place. The
   Workspace's terminals in the panes beside it are the Workspace's, and are
   untouched.
 - When the Agent is not idle it asks first, on the same sheet and by the same
@@ -2682,6 +2723,51 @@ in the last fifth of the TTL, or _Cache: cold · next message re-caches 48k
 tokens_. It comes from the conversation's own reading (`promptCache` on the
 Agent's wire, `ConversationReading.autoCompactAt` for the compaction due when
 `auto_compact_before_cache_expiry` is on) and is said nowhere else.
+
+### Switching the profile
+
+Switching profiles is common, so it is one act on the Agent: **Restart
+Session from another profile of the same CLI** (Claude to Claude, Codex to
+Codex; statiolake/project-items#318). The same session goes on, in the same
+Agent: its pane, transcript, name, metadata and task stay; its label follows
+the new profile (`Claude Work 1`) unless it has a name of its own.
+
+- Offered on the agent page as the **プロファイル** picker, first in the
+  composer's toolbar beside モデル / Effort / 権限 (the same DevHub list
+  primitive). It lists the configured profiles of the Agent's CLI only, each
+  with its description and what its CLI's plan has left as last read (as
+  `profile list` says it) on the row's second line; it is read when the page
+  draws it and when the list opens, from the settings and the usage readout
+  — nothing is asked of a CLI for it. With no other profile of its CLI it is
+  not shown. On the command line each such profile is an entry
+  `agent_profile:<id>` (「このエージェントのプロファイルを「…」に切り替える」),
+  for the selected Agent. From a terminal: `devhub --tell agent restart <a>
+--profile <p>`.
+- It is Restart Session itself (`restart_agent` with a profile), so it stops
+  the CLI where it stands as a restart does: an idle Agent switches at once; a
+  busy one asks first on the same sheet (`interruptsNothing`), and the
+  command line's form takes the question as answered, so a running turn stops
+  with it — it does not wait for the turn to end. A GUI Agent's host starts the
+  new CLI under the same journal (the CLI is composed from the Agent's profile
+  at each start); a terminal Agent's pane is respawned with the new profile's
+  command.
+- Refused before anything is asked or touched, in words that say what to
+  do: a profile that is not configured; a profile of another CLI (a session
+  goes on only under the CLI that keeps it, so that is a new Agent); a bare
+  profile for an Agent that is not bare, or the other way; a session the new
+  profile's CLI does not keep where the old one's does (a `CODEX_HOME` of its
+  own), asked of the CLI's store by the session id at that moment; the
+  Orchestrator, which runs from `[orchestrator]`, not from a profile. And
+  whatever refuses Restart Session (`agentRestart`).
+- A model the Agent's start chose (`--model`) goes on with it; a model only
+  the old profile's arguments named is the new profile's now. To change the
+  model itself, stop the Agent and `agent resume --model`.
+- The model holds the new profile as the restart starts, and the state is
+  written down once the CLI runs from it; a restart that fails leaves it on
+  the new profile, and Restart Session tries it again.
+- A task's Agent that is closed has no pane to keep: `agent restart %T
+--profile <p>` resumes it under that profile, as `agent resume --profile`
+  does, with the same obstacles.
 
 ## MCP servers (`/mcp`)
 

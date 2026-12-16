@@ -55,10 +55,10 @@
  */
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -75,12 +75,7 @@ import {
   type Transcript,
   type UserEntry,
 } from "../../model/conversation";
-import {
-  completed,
-  completionQuery,
-  completions,
-  inputHistory,
-} from "./commandCompletion";
+import { completed, completionQuery, completions } from "./commandCompletion";
 import { ComposerFooter } from "./BackgroundTasks";
 import { ContextUsage } from "./ContextUsage";
 import {
@@ -206,6 +201,12 @@ export function Attachments({
     </ul>
   );
 }
+
+/**
+ * Send what the composer holds, as Send does; undefined when there is
+ * nothing to send (empty, a command typed out whole, input refused).
+ */
+export type ComposerSend = () => Promise<void> | undefined;
 
 /** How long typing pauses before the draft is reported to main. */
 export const DRAFT_PAUSE_MS = 400;
@@ -364,8 +365,21 @@ function CompletionList({
   );
 }
 
-export function Composer({
-  transcript,
+/**
+ * The composer under the transcript. What it is given of the transcript is
+ * only what it draws (`state`, `session`, `pending`, `backgroundTasks`,
+ * `usage`), each the same object while it says the same, and the history
+ * it recalls is read when it is recalled: handed the whole transcript, the
+ * composer, its pickers and its footer were drawn again for every delta of
+ * an answer, and each time read the history out of every entry.
+ */
+export const Composer = memo(function Composer({
+  state,
+  session,
+  pending,
+  backgroundTasks,
+  usage,
+  history: readHistory,
   inputRef,
   pickers,
   openSetting,
@@ -374,9 +388,16 @@ export function Composer({
   openTask,
   edits,
   draftFlush,
+  composerSend,
   onSend,
 }: {
-  readonly transcript: Transcript;
+  readonly state: Transcript["state"];
+  readonly session: Transcript["session"];
+  readonly pending: Transcript["pending"];
+  readonly backgroundTasks: Transcript["backgroundTasks"];
+  readonly usage: Transcript["usage"];
+  /** What the person said before, newest first (`inputHistory`), read now. */
+  readonly history: () => readonly string[];
   readonly inputRef: RefObject<HTMLTextAreaElement | null>;
   readonly pickers: Readonly<
     Record<SettingName, RefObject<SettingPickerHandle | null>>
@@ -396,6 +417,11 @@ export function Composer({
   readonly edits: ReadonlyMap<PendingId, string>;
   /** Filled with what tells main the draft now, for the queued messages' editors. */
   readonly draftFlush: RefObject<() => void>;
+  /**
+   * Filled with what sends the composed words now (`ComposerSend`): the
+   * end of direct talk sends them before the held instructions go.
+   */
+  readonly composerSend?: RefObject<ComposerSend>;
   /**
    * A message is being sent from here: the transcript goes back to its end
    * to follow the reply (`followScroll.ts`), wherever it was scrolled to.
@@ -419,21 +445,16 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   /** The text whose completion list Esc closed; typing again reopens it. */
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
-  const draft = useDraftReport(
-    draftWords(transcript.pending, edits, text),
-    savedDraft,
-  );
+  const draft = useDraftReport(draftWords(pending, edits, text), savedDraft);
   useLayoutEffect(() => {
     draftFlush.current = draft.flush;
   }, [draftFlush, draft.flush]);
 
-  const refusal = inputRefusal(transcript.state);
-  const running =
-    transcript.state.phase === "ready" && transcript.state.turn === "running";
+  const refusal = inputRefusal(state);
+  const running = state.phase === "ready" && state.turn === "running";
   // The CLI can take a message now (a running turn takes it in), and a
   // setting: it is up, and not being started again.
-  const canSendNow = takesHeldMessage(transcript.state);
-  const history = useMemo(() => inputHistory(transcript), [transcript]);
+  const canSendNow = takesHeldMessage(state);
   const [place, setPlace] = useState({ text, caret: text.length });
   const [composing, setComposing] = useState(false);
   // The caret as the field last reported it, for this very text; text set from
@@ -444,7 +465,7 @@ export function Composer({
   const offered =
     query === undefined || dismissed === text || composing
       ? []
-      : completions(transcript.session.commands, query);
+      : completions(session.commands, query);
   const highlighted = Math.min(selected, offered.length - 1);
 
   const edit = (next: string) => {
@@ -483,35 +504,28 @@ export function Composer({
     bringBack(savedDraft, []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedDraft]);
-  const submit = () => {
+  // A command DevHub answers itself, typed out whole, is that command
+  // chosen, not words for the Agent (`/resume`, `/model`).
+  const answered = session.commands.find(
+    (command) =>
+      command.route !== "message" &&
+      text.trim() === `${command.trigger}${command.name}`,
+  );
+  /**
+   * Send what is composed, as Send does: undefined when there is nothing to
+   * send (empty, a command typed out whole, or input refused).
+   */
+  const sendComposed = (): Promise<void> | undefined => {
     const line = text;
-    // A command DevHub answers itself, typed out whole, is that command
-    // chosen, not words for the Agent (`/resume`, `/model`).
-    const answered = transcript.session.commands.find(
-      (command) =>
-        command.route !== "message" &&
-        line.trim() === `${command.trigger}${command.name}`,
-    );
-    if (answered !== undefined) {
-      choose(answered);
-      return;
-    }
     const images = attachments;
-    if ((line.trim() === "" && images.length === 0) || refusal !== undefined) {
-      // ⌘Return on an empty field, with messages waiting, is Send now for the
-      // oldest of them that is not open for change.
-      const held =
-        line.trim() === "" && images.length === 0 && canSendNow
-          ? transcript.pending.find((message) => !edits.has(message.id))
-          : undefined;
-      if (held !== undefined) {
-        onSend?.();
-        void sendPendingNow(held.id).catch(reportFailure);
-      }
-      return;
-    }
+    if (
+      answered !== undefined ||
+      (line.trim() === "" && images.length === 0) ||
+      refusal !== undefined
+    )
+      return undefined;
     onSend?.();
-    void send(line, images).then(() => {
+    return send(line, images).then(() => {
       // Only what was sent is cleared: anything typed or attached since stays.
       // Main is told at once, so a restart right after cannot bring it back.
       draft.flushNext();
@@ -520,7 +534,31 @@ export function Composer({
         current.filter((image) => !images.includes(image)),
       );
       setRecalled(undefined);
-    }, reportFailure);
+    });
+  };
+  useLayoutEffect(() => {
+    if (composerSend !== undefined) composerSend.current = sendComposed;
+  });
+  const submit = () => {
+    if (answered !== undefined) {
+      choose(answered);
+      return;
+    }
+    const sent = sendComposed();
+    if (sent !== undefined) {
+      void sent.catch(reportFailure);
+      return;
+    }
+    // ⌘Return on an empty field, with messages waiting, is Send now for the
+    // oldest of them that is not open for change.
+    const held =
+      text.trim() === "" && attachments.length === 0 && canSendNow
+        ? pending.find((message) => !edits.has(message.id))
+        : undefined;
+    if (held !== undefined) {
+      onSend?.();
+      void sendPendingNow(held.id).catch(reportFailure);
+    }
   };
 
   const attach = (files: readonly File[]) => {
@@ -556,6 +594,7 @@ export function Composer({
   };
 
   const recall = (step: 1 | -1): boolean => {
+    const history = readHistory();
     const browsing =
       text === "" || (recalled !== undefined && text === history[recalled]);
     if (!browsing) return false;
@@ -624,7 +663,7 @@ export function Composer({
           setAttachments((current) => current.filter((each) => each !== image));
         }}
         label="エージェントへのメッセージ"
-        placeholder={composerPlaceholder(transcript.state)}
+        placeholder={composerPlaceholder(state)}
         refused={refusal !== undefined}
         sendLabel="送信"
         canSend={text.trim() !== "" || attachments.length > 0}
@@ -649,7 +688,7 @@ export function Composer({
         onComposing={setComposing}
         lead={
           <SettingPickers
-            session={transcript.session}
+            session={session}
             disabled={!canSendNow}
             pickers={pickers}
           />
@@ -671,10 +710,10 @@ export function Composer({
         }
       />
       <ComposerFooter
-        tasks={transcript.backgroundTasks}
+        tasks={backgroundTasks}
         openTask={openTask}
-        readout={<ContextUsage usage={transcript.usage} />}
+        readout={<ContextUsage usage={usage} />}
       />
     </div>
   );
-}
+});

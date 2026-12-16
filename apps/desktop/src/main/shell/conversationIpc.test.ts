@@ -67,6 +67,10 @@ function harness(defer?: (send: () => void) => void) {
 		page: () => page as unknown as WebContents,
 		continueIn: unused,
 		restart: unused,
+		profileChoices: () => {
+			throw new Error("not in this test");
+		},
+		switchProfile: unused,
 		resumeElsewhere: unused,
 		terminalSession: unused,
 		answerApiAsk: unused,

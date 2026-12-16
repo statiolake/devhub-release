@@ -76,6 +76,10 @@ Quoted as given:
    statiolake/project-items#25's guard ("Enter is refused"), made a rule.
    It guards against a mistake, not an adversary: until step 3 an Agent's
    processes can still reach tmux itself.
+   All of this is the Workspace's terminal access at Text only, its
+   default: at Off nothing is written to its terminals by anyone but the
+   person, at Full access running asks nothing
+   (`docs/terminal-permission.md`).
 5. **The migration, in order.** Each step lands whole, with no shims:
    1. _The CLI contract and the skill, on today's tmux_ (this record). The
       `terminal open|status|close|panes` verbs, their tmux handle and the
@@ -394,13 +398,10 @@ terminal from its own tree.**
   first reading of a run finds gone (they ended while DevHub was not
   running): a tree left with none says so on its page; one that keeps
   some has the lost ones said as a notice. Nothing starts a shell in
-  their pane. What a Workspace starts with is recorded by the request
-  that made it, not inferred when its page is measured: a folder opened
-  for itself starts with its terminal, also beside a page that reached
-  the tree first (`TreeLayout.opened`); any other Workspace made or
-  restored holding nothing, and one whose last pane the person closed,
-  gets a terminal if it still holds nothing when it is next seen
-  (`TreeLayout.empty`, `ensure`). A pane whose end the stream
+  their pane. A Workspace starts with nothing: opening a folder, making
+  an empty Workspace, restoring one and closing its last pane start no
+  terminal, and an empty Workspace stays empty until the person (or an
+  Agent, or a file opened in it) puts something there. A pane whose end the stream
   reports simply leaves. The sentence is not kept in the state file: it
   is said where the person looks (the notice) and on the page while
   DevHub runs.

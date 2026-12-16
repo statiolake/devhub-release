@@ -28,11 +28,13 @@ import {
 import { askingTask, taskWire } from "../../agents/taskFixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
+import { modelCommitted } from "../../model/modelFixture";
 import { Sidebar } from "./Sidebar";
 import { POINTER_IDLE_MS, SETTLE_MS } from "./orchestratorGroup";
 import { laneOf, orchestratorItems } from "./orchestratorLanes";
 import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
 
+// The document's Model hears the prefix once, for every test of the file.
 let pushArmed: ((armed: boolean) => void) | undefined;
 
 window.devhub = {
@@ -50,11 +52,13 @@ window.devhub = {
   releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  // Disarmed for the next test: the Model outlives the render.
+  act(() => pushArmed?.(false));
+  await modelCommitted();
   window.sessionStorage.clear();
-  pushArmed = undefined;
 });
 
 const ROOT_ID = "orch-ws";
@@ -368,6 +372,32 @@ describe("the Orchestrator row's group", () => {
     );
   });
 
+  it("marks an Agent the person talks with directly with the direct-talk mark in the accent's state, first (#323)", () => {
+    mount(
+      snapshot(),
+      board({
+        agentStates: {
+          ...STATES,
+          i1: { task: { id: 5, title: "#5", state: "direct" }, direct: true },
+        },
+      }),
+    );
+    const marks = button("agent:i1")!
+      .closest(".agent-row")!
+      .querySelector(".row-agent-marks");
+    expect(marks?.firstElementChild).toHaveAttribute("data-status", "direct");
+    expect(marks?.firstElementChild).toHaveAttribute(
+      "aria-label",
+      "直接会話中",
+    );
+    // Not talked with directly: no such mark.
+    expect(
+      button("agent:research")!
+        .closest(".agent-row")!
+        .querySelector('[data-status="direct"]'),
+    ).toBeNull();
+  });
+
   it("draws an agent of the orchestrator's in Scratch under the Orchestrator row, and Scratch's own row with the person's only", () => {
     const value = snapshot();
     mount({
@@ -642,11 +672,12 @@ describe("the Orchestrator row's group", () => {
     ).toHaveTextContent("1");
   });
 
-  it("gives the digits to the person's Workspaces only", () => {
+  it("gives the digits to the person's Workspaces only", async () => {
     mount();
     act(() => {
       pushArmed?.(true);
     });
+    await modelCommitted();
     const digits = [
       ...document.querySelectorAll<HTMLElement>("[data-chord-digit]"),
     ].map((one) => [

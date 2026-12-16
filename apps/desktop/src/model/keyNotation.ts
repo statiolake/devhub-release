@@ -291,8 +291,11 @@ const PC_KEY: Readonly<Record<string, string>> = {
 };
 
 /**
- * Keys in the Mac's notation (`⌘↩`, `⌘Q ⇧N`, `⌃J`), written for the machine
- * they are shown on: unchanged on a Mac, and elsewhere as the names printed on
+ * Keys as the person reads them on the machine they are shown on: the one
+ * place every key DevHub shows is written (a tooltip, a keycap, a hint, a
+ * menu's key column). Keys in any notation above (`<C-d>`, `Cmd+Q`, `⌘↩`)
+ * are first put in this one (`formatKeys`), then written for the machine:
+ * unchanged on a Mac (`⌘Q ⇧N`, `⌃D`), and elsewhere as the names printed on
  * the keys, `Super+Enter`, `Super+Q Shift+N`, `Ctrl+J`. Text that is not keys
  * passes through; sentences may be given whole.
  */
@@ -300,12 +303,8 @@ export function displayKeys(
   text: string,
   platform: KeyPlatform = hostKeyPlatform(),
 ): string {
+  text = formatKeys(text);
   if (platform === "mac") return text;
-  // Hints written in words (`Cmd+Q`, `Command-Return`) name the same Command key.
-  text = text
-    .replace(/\bCommand-Return\b/gu, "Super+Enter")
-    .replace(/\bCmd\+Enter\b/gu, "Super+Enter")
-    .replace(/\bCmd\+/gu, "Super+");
   return text.replace(
     /([⌃⌥⇧⌘]+)(\S)|[↩⎋⇥⌫⌦⇞⇟↖↘]/gu,
     (whole, mods: string | undefined, key: string | undefined) => {

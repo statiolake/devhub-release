@@ -928,10 +928,14 @@
 }
 
 /* The only thing that ever puts a state colour on. One rule, so a state added
-   later is lit by having named a colour and by nothing else. */
+   later is lit by having named a colour and by nothing else. The focus in the
+   row is `:focus-within`, never `:has(:focus-visible)`: a pseudo-class in
+   `:has()` makes every focus move in the document restyle every element any
+   `:has()` rule styles (a whole Sidebar's glyphs at each Workspace switch). A
+   click moves the keys to the surface (`useSelectRow`), so a row keeps the
+   focus only from the keyboard. */
 .sidebar-row:hover .row-link-button,
-.sidebar-row:focus-visible .row-link-button,
-.sidebar-row:has(:focus-visible) .row-link-button {
+.sidebar-row:focus-within .row-link-button {
   color: var(--state-ink, var(--secondary));
 }
 
@@ -1006,7 +1010,7 @@
   stroke: none;
 }
 
-.row-link-button:has(> .row-mark-badge) > .sidebar-glyph:not(.row-mark-badge) {
+.row-link-button[data-badges] > .sidebar-glyph:not(.row-mark-badge) {
   --badge-cut-top: -1px;
   --badge-cut-bottom: -1px;
 
@@ -1024,13 +1028,12 @@
   mask-composite: intersect;
 }
 
-.row-link-button:has(> .row-mark-badge[data-glyph="conversation"])
+.row-link-button[data-badges~="conversation"]
   > .sidebar-glyph:not(.row-mark-badge) {
   --badge-cut-top: 5.5px;
 }
 
-.row-link-button:has(> .row-mark-badge[data-glyph^="checks"])
-  > .sidebar-glyph:not(.row-mark-badge) {
+.row-link-button[data-badges~="checks"] > .sidebar-glyph:not(.row-mark-badge) {
   --badge-cut-bottom: 4px;
 }
 
@@ -1222,7 +1225,7 @@
    and it stood there permanently carrying two controls you were not reaching
    for — the one row in the list guaranteed to be showing the most icons. */
 .sidebar-row:hover .row-action-button,
-.sidebar-row:has(:focus-visible) .row-action-button,
+.sidebar-row:focus-within .row-action-button,
 .row-action-button:focus-visible {
   opacity: 1;
 }
@@ -2029,8 +2032,7 @@ body.is-resizing-pane-column {
 }
 
 .sidebar-row:hover .row-issue-title,
-.sidebar-row:focus-visible .row-issue-title,
-.sidebar-row:has(:focus-visible) .row-issue-title {
+.sidebar-row:focus-within .row-issue-title {
   color: var(--state-ink, var(--secondary));
 }
 

@@ -20,6 +20,12 @@
 
 import { isSecretName } from "../../../model/config.js";
 import {
+	TERMINAL_ACCESSES,
+	type TerminalAccess,
+} from "../../../model/terminalModes.js";
+import { TERMINAL_ACCESS } from "../../../model/terminalModes.js";
+import { DIRECT_TALK_STATE } from "../../../model/directTalk.js";
+import {
 	BROWSER_USAGE,
 	BrowserUsage,
 	parseBrowserWords,
@@ -55,11 +61,6 @@ import {
 	parseMetaPair,
 } from "../../../model/agentMeta.js";
 import { modelProblem } from "../../../model/agentModel.js";
-import {
-	AGENT_PURPOSES,
-	isPurpose,
-	type Purpose,
-} from "../../../model/orchestratorSettings.js";
 import {
 	TOKEN_GROUPINGS,
 	type TokenGrouping,
@@ -159,7 +160,7 @@ export type TellCommand =
 			readonly as?: string;
 			readonly workspace?: string;
 	  }
-	| { readonly verb: "workspaces" }
+	| { readonly verb: "workspace-list" }
 	| {
 			readonly verb: "workspace-open";
 			/** An absolute path, expanded on the CLI's side against its cwd. */
@@ -195,17 +196,17 @@ export type TellCommand =
 			readonly discardUnsaved: boolean;
 	  }
 	/** One Workspace with its Issue, pull request, review and CI facts. */
-	| { readonly verb: "workspace-status"; readonly workspace: string }
+	| { readonly verb: "workspace-show"; readonly workspace: string }
 	/** `workspace manage`: under the orchestrator's management. */
 	| { readonly verb: "workspace-manage"; readonly workspace: string }
 	| {
-			readonly verb: "agents";
+			readonly verb: "agent-list";
 			readonly workspace?: string;
 			/** Only the agents carrying every one of these (`--meta KEY=VALUE`). */
 			readonly meta?: readonly AgentMetaPair[];
 	  }
 	/** The agent profiles, as the agent picker offers them. */
-	| { readonly verb: "profiles" }
+	| { readonly verb: "profile-list" }
 	/** The Issue actions, as Assign Issue offers them. */
 	| { readonly verb: "issue-actions" }
 	| {
@@ -228,8 +229,6 @@ export type TellCommand =
 			/** Absent: the workspace of the pane that asked (`DEVHUB_ORIGIN`). */
 			readonly workspace?: string;
 			readonly profile?: string;
-			/** `--purpose`: the profile `[orchestrator.purposes]` maps this purpose to. */
-			readonly purpose?: Purpose;
 			readonly name?: string;
 			readonly prompt?: string;
 			readonly presentation?: "gui" | "tui";
@@ -276,8 +275,6 @@ export type TellCommand =
 			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
 			readonly place: "worktree" | "root";
 			readonly profile?: string;
-			/** `--purpose`: the profile `[orchestrator.purposes]` maps this purpose to. */
-			readonly purpose?: Purpose;
 			/** One of the configured Issue actions, by id, or `none`. Required unless --editor-only. */
 			readonly action?: string;
 			readonly prompt?: string;
@@ -371,13 +368,23 @@ export type TellCommand =
 			readonly until: AgentWaitUntil;
 			readonly timeoutSeconds: number;
 	  }
-	| { readonly verb: "agent-status"; readonly agent: string }
+	| { readonly verb: "agent-show"; readonly agent: string }
 	/** The window's Stop Agent and Restart Session, without their sheets. */
 	| { readonly verb: "agent-stop"; readonly agent: string }
-	| { readonly verb: "agent-restart"; readonly agent: string }
+	| {
+			readonly verb: "agent-restart";
+			readonly agent: string;
+			/**
+			 * `--profile`: a switch of profile — Restart Session from another
+			 * profile of the agent's CLI, on the same session, the agent, its
+			 * pane and its conversation kept. A closed agent of a task is
+			 * resumed under it (`agent resume --profile`).
+			 */
+			readonly profile?: string;
+	  }
 	| {
 			/** The earlier sessions the agent picker offers to resume. */
-			readonly verb: "sessions";
+			readonly verb: "session-list";
 			/**
 			 * A Workspace as every `--workspace` names one, or a folder that is
 			 * not open, by its path on the caller's machine (made absolute by
@@ -472,7 +479,7 @@ export type TellCommand =
 			/** `run <file>`: the script's bytes, base64, by its path, read where the command ran. */
 			readonly files?: Readonly<Record<string, string>>;
 	  }
-	| { readonly verb: "commands" }
+	| { readonly verb: "command-list" }
 	/**
 	 * Each CLI's plan limits, as the Sidebar has them: never a read of its
 	 * own. `--json` after the verb, as well as before it.
@@ -492,11 +499,20 @@ export type TellCommand =
 	| { readonly verb: "secrets-delete"; readonly name: string }
 	/**
 	 * A Workspace's ファイル送信 (`model/browserFiles.ts`): said, or set to
-	 * `ask` (毎回選ぶ) or `agent` (エージェントに任せる). The person's.
+	 * `ask` (送る前に確かめる) or `agent` (確かめずに送る). The person's.
 	 */
 	| {
 			readonly verb: "file-sending";
 			readonly sending?: "ask" | "agent";
+			readonly workspace?: string;
+	  }
+	/**
+	 * A Workspace's terminal access (`model/terminalModes.ts`): said, or
+	 * set to `off`, `text` or `full`. The person's.
+	 */
+	| {
+			readonly verb: "terminal-access";
+			readonly access?: TerminalAccess;
 			readonly workspace?: string;
 	  }
 	/**
@@ -514,6 +530,12 @@ export type TellCommand =
 	 * reaching a terminal.
 	 */
 	| { readonly verb: "debug-keys" }
+	/**
+	 * The slowest recent interactions and where their time went
+	 * (`model/perfRecord.ts`): the window's and main's rings — for the moment
+	 * DevHub felt slow.
+	 */
+	| { readonly verb: "perf" }
 	/** Main's CPU profile for `seconds` (`diagnostics/cpuProfile.ts`), its path said. */
 	| { readonly verb: "debug-cpu-profile"; readonly seconds: number }
 	/**
@@ -957,17 +979,17 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
 
 Commands that start or create something take every choice as an argument:
 the flags marked (required) have no default, so what you get never depends
-on the person's settings or on which item is listed first. Run 'profiles'
+on the person's settings or on which item is listed first. Run 'profile list'
 and 'issue actions' for the values. A call missing one changes nothing and
 says which flags, and their values.
 
 workspaces
-  workspaces                       list open workspaces: id, name, path,
+  workspace list                   list open workspaces: id, name, path,
                                    machine, branch, worktree, Issue, pull
                                    request, unresolved review conversations,
                                    CI (--json: the row tooltip's facts under
                                    "github", null when unknown, and fetchedAt)
-  workspace status <w>             one workspace in detail: branch, worktree,
+  workspace show <w>               one workspace in detail: branch, worktree,
                                    Issue (number, title, state, url, its
                                    Projects lanes), pull request (draft,
                                    review decision), unresolved
@@ -1015,19 +1037,27 @@ workspaces
                                    person closes it; nothing else moves
 
 agents
-  profiles                         the agent profiles, as the agent picker
+  profile list                     the agent profiles, as the agent picker
                                    offers them: id, name, kind, the modes it
                                    has (--gui/--tui), the window's default
                                    one, and whether it can start here (and
-                                   why not)
-  agents [--workspace <w>] [--meta KEY=VALUE]...
+                                   why not); under it what its plan has left
+                                   (each window's share and reset, as 'usage'
+                                   last read it) and why it cannot start a
+                                   session now, whether a member may run on
+                                   it now (and why not: bare, no GUI, at its
+                                   limit), then its description (what it is
+                                   good and bad at). The orchestrator's side
+                                   chooses each member's profile from these
+                                   two, at every start
+  agent list [--workspace <w>] [--meta KEY=VALUE]...
                                    list agents: id, name, kind, status (and
                                    for how long), unread entries, open
                                    requests, context, activity, metadata;
-                                   --json has each one's full 'agent status'
+                                   --json has each one's full 'agent show'
                                    as state. --meta keeps only the agents
                                    carrying every pair given
-  agent status <a>                 one agent in detail: kind, profile, model,
+  agent show <a>                   one agent in detail: kind, profile, model,
                                    workspace, status and since when, turn,
                                    last activity, open questions and
                                    permission prompts, entries you have not
@@ -1037,7 +1067,7 @@ agents
                                    the invariant (its task, and the clause
                                    it or its task fails); its whole state:
                                    'status <a>'
-  agent new --workspace <w> --profile <p>|--purpose <u> --gui|--tui
+  agent new --workspace <w> --profile <p> --gui|--tui
             --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]... [--task <t>]
             [--model haiku|sonnet|opus|<id>]
@@ -1061,6 +1091,15 @@ agents
                                    takes --managed: --unmanaged --task is
                                    refused (an agent on a task is the
                                    orchestrator's).
+                                   --profile is always named: from the
+                                   orchestrator's side (agent new, issue
+                                   assign) the starter chooses it each time
+                                   by what each profile is good at and what
+                                   its plan has left ('profile list'); one
+                                   that is bare, has no GUI or is at its
+                                   limit now is refused, as is a start
+                                   without it, with the profiles a member
+                                   may run on now.
                                    From the orchestrator's side: a task
                                    that links an Issue is refused here (use
                                    issue assign <url> --task T --name <n>,
@@ -1085,10 +1124,10 @@ agents
                                    any --model in the profile's arguments
                                    (Claude profiles only; an alias or a full
                                    id, passed through); kept across restarts
-                                   and resumes, shown in 'agents'
+                                   and resumes, shown in 'agent list'
   agent manage <a>                 put an agent under the orchestrator's
                                    management (kept across restarts and
-                                   resumes; shown in 'agents', 'agent status'
+                                   resumes; shown in 'agent list', 'agent show'
                                    and the row); a GUI agent only: a terminal
                                    is refused
   agent rename <a> <name>          the row menu's Rename...: the name the
@@ -1156,9 +1195,18 @@ agents
                                    question is not asked (this is the
                                    decision): a busy agent's turn stops with
                                    it, and its terminal moves to the editor
-  agent restart <a>                Restart Session, as the row menu does
-                                   (an agent cannot stop or restart itself)
-  sessions [--workspace <w> | --all] [--profile <p>]
+  agent restart <a> [--profile <p>]
+                                   Restart Session, as the row menu does
+                                   (an agent cannot stop or restart itself).
+                                   --profile switches it to another profile
+                                   of its CLI (profile list): the same
+                                   session goes on from <p>, the agent and
+                                   its pane kept; a busy agent's turn stops
+                                   with it, as agent stop's does. Another
+                                   CLI's profile is refused: that is a new
+                                   agent. A task's agent that is closed is
+                                   resumed under <p> (agent resume).
+  session list [--workspace <w> | --all] [--profile <p>]
            [--limit <n>] [--meta KEY=VALUE]...
                                    earlier Claude/Codex sessions to resume, as
                                    the agent picker lists them: id, profile,
@@ -1184,6 +1232,7 @@ agents
   agent resume <session> [--workspace <w>] [--profile <p>]
                [--name <n>] [--prompt <text>|-] [--model <m>]
   agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--workspace <clone>]
                                    bring back the latest agent bound to a
                                    task (%12) or a task's stopped agent
                                    by its id or name, on its latest session,
@@ -1196,7 +1245,17 @@ agents
                                    CLI than the session's (Claude <-> Codex).
                                    Refused, saying so, when no agent worked
                                    on it or the session cannot be resumed
-                                   (start a new agent then).
+                                   (start a new agent then). One open now
+                                   is not resumed: agent restart --profile
+                                   switches its profile in place; to change
+                                   its model, agent stop it first. One open
+                                   but broken (its CLI exited, its Stop
+                                   failed) is stopped, and the session
+                                   started afresh. Whether the CLI keeps
+                                   the session is asked by its id. Its folder
+                                   gone, its worktree is made again from
+                                   the clone DevHub finds, or the one
+                                   --workspace names.
                                    The session form: go on with one in a new
                                    GUI agent, as the picker does. Where it opens is the
                                    session's own: its folder, or its
@@ -1206,8 +1265,11 @@ agents
                                    --workspace is where it is looked up: a
                                    workspace, or the path of a folder that
                                    is not open (default: yours, then every
-                                   folder's as 'sessions --all' lists them;
+                                   folder's as 'session list --all' lists them;
                                    a fact of where you run, not a setting).
+                                   A session not there whose folder is gone
+                                   is looked up everywhere, its worktree
+                                   made again from that clone.
                                    When more than one folder could take it,
                                    nothing is opened and they are listed:
                                    give --workspace <path>. --profile is required only
@@ -1218,17 +1280,6 @@ agents
                                    Either form goes on on the model the
                                    session ran on; --model: that one instead
                                    (a stronger one, when a cheaper one fails)
-                                   --purpose (orchestrator side) picks the
-                                   profile [orchestrator.purposes] maps the
-                                   work to: solver (implementing, the
-                                   default), research (investigating,
-                                   changing nothing), chore (a simple
-                                   chore), review_light (a plain review),
-                                   review_deep (an analysis-level review),
-                                   quick_text (text only, no tools); the
-                                   first usable profile, with DevHub's fixed
-                                   fallbacks. --profile is the explicit
-                                   override
 
 group chat (docs/group-chat.md: a Workspace's GUI agents and the person in
 one conversation; the person adds agents on its グループ tab)
@@ -1252,7 +1303,7 @@ issues
   issue actions                    the Issue actions Assign Issue offers: id,
                                    label and its wording
   issue assign <url> --branch <name>|--root [--worktree-name <folder>]
-               --profile <p>|--purpose <u> --gui|--tui --action <id>|none
+               --profile <p> --gui|--tui --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
                [--task <t>] [--offline] [--model <m>] (all but [] required)
@@ -1345,10 +1396,18 @@ app
                                    the person only: whether a file an Agent
                                    names for a page in the workspace's
                                    browser is sent as you approve each time
-                                   (ask, 毎回選ぶ: the default at every
-                                   start) or as the Agent says, from inside
-                                   the workspace's folder only (agent,
-                                   エージェントに任せる); no word says it
+                                   (ask, 送る前に確かめる: the default at
+                                   every start) or as the Agent says, from
+                                   inside the workspace's folder only
+                                   (agent, 確かめずに送る); no word says it
+  terminal-access [full|text|off] [--workspace <w>]
+                                   the person only: what Agents may do with
+                                   the workspace's terminals — type and run
+                                   (full, Full access), type text and ask
+                                   you before anything runs (text, Text
+                                   only: the default unless [terminal]
+                                   agent_access says), or write nothing
+                                   (off); for this run. No word says it
   secrets delete <name>            take one out of the store
   extensions list                  the installed extensions: version, state,
                                    enabled, problems
@@ -1356,7 +1415,7 @@ app
   extensions forget <owner/repo>   the person only: drop an extension's
                                    approval and pinned bytes (the next
                                    install asks again)
-  commands                         list the command line's commands
+  command list                     list the command line's commands
   run <command-id>                 run one of them, exactly as the command line
                                    does - only those that move nothing in
                                    the window (refresh_repositories,
@@ -1370,6 +1429,11 @@ app
                                    (the page, the pty host, the terminal's
                                    replies, main) - run it when keys stop reaching a
                                    terminal; keys are named, text is not kept
+  perf                             the slowest recent clicks and keys, input
+                                   to the next paint, and where the time
+                                   went (waiting, handlers, rendering, long
+                                   frames, requests to main, main's lateness)
+                                   - run it right after DevHub felt slow
   debug cpu-profile [seconds]      record main's CPU for seconds (10; 1-120)
                                    and print the .cpuprofile's path (in the
                                    log folder; nothing leaves the machine) -
@@ -1388,13 +1452,13 @@ app
 (the orchestrator's folder, the Orchestrator row's workspace). A folder is a
 folder on the machine devhub runs on: on an SSH host, the host's. Spelled
 as a path (/x, ./x, ../x, ~/x) it is only ever a folder: the workspace that
-has it open, and for 'agent new', 'sessions' and 'agent resume' that folder
+has it open, and for 'agent new', 'session list' and 'agent resume' that folder
 itself when none has (agent new opens it, unselected and unfocused, or makes
 the worktree of --branch from it when it is a clone's main checkout, the
 clone itself left unopened). Every other command acts on an open workspace
 and says to open the folder first ('workspace open <path>').
 <a> is an agent id (or a unique prefix of one) or its name. <session> is a
-session id from 'sessions' (or a unique prefix of one).
+session id from 'session list' (or a unique prefix of one).
 
 No --tell command puts a picker or a sheet up in the window, and none but
 'focus' (and an explicit --focus) changes what the window selects or shows,
@@ -1490,7 +1554,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   task plan                        the plan as text: 実行枠 n/m · 枠待ちの
                                    起動 k · 配信待ち j and the run queue,
                                    each tree of the DAG with each task's
-                                   state (処理中, 直接対話中, 確認中,
+                                   state (処理中, ${DIRECT_TALK_STATE}, 確認中,
                                    回答待ち, 待機),
                                    gates (◇) with who satisfies them,
                                    deadlines and
@@ -1587,14 +1651,11 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    in a done = "auto" state). --follow-up is a
                                    decoy (done leaves nothing behind). An
                                    ephemeral or tracking task closes at once
-  task drop <t>                    the leader only: give up a task with
-                                   no card of the person's — no card at
-                                   all, or every root card someone else's
+  task drop <t>                    the leader only (the main leader or a
+                                   fork): give up a task, cards or not
                                    (not done, nothing said; its agents
                                    stopped, its worktrees removed; refused
-                                   with a card of the person's or unread,
-                                   or anything running for it; the main
-                                   leader: any card)
+                                   while anything runs for it)
   task cleanup <t> [--discard]     the leader or the person: settle a close
                                    or drop whose cleanup stopped at work
                                    left in the task's worktrees (待機:
@@ -1729,10 +1790,10 @@ ${helpColumn("--title, --body, --add: your draft amended as reraise amends (only
                                    timers of its own: a wait is a gate
 
 The few defaults left are fixed, never read from settings: agent read
---last 20, agent wait --until any --timeout 300, sessions --limit 20, and
-your own workspace where sessions and agent resume look sessions up (agent
-resume then every folder's, as sessions --all) - which is where you run, not
-a setting.`;
+--last 20, agent wait --until any --timeout 300, session list --limit 20,
+and your own workspace where session list and agent resume look sessions up
+(agent resume then every folder's, as session list --all) - which is where
+you run, not a setting.`;
 
 export type TellParse =
 	| {
@@ -1795,10 +1856,15 @@ function secretName(name: string): string {
 	return name;
 }
 
+/** Where `--tier` and `--purpose` went: the starter names the profile. */
+function profileChosen(flag: string): string {
+	return `${flag} is gone: name the profile with --profile, chosen by what each is good at and what its plan has left (devhub --tell profile list).`;
+}
+
 /** Flags DevHub no longer takes, each refused with where its job went. */
-const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
-	"--tier": () =>
-		`--tier is gone: name the work's purpose with --purpose (${AGENT_PURPOSES.join(", ")}).`,
+export const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
+	"--tier": () => profileChosen("--tier"),
+	"--purpose": () => profileChosen("--purpose"),
 	"--memo": () =>
 		"--memo is gone: tasks have no memo. Tell the member in the prompt.",
 	"--clear-memo": () => "--clear-memo is gone: tasks have no memo.",
@@ -2020,9 +2086,6 @@ function parseVerb(args: readonly string[]): TellCommand {
 			]);
 			return { verb: "sure", id: id! };
 		}
-		case "workspaces":
-			positionals(readFlags(args.slice(1), NO_FLAGS), []);
-			return { verb: "workspaces" };
 		case "skill": {
 			const flags = readFlags(args.slice(1), {
 				values: [],
@@ -2076,9 +2139,13 @@ function parseVerb(args: readonly string[]): TellCommand {
 			};
 		}
 		case "workspace": {
-			if (sub === "status") {
+			if (sub === "list") {
+				positionals(readFlags(rest, NO_FLAGS), []);
+				return { verb: "workspace-list" };
+			}
+			if (sub === "show") {
 				const [workspace] = positionals(readFlags(rest, NO_FLAGS), ["<w>"]);
-				return { verb: "workspace-status", workspace: workspace! };
+				return { verb: "workspace-show", workspace: workspace! };
 			}
 			if (sub === "close") return parseWorkspaceClose(rest);
 			if (sub === "manage") {
@@ -2086,7 +2153,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				return { verb: "workspace-manage", workspace: workspace! };
 			}
 			if (sub !== "open")
-				throw new Refusal("workspace takes: open, close, status, manage.");
+				throw new Refusal("workspace takes: list, show, open, close, manage.");
 			const flags = readFlags(rest, {
 				values: ["--worktree", "--worktree-name"],
 				switches: [],
@@ -2105,23 +2172,10 @@ function parseVerb(args: readonly string[]): TellCommand {
 				...(worktreeName === undefined ? {} : { worktreeName }),
 			};
 		}
-		case "agents": {
-			const flags = readFlags(args.slice(1), {
-				values: ["--workspace", "--meta"],
-				switches: [],
-			});
-			positionals(flags, []);
-			return {
-				verb: "agents",
-				...defined({
-					workspace: one(flags, "--workspace"),
-					meta: metaPairs(flags),
-				}),
-			};
-		}
-		case "profiles":
-			positionals(readFlags(args.slice(1), NO_FLAGS), []);
-			return { verb: "profiles" };
+		case "profile":
+			if (sub !== "list") throw new Refusal("profile takes: list.");
+			positionals(readFlags(rest, NO_FLAGS), []);
+			return { verb: "profile-list" };
 		case "agent":
 			return parseAgent(sub, rest);
 		case "group": {
@@ -2147,11 +2201,10 @@ function parseVerb(args: readonly string[]): TellCommand {
 			}
 			throw new Refusal("group takes: ask, show.");
 		}
-		case "session":
-			if (sub !== "meta") throw new Refusal("session takes: meta.");
-			return parseSessionMeta(rest);
-		case "sessions": {
-			const flags = readFlags(args.slice(1), {
+		case "session": {
+			if (sub === "meta") return parseSessionMeta(rest);
+			if (sub !== "list") throw new Refusal("session takes: list, meta.");
+			const flags = readFlags(rest, {
 				values: ["--workspace", "--profile", "--limit", "--meta"],
 				switches: ["--all"],
 			});
@@ -2160,7 +2213,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const all = flags.switches.has("--all");
 			const where = oneWhere(flags, all);
 			return {
-				verb: "sessions",
+				verb: "session-list",
 				limit:
 					limit === undefined
 						? DEFAULT_SESSIONS_LIMIT
@@ -2186,7 +2239,6 @@ function parseVerb(args: readonly string[]): TellCommand {
 					"--branch",
 					"--worktree-name",
 					"--profile",
-					"--purpose",
 					"--action",
 					"--prompt",
 					"--prompt-extra",
@@ -2216,7 +2268,6 @@ function parseVerb(args: readonly string[]): TellCommand {
 				branch: one(flags, "--branch"),
 				worktreeName: one(flags, "--worktree-name"),
 				profile: one(flags, "--profile"),
-				purpose: purposeFlag(flags),
 				action: one(flags, "--action"),
 				prompt,
 				presentation: presentation(flags),
@@ -2248,9 +2299,10 @@ function parseVerb(args: readonly string[]): TellCommand {
 			}
 			return { verb: "browser", words };
 		}
-		case "commands":
-			positionals(readFlags(args.slice(1), NO_FLAGS), []);
-			return { verb: "commands" };
+		case "command":
+			if (sub !== "list") throw new Refusal("command takes: list.");
+			positionals(readFlags(rest, NO_FLAGS), []);
+			return { verb: "command-list" };
 		case "secrets": {
 			const what = args[1];
 			switch (what) {
@@ -2285,12 +2337,34 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const sending = flags.positional[0];
 			if (sending !== undefined && sending !== "ask" && sending !== "agent")
 				throw new Refusal(
-					`file-sending takes ask (毎回選ぶ) or agent (エージェントに任せる); not ${sending}.`,
+					`file-sending takes ask (送る前に確かめる) or agent (確かめずに送る); not ${sending}.`,
 				);
 			const workspace = one(flags, "--workspace");
 			return {
 				verb: "file-sending",
 				...(sending === undefined ? {} : { sending }),
+				...(workspace === undefined ? {} : { workspace }),
+			};
+		}
+		case "terminal-access": {
+			const flags = readFlags(args.slice(1), {
+				values: ["--workspace"],
+				switches: [],
+			});
+			if (flags.positional.length > 1)
+				throw new Refusal(`unexpected ${JSON.stringify(flags.positional[1])}.`);
+			const access = flags.positional[0];
+			if (
+				access !== undefined &&
+				!(TERMINAL_ACCESSES as readonly string[]).includes(access)
+			)
+				throw new Refusal(
+					`terminal-access takes ${TERMINAL_ACCESS.map((one) => `${one.access} (${one.label})`).join(", ")}; not ${access}.`,
+				);
+			const workspace = one(flags, "--workspace");
+			return {
+				verb: "terminal-access",
+				...(access === undefined ? {} : { access: access as TerminalAccess }),
 				...(workspace === undefined ? {} : { workspace }),
 			};
 		}
@@ -2334,6 +2408,9 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "board":
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "board" };
+		case "perf":
+			positionals(readFlags(args.slice(1), NO_FLAGS), []);
+			return { verb: "perf" };
 		case "debug": {
 			const flags = readFlags(args.slice(1), NO_FLAGS);
 			const what = flags.positional[0];
@@ -2682,21 +2759,6 @@ function modelFlag(flags: Flags): string | undefined {
 	if (value === undefined) return undefined;
 	const problem = modelProblem(value);
 	if (problem !== undefined) throw new Refusal(`${problem}.`);
-	return value;
-}
-
-/** `--purpose <one of AGENT_PURPOSES>`; never with `--profile`. */
-function purposeFlag(flags: Flags): Purpose | undefined {
-	const value = one(flags, "--purpose")?.trim();
-	if (value === undefined) return undefined;
-	if (!isPurpose(value) || !AGENT_PURPOSES.includes(value))
-		throw new Refusal(
-			`--purpose takes ${AGENT_PURPOSES.join(", ")}, not ${JSON.stringify(value)}.`,
-		);
-	if (one(flags, "--profile") !== undefined)
-		throw new Refusal(
-			"--purpose and --profile both choose the profile: give one (--profile is the explicit override).",
-		);
 	return value;
 }
 
@@ -3775,12 +3837,29 @@ function parseAgent(
 	rest: readonly string[],
 ): TellCommand {
 	switch (sub) {
+		case "list": {
+			const flags = readFlags(rest, {
+				values: ["--workspace", "--meta"],
+				switches: [],
+			});
+			positionals(flags, []);
+			return {
+				verb: "agent-list",
+				...defined({
+					workspace: one(flags, "--workspace"),
+					meta: metaPairs(flags),
+				}),
+			};
+		}
+		case "show": {
+			const [agent] = positionals(readFlags(rest, NO_FLAGS), ["<agent>"]);
+			return { verb: "agent-show", agent: agent! };
+		}
 		case "new": {
 			const flags = readFlags(rest, {
 				values: [
 					"--workspace",
 					"--profile",
-					"--purpose",
 					"--name",
 					"--prompt",
 					"--meta",
@@ -3797,7 +3876,6 @@ function parseAgent(
 				...defined({
 					workspace: one(flags, "--workspace"),
 					profile: one(flags, "--profile"),
-					purpose: purposeFlag(flags),
 					name: one(flags, "--name"),
 					prompt: one(flags, "--prompt"),
 					presentation: presentation(flags),
@@ -3896,11 +3974,18 @@ function parseAgent(
 		}
 		case "interrupt":
 		case "requests":
-		case "status":
-		case "stop":
-		case "restart": {
+		case "stop": {
 			const [agent] = positionals(readFlags(rest, NO_FLAGS), ["<agent>"]);
 			return { verb: `agent-${sub}`, agent: agent! } as const;
+		}
+		case "restart": {
+			const flags = readFlags(rest, { values: ["--profile"], switches: [] });
+			const [agent] = positionals(flags, ["<agent>"]);
+			return {
+				verb: "agent-restart",
+				agent: agent!,
+				...defined({ profile: one(flags, "--profile") }),
+			};
 		}
 		case "resume": {
 			const flags = readFlags(rest, {
@@ -4045,7 +4130,7 @@ function parseAgent(
 		}
 		default:
 			throw new Refusal(
-				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta, manage, keep; wait-background (a decoy: never wait on background work).",
+				"agent takes: list, show, new, read, send, interrupt, requests, answer, wait, stop, restart, resume, rename, meta, manage, keep; wait-background (a decoy: never wait on background work).",
 			);
 	}
 }

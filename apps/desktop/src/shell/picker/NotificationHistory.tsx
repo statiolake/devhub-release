@@ -32,6 +32,7 @@ import {
   NOTIFICATION_HISTORY_CLEAR,
   NOTIFICATION_HISTORY_CLEARED,
 } from "../../model/notificationHistory";
+import { useKeysOffPanes } from "../window/keysOffPanes";
 
 export interface NotificationHistoryProps {
   readonly rows: readonly NotificationHistoryRowWire[];
@@ -54,6 +55,7 @@ export function NotificationHistory({
   confirmed,
 }: NotificationHistoryProps) {
   const host = useFloatHost();
+  useKeysOffPanes(anchor === undefined);
   const float = useInitialFocus<HTMLElement>();
   const popover = anchor === undefined ? "" : " is-popover";
 

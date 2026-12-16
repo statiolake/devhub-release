@@ -9,11 +9,12 @@ start the app and ask it something.
 
 That is what this does: it starts DevHub against throwaway state, sends the
 `version` request the `devhub` CLI sends and requires a reply, then opens a
-folder the way `devhub <folder>` does — a Workspace, its terminal's tmux
-session started — requires that reply too, then opens a file of it the way
+folder the way `devhub <folder>` does — a Workspace, which starts with
+nothing — requires that reply too, then opens a file of it the way
 `devhub <file>` does — the Workspace has no Agent, so its Editor is shown
-in the Workspace's own view — and requires the app to still be running
-`--settle` seconds later.
+in the Workspace's own view — starts its terminal (its tmux session) as
+the person does, and requires the app to still be running `--settle`
+seconds later.
 
 It also reads a bundle before starting it, for the faults a reply cannot rule
 out: a dependency, a native helper or the libghostty wasm missing from
@@ -815,9 +816,19 @@ def run_and_probe(
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
 		print(f"    devhub smoke/smoke.txt opened it: {edited.stdout.strip()}")
-		# Asked after a file was opened straight after the folder: a folder
-		# opened for itself starts with its terminal whichever of the two
-		# reached the tree first (`TreeLayout.opened`).
+		# A Workspace starts with nothing: its terminal, as the person starts
+		# one, whose tmux server is the one asked about next.
+		started_terminal = run_cli(
+			cli,
+			socket_path,
+			["--tell", "pane", "tab", "new", "--workspace", str(state / "smoke")],
+			state,
+			max(started + timeout - time.monotonic(), 10.0),
+		)
+		if started_terminal.returncode != 0:
+			print(f"    devhub --tell pane tab new ({started_terminal.returncode}): {started_terminal.stdout.strip()} {started_terminal.stderr.strip()}", file=sys.stderr)
+			print(log_tail(log_path), file=sys.stderr)
+			return 1
 		problem = check_tmux_server(tmux, environment, started + timeout)
 		if problem is not None:
 			print(f"    {problem}", file=sys.stderr)

@@ -26,11 +26,12 @@
  * the page as the bare catch-all (`requestFailure`).
  */
 
+import { requestAnswered } from "./perfRecorder.js";
 import { namedFailure, NamedFailure } from "../model/wire.js";
 import { Refusal } from "../model/refusal.js";
 import { electron } from "./electron.js";
 import { SHELL_ORIGIN } from "./shell/shellPageProtocol.js";
-import { pagesClosed } from "./shell/lifecycle.js";
+import { pagesClosed, runtimesLetGo } from "./shell/lifecycle.js";
 import { RegionGone } from "./shell/regionInstances.js";
 
 type IpcMain = Electron.IpcMain;
@@ -110,6 +111,7 @@ function named(
 	channel: string,
 	listener: InvokeListener,
 	late: (channel: string, gone: RegionGone) => void,
+	lettingGo: () => boolean,
 ): InvokeListener {
 	return async (event, ...args) => {
 		try {
@@ -119,6 +121,17 @@ function named(
 			// The region that asked is going: nobody is left to answer.
 			if (error instanceof RegionGone) {
 				late(channel, error);
+				return new Promise<never>(() => undefined);
+			}
+			// A request in flight once the shutdown lets go of the runtimes
+			// ends on that (`shell/lifecycle.ts`), and its page is closed to
+			// main: nobody is left to answer, and a rejection would be logged
+			// by Electron as a handler's failure. Said on the log as the
+			// quit's. Before that, a failure is a failure.
+			if (lettingGo()) {
+				console.log(
+					`[devhub] quit: the ${channel} request in flight ended on: ${error instanceof Error ? error.message : String(error)}`,
+				);
 				return new Promise<never>(() => undefined);
 			}
 			throw requestFailure(error, channel);
@@ -172,7 +185,9 @@ function lateForRegion(channel: string, gone: RegionGone): void {
  * not delivered, an `invoke` is never answered (its page goes before any
  * answer could reach it, and a refusal would be logged by Electron as a
  * handler's failure), a `sendSync` answers `null`. Each channel is said once
- * on the log (`closedTo`).
+ * on the log (`closedTo`). An `invoke` let in before, whose handler fails
+ * once the shutdown lets go of the runtimes (`lettingGo`), is not answered
+ * either: it ended on the quit, and is said on the log as that.
  */
 export function guardIpc(
 	ipcMain: PageIpc,
@@ -183,6 +198,7 @@ export function guardIpc(
 	closedTo: (channel: string) => void = sayClosed(),
 	failed: (channel: string, error: unknown) => void = messageFailed,
 	late: (channel: string, gone: RegionGone) => void = lateForRegion,
+	lettingGo: () => boolean = () => false,
 ): PageIpc {
 	const wrapped = new Map<string, Map<EventListener, EventListener>>();
 	const wrapInvoke =
@@ -196,7 +212,15 @@ export function guardIpc(
 				refused(channel, event as unknown as IpcSender);
 				throw new Error(refusedSenderMessage(channel));
 			}
-			return listener(event, ...args);
+			// Timed for the perf record (`perfRecorder.ts`): to its answer.
+			const at = Date.now();
+			const answered = () => {
+				requestAnswered(channel, at, Date.now() - at);
+			};
+			const answer: unknown = listener(event, ...args);
+			if (answer instanceof Promise) void answer.then(answered, answered);
+			else answered();
+			return answer;
 		};
 	const wrapEvent = (
 		channel: string,
@@ -235,7 +259,7 @@ export function guardIpc(
 	};
 	const guard: PageIpc = {
 		handle: (channel, listener) => {
-			const answering = named(channel, listener, late);
+			const answering = named(channel, listener, late, lettingGo);
 			handlers?.set(channel, answering);
 			ipcMain.handle(channel, wrapInvoke(channel, answering));
 		},
@@ -315,6 +339,10 @@ export function pageIpc(): PageIpc {
 		warnRefused,
 		sharedHandlers,
 		pagesClosed,
+		sayClosed(),
+		messageFailed,
+		lateForRegion,
+		runtimesLetGo,
 	);
 	return shared;
 }

@@ -44,6 +44,7 @@ import {
   type ZoneSpec,
 } from "./viewParts";
 import { layoutOnResize } from "../layoutOnResize";
+import { fontOptions } from "../../monaco/options";
 
 type Side = "old" | "new";
 
@@ -236,8 +237,7 @@ function InlineDiff({ page, region, node, oldText, newText }: Props) {
     );
     const width = numberWidth(lines);
     editor.updateOptions({
-      fontFamily: theme.fontFamily,
-      fontSize: theme.fontSize,
+      ...fontOptions(theme),
       lineNumbers: (n) => bothNumbers(lines[n - 1], width),
       lineNumbersMinChars: 2 * width + 2,
       glyphMargin: (node.marks ?? []).length > 0,
@@ -387,8 +387,7 @@ function SideBySideDiff({ page, region, node, oldText, newText }: Props) {
     monaco.editor.setModelLanguage(models.original, language);
     monaco.editor.setModelLanguage(models.modified, language);
     diff.updateOptions({
-      fontFamily: theme.fontFamily,
-      fontSize: theme.fontSize,
+      ...fontOptions(theme),
       glyphMargin: (node.marks ?? []).length > 0,
     });
     for (const [side, one] of [

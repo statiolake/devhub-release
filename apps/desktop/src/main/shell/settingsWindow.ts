@@ -319,6 +319,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 		terminal: {
 			macOptionIsMeta: config.terminal.macOptionIsMeta,
 			remoteClipboardRead: config.terminal.remoteClipboardRead,
+			agentAccess: config.terminal.agentAccess,
 		},
 		editor: {
 			settings: { ...config.editor.settings },
@@ -338,7 +339,6 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			root: config.orchestrator.root,
 			model: config.orchestrator.model,
 			effort: config.orchestrator.effort,
-			screenerModel: config.orchestrator.screener_model,
 			env: { ...config.orchestrator.env },
 			purposes: { ...config.orchestrator.purposes },
 			usageLimitPercent: config.orchestrator.usage_limit_percent,
@@ -505,6 +505,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		terminal: {
 			macOptionIsMeta: wire.terminal.macOptionIsMeta,
 			remoteClipboardRead: wire.terminal.remoteClipboardRead,
+			agentAccess: wire.terminal.agentAccess,
 		},
 		editor: {
 			settings: { ...wire.editor.settings },
@@ -524,7 +525,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			root: wire.orchestrator.root ?? DEFAULT_ORCHESTRATOR_ROOT,
 			model: wire.orchestrator.model,
 			effort: wire.orchestrator.effort,
-			screener_model: wire.orchestrator.screenerModel,
 			env: { ...wire.orchestrator.env },
 			purposes: { ...wire.orchestrator.purposes },
 			usage_limit_percent: wire.orchestrator.usageLimitPercent,

@@ -52,11 +52,10 @@ import type {
 } from "../../ipc/contract";
 import { shellBridge } from "../window/bridge";
 import {
-  useAgentProfiles,
-  useProjection,
-  useRaiseFailure,
+  documentModel,
+  useModel,
   type PendingConfirmation,
-} from "../model/pageModel";
+} from "../model/documentModel";
 
 export interface PickerValue {
   readonly state: AppLoadState;
@@ -247,7 +246,8 @@ export function usePicker(): PickerValue {
 
 export function PickerProvider({ children }: { children: ReactNode }) {
   const bridge = useMemo(() => shellBridge(), []);
-  const reportFailure = useRaiseFailure(bridge);
+  const model = documentModel(bridge);
+  const reportFailure = model.raise;
 
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingConfirmation | null>(null);
@@ -262,12 +262,20 @@ export function PickerProvider({ children }: { children: ReactNode }) {
 
   // The sheet is drawn *here*, so a confirmation is held right here: this is
   // the one page in DevHub where a question can be both seen and answered.
-  const { state, dispatch, applySnapshot } = useProjection(
-    bridge,
-    reportFailure,
-    setPendingConfirmation,
+  const snapshot = useModel(["snapshot"], (one) => one.snapshot);
+  const state = useMemo<AppLoadState>(
+    () =>
+      snapshot === undefined
+        ? { status: "loading" }
+        : { status: "ready", snapshot },
+    [snapshot],
   );
-  const agentProfiles = useAgentProfiles(bridge);
+  const dispatch = useCallback(
+    (intent: AppIntent) => model.dispatch(intent, setPendingConfirmation),
+    [model],
+  );
+  const applySnapshot = model.applySnapshot;
+  const agentProfiles = useModel(["agentProfiles"], (one) => one.agentProfiles);
   const picker = useWorkspacePickerRun(bridge, reportFailure);
 
   /**

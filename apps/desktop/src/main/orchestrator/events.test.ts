@@ -2,8 +2,12 @@ import { dispatcherIn } from "./eventsFixture.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR_EVENTS } from "../../model/orchestratorSettings.js";
 import { charterFor } from "./orchestratorCharter.js";
+import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
 import {
 	answerAbout,
+	answerQuote,
+	leaderCopyText,
+	answeredNext,
 	STATE_TYPES,
 	stateTypeOf,
 	eventLine,
@@ -772,5 +776,41 @@ describe("the router's own deliveries", () => {
 		expect(batch).toBe(
 			"[custom.x] — スクリプトか別のツールが送った知らせ (custom.x): y",
 		);
+	});
+});
+
+describe("an answered escalation, for the main leader", () => {
+	it("quotes the master's words exactly as written, an option with other words named first", () => {
+		expect(answerQuote(12, { text: "B 案にして" })).toBe("!12 「B 案にして」");
+		expect(
+			answerQuote(12, { text: "すすめてよい", option: "すすめてよい" }),
+		).toBe("!12 「すすめてよい」");
+		expect(
+			answerQuote(12, { text: "ただし金曜に", option: "すすめてよい" }),
+		).toBe("!12 選択肢「すすめてよい」 補足「ただし金曜に」");
+	});
+
+	it("is one message: the escalation's part, then the master's words verbatim under their own heading, then what the main leader does with them (statiolake/project-items#293, #321)", () => {
+		const text = leaderCopyText(12, "!12 (%3) にマスターが答えました。要約", [
+			{ text: "B 案にして\n金曜までに" },
+			{ text: "ただし金曜に", option: "すすめてよい" },
+		]);
+		expect(text).toBe(
+			`!12 (%3) にマスターが答えました。要約\n\n${INJECTED_TEXTS.answered_words.text}\n!12 「B 案にして\n金曜までに」\n!12 選択肢「すすめてよい」 補足「ただし金曜に」\n\n${answeredNext(12)}`,
+		);
+		// No words recorded: said, never left blank.
+		expect(leaderCopyText(12, "x", [])).toBe(
+			`x\n\n${INJECTED_TEXTS.answered_words.text}\n(この記録に答えの言葉は残っていません)\n\n${answeredNext(12)}`,
+		);
+	});
+
+	it("asks the main leader to apply the answer to the other open escalations, with the verbs, and to write one criterion stripped of the case (statiolake/project-items#321)", () => {
+		const next = answeredNext(12);
+		expect(next).toContain("devhub --tell escalation list");
+		expect(next).toContain("devhub --tell escalation screen N answer");
+		expect(next).toContain("devhub --tell escalation withdraw N");
+		expect(next).toContain("!12 のマスターの答えと同じ理由");
+		expect(next).toContain("個別事情を除いた判断基準");
+		expect(next).toContain("「基準: …」");
 	});
 });

@@ -65,10 +65,10 @@ describe("whether a purpose's profile is usable now", () => {
     expect(
       unusableFrom({ ...base, signedOut: "worker", viaApi: true }),
     ).toBeUndefined();
-    // What 「閉じて開き直す」 picks: the next profile, never the signed-out CLI's.
+    // What the gate checker picks: the next profile, never the signed-out CLI's.
     const pick = pickPurposeProfile(
-      { solver: ["sonnet", "luna"] },
-      "solver",
+      { gate_checker: ["sonnet", "luna"] },
+      "gate_checker",
       (id) =>
         id === "sonnet"
           ? unusableFrom({ ...base, signedOut: "worker" })
@@ -97,8 +97,8 @@ describe("whether a purpose's profile is usable now", () => {
       sonnet: { ...base, limitStops: [2_000] },
     };
     const pick = pickPurposeProfile(
-      { quick_text: ["luna", "haiku"], solver: ["sonnet"] },
-      "quick_text",
+      { screener: ["luna", "haiku"], quick_text: ["sonnet"] },
+      "screener",
       (id) => unusableFrom(facts[id]!),
     );
     expect(pick).toMatchObject({ kind: "exhausted", until: 2_000 });
@@ -190,12 +190,12 @@ describe("subscriptions before pay-per-use", () => {
   const pick = (
     purposes: Parameters<typeof pickPurposeProfile>[0],
     facts: Record<string, UsabilityFacts>,
-    purpose: Parameters<typeof pickPurposeProfile>[1] = "solver",
+    purpose: Parameters<typeof pickPurposeProfile>[1] = "gate_checker",
   ) =>
     pickPurposeProfile(purposes, purpose, (id, pass) =>
       purposeUsability(facts[id]!, pass),
     );
-  const list = { solver: ["claude", "codex"] };
+  const list = { gate_checker: ["claude", "codex"] };
 
   it("takes Codex's subscription before Claude's API key or extra usage", () => {
     expect(
@@ -203,7 +203,7 @@ describe("subscriptions before pay-per-use", () => {
         claude: { ...claudeOut, viaApi: true, extraUsageRemains: true },
         codex: codexFine,
       }),
-    ).toEqual({ kind: "profile", profile: "codex", purpose: "solver" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "gate_checker" });
   });
 
   it("takes Codex when Claude has a key but the API is not allowed (limit reached, no credit)", () => {
@@ -213,7 +213,7 @@ describe("subscriptions before pay-per-use", () => {
         claude: { ...claudeOut, viaApi: false },
         codex: codexFine,
       }),
-    ).toEqual({ kind: "profile", profile: "codex", purpose: "solver" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "gate_checker" });
   });
 
   it("goes to Claude via the API key when every plan is out", () => {
@@ -225,7 +225,7 @@ describe("subscriptions before pay-per-use", () => {
     ).toEqual({
       kind: "profile",
       profile: "claude",
-      purpose: "solver",
+      purpose: "gate_checker",
       route: "api",
     });
   });
@@ -257,26 +257,26 @@ describe("subscriptions before pay-per-use", () => {
   it("tries every fallback purpose's plans before any paid route", () => {
     expect(
       pick(
-        { chore: ["claude"], solver: ["codex"] },
+        { screener: ["claude"], quick_text: ["codex"] },
         { claude: { ...claudeOut, viaApi: true }, codex: codexFine },
-        "chore",
+        "screener",
       ),
-    ).toEqual({ kind: "profile", profile: "codex", purpose: "solver" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "quick_text" });
     expect(
       pick(
-        { chore: ["claude"], solver: ["codex"] },
+        { screener: ["claude"], quick_text: ["codex"] },
         { claude: { ...claudeOut, viaApi: true }, codex: codexOut },
-        "chore",
+        "screener",
       ),
-    ).toMatchObject({ profile: "claude", purpose: "chore", route: "api" });
+    ).toMatchObject({ profile: "claude", purpose: "screener", route: "api" });
   });
 
   it("keeps a single profile's order: plan, then API, then extra usage", () => {
-    const one = { solver: ["claude"] };
+    const one = { gate_checker: ["claude"] };
     expect(pick(one, { claude: base })).toEqual({
       kind: "profile",
       profile: "claude",
-      purpose: "solver",
+      purpose: "gate_checker",
     });
     expect(
       pick(one, {

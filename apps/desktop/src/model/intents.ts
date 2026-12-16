@@ -497,8 +497,19 @@ export type UserIntent =
    * Asked about first when the Agent is not idle, exactly as a stop is: the
    * CLI is stopped where it stands, and whatever it is in the middle of stops
    * with it (`confirm_restart_agent`). Who can be restarted is `agentRestart`.
+   *
+   * With `profile`, it is a switch of profile: the CLI is started again on
+   * the same session from another profile of the same CLI, the Agent, its
+   * pane and its conversation kept. The profile is resolved, and every
+   * refusal said, before this is dispatched (`AppController.switchProfile`);
+   * the model takes it as the restart starts, before the CLI is touched.
+   * Never from the page's wire: main composes it.
    */
-  | { readonly type: "restart_agent"; readonly agentId: AgentId }
+  | {
+      readonly type: "restart_agent";
+      readonly agentId: AgentId;
+      readonly profile?: AgentProfile;
+    }
   | {
       readonly type: "confirm_restart_agent";
       readonly confirmationId: ConfirmationId;

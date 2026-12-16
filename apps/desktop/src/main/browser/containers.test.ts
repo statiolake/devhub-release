@@ -110,6 +110,7 @@ function browser() {
 			history: () => undefined,
 			personInput: () => undefined,
 			touched: () => undefined,
+			operator: () => undefined,
 			zoomFor: () => 1,
 			zoomStep: () => undefined,
 			files: NO_FILES,
@@ -345,6 +346,7 @@ describe("a tab's first page", () => {
 				history: () => undefined,
 				personInput: () => undefined,
 				touched: () => undefined,
+				operator: () => undefined,
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
 				files: NO_FILES,
@@ -377,6 +379,8 @@ describe("a tab's first page", () => {
 	function settling() {
 		const full = { name: "full" };
 		const made: (FakeContents & { tab: number })[] = [];
+		/** What was handed outside DevHub, to be asked (`external`). */
+		const handed: string[] = [];
 		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 			new WorkspaceBrowserImpl({
 				workspaceId: "w1",
@@ -398,11 +402,14 @@ describe("a tab's first page", () => {
 				onScreen: () => false,
 				overlay: () => undefined,
 				popupParent: () => undefined,
-				external: () => undefined,
+				external: (url) => {
+					handed.push(url);
+				},
 				keys: () => undefined,
 				history: () => undefined,
 				personInput: () => undefined,
 				touched: () => undefined,
+				operator: () => undefined,
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
 				files: NO_FILES,
@@ -420,7 +427,7 @@ describe("a tab's first page", () => {
 				impl.attachGuest(one.tab, guest as never);
 			}
 		}
-		return { impl, made, document };
+		return { impl, made, handed, document };
 	}
 
 	it("is given up by name when its guest's renderer goes before it settles: never a tab", async () => {
@@ -506,5 +513,81 @@ describe("a tab's first page", () => {
 			code: -105,
 			error: "ERR_NAME_NOT_RESOLVED",
 		});
+	});
+
+	it("is no tab at all when its only navigation leaves the web: a link's page redirected to another app closes, and the app is asked about", async () => {
+		const { impl, made, handed } = settling();
+		const tick = () => new Promise((done) => setTimeout(done, 10));
+		// The page with the link, on its page.
+		const page = impl.openTab("https://example.com/");
+		await tick();
+		let openWindow:
+			| ((details: unknown) => { readonly action: string })
+			| undefined;
+		Object.assign(made[0]!, {
+			setWindowOpenHandler: (handler: typeof openWindow) => {
+				openWindow = handler;
+			},
+		});
+		made[0]!.isLoadingMainFrame = () => false;
+		made[0]!.emit("did-stop-loading");
+		made[0]!.emit("did-navigate");
+		const opener = await page;
+		// Its `target=_blank` link: a tab made for that link's page.
+		expect(
+			openWindow!({
+				url: "https://slack.example/app_redirect?channel=C1",
+				disposition: "foreground-tab",
+				features: "",
+				frameName: "",
+				referrer: { url: "https://example.com/", policy: "default" },
+			}),
+		).toEqual({ action: "deny" });
+		await tick();
+		expect(made).toHaveLength(2);
+		const link = made[1]!;
+		let abort = (_error: unknown) => undefined as void;
+		link.loadURL = () =>
+			new Promise<void>((_done, fail) => {
+				abort = fail;
+			});
+		link.isLoadingMainFrame = () => false;
+		link.emit("did-stop-loading");
+		// The site sends it to the app: not followed by the page, held.
+		let prevented = false;
+		link.emit(
+			"will-redirect",
+			{
+				preventDefault: () => {
+					prevented = true;
+				},
+			},
+			"slack://channel?id=C1",
+		);
+		expect([prevented, handed]).toEqual([true, []]);
+		abort(
+			Object.assign(new Error("ERR_ABORTED (-3)"), {
+				errno: -3,
+				code: "ERR_ABORTED",
+			}),
+		);
+		await tick();
+		// Asked once; the link's empty tab is gone, whatever the answer, and
+		// its opener is in front again.
+		expect(handed).toEqual(["slack://channel?id=C1"]);
+		expect(impl.tabs().map((one) => one.id)).toEqual([opener.id]);
+		expect(impl.activeTab()?.id).toBe(opener.id);
+		expect(impl.guests().map((one) => one.tab)).toEqual([opener.id]);
+		// A page of its own that then goes to another app stays: asked, kept.
+		made[0]!.emit(
+			"will-navigate",
+			{ preventDefault: () => undefined },
+			"mailto:someone@example.com",
+		);
+		expect(handed).toEqual([
+			"slack://channel?id=C1",
+			"mailto:someone@example.com",
+		]);
+		expect(impl.tabs().map((one) => one.id)).toEqual([opener.id]);
 	});
 });

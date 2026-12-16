@@ -11,6 +11,7 @@
  */
 
 import { monaco } from "./load";
+import { measureFont } from "../../shell/grid/painter";
 
 /** Outside insert and replace mode the input cannot be edited: the IME switch. */
 export function inputEditable(editable: boolean): monaco.editor.IEditorOptions {
@@ -61,21 +62,45 @@ export function wrappingFor(
 /** The scrollbars' breadth, as DevHub's own (`tokens.css`: a 10px bar, its thumb inset). */
 export const SCROLLBAR_SIZE = 10;
 
-/** A completion row's height in the font's size: Atom's autocomplete rows
- *  (2em), a little closer, so the menu reads as a list of roomy rows rather
- *  than lines of the buffer (`docs/design-language.md`). */
-const COMPLETION_ROW_EM = 1.8;
+/**
+ * A completion row's height: the one row's, `--row-height`
+ * (`docs/design-language.md` "Completion menu"), read from the tokens. A
+ * document without the stylesheet (a unit test's) has none, and Monaco's
+ * own (the line's) stands.
+ */
+function completionRow(): number | undefined {
+  if (typeof document === "undefined") return undefined;
+  const px = parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--row-height"),
+  );
+  return Number.isFinite(px) ? px : undefined;
+}
 
 /** The Editor's font on a Monaco editor, wherever it is (a window, the
- *  command line, a float): one fact, from the theme. */
+ *  command line, a float, an extension page's view): one fact, from the
+ *  theme. Its row is the terminal panes' row for the same font and
+ *  `terminal_line_height` (`shell/grid/painter.ts`, `measureFont`), so
+ *  DevHub's monospace text has one line height (Monaco rounds it to a whole
+ *  pixel). */
 export function fontOptions(font: {
   readonly fontFamily: string;
   readonly fontSize: number;
+  readonly lineHeight: number;
 }): monaco.editor.IEditorOptions {
+  const row = measureFont(
+    {
+      family: font.fontFamily,
+      size: font.fontSize,
+      lineHeight: font.lineHeight,
+    },
+    globalThis.devicePixelRatio || 1,
+  );
+  const completion = completionRow();
   return {
     fontFamily: font.fontFamily,
     fontSize: font.fontSize,
-    suggestLineHeight: Math.round(font.fontSize * COMPLETION_ROW_EM),
+    lineHeight: row.height,
+    ...(completion === undefined ? {} : { suggestLineHeight: completion }),
   };
 }
 

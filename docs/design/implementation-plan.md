@@ -346,8 +346,9 @@ source's rows with a preview kind mount that kind. The motion check (step 20) fo
    is a component of its own beside `ToastStack.tsx`, sharing the notice's
    markup; `NotificationHistorySheet.tsx` (a picker of rows) goes.
 5. Lifetime (`main/shell/noticeBoard.ts`): every notice, an error too,
-   leaves after `general.notice_seconds`; only one that shows progress
-   (`stays`, or a keyed fact still under way) stays until it ends.
+   leaves after `general.notice_seconds`; only one bound to a condition
+   (`conditions`: progress, a browser operated off screen) stays, exactly
+   while the condition holds.
 6. The copy button every error gets (`ToastStack.tsx`) goes: a notice's
    buttons are its actions, and its text is selectable.
 
@@ -747,7 +748,7 @@ bar at its top.
    `.devhub-editor-statusbar`, `.devhub-editor-statusbar-mode` and the
    line's markup; the Editor's page ends at its inset.
 5. **The conversation registers** its switches as toggles on the right
-   (hide the leaders' reports, direct talk; a page's switches and options
+   (direct talk; a page's switches and options
    are always `side: "right"`). Delete `ConversationBand` and its mount
    in `ConversationPane.tsx`, and `shell.css` `.conversation-direct`.
 6. **The plan registers** its counts (`summaryGroups`), the run mode (one

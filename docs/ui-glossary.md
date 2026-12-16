@@ -14,15 +14,15 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 
 ### 画面に英語で出す語
 
-| 種類                   | 語                                                                                                                                                                |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 製品名・固有名詞       | DevHub、Claude、Claude Code、Codex、GitHub、tmux、Issue、PR、CI、Vim                                                                                              |
-| DevHub の機能名        | Orchestrator、Scratch、Awake（Awake on / Awake off）、Smart Buttons、Agent Action、Token Manager、Task Manager、Notification History、Dev Container               |
-| モード                 | Orchestrator の Full / Saving / Off、ブラウザの Full / Secret Only / Off、Full Session、Secret container、GUI / TUI                                               |
-| モデル・トークンの用語 | Context、Effort（low / medium / high / xhigh / max）、Compact、Auto-compact、Prompt cache、Extra usage、Advisor、モデル名                                         |
-| 識別子として働く設定値 | purpose（quick_text、gate_checker、chore、research、solver、review_light、review_deep）、コマンド ID、`settings.toml` のキーと値、イベント名（`gate.check` など） |
+| 種類                   | 語                                                                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 製品名・固有名詞       | DevHub、Claude、Claude Code、Codex、GitHub、tmux、Issue、PR、CI、Vim                                                                                |
+| DevHub の機能名        | Orchestrator、Scratch、Awake（Awake on / Awake off）、Smart Buttons、Agent Action、Token Manager、Task Manager、Notification History、Dev Container |
+| モード                 | Orchestrator の Full / Saving / Off、ブラウザの Full / Secret Only / Off、Full Session、Secret container、GUI / TUI                                 |
+| モデル・トークンの用語 | Context、Effort（low / medium / high / xhigh / max）、Compact、Auto-compact、Prompt cache、Extra usage、Advisor、モデル名                           |
+| 識別子として働く設定値 | purpose（quick_text、screener、gate_checker）、コマンド ID、`settings.toml` のキーと値、イベント名（`gate.check` など）                             |
 
-英語の語と日本語の間には半角空白を入れる（「Orchestrator の指示を保留」）。括弧・句読点の隣には入れない（「（Orchestrator）」）。
+英語の語と日本語の間には半角空白を入れる（「Orchestrator の実行モード」）。括弧・句読点の隣には入れない（「（Orchestrator）」）。
 
 ### 画面に出ないもの（英語のまま）
 
@@ -101,9 +101,11 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 | Install                       | インストール                            |                                                                                                       |
 | Leader                        | リーダー                                |                                                                                                       |
 | Master                        | マスター                                |                                                                                                       |
-| Notice                        | お知らせ                                | 右下のアプリ内通知。設計文書ではアプリ内通知                                                          |
+| Notice                        | お知らせ                                | 右上のアプリ内通知。設計文書ではアプリ内通知                                                          |
+| Notice bound to a condition   | 条件の間のお知らせ                      | 条件が成り立つ間だけ出ている。閉じるボタンも時間切れもなく、履歴に残らない                            |
 | Off / On                      | オフ / オン                             | 一般のトグル。Orchestrator のモードは英語の Off                                                       |
 | Open                          | 開く                                    |                                                                                                       |
+| Operated page (browser)       | エージェントが操作中のページ            | ターン中にエージェントが操作したブラウザのページ。ターンの終わりまで人の入力を受けない                |
 | Pane                          | ペーン                                  |                                                                                                       |
 | Phone                         | スマートフォン                          |                                                                                                       |
 | Pull request                  | プルリクエスト                          |                                                                                                       |
@@ -120,6 +122,7 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 | Subscription                  | サブスクリプション                      |                                                                                                       |
 | System browser                | システムブラウザ                        | OS の既定のブラウザ。「システムブラウザで開く」                                                       |
 | Tab page                      | タブページ                              | エディタ                                                                                              |
+| Take over (browser)           | 引き継ぐ                                | エージェントが操作中のページを人が引き受ける唯一の操作。返すと戻る                                    |
 | Task                          | タスク                                  |                                                                                                       |
 | Terminal                      | ターミナル                              |                                                                                                       |
 | Trust                         | 信頼                                    |                                                                                                       |

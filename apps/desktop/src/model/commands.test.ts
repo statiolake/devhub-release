@@ -182,6 +182,10 @@ describe("the registry itself", () => {
       "orchestrator_clean_restart",
       "toggle_browser_agents",
       "toggle_browser_file_sending",
+      "toggle_terminal_agents",
+      "terminal_access_full",
+      "terminal_access_text",
+      "terminal_access_off",
       "browser_pick_element",
       "attach_container",
       "detach_container",
@@ -190,6 +194,16 @@ describe("the registry itself", () => {
       "toggle_markdown_preview",
       "open_in_builtin_browser",
       "open_in_system_browser",
+      "continue_in_terminal",
+      "continue_in_gui",
+      "toggle_direct_talk",
+      "retry_workspace",
+      "locate_workspace",
+      "toggle_keep_awake",
+      "open_developer_tools",
+      "open_help",
+      "quit",
+      "orchestrator_recheck",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });
@@ -279,8 +293,7 @@ describe("the registry itself", () => {
       "<D-e>": "show_editor",
       "<D-t>": "browser_take_over",
       e: "focus_editor",
-      B: "toggle_sidebar",
-      b: "toggle_file_tree",
+      b: "toggle_sidebar",
       "[": "terminal_scroll_mode",
       f: "add_workspace",
       A: "add_agent",
@@ -321,6 +334,90 @@ describe("the registry itself", () => {
       }
       expect(actual, platform).toEqual(expected);
     }
+  });
+
+  /**
+   * The owner's rule: a page gets every key it could want, so a key of
+   * DevHub's that is not specific to the page it is pressed in is typed
+   * after the prefix (`docs/keybindings.md` "Only the prefix",
+   * `docs/design-language.md` "Keys"). Every default without the prefix is
+   * named here with why it is the page's own; a new one fails until it is
+   * written down, and one only a page's region may carry.
+   */
+  const PAGE_REGIONS: ReadonlySet<string> = new Set([
+    "editor",
+    "terminal",
+    "agents",
+    "conversations",
+    "pageHost",
+  ]);
+  const UNPREFIXED: Readonly<Record<string, string>> = {
+    "editor <D-b> toggle_file_tree":
+      "the Editor's explorer key, as every editor has it; the file tree is the Editor page's",
+    "agents <D-_> terminal_zoom_in":
+      "the terminal page's own text size, as a terminal app's Cmd+Shift+-",
+    "agents <D-=> terminal_zoom_in":
+      "the terminal page's own text size, as a terminal app's Cmd+=",
+    "agents <D-+> terminal_zoom_in":
+      "the terminal page's own text size, as a terminal app's Cmd++",
+    "agents <D--> terminal_zoom_out":
+      "the terminal page's own text size, as a terminal app's Cmd+-",
+    "agents <D-0> terminal_zoom_reset":
+      "the terminal page's own text size, as a terminal app's Cmd+0",
+    "agents <D-)> terminal_zoom_reset":
+      "the terminal page's own text size, as a terminal app's Cmd+Shift+0",
+    "conversations <D-_> terminal_zoom_in":
+      "the conversation is drawn at the terminal's size: its own text size",
+    "conversations <D-=> terminal_zoom_in":
+      "the conversation is drawn at the terminal's size: its own text size",
+    "conversations <D-+> terminal_zoom_in":
+      "the conversation is drawn at the terminal's size: its own text size",
+    "conversations <D--> terminal_zoom_out":
+      "the conversation is drawn at the terminal's size: its own text size",
+    "conversations <D-0> terminal_zoom_reset":
+      "the conversation is drawn at the terminal's size: its own text size",
+    "conversations <D-)> terminal_zoom_reset":
+      "the conversation is drawn at the terminal's size: its own text size",
+    "terminal <D-_> terminal_zoom_in":
+      "the terminal page's own text size, as a terminal app's Cmd+Shift+-",
+    "terminal <D-=> terminal_zoom_in":
+      "the terminal page's own text size, as a terminal app's Cmd+=",
+    "terminal <D-+> terminal_zoom_in":
+      "the terminal page's own text size, as a terminal app's Cmd++",
+    "terminal <D--> terminal_zoom_out":
+      "the terminal page's own text size, as a terminal app's Cmd+-",
+    "terminal <D-0> terminal_zoom_reset":
+      "the terminal page's own text size, as a terminal app's Cmd+0",
+    "terminal <D-)> terminal_zoom_reset":
+      "the terminal page's own text size, as a terminal app's Cmd+Shift+0",
+  };
+
+  it("takes no key without the prefix but a page's own, each named with why", () => {
+    for (const platform of ["mac", "other"] as const) {
+      const seen = new Set<string>();
+      for (const binding of defaultBindings(platform)) {
+        if (binding.keys[0] === "<D-q>") continue;
+        const row = `${binding.place} ${printKeys(binding.keys)} ${binding.command}`;
+        expect(
+          PAGE_REGIONS.has(binding.place),
+          `${row}: a key without the prefix outside a page's own region is a key some page loses`,
+        ).toBe(true);
+        expect(
+          UNPREFIXED[row],
+          `${row}: not the page's own? put it after <D-q>; if it is, say why in UNPREFIXED`,
+        ).toBeDefined();
+        seen.add(row);
+      }
+      // No reason outlives its key.
+      expect([...seen].sort(), platform).toEqual(
+        Object.keys(UNPREFIXED).sort(),
+      );
+    }
+  });
+
+  it("walks Back and Forward only after the prefix", () => {
+    expect(commandById("navigate_back")?.defaultKeys).toEqual(["<D-q>,"]);
+    expect(commandById("navigate_forward")?.defaultKeys).toEqual(["<D-q>."]);
   });
 
   it("knows its own ids and nobody else's", () => {

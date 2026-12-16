@@ -13,7 +13,8 @@
  * - An empty pattern is the last one (`//e`); a line with nothing at all
  *   also keeps the last offset. No last pattern is `E35`.
  * - `editor.wrap_scan` on: a search that goes past the end continues at the start
- *   (a message says so); off: it stops there (`E385`, `E384`) and fails.
+ *   (nothing says so: the status bar counts where the match is); off: it
+ *   stops there (`E385`, `E384`) and fails.
  *   A pattern with no match at all is `E486`; one that does not compile as
  *   a JavaScript regular expression is `E383`.
  */
@@ -139,13 +140,8 @@ function searchFrom(
         target = again;
       }
     }
-    if (found.wrapped) {
-      ctx.message(
-        backwards
-          ? "上まで検索したので下に戻ります"
-          : "下まで検索したので上に戻ります",
-      );
-    }
+    // Going round says nothing: the status bar's count (`3/17`) says
+    // where the match is (`actions/highlight.ts`, `activeSearchCount`).
     at = found.match.start;
     result = { pos: target.pos, type: target.type };
   }

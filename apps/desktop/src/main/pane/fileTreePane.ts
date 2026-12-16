@@ -1,5 +1,5 @@
 /**
- * `toggle_file_tree` (`<D-q>b`): the Workspace's file tree as a pane at
+ * `toggle_file_tree` (`<D-b>` in the Editor): the Workspace's file tree as a pane at
  * the left edge of the tab on screen, full height, with the keyboard;
  * away when that tab shows it. The tab may hold anything (terminals
  * alone): the tree is a window of the Workspace's Editor on its `files`

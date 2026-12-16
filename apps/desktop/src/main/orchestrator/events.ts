@@ -839,7 +839,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 
 /**
  * The other open escalations an answer's message lists, with the rule: act
- * on one it can decide (`escalation answer`), never an irreversible one, a review or a request for a secret. Absent
+ * on one it can decide (`escalation screen ID answer`), never an irreversible one, a review or a request for a secret. Absent
  * (not computed): the general instruction alone.
  */
 /** In place of the list while the related ones are being picked. */
@@ -907,6 +907,58 @@ export function answerAbout(
 	return `(%${String(task.id)} の質問 !${String(id)}${title(question)}への答え)`;
 }
 
+/**
+ * One piece of the person's answer to escalation `id`, as they wrote it:
+ * `!12 「…」`, the text exactly as typed and uncut; a quick reply picked
+ * with other words names the option first (`!12 選択肢「すすめてよい」
+ * 補足「…」`). The one form their answer is quoted in, to a leader turn
+ * and to the main leader alike.
+ */
+export function answerQuote(id: number, piece: PersonWords): string {
+	const words =
+		piece.option === undefined || piece.option === piece.text.trim()
+			? `「${piece.text}」`
+			: `選択肢「${piece.option}」 補足「${piece.text}」`;
+	return `!${String(id)} ${words}`;
+}
+
+/**
+ * The one message the main leader is told the master's answer to
+ * escalation `id` in (`OrchestratorService.#tellAnswered`,
+ * statiolake/project-items#293): `about` — who acts on it and the
+ * screener's summary of the escalation (`Escalation.summary`), or its
+ * own title and body when there is none
+ * (`answered_summary`, `answered_unsummarized`) — then, under its own
+ * heading (`answered_words`), the master's words as they wrote them
+ * (`answerQuote`), and last what the main leader does with them
+ * (`answeredNext`). Joined here, not in a template, so no text set in
+ * `[orchestrator.texts]` can leave the answer out.
+ */
+export function leaderCopyText(
+	id: number,
+	about: string,
+	words: readonly PersonWords[],
+): string {
+	const quoted =
+		words.length === 0
+			? "(この記録に答えの言葉は残っていません)"
+			: words.map((piece) => answerQuote(id, piece)).join("\n");
+	return `${about}\n\n${injected("answered_words")}\n${quoted}\n\n${answeredNext(id)}`;
+}
+
+/**
+ * What the main leader does once it has the master's answer to escalation
+ * `id` (`answered_next`, statiolake/project-items#321): apply it to the
+ * other open escalations it settles, and write the one criterion behind
+ * it, without this case's particulars, as a 「基準: …」 line — in its own
+ * conversation, which every later leader turn starts from. The end of
+ * the one message it gets the answer in, whichever it is: the copy
+ * (`leaderCopyText`) or the delivery it carries itself.
+ */
+export function answeredNext(id: number): string {
+	return injected("answered_next", { ID: String(id) });
+}
+
 export function personMessage(
 	event: Extract<OrchestratorEvent, { type: "person.answered" }>,
 	piece: PersonWords | undefined,
@@ -915,10 +967,7 @@ export function personMessage(
 		const id = String(event.escalationId);
 		if (piece === undefined)
 			return `!${id} にマスターが回答しました (escalation show ${id})`;
-		const words =
-			piece.option === undefined || piece.option === piece.text.trim()
-				? `「${piece.text}」`
-				: `選択肢「${piece.option}」 補足「${piece.text}」`;
+		const words = answerQuote(event.escalationId, piece);
 		const pictures = picturesWords(piece.pictures);
 		const accepted =
 			event.accepted === undefined
@@ -930,7 +979,7 @@ export function personMessage(
 				: `\n前提が変わっていた (${event.premiseMoved.join("; ")}): 何も実行していない。今の状態と照らして扱い、まだ要るなら推奨付きで聞き直す`;
 		const others =
 			event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others);
-		return `!${id} ${words}${pictures}\n${answerAbout(event.task, event.escalationId, event.title)}${accepted}${moved}${others === "" ? "" : `\n${others}`}`;
+		return `${words}${pictures}\n${answerAbout(event.task, event.escalationId, event.title)}${accepted}${moved}${others === "" ? "" : `\n${others}`}`;
 	}
 }
 
@@ -974,8 +1023,7 @@ export interface WordsMessage {
  * Whether `event`'s messages (`personDeliveries`) are the person's own words
  * — an answer, an instruction, a request — rather than DevHub's account of
  * an act of theirs (a priority moved, an agent handed over): written to the
- * main leader as `person-words`, which its pane keeps shown while it hides
- * DevHub's own messages (`model/forkReports.ts`).
+ * main leader as `person-words`, which its pane labels as the master's.
  */
 export function carriesPersonWords(event: OrchestratorEvent): boolean {
 	return (

@@ -120,7 +120,10 @@ panes in several tabs).
   not change it. This is the pane's own mark and not the control focus mark (States,
   below: 2px, counted inward), which is unchanged. Only while its tab has more than one pane and the window is key: a
   lone pane shows no focus edge, and a zoomed pane does (Zoom, below).
-  Other panes are not dimmed: their carets are hollow. That is all a pane
+  Other panes are not dimmed: their carets are hollow (a hairline inside
+  the cell, in the cursor's colour), a terminal's and the Editor's alike,
+  from one answer to "this pane has the keys" (`shell/window/paneKeys.ts`:
+  the document has the focus, and it is inside the pane). That is all a pane
   without the keys says of itself; the status bar shows the focused pane's
   items.
 - **The handle** is what the pointer drags to re-lay the panes, and
@@ -147,7 +150,13 @@ panes in several tabs).
     96px of its right edge (or the handle's width plus 24, when that is
     more) and while it stays on the handle; while one of its buttons has
     keyboard focus; on the dragged pane during a drag. Not along the rest
-    of the top edge.
+    of the top edge. The same for every kind of pane, an extension's page
+    and its web frame included (the frame's script says where the pointer
+    is, which the window does not hear).
+  - **Over the page**: the handle, the card's edge, the drop mark and the
+    dimmed card are the pane's furniture over its content, at
+    `--z-chrome`, so nothing a page draws inside (a raised box, a sticky
+    heading) covers them.
   - **Motion**: width, the ground's opacity and the elevation over
     `--motion-fast` with `--ease-standard`, both ways; a pane with no mark
     gets the handle from zero width in the same place. Reduced motion: no
@@ -220,11 +229,23 @@ cells; flush it would be 150 × 45), and each pane of a 2 × 2 layout is
 gives 3.9% of the body to gaps.
 
 Default keys, after the prefix ⌘Q: `h` `j` `k` `l` go to a pane; `v` `s`
-split; `c` new tab; `x` close the top page; `z` zoom; `o` swap the
-Orchestrator's conversation and board; `[` read back through a terminal
-(Vim's keys, `v` `V` to select, `y` to copy, `q` to leave); `N` `P` move the
-tab; `b` the file tree; `,` `.` back and forward. Detach has no key yet.
-There is no "only this pane".
+split; `c` new tab; `x` close the top page; `z` zoom; `o` the next pane of
+the tab; `[` read back through a terminal (Vim's keys, `v` `V` to select,
+`y` to copy, `q` to leave); `N` `P` move the tab; `b` the Sidebar; `d`
+detach; `,` `.` back and forward. There is no "only this pane".
+
+**Keys: a page gets every key it could want.** A page (a terminal, an
+Agent, a conversation, the Editor, a browser tab, an extension's page) is a
+whole application, and a key DevHub takes from it is a key its people lose.
+So a key of DevHub's that is not specific to the page it is pressed in —
+Back and Forward, the panes, the Sidebar, the pickers — is always after the
+prefix ⌘Q, and has no second key without it. Without the prefix DevHub binds
+only a page's own keys in that page (the Editor's `⌘B` file tree and its
+Vim, a terminal's `⌘-` `⌘=` `⌘0` text size, a browser tab's `⌘[` `⌘L` `⌘R`,
+a conversation's `⌘F`), a focused control's own (a field's `⌘C`, a list's
+arrows, `⎋`), and ⌘Q itself, which no page can have. The list, each with
+its reason, is `docs/keybindings.md` "Only the prefix"; a test holds the
+defaults to it.
 
 **Bound panes.** Two panes can be bound into one unit: closing one closes
 both, they move as one and keep the adjacency they were made with, and the
@@ -285,6 +306,10 @@ completion menu and its details, a hover, a tooltip, a notice, a dialog.
   belongs to (menus, completion, hover, tooltip, notice).
   `--elevation-modal`: over the window (picker, command line, dialog). The
   ring is part of the token; a float never also has a border.
+- **`--float-width` (440)** is the width a float grows to: a dialog, the
+  completion menu's details panel. The command line's completion menu is
+  at least that wide, so a command's title and the name typed for it read
+  whole.
 - **A scrim only under a dialog**: a question that must be answered. A
   picker has none; it does not stop the person reading what is under it.
 - A question inside a conversation is not a float: it is a card in the flow,
@@ -307,11 +332,16 @@ error and the edge of a terminal that receives a broadcast.
 turn (a pane or terminal it names or opens with `pane`/`term`, a browser
 tab it drives) until the turn ends — a browser tab until the person has the
 browser — every pane showing the page has its card's edge in that Agent's
-colour (2px, outside the focus edge, which stays inside it), and the tab
-holding it a 2px line in that colour along its foot, whose description
-names the Agent (〜 が操作中). An Agent's colour is one of the group
-colours (`--group-1` … `--group-6`), chosen by its number, so it is one
-colour wherever it acts; nothing glows or pulses. One fact draws both
+colour (2px, outside the focus edge, which stays inside it) with a glow of
+that colour around it (`--space-3` of blur), and the tab holding it a 2px
+line in that colour along its foot with the same light rising from it
+inside the tab, whose description names the Agent (〜 が操作中). An
+Agent's colour is one of the group colours (`--group-1` … `--group-6`),
+chosen by its number, so it is one colour wherever it acts. The colour
+says which Agent; the glow says that an Agent acts: a tab group's line is
+flat and never glows, so the two are not taken for each other
+(statiolake/project-items#276). Nothing pulses: the glow comes and goes
+with the edge's own transition. One fact draws both
 (`AppModel.touchPage`; `PaneApp.tsx` `toucher`), for terminals, browser
 views and Editor windows alike.
 
@@ -454,6 +484,16 @@ inherits it, or the container clips it) and is square on its other sides:
 the Sidebar's float over the window's left edge, a page under its
 toolbar, a meter's fill in its track.
 
+**Rounded shapes never touch.** Two rounded shapes are either one inside
+the other with the nesting above, or apart: a rounded shape is never
+flush against another's rounded edge, side by side or one inside the
+other at padding 0. A list of rounded rows is padded (by `--space-1` in a
+menu, the inset in a card), so no row's corner meets its container's;
+two floats side by side (the completion menu and its details) stand
+`--space-1` apart; a mark inside a row (the completion's kind) is smaller
+than the row, clear of its edges. Only a ground flush to its container
+(above) shares its edge, and it takes that corner.
+
 ### Measure
 
 Prose is never set wider than `--measure` (720): a conversation's column,
@@ -479,7 +519,10 @@ Two roles, one scale.
 | `--text-caption` | 11 / 16     | A section heading, a badge, a keycap, a tooltip.                 |
 
 Line heights are tokens (`--leading-tight` 16, `--leading` 20,
-`--leading-heading` 28) so that heights land on the grid.
+`--leading-heading` 28) so that heights land on the grid. Monospace text
+is the exception: `--leading-code` is the terminal's line height
+(`terminal_line_height`, as a multiple of the font size), so a block of
+code in a page reads at the rows of the terminal and the Editor.
 
 - **Three weights, three meanings.** Regular: text. Medium: a button's
   word, a summary. Semibold: a title, a section heading, matched
@@ -545,19 +588,19 @@ other reason.
 
 ### Changes to `tokens.css`
 
-| Change     | Tokens                                                                                                                                                                                                                                                                                                                                                                                                                               | Why                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| **Delete** | `--canvas`                                                                                                                                                                                                                                                                                                                                                                                                                           | Same value and role as `--chrome`.                                                             |
-| **Delete** | `--edge`, `--edge-highlight`, `--ink-edge`                                                                                                                                                                                                                                                                                                                                                                                           | A fourth line strength with no role of its own.                                                |
-| **Delete** | `--elevation-0`…`-3`, `--elevation-1-shadow`, `--elevation-2-shadow`, `--float-shadow`, `--float-shadow-near`, `--float-shadow-far`, `--float-shadow-filter`, `--shadow-raised`, `--shadow-dialog`, `--shadow-soft`, `--shadow-mid`, `--shadow-deep`, `--material-float`, `--material-blur`, `--focus-edge`                                                                                                                          | Two elevations replace them.                                                                   |
-| **Delete** | `--radius-tag`, `--float-radius`, `--radius-row`, `--radius-control`, `--radius-panel`, `--radius-card`                                                                                                                                                                                                                                                                                                                              | Six names for three sizes.                                                                     |
-| **Delete** | `--text-micro`, `--float-header-font-size`, `--float-header-font-weight`, `--line-height-ui`                                                                                                                                                                                                                                                                                                                                         | Off the scale.                                                                                 |
-| **Delete** | `--waiting`, `--row-glyph-ink`, `--disabled-ink`, `--selection-inactive`, `--ink-selection-inactive`, `--float-band-inset`, `--float-pad-block`, `--scrim-strong`                                                                                                                                                                                                                                                                    | Aliases and one-off lengths the scale and the roles already say.                               |
-| **Delete** | The Sidebar's layout tokens (`--sidebar-row-inset`, `--sidebar-text-inset`, `--sidebar-tree-line`, `--sidebar-tree-gap`, `--sidebar-agent-*`, `--sidebar-glyph-*`, `--sidebar-row-gap`, `--sidebar-section-gap`, `--sidebar-scroll-inset`, `--sidebar-edge`, `--row-pad-block`) and both density blocks                                                                                                                              | The Sidebar's row is the one row.                                                              |
-| **Rename** | `--select-wash` → `--selection-focused`; `--inset-toolbar-height` → `--titlebar-height`                                                                                                                                                                                                                                                                                                                                              | Named for the role.                                                                            |
-| **Add**    | `--inset`, `--gutter`, `--strip-height`, `--row-height-double`, `--control-height-small`, `--statusline-height`, `--group-1` to `--group-6`, `--field`, `--field-hover`, `--field-disabled`, `--measure`, `--leading-tight`, `--leading`, `--leading-heading`, `--level-edge`, `--fill`, `--fill-hover`, `--fill-pressed`, `--elevation-float`, `--elevation-modal`, `--radius-small`, `--radius-medium`, `--radius-large`, `--bond` | What were literals in each sheet.                                                              |
-| **Change** | `--chrome` step 0.03 → 0.04; `--tertiary` 30% → 38%; `--selection` 14% → 10%; `--icon-size-small` 14 → 12; `--row-height` 26/30 → 28; `--sunken` black 11% → ink 5%; severity wash 8% → 10%                                                                                                                                                                                                                                          | The step must be seen; placeholders must be legible; selection sits between hover and pressed. |
-| **Keep**   | The anchors' derivation, the inks, the accent, the severities, the status set, the three lines, the washes, `--space-*`, the type sizes and weights, `--control-height`, `--sidebar-width`, `--scrim`, `--pinned`, `--managed-tint`, `--thumb`, `--ink-on-strong`, motion, z-index, the over-page set, the touch sizes                                                                                                               |                                                                                                |
+| Change     | Tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                | Why                                                                                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **Delete** | `--canvas`                                                                                                                                                                                                                                                                                                                                                                                                                                            | Same value and role as `--chrome`.                                                             |
+| **Delete** | `--edge`, `--edge-highlight`, `--ink-edge`                                                                                                                                                                                                                                                                                                                                                                                                            | A fourth line strength with no role of its own.                                                |
+| **Delete** | `--elevation-0`…`-3`, `--elevation-1-shadow`, `--elevation-2-shadow`, `--float-shadow`, `--float-shadow-near`, `--float-shadow-far`, `--float-shadow-filter`, `--shadow-raised`, `--shadow-dialog`, `--shadow-soft`, `--shadow-mid`, `--shadow-deep`, `--material-float`, `--material-blur`, `--focus-edge`                                                                                                                                           | Two elevations replace them.                                                                   |
+| **Delete** | `--radius-tag`, `--float-radius`, `--radius-row`, `--radius-control`, `--radius-panel`, `--radius-card`                                                                                                                                                                                                                                                                                                                                               | Six names for three sizes.                                                                     |
+| **Delete** | `--text-micro`, `--float-header-font-size`, `--float-header-font-weight`, `--line-height-ui`                                                                                                                                                                                                                                                                                                                                                          | Off the scale.                                                                                 |
+| **Delete** | `--waiting`, `--row-glyph-ink`, `--disabled-ink`, `--selection-inactive`, `--ink-selection-inactive`, `--float-band-inset`, `--float-pad-block`, `--scrim-strong`                                                                                                                                                                                                                                                                                     | Aliases and one-off lengths the scale and the roles already say.                               |
+| **Delete** | The Sidebar's layout tokens (`--sidebar-row-inset`, `--sidebar-text-inset`, `--sidebar-tree-line`, `--sidebar-tree-gap`, `--sidebar-agent-*`, `--sidebar-glyph-*`, `--sidebar-row-gap`, `--sidebar-section-gap`, `--sidebar-scroll-inset`, `--sidebar-edge`, `--row-pad-block`) and both density blocks                                                                                                                                               | The Sidebar's row is the one row.                                                              |
+| **Rename** | `--select-wash` → `--selection-focused`; `--inset-toolbar-height` → `--titlebar-height`                                                                                                                                                                                                                                                                                                                                                               | Named for the role.                                                                            |
+| **Add**    | `--inset`, `--gutter`, `--strip-height`, `--row-height-double`, `--control-height-small`, `--statusline-height`, `--group-1` to `--group-6`, `--field`, `--field-hover`, `--field-disabled`, `--measure`, `--leading-tight`, `--leading`, `--leading-heading`, `--level-edge`, `--fill`, `--fill-hover`, `--fill-pressed`, `--elevation-float`, `--elevation-modal`, `--radius-small`, `--radius-medium`, `--radius-large`, `--bond`, `--float-width` | What were literals in each sheet.                                                              |
+| **Change** | `--chrome` step 0.03 → 0.04; `--tertiary` 30% → 38%; `--selection` 14% → 10%; `--icon-size-small` 14 → 12; `--row-height` 26/30 → 28; `--sunken` black 11% → ink 5%; severity wash 8% → 10%                                                                                                                                                                                                                                                           | The step must be seen; placeholders must be legible; selection sits between hover and pressed. |
+| **Keep**   | The anchors' derivation, the inks, the accent, the severities, the status set, the three lines, the washes, `--space-*`, the type sizes and weights, `--control-height`, `--sidebar-width`, `--scrim`, `--pinned`, `--managed-tint`, `--thumb`, `--ink-on-strong`, motion, z-index, the over-page set, the touch sizes                                                                                                                                |                                                                                                |
 
 About 190 declarations become about 80.
 
@@ -672,6 +715,10 @@ beneath. The glyph and the keys are centred on the row.
   in the Sidebar.
 - With nothing open: one sentence on the label line, `--secondary` at
   `--text-small`.
+- **Compact mode's float** (the rail grown over the content) is a card
+  square on three corners: its leading side stands on the window's edge
+  and its top against the title band, so only its foot's trailing corner
+  is `--radius-large`.
 - **The Orchestrator's work** is under its row, in one column with no
   headings: each Workspace it manages as the one row, its Agents under it
   one level in, as anywhere else in the Sidebar.
@@ -761,7 +808,8 @@ DevHub puts no item of its own in the status bar.
   keys are in the Sidebar, a picker, a dialog, a menu or the bar itself, it
   keeps showing that pane's items: it is the pane that gets the keys back.
   A window that is not key shows the same items, undimmed. A window with
-  no pane shows none. Settings and the phone's page have no bar.
+  no pane shows none. Settings has no bar; on the phone's page the bar is
+  a sheet (below).
 - **What a page registers**: items, each `{ id, side, order, icon?, text or
 count, tone?, tooltip, press? }`. **The left says what the page is and
   its state; the right holds where the caret is, what the content is, and
@@ -797,7 +845,9 @@ count, tone?, tooltip, press? }`. **The left says what the page is and
   one item that shows them all: the segmented control (`mac-segmented`),
   each choice 20 tall on the items' centre line, the one in force filled,
   one press to choose another; the item's tooltip names the set and each
-  choice's says what it does. It is for two to four short words; a longer
+  choice's says what it does. Where a page shows more than one set, each
+  is led by its glyph (the kind it is about), so two sets that share a word
+  (Off) read apart. It is for two to four short words; a longer
   set is one item that opens the picker. A session's settings are not the bar's: an
   Agent's model, effort and permission mode, and how full its context is,
   are what the next message is sent with, so they stand together in the
@@ -808,8 +858,13 @@ count, tone?, tooltip, press? }`. **The left says what the page is and
   two it is chosen with, reads as arbitrary. So all of a session's
   settings are in the composer and none is in the bar; what a
   conversation registers is its view and routing switches (hide the
-  leaders' reports, hold the Orchestrator's instructions), and a
-  conversation with neither leaves the bar to the hint. A tooltip or an item's own card hangs over the item, `--space-2`
+  leaders' reports, hold the Orchestrator's instructions). What a
+  Workspace lets its Agents do with the terminals and the browser
+  (statiolake/project-items#239) is the Workspace's, one fact for all its
+  Agents, and each switch stands where its surface has the keys: a
+  terminal's page registers the terminals', a browser's page the
+  browser's, a conversation neither (#312); both list their choices the
+  most an Agent may do first (#309). A tooltip or an item's own card hangs over the item, `--space-2`
   above the bar.
 - **Short of room**, an item leaves whole, never cut in a word: the last
   of the left, then the first of the right, alternately. The first item of
@@ -857,8 +912,12 @@ goes. It is a component of the shell, not of the Editor or of a page.
   under the title bar. `--raised`, `--radius-large`, `--elevation-modal`.
   No scrim; a press outside it closes it. While it is open the pane that
   had the keys shows no focus edge.
-- **Two widths.** The list alone: 640. With a preview: 960, the list 400
-  and the preview the rest, parted by a soft divider. Never wider than
+- **Two widths.** The list alone: 640 (`--picker-width`). With a preview:
+  960 (`--picker-width-preview`), the list 400 and the preview the rest,
+  parted by a soft divider. Whether a sheet has a preview is its source's,
+  from the moment it opens: rows or sessions read later, and what a preview
+  holds, never widen or narrow it (what does not fit wraps, is cut or
+  scrolls inside). Never wider than
   the window less the gutter each side; when that leaves under 720, the
   preview is left out and it is the list alone. Between 720 and 960 the
   preview is what narrows, to 320 at 720, and never under that: where
@@ -926,12 +985,11 @@ goes. It is a component of the shell, not of the Editor or of a page.
     and a space, the candidates are that argument's. Nothing in it is
     selected until a key selects. Choosing a candidate puts it in the line
     and runs nothing.
-  - **The preview side** says what the line would run: the candidate
-    selected in the menu, else the selected history row's command, else
-    the command typed so far (its name, its English name, its usage, one
-    sentence). So the command line is the picker with a preview; where the
-    preview is left out for want of room, a candidate's description is the
-    completion menu's own details.
+  - **No preview side.** What a command is (its name, its English name,
+    its usage, what it does, its keys) is the completion menu's details
+    panel, a float beside the menu as an editor's completion docs are,
+    for the candidate selected. The line never widens for it: it is the
+    list alone, 640, whatever is typed or selected.
   - **Keys.** Down, Up, Ctrl-N and Ctrl-P go to the completion menu while
     it is open, and Tab or Return puts the selected candidate in the line.
     Ctrl-E closes the menu; then the same keys select rows of the history,
@@ -973,11 +1031,14 @@ One rule for every source (an LSP item, a command, a setting, a value), in
 the Editor and on the command line alike.
 
 - **The menu**: a float (`--elevation-float`, `--radius-medium`, padded
-  `--space-1`) of the one row at `--row-height`, `--radius-small`.
-- **The kind**: a 12 glyph in the kind's own colour (the colour the buffer
+  `--space-1` on every side) of the one row at `--row-height`,
+  `--radius-small`, so no row touches the menu's edge.
+- **The kind**: a 16 square (`--radius-small`, the kind's colour as its
+  wash) clear of the row's edges, holding a 12 glyph in the kind's own colour (the colour the buffer
   gives what the kind names: `monacoTheme.ts` `KIND_SCOPES`), in the 16
   column.
-- **The label** in the code role, matched characters emphasised.
+- **The label** in the code role, matched characters emphasised (a
+  command's title is prose: the UI role, its name after it as code, below).
 - **A short detail** (a key, a value, a type) at the row's end,
   `--text-small`, UI role, `--secondary`, up to two fifths of the row; the
   label gives way first. A detail every row would say alike is not a
@@ -989,7 +1050,11 @@ the Editor and on the command line alike.
 What a source puts in the row's right column and in the panel is the
 declaration's, never a second text:
 
-- **a command**: its first key in effect at the right; in the panel its
+- **a command**: the label is what it does (its title: 「レビュー」,
+  「Review: Open Current File」) in the UI role, then the name typed for it
+  in the code role at `--text-small`, `--secondary`, which gives way first
+  (cut at its end); matched on both. Its first key in effect at the
+  right; in the panel its
   usage as code (`commandLine.ts` `helpUsage`), then what it does, where it
   belongs and its keys (`helpMarkdown`). Every built-in command declares
   what it does (`registry.test.ts` holds none untitled);
@@ -1005,7 +1070,7 @@ The row's right column and the panel's code line are two fields
 **The details panel** is a second float `--space-1` beside the menu (to the
 left or below only where there is no room): the signature in the code role
 at `--text-small`; a soft divider; the description as the hover's Markdown.
-Each part padded `--space-2` by `--space-3`. 240 to 440 wide, as tall as its
+Each part padded `--space-2` by `--space-3`. 240 to `--float-width` (440) wide, as tall as its
 text, never shorter than the menu; no line is cut until the panel reaches
 the room there is, then it scrolls (`monaco/load.ts` `fitDetails`).
 
@@ -1044,10 +1109,24 @@ the room there is, then it scrolls (`monaco/load.ts` `fitDetails`).
 - **A notice arrives softly and leaves by itself.** It arrives as every
   float does (section 11), with no sound and no stronger motion for an
   error. It leaves after the notice time the person set, an error too:
-  nothing waits to be closed. The one that stays is a notice that shows
-  progress (a build under way, a sign-in waiting on the person): it stays
-  until what it shows ends, and then leaves. The close and Escape put any
-  notice away sooner.
+  nothing waits to be closed. The close and Escape put it away sooner.
+- **A notice bound to a condition** is the other kind: its lifetime is a
+  condition, not a time. It is there exactly while the condition holds
+  and only then, derived from the facts (`NoticeBoard.conditions`: each
+  source says its whole set, keyed by condition, whenever its facts move;
+  nothing raises or withdraws one by hand), and out of sight while what it
+  is about is on screen. It has no clock, and it is not in the notice
+  history: it is never missed, and a condition that comes and goes would
+  fill the history. The close and Escape put it away for as long as the
+  condition holds; when it holds again it is a new notice, on screen. Its
+  own button is how the person ends it, where one can. It arrives and
+  leaves as every notice does. Progress is the simple case (a Dev
+  Container build under way, a Tailscale sign-in waiting on the person); so
+  is a Workspace's browser an Agent operates:
+  「<Workspace> のブラウザをエージェントが操作しています。」 with 「開く」
+  and 「引き継ぐ」 (to the page, and the page taken over), out of sight
+  while the page is on screen, back when the person leaves it while the
+  Agent still operates it, gone at the turn's end or the take-over.
 - **Notice history** is where a missed notice is seen again and acted on,
   no more and no less. It is the bell's popover: a float under the bell
   (no arrow), a heading row with "clear all" as a quiet button, then every
@@ -1061,7 +1140,7 @@ the room there is, then it scrolls (`monaco/load.ts` `fitDetails`).
 ### Dialog and questions
 
 - **A dialog**: a question that must be answered. A float at
-  `--elevation-modal` over `--scrim`, 440 wide, padded `--space-5`. The
+  `--elevation-modal` over `--scrim`, `--float-width` (440) wide, padded `--space-5`. The
   title at `--text-title` semibold; the body in `--secondary`: the one
   consequence, nothing else (Content, below); its answers in the order
   below.
@@ -1125,8 +1204,9 @@ follows.
   Disabled is a weaker fill (`--wash`) and `--tertiary`.
   - **One primary where the keys are, and nowhere else.** The accent's
     fill is for the answer Return gives: in a dialog, in a question that
-    waits in a conversation. A notice's action, a settings row's button, a
-    toolbar's button and an empty state's button are default. A send
+    waits in a conversation, in a pane's state that takes the keys (its
+    one primary). A notice's action, a settings row's button and a
+    toolbar's button are default. A send
     button is primary only while there is something to send.
   - Every button reserves a 1px border, transparent (`--level-edge`, so
     Increase Contrast draws it), which focus turns to the accent: nothing
@@ -1173,12 +1253,15 @@ follows.
   else: no keycap, no `kbd`, no "(d)" inside or beside a button, an icon
   button, a tab or a chip. A key is told in exactly these places: the
   control's tooltip (the name, then the key in brackets, from the one fact
-  that binds it, never a literal of its own); a menu row's trailing key
+  that binds it — the bindings in effect, so a key the person rebinds is
+  the key it names — never a literal of its own); a menu row's trailing key
   column; the foot hints of a picker, the command line and a composer; the
   chord help; Settings' keyboard page; and a prompt that only the keys
   answer (the Editor's question), where the key is the answer and not a
-  button's ornament. The keycap is for those. The keys themselves work
-  wherever the control is shown.
+  button's ornament. The keycap is for those. Wherever it is told, a key
+  is written one way: the Mac's symbols on a Mac (`⌘Q b`, `⌃D`, `⎋`), the
+  names printed on the keys elsewhere (`Super+Q b`, `Ctrl+D`, `Esc`). The
+  keys themselves work wherever the control is shown.
 - **Menu**: a context menu is the system's own. A menu DevHub draws is the
   float (`--radius-medium`, padded `--space-1`) with the one row, keys at
   the row's end, groups parted by a soft divider.
@@ -1187,6 +1270,13 @@ follows.
   `--text-small` in `--secondary` (at most 320 wide), at most one button;
   centred in the room it has. In a list too small for that, the sentence
   alone on the label line.
+- **A state that cannot show what was asked** (a Workspace that cannot be
+  opened, a terminal that stopped, a page that failed) is the same shape
+  with at most two buttons: one primary, the way on, which takes the keys,
+  and one quiet answer beside it (`SurfaceAnswers`,
+  `shell/components/shell/SurfaceState.tsx`). Anything more is reached
+  where it lives: closing a Workspace that cannot be opened is its
+  Sidebar row's close, not a third button.
 
 ### Terminal pane
 
@@ -1319,6 +1409,14 @@ about.
   verify** on the Electron version in use); where that is not available
   the card keeps an 8px foot of its own ground under the view.
 - What DevHub draws over the page keeps the `--over-page-*` set.
+- **A page an Agent operates** (`docs/browser.md`, "Operated pages") takes
+  none of the person's pointer: its slot lies over it with the default
+  cursor, and draws nothing until the pointer is there. Then, at the
+  page's foot a `--space-3` from its edges, one float (the browser's note
+  on `--surface`, `--radius-large`, `--elevation-float`) says who has it
+  with 引き継ぐ, the accent's action; it fades in and out over
+  `--motion-fast` on `--ease-standard`. The toolbar keeps its accent and
+  its own 引き継ぐ.
 
 ### Settings
 
@@ -1344,9 +1442,14 @@ problem with the whole file is a strip on its severity's wash.
   check, `--status-done`. Failed: a cross, `--status-error`. Held: two
   bars, `--tertiary`. Not read yet: a dashed ring, `--tertiary`.
   Neglected: a triangle, `--status-error`. Gate: a diamond, `--secondary`.
-  Unread: a small disc, the accent. The word is `--text-small` in
-  `--secondary`, and in the state's colour for asking, failed and
-  neglected where the ground is the page's (a card, a float). The status
+  Unread: a small disc, the accent. Direct talk (直接会話中: the person
+  talks with a member past the Orchestrator, which holds its
+  instructions): a speech bubble, the accent, its word in the accent too
+  — a state the person is in must be seen wherever they look, the board,
+  the Sidebar's row and under the composer they type in
+  (statiolake/project-items#323). The word is `--text-small` in
+  `--secondary`, and in the state's colour for asking, direct talk, failed
+  and neglected where the ground is the page's (a card, a float). The status
   bar is the stated exception: there the word stays in the two inks and
   the tone is the icon's alone, because a status colour as text falls
   under 4.5:1 on the chrome's wash.
@@ -1486,6 +1589,15 @@ The same language at a finger's sizes: its bar is `--chrome` over
 rows are the one row at `--touch-target` with `--text-touch`, pressed with
 the strong wash (a touch has no hover).
 
+**The status bar is a sheet** on the phone's page (`web/StatusSheet.tsx`):
+a swipe up from the bottom edge, or the handle at the pane's foot (a grip
+on `--chrome`), opens the sheet, which lists the pane's registered items —
+the same items, from the same registry, as the window's bar — stacked, the
+left side first, each usable at a finger's size (a set of choices as the
+segmented control at `--touch-target`, a switch lit when on, a command, a
+card under its row). A finger has no tooltip, so each row says its item's
+under it in `--secondary`.
+
 ### An extension's page
 
 Section 10. A status item an extension's server contributes is the one
@@ -1509,18 +1621,14 @@ How the components make the window. Each is drawn at full size in the book.
   them by kind, or give a kind its own strip.
 - **Splits, two and three deep.** Only gaps between panes: no line, no
   shadow, no header band. Do not make a pane flush with another or with the
-  window's edge. A split never leaves a pane under 240 wide or 120 high
-  (`splitPlace`, `model/layoutTree.ts`), in this order: (1) made as asked
-  when both parts keep the minimum; (2) a split to the left or right that
-  would leave a pane under 240 wide stacks under the pane instead; (3)
-  where stacking would leave one under 120 high, the pane of the tab with
-  the most room along the asked axis is the one divided; (4) where none
-  can be, the split is refused and says why — except an open DevHub makes
-  itself (a file from a terminal, a browser beside its Agent), which is
-  then made as asked: what DevHub opens always has a place. A pane placed
-  along the tab's edge (the file tree) is never a split's target, neither
-  divided nor stacked on: a split asked from it goes to (3), among the
-  tab's other panes, then (4). A split that names its
+  window's edge. A split is made as asked, however small its panes come
+  out (`splitPlace`, `model/layoutTree.ts`), with one exception: a split
+  to the left or right that would leave a pane under 240 wide stacks under
+  the pane instead. Nothing is moved to another pane and nothing is
+  refused for want of room. A pane placed along the tab's edge (the file
+  tree) is never a split's target, neither divided nor stacked on: a split
+  asked from it is made beside the tab's pane with the most room along the
+  asked axis. A split that names its
   size (an output window of so many lines), a border dragged and a pane
   resized are their asker's own measure and keep only two cells.
 - **A zoomed pane** is the same card, grown to the body; its handle's
@@ -1761,13 +1869,13 @@ not exist yet. RM is what it becomes under reduced motion.
 
 **Notices**
 
-| Change                                              | What moves                                                                                                                                                                                                                                 | Time, curve                                              | RM            | Today                                                                  |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- | ------------- | ---------------------------------------------------------------------- |
-| A notice arrives                                    | Fades in, rising `--motion-rise`, from `--motion-scale-in`, at the stack's end                                                                                                                                                             | `--motion-base`, `--ease-enter`                          | Fade only     | Has (`styles/toast.css` `toast-in`)                                    |
-| A notice leaves, by its time or by its close button | Fades with half a rise, in place. The same motion for both: how it left is not said by motion                                                                                                                                              | `--motion-exit`, `--ease-exit`                           | Fade only     | Has (`toasts/ToastStack.tsx`, `motion.tsx` `useLingering`, `useLeave`) |
-| The stack closes up after one leaves                | The notices after it glide into its place, starting when it has gone                                                                                                                                                                       | glide 240                                                | No glide      | Has (`ToastStack.tsx`, `glide.ts`)                                     |
-| The bell's count changes                            | The number fades to the new one; from none to one the badge pops in; to none it fades                                                                                                                                                      | `--motion-fast`; the pop `--motion-slower`, `--ease-pop` | Stays; no pop | Has (`motion.tsx` `Count`; `shell.css`, the badge's pop)               |
-| An error and an info                                | The same arrival. Severity is the icon and the colour, never a different or stronger motion (no shake, no pulse). They do not differ in staying either: each leaves by its time, and only a notice that shows progress stays until it ends |                                                          |               | Has (one arrival for every level, `toast.css`)                         |
+| Change                                              | What moves                                                                                                                                                                                                                                | Time, curve                                              | RM            | Today                                                                  |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------- | ---------------------------------------------------------------------- |
+| A notice arrives                                    | Fades in, rising `--motion-rise`, from `--motion-scale-in`, at the stack's end                                                                                                                                                            | `--motion-base`, `--ease-enter`                          | Fade only     | Has (`styles/toast.css` `toast-in`)                                    |
+| A notice leaves, by its time or by its close button | Fades with half a rise, in place. The same motion for both: how it left is not said by motion                                                                                                                                             | `--motion-exit`, `--ease-exit`                           | Fade only     | Has (`toasts/ToastStack.tsx`, `motion.tsx` `useLingering`, `useLeave`) |
+| The stack closes up after one leaves                | The notices after it glide into its place, starting when it has gone                                                                                                                                                                      | glide 240                                                | No glide      | Has (`ToastStack.tsx`, `glide.ts`)                                     |
+| The bell's count changes                            | The number fades to the new one; from none to one the badge pops in; to none it fades                                                                                                                                                     | `--motion-fast`; the pop `--motion-slower`, `--ease-pop` | Stays; no pop | Has (`motion.tsx` `Count`; `shell.css`, the badge's pop)               |
+| An error and an info                                | The same arrival. Severity is the icon and the colour, never a different or stronger motion (no shake, no pulse). They do not differ in staying either: each leaves by its time; only a notice bound to a condition stays, while it holds |                                                          |               | Has (one arrival for every level, `toast.css`)                         |
 
 **Rows and lists**
 

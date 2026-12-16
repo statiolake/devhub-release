@@ -3,10 +3,11 @@
 // harness profile (`test/harness/app.mjs`), a Workspace with its terminal,
 // and a caller DevHub did not start (`--as`), which is guarded as an Agent
 // is. It splits a pane of its own, types into it, presses Return, waits
-// for the output and reads it back; runs a command to its exit status; and
-// pressing Return in the person's pane asks the person, who answers from
-// their own `devhub` — the question operable from the CLI, as every prompt
-// is — and a "deny" refuses the key. A tab it opens and nobody looks at is
+// for the output and reads it back; runs a command to its exit status.
+// Running something in a terminal asks the person, in its own pane too
+// (#272): they answer from their own `devhub` — the question operable from
+// the CLI, as every prompt is — "this pane" lets it have its pane, "once"
+// lets one command run, and a "deny" refuses the key in theirs. A tab it opens and nobody looks at is
 // called on the tab strip as its program titles it: the label is main's,
 // published with the layout, never learnt from a view.
 //
@@ -83,6 +84,28 @@ const ok = (result, what) => {
   return result.out;
 };
 
+/** The question waiting for the person, by its id, once there is one. */
+async function question(what) {
+  let asked;
+  for (let i = 0; i < 80; i++) {
+    asked = ok(await person("pane", "asks"), "pane asks");
+    if (!asked.startsWith("No question")) break;
+    await sleep(250);
+  }
+  const ask = asked.match(/^(\S+)\s/)?.[1];
+  assert.ok(ask !== undefined, `${what}: a question waiting: ${asked}`);
+  return ask;
+}
+
+/** `pending`, an act that asks the person, once they answered `word`. */
+async function allowed(pending, word, what) {
+  ok(
+    await person("pane", "answer", await question(what), word),
+    `${what}: pane answer ${word}`,
+  );
+  return ok(await pending, what);
+}
+
 /** An expression in the window's document (CDP); undefined if it threw. */
 async function inDocument(expression) {
   const targets = await (
@@ -122,6 +145,8 @@ let failed = false;
 try {
   // The Workspace, and its terminal on screen.
   ok(await devhub([paths.workspaceA]), "open the Workspace");
+  // It starts with nothing: its terminal, as the person starts one.
+  ok(await outside("pane", "tab", "new"), "pane tab new");
   ok(await outside("pane", "show", "terminal"), "pane show terminal");
   let listed;
   for (let i = 0; i < 80; i++) {
@@ -165,7 +190,13 @@ try {
   const mine = split.pane;
   assert.match(mine, /^r[a-z0-9]{8}$/, `a page id: ${JSON.stringify(split)}`);
   ok(await outside("term", "type", mine, "echo pane-$((40+2))"), "term type");
-  ok(await outside("term", "keys", mine, "<CR>"), "term keys <CR>");
+  // Return runs what was typed: asked, even in its own pane; the person
+  // lets it have the pane.
+  await allowed(
+    outside("term", "keys", mine, "<CR>"),
+    "pane",
+    "term keys <CR> in its own pane",
+  );
   ok(
     await outside("term", "wait", mine, "--text", "pane-42", "--timeout", "20"),
     "term wait --text",
@@ -173,17 +204,15 @@ try {
   const captured = ok(await outside("term", "capture", mine), "term capture");
   assert.match(captured, /pane-42/, `the output read back:\n${captured}`);
 
-  // A command to its end, and its exit status.
-  const ran = await outside(
-    "term",
-    "run",
-    "--",
-    "sh",
-    "-c",
-    "echo ran; exit 3",
+  // A command to its end, and its exit status: a new terminal given a
+  // command, asked, and let run once.
+  const ran = await allowed(
+    outside("term", "run", "--", "sh", "-c", "echo ran; exit 3"),
+    "once",
+    "term run",
   );
   assert.match(
-    ok(ran, "term run"),
+    ran,
     /^ran\n\[exit 3\]\n$/,
     `term run's output and status: ${JSON.stringify(ran.out)}`,
   );
@@ -195,14 +224,7 @@ try {
   const persons = theirs.find((id) => id !== mine);
   assert.ok(persons !== undefined, `the person's pane among ${theirs}`);
   const pressing = outside("term", "keys", persons, "<CR>");
-  let asked;
-  for (let i = 0; i < 40; i++) {
-    asked = ok(await person("pane", "asks"), "pane asks");
-    if (!asked.startsWith("No question")) break;
-    await sleep(250);
-  }
-  const ask = asked.match(/^(\S+)\s/)?.[1];
-  assert.ok(ask !== undefined, `a question waiting: ${asked}`);
+  const ask = await question("term keys <CR> in the person's pane");
   // Nobody else answers it: the outside caller may not.
   const notTheirs = await outside("pane", "answer", ask, "once");
   assert.notEqual(notTheirs.code, 0, "only the person answers");
@@ -213,8 +235,8 @@ try {
 
   // A tab nobody has looked at: its strip says what its program titles it.
   const unseen = JSON.parse(
-    ok(
-      await devhub([
+    await allowed(
+      devhub([
         "--tell",
         "--json",
         "--as",
@@ -228,6 +250,7 @@ try {
         "-c",
         "printf '\\033]2;%s\\007' never-shown-tab; exec sleep 600",
       ]),
+      "once",
       "pane tab new, not shown",
     ),
   ).pane;
@@ -327,7 +350,7 @@ try {
   }
   let agents;
   for (let i = 0; i < 80; i++) {
-    agents = ok(await person("agents"), "agents");
+    agents = ok(await person("agent", "list"), "agent list");
     if (!agents.includes("placed-one")) break;
     await sleep(250);
   }

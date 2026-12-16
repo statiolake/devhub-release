@@ -42,13 +42,13 @@ describe("the browser pane's keys", () => {
   });
 
   it("are named in a tooltip as the key that answers on this platform", () => {
-    expect(browserKeyHint("back", "mac")).toBe("Cmd+[");
-    expect(browserKeyHint("back", "other")).toBe("Alt+Left");
-    expect(browserKeyHint("forward", "other")).toBe("Alt+Right");
-    expect(browserKeyHint("reload", "mac")).toBe("Cmd+R");
+    expect(browserKeyHint("back", "mac")).toBe("⌘[");
+    expect(browserKeyHint("back", "other")).toBe("Alt+←");
+    expect(browserKeyHint("forward", "other")).toBe("Alt+→");
+    expect(browserKeyHint("reload", "mac")).toBe("⌘R");
     expect(browserKeyHint("reload", "other")).toBe("Ctrl+R");
     expect(browserKeyHint("comment", "other")).toBe("Ctrl+Shift+C");
-    expect(browserKeyHint("systemBrowser", "mac")).toBe("Shift+Cmd+O");
+    expect(browserKeyHint("systemBrowser", "mac")).toBe("⇧⌘O");
   });
 
   it("every hint is a stroke that is answered", () => {
@@ -61,7 +61,7 @@ describe("the browser pane's keys", () => {
         ),
       ).toBe("newTab");
       expect(browserKeyHint("newTab", platform)).toBe(
-        platform === "mac" ? "Cmd+T" : "Ctrl+T",
+        platform === "mac" ? "⌘T" : "Ctrl+T",
       );
     }
   });

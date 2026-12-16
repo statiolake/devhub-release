@@ -257,6 +257,10 @@ describe("earlier sessions in the Workspace's folder", () => {
     ]);
     expect(row(/^新規 Claude セッション/u)).toBeInTheDocument();
     expect(row(/^以前のセッション/u)).toHaveTextContent("読み込み中…");
+    // The preview's room is there before any session is: the sheet does
+    // not widen when the listings answer (#320).
+    const aside = () => document.querySelector(".picker-body.has-aside");
+    expect(aside()).not.toBeNull();
 
     const now = Date.now();
     await act(async () => {
@@ -289,6 +293,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     expect(
       screen.queryByRole("option", { name: /^以前のセッション/u }),
     ).toBeNull();
+    expect(aside()).not.toBeNull();
     // New rows first, then the sessions newest first across profiles.
     expect(optionNames()).toEqual([
       "新規 Claude セッション | New Claude Session",

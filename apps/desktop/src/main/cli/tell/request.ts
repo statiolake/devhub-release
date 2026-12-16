@@ -221,9 +221,9 @@ function expandTellPaths(
 						...command,
 						attachments: expandAttachments(command.attachments, cwd, home)!,
 					};
-		case "sessions":
+		case "session-list":
 		case "agent-resume":
-		case "agents":
+		case "agent-list":
 		case "agent-new":
 		case "issue-assign":
 		case "agent-wait-many":
@@ -292,20 +292,20 @@ export const STDIN_TEXT_FIELDS: {
 	sure: [],
 	skill: [],
 	"settings-check": [],
-	workspaces: [],
+	"workspace-list": [],
 	"workspace-open": [],
 	"workspace-close": [],
-	"workspace-status": [],
+	"workspace-show": [],
 	"workspace-manage": [],
-	agents: [],
-	profiles: [],
+	"agent-list": [],
+	"profile-list": [],
 	"issue-actions": [],
 	"agent-rename": [],
 	"agent-meta": [],
 	"agent-new": ["prompt"],
 	"agent-manage": [],
 	"issue-assign": ["prompt"],
-	"agent-status": [],
+	"agent-show": [],
 	"agent-wait": [],
 	"agent-wait-many": [],
 	"agent-read": [],
@@ -318,7 +318,7 @@ export const STDIN_TEXT_FIELDS: {
 	"agent-answer": ["text"],
 	"agent-stop": [],
 	"agent-restart": [],
-	sessions: [],
+	"session-list": [],
 	"session-meta": [],
 	"agent-resume": ["prompt"],
 	pane: "own",
@@ -326,16 +326,18 @@ export const STDIN_TEXT_FIELDS: {
 	term: "own",
 	"term-read": "own",
 	browser: "own",
-	commands: [],
+	"command-list": [],
 	usage: [],
 	"secrets-set": "own",
 	"secrets-list": [],
 	"file-sending": [],
+	"terminal-access": [],
 	"secrets-delete": [],
 	"extensions-list": [],
 	"extensions-update": [],
 	"extensions-forget": [],
 	"debug-keys": [],
+	perf: [],
 	"debug-cpu-profile": [],
 	"usage-tokens": [],
 	run: [],

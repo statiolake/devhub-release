@@ -61,9 +61,6 @@ function setup(
 			...more,
 		],
 	);
-	// The Workspace came into being holding nothing (`TreeLayout.empty`,
-	// as the app says of every one it makes or restores that way).
-	if (start === undefined) tree.empty(W);
 	tree.setArea(W, { cols: 100, rows: 40 });
 	return {
 		server,
@@ -80,14 +77,24 @@ function setup(
 }
 
 /** The first pane's id: one a test has just started. */
+/**
+ * The Workspace's first terminal, started as the person starts one: a
+ * Workspace starts none by itself.
+ */
 async function started(tree: TreeLayout): Promise<string> {
-	const id = await tree.ensure(W);
-	if (id === undefined) throw new Error("no terminal was started");
-	return id;
+	return tree.newTab(W, { focus: true, what: { kind: "new", of: "terminal" } });
 }
 
 describe("a Workspace's terminal laid out by DevHub", () => {
-	it("starts one shell pane at the whole area, and only once", async () => {
+	it("an empty Workspace stays empty when it is seen: nothing starts a terminal", async () => {
+		const { server, tree, layout } = setup();
+		await tree.shown(W, { cols: 100, rows: 40 });
+		expect(await tree.ensure(W)).toBeUndefined();
+		expect(server.ptys.size).toBe(0);
+		expect(layout()).toBeUndefined();
+	});
+
+	it("a terminal started in it is one shell pane at the whole area", async () => {
 		const { server, tree, layout } = setup();
 		const first = await started(tree);
 		expect(await tree.ensure(W)).toBe(first);
@@ -960,39 +967,19 @@ describe("show: a page opened where the person is", () => {
 	});
 });
 
-describe("what a Workspace starts with is the request's that opened it", () => {
-	it("a folder opened and a page there before its terminal's page is measured: the terminal and that page, as when the page comes after", async () => {
+describe("a Workspace starts with nothing", () => {
+	it("a page that comes first is alone in it, and its last pane closed leaves it empty when seen again", async () => {
 		const agents = kind("agent", { makes: true });
-		const raced = setup(undefined, undefined, [agents.port]);
-		raced.tree.opened(W);
-		// The page is there before `shown`: a reading takes it in.
-		agents.pages.set("ag-cli", { id: "ag-cli", label: "early" });
-		await raced.tree.list(W);
-		await raced.tree.shown(W, { cols: 80, rows: 24 });
-		const racedPanes = (await raced.tree.list(W))!.map((one) => [
-			one.of,
-			one.tab,
-			one.left,
-			one.active,
-		]);
-		expect(raced.server.ptys.size).toBe(1);
-
-		const later = kind("agent", { makes: true });
-		const calm = setup(undefined, undefined, [later.port]);
-		calm.tree.opened(W);
-		await calm.tree.shown(W, { cols: 80, rows: 24 });
-		later.pages.set("ag-cli", { id: "ag-cli", label: "late" });
-		await calm.tree.show(W, "agent", "ag-cli");
-		expect(
-			(await calm.tree.list(W))!.map((one) => [
-				one.of,
-				one.tab,
-				one.left,
-				one.active,
-			]),
-		).toEqual(racedPanes);
-		expect(racedPanes.map((one) => one[0])).toEqual(["terminal", "agent"]);
-		expect(new Set(racedPanes.map((one) => one[1])).size).toBe(1);
+		const { tree, server, layout } = setup(undefined, undefined, [agents.port]);
+		await tree.shown(W, { cols: 80, rows: 24 });
+		agents.pages.set("ag-cli", { id: "ag-cli", label: "Agent" });
+		const placed = await tree.show(W, "agent", "ag-cli");
+		expect((await tree.list(W))!.map((one) => one.of)).toEqual(["agent"]);
+		expect(server.ptys.size).toBe(0);
+		await tree.close(W, [placed], true);
+		await tree.shown(W, { cols: 80, rows: 24 });
+		expect(layout()).toBeUndefined();
+		expect(server.ptys.size).toBe(0);
 	});
 });
 

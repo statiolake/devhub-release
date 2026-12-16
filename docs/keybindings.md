@@ -1,7 +1,7 @@
 # Keys: one table for all of DevHub
 
-Every key DevHub interprets — a `Cmd+Q` chord, `Cmd+[` on DevHub's own
-pages, the terminal zoom, and every key of the Editor's Vim — is looked up
+Every key DevHub interprets — a `Cmd+Q` chord, the terminal zoom, and
+every key of the Editor's Vim — is looked up
 in **one table**. There is no second mechanism: the Editor's keymap, the
 chords and the history keys are rows of it, and the person changes any of
 them the same way (`model/keybindings.ts`).
@@ -90,9 +90,45 @@ pane has the keyboard (an Editor window, a terminal, an Agent, a browser
 view, an extension's page). A kind binds no key of its own for these: the
 Editor has no `<C-w>` keys, no `gt` / `gT` and no `<C-b>` by default
 (`<C-w>` in normal mode is free; its Ex commands `:sp`, `:vs`, `:tabnew`,
-`:q`, `:tabnext`… stay, the rule is about keys). A `<D-q>`
+`:q`, `:tabnext`… stay, the rule is about keys). One key is an editor's
+own and stays one: `<D-b>` in the Editor shows or hides the file tree
+(`toggle_file_tree`), as an editor's explorer key does. A `<D-q>`
 sequence typed in a terminal is main's: no key of it reaches the program
 (`<D-q><D-q>` sends the prefix).
+
+### Only the prefix
+
+**A page gets every key it could want.** A pane's page — a terminal and its
+program, an Agent, a conversation, the Editor, a browser tab, an
+extension's page — is a whole application, and a key DevHub takes without
+the prefix is a key its people lose. So a binding of DevHub's that is not
+specific to the page it is pressed in (DevHub-wide: Back, the panes, the
+Sidebar, the pickers) is **always after `<D-q>`**, and a key without the
+prefix is either the page's own or a convention the page cannot have
+anyway. Nothing DevHub-wide gets a second, unprefixed key "for
+convenience"; one place's binding may not be a prefix of another's
+(below).
+
+What DevHub binds without the prefix, every one of them, and why:
+
+| Key                                                                                                    | Where                                              | Does                                                                                     | Why it is not after the prefix                                                   |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `<D-b>`                                                                                                | the Editor                                         | the file tree (`toggle_file_tree`)                                                       | the Editor's own explorer key, as every editor's                                 |
+| `<D-->` `<D-=>` `<D-_>` `<D-+>` / `<D-0>` `<D-)>`                                                      | a terminal, the Agents, the conversations          | the terminal text smaller / larger / back (`terminal_zoom_*`)                            | that page's own text size, as a terminal app's `Cmd+-` / `Cmd+=` / `Cmd+0`       |
+| the Editor's modes (`docs/editor.md`)                                                                  | the Editor                                         | its Vim, its pickers (`<D-e>` `<D-t>` `<D-f>` `<D-s>`)                                   | the Editor page's own keys                                                       |
+| `Cmd+[` `Cmd+]`, `Cmd+L`, `Cmd+R`, `Cmd+T`, `Cmd+W`, `Cmd+Shift+N`, `Cmd+Shift+O`, `Cmd+Shift+C`, zoom | a browser tab and its pane's chrome                | the tab's own Back, address, reload, tabs, … (`model/browserKeys.ts`, `docs/browser.md`) | the browser page's own keys, as a browser's                                      |
+| `Cmd+C` `Cmd+X` `Cmd+V` `Cmd+A` `Cmd+Z`                                                                | a field of DevHub's own chrome                     | edit (`main/shell/editingCommands.ts`)                                                   | the field's own, the Mac's editing keys                                          |
+| `Cmd+F`, `F3`, `Cmd+Shift+M`, `Cmd+Return`, `Esc` / `Ctrl+C`                                           | a conversation                                     | find in it, dictate, send, stop the Agent                                                | the conversation page's own                                                      |
+| `Esc`, arrows, `Return`, `Tab`                                                                         | a picker, a dialog, a menu, the Sidebar, a popover | close, move, choose                                                                      | only while that thing has the keyboard: its own keys, never a page's             |
+| `<D-q>`                                                                                                | everywhere                                         | the prefix                                                                               | `Cmd+Q` is the Mac's Quit: no page can have it anyway (`<D-q><D-q>` sends it on) |
+
+The mouse's side buttons and the trackpad's swipe walk Back and Forward
+(`main/shell/historyKeys.ts`); they are not keys and take none from a page.
+The table's own defaults are held to this by `commands.test.ts` ("takes no
+key without the prefix but a page's own"), which names each one with its
+reason: a new unprefixed default fails until it is written there, and only
+a page's region (`editor`, `terminal`, `agents`, `conversations`,
+`pageHost`) may carry one.
 
 The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 `model/paneCommands.ts` and `defaultKeys` in `model/commands.ts`, in
@@ -114,7 +150,7 @@ The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 | `m`                                | move the pane to a tab chosen in the picker                                                                                                                                                                 | `pane move focused --choose`                                                         |
 | `<D-s>`                            | resume: the last picker closed, of any source (Go to, a list of the palette, the Editor's files and grep), with the query and the row it was closed on; a question is not resumed (closed, it was answered) | `resume_picker`                                                                      |
 | (no key)                           | move the pane to an edge of tab N; put all of tab N into the tab on screen                                                                                                                                  | `pane move focused <direction> --tab N`; `pane tab join N <direction> [--of <pane>]` |
-| `b`                                | the file tree at the left edge of the tab, or away                                                                                                                                                          | `toggle_file_tree`                                                                   |
+| `b`                                | fold the Sidebar to its rail, or open it again                                                                                                                                                              | `toggle_sidebar`                                                                     |
 | `d`                                | what was opened over the pane goes to a pane of its own, right                                                                                                                                              | `detach_page`                                                                        |
 | `D`                                | put the newest alert away                                                                                                                                                                                   | `dismiss_alert`                                                                      |
 | `[`                                | read back through the focused terminal and copy from it (below)                                                                                                                                             | `terminal_scroll_mode`                                                               |
@@ -207,25 +243,31 @@ No old key is kept beside its new one.
 | `wx`                          | `<D-x>`                                                     | swap                                              |
 | `wr` / `wR`                   | `<D-o>` / `<M-o>`                                           | rotate                                            |
 | `w1`–`w9`                     | none: `w`, the chooser                                      | the tab of that number                            |
-| `h` / `l`                     | `,` / `.`                                                   | Back / Forward (`<D-[>` `<D-]>` stay)             |
+| `h` / `l`                     | `,` / `.`                                                   | Back / Forward                                    |
 | `N` / `P`                     | move the tab right / left                                   | `pane tab move next`, `pane tab move prev`        |
 | `]` / `[`                     | `<D-]>` / `<D-[>` alone                                     | next / previous Agent (they had both)             |
 | `,`                           | `r`                                                         | rename                                            |
 | `r`                           | `<D-r>`                                                     | refresh branches, pull requests and issues        |
-| `b`                           | `B`                                                         | fold the Sidebar to a rail                        |
-| `<C-b>` (Editor, normal mode) | `b`                                                         | the file tree, now from any pane                  |
+| `<C-b>` (Editor, normal mode) | none: `<D-b>` in the Editor, no prefix                      | the file tree                                     |
 | `c`                           | `A`                                                         | a new Agent in this Workspace                     |
 | `J`                           | `<D-S-j>`                                                   | Scratch and back                                  |
 | `T`                           | `<D-S-t>`                                                   | reopen what was closed                            |
 | `m`                           | `<D-m>`                                                     | the notification history                          |
 | `o`                           | none: `h` / `l`                                             | between the Orchestrator's conversation and board |
 
+Without the prefix, gone (the page has them back):
+
+| Was (no prefix)                                                                                 | Now                 | What           |
+| ----------------------------------------------------------------------------------------------- | ------------------- | -------------- |
+| `<D-[>` / `<D-]>` (the window's ground, the Sidebar, the Agents, the conversations, a terminal) | `<D-q>,` / `<D-q>.` | Back / Forward |
+| `<M-Left>` / `<M-Right>` off the Mac (the same, but a terminal)                                 | `<D-q>,` / `<D-q>.` | Back / Forward |
+
 In the Editor's normal mode, gone with no key in their place (the prefix
 keys above do the same for every pane; each is still an entry a
 `[[keybindings]]` row can name, `action:splitVertically` …): every key
 that begins with `<C-w>` (Vim's window keys, `<C-w>]` and `<C-w>d`
 among them, and their control forms), `gt`, `gT`, and `<C-b>` (the file
-tree: `<D-q>b`, from any pane of any tab). The Editor's `:sp` and `:vs`
+tree: `<D-b>` in the Editor). The Editor's `:sp` and `:vs`
 open below and to the right, as `s` and `v` do. The diagnostics at the cursor,
 which `<C-w>d` showed, are `:diagnostic` (the Editor's menu runs it).
 
@@ -509,7 +551,10 @@ key it was. The rest follows from two facts, each in one place:
 - **One table** names every command, wherever the line is: DevHub's that
   would do something now (`new_workspace`; a page's `show_page:<owner/repo>`,
   which opens it as a pane; an extension's `ext:<owner/repo>:<id>` and its
-  `extension_info:` and `extension_log:`; yours, `user:<id>`; a task entry
+  `extension_info:` and `extension_log:`, and for an extension the settings
+  name that does not run (not installed at its version, not allowed,
+  damaged) its `extension_info:` reading why, which says so with the way to
+  Settings ▸ Extensions; yours, `user:<id>`; a task entry
   on the task in view, `task:<owner/repo>:<id>`; each with the keys in
   effect in its title, `model/commandLineEntries.ts`), and the Editor's (its
   ex commands and the enabled extensions' `:Name`, declared
@@ -542,7 +587,9 @@ key it was. The rest follows from two facts, each in one place:
   widget, `page/completion.ts`, drawn by the same rules as in a buffer)
   over the line's language features (`lineFeatures.ts`), which answer from
   the one table (`lineCompletion.ts`, `complete`): a command's name, or what
-  its signatures expect at the caret. Past the name of a command that reads
+  its signatures expect at the caret. A command's row reads its title
+  (「レビュー」), then its name (`show_page:statiolake/review-relay`), and
+  is matched on both. Past the name of a command that reads
   its own line, that command's own completion answers (the Editor's:
   `cmdlineComplete.ts`, files, buffers, settings, an extension's words;
   with no Editor, nothing).

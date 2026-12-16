@@ -3,12 +3,14 @@ import {
   CMD_DEFAULT_EVERY_MS,
   GateConditionError,
   changeWords,
+  commandRunWords,
   conditionUrls,
   conditionFrom,
   conditionShort,
   conditionWords,
   isPerson,
   itemConditionMet,
+  lastErrorLine,
   parseGateCondition,
   parseSatisfier,
   satisfierFrom,
@@ -266,5 +268,41 @@ describe("a gate's conditions (task gate new --until)", () => {
     ).toEqual(["https://slack.com/archives/C1/p2"]);
     expect(conditionUrls(condition("cmd:'make check'"))).toEqual([]);
     expect(conditionUrls(condition("time:2026-11-20T09:00"))).toEqual([]);
+  });
+});
+
+describe("why a cmd: condition's run did not meet its gate (statiolake/project-items#315)", () => {
+  it("tells a command not found from another exit, a run past its time and one that never ran", () => {
+    expect(
+      commandRunWords({ kind: "exited", code: 0, stderr: "" }),
+    ).toBeUndefined();
+    expect(
+      commandRunWords({
+        kind: "exited",
+        code: 127,
+        stderr: "sh: 1: gh: not found",
+      }),
+    ).toBe("コマンドが見つからない (終了コード 127)「sh: 1: gh: not found」");
+    expect(commandRunWords({ kind: "exited", code: 126, stderr: "" })).toBe(
+      "コマンドを実行できない (終了コード 126)",
+    );
+    expect(commandRunWords({ kind: "exited", code: 1, stderr: "" })).toBe(
+      "終了コード 1",
+    );
+    expect(commandRunWords({ kind: "timed_out" })).toBe(
+      "60 秒で終わらず止めた",
+    );
+    expect(
+      commandRunWords({
+        kind: "not_run",
+        reason: "シグナル SIGKILL で止まった",
+      }),
+    ).toBe("実行できなかった (シグナル SIGKILL で止まった)");
+  });
+
+  it("keeps the last line a command wrote to stderr, cut short", () => {
+    expect(lastErrorLine("first\n  last line  \n\n")).toBe("last line");
+    expect(lastErrorLine("")).toBe("");
+    expect(lastErrorLine("x".repeat(300))).toHaveLength(200);
   });
 });

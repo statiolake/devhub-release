@@ -3949,6 +3949,11 @@ UI services and UI state.
   (default) runs `argv` in the folder; `in: "toolchain"` with a container
   runs it as `docker exec -it -u … -w <folder> <id> argv…`
   (`containerRunWindow`), without one is the machine. Never a shell string.
+- **Which Workspaces.** `workspaces.list/get`, `onOpen`'s Workspace and a
+  Workspace's storage are every open Workspace whose hosts run, Scratch
+  and the Orchestrator row's included (`AppController.extensionWorkspaces`):
+  a page opens in their trees, so a Workspace an extension is told of is
+  one it can ask about.
 - **Places.** For a `toolchain` part, `ui.active.file`, the Workspace's
   `folder` and the entries of `workspaces.list/get` are named by the
   container's `PathMap`; a Workspace or file outside every mount is left out
@@ -4014,9 +4019,16 @@ Agents, links and the Editor's open.
   (`MainServiceParams`): the Workspaces the caller may reach with Agents. A
   host part's is its own Workspace; a `ui` part's are the Workspaces it has
   a page open in (`BrokerPages.workspacesOf`).
-- **`agents.beside(workspace)`** answers the Agent on screen in that
-  Workspace (`agentBesideIn`, the same the review's send uses), or none; the
-  Workspace must be in `reach`. **`agents.send(agent, text)`** queues the
+- **`agents.beside(workspace)`** answers the Agent beside that Workspace's
+  pages (`AppModel.agentBeside`, the same the review's send uses): the
+  Agent with the keys when it is that Workspace's, else the one of it last
+  with the keys (the page asking is what has the keys while the person acts
+  in it), else its only Agent; or none. The Workspace must be in `reach`.
+- **`agents.list(workspace)`** answers every Agent of that Workspace, in
+  the Sidebar's order, `{ id, name }` each (`ui.read`, `reach` as for
+  `beside`): what a page offers the person to choose a send's Agent from,
+  `beside`'s chosen first. A page keeps the person's choice itself (its
+  Workspace storage) and sends to it while it is in the list. **`agents.send(agent, text)`** queues the
   text as the master's words (`queueInjection`, no review sheet: the
   extension's own send is the decision, as `devhub --tell`'s), waking an idle
   Agent and waiting for a busy one's turn. It is refused unless the Agent
@@ -4553,9 +4565,10 @@ DevHub prepends a frame script to each HTML file. It:
   renderer), an image is its alt text, only code is monospace; `text` and
   `badge` take the `tone` roles; `progress` is a `progressbar` (a slide
   when `value` is absent, still under reduced motion); `kbd` draws each key
-  of `keys` as a keycap with `keyLabels` (`keyLabel.ts`: `<C-d>` is
-  `Ctrl+D`, `<CR>` `Enter`), which a toolbar's and a form button's key hint
-  use too.
+  of `keys` as a keycap, written as every key DevHub shows is
+  (`displayKeys`, `model/keyNotation.ts`: `<C-d>` is `⌃D` on the Mac and
+  `Ctrl+D` off it, `<CR>` `↩` and `Enter`), which a toolbar's and a form
+  button's tooltip use too.
 - **Changed seams.** `PAGE_FILTER_INPUT` is `PAGE_INPUT` (`List.tsx`);
   `PageEffect` gains `field`; `PageSurface` pages gain `pressField`,
   `typeField`, `leaveField`, `clickTableRow` and `sortTable`.
@@ -4801,11 +4814,16 @@ Web frames, as "Web frames" above says, with these facts settled:
   (`WebFramesBridge.register`, `CHANNELS.frameRegister`) before its
   iframe loads; main asks only that page (`frameRead`, answered by
   `frameAnswer` from that page alone; 45 s, then an error), and an unknown
-  token is a 404; a token unregistered (or its page gone) has what its
+  token is a 404 saying the frame is closed and to open the page again
+  (`FRAME_GONE`); a token unregistered (or its page gone) has what its
   origin stored cleared (`session.clearStorageData({ origin })`), as no
   frame will have that origin again. `EditorBridge.frames` and `PageHostBridge.frames`
   (`preload/bridge.ts`, `webFramesBridge`); `PageSurface.useFrames(bridge)`
-  answers main's reads. Every answer, a refusal too, carries `frameCsp`:
+  answers main's reads. Main asks the document, which holds a surface per
+  Workspace: the tokens are the document's, and one listener per bridge
+  hands each read to the surface whose frame it is — never one answer per
+  surface, where another Workspace's surface said the frame was gone
+  before its own read the file (statiolake/project-items#322). Every answer, a refusal too, carries `frameCsp`:
   `default-src 'none'`, scripts, styles, images, fonts and media from the
   frame's own token (plus inline, `wasm-unsafe-eval`, and `data:`/`blob:`
   images and media), **`connect-src` its own token** (a visualizer fetches
@@ -4837,6 +4855,11 @@ Web frames, as "Web frames" above says, with these facts settled:
   (`PageSurface.onLeaveFrame`). Every other key the
   page would see is the frame's while it has the focus (main's chords were
   not checked with a frame focused).
+- **The pointer** (`Frame.tsx`): the window around a frame hears no
+  pointer over it, so the frame script sends `{ kind: "pointer", x, y }`
+  on each move and the view says it as a `pointermove` over the iframe's
+  element, in the window's coordinates: a pane's handle opens over a
+  frame as over any page.
 - **A file that could not be had** is said over the frame ("This frame
   could not be read: …"), the broker's reason.
 - **What the frame's scripts left unhandled** is said over the frame

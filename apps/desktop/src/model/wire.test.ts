@@ -106,6 +106,7 @@ function workspace(
     terminalLabels: {},
     paneTree: { kind: "content" },
     paneTerminals: [],
+    touches: {},
   } as unknown as WorkspaceSnapshot;
 }
 

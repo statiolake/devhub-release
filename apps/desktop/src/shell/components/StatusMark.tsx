@@ -18,6 +18,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { AgentStatus } from "../../ipc/appShell";
 import type { OrchestratorBoardWire, TaskWire } from "../../ipc/contract";
 import type { WorkState } from "../../model/conversation";
+import { DIRECT_TALK_STATE } from "../../model/directTalk";
 import type { TaskStateKind } from "../../model/taskState";
 import { motionMs } from "../motion";
 
@@ -57,7 +58,7 @@ export const STATUSES: Readonly<
   neglected: { shape: "triangle", word: "放置" },
   gate: { shape: "diamond", word: "ゲート" },
   unread: { shape: "dot", word: "未読" },
-  direct: { shape: "bubble", word: "直接対話中" },
+  direct: { shape: "bubble", word: DIRECT_TALK_STATE },
   checking: { shape: "ring-dot", word: "確認中" },
   denied: { shape: "slash", word: "拒否" },
   interrupted: { shape: "square", word: "中断" },

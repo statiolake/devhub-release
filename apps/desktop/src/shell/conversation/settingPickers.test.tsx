@@ -527,3 +527,56 @@ describe("the defaults for new sessions", () => {
     ).toMatch(/\[agents\.codex\]/);
   });
 });
+
+describe("the profile picker (statiolake/project-items#318)", () => {
+  const choices = [
+    {
+      id: "claude",
+      label: "Claude",
+      current: true,
+      description: "ふだんの仕事",
+      left: "5h 残り 40%",
+    },
+    { id: "claude-work", label: "Claude (仕事)", current: false },
+  ];
+
+  it("lists the profiles of the Agent's CLI with what each is for and has left, and switches on a choice", async () => {
+    const profileChoices = vi.fn(() => Promise.resolve(choices));
+    const switchProfile = vi.fn(() => Promise.resolve());
+    draw(
+      withSession({
+        ...EMPTY_SESSION,
+        model: { current: "large", choices: MODELS },
+      }),
+      fakeActions({ profileChoices, switchProfile }),
+    );
+    await waitFor(() => expect(picked("プロファイル")).toBe("Claude"));
+    const rows = openSetting("プロファイル");
+    expect(rows.map((row) => row.getAttribute("data-lines"))).toEqual([
+      "2",
+      "2",
+    ]);
+    expect(rows[0]!.querySelector(".mac-list-subtitle")!.textContent).toBe(
+      "ふだんの仕事 — 5h 残り 40%",
+    );
+    expect(rows[1]!.querySelector(".mac-list-subtitle")!.textContent).toBe(
+      "残りは未取得",
+    );
+    fireEvent.click(rows[1]!);
+    expect(switchProfile).toHaveBeenCalledWith("claude-work");
+  });
+
+  it("is not shown with no other profile of the CLI to switch to", async () => {
+    const profileChoices = vi.fn(() => Promise.resolve([choices[0]!]));
+    draw(
+      withSession({
+        ...EMPTY_SESSION,
+        model: { current: "large", choices: MODELS },
+      }),
+      fakeActions({ profileChoices }),
+    );
+    await waitFor(() => expect(profileChoices).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole("combobox", { name: "プロファイル" })).toBeNull();
+  });
+});

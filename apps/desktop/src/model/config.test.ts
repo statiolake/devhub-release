@@ -677,8 +677,8 @@ kind = "codex"
         "[claude]",
         `accounts = ["${ORCHESTRATOR_LAUNCH_ID}", "claude-b"]`,
         "[orchestrator.purposes]",
-        `solver = ["${ORCHESTRATOR_LAUNCH_ID}"]`,
-        `chore = ["${ORCHESTRATOR_LAUNCH_ID}", "claude-b"]`,
+        `quick_text = ["${ORCHESTRATOR_LAUNCH_ID}"]`,
+        `gate_checker = ["${ORCHESTRATOR_LAUNCH_ID}", "claude-b"]`,
         "[[agent_profiles]]",
         `id = "${ORCHESTRATOR_LAUNCH_ID}"`,
         'display_name = "Mine"',
@@ -698,7 +698,7 @@ kind = "codex"
     ]);
     const running = withoutReservedProfile(config);
     expect(running.setAside?.profile.display_name).toBe("Mine");
-    expect(running.setAside?.purposes).toEqual(["chore", "solver"]);
+    expect(running.setAside?.purposes).toEqual(["quick_text", "gate_checker"]);
     expect(running.setAside?.account).toBe(true);
     expect(
       reservedProfileProblem({
@@ -707,7 +707,7 @@ kind = "codex"
         account: running.setAside!.account,
       }),
     ).toContain(
-      "プロファイル Mine は使われていません: 「devhub-orchestrator」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。 [orchestrator.purposes] (chore, solver) and [claude] accounts からも除外します。 settings.toml で別の ID を付けてください。ほかの設定は有効です。",
+      "プロファイル Mine は使われていません: 「devhub-orchestrator」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。 [orchestrator.purposes] (quick_text, gate_checker) and [claude] accounts からも除外します。 settings.toml で別の ID を付けてください。ほかの設定は有効です。",
     );
     expect(
       reservedProfileProblem({
@@ -721,7 +721,7 @@ kind = "codex"
     ]);
     expect(running.config.claude.accounts).toEqual(["claude-b"]);
     expect(running.config.orchestrator.purposes).toEqual({
-      chore: ["claude-b"],
+      gate_checker: ["claude-b"],
     });
     expect(running.config.appearance.terminalFontSize).toBe(15);
     // Without one, the settings are the same object.
@@ -887,6 +887,24 @@ kind = "codex"
           parseConfig(
             'version = 1\n[terminal]\nremote_clipboard_read = "no"\n',
           ),
+        ),
+      ).toBe("invalid_type");
+    });
+  });
+
+  describe("terminal.agent_access", () => {
+    it("is Text only unless the file says otherwise, and is written back", () => {
+      expect(defaultConfig().terminal.agentAccess).toBe("text");
+      expect(parseConfig(MINIMAL).terminal.agentAccess).toBe("text");
+      const full = parseConfig(
+        'version = 1\n[terminal]\nagent_access = "full"\n',
+      );
+      expect(full.terminal.agentAccess).toBe("full");
+      expect(configToToml(full)).toContain('agent_access = "full"');
+      expect(parseConfig(configToToml(full)).terminal.agentAccess).toBe("full");
+      expect(
+        codeOf(() =>
+          parseConfig('version = 1\n[terminal]\nagent_access = "run"\n'),
         ),
       ).toBe("invalid_type");
     });

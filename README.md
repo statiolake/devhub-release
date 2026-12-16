@@ -237,13 +237,13 @@ reader, `external`. Inside DevHub `--as` is refused: the caller is its agent.
 ```sh
 devhub --tell skill                                   # the /devhub SKILL.md, for agents DevHub did not start
 devhub --tell skill --orchestrator                    # the /devhub-orchestrator SKILL.md (writing make-progress), for an orchestrator DevHub did not start
-devhub --tell workspaces                              # open workspaces: id, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
-devhub --tell workspace status W                      # one workspace's Issue (lanes), PR (draft, review decision), unresolved conversations, CI counts, as of when (--json: under "github", null when unknown)
+devhub --tell workspace list                          # open workspaces: id, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
+devhub --tell workspace show W                        # one workspace's Issue (lanes), PR (draft, review decision), unresolved conversations, CI counts, as of when (--json: under "github", null when unknown)
 devhub --tell workspace open ~/src/app [--worktree BRANCH]   # Cmd+Q f; --worktree: BRANCH's worktree, made from origin's default if need be (no Issue needed: docs/orchestrator.md, "Work with no Issue yet")
 devhub --tell workspace close W [--worktree keep|remove] [--agents stop] [--terminals close] [--discard-unsaved]   # Close Workspace; each question the window would ask is a required flag when it applies
-devhub --tell profiles                                # agent profiles: id, name, kind, --gui/--tui, the window's default, available (and why not)
-devhub --tell agents [--workspace W] [--meta K=V]...  # id, name, kind, status and for how long, open requests, unread, context, meta
-devhub --tell agent status A                          # one agent in detail (--json: a stable schema)
+devhub --tell profile list                            # agent profiles: id, name, kind, --gui/--tui, the window's default, available (and why not)
+devhub --tell agent list [--workspace W] [--meta K=V]... # id, name, kind, status and for how long, open requests, unread, context, meta
+devhub --tell agent show A                            # one agent in detail (--json: a stable schema)
 devhub --tell agent new --workspace W --profile P --gui|--tui --managed|--unmanaged [--name N] [--prompt TEXT|-] [--meta K=V]... [--task T]   # Cmd+Q c
 devhub --tell agent manage A                          # under the orchestrator's management, for good
 devhub --tell status %T|ITEM|A                    # one subject's whole state: a task, an item (owner/repo#N, URL) or an agent (--json)
@@ -266,10 +266,11 @@ devhub --tell agent answer A REQUEST --q 1 --option N... [--text T] --q 2 ...   
 devhub --tell agent wait A [--until idle|waiting|any] [--timeout S]
 devhub --tell agent wait --any|--all [A...] [--workspace W] [--until ...] [--timeout S]
 devhub --tell agent stop A | agent restart A          # Stop Agent, Restart Session (no sheet: the command is the decision)
-devhub --tell sessions [--workspace W | --all] [--profile P] [--limit N] [--meta K=V]...   # earlier sessions, as the agent picker lists them, with their meta, folder and whether it is open (W: a workspace as everywhere, or the path of a folder that is not open; --all: every folder's, newest first)
+devhub --tell agent restart A --profile P             # switch A to another profile of its CLI: same session and pane
+devhub --tell session list [--workspace W | --all] [--profile P] [--limit N] [--meta K=V]... # earlier sessions, as the agent picker lists them, with their meta, folder and whether it is open (W: a workspace as everywhere, or the path of a folder that is not open; --all: every folder's, newest first)
 devhub --tell session meta SESSION [set KEY VALUE | unset KEY]   # a stopped session's own key/value pairs
 devhub --tell agent resume SESSION [--workspace W] [--profile P] [--name N]   # one of them, in a new GUI agent (its meta and name given back), in its own folder: opened unfocused if closed, a gone worktree checked out again
-devhub --tell commands | run <command-id>             # the command line
+devhub --tell command list | run <command-id>         # the command line
 devhub --tell focus A|W | notify TEXT
 devhub --tell usage [--json]                          # each CLI's plan limits as the Sidebar shows them: per window % and reset, or no plan limits; last read and why not since (never reads itself)
 devhub --tell usage --by agent|task|workspace|role|model [--since window|today|week|7d|12h|DATE] [--until DATE] [--cache raw|weighted] [--json]   # who used how many tokens, from the transcripts: raw, or weighted by list price with the hit rate and an estimated cost
@@ -319,15 +320,15 @@ assign`: `--branch|--root`, `--profile`, `--gui|--tui`,
 called by agents, and what an agent gets must not move with the person's
 settings or with which item is listed first. A call missing one does
 nothing and names each missing flag with its values, from the same data
-as `profiles` and `issue actions` (`--profile is required: claude, codex
-(see devhub --tell profiles)`). `agent resume` opens the session where it
+as `profile list` and `issue actions` (`--profile is required: claude, codex
+(see devhub --tell profile list)`). `agent resume` opens the session where it
 ran (its folder, or its worktree), so it needs `--profile` only when two
 profiles run that session's CLI, and is always GUI. `workspace open` opens
 the path, or with `--worktree` that branch's worktree: no setting is read.
 The defaults left are fixed numbers (`agent read --last 20`, `agent wait
---timeout 300`, `sessions --limit 20`) and the caller's own workspace for
-`sessions` and `agent resume` (`agent resume` then looks through every
-folder's, as `sessions --all`; when more than one clone could check a gone
+--timeout 300`, `session list --limit 20`) and the caller's own workspace for
+`session list` and `agent resume` (`agent resume` then looks through every
+folder's, as `session list --all`; when more than one clone could check a gone
 worktree out again it opens nothing and lists them for `--workspace`). The
 window keeps its settings-based defaults.
 
@@ -372,7 +373,7 @@ orchestrator is told at once to adopt it — bind it to a task, or make one
 (`person.manage_agent`). The flag
 is a field of the agent, kept in `state.json` and under its CLI session in
 `session-meta.json` like its metadata, so a restart or a resume keeps it.
-`agents`, `agent status` and `sessions` say `managed`, and the Agent row
+`agent list`, `agent show` and `session list` say `managed`, and the Agent row
 wears a pale wash of the orchestrator's accent (its tooltip says "Managed by
 the orchestrator").
 
@@ -393,14 +394,14 @@ orchestrator's work in the Sidebar").
 `issue assign`, keep an agent's own pairs — `role=reviewer`, `ticket=123`,
 `parent=<agent id>` — with it in `state.json` across restarts. A key is a
 letter and up to 31 of `A-Z a-z 0-9 _ . -`, a value one line of up to 256
-characters, 32 pairs an agent. They are in `agents --json` / `agent status
---json`, filter `agents --meta`, and show quietly in the Agent row's tooltip.
+characters, 32 pairs an agent. They are in `agent list --json` / `agent show
+--json`, filter `agent list --meta`, and show quietly in the Agent row's tooltip.
 They outlive the agent: whenever they change, and when it is closed, DevHub
 writes them (and the agent's name) down under its CLI session in
 `session-meta.json` beside `state.json` (versioned, replaced whole by a
 rename; the 500 most recently changed sessions, each forgotten after 180
-days untouched). `sessions --meta K=V` finds past sessions by them,
-`sessions --json` lists each session's `meta` (and `liveAgentId`, the agent
+days untouched). `session list --meta K=V` finds past sessions by them,
+`session list --json` lists each session's `meta` (and `liveAgentId`, the agent
 running it now), `session meta SESSION [set | unset]` tags a stopped one, and
 `agent resume` — or the window's resume picker, Reopen Closed, `/resume` —
 gives the new agent the session's pairs and given name back.
@@ -451,12 +452,12 @@ every assigned item to closed, never do hands-on work (the member agents
 read logs and fix), hand each delivered line to a background fork subagent
 and return, keep the invariant, one task per piece of work, one question
 per escalation, and DevHub's conventions. See
-[`docs/orchestrator.md`](docs/orchestrator.md). `agent status` gives one agent's
+[`docs/orchestrator.md`](docs/orchestrator.md). `agent show` gives one agent's
 state in one call: kind, profile, workspace, status and since when (as DevHub
 saw it), the turn, last activity, open questions and permission prompts
 (these as "answer in DevHub" only), entries the caller has not read and the
 cursor, context use, the prompt cache, and why it exited or broke;
-`agents --json` carries the same as each row's `state`. `agent wait --any`
+`agent list --json` carries the same as each row's `state`. `agent wait --any`
 returns as soon as one of the agents (by default every GUI agent but the
 caller, or those of `--workspace`) has something the caller has not read: its
 turn over with output after the caller's last `agent read`, or a request not
@@ -470,7 +471,7 @@ waits until every one is in the state (terminal agents too). `agent stop` and
 the menu's Restart Session: the window's confirmation is not shown — a busy
 agent's turn stops, and an open terminal goes to the editor, the sheet's
 first choice — but what the window refuses is refused, and an agent cannot
-stop or restart itself. `sessions` lists what the agent picker offers to
+stop or restart itself. `session list` lists what the agent picker offers to
 resume (id, profile, when, title or agent name, branch or worktree), and
 `agent resume` goes on with one the picker's way: here, or in its own
 worktree, opened or checked out again.
@@ -579,6 +580,11 @@ mac_option_is_meta = false  # macOS Option in DevHub's terminals: false types th
 remote_clipboard_read = true  # programs on SSH hosts may read this Mac's clipboard
                             # (pbpaste, xclip -o, tmux's paste there); false
                             # refuses them, copies still arrive. docs/clipboard.md.
+agent_access = "text"        # what Agents may do with a Workspace's terminals:
+                            # "off" (write nothing), "text" (type; running asks
+                            # you) or "full" (type and run). Each Workspace
+                            # changes its own in the status bar, for this run.
+                            # docs/terminal-permission.md.
 
 [scratch]
 daily = "~/junk/YYYYMMDD"   # today's Scratch folder, in the date-source tokens

@@ -34,12 +34,12 @@
  *
  * # Its contract with main
  *
- * - **reads**: the snapshot (the running Agents, the selection, each Agent's
- *   `failure` and `injection`, where the Smart Buttons were dragged), the
- *   appearance (the terminal's font and theme), the repository status and the
- *   agent actions (what the Smart Buttons offer), and the command line.
- * - **is pushed**: `snapshotChanged`, `appearanceChanged`, `themeChanged`,
- *   `repositoryStatusChanged`, `agentActionsChanged`.
+ * - **reads**, from the document's Model (`model/documentModel.ts`), what
+ *   each pane draws of it: the running Agents, the selection, each Agent's
+ *   `failure` and `injection`, where the Smart Buttons were dragged
+ *   (`AgentPane.tsx`), the appearance (the terminal's font and theme), the
+ *   repository status and the agent actions (what the Smart Buttons offer),
+ *   and the command line.
  * - **asks**: the terminal channels (`ipc/terminal.ts`), `dispatch`,
  *   `runAgentAction`, `openModal` (an injection to review), `writeClipboard` (OSC 52,
  *   which cannot go through `navigator.clipboard` because that is gated on the
@@ -51,33 +51,36 @@
  */
 
 import type { AgentPresentationWire } from "../../ipc/appShell";
-import { AgentsProvider } from "./AgentsContext";
-import { useAgents } from "./AgentsContext";
+import { AgentsProvider, useAgentsPart } from "./AgentsContext";
+import { useModel } from "../model/documentModel";
 import { AgentPane } from "./AgentPane";
 import { AgentsDevhubLinks } from "./devhubLinks";
-import { OrchestratorBoard, OrchestratorStart } from "./OrchestratorScreen";
+import { OrchestratorStart } from "./OrchestratorScreen";
+import { HeldBoard } from "./HeldBoard";
 import "./orchestrator.css";
 
-export function AgentsApp() {
+export function AgentsApp({ shown }: { readonly shown: boolean }) {
   return (
     <AgentsProvider>
       <AgentsDevhubLinks>
-        <Panes presentation="tui" />
+        <Panes presentation="tui" shown={shown} />
       </AgentsDevhubLinks>
     </AgentsProvider>
   );
 }
 
 /** The GUI Agents' page: their conversations. */
-export function ConversationsApp() {
+export function ConversationsApp({ shown }: { readonly shown: boolean }) {
   return (
     <AgentsProvider>
       <AgentsDevhubLinks>
-        <Panes presentation="gui" />
+        <Panes presentation="gui" shown={shown} />
       </AgentsDevhubLinks>
     </AgentsProvider>
   );
 }
+
+const NONE: readonly string[] = [];
 
 /**
  * The panes, once there is a projection to say which Agents there are.
@@ -89,26 +92,27 @@ export function ConversationsApp() {
  */
 function Panes({
   presentation,
+  shown,
 }: {
   readonly presentation: AgentPresentationWire;
+  /** False while its region is kept but not on screen. */
+  readonly shown: boolean;
 }) {
-  const { state, appearance, board } = useAgents();
-  if (state.status !== "ready") return null;
-  const layout = state.snapshot.layout;
-  const orchestrator = layout.kind === "orchestrator" && presentation === "tui";
+  const board = useAgentsPart("board");
+  const kind = useModel(["snapshot"], ({ snapshot }) => snapshot?.layout.kind);
+  if (kind === undefined) return null;
+  const orchestrator = kind === "orchestrator" && presentation === "tui";
   return (
     <div
       className="app-shell agents-page"
       data-orchestrator={orchestrator ? "true" : undefined}
     >
-      {orchestrator ? <OrchestratorBoard snapshot={state.snapshot} /> : null}
+      {orchestrator ? <HeldBoard shown={shown} /> : null}
       <div className="agents-main">
         <AgentPane
-          snapshot={state.snapshot}
-          appearance={appearance}
           activeKey={undefined}
           presentation={presentation}
-          holds={() => false}
+          holds={NONE}
         />
         {orchestrator ? <OrchestratorStart board={board} /> : null}
       </div>

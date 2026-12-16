@@ -15,6 +15,10 @@
  *   dropped on (the feedback's "where it happened"); the files beside it
  *   still open. A file outside the Workspace folder opens as `:e /abs/path`
  *   does.
+ * - **The file tree** is not a window that opens what is dropped: a drop on
+ *   it is the tree's (copied into the folder under the pointer,
+ *   `fileTree/tree.ts`), and nothing is outlined or opened here
+ *   (statiolake/project-items#324).
  */
 
 import type { LayoutRect as Rect } from "../../model/windowLayout";
@@ -27,6 +31,7 @@ import {
   type WindowId,
 } from "../session/model";
 import type { EditorNotice } from "./notices";
+import { overTree } from "./fileTree/tree";
 
 /** A window drawn at its place, where a drop can land: its frame in the page's pixels. */
 export interface DropWindow {
@@ -167,6 +172,11 @@ export function listenDrops(
     (event) => {
       if (!carriesFiles(event)) return;
       event.preventDefault();
+      // The tree's own: it says where it lands and takes it.
+      if (overTree(event.target)) {
+        hide();
+        return;
+      }
       const place = paneOf(event);
       if (event.dataTransfer)
         event.dataTransfer.dropEffect = place === undefined ? "none" : "copy";
@@ -197,8 +207,9 @@ export function listenDrops(
     (event) => {
       if (!carriesFiles(event)) return;
       event.preventDefault();
-      event.stopPropagation();
       hide();
+      if (overTree(event.target)) return;
+      event.stopPropagation();
       const place = paneOf(event);
       const transfer = event.dataTransfer;
       if (place === undefined || transfer === null) return;

@@ -474,7 +474,16 @@ function PlanChecklist({ steps }: { readonly steps: readonly PlanStep[] }) {
 }
 
 function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
-  const source = answerSource(entry);
+  // The answer is copied as it is at the click: joined for each delta and
+  // handed to the button, it was the whole answer read again, and the
+  // button drawn again, every time the answer grew.
+  const { writeClipboard } = useConversationActions();
+  const latest = useRef(entry);
+  latest.current = entry;
+  const copyAnswer = useCallback(
+    () => writeClipboard(answerSource(latest.current)),
+    [writeClipboard],
+  );
   // The row is there from the answer's first block of text, empty as it
   // may still be: drawn only once a word had arrived, it came a frame after
   // the text began, and moved what follows the answer down by its height.
@@ -494,7 +503,7 @@ function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
       ))}
       {answers ? (
         <div className="conversation-message-actions">
-          <CopyButton text={source} label="回答をコピー" />
+          <CopyButton copy={copyAnswer} label="回答をコピー" />
         </div>
       ) : null}
     </div>

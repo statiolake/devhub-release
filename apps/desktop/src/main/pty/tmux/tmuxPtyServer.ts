@@ -87,8 +87,9 @@ export class TmuxPtyServer implements PtyServer {
 	async list(
 		screensOf: readonly string[] = [],
 		cancel = new CancellationToken(),
+		argv = false,
 	): Promise<PtyListing> {
-		const listing = await this.runtime.ptyList(screensOf, cancel);
+		const listing = await this.runtime.ptyList(screensOf, cancel, argv);
 		return { ptys: listing.windows.map(ptyInfoOf), screens: listing.screens };
 	}
 

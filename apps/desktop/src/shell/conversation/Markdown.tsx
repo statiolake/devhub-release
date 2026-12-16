@@ -29,7 +29,15 @@
  * reference link or a loose list can reach across it.
  */
 
-import { createContext, memo, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { Root } from "hast";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
@@ -46,6 +54,7 @@ import { IssueDocument } from "./issueLinks";
 import { LinkedText } from "./LinkedText";
 import { DevhubLink } from "./DevhubLink";
 import { isDevhubLink } from "../../model/devhubLink";
+import { issueMentions, type IssueMention } from "../../model/issueReferences";
 import { Table } from "./Table";
 import { pathOfHref } from "./textLinks";
 import { FileHrefLink } from "./pathLinks";
@@ -368,39 +377,93 @@ export const MarkdownDocument = memo(function MarkdownDocument({
 });
 
 /**
+ * What a streaming answer has settled into so far (`markdownBlocks.ts`):
+ * where its settled prefix ends, each settled block drawn once, and the
+ * Issue mentions in them.
+ */
+interface Settled {
+  readonly prefix: string;
+  readonly blocks: readonly ReactElement[];
+  readonly mentions: readonly IssueMention[];
+}
+
+const NOTHING_SETTLED: Settled = { prefix: "", blocks: [], mentions: [] };
+
+/**
+ * A streaming answer's blocks, kept from one delta to the next. An answer
+ * grows at its end and nowhere else, so a delta reads only what came after
+ * the last settled block, and a block that settles is drawn once and stays
+ * the same element: a delta costs the tail, never the answer so far. A
+ * source that did not grow from the one before (another answer in the same
+ * place) is read from its start.
+ */
+function useSettled(source: string): Settled {
+  const kept = useRef<Settled>(NOTHING_SETTLED);
+  let settled = kept.current;
+  if (!source.startsWith(settled.prefix)) settled = NOTHING_SETTLED;
+  const bounds = settledBounds(source, settled.prefix.length);
+  if (bounds.length > 0) {
+    const blocks = [...settled.blocks];
+    const mentions = [...settled.mentions];
+    let start = settled.prefix.length;
+    for (const end of bounds) {
+      const block = source.slice(start, end);
+      blocks.push(
+        <MarkdownDocument key={blocks.length} source={block} settled />,
+      );
+      // A mention is a word, and no word crosses a block's edge (a block
+      // ends at a line's end): the blocks' mentions are the prefix's.
+      mentions.push(...issueMentions(block));
+      start = end;
+    }
+    settled = { prefix: source.slice(0, start), blocks, mentions };
+  }
+  kept.current = settled;
+  return settled;
+}
+
+/**
  * A streaming answer's source as the blocks it has settled into, each its
  * own document (so a delta makes one new block's tree, never the whole
- * prefix's again), and the tail still being written.
+ * prefix's again), and the tail still being written: the one block a delta
+ * draws again.
  */
-function Blocks({
+function StreamingMarkdown({
   source,
-  tail,
+  streaming,
 }: {
   readonly source: string;
-  readonly tail: boolean;
+  /** False once it has finished, while its whole tree is being made. */
+  readonly streaming: boolean;
 }) {
-  const bounds = settledBounds(source);
-  const blocks: ReactNode[] = [];
-  let start = 0;
-  for (const end of bounds) {
-    blocks.push(
-      <MarkdownDocument
-        key={blocks.length}
-        source={source.slice(start, end)}
-        settled
-      />,
-    );
-    start = end;
-  }
-  if (start < source.length)
-    blocks.push(
-      <MarkdownDocument
-        key={blocks.length}
-        source={source.slice(start)}
-        settled={!tail}
-      />,
-    );
-  return <>{blocks}</>;
+  const settled = useSettled(source);
+  const tail = source.slice(settled.prefix.length);
+  const tailMentions = useMemo(() => issueMentions(tail), [tail]);
+  const mentions = useMemo(
+    () => [...settled.mentions, ...tailMentions],
+    [settled.mentions, tailMentions],
+  );
+  // One list, the tail last under the key it keeps once it settles: the
+  // block it becomes is the element it was, never drawn anew.
+  const blocks =
+    tail.length === 0
+      ? settled.blocks
+      : [
+          ...settled.blocks,
+          <MarkdownDocument
+            key={settled.blocks.length}
+            source={tail}
+            settled={!streaming}
+          />,
+        ];
+  return (
+    <div
+      className="conversation-markdown"
+      data-streaming={streaming || undefined}
+    >
+      <IssueDocument mentions={mentions}>{blocks}</IssueDocument>
+    </div>
+  );
 }
 
 export function Markdown({
@@ -414,22 +477,16 @@ export function Markdown({
   // ever be a streaming approximation, because a reference link or a loose
   // list can reach across it. Its blocks stay drawn until that tree is there.
   const whole = useMarkdownTree(streaming ? undefined : source, "settled");
+  const mentions = useMemo(
+    () => (streaming ? [] : issueMentions(source)),
+    [source, streaming],
+  );
+  if (streaming || whole === undefined)
+    return <StreamingMarkdown source={source} streaming={streaming} />;
   // One document: a bare `#12` anywhere in it is read by the whole of it.
-  if (!streaming && whole !== undefined) {
-    return (
-      <div className="conversation-markdown">
-        <IssueDocument source={source}>{drawn(whole, true, 0)}</IssueDocument>
-      </div>
-    );
-  }
   return (
-    <div
-      className="conversation-markdown"
-      data-streaming={streaming || undefined}
-    >
-      <IssueDocument source={source}>
-        <Blocks source={source} tail={streaming} />
-      </IssueDocument>
+    <div className="conversation-markdown">
+      <IssueDocument mentions={mentions}>{drawn(whole, true, 0)}</IssueDocument>
     </div>
   );
 }

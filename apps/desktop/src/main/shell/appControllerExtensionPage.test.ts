@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NoticeJournal } from "../diagnostics/notices.js";
 import { NoticeBoard } from "./noticeBoard.js";
+import { settingsPath } from "../../model/menuPath.js";
 
 const opened: (string | undefined)[] = [];
 vi.mock("./settingsWindow.js", async (original) => ({
@@ -20,6 +21,7 @@ vi.mock("./settingsWindow.js", async (original) => ({
 const { AppController } = await import("./appController.js");
 
 interface Local {
+	readonly repository: string;
 	readonly state: string;
 	readonly enabled: boolean;
 	readonly version: string;
@@ -58,6 +60,7 @@ beforeEach(() => {
 describe("show_page of a declared extension that is not installed", () => {
 	it("says so and offers Settings ▸ Extensions, which the button opens", () => {
 		const { app, board, shown } = controller({
+			repository: "statiolake/review-relay",
 			state: "not-installed",
 			enabled: true,
 			version: "v0.7.0",
@@ -68,7 +71,7 @@ describe("show_page of a declared extension that is not installed", () => {
 		const said = board.toasts();
 		expect(said).toHaveLength(1);
 		expect(said[0]?.summary).toBe(
-			"statiolake/review-relay はインストールされていません。設定 ▸ 拡張機能 でインストールして許可すると、ページが開きます。",
+			`statiolake/review-relay v0.7.0 はインストールされていません。${settingsPath("拡張機能")} でインストールして許可すると使えます。`,
 		);
 		expect(said[0]?.actions).toEqual(["拡張機能を開く"]);
 		board.act(said[0]?.id ?? -1, 0);
@@ -80,6 +83,7 @@ describe("show_page of a declared extension that is not installed", () => {
 
 	it("says one installed and not allowed as that, and again on each press", () => {
 		const { app, board } = controller({
+			repository: "statiolake/review-relay",
 			state: "not-allowed",
 			enabled: true,
 			version: "v0.7.0",
@@ -105,5 +109,84 @@ describe("show_page of a declared extension that is not installed", () => {
 		undeclared.app.showPage("w1", "someone/else");
 		expect(undeclared.shown).toEqual(["someone/else"]);
 		expect(undeclared.board.history()).toEqual([]);
+	});
+});
+
+describe("the command line's entry of a declared extension that does not run", () => {
+	it("says why with the way to Settings ▸ Extensions when run, wherever no Workspace is", async () => {
+		const { commandLineEntries } = await import(
+			"../../model/commandLineEntries.js"
+		);
+		const { app, board } = controller({
+			repository: "statiolake/review-relay",
+			state: "not-allowed",
+			enabled: true,
+			version: "v0.11.0",
+			title: "Review Relay",
+			problems: [],
+		});
+		const entries = commandLineEntries({
+			bindings: [],
+			available: () => false,
+			notRunning: [
+				{
+					repository: "statiolake/review-relay",
+					why: "Review Relay v0.11.0 はインストール済みですが、まだ許可されていません",
+				},
+			],
+		});
+		const answer = (
+			app as unknown as {
+				runCommandLineText(
+					host: unknown,
+					now: { entries: typeof entries },
+					line: string,
+				): unknown;
+			}
+		).runCommandLineText(
+			{},
+			{ entries },
+			"extension_info:statiolake/review-relay",
+		);
+		expect(answer).toBeUndefined();
+		const said = board.toasts();
+		expect(said).toHaveLength(1);
+		expect(said[0]?.summary).toBe(
+			`Review Relay v0.11.0 はインストール済みですが、まだ許可されていません。${settingsPath("拡張機能")} でインストールして許可すると使えます。`,
+		);
+		board.act(said[0]?.id ?? -1, 0);
+		expect(opened).toEqual(["Extensions"]);
+	});
+});
+
+describe("the Workspaces an extension is told of", () => {
+	it("are every open one, Scratch and the Orchestrator's included: a page opened in Scratch can ask about its Workspace", () => {
+		const workspace = (id: string, closing = false) => ({
+			id,
+			location: { kind: "local", path: `/work/${id}` },
+			close: { kind: closing ? "running" : "idle" },
+		});
+		const app = Object.assign(Object.create(AppController.prototype), {
+			coordinator: {
+				model: {
+					scratchWorkspaceId: "scratch",
+					orchestratorWorkspaceId: "orchestrator",
+					workspaces: [
+						workspace("scratch"),
+						workspace("orchestrator"),
+						workspace("alpha"),
+						workspace("leaving", true),
+					],
+				},
+			},
+			workspaceLabels: () => new Map([["scratch", "Scratch"]]),
+		}) as { extensionWorkspaces(): readonly { id: string; label: string }[] };
+		expect(app.extensionWorkspaces().map((one) => [one.id, one.label])).toEqual(
+			[
+				["scratch", "Scratch"],
+				["orchestrator", "orchestrator"],
+				["alpha", "alpha"],
+			],
+		);
 	});
 });

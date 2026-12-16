@@ -12,7 +12,6 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
-	readFileSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -39,6 +38,7 @@ import type { ClosedPlaceRecord } from "../../model/recentlyClosed.js";
 import { coordinatorFor, scratchModel } from "../../model/testWorkspaces.js";
 import { snapshotWire } from "../../model/wire.js";
 import { AppController } from "./appController.js";
+import { TerminalAccessStore } from "../pane/terminalAccess.js";
 import type { GitCommand } from "./git.js";
 import type { Notice } from "./noticeBoard.js";
 import { ResumeRefused } from "../../model/resumeObstacle.js";
@@ -109,6 +109,12 @@ function controller(overrides: Record<string, unknown> = {}) {
 		enabledExtensionsValue: [],
 		// ...and the bell's count, from the notice board: nothing said.
 		board: { unread: () => 0 },
+		// ...and what each Workspace's Agents may do (`agentAccess`).
+		browsers: { mode: () => "off" },
+		terminalAccess: new TerminalAccessStore({
+			configured: () => "off",
+			changed: () => undefined,
+		}),
 		report: (notice: Notice) => {
 			notices.push(notice);
 			return notices.length;
@@ -233,7 +239,12 @@ describe("a resume that cannot start", () => {
 		return join(project, `${session}.jsonl`);
 	};
 
-	it("draws nothing and says so once, with the way on as its answer, when the branch is gone", async () => {
+	const branchOf = (folder: string) =>
+		git(folder, "branch", "--show-current").toString().trim();
+	const headOf = (folder: string, ref = "HEAD") =>
+		git(folder, "rev-parse", ref).toString().trim();
+
+	it("makes the worktree again when its branch is gone too, on that branch cut again from the default branch, and goes on there", async () => {
 		// The owner's case: the row was offered, and by the time it is
 		// chosen the worktree's branch has been deleted.
 		const gone = join(dir, "widget_topic");
@@ -242,57 +253,31 @@ describe("a resume that cannot start", () => {
 			gitCommand,
 			sessionsProfile: async () => claude(),
 		});
-		const before = rows();
-		const request = {
-			place: { kind: "local", path: repository },
-			profileId: "claude",
-			session: "session-1",
-			worktree: { root: gone, branch: "topic", present: false },
-			cwd: gone,
-			presentation: "gui",
-		};
 
-		expect(await app.resumeElsewhereAnswered(request)).toBeUndefined();
-
-		// Nothing opened, nothing made.
-		expect(rows()).toEqual(before);
-		expect(existsSync(gone)).toBe(false);
-		expect(notices).toHaveLength(1);
-		const [notice] = notices;
-		expect(notice!.summary).toBe("このセッションを続けられません。");
-		expect(notice!.detail).toBe(
-			`ワークツリー widget_topic は削除済みで、ブランチ topic ももうないため、作り直せません。\n会話はこのワークスペース（${repository}）で続けられます。`,
-		);
-		expect(notice!.technical).toContain("refused: branch_gone");
-		expect(notice!.actions?.map((action) => action.label)).toEqual([
-			"このワークスペースで続ける",
-		]);
-
-		// The answer: the conversation goes on in the Workspace the list was
-		// read for, its session carried where Claude looks for it there.
-		await notice!.actions![0]!.run();
-		expect(rows()).toContain(WS);
 		expect(
-			readFileSync(
-				join(
-					config,
-					"projects",
-					claudeProjectName(repository),
-					"session-1.jsonl",
-				),
-				"utf8",
-			),
-		).toBe("{}\n");
-		expect(notices).toHaveLength(1);
+			await app.resumeElsewhereAnswered({
+				place: { kind: "local", path: repository },
+				profileId: "claude",
+				session: "session-1",
+				worktree: { root: gone, branch: "topic", present: false },
+				cwd: gone,
+				presentation: "gui",
+			}),
+		).toBeDefined();
+
+		expect(notices).toEqual([]);
+		expect(existsSync(gone)).toBe(true);
+		expect(branchOf(gone)).toBe("topic");
+		expect(headOf(gone)).toBe(headOf(repository, "main"));
+		expect(rows()).toContain(WS);
 	});
 
-	it("draws nothing and says so once when the session recorded no branch for its removed worktree", async () => {
+	it("makes the worktree again when its session recorded no branch, on one named for its folder", async () => {
 		const gone = join(dir, "widget_x");
 		const { app, rows, notices } = controller({
 			gitCommand,
 			sessionsProfile: async () => ({ profile: { kind: "codex" } }),
 		});
-		const before = rows();
 
 		expect(
 			await app.resumeElsewhereAnswered({
@@ -302,16 +287,12 @@ describe("a resume that cannot start", () => {
 				worktree: { root: gone, present: false },
 				presentation: "gui",
 			}),
-		).toBeUndefined();
+		).toBeDefined();
 
-		expect(rows()).toEqual(before);
-		expect(notices).toHaveLength(1);
-		expect(notices[0]!.detail).toContain(
-			"セッションがどのブランチにいたかの記録がないため、作り直せません。",
-		);
-		expect(notices[0]!.actions?.map((action) => action.label)).toEqual([
-			"このワークスペースで続ける",
-		]);
+		expect(notices).toEqual([]);
+		expect(branchOf(gone)).toBe("widget_x");
+		expect(headOf(gone)).toBe(headOf(repository, "main"));
+		expect(rows()).toContain(WS);
 	});
 
 	it("makes no worktree and says so once, with no answer, when Claude no longer keeps the session", async () => {
@@ -341,7 +322,7 @@ describe("a resume that cannot start", () => {
 		expect(notices).toHaveLength(1);
 		expect(notices[0]!.summary).toBe("このセッションを続けられません。");
 		expect(notices[0]!.detail).toBe(
-			`Claude はこのセッションの記録をもう持っていません（${gone}）。`,
+			`Claude にこのセッションの記録が残っていないため（${gone}）、会話を続けられません。新しいエージェントで始めてください。`,
 		);
 		expect(notices[0]!.actions).toBeUndefined();
 	});
@@ -365,16 +346,16 @@ describe("a resume that cannot start", () => {
 		expect(notices).toHaveLength(0);
 	});
 
-	it("says a task agent's refused resume once in the person's words, shows nothing, and has the board read the obstacles again", async () => {
+	it("says a task agent's refused resume once in the person's words and shows nothing; the board follows the record the resume wrote, not a re-read here", async () => {
 		let reads = 0;
 		const { app, rows, notices } = controller({
 			tellFromCli: async () => {
 				throw new ResumeRefused(
-					{ kind: "branch_gone", folder: "/src/app_128", branch: "128-fix" },
-					"%1's agent ran in /src/app_128, which no longer exists, and its branch 128-fix is gone too",
+					{ kind: "clone_unknown", folder: "/src/app_128", clones: [] },
+					"%1's agent ran in /src/app_128, which no longer exists, and it is not a worktree of a clone DevHub can find",
 				);
 			},
-			refreshResumeObstacles: async () => {
+			refreshResumeObstacles: () => {
 				reads += 1;
 			},
 		});
@@ -387,12 +368,12 @@ describe("a resume that cannot start", () => {
 			{
 				summary: "このセッションを続けられません。",
 				detail:
-					"ワークツリー app_128 は削除済みで、ブランチ 128-fix ももうないため、作り直せません。",
+					"ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
 				technical:
-					"%1's agent ran in /src/app_128, which no longer exists, and its branch 128-fix is gone too",
+					"%1's agent ran in /src/app_128, which no longer exists, and it is not a worktree of a clone DevHub can find",
 			},
 		]);
-		expect(reads).toBe(1);
+		expect(reads).toBe(0);
 	});
 
 	it("leaves a task agent's resume that failed for any other reason to whoever asked", async () => {

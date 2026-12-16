@@ -1,10 +1,11 @@
 /**
- * What the Agents page holds, and the whole of it.
+ * What the Agents' panes read besides the snapshot, and the calls they make.
  *
- * The projection that says which Agents there are and which is selected, the
- * appearance its terminals are drawn at, and what the Smart Buttons read: the
- * repository status their conditions are decided from and the configured
- * actions they say. Nothing else — no agent profiles, no workspace picker, no
+ * The appearance its terminals are drawn at, and what the Smart Buttons
+ * read: the repository status their conditions are decided from and the
+ * configured actions they say; the Orchestrator's board. All of it is the
+ * document's Model's (`model/documentModel.ts`); what of the snapshot a
+ * pane draws it selects from the Model itself (`AgentPane.tsx`). Nothing else — no agent profiles, no workspace picker, no
  * window title, no notices. Its bridge
  * cannot spell those either; see `AgentsBridge` in `ipc/contract.ts` and
  * `preload/agents.ts`.
@@ -15,38 +16,22 @@
  */
 
 import {
-  useCallback,
+  createContext,
   useContext,
-  useEffect,
-  useMemo,
-  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type {
-  AppAppearance,
-  AppIntent,
-  AppLoadState,
-  AppOutcome,
-} from "../../ipc/appShell";
+import type { AppAppearance, AppIntent, AppOutcome } from "../../ipc/appShell";
 import type {
   AgentActionWire,
   OrchestratorBoardWire,
   RepositoryStatusWire,
 } from "../../ipc/contract";
-import { createPublishedContext } from "../model/publishedValue";
+import { usePublishedStore } from "../model/publishedValue";
 import { shellBridge } from "../window/bridge";
-import {
-  useAppearance,
-  useOrchestratorBoard,
-  useProjection,
-  useRaiseFailure,
-  useRepositoryStatus,
-  type PendingConfirmation,
-} from "../model/pageModel";
+import { documentModel, type Model, type Part } from "../model/documentModel";
 
 export interface AgentsValue {
-  readonly state: AppLoadState;
   readonly appearance: AppAppearance | undefined;
   readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
   /** What the Smart Buttons' conditions are read from. */
@@ -68,34 +53,120 @@ export interface AgentsValue {
 }
 
 /**
- * Handed down as a published value, not a context of its own: it changes with
- * every app snapshot, and a context changing makes React look through a whole
- * conversation's transcript for its readers each time (`publishedValue.tsx`).
+ * Where the value is read from: the document's Model, or what a test put
+ * under `AgentsValueProvider`. A reader takes one part of it and is drawn
+ * again only when that part changes (`useAgentsPart`).
  */
-const Agents = createPublishedContext<AgentsValue>();
+interface AgentsSource {
+  readonly get: () => AgentsValue;
+  readonly subscribe: (heard: () => void) => () => void;
+}
 
-/** What `useAgents` reads under it: `AgentsProvider`'s, or a test's. */
-export const AgentsValueProvider = Agents.Provider;
+const AgentsContext = createContext<AgentsSource | undefined>(undefined);
+
+/** The parts of the Model the value holds. */
+const PARTS: readonly Part[] = [
+  "appearance",
+  "repositoryStatus",
+  "agentActions",
+  "board",
+];
+
+const sources = new WeakMap<object, AgentsSource>();
+
+/** The value, from the document's Model: a new object only when a part moved. */
+function modelSource(): AgentsSource {
+  const bridge = shellBridge();
+  const known = sources.get(bridge);
+  if (known !== undefined) return known;
+  const model = documentModel(bridge);
+  const calls = {
+    dispatch: (intent: AppIntent) => model.dispatch(intent),
+    /**
+     * The snapshot comes back because queueing changes the Agent's
+     * `injection`, which is what the pane's corner reads to say a message
+     * is waiting.
+     */
+    runAgentAction: async (agentId: string, actionId: string) => {
+      const outcome = await bridge.runAgentAction(agentId, actionId);
+      model.applySnapshot(outcome.snapshot);
+      return outcome;
+    },
+    reportFailure: model.raise,
+  };
+  let held: { from: Model; value: AgentsValue } | undefined;
+  const source: AgentsSource = {
+    get: () => {
+      const now = model.get();
+      if (
+        held !== undefined &&
+        held.from.appearance === now.appearance &&
+        held.from.repositoryStatus === now.repositoryStatus &&
+        held.from.agentActions === now.agentActions &&
+        held.from.board === now.board
+      )
+        return held.value;
+      held = {
+        from: now,
+        value: {
+          ...calls,
+          appearance: now.appearance,
+          repositoryStatus: now.repositoryStatus,
+          agentActions: now.agentActions,
+          board: now.board,
+        },
+      };
+      return held.value;
+    },
+    subscribe: (heard) => model.subscribe(PARTS, heard),
+  };
+  sources.set(bridge, source);
+  return source;
+}
+
+/** The Agents' value for everything under it, read from the document's Model. */
+export function AgentsProvider({ children }: { children: ReactNode }) {
+  return (
+    <AgentsContext.Provider value={modelSource()}>
+      {children}
+    </AgentsContext.Provider>
+  );
+}
+
+/** A value of its own for what is under it: a test's. */
+export function AgentsValueProvider({
+  value,
+  children,
+}: {
+  readonly value: AgentsValue;
+  readonly children: ReactNode;
+}) {
+  const store = usePublishedStore(value);
+  return (
+    <AgentsContext.Provider value={store}>{children}</AgentsContext.Provider>
+  );
+}
+
+const noSubscribe = () => () => undefined;
 
 export function useAgents(): AgentsValue {
-  const value = Agents.useValue();
-  if (!value) {
-    throw new Error("useAgents must be used inside AgentsProvider");
-  }
-  return value;
+  const source = useContext(AgentsContext);
+  if (!source) throw new Error("useAgents must be used inside AgentsProvider");
+  return useSyncExternalStore(source.subscribe, source.get);
 }
 
 /**
- * One part of `useAgents()`: what reads only the board, or only
- * `reportFailure`, is not drawn again by every app snapshot.
+ * One part of `useAgents()`: its reader is drawn again only when that part
+ * changes, not when another does.
  */
 export function useAgentsPart<K extends keyof AgentsValue>(
   key: K,
 ): AgentsValue[K] {
-  return Agents.usePart(key);
+  const source = useContext(AgentsContext);
+  if (!source)
+    throw new Error("useAgentsPart must be used inside AgentsProvider");
+  return useSyncExternalStore(source.subscribe, () => source.get()[key]);
 }
-
-const noSubscribe = () => () => undefined;
 
 /**
  * `useAgentsPart`, or undefined outside the provider: for a part drawn
@@ -104,90 +175,8 @@ const noSubscribe = () => () => undefined;
 export function useAgentsPartIfAny<K extends keyof AgentsValue>(
   key: K,
 ): AgentsValue[K] | undefined {
-  const store = useContext(Agents.Context);
-  return useSyncExternalStore(store?.subscribe ?? noSubscribe, () =>
-    store === undefined ? undefined : store.get()[key],
+  const source = useContext(AgentsContext);
+  return useSyncExternalStore(source?.subscribe ?? noSubscribe, () =>
+    source === undefined ? undefined : source.get()[key],
   );
-}
-
-export function AgentsProvider({ children }: { children: ReactNode }) {
-  const bridge = useMemo(() => shellBridge(), []);
-  const reportFailure = useRaiseFailure(bridge);
-
-  // This page draws no modals; they stand on the `picker` view. A confirmation
-  // goes to main, which is the one place in DevHub where a question can be
-  // both seen and answered.
-  const raiseConfirmation = useCallback(
-    (confirmation: PendingConfirmation) => {
-      void bridge
-        .openModal({ kind: "close-confirmation", ...confirmation })
-        .catch(reportFailure);
-    },
-    [bridge, reportFailure],
-  );
-
-  const { state, dispatch, applySnapshot } = useProjection(
-    bridge,
-    reportFailure,
-    raiseConfirmation,
-  );
-  const appearance = useAppearance(bridge, reportFailure);
-  const repositoryStatus = useRepositoryStatus(bridge, reportFailure);
-  const board = useOrchestratorBoard(bridge, reportFailure);
-
-  // Subscribed before the first read, so an edit cannot land in the gap.
-  const [agentActions, setAgentActions] = useState<readonly AgentActionWire[]>(
-    [],
-  );
-  useEffect(() => {
-    let live = true;
-    const unsubscribe = bridge.onAgentActions((loaded) => {
-      if (live) setAgentActions(loaded);
-    });
-    bridge.agentActions().then((loaded) => {
-      if (live) setAgentActions(loaded);
-    }, reportFailure);
-    return () => {
-      live = false;
-      unsubscribe();
-    };
-  }, [bridge, reportFailure]);
-
-  /**
-   * The snapshot comes back because queueing changes the Agent's `injection`,
-   * which is what the pane's corner reads to say a message is waiting.
-   */
-  const runAgentAction = useCallback(
-    async (agentId: string, actionId: string) => {
-      const outcome = await bridge.runAgentAction(agentId, actionId);
-      applySnapshot(outcome.snapshot);
-      return outcome;
-    },
-    [applySnapshot, bridge],
-  );
-
-  const value = useMemo<AgentsValue>(
-    () => ({
-      state,
-      appearance,
-      dispatch,
-      repositoryStatus,
-      agentActions,
-      runAgentAction,
-      reportFailure,
-      board,
-    }),
-    [
-      agentActions,
-      appearance,
-      board,
-      dispatch,
-      reportFailure,
-      repositoryStatus,
-      runAgentAction,
-      state,
-    ],
-  );
-
-  return <AgentsValueProvider value={value}>{children}</AgentsValueProvider>;
 }

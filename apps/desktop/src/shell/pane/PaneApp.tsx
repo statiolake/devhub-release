@@ -18,10 +18,11 @@
  *
  * # Its contract with main
  *
- * - **reads**: the snapshot (the Workspace, its labels), the appearance
- *   (the terminal's font and margin), the window's arrangement (the tree,
- *   the region's rectangle, a seam being dragged).
- * - **is pushed**: `snapshotChanged`, `appearanceChanged`.
+ * - **reads**, from the document's Model (`model/documentModel.ts`), only
+ *   what it draws: of the snapshot its Workspace's name, labels and the
+ *   marks of the Agents its tabs show; of the appearance the terminal's
+ *   font and margin; of the window's arrangement its tree and a seam being
+ *   dragged. A change of anything else draws nothing here.
  * - **asks**: `paneShown` (its area in cells, which starts a terminal when
  *   nothing is laid out), `paneAct` (the pointer's gestures as `pane` words:
  *   a tab chosen, moved or made, a placeholder clicked, a seam
@@ -34,6 +35,7 @@
 
 import { startupMark } from "../startupMarks";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -47,15 +49,8 @@ import type { AgentWire } from "../../ipc/appShell";
 import { shellBridge } from "../window/bridge";
 import { PaneSeam } from "./PaneSeam";
 import { previewLayout, useWindowLayout } from "../window/arrangement";
-import {
-  useAppearance,
-  useProjection,
-  useRaiseFailure,
-} from "../model/pageModel";
-import {
-  DEFAULT_TERMINAL_MARGIN,
-  type TerminalAppearance,
-} from "../terminal/theme";
+import { documentModel, useModel } from "../model/documentModel";
+import { DEFAULT_TERMINAL_MARGIN } from "../terminal/theme";
 import {
   leaves,
   lockedAt,
@@ -66,7 +61,7 @@ import {
   unitOf,
   paneIdsOf,
   tabOf,
-  PANE_LEAST,
+  PANE_LEAST_WIDTH,
   type WorkspaceLayout,
   type LayoutTab,
   type PaneNode,
@@ -79,7 +74,8 @@ import {
 } from "../../model/windowLayout";
 import { treeOf, type PaneBridge } from "../../ipc/contract";
 import { paneKeyWords } from "../../model/paneCommands";
-import { displayKeys } from "../../model/keyNotation";
+import { nameWithKeys } from "../../model/keybindings";
+import { useKeysByLine } from "../model/keysByLine";
 import { TabStrip } from "../components/tabStrip/TabStrip";
 import { BroadcastGlyph, PaneHandle, PageKindGlyph } from "./PaneHandle";
 import {
@@ -95,9 +91,25 @@ import {
 } from "./paneDrop";
 import { useDragShield } from "../window/dragShield";
 import { forgetDropOrigin, noteDropOrigin } from "../window/paneDropOrigin";
-import { Failure } from "../components/shell/SurfaceState";
+import { Empty, Failure } from "../components/shell/SurfaceState";
 import { measureFont } from "../grid/painter";
 import { terminalCellFont } from "../grid/cellFont";
+
+/** What a tab's marks and a pane's toucher read of an Agent. */
+type TabAgent = Pick<
+  AgentWire,
+  "id" | "status" | "unread" | "displayName" | "ordinal"
+>;
+
+function tabAgent(agent: AgentWire): TabAgent {
+  return {
+    id: agent.id,
+    status: agent.status,
+    unread: agent.unread,
+    displayName: agent.displayName,
+    ordinal: agent.ordinal,
+  };
+}
 
 /**
  * The corner zone that opens a pane's handle: this far down from the
@@ -110,7 +122,7 @@ import { terminalCellFont } from "../grid/cellFont";
  */
 function tabMarks(
   tab: LayoutTab,
-  agents: readonly AgentWire[],
+  agents: readonly TabAgent[],
   shown: boolean,
 ): { readonly busy?: string; readonly unread?: string } {
   const here = leaves({ tabs: [tab], active: 0 })
@@ -136,7 +148,7 @@ function tabMarks(
 function toucher(
   pane: PaneNode,
   touches: Readonly<Record<string, string>> | undefined,
-  agents: readonly AgentWire[],
+  agents: readonly TabAgent[],
 ): { readonly label: string; readonly colour: string } | undefined {
   const id = touches?.[pageTouchKey(pane.of, pageOf(pane))];
   const agent =
@@ -155,52 +167,78 @@ const DWELL_MS = 320;
 
 const HANDLE_ZONE = { down: 48, across: 96 } as const;
 
-export function PaneApp({
+export const PaneApp = memo(function PaneApp({
   workspaceId,
-  rect,
+  width,
+  height,
   zoom,
 }: {
   readonly workspaceId: string;
-  /** The region's rectangle (`windowRegions`): what its panes tile. */
-  readonly rect: LayoutRect;
+  /** The region's size (`windowRegions`): what its panes tile. */
+  readonly width: number;
+  readonly height: number;
   /** The terminals' zoom, which a cell's size is measured at. */
   readonly zoom: number;
 }) {
   const bridge = useMemo(() => shellBridge(), []);
-  const reportFailure = useRaiseFailure(bridge);
-  // This page asks no questions; a confirmation, should one ever come back
-  // from a dispatch here, is the picker's to draw.
-  const { state } = useProjection(bridge, reportFailure, () => {});
-  const appearance = useAppearance(bridge, reportFailure);
-  // The tree, from where its region is laid (the window's arrangement).
-  const { arrangement } = useWindowLayout();
-  if (appearance !== undefined) startupMark("pane:appearance");
-  if (state.status !== "ready") return null;
-  startupMark("pane:projection");
-  const workspace = state.snapshot.workspaces.find(
-    (one) => one.id === workspaceId,
+  const reportFailure = documentModel(bridge).raise;
+  const view = useModel(
+    ["snapshot", "appearance", "arrangement"],
+    ({ snapshot, appearance, arrangement }) => {
+      if (snapshot === undefined) return undefined;
+      const workspace = snapshot.workspaces.find(
+        (one) => one.id === workspaceId,
+      );
+      // The tree outlives its Workspace by at most one projection: main
+      // takes the region away once the Workspace is gone from the model.
+      if (workspace === undefined) return null;
+      // The Agents acting on its pages, wherever they are.
+      const touching = new Set(Object.values(workspace.touches ?? {}));
+      return {
+        label: workspace.label,
+        agents: workspace.agents.map(tabAgent),
+        touches: workspace.touches,
+        touching: snapshot.workspaces
+          .flatMap((one) => one.agents)
+          .filter((agent) => touching.has(agent.id))
+          .map(tabAgent),
+        layout: treeOf(arrangement, workspace.id),
+        labels: workspace.terminalLabels,
+        ended: workspace.terminalEnded,
+        font:
+          appearance === undefined
+            ? undefined
+            : {
+                terminalFontFamily: appearance.terminalFontFamily,
+                terminalFontSize: appearance.terminalFontSize,
+                terminalLineHeight: appearance.terminalLineHeight,
+                terminalMargin: appearance.terminalMargin,
+              },
+      };
+    },
   );
-  // The tree outlives its Workspace by at most one projection: main takes
-  // the region away once the Workspace is gone from the model.
-  if (!workspace) return null;
+  if (view?.font !== undefined) startupMark("pane:appearance");
+  if (view === undefined) return null;
+  startupMark("pane:projection");
+  if (view === null) return null;
   return (
     <TreeView
       bridge={bridge}
       reportFailure={reportFailure}
-      workspaceId={workspace.id}
-      label={workspace.label}
-      agents={workspace.agents}
-      touches={workspace.touches}
-      everyAgent={state.snapshot.workspaces.flatMap((one) => one.agents)}
-      layout={treeOf(arrangement, workspace.id)}
-      labels={workspace.terminalLabels}
-      ended={workspace.terminalEnded}
-      appearance={appearance}
-      size={{ width: rect.width, height: rect.height }}
+      workspaceId={workspaceId}
+      label={view.label}
+      agents={view.agents}
+      touches={view.touches}
+      everyAgent={view.touching}
+      layout={view.layout}
+      labels={view.labels}
+      ended={view.ended}
+      appearance={view.font}
+      size={{ width, height }}
       zoom={zoom}
     />
   );
-}
+});
 
 function TreeView({
   bridge,
@@ -222,11 +260,11 @@ function TreeView({
   readonly workspaceId: string;
   readonly label: string;
   /** The Workspace's Agents: a tab wears the marks of the ones it shows. */
-  readonly agents: readonly AgentWire[];
+  readonly agents: readonly TabAgent[];
   /** The pages Agents act on now (`AppModel.touchPage`): a tab and a pane wear the Agent's colour. */
   readonly touches: Readonly<Record<string, string>> | undefined;
-  /** Every Agent, for the one acting here (it may be another Workspace's). */
-  readonly everyAgent: readonly AgentWire[];
+  /** The Agents acting here (one may be another Workspace's). */
+  readonly everyAgent: readonly TabAgent[];
   readonly layout: WorkspaceLayout | undefined;
   /**
    * What each pane is called, by id: main's (`terminalLabels`), the one
@@ -235,16 +273,24 @@ function TreeView({
   readonly labels: Readonly<Record<string, string>> | undefined;
   /** Its panes were lost, why (`terminalEnded`): said, nothing started. */
   readonly ended: string | undefined;
-  readonly appearance: TerminalAppearance | undefined;
+  readonly appearance:
+    | {
+        readonly terminalFontFamily: string;
+        readonly terminalFontSize: number;
+        readonly terminalLineHeight: number;
+        readonly terminalMargin: number;
+      }
+    | undefined;
   readonly size: { readonly width: number; readonly height: number };
   readonly zoom: number;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
-  const { preview } = useWindowLayout();
-  const dividing =
+  const keys = useKeysByLine();
+  const dividing = useWindowLayout(({ preview }) =>
     preview.dividing?.workspaceId === workspaceId
       ? preview.dividing
-      : undefined;
+      : undefined,
+  );
   const act = useCallback(
     (words: readonly string[]) => {
       bridge.paneAct(workspaceId, words).catch(reportFailure);
@@ -284,13 +330,10 @@ function TreeView({
           2,
           Math.floor((height - 2 * margin * zoom) / cell.height),
         ),
-        // The design's smallest pane, in cells of this font.
-        least: {
-          cols: Math.ceil(PANE_LEAST.width / cell.width),
-          rows: Math.ceil(PANE_LEAST.height / cell.height),
-        },
+        // The design's narrowest pane, in cells of this font.
+        least: { cols: Math.ceil(PANE_LEAST_WIDTH / cell.width) },
       };
-      const key = `${String(area.cols)}x${String(area.rows)}/${String(area.least.cols)}x${String(area.least.rows)}`;
+      const key = `${String(area.cols)}x${String(area.rows)}/${String(area.least.cols)}`;
       if (key === told) return;
       told = key;
       bridge.paneShown(workspaceId, area).catch(reportFailure);
@@ -664,7 +707,11 @@ function TreeView({
                 : {
                     close: {
                       label: "タブを閉じる",
-                      title: displayKeys("タブを閉じる (Cmd+Q Shift+X)"),
+                      title: nameWithKeys(
+                        "タブを閉じる",
+                        ["pane", ...paneKeyWords("X")],
+                        keys,
+                      ),
                     },
                   }),
               ...tabMarks(tab, agents, index === layout.active),
@@ -717,15 +764,28 @@ function TreeView({
           <Failure
             summary="このターミナルは終了しました"
             detail={ended}
-            actions={[
-              {
+            actions={{
+              primary: {
                 label: "新しいターミナル",
-                primary: true,
                 run: () => {
                   act(["tab", "new"]);
                 },
               },
-            ]}
+            }}
+          />
+        ) : layout === undefined ? (
+          // A Workspace starts with nothing, and may stay so.
+          <Empty
+            title="何も開いていません"
+            message="開いたターミナルやファイルがここに並びます。"
+            actions={{
+              primary: {
+                label: "新しいターミナル",
+                run: () => {
+                  act(["tab", "new"]);
+                },
+              },
+            }}
           />
         ) : null}
       </div>

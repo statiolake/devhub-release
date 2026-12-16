@@ -163,20 +163,20 @@ export interface LayoutArea {
   readonly cols: number;
   readonly rows: number;
   /**
-   * The fewest cells a pane may be left with by a split (`splitPlace`):
-   * `PANE_LEAST` in the cells of the page's font. Absent until a page has
-   * measured: no minimum.
+   * The fewest columns a split to the left or right may leave a pane with
+   * before it stacks instead (`splitPlace`): `PANE_LEAST_WIDTH` in the
+   * cells of the page's font. Absent until a page has measured: none.
    */
-  readonly least?: { readonly cols: number; readonly rows: number };
+  readonly least?: { readonly cols: number };
 }
 
 /**
- * The smallest pane a split may leave, in CSS pixels. The width is the
- * design language's ("A split that would leave a pane under 240 wide
- * stacks instead", `docs/design-language.md`); the height is where
- * stacking itself has no room left.
+ * The narrowest pane a split to the left or right leaves, in CSS pixels:
+ * the design language's "a split that would leave a pane under 240 wide
+ * stacks under the pane instead" (`docs/design-language.md`). Nothing
+ * bounds a pane's height: a split up or down is made as asked.
  */
-export const PANE_LEAST = { width: 240, height: 120 } as const;
+export const PANE_LEAST_WIDTH = 240;
 
 /** Until a page has measured one: what a terminal's area is taken to be. */
 export const DEFAULT_AREA: LayoutArea = { cols: 160, rows: 48 };
@@ -760,22 +760,17 @@ export function sidePane(layout: WorkspaceLayout, id: string): WorkspaceLayout {
 }
 
 /**
- * Where a split asked beside `of` is made, so that no pane is left under
- * the area's minimum (`LayoutArea.least`) — the one rule, for every
- * split by a key, a line, the CLI or an open that names no size:
+ * Where a split asked beside `of` is made — the one rule, for every split
+ * by a key, a line, the CLI or an open that names no size:
  *
- * 1. as asked, when both parts keep the minimum along its axis;
- * 2. a split to the left or right that would not: stacked under `of`
- *    instead, when both parts keep the minimum height;
- * 3. else beside the pane of the same tab with the most room along the
- *    asked axis, when that one can be divided;
- * 4. else refused, in words that say why — or, for an open DevHub makes
- *    itself (`must`), made as asked: what it opens always has a place.
+ * - a split to the left or right that would leave a pane under the area's
+ *   least width (`LayoutArea.least`) is stacked under its pane instead;
+ * - every other split is made as asked, however small its panes come out:
+ *   nothing is moved to another pane and nothing is refused.
  *
  * A pane along its tab's edge (`side`: the file tree) is never a split's
- * target — neither divided nor stacked on: a split asked from it starts
- * at step 3, whose panes it is not among (a `must` open still has its
- * place, step 4).
+ * target: a split asked from it is made beside the tab's pane with the
+ * most room along the asked axis, or beside it when the tab has no other.
  */
 export function splitPlace(
   layout: WorkspaceLayout,
@@ -783,42 +778,31 @@ export function splitPlace(
   direction: LayoutDirection,
   share: number,
   area: LayoutArea,
-  must = false,
 ): { readonly of: string; readonly direction: LayoutDirection } {
-  const least = area.least;
-  if (least === undefined) return { of, direction };
   const cells = layOut(layout, area);
   const from = cells.find((one) => one.id === of);
   if (from === undefined) return { of, direction };
-  const part = Math.min(share, 1 - share);
-  const fits = (pane: PaneCells, axis: "row" | "column", by: number) =>
-    axis === "row"
-      ? Math.floor(pane.width * by) >= least.cols
-      : Math.floor(pane.height * by) >= least.rows;
   const axis = axisOf(direction);
   const sides = new Set(
     leaves(layout)
       .filter((one) => one.side === true)
       .map((one) => one.id),
   );
-  if (!sides.has(of)) {
-    if (fits(from, axis, part)) return { of, direction };
-    if (axis === "row" && fits(from, "column", part))
-      return { of, direction: "down" };
-  }
   const extent = (pane: PaneCells) =>
     axis === "row" ? pane.width : pane.height;
-  const most = cells
-    .filter(
-      (one) =>
-        one.tab === from.tab && !sides.has(one.id) && fits(one, axis, 0.5),
-    )
-    .sort((a, b) => extent(b) - extent(a))[0];
-  if (most !== undefined) return { of: most.id, direction };
-  if (must) return { of, direction };
-  return refuse(
-    "これ以上分割できません。分割するとペーンが小さくなりすぎます (幅 240、高さ 120 が下限)。ペーンを閉じるか、新しいタブで開いてください。",
-  );
+  const target = sides.has(of)
+    ? (cells
+        .filter((one) => one.tab === from.tab && !sides.has(one.id))
+        .sort((a, b) => extent(b) - extent(a))[0] ?? from)
+    : from;
+  const least = area.least;
+  if (
+    least !== undefined &&
+    axis === "row" &&
+    Math.floor(target.width * Math.min(share, 1 - share)) < least.cols
+  )
+    return { of: target.id, direction: "down" };
+  return { of: target.id, direction };
 }
 
 /**

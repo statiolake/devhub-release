@@ -15,7 +15,7 @@
  * method composes (which never reaches DevHub's layer as a key).
  *
  * **Keys** are Vim notation (`model/vimKeys.ts`), a sequence: `<D-q>N`,
- * `<D-[>`, `gd`, `<C-w>n`, `<Space>ff`.
+ * `<D-b>`, `gd`, `<C-w>n`, `<Space>ff`.
  *
  * **Places** (`in`): `global`; the window's regions (`REGIONS`, where the
  * keyboard is: `main/shell/keySurface.ts`); the Editor's modes
@@ -50,7 +50,12 @@ import {
 } from "./paneCommands.js";
 import { isBoundCommandId, COMMANDS } from "./commands.js";
 import { parseKeys, printKeys, type Key } from "./vimKeys.js";
-import { formatKeys } from "./keyNotation.js";
+import {
+  displayKeys,
+  formatKeys,
+  hostKeyPlatform,
+  type KeyPlatform,
+} from "./keyNotation.js";
 
 /** The window's regions that can hold the keyboard (`main/shell/keySurface.ts`). */
 export const REGIONS = [
@@ -596,6 +601,47 @@ export function keysForCommand(
         .map((b) => describeKeys(b.keys)),
     ),
   ];
+}
+
+/**
+ * Every line a key runs in `bindings` (`[command, ...args]` joined, a `pane`
+ * line's words too), with every key that runs it, written as `describeKeys`
+ * writes them: the table every key hint of DevHub's reads (`nameWithKeys`).
+ * Main builds it from the bindings in effect (`MainKeymap`) and hands it to
+ * the document with the snapshot (`AppSnapshotWire.keysByLine`), so a key
+ * the person rebinds is the key every hint names.
+ */
+export type KeysByLine = Readonly<Record<string, readonly string[]>>;
+
+export function keysByLine(bindings: readonly Binding[]): KeysByLine {
+  const rows = new Map<string, Set<string>>();
+  for (const binding of bindings) {
+    const line = [binding.command, ...binding.args].join(" ");
+    const keys = rows.get(line) ?? new Set<string>();
+    keys.add(describeKeys(binding.keys));
+    rows.set(line, keys);
+  }
+  return Object.fromEntries([...rows].map(([line, keys]) => [line, [...keys]]));
+}
+
+/**
+ * A control's tooltip: its name, then the keys that do what it does
+ * (`docs/design-language.md`, "Where a key is told"), read from `keys`,
+ * the bindings in effect (`keysByLine`) — never a literal of the
+ * control's own, nor the shipped defaults, which drift from what the
+ * person bound. Every key that runs the line (`[command, ...args]`),
+ * apart by a dot (a key may be a comma). A line no key runs, or a table
+ * main has not said yet, is the name alone.
+ */
+export function nameWithKeys(
+  name: string,
+  line: readonly string[],
+  keys: KeysByLine | undefined,
+  platform: KeyPlatform = hostKeyPlatform(),
+): string {
+  const bound = keys?.[line.join(" ")] ?? [];
+  if (bound.length === 0) return name;
+  return `${name} (${bound.map((k) => displayKeys(k, platform)).join(" · ")})`;
 }
 
 /**

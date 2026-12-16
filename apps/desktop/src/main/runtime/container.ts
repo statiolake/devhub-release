@@ -117,10 +117,10 @@ export class DockerOnMachine {
 		> = {},
 	): Promise<ExecResult> {
 		return this.machine.exec({
+			// No env: the machine's own, which `exec` runs in when none is
+			// named — a docker without HOME finds neither its config nor the
+			// person's context.
 			argv: [this.program, ...args],
-			// Always given: locally `exec` adds nothing, and a docker without
-			// HOME finds neither its config nor the person's context.
-			env: await this.machine.environment(),
 			stdin: extra.stdin,
 			deadline: extra.deadline ?? OperationDeadline.in(PROBE_TIMEOUT_MS),
 			cancel: extra.cancel ?? new CancellationToken(),

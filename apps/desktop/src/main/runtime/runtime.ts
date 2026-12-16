@@ -76,6 +76,14 @@ export interface ExecRequest {
 	readonly argv: readonly string[];
 	/** Absolute, on the runtime's machine. */
 	readonly cwd?: string;
+	/**
+	 * Absent: the machine's own environment (`Runtime.environment`), the one a
+	 * terminal there gets — so a caller that names none cannot start a
+	 * program with an empty one, whose PATH finds none of the person's tools
+	 * (statiolake/project-items#315). Given: on this machine exactly this and
+	 * nothing more (a caller that keeps a program's environment narrow says
+	 * so by giving it); on a host, added to the host's login environment.
+	 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/**
 	 * Anything secret, because argv is world-readable in `ps` — on this machine
@@ -134,6 +142,7 @@ interface StreamRequestBase {
 	readonly argv: readonly string[];
 	/** Absolute, on the runtime's machine. */
 	readonly cwd?: string;
+	/** Absent: the machine's own environment. See `ExecRequest.env`. */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** Cancelling it is `kill()`. */
 	readonly cancel: CancellationToken;
@@ -511,6 +520,9 @@ export interface Runtime {
 	 *
 	 * Resolved once per machine and then constant: a terminal must not observe
 	 * an environment that changed under it.
+	 *
+	 * Also what `exec` and `spawnStream` run a program in when their caller
+	 * names no environment (`ExecRequest.env`), on either machine.
 	 */
 	environment(): Promise<Readonly<Record<string, string>>>;
 

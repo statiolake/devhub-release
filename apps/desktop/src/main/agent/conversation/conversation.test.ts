@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SendLedger } from "../../../model/sendLedger.js";
 import {
-	EMPTY_TRANSCRIPT,
+	UNREAD_TRANSCRIPT,
 	applyEvent,
 	entryId,
 	rewindTargets,
@@ -415,7 +415,8 @@ describe("a conversation followed live", () => {
 		);
 		const folded = events.reduce<Transcript>(
 			(transcript, { event }) => applyEvent(transcript, event),
-			EMPTY_TRANSCRIPT,
+			// What it starts from: nothing of its past read yet.
+			UNREAD_TRANSCRIPT,
 		);
 		const { asOf, ...held } = conversation.snapshot().transcript;
 		// Stamped with when it was read, which no event says.
@@ -449,7 +450,12 @@ describe("a conversation attached again after DevHub restarts", () => {
 	it("reads as restoring while it replays the past, so its turns are not work", async () => {
 		const { host, conversation } = await liveTurn();
 		await conversation.stop();
-		const seen: { status: string; restoring: boolean }[] = [];
+		const seen: {
+			status: string;
+			restoring: boolean;
+			/** What the page is told: its past is not all there yet. */
+			unread: boolean;
+		}[] = [];
 		const again: AgentConversation = new AgentConversation(
 			host,
 			new ClaudeAdapter("boot-b"),
@@ -458,6 +464,7 @@ describe("a conversation attached again after DevHub restarts", () => {
 				seen.push({
 					status: observeConversation(reading).status,
 					restoring: reading.restoring === true,
+					unread: reading.transcript.restoring,
 				});
 			},
 			resumeOff(),
@@ -469,16 +476,20 @@ describe("a conversation attached again after DevHub restarts", () => {
 		expect(
 			seen
 				.filter((one) => one.status === "working")
-				.every((one) => one.restoring),
+				.every((one) => one.restoring && one.unread),
 		).toBe(true);
 		expect(observeConversation(again.reading()).maintenance).toBeUndefined();
 		expect(again.reading().restoring).toBeUndefined();
+		// The page is told once the past is all read, and not before.
+		expect(seen.at(-1)?.unread).toBe(false);
+		expect(again.reading().transcript.restoring).toBe(false);
 		await again.stop();
 	});
 
 	it("is not restoring on its first launch", async () => {
 		const { conversation } = await liveTurn();
 		expect(conversation.reading().restoring).toBeUndefined();
+		expect(conversation.reading().transcript.restoring).toBe(false);
 		await conversation.stop();
 	});
 

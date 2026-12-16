@@ -51,14 +51,17 @@ export function settledLength(markdown: string): number {
 /**
  * Where each of `markdown`'s final blocks ends, in order: the prefix
  * `settledLength` measures, cut at every point a block was proved ended.
+ * `from` is where to start reading: 0, or a bound this returned for a
+ * shorter source this one grew from — a bound is never inside a fence, so
+ * reading on from it finds the same blocks after it as reading the whole.
  */
-export function settledBounds(markdown: string): number[] {
+export function settledBounds(markdown: string, from = 0): number[] {
   const bounds: number[] = [];
   const settle = (end: number) => {
     if (bounds.at(-1) !== end) bounds.push(end);
   };
   let open: Fence | undefined;
-  let start = 0;
+  let start = from;
   for (;;) {
     const newline = markdown.indexOf("\n", start);
     // An unterminated last line is still being written.

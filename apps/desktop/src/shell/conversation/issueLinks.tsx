@@ -95,15 +95,15 @@ export const IssueEvidenceProvider = IssueEvidenceContext.Provider;
  * again with each word.
  */
 export function IssueDocument({
-  source,
+  mentions,
   children,
 }: {
-  readonly source: string;
+  /** The document's mentions, in order (`issueMentions` of its source). */
+  readonly mentions: readonly IssueMention[];
   readonly children: ReactNode;
 }) {
   const place = useContext(IssuePlaceContext);
   const earlier = useContext(IssueEvidenceContext);
-  const mentions = useMemo(() => issueMentions(source), [source]);
   const said = mentions
     .map(
       (one) =>

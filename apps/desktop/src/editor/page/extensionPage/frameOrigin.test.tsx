@@ -6,11 +6,21 @@
  */
 
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Json } from "../../../../../../packages/extension-api/devhub";
 import { FrameView } from "./Frame";
 import type { ExtensionPage } from "./surface";
 
+beforeAll(() => {
+  // jsdom has no pointer events: one is a mouse event with a pointer's id.
+  globalThis.PointerEvent ??= class extends MouseEvent {
+    readonly pointerId: number;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+    }
+  } as unknown as typeof PointerEvent;
+});
 afterEach(cleanup);
 
 const TOKEN = "0123456789abcdef0123";
@@ -74,5 +84,35 @@ describe("an extension's frame", () => {
     from(window, { devhubFrame: { kind: "message", message: "not it" } });
     from(own, { devhubFrame: { kind: "message", message: "it" } });
     expect(heard).toEqual(["it"]);
+  });
+
+  it("says where the pointer moved in it as a move over its element, which the window hears", async () => {
+    const { page } = fakePage();
+    const { container } = render(
+      <FrameView
+        page={page}
+        region="r"
+        node={{ type: "frame", id: "f", source: { page: "index.html" } }}
+      />,
+    );
+    await act(() => Promise.resolve());
+    const iframe = container.querySelector("iframe")!;
+    vi.spyOn(iframe, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 50, 400, 300),
+    );
+    const moves: [number, number][] = [];
+    const hear = (event: PointerEvent) =>
+      moves.push([event.clientX, event.clientY]);
+    window.addEventListener("pointermove", hear);
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: iframe.contentWindow,
+          data: { devhubFrame: { kind: "pointer", x: 390, y: 10 } },
+        }),
+      );
+    });
+    window.removeEventListener("pointermove", hear);
+    expect(moves).toEqual([[490, 60]]);
   });
 });

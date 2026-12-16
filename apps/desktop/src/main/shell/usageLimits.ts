@@ -54,6 +54,17 @@
  * windows from the reader clears it. It sits beside the windows rather than
  * replacing them, and the Sidebar shows windows when there are any.
  *
+ * # Which windows are shown
+ *
+ * A window is shown only while the latest complete reading of the account
+ * reports it. The reader's reading is complete — it asks the account for
+ * every window its plan has — so a window absent from it is one the plan no
+ * longer has (a five-hour limit gone after a change of plan), and the readout
+ * drops it (`retain`); a reading of no plan limits drops every window. A GUI
+ * Agent's report may name one window only, so it adds and moves windows but
+ * never drops one. An attempt that gave nothing (`problem`) is unread, not a
+ * reading of no windows: it drops nothing, and the readout says it is old.
+ *
  * A CLI nothing has reported for is said to be unknown rather than zero.
  */
 
@@ -212,6 +223,24 @@ export class UsageLimits {
 		return true;
 	}
 
+	/**
+	 * The latest complete reading of a CLI's account reported exactly these
+	 * windows: drop every other (see "Which windows are shown"); whether it
+	 * changed what the readout says.
+	 */
+	retain(cli: LimitedCli, reported: readonly string[]): boolean {
+		const windows = this.#latest.get(cli);
+		if (windows === undefined) return false;
+		let changed = false;
+		for (const window of [...windows.keys()]) {
+			if (reported.includes(window)) continue;
+			windows.delete(window);
+			this.#seenAt.delete(`${cli}/${window}`);
+			changed = true;
+		}
+		return changed;
+	}
+
 	/** The wire, each window with when it was last seen. */
 	report(): UsageReport {
 		return {
@@ -325,7 +354,9 @@ export function usageLimitsListener(
 /**
  * Feed the background readers' word into the readout (`usageReaders.ts`):
  * each window of a reading through `observe`, exactly as a GUI Agent's, so the
- * two merge by the one rule above; a reading of windows takes back the
+ * two merge by the one rule above; a window the reading does not report is
+ * dropped (`retain`), since the reader's reading is complete; a reading of
+ * windows takes back the
  * reader's note, and one of no plan limits is that note; every reading is a
  * read by the reader, now; and an attempt that gave nothing is its problem
  * (`problem`). A window of the reader's that the readout keeps an earlier
@@ -364,8 +395,15 @@ export function usageReadingListener(
 				}
 			}
 			// Every window is observed, whether or not an earlier one changed.
-			if (reading.kind === "no_plan_limits") limits.note(cli, "no_plan_limits");
-			else {
+			// A reading is complete: a window it does not report is gone.
+			if (reading.kind === "no_plan_limits") {
+				limits.retain(cli, []);
+				limits.note(cli, "no_plan_limits");
+			} else {
+				limits.retain(
+					cli,
+					reading.windows.map((window) => window.window),
+				);
 				for (const window of reading.windows) limits.observe(cli, window);
 				limits.extraUsage(cli, reading.extraUsage);
 				limits.note(cli, undefined);

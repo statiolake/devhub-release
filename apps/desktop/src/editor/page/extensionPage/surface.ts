@@ -15,11 +15,12 @@ import type {
   PageNode,
   RevealTarget,
 } from "../../../../../../packages/extension-api/devhub";
-import type {
-  PageSaidWire,
-  QuickPickRequestWire,
-  WebFrameReadWire,
-  WebFramesBridge,
+import {
+  FRAME_GONE,
+  type PageSaidWire,
+  type QuickPickRequestWire,
+  type WebFrameReadWire,
+  type WebFramesBridge,
 } from "../../../ipc/contract";
 import type {
   ExtensionCommandWire,
@@ -437,11 +438,26 @@ export class PageSurface {
   /** A web frame gave the keys back: the surface takes them. Set by the surface's owner. */
   onLeaveFrame: (page: ExtensionPage) => void = () => undefined;
   #frameBridge: WebFramesBridge | undefined;
-  /** Each frame's token: its page and source. */
-  readonly #frameTokens = new Map<
+  /**
+   * Every web frame of the document, by token: its surface, page and
+   * source. A document holds a surface per Workspace (`PageHostPages.tsx`)
+   * and main asks the document, not a surface, for a frame's file: so the
+   * tokens are the document's, and one listener per bridge hands each read
+   * to the surface whose frame it is (`useFrames`). A listener per surface
+   * had each surface answer every read, and the first answer won — another
+   * Workspace's surface saying the frame was gone before its own surface
+   * read the file (statiolake/project-items#322).
+   */
+  static readonly #frames = new Map<
     string,
-    { readonly page: ExtensionPage; readonly source: FrameSource }
+    {
+      readonly surface: PageSurface;
+      readonly page: ExtensionPage;
+      readonly source: FrameSource;
+    }
   >();
+  /** The bridges the document's listener is on: one each. */
+  static readonly #heard = new WeakSet<WebFramesBridge>();
 
   /** A new port to the UI host: every page is opened on it again. */
   connect(rpc: RpcPeer): void {
@@ -468,8 +484,10 @@ export class PageSurface {
   /** Main's side of the web frames (the page's bridge): the surface answers its reads. */
   useFrames(bridge: WebFramesBridge): void {
     this.#frameBridge = bridge;
+    if (PageSurface.#heard.has(bridge)) return;
+    PageSurface.#heard.add(bridge);
     bridge.onRead((request) => {
-      void this.#readFrame(bridge, request);
+      void PageSurface.#readFrame(bridge, request);
     });
   }
 
@@ -479,13 +497,15 @@ export class PageSurface {
       throw new Error("this surface cannot draw web frames");
     }
     const token = crypto.randomUUID();
-    this.#frameTokens.set(token, { page, source });
+    PageSurface.#frames.set(token, { surface: this, page, source });
     await bridge.register(token);
     return token;
   }
 
   closeFrame(token: string): void {
-    if (this.#frameTokens.delete(token)) this.#frameBridge?.unregister(token);
+    if (PageSurface.#frames.get(token)?.surface !== this) return;
+    PageSurface.#frames.delete(token);
+    this.#frameBridge?.unregister(token);
   }
 
   frameMessage(page: ExtensionPage, frame: string, message: Json): void {
@@ -499,14 +519,15 @@ export class PageSurface {
     });
   }
 
-  async #readFrame(
+  /** A file of frame `token`, read by its own surface; closed, said so. */
+  static async #readFrame(
     bridge: WebFramesBridge,
     { id, token, path }: WebFrameReadWire,
   ): Promise<void> {
-    const frame = this.#frameTokens.get(token);
+    const frame = PageSurface.#frames.get(token);
     try {
-      if (frame === undefined) throw new Error(`frame ${token} is gone`);
-      const rpc = await this.#port();
+      if (frame === undefined) throw new Error(FRAME_GONE);
+      const rpc = await frame.surface.#port();
       const { bytes } = await rpc.request("frame/read", {
         pageId: frame.page.id,
         source: frame.source,

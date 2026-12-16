@@ -136,11 +136,12 @@ body,
 }
 
 /* The browsers' pages: each placed over its pane's page slot
-   (`side/webviewLayer.ts`). A page not seen is laid out where it was, under
-   the shell region's ground, taking no input: still drawn, so it goes on
-   painting — its timers, `requestAnimationFrame`, a screenshot — while an
-   Agent drives it. Never `display: none`, nor transparent: a page not drawn
-   stops its frames (measured: `requestAnimationFrame` at a few a second). */
+   (`pageHost/webviewLayer.ts`). A page not seen is laid out where it was,
+   under the shell region's ground, taking no input. Never `display: none`
+   (its screenshot never comes back), nor transparent (`opacity: 0` runs its
+   frames at a few a second). Drawn there while an Agent drives it, so it
+   goes on painting — its timers, `requestAnimationFrame`, a screenshot —
+   and not drawn otherwise (below). */
 #webviews {
   position: absolute;
   inset: 0;
@@ -165,11 +166,20 @@ body,
   pointer-events: none;
 }
 
+/* A kept page no Agent works on is not drawn: Chromium takes its frame as
+   hidden, so it stops its frames and its timers are throttled, and a dozen
+   kept pages cost nothing. Still laid out at its size, so it comes back
+   drawn at it. A page an Agent operates (`data-operated`) is drawn as above. */
+#webviews > .browser-page[data-hidden]:not([data-operated]) {
+  visibility: hidden;
+}
+
 /* A divider being dragged holds the pointer; a page it passes over takes
    none of it. From the moment the pointer is on the divider, not from the
    press: made untouchable at the press, a page still heard the drag's first
    move over it (every run of the browser suite's divider test); from the
-   hover, never. */
+   hover, never. The hover is the body's mark (`useOverDividerShield`), not
+   `:has(:hover)`, which restyles at every hover change in the document. */
 body:is(
     .is-resizing-pane-row,
     .is-resizing-pane-column,
@@ -178,9 +188,7 @@ body:is(
   )
   #webviews
   > .browser-page,
-body:has(.pane-border:hover, .sidebar-resize-handle:hover)
-  #webviews
-  > .browser-page {
+body.is-over-divider #webviews > .browser-page {
   pointer-events: none;
 }
 

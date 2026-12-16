@@ -48,27 +48,27 @@ devhubVim](#what-changes-against-devhubvim).
 
 ## The decisions, in one table
 
-| Question                             | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Where the Vim lives                  | `apps/desktop/src/editor/core/`: pure TypeScript with no DOM, no Monaco and no Electron (checked by a test). It works through two interfaces, `TextBuffer` and `WindowView`, so every feature can be tested in vitest against fakes                                                                                                                                                                                                        |
-| Whose text buffer                    | **Monaco's `ITextModel`**, with no DevHub copy. The engine's `TextBuffer` is a slice of `ITextModel`: the same names, 1-based line and column, `pushEditOperations` batches and version ids. A string buffer with the same semantics backs vitest, and one contract suite runs against both                                                                                                                                                |
-| What Monaco is                       | The view and the text model: one `ITextModel` per buffer and one `IStandaloneCodeEditor` per window. It owns no keys, no command line, no widgets and no menus                                                                                                                                                                                                                                                                             |
-| Who receives keys                    | One capture-phase `keydown` listener on the page sees every key before Monaco does. The engine takes every key except an IME composition. An unknown key is swallowed and never reaches Monaco                                                                                                                                                                                                                                             |
-| How keys are named                   | By the character they produce (`KeyboardEvent.key`), in Vim notation (`j`, `<C-w>`, `<D-s>`, `<Esc>`), the one notation of every binding (`model/vimKeys.ts`, `keybindings.md`): never the physical key. This reverses devhubVim's JIS scan-code keymap                                                                                                                                                                                    |
-| Customising keys                     | The one key table of `keybindings.md`: the person's `[[keybindings]]` in the Editor's modes (`normal`, `visual`, `operator`, `insert`, `replace`) replace or remove the registry's keys and add their own (`Registry.withBindings`). Monaco's keybinding service is not used                                                                                                                                                               |
-| DevHub's chords                      | `Cmd+Q …` and the other `global` and `editor`-region bindings are taken by main's layer, in front of the page (`keyboard.ts`). The page never sees them                                                                                                                                                                                                                                                                                    |
-| IME                                  | Monaco is created with `editContext: false` (it uses a textarea). Outside insert and replace mode the textarea is `readOnly` + `domReadOnly`, so the OS gives keys to DevHub and not to the input method. A commit that still arrives outside insert mode is used only as a character argument (`f` `t` `r` `m` `"` `@` `q`) and is otherwise dropped                                                                                      |
-| Multiple cursors                     | A `CursorSet` (one primary cursor plus others) in the core state. Rules for each command kind are in [Multiple cursors](#multiple-cursors)                                                                                                                                                                                                                                                                                                 |
-| Undo                                 | The model's undo stack. Each command is one undo step across all its cursors. Undo puts back the cursors the change started from                                                                                                                                                                                                                                                                                                           |
-| Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                                                                                                    |
-| Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                                                                                           |
-| Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                                                                                     |
-| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`) of buffers and windows; a window is a place of the Workspace's layout tree, which keeps where it is and the tabs. Monaco editors are created to match it                                                                                                                                                                                                                                       |
-| Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                                                                                               |
+| Question                             | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where the Vim lives                  | `apps/desktop/src/editor/core/`: pure TypeScript with no DOM, no Monaco and no Electron (checked by a test). It works through two interfaces, `TextBuffer` and `WindowView`, so every feature can be tested in vitest against fakes                                                                                                                                                                                                         |
+| Whose text buffer                    | **Monaco's `ITextModel`**, with no DevHub copy. The engine's `TextBuffer` is a slice of `ITextModel`: the same names, 1-based line and column, `pushEditOperations` batches and version ids. A string buffer with the same semantics backs vitest, and one contract suite runs against both                                                                                                                                                 |
+| What Monaco is                       | The view and the text model: one `ITextModel` per buffer and one `IStandaloneCodeEditor` per window. It owns no keys, no command line, no widgets and no menus                                                                                                                                                                                                                                                                              |
+| Who receives keys                    | One capture-phase `keydown` listener on the page sees every key before Monaco does. The engine takes every key except an IME composition. An unknown key is swallowed and never reaches Monaco                                                                                                                                                                                                                                              |
+| How keys are named                   | By the character they produce (`KeyboardEvent.key`), in Vim notation (`j`, `<C-w>`, `<D-s>`, `<Esc>`), the one notation of every binding (`model/vimKeys.ts`, `keybindings.md`): never the physical key. This reverses devhubVim's JIS scan-code keymap                                                                                                                                                                                     |
+| Customising keys                     | The one key table of `keybindings.md`: the person's `[[keybindings]]` in the Editor's modes (`normal`, `visual`, `operator`, `insert`, `replace`) replace or remove the registry's keys and add their own (`Registry.withBindings`). Monaco's keybinding service is not used                                                                                                                                                                |
+| DevHub's chords                      | `Cmd+Q …` and the other `global` and `editor`-region bindings are taken by main's layer, in front of the page (`keyboard.ts`). The page never sees them                                                                                                                                                                                                                                                                                     |
+| IME                                  | Monaco is created with `editContext: false` (it uses a textarea). Outside insert and replace mode the textarea is `readOnly` + `domReadOnly`, so the OS gives keys to DevHub and not to the input method. A commit that still arrives outside insert mode is used only as a character argument (`f` `t` `r` `m` `"` `@` `q`) and is otherwise dropped                                                                                       |
+| Multiple cursors                     | A `CursorSet` (one primary cursor plus others) in the core state. Rules for each command kind are in [Multiple cursors](#multiple-cursors)                                                                                                                                                                                                                                                                                                  |
+| Undo                                 | The model's undo stack. Each command is one undo step across all its cursors. Undo puts back the cursors the change started from                                                                                                                                                                                                                                                                                                            |
+| Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                                                                                                     |
+| Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                                                                                            |
+| Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                                                                                      |
+| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`) of buffers and windows; a window is a place of the Workspace's layout tree, which keeps where it is and the tabs. Monaco editors are created to match it                                                                                                                                                                                                                                        |
+| Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                                                                                                |
 | Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` for a model of up to 2,000 lines and 256 KB ([Large files](#large-files)) |
-| Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                                                                                                        |
-| Placement                            | A region of the window's one document per Workspace (`data-region="editor"`), laid at its place in the Workspace's layout tree, a pane like any other, brought with `Cmd+Q Cmd+E`. Its windows become panes of the tree themselves ([decisions/layout.md](decisions/layout.md))                                                                                                                                                            |
-| LSP, extensions                      | Phase 2: [`editor-extensions.md`](editor-extensions.md) (servers, the extension mechanism, Copilot) and [`container-workspaces.md`](container-workspaces.md) (a container as the toolchain)                                                                                                                                                                                                                                                |
+| Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                                                                                                         |
+| Placement                            | A region of the window's one document per Workspace (`data-region="editor"`), laid at its place in the Workspace's layout tree, a pane like any other, brought with `Cmd+Q Cmd+E`. Its windows become panes of the tree themselves ([decisions/layout.md](decisions/layout.md))                                                                                                                                                             |
+| LSP, extensions                      | Phase 2: [`editor-extensions.md`](editor-extensions.md) (servers, the extension mechanism, Copilot) and [`container-workspaces.md`](container-workspaces.md) (a container as the toolchain)                                                                                                                                                                                                                                                 |
 
 ## Where it lives
 
@@ -151,8 +151,19 @@ the Editor opens **where it was dropped** (the owner: 「特定のウィンド�
 - **Several files**: the first in that window; the others become listed
   buffers, read when first shown (as `:badd`): `:ls`, `:bn` and the buffer
   picker reach them.
-- The file tree and the status line take nothing; the tree's tab strip is
-  not the Editor's.
+- **On the file tree** nothing opens: it behaves as Finder and VS Code's
+  Explorer (the owner: 「ここはエクスプローラやfinderのように振る舞ってくれ」,
+  statiolake/project-items#324; `page/fileTree/tree.ts`). Files from the OS
+  are **copied** into the folder under the pointer (a folder row; a file
+  row's folder; below the rows, the root), and a row of the tree dragged
+  onto a folder is **moved** there (Option: copied). While dragging, the
+  folder that would take it wears the drop mark and the row dragged is
+  dimmed. A name the folder already has is refused and said
+  (`… がすでにあります (上書きしません)`), never overwritten; a folder never
+  goes into itself. A move carries the open buffers of what moved, as a
+  rename does. The file operations have no undo. A Workspace on another
+  machine cannot take this Mac's files: a notice says so.
+- The status line takes nothing; the tree's tab strip is not the Editor's.
 - **A folder** is not opened: `フォルダは開けません: lib` at the cursor of
   the window it was dropped on (the feedback's "where it happened"); files
   dropped with it still open.
@@ -651,6 +662,13 @@ patterns and their JavaScript equivalents:
 - The read-only `"/` is the last search's pattern (the register store reads
   `lastSearch`). `n` and `N` after `:noh` or `CTRL-L` draw 'hlsearch' again.
 - 'wrapscan', 'hlsearch', 'incsearch'. Offsets work (`/foo/e+1`).
+- While a search is on (a last search that `:noh` or `CTRL-L` has not
+  switched off), the status bar's right side counts it: the match the
+  cursor is at among all of them, `12/24` (the last match at or before the
+  cursor; 0 before the first), as the search line counts at its end while
+  it is typed (`activeSearchCount`; the file tree's search is counted the
+  same way in its window). A search that goes round the end of the file
+  says nothing else: the count is where it says where the match is.
 - `E383` for an invalid pattern.
 
 What differs from devhubVim is the host. The search is the engine's own
@@ -978,13 +996,21 @@ windows (above).
 ## The file tree
 
 The Workspace's file tree is a pane of its layout tree, shown and hidden
-by DevHub's `toggle_file_tree` (`<D-q>b`) from any pane of any tab, a tab
-of terminals alone included: at the left edge of the tab on screen, full
-height, with the keyboard; the key again takes it away. Its width is its
+by DevHub's `toggle_file_tree` (`<D-b>` in the Editor, the tree's window
+included; the command line's from any pane of any tab, a tab of terminals
+alone included): at the left edge of the tab on screen, full height, with
+the keyboard; the key again takes it away. Its width is its
 place's, kept with the tree. It is drawn by the Workspace's Editor (a
 window on the session's `files` buffer, `session/fileTree.ts`,
-`page/fileTree/`), so its keys are nvim-tree's and `q` closes it; the
-Editor binds no key to show it. A file chosen opens in the window that
+`page/fileTree/`), so its keys are nvim-tree's (`page/fileTree/model.ts`;
+`<C-d>` and `<C-u>` move half a page and scroll the view with the cursor,
+as in a window; `/` and `?` search as a window does: the one command
+line, the pattern matched against each row's name with the Editor's case
+options, the cursor on the row it finds as it is typed, `<CR>` staying
+there and `<Esc>` going back, then `n` `N` to the next and previous row it
+finds; nothing is hidden) and `q` closes it; the
+Editor's engine binds no key to show it (`<D-b>` is DevHub's, in the
+`editor` place, before the engine). A file chosen opens in the window that
 had the keyboard before the tree, or with none in a new pane right of
 the tree.
 
@@ -1106,8 +1132,7 @@ command used to say there is one of:
 - **An info notice** (`EditorController.say`, `level: "info"`): an answer
   the person asked for (`:=`, `:set key`, `:s///n`, a one-line `:g/…/p`
   or `:!`, a one-line output of any command) or a result the screen does
-  not show (a search that went round the end of the file, a substitution's
-  count, a `:g` that matched nothing, no code action, no diagnostic, no
+  not show (a substitution's count, a `:g` that matched nothing, no code action, no diagnostic, no
   hover text, no server to restart, a grep with no result or cut short, a
   file that became too large for its undo, what a language server tells
   the person). It is shown and not kept: off the screen it is gone from
@@ -1115,7 +1140,9 @@ command used to say there is one of:
   (`NOTICE_LEVELS` in `main/shell/noticeBoard.ts`, one line to change).
 - **A state**, which is the status bar's, not a message: a macro being
   recorded and a pending operator or count (the mode item), a file that
-  is new on disk (the file item).
+  is new on disk (the file item), where the cursor is among a search's
+  matches (the search item, `12/24`: it also says when a search went
+  round the end of the file, which nothing else says).
 - **An error**, which goes where "Feedback" below puts it.
 
 A view of an extension page (`codeView`, `diffView`) says its engine's

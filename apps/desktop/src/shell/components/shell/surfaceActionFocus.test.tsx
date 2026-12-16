@@ -21,11 +21,10 @@ import { Unavailable } from "./SurfaceViewport";
 
 afterEach(cleanup);
 
-const RETRY_AND_MORE = [
-  { label: "再試行", primary: true, run: vi.fn() },
-  { label: "Locate…", run: vi.fn() },
-  { label: "閉じる", run: vi.fn() },
-] as const;
+const RETRY_AND_MORE = {
+  primary: { label: "再試行", run: vi.fn() },
+  quiet: { label: "Locate…", run: vi.fn() },
+} as const;
 
 function unavailable(): WorkspaceSnapshot {
   return {
@@ -80,7 +79,7 @@ describe("a Surface with something to answer", () => {
     render(
       <Empty
         title="Nothing here"
-        actions={[{ label: "Make one", primary: true, run: vi.fn() }]}
+        actions={{ primary: { label: "Make one", run: vi.fn() } }}
       />,
     );
     expect(document.activeElement).toBe(
@@ -93,7 +92,7 @@ describe("a Surface with something to answer", () => {
     render(
       <Failure
         summary="Something went wrong."
-        actions={[{ label: "Locate…", run: vi.fn() }]}
+        actions={{ quiet: { label: "Locate…", run: vi.fn() } }}
       />,
     );
     expect(document.activeElement).toBe(before);

@@ -283,8 +283,7 @@
 }
 
 .mac-button-glyph > .mac-spinner {
-  border-color: currentColor;
-  border-top-color: transparent;
+  background-color: currentColor;
 }
 
 .mac-button-glyph > .mac-spinner,
@@ -294,6 +293,25 @@
 
 [data-busy] > .mac-button-glyph > .mac-spinner {
   opacity: 1;
+}
+
+/* A button's spinner turns only while the button is busy. At rest it is
+   there, unseen, for the cross-fade, and still: turning unseen, every
+   busy-capable button on the page kept the compositor drawing frames for
+   nothing. */
+.mac-button-glyph > .mac-spinner {
+  mask-image: url("./motion/spinner-still.webp");
+}
+
+[data-busy] > .mac-button-glyph > .mac-spinner {
+  mask-image: url("./motion/spinner.webp");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac-spinner,
+  [data-busy] > .mac-button-glyph > .mac-spinner {
+    mask-image: url("./motion/spinner-still.webp");
+  }
 }
 
 /* An icon button: in a bar 24 with a 16 glyph; in a row or a tab
@@ -816,7 +834,7 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 
 .mac-dialog {
   display: flex;
-  width: min(440px, calc(100vw - 2 * var(--gutter)));
+  width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));
   max-height: calc(100vh - var(--titlebar-height) - 2 * var(--gutter));
   box-sizing: border-box;
   flex-direction: column;
@@ -1040,29 +1058,27 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 
 /* The spinner (`docs/design-language.md`, "States, once", Busy): the one
    there is. 12, in the working status's colour, in place of the glyph or
-   the mark; in a button, in the button's ink. Under reduced motion it
-   stands still: a ring with its gap. */
+   the mark; in a button, in the button's ink. A ring with its gap, turning
+   once in six `--motion-fast`: an animated image (`motion/spinner.webp`,
+   drawn by `scripts/motion_images.py` from the tokens) used as the mask
+   over its colour, so it takes the theme's colour as a glyph does. The
+   compositor turns an image alone; a CSS animation cost the document's
+   thread on every frame (docs/motion.md, "Repeating motion"). Under
+   reduced motion it stands still: the ring with its gap. */
 .mac-spinner {
   display: inline-block;
   width: var(--icon-size-small);
   height: var(--icon-size-small);
   box-sizing: border-box;
   flex: none;
-  border: 2px solid var(--status-working);
-  border-top-color: transparent;
-  border-radius: var(--radius-pill);
-  animation: mac-spin calc(6 * var(--motion-fast)) linear infinite;
+  background-color: var(--status-working);
+  mask: url("./motion/spinner.webp") center / 100% 100% no-repeat;
 }
 
+/* A mark left going turns at a walk: twenty-five `--motion-base`. */
 @keyframes mac-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mac-spinner {
-    animation: none;
   }
 }
 
@@ -1088,7 +1104,8 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 /* The one picker (`Picker.tsx`): a float under the title bar, over the
-   window's body, 640 wide, or 960 with a preview beside its list. No scrim:
+   window's body, `--picker-width` wide, or `--picker-width-preview` with a
+   preview beside its list. No scrim:
    its layer is clear, and a press on it closes the list. */
 .picker-layer {
   position: fixed;
@@ -1100,7 +1117,7 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
   position: fixed;
   top: calc(var(--titlebar-height) + var(--space-2));
   left: 50%;
-  width: min(640px, calc(100vw - 2 * var(--gutter)));
+  width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
   max-height: min(
     520px,
     calc(100vh - var(--titlebar-height) - 2 * var(--space-2))
@@ -1116,13 +1133,16 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 /* With a preview, wherever the picker is hung (its own layer, or a
-   dialog's scrim for a sheet that stays up, as the MCP servers'): 960, the
-   list 400 and the preview the rest, the body 400 tall whatever the list
-   holds, so the preview does not jump as the list narrows. The split is
-   this rule's and the two under `.picker-count` below; a host that gave the
-   picker its own width (a dialog's 440) left the preview 40. */
+   dialog's scrim for a sheet that stays up, as the MCP servers'):
+   `--picker-width-preview`, the list 400 and the preview the rest, the body
+   400 tall whatever the list holds, so the preview does not jump as the
+   list narrows. Whether a sheet has a preview is its source's, never what
+   the rows or the preview hold (`Picker.tsx`): the width is set aside from
+   the start and nothing in it changes it. The split is this rule's and the
+   two under `.picker-count` below; a host that gave the picker its own
+   width (a dialog's 440) left the preview 40. */
 .picker:has(> .picker-body.has-aside) {
-  width: min(960px, calc(100vw - 2 * var(--gutter)));
+  width: min(var(--picker-width-preview), calc(100vw - 2 * var(--gutter)));
   max-height: calc(100vh - var(--titlebar-height) - 2 * var(--space-2));
 }
 
@@ -2589,7 +2609,7 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 /* Each state's colour: the second telling, after its shape. A state with
-   none here is drawn in the secondary ink (direct, gate, unknown). */
+   none here is drawn in the secondary ink (gate, unknown). */
 .mac-status[data-status="background"] .mac-status-mark {
   color: var(--status-background);
 }
@@ -2600,6 +2620,13 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 
 .mac-status[data-status="asking"] {
   color: var(--status-waiting);
+}
+
+/* Direct talk is a state the person is in: its mark and its word in the
+   accent, wherever it is shown (the board, the Sidebar's row, under the
+   composer), so it is not missed (statiolake/project-items#323). */
+.mac-status[data-status="direct"] {
+  color: var(--accent);
 }
 
 .mac-status[data-status="idle"] .mac-status-mark {

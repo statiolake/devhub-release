@@ -5,7 +5,7 @@
  * An orchestrating agent tags the agents it starts (`parent=<id>`,
  * `issue=123`) and later wants the work back: the Agent was stopped or
  * closed, its conversation is still in the CLI's own store, and
- * `devhub --tell sessions --meta parent=<id>` finds it there. So DevHub
+ * `devhub --tell session list --meta parent=<id>` finds it there. So DevHub
  * writes down, per session, the pairs and the name the Agent last had, and a
  * new Agent that goes on with the session (`agent resume`, New Agent's
  * earlier sessions, Reopen Closed, `/resume`) is given them back.

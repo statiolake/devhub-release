@@ -24,6 +24,7 @@ import {
 	type RewindOutcome,
 } from "../../model/conversation.js";
 import type { CliDefaults } from "../../model/cliDefaults.js";
+import type { AgentProfileChoice } from "../../model/profileChoices.js";
 import type { AgentId, AgentPresentation } from "../../model/domain.js";
 import { sessionScope } from "../agent/conversation/resume.js";
 import type {
@@ -56,6 +57,13 @@ export interface ConversationIpcOptions {
 	) => Promise<unknown>;
 	/** Ask the model to restart an Agent's session: the one way the Sidebar and the chord go too. */
 	readonly restart: (agentId: AgentId) => Promise<unknown>;
+	/** The profiles the Agent can be switched to (`ConversationApi.profileChoices`). */
+	readonly profileChoices: (agentId: AgentId) => readonly AgentProfileChoice[];
+	/** The same restart, from another profile of its CLI (`ConversationApi.switchProfile`). */
+	readonly switchProfile: (
+		agentId: AgentId,
+		profileId: string,
+	) => Promise<unknown>;
 	/**
 	 * `/resume` on a session of another worktree of the Agent's repository:
 	 * gone on with there, in a new Agent, and this one left as it is.
@@ -363,6 +371,16 @@ export function registerConversationIpc(
 	handle(CONVERSATION_CHANNELS.cliDefaults, (agentId) =>
 		options.cliDefaults(agentId),
 	);
+
+	handle(CONVERSATION_CHANNELS.profileChoices, (agentId) =>
+		options.profileChoices(agentId),
+	);
+
+	handle(CONVERSATION_CHANNELS.switchProfile, async (agentId, profileId) => {
+		if (typeof profileId !== "string")
+			throw new Error(`${JSON.stringify(profileId)} is not a profile`);
+		await options.switchProfile(agentId, profileId);
+	});
 
 	handle(CONVERSATION_CHANNELS.setCliDefault, (agentId, which, value) => {
 		if (which !== "model" && which !== "effort")

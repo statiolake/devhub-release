@@ -99,10 +99,12 @@ export interface CliProfile {
 	readonly bare?: boolean;
 }
 
-/** Where a host on this machine is, and what it runs: main's answer to `prepare-host`. */
+/**
+ * Where a host on this machine is: main's answer to `prepare-host`. What
+ * it runs is asked at each start (`cli`).
+ */
 export interface PreparedHost {
 	readonly directory: string;
-	readonly cli: CliProfile;
 	readonly instructions: string | undefined;
 }
 
@@ -207,6 +209,12 @@ export type ToEngine =
 
 export type EngineQuestion =
 	| { readonly kind: "prepare-host" }
+	/**
+	 * The CLI the Agent's host starts now (`CliProfile`), from the profile
+	 * the Agent has now: a switch of profile is a restart. Asked at each
+	 * start.
+	 */
+	| { readonly kind: "cli" }
 	/**
 	 * The Agent's profile as its CLI's environment now (`profileProcess`):
 	 * refused while the profile gives a key as plain text. Asked at each

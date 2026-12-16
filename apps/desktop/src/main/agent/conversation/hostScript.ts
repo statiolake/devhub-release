@@ -305,6 +305,25 @@ done
 ended "$s"
 `;
 
+/**
+ * `over`: the host in `$D` is over — its `exit` is written, or no process
+ * answers at its `pid` — and no host is on its way in its place
+ * (`replacing`). Needs `PROCESS_START`; the one test of it, for the stream
+ * and for `ENDING_SCRIPT`.
+ *
+ * Neither file is read at the same instant as the other, and a replacement
+ * moves both: DevHub writes `replacing` and only then has the old host hung
+ * up, and the next host removes it only once its own `pid` is written. So
+ * `replacing` is looked for after the host was found gone (looked for
+ * first, it could be missing just before DevHub wrote it, and the host
+ * found gone just after its hang-up: a journal ended in the middle of a
+ * replacement), and the host is looked at again after `replacing` was found
+ * missing (the next host may have taken its place in between, and is
+ * running).
+ */
+export const OVER_FUNCTION = `gone() { [ -f "$D/exit" ] || ! alive "$D/pid"; }
+over() { gone && [ ! -f "$D/replacing" ] && gone; }`;
+
 /** `$0` of a journal stream. */
 export const STREAM_NAME = "devhub-agent-stream";
 
@@ -367,8 +386,7 @@ D=$1
 N=$2
 T=\${3:-${STREAM_POLL_TENTHS}}
 say() { printf 'devhub-agent-stream: %s\\n' "$*" >&2; }
-# A host being replaced is not over: the next one is on its way.
-over() { [ ! -f "$D/replacing" ] && { [ -f "$D/exit" ] || ! alive "$D/pid"; }; }
+${OVER_FUNCTION}
 # A whole second is said as one: a \`sleep\` that takes no fraction still takes it.
 if [ $((T % 10)) -eq 0 ]; then P=$((T / 10)); else P=$((T / 10)).$((T % 10)); fi
 nap() { sleep "$P" 2>/dev/null || sleep 1; }
@@ -625,10 +643,9 @@ export const STDERR_TAIL_BYTES = 4096;
  */
 export const ENDING_SCRIPT = `D=$1
 ${PROCESS_START}
+${OVER_FUNCTION}
 [ -d "$D" ] || { echo missing; exit 0; }
-if [ -f "$D/replacing" ]; then echo running
-elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
-elif [ -f "$D/pid" ] && alive "$D/pid"; then echo running
+if ! over; then echo running
 elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 else echo vanished
 fi

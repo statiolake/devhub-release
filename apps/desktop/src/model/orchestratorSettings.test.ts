@@ -51,10 +51,8 @@ function expectRefusedPatterns(patterns: readonly string[]): void {
 }
 import {
   DEFAULT_ORCHESTRATOR,
-  DEFAULT_PURPOSE,
   PURPOSES,
   PURPOSE_FALLBACK,
-  AGENT_PURPOSES,
   autoOffDue,
   nextAutoOffAt,
   DEFAULT_ORCHESTRATOR_EVENTS,
@@ -70,7 +68,6 @@ import {
   orchestratorLaunchProfile,
   deliveryPurpose,
   pickPurposeProfile,
-  purposeProfile,
   planFirstProfile,
   workingPurposes,
   type Unusable,
@@ -109,16 +106,16 @@ describe("[orchestrator] settings", () => {
     const read = interpretConfig({
       agents: gui,
       orchestrator: {
-        purposes: { chore: "claude", solver: ["codex", "claude"] },
+        purposes: { quick_text: "claude", gate_checker: ["codex", "claude"] },
       },
     });
     expect(read.orchestrator.purposes).toEqual({
-      chore: ["claude"],
-      solver: ["codex", "claude"],
+      quick_text: ["claude"],
+      gate_checker: ["codex", "claude"],
     });
     expect(read.orchestrator.usage_limit_percent).toBe(90);
     expect(configDocument(read)["orchestrator"]).toMatchObject({
-      purposes: { chore: "claude", solver: ["codex", "claude"] },
+      purposes: { quick_text: "claude", gate_checker: ["codex", "claude"] },
     });
     expect(interpretConfig(configDocument(read)).orchestrator.purposes).toEqual(
       read.orchestrator.purposes,
@@ -132,22 +129,24 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({
         agents: gui,
-        orchestrator: { purposes: { solver: ["claude", "nope-profile"] } },
+        orchestrator: {
+          purposes: { gate_checker: ["claude", "nope-profile"] },
+        },
       }),
     ).toThrow(
-      /invalid_orchestrator_purpose at orchestrator\.purposes\.solver/u,
+      /invalid_orchestrator_purpose at orchestrator\.purposes\.gate_checker/u,
     );
     // The orchestrator's side starts GUI agents only.
     expect(() =>
       interpretConfig({
         agents: { default_presentation: "tui" },
-        orchestrator: { purposes: { solver: "claude" } },
+        orchestrator: { purposes: { gate_checker: "claude" } },
       }),
     ).toThrow(/invalid_orchestrator_purpose/u);
     expect(() =>
       interpretConfig({
         agents: { default_presentation: "tui" },
-        orchestrator: { purposes: { research: "cursor" } },
+        orchestrator: { purposes: { quick_text: "cursor" } },
       }),
     ).toThrow(/invalid_orchestrator_purpose/u);
     // The old keys are gone, not shimmed.
@@ -169,7 +168,7 @@ describe("[orchestrator] settings", () => {
         orchestrator: { tiers: { standard: "claude" } },
       }),
     ).toThrow(
-      /retired_key at orchestrator\.tiers: .*の内容は別の場所に移りました。用途ごとのプロファイル/u,
+      /retired_key at orchestrator\.tiers: .*の内容は別の場所に移りました。DevHub 自身の起動は用途ごとのプロファイル.*起動のたびにリーダーが/u,
     );
     expect(() =>
       interpretConfig({ orchestrator: { tier_limit_percent: 80 } }),
@@ -206,6 +205,28 @@ describe("[orchestrator] settings", () => {
     );
   });
 
+  it("refuses the members' purposes: the leader chooses a member's profile at each start", () => {
+    for (const purpose of [
+      "chore",
+      "research",
+      "solver",
+      "review_light",
+      "review_deep",
+    ])
+      expect(
+        refusalOf({
+          agents: { default_presentation: "gui" },
+          orchestrator: { purposes: { [purpose]: "claude" } },
+        }),
+      ).toMatchObject({
+        code: "retired_key",
+        path: `orchestrator.purposes.${purpose}`,
+        hint: expect.stringMatching(
+          /は使われなくなりました。メンバーのプロファイルは、起動のたびにリーダーが.*`description`.*このキーは削除してください。$/u,
+        ),
+      });
+  });
+
   it("takes a profile of any kind for gate_checker: it is not a fork", () => {
     expect(
       interpretConfig({
@@ -215,71 +236,43 @@ describe("[orchestrator] settings", () => {
     ).toEqual({ gate_checker: ["codex", "claude"] });
   });
 
-  it("names every purpose with a fixed fallback chain that starts at itself; every chain ends at solver", () => {
-    expect([...PURPOSES]).toEqual([
-      "quick_text",
-      "gate_checker",
-      "chore",
-      "research",
-      "solver",
-      "review_light",
-      "review_deep",
-    ]);
-    for (const purpose of PURPOSES) {
-      const chain = PURPOSE_FALLBACK[purpose];
-      expect(chain[0]).toBe(purpose);
-    }
+  it("names DevHub's own launches as its only purposes: a member's profile is no purpose's", () => {
+    expect([...PURPOSES]).toEqual(["quick_text", "screener", "gate_checker"]);
     for (const purpose of PURPOSES)
-      expect(PURPOSE_FALLBACK[purpose].at(-1)).toBe("solver");
+      expect(PURPOSE_FALLBACK[purpose][0]).toBe(purpose);
+    // Only the screener falls anywhere: to quick_text's list.
     expect(PURPOSE_FALLBACK).toEqual({
-      quick_text: ["quick_text", "chore", "solver"],
-      gate_checker: ["gate_checker", "chore", "solver"],
-      chore: ["chore", "solver"],
-      research: ["research", "solver"],
-      solver: ["solver"],
-      review_light: ["review_light", "review_deep", "solver"],
-      review_deep: ["review_deep", "solver"],
+      quick_text: ["quick_text"],
+      screener: ["screener", "quick_text"],
+      gate_checker: ["gate_checker"],
     });
-    expect(DEFAULT_PURPOSE).toBe("solver");
-    expect(AGENT_PURPOSES).toEqual(
-      expect.arrayContaining(["solver", "review_light", "review_deep"]),
-    );
   });
 
-  it("never picks a bare profile for an agent that works: it falls to the next one, then the fallbacks", () => {
+  it("never picks a bare profile for the gate checker: a list of bare ones is as unset", () => {
     const bare = (profile: string) => profile.endsWith("-bare");
     const purposes = {
-      quick_text: ["luna-bare", "haiku"],
-      gate_checker: ["haiku-bare"],
-      chore: ["sonnet"],
-      solver: ["opus"],
+      quick_text: ["luna-bare"],
+      gate_checker: ["haiku-bare", "haiku"],
     };
     const working = workingPurposes(purposes, bare);
-    // A text-only member: the purpose's second, non-bare profile.
-    expect(pickPurposeProfile(working, "quick_text")).toEqual({
+    expect(pickPurposeProfile(working, "gate_checker")).toEqual({
       kind: "profile",
       profile: "haiku",
-      purpose: "quick_text",
-    });
-    // Every profile of the purpose bare: its fallback's, as if unset.
-    expect(pickPurposeProfile(working, "gate_checker")).toMatchObject({
-      profile: "sonnet",
-      purpose: "chore",
+      purpose: "gate_checker",
     });
     expect(
       pickPurposeProfile(
-        workingPurposes({ quick_text: ["luna-bare"] }, bare),
-        "quick_text",
+        workingPurposes({ gate_checker: ["haiku-bare"] }, bare),
+        "gate_checker",
       ),
     ).toEqual({ kind: "unset" });
-    expect(purposeProfile(working, "gate_checker")).toBe("sonnet");
     // The quick questions themselves read the purpose as configured.
-    expect(
-      pickPurposeProfile(purposes, "quick_text", undefined, ["quick_text"]),
-    ).toMatchObject({ profile: "luna-bare" });
+    expect(pickPurposeProfile(purposes, "quick_text")).toMatchObject({
+      profile: "luna-bare",
+    });
   });
 
-  it("resolves each purpose to its own list first, then down its fallbacks", () => {
+  it("resolves each purpose to its own list first; the screener then to quick_text's", () => {
     const own = Object.fromEntries(
       PURPOSES.map((purpose) => [purpose, [`p-${purpose}`]]),
     );
@@ -289,36 +282,21 @@ describe("[orchestrator] settings", () => {
         profile: `p-${purpose}`,
         purpose,
       });
-    // Unset review_light goes to review_deep, then solver.
-    expect(
-      pickPurposeProfile(
-        { review_deep: ["deep"], solver: ["s"] },
-        "review_light",
-      ),
-    ).toMatchObject({ profile: "deep", purpose: "review_deep" });
-    expect(pickPurposeProfile({ solver: ["s"] }, "review_light")).toMatchObject(
-      { profile: "s", purpose: "solver" },
+    expect(pickPurposeProfile({ quick_text: ["q"] }, "screener")).toMatchObject(
+      { profile: "q", purpose: "quick_text" },
     );
-    expect(pickPurposeProfile({ solver: ["s"] }, "research")).toMatchObject({
-      profile: "s",
-      purpose: "solver",
+    // Nothing falls to another purpose's list but the screener.
+    expect(pickPurposeProfile({ quick_text: ["q"] }, "gate_checker")).toEqual({
+      kind: "unset",
     });
-    expect(pickPurposeProfile({ solver: ["s"] }, "quick_text")).toMatchObject({
-      profile: "s",
-      purpose: "solver",
+    expect(pickPurposeProfile({ gate_checker: ["g"] }, "quick_text")).toEqual({
+      kind: "unset",
     });
-    expect(pickPurposeProfile({ solver: ["s"] }, "gate_checker")).toMatchObject(
-      {
-        profile: "s",
-        purpose: "solver",
-      },
-    );
-    expect(pickPurposeProfile({}, "gate_checker")).toEqual({ kind: "unset" });
     // A fallback's plan comes before the purpose's own paid route.
     expect(
       pickPurposeProfile(
-        { review_light: ["claude-api"], review_deep: ["codex"] },
-        "review_light",
+        { screener: ["claude-api"], quick_text: ["codex"] },
+        "screener",
         (id, pass) =>
           id === "claude-api"
             ? pass === "paid"
@@ -326,7 +304,7 @@ describe("[orchestrator] settings", () => {
               : { provider: "claude", why: "weekly 100%" }
             : undefined,
       ),
-    ).toMatchObject({ profile: "codex", purpose: "review_deep" });
+    ).toMatchObject({ profile: "codex", purpose: "quick_text" });
   });
 
   it("reads hidden and description on a profile, and writes them back", () => {
@@ -390,17 +368,16 @@ describe("[orchestrator] settings", () => {
     ).toMatchObject({ code: "invalid_profile" });
   });
 
-  it("picks the first usable profile of a purpose, by the fixed fallbacks", () => {
+  it("picks the first usable profile of a purpose, by its chain", () => {
     const purposes = {
-      quick_text: ["luna", "haiku"],
-      chore: ["haiku"],
-      solver: ["sonnet"],
-      research: ["opus"],
+      quick_text: ["haiku"],
+      screener: ["luna"],
+      gate_checker: ["haiku", "sonnet"],
     };
-    expect(pickPurposeProfile(purposes, "quick_text")).toEqual({
+    expect(pickPurposeProfile(purposes, "screener")).toEqual({
       kind: "profile",
       profile: "luna",
-      purpose: "quick_text",
+      purpose: "screener",
     });
     const limits = new Map<string, Unusable>([
       ["luna", { provider: "codex", why: "primary 95%", until: 2_000 }],
@@ -410,23 +387,19 @@ describe("[orchestrator] settings", () => {
       ],
     ]);
     expect(
-      pickPurposeProfile(purposes, "quick_text", (id) => limits.get(id)),
-    ).toEqual({ kind: "profile", profile: "sonnet", purpose: "solver" });
-    const none = pickPurposeProfile(purposes, "chore", () => ({
-      provider: "claude",
-      why: "its CLI is not installed",
-    }));
-    expect(none.kind).toBe("exhausted");
+      pickPurposeProfile(purposes, "gate_checker", (id) => limits.get(id)),
+    ).toEqual({ kind: "profile", profile: "sonnet", purpose: "gate_checker" });
     expect(
-      pickPurposeProfile({ chore: ["haiku"] }, "chore", (id) => limits.get(id)),
+      pickPurposeProfile(purposes, "screener", (id) => limits.get(id)),
     ).toEqual({
       kind: "exhausted",
-      skipped: [{ profile: "haiku", unusable: limits.get("haiku") }],
+      skipped: [
+        { profile: "luna", unusable: limits.get("luna") },
+        { profile: "haiku", unusable: limits.get("haiku") },
+      ],
       until: 1_000,
     });
-    expect(pickPurposeProfile({}, "solver")).toEqual({ kind: "unset" });
-    expect(purposeProfile({ solver: ["sonnet"] }, "research")).toBe("sonnet");
-    expect(purposeProfile({ solver: ["sonnet"] }, "quick_text")).toBe("sonnet");
+    expect(pickPurposeProfile({}, "gate_checker")).toEqual({ kind: "unset" });
   });
 
   it("fixes which purpose a delivery runs on: a gate check alone gate_checker, anything else the leader's own model", () => {

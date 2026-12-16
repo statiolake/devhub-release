@@ -4,10 +4,10 @@
  *
  * Whatever a person or an agent wants to say about an Agent that DevHub has
  * no field for — most of all an orchestrating agent tagging the agents it
- * started, so that `devhub --tell agents --meta parent=<its id>` finds them
+ * started, so that `devhub --tell agent list --meta parent=<its id>` finds them
  * again. DevHub reads none of it: it is kept with the Agent (`state.json`,
  * across a restart), shown quietly in the Agent row's tooltip, and listed by
- * `--tell agents --json` / `agent status --json`.
+ * `--tell agent list --json` / `agent show --json`.
  *
  * Small on purpose, and checked in one place for every door it comes in by —
  * the command line, the socket, the state file: a key is a short identifier,

@@ -3,7 +3,9 @@
  * Derived from the Transcript alone: a thinking block streaming, text
  * streaming, a call running, a request waiting — nothing is added to the
  * adapters' events. Before any of them, the turn is waiting for the model's
- * first token, which reads as thinking.
+ * first token, which reads as thinking. Before all of them, DevHub still
+ * reading the conversation's past (`Transcript.restoring`): what is drawn is
+ * not all of it yet, and a turn it shows running may be a past one.
  */
 
 import type { Transcript } from "../../model/conversation";
@@ -13,10 +15,20 @@ export type Activity =
   | { readonly phase: "responding" }
   | { readonly phase: "tool"; readonly tool: string }
   | { readonly phase: "permission" }
-  | { readonly phase: "compacting" };
+  | { readonly phase: "compacting" }
+  | { readonly phase: "restoring" };
 
-/** `undefined` when no turn is running. */
+/**
+ * DevHub is still reading the conversation's past, and will go on: a
+ * conversation that broke takes no more of it, and says why itself.
+ */
+export function isRestoring(transcript: Transcript): boolean {
+  return transcript.restoring && transcript.state.phase !== "broken";
+}
+
+/** `undefined` when no turn is running and the past is all read. */
 export function deriveActivity(transcript: Transcript): Activity | undefined {
+  if (isRestoring(transcript)) return { phase: "restoring" };
   const { state } = transcript;
   if (state.phase !== "ready" || state.turn !== "running") return undefined;
   if (transcript.requests.length > 0) return { phase: "permission" };
@@ -67,6 +79,8 @@ export function activityLabel(activity: Activity): string {
       return "許可待ち";
     case "compacting":
       return "Compact 中…";
+    case "restoring":
+      return "会話を読み込み中…";
   }
 }
 

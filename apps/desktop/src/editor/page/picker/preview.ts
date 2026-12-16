@@ -14,7 +14,7 @@
 import type { EditorFileReadWire } from "../../../ipc/contract";
 import { monaco } from "../../monaco/load";
 import { layoutOnResize } from "../layoutOnResize";
-import { editorOptions, wrappingFor } from "../../monaco/options";
+import { editorOptions, fontOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
 import { THEME_NAME } from "../../monaco/theme";
 
@@ -33,7 +33,11 @@ export interface PreviewPorts {
   loadedModel(path: string): monaco.editor.ITextModel | undefined;
   /** A file of more than `atMost` bytes is not read: it says it is large. */
   readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
-  readonly font: { readonly fontFamily: string; readonly fontSize: number };
+  readonly font: {
+    readonly fontFamily: string;
+    readonly fontSize: number;
+    readonly lineHeight: number;
+  };
 }
 
 /** Files bigger than this are not previewed (a log, a bundle). */
@@ -61,8 +65,7 @@ export class Preview {
       readOnly: true,
       domReadOnly: true,
       theme: THEME_NAME,
-      fontFamily: ports.font.fontFamily,
-      fontSize: ports.font.fontSize,
+      ...fontOptions(ports.font),
       wordWrap: "off",
       lineNumbers: "on",
       lineNumbersMinChars: 3,

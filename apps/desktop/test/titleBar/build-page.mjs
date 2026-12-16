@@ -22,6 +22,7 @@ await build({
   loader: {
     ".svg": "dataurl",
     ".woff2": "dataurl",
+    ".webp": "dataurl",
     ".woff": "dataurl",
     ".ttf": "dataurl",
   },

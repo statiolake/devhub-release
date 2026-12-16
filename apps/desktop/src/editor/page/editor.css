@@ -116,14 +116,17 @@
 
 /* The carets and highlights are `monaco/view.css`'s; here, a window's
    caret without the keys. */
-/* A window without the keys (another window is current, or the page itself
-   has no focus: the file tree, a picker, another pane): a hollow block, a 1px
-   line in the cursor colour on the same cell, the text on the plain ground.
+/* A window without the keys (another window is current, or its pane does
+   not have them: the file tree, a picker, a command line, another pane, the
+   window in the background; `shell/window/paneKeys.ts`, the answer a
+   terminal's cursor reads too): the hollow block every page's cursor is
+   without the keys, a hairline in the cursor colour inside the same cell,
+   the text on the plain ground (`control.css`'s is the terminal's).
    `devhub-window-active` is on the window's host (controller.ts). The
    selections of such a window are Monaco's inactive ones. */
 .devhub-editor-window:not(.devhub-window-active) .devhub-caret {
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--devhub-editor-caret-line);
+  box-shadow: inset 0 0 0 var(--hairline) var(--devhub-editor-caret-line);
 }
 
 /* ---- the chrome: VS Code's look, DevHub's UI font (decision 9) ------------ */
@@ -172,8 +175,9 @@
 }
 
 /* The line is the picker (`docs/design-language.md`, "Picker and command
-   line"): the float is the field, 640 wide, or 960 with what the line
-   would run beside the list. No box and no edge inside it. */
+   line"): the float is the field, the list alone's 640 wide, whatever is
+   typed; a command's meaning is the completion menu's details, beside the
+   menu. No box and no edge inside it. */
 .devhub-editor-cmdline {
   position: relative;
   display: flex;
@@ -187,10 +191,6 @@
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-modal);
   pointer-events: auto;
-}
-
-.devhub-editor-cmdline[data-preview] {
-  width: min(960px, calc(100vw - 2 * var(--gutter)));
 }
 
 .devhub-editor-cmdline-field {
@@ -232,6 +232,21 @@
   --vscode-editorGutter-background: var(--raised);
 }
 
+/* The completion menu hangs under the line's own line, inside the field:
+   it is dropped below the field (`--cmdline-menu-drop`, measured by
+   `CommandLine.tsx`) and `--space-1` clear of it, so its rounded surface
+   never touches the line's. Its details follow it (`fitDetails`). */
+.devhub-editor-cmdline .monaco-editor .suggest-widget {
+  margin-top: calc(var(--cmdline-menu-drop, 0px) + var(--space-1));
+}
+
+/* Its rows are a title and a name (`CompletionItem.labelDetail`): the
+   menu is as wide as a float grows (`--float-width`), so a title reads
+   whole and the name has room after it. */
+.devhub-editor-page.devhub-editor-cmdline .monaco-editor .suggest-widget {
+  min-width: var(--float-width);
+}
+
 /* Before the Editor's theme is worn the line takes its keys but shows
    nothing: no frame of Monaco's own look (`CommandLine.tsx`). */
 .devhub-editor-cmdline[data-unworn] .devhub-editor-cmdline-line {
@@ -263,15 +278,11 @@
   border-top: var(--hairline) solid var(--line-soft);
 }
 
-/* The lines run before, and beside them what the line would run. */
+/* The lines run before. */
 .devhub-editor-cmdline-body {
   display: flex;
   min-height: 0;
   border-top: var(--hairline) solid var(--line-soft);
-}
-
-.devhub-editor-cmdline[data-preview] .devhub-editor-cmdline-body {
-  height: 400px;
 }
 
 .devhub-editor-cmdline-history {
@@ -286,12 +297,6 @@
   list-style: none;
 }
 
-.devhub-editor-cmdline[data-preview] .devhub-editor-cmdline-history {
-  flex: none;
-  width: 400px;
-  max-height: none;
-}
-
 /* A row is the one row (`.mac-list-row`), in the code role. */
 .devhub-editor-cmdline-row {
   overflow: hidden;
@@ -301,47 +306,6 @@
   font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.devhub-editor-cmdline-about {
-  flex: 1;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--gutter);
-  overflow: auto;
-  border-left: var(--hairline) solid var(--line-soft);
-}
-
-.devhub-editor-cmdline-about-name {
-  margin: 0;
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-}
-
-.devhub-editor-cmdline-about-title,
-.devhub-editor-cmdline-about-english,
-.devhub-editor-cmdline-about-keys {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-small);
-}
-
-.devhub-editor-cmdline-about-english,
-.devhub-editor-cmdline-about-keys {
-  color: var(--secondary);
-}
-
-.devhub-editor-cmdline-about-usage {
-  margin: var(--space-3) 0 0;
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  font-size: var(--text-small);
-  color: var(--secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* ---- a command's question -------------------------------------------------- */
@@ -530,11 +494,6 @@
   color: var(--secondary);
 }
 
-.devhub-editor-tree-filter {
-  flex: none;
-  padding: 0 var(--space-2) var(--space-1);
-}
-
 .devhub-editor-tree-rows {
   flex: 1;
   min-height: 0;
@@ -542,12 +501,32 @@
   overflow-y: auto;
   overflow-x: hidden;
   outline: none;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 .devhub-editor-tree-row {
   box-sizing: border-box;
   white-space: nowrap;
   user-select: none;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+/* A drag in the tree (`FileTree.tsx`), as the states say: the row dragged
+   is the Dragged state (60%); the folder that would take the drop — a row,
+   or the rows' area for the root — wears the one drop mark
+   (`--selection-focused` with a 1px accent edge, as a pane's). */
+.devhub-editor-tree-row[data-dragged] {
+  opacity: 0.6;
+}
+
+:is(.devhub-editor-tree-row, .devhub-editor-tree-rows)[data-drop-target] {
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .devhub-editor-tree-icon {
@@ -683,7 +662,13 @@
 /* The rows are the code's type, as every editor's are: a completion is
    text the buffer will hold (the label, in the Editor's font) and its kind
    or type dimmed at the row's right. Monaco sizes the rows for it. */
+/* Padded `--space-1` (`monaco/load.ts` `padMenu`): above and below by
+   its edge, which Monaco counts and is drawn clear on the float's ground;
+   at the sides each row is inset by it. No row's corner touches the
+   menu's. */
 .devhub-editor-page .monaco-editor .suggest-widget {
+  box-sizing: border-box;
+  border-block: var(--space-1) solid transparent !important;
   width: auto !important;
   min-width: 240px;
   max-width: min(480px, 100%) !important;
@@ -699,6 +684,8 @@
    the accent (its icon in the ink: Monaco colours a selected row's icon
    with one colour). */
 .devhub-editor-page .monaco-editor .suggest-widget .monaco-list-row {
+  left: var(--space-1);
+  width: calc(100% - 2 * var(--space-1));
   padding-inline: var(--space-1);
   border-radius: var(--radius-small);
 }
@@ -711,8 +698,10 @@
   flex: none;
   justify-content: center;
   align-self: center;
-  width: 1.5em;
-  height: 1.5em;
+  /* In the 16 column, clear of the row's edges (a row is `--row-height`,
+     `monaco/options.ts`): its corners never touch the row's. */
+  width: var(--icon-size);
+  height: var(--icon-size);
   margin-right: var(--space-2);
   border-radius: var(--radius-small);
   background: color-mix(in oklab, currentcolor 18%, transparent);
@@ -743,6 +732,60 @@
   > .main
   > .right {
   margin-left: var(--space-3);
+}
+
+/* A row whose label is a title (a command on the command line: 「レビュー」,
+   「Review: Open Current File」) reads it in the UI role, then the name
+   typed for it (`CompletionItem.labelDetail`) in the code role, small and
+   `--secondary`; the name gives way first, cut at its end, so the title
+   is always whole. The key stays at the right. One layout for every
+   such row, whatever offered it. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left:has(> .signature-label:not(:empty)) {
+  align-items: baseline;
+  min-width: 0;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left:has(> .signature-label:not(:empty))
+  > .monaco-icon-label {
+  flex: none;
+  max-width: 100%;
+  font-family: var(--font-ui);
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left
+  > .signature-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: var(--space-2);
+  overflow: hidden;
+  opacity: 1;
+  color: var(--secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* No file-icon slot before a label that has no file icon: the kind badge

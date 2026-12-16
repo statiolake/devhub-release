@@ -1808,6 +1808,85 @@ describe("restarting an Agent's session", () => {
     ]);
   });
 
+  // A switch of profile is the same restart from another profile of the
+  // same CLI (statiolake/project-items#318): the Agent, its pane and its
+  // conversation stay; the model holds the profile before the CLI is
+  // started again, and writes it down once the CLI runs.
+  it("switches an idle Agent's profile as its restart starts, and writes it down once done", () => {
+    const { driver } = restarting("gui", "idle");
+    const work = AgentProfile.create(
+      agentProfileId("codex-work"),
+      "Codex Work",
+      "codex",
+      "codex",
+    );
+    expect(
+      driver.dispatch({ type: "restart_agent", agentId: AG_A, profile: work }),
+    ).toMatchObject({ kind: "deferred" });
+    const agent = driver.coordinator.model.agent(AG_A)!;
+    expect(agent.profile.id).toBe("codex-work");
+    expect(agent.displayName).toBe("Codex Work 1");
+    const effects = driver.drainEffects();
+    expect(effects.map((effect) => effect.kind)).toEqual(["restart_agent"]);
+    const restart = effects[0]!;
+    if (restart.kind !== "restart_agent") throw new Error("unexpected");
+    expect(
+      driver.accept({
+        type: "agent_restart_completed",
+        token: restart.token,
+        agentId: AG_A,
+      }),
+    ).toMatchObject({ kind: "updated" });
+    expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
+      "persist_state",
+    ]);
+    expect(driver.coordinator.model.agent(AG_A)?.id).toBe(AG_A);
+  });
+
+  it("asks first when a busy Agent's profile is switched, and switches nothing until it is answered", () => {
+    const { driver } = restarting("gui", "working");
+    const work = AgentProfile.create(
+      agentProfileId("codex-work"),
+      "Codex Work",
+      "codex",
+      "codex",
+    );
+    driver.dispatch({ type: "restart_agent", agentId: AG_A, profile: work });
+    const generate = driver.drainEffects()[0];
+    if (generate?.kind !== "generate_confirmation_id")
+      throw new Error("unexpected");
+    expect(generate.purpose).toEqual({ kind: "restart_agent", agentId: AG_A });
+    expect(driver.coordinator.model.agent(AG_A)?.profile.id).toBe("codex");
+    driver.accept({
+      type: "confirmation_id_generated",
+      token: generate.token,
+      confirmationId: CONFIRM,
+    });
+    driver.dispatch({ type: "confirm_restart_agent", confirmationId: CONFIRM });
+    expect(driver.coordinator.model.agent(AG_A)?.profile.id).toBe("codex-work");
+    expect(driver.drainEffects()).toMatchObject([
+      { kind: "restart_agent", agentId: AG_A },
+    ]);
+  });
+
+  it("refuses a profile of another CLI: a session goes on only under its own", () => {
+    const { driver } = restarting("gui", "idle");
+    const claude = AgentProfile.create(
+      agentProfileId("claude"),
+      "Claude",
+      "claude",
+      "claude",
+    );
+    expect(() =>
+      driver.dispatch({
+        type: "restart_agent",
+        agentId: AG_A,
+        profile: claude,
+      }),
+    ).toThrow();
+    expect(driver.coordinator.model.agent(AG_A)?.profile.id).toBe("codex");
+  });
+
   // A terminal Agent's CLI is started again in its own pane, on the session
   // it is in: the same act, so the same effect and the same question.
   it("restarts an idle terminal Agent at once, as it does a GUI one", () => {

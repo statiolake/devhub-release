@@ -14,11 +14,11 @@
  *   `preferredDirectory`) — which is where the CLIs look for it — and at
  *   DevHub's usual name for a branch's worktree otherwise. A branch that is
  *   checked out somewhere already is gone on with in that worktree instead,
- *   because git gives a branch one folder. A session that recorded no branch,
- *   or whose branch is gone too, has nothing to make again: its row says so
- *   and is not offered, and choosing it all the same (the branch went after
- *   the list was drawn) is refused before anything is opened
- *   (`ResumeRefused`).
+ *   because git gives a branch one folder. A branch that is gone (here and on
+ *   every remote) is cut again from the default branch under its name, and a
+ *   session that recorded no branch gets one named for its folder, cut the
+ *   same way: the conversation goes on, and its Agent puts the work back on
+ *   it. Whatever was on the old branch and nowhere else is not brought back.
  *
  * Where the CLI then finds the session is the CLI's own question, answered by
  * the caller: Claude keeps a session under the directory it ran in, so one
@@ -31,13 +31,7 @@ import { failureText } from "../../model/wire.js";
 import { worktreeSiblingPrefix } from "../../model/worktrees.js";
 import type { RepositoryWorktrees } from "../agent/conversation/resume.js";
 import {
-	lostWorktree,
-	ResumeRefused,
-	worktreeLost,
-} from "../../model/resumeObstacle.js";
-import {
 	ensureWorktree,
-	visibleBranches,
 	parseWorktrees,
 	runGit,
 	saysNoRepository,
@@ -59,9 +53,7 @@ export async function repositoryWorktrees(
 	 * The worktrees DevHub removed from the clone whose main worktree is
 	 * given (`model/removedWorktrees.ts`); none when nobody remembers.
 	 */
-	removedOf: (
-		mainWorktree: string,
-	) => readonly {
+	removedOf: (mainWorktree: string) => readonly {
 		readonly path: string;
 		readonly branch?: string;
 	}[] = () => [],
@@ -95,7 +87,6 @@ export async function repositoryWorktrees(
 		removed: removedOf(worktrees[0]!.path).filter(
 			(gone) => !worktrees.some((worktree) => worktree.path === gone.path),
 		),
-		branches: await visibleBranches(command, root),
 	};
 }
 
@@ -109,11 +100,8 @@ export interface SessionWorktreeTarget {
  * The folder a session of another worktree is gone on with in: its own when
  * it is still there, or its worktree made again (see the top of this file).
  * `repository` is a folder of the repository git is run in — the Workspace
- * the list was asked for.
- *
- * What the making needs is asked first, of the repository as it is now (the
- * list the row came from may be old): a worktree that cannot be made again
- * is a `ResumeRefused`, and nothing has been touched.
+ * the list was asked for. The branch is looked for in the repository as it
+ * is now, never as the list that offered the row saw it.
  */
 export async function resumeFolder(
 	command: GitCommand,
@@ -123,16 +111,28 @@ export async function resumeFolder(
 	if ((await command.runtime.stat(worktree.root)) === "directory") {
 		return worktree.root;
 	}
-	const branch = worktree.branch;
-	const lost =
-		branch === undefined
-			? "branch_unrecorded"
-			: worktreeLost(branch, await visibleBranches(command, repository));
-	if (branch === undefined || lost !== undefined)
-		throw new ResumeRefused(
-			lostWorktree(lost ?? "branch_unrecorded", worktree),
-		);
-	return ensureWorktree(command, repository, { kind: "branch" }, branch, {
-		preferredDirectory: worktree.root,
-	});
+	return ensureWorktree(
+		command,
+		repository,
+		// Its own branch where it is, here or on a remote; else a new one
+		// from the default branch.
+		{ kind: "branch", create: true },
+		worktree.branch ?? folderBranch(worktree.root),
+		{ preferredDirectory: worktree.root },
+	);
+}
+
+/**
+ * The branch a removed worktree whose session recorded none is made again
+ * on: its folder's name, which is DevHub's name for that work
+ * (`{repo}_{label}`), every character a branch name would trip on turned
+ * into `-`.
+ */
+export function folderBranch(root: string): string {
+	const trimmed = root.replace(/\/+$/u, "");
+	const name = trimmed
+		.slice(trimmed.lastIndexOf("/") + 1)
+		.replace(/[^A-Za-z0-9._-]+/gu, "-")
+		.replace(/^[-.]+|[-.]+$/gu, "");
+	return name.length > 0 ? name : "resumed";
 }

@@ -102,6 +102,7 @@ import {
 } from "../model/cliDefaults";
 import { parseThemeSelection } from "../model/themes/selection";
 import { presentationsFor } from "../model/domain";
+import { TERMINAL_ACCESS } from "../model/terminalModes";
 import {
   ACTION_VARIABLES,
   BUILT_IN_ACTIONS,
@@ -167,25 +168,17 @@ type Update = (next: SettingsConfig) => void;
 
 const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
   quick_text: "quick_text のプロファイル",
+  screener: "screener のプロファイル",
   gate_checker: "gate_checker のプロファイル",
-  chore: "chore のプロファイル",
-  research: "research のプロファイル",
-  solver: "solver のプロファイル",
-  review_light: "review_light のプロファイル",
-  review_deep: "review_deep のプロファイル",
 };
 
 const PURPOSE_HELP: Readonly<Record<Purpose, string>> = {
   quick_text:
     "DevHub の短いテキスト処理 (問いごとに新しい GUI セッション。bare のプロファイル向け)。空: 省略する。",
+  screener:
+    "メンバーのエスカレーションを最初に読むスクリーナー (問いごとに新しい GUI セッション。bare のプロファイルも使える)。空: quick_text のプロファイル。",
   gate_checker:
-    "ゲートの条件の確認だけをする。空: chore → solver → Orchestrator 自身。",
-  chore: "単純で機械的な作業。空: solver。",
-  research: "コードを変えない調査。空: solver。",
-  solver:
-    "実装と、--purpose なしで起動したエージェント。空: Orchestrator 自身のモデル。",
-  review_light: "単純なミスのレビュー。空: review_deep → solver。",
-  review_deep: "分析と設計のレビュー。空: solver。",
+    "ゲートの条件の確認だけをする。空: Orchestrator 自身。メンバーのプロファイルはここでは決めず、起動のたびにリーダーが各プロファイルの説明と残りの使用量から選ぶ。",
 };
 
 export function GeneralSection({
@@ -1104,7 +1097,7 @@ export function GeneralSection({
 
       <Group
         heading="エージェントペーン"
-        note="このフォントは DevHub 全体の等幅フォントにもなる。"
+        note="このフォント・サイズ・行の高さは Editor にも使われる。フォントは DevHub 全体の等幅フォントにもなる。"
       >
         <Row label="フォント">
           <TextField
@@ -1753,17 +1746,20 @@ export function AgentsSection({
             </Row>
             <SwitchRow
               label="非表示"
-              help="Orchestrator の用途では引き続き使える。"
+              help="Orchestrator は引き続き使える (用途とメンバーの選択)。"
               checked={profile.hidden}
               onChange={(hidden) => {
                 replace({ ...profile, hidden });
               }}
             />
-            <Row label="説明" help="Orchestrator が用途を選ぶときに読む。">
+            <Row
+              label="説明"
+              help="得意・不得意。リーダーはメンバーを起動するたびに、これと残りの使用量からプロファイルを選ぶ。"
+            >
               <TextField
                 label="プロファイルの説明"
                 value={profile.description}
-                placeholder="向いている作業"
+                placeholder="得意な作業と不得意な作業"
                 validate={(next) =>
                   next.length > 300 ? "300 文字以内。" : undefined
                 }
@@ -2089,6 +2085,27 @@ export function TerminalSection({
             });
           }}
         />
+      </Group>
+
+      <Group heading="エージェント">
+        <Row
+          label="エージェントの操作"
+          help={`各ワークスペースはこの値で始まり、ステータスバーでワークスペースごとに変えられる（DevHub を終了するまで）。${TERMINAL_ACCESS.map((one) => `${one.label}: ${one.hint}`).join(" ")}`}
+        >
+          <Popup
+            label="エージェントの操作"
+            value={config.terminal.agentAccess}
+            options={TERMINAL_ACCESS.map(
+              (one) => [one.access, one.label] as const,
+            )}
+            onChange={(agentAccess) => {
+              update({
+                ...config,
+                terminal: { ...config.terminal, agentAccess },
+              });
+            }}
+          />
+        </Row>
       </Group>
     </Form>
   );

@@ -84,7 +84,7 @@ import {
   type SmartButtonsOffset,
   type SmartButtonsSpot,
 } from "../../model/smartButtons";
-import { useAgents } from "./AgentsContext";
+import { useAgentsPart } from "./AgentsContext";
 import { useSnapGlide } from "./snapGlide";
 import { withinLightbox } from "../conversation/Lightbox";
 import "./smartButtons.css";
@@ -276,8 +276,10 @@ export function SmartButtons({
   /** Where main remembers this presentation's box was put, if anywhere. */
   readonly stored: SmartButtonsSpot | undefined;
 }) {
-  const { repositoryStatus, agentActions, runAgentAction, dispatch } =
-    useAgents();
+  const repositoryStatus = useAgentsPart("repositoryStatus");
+  const agentActions = useAgentsPart("agentActions");
+  const runAgentAction = useAgentsPart("runAgentAction");
+  const dispatch = useAgentsPart("dispatch");
   const repository = repositoryStatus.workspaces.find(
     (entry) => entry.workspaceId === agent.workspaceId,
   );

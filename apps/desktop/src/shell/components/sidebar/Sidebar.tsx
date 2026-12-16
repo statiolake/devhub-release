@@ -42,7 +42,7 @@ import {
 } from "../../sidebar/SidebarContext";
 import { UsageLimits } from "./UsageLimits";
 import { shellBridge } from "../../window/bridge";
-import { useDragShield } from "../../window/dragShield";
+import { useDragShield, useOverDividerShield } from "../../window/dragShield";
 import { isImeComposing } from "../../accessibility/ime";
 import { Glyph, type GlyphName } from "./icons";
 import { RowTooltip } from "./RowTooltip";
@@ -128,8 +128,11 @@ function setTreeTabStop(
   tree: HTMLElement,
   button: HTMLButtonElement | undefined,
 ): void {
+  // Written only where it moves: a write of the same value is still a
+  // change of the row's attribute, which the document restyles for.
   for (const item of treeContextButtons(tree)) {
-    item.tabIndex = item === button ? 0 : -1;
+    const stop = item === button ? 0 : -1;
+    if (item.tabIndex !== stop) item.tabIndex = stop;
   }
 }
 
@@ -950,6 +953,8 @@ const AgentRowItem = memo(function AgentRowItem({
  * (`OrchestratorBoardWire.agentStates`). Being under the orchestrator's
  * management (`Agent.managed`) is not a mark: the whole row wears a pale wash
  * of the accent (`.agent-row.is-managed`), and the tooltip says it in words.
+ * Direct talk with it is the state's own mark, first and in the accent, as
+ * on the board and under its composer (statiolake/project-items#323).
  */
 function AgentMarks({
   orchestration,
@@ -965,9 +970,11 @@ function AgentMarks({
       ? []
       : (["orchestratorNeedsAction"] as const)),
   ];
-  if (marks.length === 0) return null;
+  const direct = orchestration?.direct === true;
+  if (marks.length === 0 && !direct) return null;
   return (
     <span className="row-agent-marks">
+      {direct ? <StatusMark status="direct" /> : null}
       {marks.map((name) => (
         <Glyph
           key={name}
@@ -1122,6 +1129,15 @@ function WorkspaceMarks({
         <button
           className={`mac-hit row-link-button is-pr-${pullRequest.state}`}
           type="button"
+          // The badges on it, which cut the mark round them (`shell.css`).
+          data-badges={
+            [
+              hasUnresolvedConversations(pullRequest) ? "conversation" : "",
+              ciBadge === undefined ? "" : "checks",
+            ]
+              .filter((one) => one !== "")
+              .join(" ") || undefined
+          }
           aria-label={describe(pullRequestFacts(pullRequest))}
           onClick={() => {
             openLink(pullRequest.url, repository.workspaceId);
@@ -1195,9 +1211,11 @@ function SidebarResizeHandle({
     onCommit(clampSidebarWidth(width + delta));
 
   useDragShield(dragging ? "sidebar" : undefined, stopResize);
+  const over = useOverDividerShield();
 
   return (
     <div
+      {...over}
       className="mac-sash sidebar-resize-handle"
       data-axis="row"
       data-dragging={dragging ? "" : undefined}

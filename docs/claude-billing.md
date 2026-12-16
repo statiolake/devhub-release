@@ -143,7 +143,7 @@ Its default is **0**: DevHub never runs Claude on the API, even with
 plan's monthly API credits (a Max plan's $100, say) or your budget allow.
 
 The API backend is chosen (the weekly switch, a 5-hour stop on `auto`,
-「API で続ける」 on `ask`, new sessions, and the Orchestrator's purpose choice by
+「API で続ける」 on `ask`, new sessions, and the Orchestrator's purpose choice and a member's `profile list` reading by
 `apiUsable`) only while `api_switch` is on, the API key can be read, the limit
 is above 0 and the tracked spend is **below** it (`billingChoice`,
 `main/agent/claudeBilling.ts`):
@@ -241,11 +241,13 @@ Code in `-p` stream-json mode then resumes the same file with what the SDK
 appended, each running a local command that needs no model. A model turn
 across the two needs a real key and has not been run in DevHub's tests.
 
-**Purposes.** For `[orchestrator.purposes]` the order above runs across the
-purpose's profiles, subscriptions first: every profile of the chain (fallback
-purposes included) is tried on its own plan before any paid route, so a Claude
-purpose session whose plan is out starts on, say, Codex's subscription rather
-than on the API key. Only when every plan is out does a Claude profile count
+**Purposes.** For `[orchestrator.purposes]` (DevHub's own launches) the
+order above runs across the purpose's profiles, subscriptions first: every
+profile of the chain (the screener's fallback included) is tried on its own
+plan before any paid route, so a Claude purpose session whose plan is out
+starts on, say, Codex's subscription rather than on the API key. A member's
+profile is the leader's choice: `profile list` shows each plan's share left,
+and a Claude profile usable through a paid route reads `member: yes`. Only when every plan is out does a Claude profile count
 as usable through the API key (`api_switch` on, a key readable, below the
 hard limit) or extra usage, in this order — the API first unless
 `api_before_extra_usage` is off (`purposeUsability.ts`, Purposes in

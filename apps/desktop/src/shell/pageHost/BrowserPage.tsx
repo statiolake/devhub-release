@@ -40,9 +40,12 @@ import {
   type ContainerFacts,
 } from "../../model/browserContainer";
 import { fitInnerTabs, groupColours, innerRuns } from "../../model/innerTabs";
-import { BROWSER_MODES } from "../../model/browserModes";
-import { BROWSER_FILE_SENDING } from "../../model/browserFiles";
+import {
+  BROWSER_FILE_SENDING,
+  FILE_SENDING_LEAD,
+} from "../../model/browserFiles";
 import { useStatusItems, type StatusItem } from "../statusBar/registry";
+import { useAgentAccessItems } from "../statusBar/agentAccess";
 import { useGlide } from "../glide";
 import { useLingering } from "../motion";
 import {
@@ -68,9 +71,17 @@ import { shellBridge } from "../window/bridge";
 import { BrowserOverlay } from "./BrowserOverlay";
 import { usePageHost } from "./pageHostBridge";
 import { displayKeys } from "../../model/keyNotation";
+import { nameWithKeys } from "../../model/keybindings";
+import { useKeysByLine } from "../model/keysByLine";
+import { documentModel } from "../model/documentModel";
+import { SEND_KEY } from "../conversation/messageKeys";
 import { browserKeyHint, browserKeyOf } from "../../model/browserKeys";
 
-/** One tab of the Workspace's browser, drawn at its pane. */
+/**
+ * A browser pane: its chrome round the tab it shows. Its region is the
+ * pane's (`regionPage`): showing another tab changes `tab`, and the strip
+ * and the toolbar stay.
+ */
 export function BrowserPage({
   tab,
   focused,
@@ -89,8 +100,12 @@ export function BrowserPage({
   const [side, setSide] = useState<PageHostWire | undefined>(undefined);
   useEffect(() => {
     let live = true;
+    // Drawn with the arrangement main said before it (`atFrame`): a tab
+    // closed is gone from the chrome only as its pane shows the next one.
     const off = bridge.onPageHost((next) => {
-      if (live) setSide(next);
+      documentModel().atFrame(() => {
+        if (live) setSide(next);
+      });
     });
     void bridge
       .getPageHost()
@@ -134,14 +149,12 @@ export function BrowserPage({
     if (focused && known && frontNow.current !== tab)
       send({ kind: "select-tab", id: tab });
   }, [focused, known, tab, send]);
+  const mode = useAgentAccessItems(side?.workspaceId, ["browser"], 1);
   useStatusItems(
     "browser-mode",
     side === undefined
       ? []
-      : [
-          modeStatus(side.browser.mode, send),
-          fileSendingStatus(side.browser.fileSending, send),
-        ],
+      : [...mode, fileSendingStatus(side.browser.fileSending, send)],
   );
   const workspace = side?.workspaceId;
   const show = useCallback(
@@ -169,34 +182,6 @@ export function BrowserPage({
   );
 }
 
-/** The Workspace's Agents' mode, in the window's status bar (`BROWSER_MODES`). */
-export function modeStatus(
-  current: BrowserChromeWire["mode"],
-  send: (action: PageHostAction) => void,
-): StatusItem {
-  const mode =
-    BROWSER_MODES.find((one) => one.mode === current) ?? BROWSER_MODES[0]!;
-  return {
-    id: "browser.mode",
-    side: "right",
-    order: 1,
-    tooltip: `このワークスペースのブラウザでエージェントができること: ${mode.label}。${mode.hint}`,
-    choices: {
-      options: BROWSER_MODES.map((one) => ({
-        id: one.mode,
-        label: one.label,
-        tooltip: one.hint,
-      })),
-      chosen: current,
-      choose: (id) => {
-        const chosen = BROWSER_MODES.find((one) => one.mode === id);
-        if (chosen !== undefined)
-          send({ kind: "browser-mode", mode: chosen.mode });
-      },
-    },
-  };
-}
-
 /**
  * Whether a file an Agent names for a page is sent as the person approves
  * each time or as the Agent says, in the window's status bar beside the
@@ -213,8 +198,10 @@ export function fileSendingStatus(
     id: "browser.file-sending",
     side: "right",
     order: 2,
+    text: FILE_SENDING_LEAD,
     tooltip: `エージェントからページへのファイル送信: ${sending.label}。${sending.hint}`,
     choices: {
+      popup: true,
       options: BROWSER_FILE_SENDING.map((one) => ({
         id: one.sending,
         label: one.label,
@@ -287,6 +274,7 @@ export function BrowserPane({
           act={act}
           state={state}
           inFront={inFront}
+          operated={own.actor !== undefined}
           blankWithKeys={
             focused && (own.url === "" || own.url === "about:blank")
           }
@@ -301,6 +289,9 @@ export function BrowserPane({
           <PageProblem problem={problem} act={act} />
         ) : inFront ? (
           <BrowserOverlay workspaceId={workspaceId} />
+        ) : null}
+        {problem === undefined && own.actor !== undefined ? (
+          <OperatedGuard actor={own.actor} act={act} />
         ) : null}
         {inFront && browser.prompt !== undefined ? (
           <Question prompt={browser.prompt} act={act} />
@@ -380,7 +371,8 @@ function TabStrip({
 }) {
   const row = useRef<HTMLDivElement | null>(null);
   // The room the tabs have and each chip's width, as drawn; unmeasured
-  // (nothing laid out yet), everything shows.
+  // (nothing laid out yet), everything shows. The strip is its pane's: a
+  // tab switch keeps it, measured.
   const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
   const [chips, setChips] = useState<ReadonlyMap<string, number>>(new Map());
   const [foldedByPerson, setFoldedByPerson] = useState<ReadonlySet<string>>(
@@ -590,14 +582,14 @@ function PageSlot({
   );
 }
 
-type BrowserState = "off" | "idle" | "driving" | "person" | "asked";
+type BrowserState = "off" | "idle" | "operated" | "person" | "asked";
 
 /** What the toolbar says, as one word: `data-state` on the area. */
 export function browserState(browser: BrowserChromeWire): BrowserState {
   if (browser.mode === "off") return "off";
   if (browser.ask !== undefined) return "asked";
   if (browser.holder === "person") return "person";
-  if (browser.driving) return "driving";
+  if (browser.operated) return "operated";
   return "idle";
 }
 
@@ -690,6 +682,7 @@ function Toolbar({
   act,
   state,
   inFront,
+  operated,
   blankWithKeys,
 }: {
   readonly browser: BrowserChromeWire;
@@ -697,11 +690,32 @@ function Toolbar({
   readonly state: BrowserState;
   /** Its tab is the browser's in front: `Cmd+L` is its. */
   readonly inFront: boolean;
+  /**
+   * An Agent operates its page: what acts on the page (back, forward,
+   * reload, the address, a comment, closing it) waits for the take-over,
+   * as the page itself does (`OperatedGuard`).
+   */
+  readonly operated: boolean;
   /** Its tab is blank and its pane has the keys: they go to the address. */
   readonly blankWithKeys: boolean;
 }) {
   const { bridge } = usePageHost();
-  const [draft, setDraft] = useState<string | undefined>(undefined);
+  // The address typed and not yet gone, and the tab whose address was
+  // given until its page answers: each its tab's. The toolbar is its
+  // pane's and stays across a switch; what was typed for one tab is not
+  // another's.
+  const tab = browser.activeTab;
+  const [typed, setTyped] = useState<
+    { readonly tab: number | undefined; readonly text: string } | undefined
+  >(undefined);
+  const draft =
+    typed !== undefined && typed.tab === tab ? typed.text : undefined;
+  const setDraft = useCallback(
+    (text: string | undefined) => {
+      setTyped(text === undefined ? undefined : { tab, text });
+    },
+    [tab],
+  );
   const address = useRef<HTMLInputElement>(null);
   const toAddress = useCallback(() => {
     address.current?.focus();
@@ -727,18 +741,21 @@ function Toolbar({
   }, [act]);
   // A blank tab's keys are its address's, until an address is given: the
   // page is on its way, and the keys are its.
-  const [asked, setAsked] = useState(false);
+  const [askedFor, setAskedFor] = useState<
+    { readonly tab: number | undefined } | undefined
+  >(undefined);
+  const asked = askedFor !== undefined && askedFor.tab === tab;
   useEffect(() => {
-    setAsked(false);
+    setAskedFor(undefined);
   }, [browser.url]);
   const blank = browser.url === "" || browser.url === "about:blank";
   const go = useCallback(() => {
     if (draft === undefined) return;
     act({ kind: "navigate", url: draft });
     setDraft(undefined);
-    setAsked(true);
+    setAskedFor({ tab });
     toPage();
-  }, [act, draft, toPage]);
+  }, [act, draft, setDraft, tab, toPage]);
   const then = (action: PageHostAction) => () => {
     act(action);
     toPage();
@@ -761,25 +778,30 @@ function Toolbar({
     >
       <IconButton
         label={`戻る (${browserKeyHint("back")})`}
-        disabled={!browser.canGoBack}
+        disabled={operated || !browser.canGoBack}
         onClick={then({ kind: "back" })}
       >
         <Chevron back />
       </IconButton>
       <IconButton
         label={`進む (${browserKeyHint("forward")})`}
-        disabled={!browser.canGoForward}
+        disabled={operated || !browser.canGoForward}
         onClick={then({ kind: "forward" })}
       >
         <Chevron />
       </IconButton>
       {browser.loading ? (
-        <IconButton label="中止 (Esc)" onClick={then({ kind: "stop" })}>
+        <IconButton
+          label="中止 (Esc)"
+          disabled={operated}
+          onClick={then({ kind: "stop" })}
+        >
           <Cross />
         </IconButton>
       ) : (
         <IconButton
           label={`再読み込み (${browserKeyHint("reload")})`}
+          disabled={operated}
           onClick={then({ kind: "reload" })}
         >
           <Reload />
@@ -807,6 +829,7 @@ function Toolbar({
           // (`window/keyboard.ts`).
           data-focus-home={blank && !asked ? "" : undefined}
           value={draft ?? browser.url}
+          disabled={operated}
           spellCheck={false}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => setDraft(undefined)}
@@ -822,11 +845,11 @@ function Toolbar({
       <IconButton
         label={
           browser.comments?.picking === true
-            ? displayKeys("選択をやめる (Esc)")
+            ? `選択をやめる (${displayKeys("⎋")})`
             : `要素にコメント (${browserKeyHint("comment")})`
         }
         pressed={browser.comments?.picking === true}
-        disabled={!/^https?:\/\//iu.test(browser.url)}
+        disabled={operated || !/^https?:\/\//iu.test(browser.url)}
         onClick={() =>
           act({ kind: "comment-pick", on: browser.comments?.picking !== true })
         }
@@ -845,6 +868,7 @@ function Toolbar({
         <NewTabSplit act={act} />
         <IconButton
           label={`タブを閉じる (${browserKeyHint("closeTab")})`}
+          disabled={operated}
           onClick={() => {
             if (browser.activeTab !== undefined)
               act({ kind: "close-tab", id: browser.activeTab });
@@ -867,7 +891,8 @@ function Driving({
   readonly act: (action: PageHostAction) => void;
   readonly state: BrowserState;
 }) {
-  if (state === "driving") {
+  const keys = useKeysByLine();
+  if (state === "operated") {
     return (
       <>
         <span className="browser-who" title={browser.lastAction}>
@@ -878,7 +903,7 @@ function Driving({
           type="button"
           className="browser-action"
           data-tone="accent"
-          title={`${browser.actor ?? "エージェント"} が操作中${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}。引き継ぐ (${displayKeys("⌘Q ⌘T")})`}
+          title={`${browser.actor ?? "エージェント"} が操作中${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}。${nameWithKeys("引き継ぐ", ["browser_take_over"], keys)}`}
           onClick={() => act({ kind: "take-over" })}
         >
           <Hand />
@@ -898,7 +923,7 @@ function Driving({
           type="button"
           className="browser-action"
           data-tone="waiting"
-          title={`${state === "asked" ? "あなたの操作待ち" : "あなたが操作中"}。返す (${displayKeys("⌘Q ⌘T")})`}
+          title={`${state === "asked" ? "あなたの操作待ち" : "あなたが操作中"}。${nameWithKeys("返す", ["browser_take_over"], keys)}`}
           onClick={() => act({ kind: "hand-back" })}
         >
           <Give />
@@ -908,6 +933,42 @@ function Driving({
     );
   }
   return null;
+}
+
+/**
+ * A page an Agent operates takes none of the person's pointer: this lies
+ * over it in the slot and takes every press, scroll and drag, so the page
+ * hears none and nothing is handed over (its keys are kept from it in main,
+ * `WorkspaceBrowserImpl`). Reaching for the page shows, at its foot, who has
+ * it and the one way in: 引き継ぐ, the take-over.
+ */
+export function OperatedGuard({
+  actor,
+  act,
+}: {
+  readonly actor: string;
+  readonly act: (action: PageHostAction) => void;
+}) {
+  const keys = useKeysByLine();
+  return (
+    <div className="browser-guard">
+      <div className="browser-note browser-guard-note">
+        <div className="browser-note-text">
+          {actor} が操作中です。ページを操作するには引き継いでください。
+        </div>
+        <button
+          type="button"
+          className="browser-action"
+          data-tone="accent"
+          title={nameWithKeys("引き継ぐ", ["browser_take_over"], keys)}
+          onClick={() => act({ kind: "take-over" })}
+        >
+          <Hand />
+          引き継ぐ
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -1256,7 +1317,7 @@ export function Comments({
               className="browser-action"
               data-tone="accent"
               disabled={comments.to === undefined}
-              title={displayKeys("エージェントに送信 (Cmd+Return)")}
+              title={`エージェントに送信 (${SEND_KEY})`}
               onClick={send}
             >
               <Give />

@@ -20,7 +20,7 @@ import {
   registerStatus,
   type StatusItem,
 } from "../../shell/statusBar/registry";
-import { CommandLine } from "./CommandLine";
+import { CommandLine, SearchGlyph } from "./CommandLine";
 import type { EditorController } from "./controller";
 import {
   CONFLICT_FLAG,
@@ -302,6 +302,18 @@ export function statusItems(
     text: status.position,
     tooltip: status.position,
   });
+  if (status.search !== undefined) {
+    const { pattern, index, total } = status.search;
+    add({
+      id: "editor.search",
+      icon: <SearchGlyph backward={false} />,
+      text: `${String(index)}/${String(total)}`,
+      tooltip:
+        index === 0
+          ? `「${pattern}」: ${String(total)} 件。カーソルはどの一致よりも前にあります`
+          : `「${pattern}」: ${String(total)} 件中 ${String(index)} 件目`,
+    });
+  }
   if (status.cursors !== undefined)
     add({
       id: "editor.cursors",

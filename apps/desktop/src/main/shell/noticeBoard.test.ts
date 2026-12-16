@@ -332,57 +332,86 @@ describe("an info notice (an answer asked for, a result not on screen)", () => {
 });
 
 describe("how long a notice is on screen (the board's, never the raiser's)", () => {
-	it("an error leaves by the notice time as an info does; only one that shows progress stays", () => {
+	it("an error leaves by the notice time as an info does; only one bound to a condition stays", () => {
 		const { board: b } = board();
 		b.report({ summary: "failed" });
 		b.report({ summary: "an answer", level: "info" });
-		expect(b.toasts().map((toast) => [toast.level, toast.leaves])).toEqual([
-			["error", true],
-			["info", true],
+		expect(b.toasts().map((toast) => [toast.level, toast.bound])).toEqual([
+			["error", false],
+			["info", false],
 		]);
 		b.clear();
-		b.report({
-			key: "build",
-			summary: "building…",
-			level: "info",
-			stays: true,
-		});
-		expect(b.toasts().at(-1)).toMatchObject({ level: "info", leaves: false });
+		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		expect(b.toasts().at(-1)).toMatchObject({ level: "info", bound: true });
 	});
 
-	it("one that shows progress stays until it is resolved, and is in the history after", () => {
+	it("one bound to a condition is on screen exactly while it holds, and never in the history", () => {
 		const { board: b, shown } = board();
-		b.report({
-			key: "build",
-			summary: "building…",
-			level: "info",
-			stays: true,
-		});
-		expect(b.history().map((entry) => entry.summary)).toEqual(["building…"]);
-		b.resolve("build");
+		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		expect(shown()).toEqual(["building…"]);
+		// Neither the clock nor the history puts it away.
+		const [toast] = b.toasts();
+		b.hide(toast?.id ?? -1, "timeout");
+		b.readAll();
+		expect(shown()).toEqual(["building…"]);
+		expect(b.history()).toEqual([]);
+		expect(b.unread()).toBe(0);
+		// Said again, it is the same notice, its words in place.
+		b.conditions("build", [{ key: "build", summary: "building 2…" }]);
+		expect(b.toasts().map((one) => [one.id, one.summary])).toEqual([
+			[toast?.id, "building 2…"],
+		]);
+		// Another source's set leaves it as it is.
+		b.conditions("other", []);
+		expect(shown()).toEqual(["building 2…"]);
+		b.conditions("build", []);
 		expect(shown()).toEqual([]);
-		expect(b.history().map((entry) => entry.summary)).toEqual(["building…"]);
+		expect(b.history()).toEqual([]);
+	});
+
+	it("one put away by the person stays away while its condition holds, and is a new notice when it holds again", () => {
+		const { board: b, shown } = board();
+		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		b.dismissNewest();
+		expect(shown()).toEqual([]);
+		b.conditions("build", [{ key: "build", summary: "building 2…" }]);
+		expect(shown()).toEqual([]);
+		b.conditions("build", []);
+		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		expect(shown()).toEqual(["building…"]);
+		expect(b.history()).toEqual([]);
+	});
+
+	it("one whose subject is in view holds, undrawn, and is the same notice drawn again when it is not", () => {
+		const { board: b, shown } = board();
+		b.conditions("browser", [{ key: "b", summary: "operated", inView: true }]);
+		expect(shown()).toEqual([]);
+		b.conditions("browser", [{ key: "b", summary: "operated" }]);
+		const [toast] = b.toasts();
+		expect(shown()).toEqual(["operated"]);
+		b.conditions("browser", [{ key: "b", summary: "operated", inView: true }]);
+		expect(shown()).toEqual([]);
+		b.conditions("browser", [{ key: "b", summary: "operated" }]);
+		expect(b.toasts().map((one) => one.id)).toEqual([toast?.id]);
+		// Put away, it stays away across the view's comings and goings.
+		b.hide(toast?.id ?? -1, "person");
+		b.conditions("browser", [{ key: "b", summary: "operated", inView: true }]);
+		b.conditions("browser", [{ key: "b", summary: "operated" }]);
+		expect(shown()).toEqual([]);
 	});
 
 	it("never shows more than the stack's limit: the oldest goes to the history, unread", () => {
 		const { board: b, shown } = board();
-		b.report({
-			key: "build",
-			summary: "building…",
-			level: "info",
-			stays: true,
-		});
+		b.conditions("build", [{ key: "build", summary: "building…" }]);
 		for (let n = 1; n <= NOTICE_STACK_LIMIT + 1; n += 1)
 			b.report({ summary: `failure ${String(n)}` });
-		// One that shows progress is not what makes room: the time would not
-		// take it.
+		// One bound to a condition is not what makes room: it holds.
 		expect(shown()).toEqual(["building…", "failure 3", "failure 4"]);
 		expect(b.history().map((entry) => [entry.summary, entry.unread])).toEqual([
 			["failure 4", true],
 			["failure 3", true],
 			["failure 2", true],
 			["failure 1", true],
-			["building…", true],
 		]);
 	});
 });

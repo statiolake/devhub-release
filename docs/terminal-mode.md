@@ -280,7 +280,9 @@ Every pane is drawn by one painter (`shell/grid/painter.ts`) — one font
 measurement, one baseline (`alphabetic`, where the font puts it), one box
 drawing, block and Powerline glyphs and Nerd Font icons — in one cell
 (`shell/grid/cellFont.ts`): `[appearance] terminal_font_family`,
-`terminal_font_size` and `terminal_line_height` make the panes' cell. An
+`terminal_font_size` and `terminal_line_height` make the panes' cell, and
+the Editor's row is the same cell's height (`editor/monaco/options.ts`,
+`fontOptions`), so DevHub's monospace text has one line height. An
 edited setting or a zoom reaches the panes at once:
 they are drawn again in the new cell and tmux is told their new size.
 

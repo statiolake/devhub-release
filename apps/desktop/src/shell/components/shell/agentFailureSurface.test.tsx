@@ -14,6 +14,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentFailureStateWire, AppSnapshot } from "../../../ipc/appShell";
 import { AgentPane } from "../../agents/AgentPane";
+import { holdingAll } from "../../model/modelFixture";
 
 // The pane mounts a live terminal surface per running Agent, which wants a
 // channel to main. The failure is drawn beside that, not by it, so the surface
@@ -82,9 +83,7 @@ function renderPane(
 ) {
   return render(
     <AgentPane
-      holds={() => true}
-      snapshot={snapshotWith(failure, presentation)}
-      appearance={undefined}
+      holds={holdingAll(snapshotWith(failure, presentation))}
       activeKey="agent:agent-1"
       presentation={presentation}
     />,
@@ -125,9 +124,7 @@ describe("a stopped Agent's pane", () => {
     expect(screen.getByRole("status")).toBeInTheDocument();
     rerender(
       <AgentPane
-        holds={() => true}
-        snapshot={snapshotWith(undefined, "tui")}
-        appearance={undefined}
+        holds={holdingAll(snapshotWith(undefined, "tui"))}
         activeKey="agent:agent-1"
         presentation="tui"
       />,

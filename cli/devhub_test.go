@@ -199,7 +199,7 @@ func TestTellReadsNoStdinUnlessAsked(t *testing.T) {
 	})
 	blocking, _ := io.Pipe()
 	var stdout bytes.Buffer
-	code := Run([]string{"--tell", "agents"}, localEnv(socket), IO{
+	code := Run([]string{"--tell", "agent", "list"}, localEnv(socket), IO{
 		Stdin: blocking, Stdout: &stdout, Stderr: io.Discard,
 		Cwd: "/w", Home: "/h", TempDir: t.TempDir(),
 	}, nil)

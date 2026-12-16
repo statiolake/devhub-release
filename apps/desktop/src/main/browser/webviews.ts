@@ -18,8 +18,10 @@
  *     painting, and a screenshot of it never comes back (measured:
  *     `capturePage` and CDP's both time out). Nor is it transparent: a
  *     page not drawn stops its frames (measured: `requestAnimationFrame`
- *     fell to a few a second). One not on screen is drawn at its size under
- *     the shell's ground, taking no input.
+ *     fell to a few a second). One not on screen is laid out at its size
+ *     under the shell's ground, taking no input, and drawn there only while
+ *     an Agent works on it (`held`, `agentHold.ts`); otherwise it is
+ *     `visibility: hidden`, its frame hidden to Chromium, and costs nothing.
  * (c) Its preferences are DevHub's (`guestPreferences`): sandboxed, isolated,
  *     no Node, no preload, in a partition one of
  *     the Workspaces' browsers made (`partitionAllowed`). Anything else is

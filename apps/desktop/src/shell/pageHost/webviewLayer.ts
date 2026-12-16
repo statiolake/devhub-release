@@ -18,15 +18,22 @@
  *     that is not laid out stops painting, and a screenshot of it never
  *     comes back; one that is laid out but not drawn (`opacity: 0`) runs its
  *     frames at a few a second (measured). A tab not on screen is laid out
- *     at its slot's size under the shell region's ground, drawn there
- *     unseen, and takes no input.
+ *     at its slot's size under the shell region's ground and takes no
+ *     input. It is not drawn there (`visibility: hidden`, `document.css`):
+ *     Chromium takes its frame as hidden and it draws nothing, so a dozen
+ *     kept pages cost nothing (measured: 16 % of a core each for a busy page
+ *     drawn unseen, 1 % hidden). One an Agent operates (`operated`,
+ *     `main/browser/agentHold.ts`) is drawn there, at its rate. Shown again,
+ *     a page is seen at once with its last frame and draws on from it.
  * (c) **A page leaves the screen once what replaces it is on it.** A pane
- *     that goes to another of its tabs draws the new tab's slot a moment
- *     after the old one's went (its page's region is mounted, and asks main
- *     what it draws); hidden as its slot went, the old page left the pane
- *     empty for a frame or two (measured: 15 to 33 ms), which is a flicker
- *     on every switch. So a page whose slot went stays where it was, taking
- *     no input, until a page is seen over its place, and no longer than
+ *     that goes to another of its tabs keeps its slot (its region is the
+ *     pane's, `regionPage`), which is said gone for the old tab and come
+ *     for the new one; a page is seen over a slot only once the layer has
+ *     laid it there, and hidden as its slot went, the old page left the
+ *     pane empty until then (measured: 15 to 33 ms when each tab was a
+ *     region of its own), which is a flicker on every switch. So a page
+ *     whose slot went stays where it was, taking no input, until a page
+ *     is seen over its place, and no longer than
  *     `HAND_OVER_MS` (its pane closed: nothing comes), nor once anything
  *     of the layout moved (it would stand where no pane is). The page that
  *     comes is drawn already (b), at the size its browser is seen at.
@@ -110,6 +117,21 @@ function key(workspaceId: string, tab: number): string {
   return `${workspaceId}\n${String(tab)}`;
 }
 
+/** The status bar's source for the link under the pointer in a tab's page. */
+function hintSource(workspaceId: string, tab: number): string {
+  return `browser:${key(workspaceId, tab)}`;
+}
+
+/** The tab whose page a status bar source is (`hintSource`); none for another source. */
+export function tabOfHintSource(
+  source: string,
+): { readonly workspaceId: string; readonly tab: number } | undefined {
+  if (!source.startsWith("browser:")) return undefined;
+  const [workspaceId, tab] = source.slice("browser:".length).split("\n");
+  if (workspaceId === undefined || tab === undefined) return undefined;
+  return { workspaceId, tab: Number(tab) };
+}
+
 function same(a: Rect, b: Rect): boolean {
   return (
     a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
@@ -182,16 +204,17 @@ export class WebviewLayer {
     for (const [id, guest] of [...this.guests]) {
       if (guest.workspaceId !== wire.workspaceId || wanted.has(id)) continue;
       this.guests.delete(id);
-      setStatusHint(`browser:${id}`, undefined);
+      setStatusHint(hintSource(guest.workspaceId, guest.tab), undefined);
       this.handedOver(id);
       // Its tab closed: the element leaves, and its page ends with it.
       guest.element.remove();
     }
     for (const [id, want] of wanted) {
       const had = this.guests.get(id);
-      if (had === undefined)
-        this.guests.set(id, this.make(wire.workspaceId, want));
+      const guest = had ?? this.make(wire.workspaceId, want);
+      if (had === undefined) this.guests.set(id, guest);
       else had.zoom = want.zoom;
+      guest.element.toggleAttribute("data-operated", want.operated === true);
     }
     for (const id of [...this.troubled])
       if (id.startsWith(`${wire.workspaceId}\n`)) this.troubled.delete(id);
@@ -218,7 +241,7 @@ export class WebviewLayer {
     // window's status bar (empty when the pointer leaves the link).
     element.addEventListener("update-target-url", (event) => {
       setStatusHint(
-        `browser:${key(workspaceId, want.tab)}`,
+        hintSource(workspaceId, want.tab),
         (event as Event & { readonly url: string }).url,
       );
     });
@@ -434,7 +457,7 @@ export class WebviewLayer {
     this.ports.shown?.(guest.workspaceId, guest.tab);
   }
 
-  /** Rule (b): laid out and drawn under the ground, taking no input. */
+  /** Rule (b): laid out under the ground, taking no input; drawn there only while held. */
   private hide(guest: Guest): void {
     const element = guest.element;
     this.handedOver(key(guest.workspaceId, guest.tab));
@@ -448,8 +471,8 @@ export class WebviewLayer {
     this.stop();
     this.resized.disconnect();
     for (const id of [...this.handingOver.keys()]) this.handedOver(id);
-    for (const [id, guest] of this.guests) {
-      setStatusHint(`browser:${id}`, undefined);
+    for (const guest of this.guests.values()) {
+      setStatusHint(hintSource(guest.workspaceId, guest.tab), undefined);
       guest.element.remove();
     }
     this.guests.clear();

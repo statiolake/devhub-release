@@ -315,10 +315,10 @@ it("a leader turn screening: never an agent's conversation; the rest as any lead
 	// Every verb that reads a conversation is refused, read-only or not.
 	for (const verb of [
 		"agent-read",
-		"agent-status",
+		"agent-show",
 		"agent-wait",
 		"agent-requests",
-		"sessions",
+		"session-list",
 	])
 		expect(
 			judge(context, cmd({ verb, agent: "member" })).refusal,

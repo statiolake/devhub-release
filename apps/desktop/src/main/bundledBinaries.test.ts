@@ -69,6 +69,16 @@ const DEVHUB_CARRIES = [
 	"ruby",
 ];
 
+/**
+ * Commands the words DevHub hands an Agent tell the Agent to run itself, in
+ * its own shell, and why: DevHub never starts them (`docs/bundled-binaries.md`,
+ * "What an Agent is told to run").
+ */
+const AGENT_RUNS: Readonly<Record<string, string>> = {
+	"python3 -m http.server":
+		"the Agent serves a local HTML file's folder over http so DevHub's browser opens it (a refused navigation, the devhub-browser skill)",
+};
+
 /** Where a runtime spawn names its program. */
 const PROGRAM_LITERALS: readonly RegExp[] = [
 	/\bargv:\s*\[\s*"([^"]+)"/gu,
@@ -174,6 +184,9 @@ describe("the programs DevHub runs", () => {
 			text
 				.split("\n")
 				.filter((line) => started.test(line))
+				.filter(
+					(line) => !Object.keys(AGENT_RUNS).some((run) => line.includes(run)),
+				)
 				.map((line) => `${path}: ${line.trim()}`),
 		);
 		expect(offenders).toEqual([]);

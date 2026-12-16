@@ -41,6 +41,7 @@ import type { VoiceApi, VoiceConsentWire } from "./voice.js";
 import type { ConversationEvent } from "../model/conversation.js";
 import type { TrustAnswerWire, TrustReviewWire } from "./trust.js";
 import type {
+	AgentAccessChangeWire,
 	AgentLaunchWire,
 	AgentPresentationWire,
 	AgentProfiles,
@@ -661,8 +662,6 @@ export interface EscalationWire {
 	 * turn. Neither is on the board.
 	 */
 	readonly state: "draft" | "screening" | "open" | "answered" | "withdrawn";
-	/** The leader's screening turn released it: who and why. */
-	readonly screened?: { readonly by: string; readonly reason: string };
 	/**
 	 * The screener's verdict on a member's (`model/screener.ts`): back to
 	 * its raiser, to the person, to the leader, or `failed` (it gave none,
@@ -770,7 +769,7 @@ export interface TaskPlanWire {
 	readonly priority?: number;
 	/**
 	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
-	 * 処理中, 直接対話中, 確認中, 回答待ち, 待機, 放置 (完了 for a done task, not drawn).
+	 * 処理中, 直接会話中, 確認中, 回答待ち, 待機, 放置 (完了 for a done task, not drawn).
 	 * What every view says; total: a task nothing holds is 放置, which the
 	 * loop's pass takes out. No state says a task waits for a slot.
 	 */
@@ -825,6 +824,12 @@ export interface GateWire {
 		 * not read yet.
 		 */
 		readonly item?: GateItemWire;
+		/**
+		 * A `cmd:` condition whose last run did not meet the gate: when, and
+		 * why (`commandRunWords`: not found, an exit code, past its time,
+		 * never ran). Absent: not run yet, or not such a condition.
+		 */
+		readonly unmet?: { readonly at: number; readonly words: string };
 	}[];
 	/** Who satisfies it. */
 	readonly by: string;
@@ -1232,7 +1237,7 @@ export interface OrchestratorBoardWire {
 	readonly tidy?: Readonly<Record<string, string>>;
 	/**
 	 * Each purpose's active profile now (`[orchestrator.purposes]`, the first
-	 * usable, fallbacks included): `solver` → `claude-max`, or `exhausted`.
+	 * usable, fallbacks included): `gate_checker` → `claude-haiku`, or `exhausted`.
 	 * The Orchestrator row's tooltip shows one line per purpose.
 	 */
 	readonly purposes?: readonly {
@@ -1516,10 +1521,25 @@ export interface OrchestratorActionsBridge {
 	 */
 	resumeAgent(agentId: string): Promise<string | undefined>;
 	/**
-	 * Direct talk on or off for an agent the orchestrator manages (its
-	 * pane's banner, or End direct talk on the board): the person's own act.
+	 * Direct talk on or off for an agent the orchestrator manages, from its
+	 * pane's switch: the person's own act.
 	 */
 	setAgentDirect(agentId: string, on: boolean): Promise<void>;
+	/**
+	 * Direct talk ended from the board, where the agent's composer is not in
+	 * view: what it holds stays there, unsent, and a notice says so when it
+	 * holds anything (its pane's switch sends it first instead).
+	 */
+	endDirectTalk(agentId: string): Promise<void>;
+	/**
+	 * What a Workspace's Agents may do with its browser or its terminals,
+	 * from the status bar (the window's or the phone's sheet): the
+	 * person's own act. The snapshot says it back (`WorkspaceWire.agentAccess`).
+	 */
+	setAgentAccess(
+		workspaceId: string,
+		change: AgentAccessChangeWire,
+	): Promise<void>;
 	/**
 	 * A task's ended agent's conversation, read from its stored session
 	 * without starting its CLI; sending needs `resumeAgent`.
@@ -1621,23 +1641,12 @@ export interface RegionInstanceWire {
 	readonly instance: number;
 }
 
-/** A Workspace's layout tree, where it is not one of the window's regions. */
-export interface WorkspaceTreeWire {
-	readonly workspaceId: string;
-	readonly layout: WorkspaceLayout;
-}
-
-/** A Workspace's tree as the arrangement says it, in the window or not. */
+/** A Workspace's tree as the arrangement says it. */
 export function treeOf(
 	arrangement: WindowArrangementWire | undefined,
 	workspaceId: string,
 ): WorkspaceLayout | undefined {
-	if (arrangement === undefined) return undefined;
-	const shown = arrangement.trees.find(
-		(one) => one.workspaceId === workspaceId,
-	);
-	if (shown !== undefined) return shown.layout;
-	return arrangement.others.find((one) => one.workspaceId === workspaceId)
+	return arrangement?.trees.find((one) => one.workspaceId === workspaceId)
 		?.layout;
 }
 
@@ -1654,14 +1663,11 @@ export interface WindowArrangementWire {
 	 */
 	readonly revision: number;
 	readonly state: LayoutState;
-	/** Each Workspace's layout tree kept in the window, by its editor key. */
-	readonly trees: readonly TreeEntry[];
 	/**
-	 * The tree of each Workspace that has one and is not in the window
-	 * (what a picker says of it). With `trees`, every Workspace's tree, each
-	 * once: a tree is said here and nowhere else (`treeOf`).
+	 * Every Workspace's layout tree, by its editor key: each is in the
+	 * window, the one on screen shown and every other kept, hidden.
 	 */
-	readonly others: readonly WorkspaceTreeWire[];
+	readonly trees: readonly TreeEntry[];
 	readonly sides: readonly RegionInstanceWire[];
 	readonly editors: readonly RegionInstanceWire[];
 }
@@ -1715,6 +1721,38 @@ export type FocusedRegionWire =
 export interface ContentFocusWire {
 	readonly region: FocusedRegionWire;
 	readonly placed: boolean;
+}
+
+/**
+ * How a landed placement held, checked once the focus has settled
+ * (`keyboardChecked`, `shell/window/keyboard.ts`). `missed`: the document
+ * said it landed, yet the focus is not in the placed region's input (#288:
+ * the pane looks placed, its cursor hollow, the keys go elsewhere). The
+ * first miss is placed again (`retried` false); one that misses again is
+ * the person's to know (`retried` true). `held`: a check held after a miss.
+ */
+export type KeyboardCheckWire =
+	| { readonly kind: "held" }
+	| {
+			readonly kind: "missed";
+			readonly retried: boolean;
+			/** The placement's region (`regionKey`) and sequence. */
+			readonly region: string;
+			readonly sequence: number;
+			/** Where the focus is instead: the element, and its region. */
+			readonly active: string;
+			/** Whether the window's document has the focus at all. */
+			readonly documentFocused: boolean;
+			/** The region's drawn input (`data-focus-home`), if it has one. */
+			readonly home: string | undefined;
+			/** Milliseconds from the placement landing to the check. */
+			readonly afterMs: number;
+	  };
+
+/** One browser tab, by its Workspace and its id there. */
+export interface BrowserTabRef {
+	readonly workspaceId: string;
+	readonly tab: number;
 }
 
 /**
@@ -1810,6 +1848,13 @@ export interface BrowserGuestsWire {
 		 * why in its place, and the webview is not seen.
 		 */
 		readonly problem?: true;
+		/**
+		 * An Agent operates it (`main/browser/agentHold.ts`): kept off
+		 * screen, it is still drawn, at its rate, so its frames, timers and
+		 * screenshots go on (a kept page no Agent operates is not drawn); on
+		 * screen, it takes none of the person's pointer.
+		 */
+		readonly operated?: true;
 	}[];
 }
 
@@ -2793,8 +2838,8 @@ export interface PaneBridge
 export interface PaneAreaWire {
 	readonly cols: number;
 	readonly rows: number;
-	/** The smallest pane a split may leave, in the same cells (`LayoutArea.least`). */
-	readonly least: { readonly cols: number; readonly rows: number };
+	/** The narrowest pane a split may leave, in the same cells (`LayoutArea.least`). */
+	readonly least: { readonly cols: number };
 }
 
 /** `general.notice_seconds`: how long a toast stays up; `0` is for ever. */
@@ -2822,8 +2867,11 @@ export interface ToastWire {
 	readonly level: NoticeLevel;
 	/** The buttons' labels, in reading order; the notice's own answer is the last. */
 	readonly actions: readonly string[];
-	/** The notice time takes it off the screen: all but one that shows progress. */
-	readonly leaves: boolean;
+	/**
+	 * Bound to a condition (`NoticeBoard.conditions`): on screen exactly
+	 * while it holds, so neither the notice time nor a close puts it away.
+	 */
+	readonly bound: boolean;
 }
 
 /**
@@ -3051,6 +3099,15 @@ export interface ShellBridge
 	contentFocused(focus: ContentFocusWire): void;
 	/** The focus is where placement `sequence` put it. One way. */
 	keyboardLanded(sequence: number): void;
+	/** How a landed placement held, checked once settled. One way. */
+	keyboardChecked(check: KeyboardCheckWire): void;
+	/**
+	 * The pointer rests on a link to the web (`statusBar/linkRest.ts`): main
+	 * opens a connection to its origin in the profile a click opens it in —
+	 * `inTab`'s, for a link in that browser tab's page — and loads nothing.
+	 * One way.
+	 */
+	linkRested(url: string, inTab?: BrowserTabRef): void;
 	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
 	browserGuestAttached(guest: BrowserGuestWire): Promise<void>;
 	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
@@ -3137,13 +3194,11 @@ export interface SessionWorktreeWire {
 	readonly root: string;
 	/** The branch checked out there, or the one the CLI last recorded. */
 	readonly branch?: string;
-	/** The folder is still a worktree of the repository. */
-	readonly present: boolean;
 	/**
-	 * The folder is gone and cannot be made again, and why: the row says so
-	 * and is not offered (`model/resumeObstacle.ts`).
+	 * The folder is still a worktree of the repository. When it is not,
+	 * choosing the row makes it again (`shell/sessionWorktree.ts`).
 	 */
-	readonly lost?: "branch_gone" | "branch_unrecorded";
+	readonly present: boolean;
 }
 
 /** One message of a session's last exchanges, as the resume picker previews it. */
@@ -3190,7 +3245,7 @@ export interface BrowserTabWire {
 	 */
 	readonly owner?: string;
 	readonly containerName?: string;
-	/** The Agent acting on it now, by name: the strip says so on the tab. */
+	/** The Agent operating it, by name (its turn acted on it, until the turn ends): the strip says so on the tab. */
 	readonly actor?: string;
 	/** Why its page shows nothing: the pane draws this, with a reload, in the page's place. */
 	readonly problem?: BrowserPageProblemWire;
@@ -3221,13 +3276,17 @@ export type BrowserPageProblemWire =
 export interface BrowserChromeWire {
 	/** What this Workspace's Agents may do with the browser: the status bar's Full · Secret Only · Off while a browser pane has the keys (`[browser] mode` is the default; Off at every start unless it says otherwise). The person is never held to it. */
 	readonly mode: "full" | "secret" | "off";
-	/** Whether a file an Agent names for a page is the person's to approve each time, or sent from inside the Workspace's folder (`model/browserFiles.ts`): 「毎回選ぶ」 at every start. */
+	/** Whether a file an Agent names for a page is the person's to approve each time, or sent from inside the Workspace's folder (`model/browserFiles.ts`): 「送る前に確かめる」 at every start. */
 	readonly fileSending: "ask" | "agent";
 	/** Who has it: an Agent, or the person (they took over, or were asked). */
 	readonly holder: "agent" | "person";
-	/** An Agent is acting now, or did under two seconds ago. */
-	readonly driving: boolean;
-	/** Which Agent, by name, when one is driving or asked. */
+	/**
+	 * The tab in front is operated: an Agent's turn acted on it, until the
+	 * turn ends (`model/appModel.ts` `touches`). It takes none of the
+	 * person's input until they take over.
+	 */
+	readonly operated: boolean;
+	/** Which Agent, by name: the one operating the tab in front, or the one that asked. */
 	readonly actor?: string;
 	/** What it did last, in its words. */
 	readonly lastAction?: string;
@@ -3387,7 +3446,6 @@ export type PageHostAction =
 			/** An existing container's number (0 the full session), a new tab in it. */
 			readonly container?: number;
 	  }
-	| { readonly kind: "browser-mode"; readonly mode: "full" | "secret" | "off" }
 	| { readonly kind: "browser-file-sending"; readonly sending: "ask" | "agent" }
 	| { readonly kind: "move-tab"; readonly id: number; readonly index: number }
 	| { readonly kind: "take-over" }
@@ -3482,6 +3540,14 @@ export type WebFrameAnswerWire =
  * `devhub-frame://<token>/` only to the page that registered it), and main
  * asks the page for each file the frame loads.
  */
+/**
+ * What a frame whose token serves no more says in its place: closed (its
+ * view went, or DevHub restarted the page), so the person opens the page
+ * again. Main's refusal and the window's answer alike.
+ */
+export const FRAME_GONE =
+	"このフレームは閉じられています。ページを開き直してください。";
+
 export interface WebFramesBridge {
 	register(token: string): Promise<void>;
 	unregister(token: string): void;
@@ -3648,6 +3714,8 @@ export interface EditorThemeWire {
 	readonly theme: EditorTheme;
 	readonly fontFamily: string;
 	readonly fontSize: number;
+	/** `[appearance] terminal_line_height`: the row, as the terminal panes take it. */
+	readonly lineHeight: number;
 }
 
 /**
@@ -4137,6 +4205,8 @@ export interface EditorBridge {
 		directory: boolean,
 	): Promise<EditorPathDoneWire>;
 	renameEditorPath(from: string, to: string): Promise<EditorPathDoneWire>;
+	/** Copy a file or a directory and everything in it; refused when the target is taken. */
+	copyEditorPath(from: string, to: string): Promise<EditorPathDoneWire>;
 	/** Delete a file or a directory and everything in it. */
 	deleteEditorPath(path: string): Promise<EditorPathDoneWire>;
 	/** Follow exactly these directories' entries (the tree's open ones). */
@@ -4200,6 +4270,8 @@ export const CHANNELS = {
 	setEscalationDrafts: "devhub:set-escalation-drafts",
 	resumeAgent: "devhub:resume-agent",
 	setAgentDirect: "devhub:set-agent-direct",
+	endDirectTalk: "devhub:end-direct-talk",
+	setAgentAccess: "devhub:set-agent-access",
 	startOrchestrator: "devhub:start-orchestrator",
 	readEndedConversation: "devhub:read-ended-conversation",
 	setOrchestratorMode: "devhub:set-orchestrator-mode",
@@ -4254,6 +4326,12 @@ export const CHANNELS = {
 	/** What the window holds (`WindowArrangementWire`): asked, then pushed. */
 	getWindowArrangement: "devhub:get-window-arrangement",
 	windowArrangementChanged: "devhub:window-arrangement-changed",
+	/**
+	 * Everything main said to the document in one turn, as `[channel, args]`
+	 * in order (`main/shell/documentOutbox.ts`): handed to each channel's
+	 * listeners in one task.
+	 */
+	documentBatch: "devhub:document-batch",
 	/** Where main put the keyboard (`KeyboardPlacementWire`): asked, then pushed. */
 	getKeyboardPlacement: "devhub:get-keyboard-placement",
 	placeKeyboard: "devhub:place-keyboard",
@@ -4261,6 +4339,9 @@ export const CHANNELS = {
 	contentFocused: "devhub:content-focused",
 	/** The document's focus is where a placement put it (its `sequence`). */
 	keyboardLanded: "devhub:keyboard-landed",
+	keyboardChecked: "devhub:keyboard-checked",
+	/** The pointer rests on a link to the web (`linkRested`). */
+	linkRested: "devhub:link-rested",
 	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
 	browserGuestAttached: "devhub:browser-guest-attached",
 	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
@@ -4380,6 +4461,7 @@ export const CHANNELS = {
 	listEditorDirectory: "devhub:editor:list-directory",
 	createEditorPath: "devhub:editor:create-path",
 	renameEditorPath: "devhub:editor:rename-path",
+	copyEditorPath: "devhub:editor:copy-path",
 	deleteEditorPath: "devhub:editor:delete-path",
 	watchEditorDirectories: "devhub:editor:watch-directories",
 	editorDirectoryChanged: "devhub:editor:directory-changed",

@@ -97,7 +97,10 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 		// Its view waits for the PTY (`TreeLayout.made`, at the attach).
 		paneIsPage: true,
 		async pages(workspaceId) {
-			const listing = await (await host.ptys(workspaceId)).list();
+			// What each one runs in front is part of what its pane says it runs.
+			const listing = await (
+				await host.ptys(workspaceId)
+			).list([], undefined, true);
 			const ptys = listing.ptys.filter(
 				(pty) => pty.kind === "terminal" && pty.workspaceId === workspaceId,
 			);

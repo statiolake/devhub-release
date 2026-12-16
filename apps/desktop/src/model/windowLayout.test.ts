@@ -565,6 +565,7 @@ describe("a Workspace's Editor at its tree's place", () => {
         workspaceId: W,
         of: "editor",
         page: "1",
+        pane: "e1",
       },
       rect: treePanes(layout, tree.rect)[0]!.panes.get("e1"),
       visible: true,
@@ -594,6 +595,7 @@ describe("a Workspace's Editor at its tree's place", () => {
       workspaceId: W,
       of: "editor",
       page: "1",
+      pane: "e1",
     });
   });
 });
@@ -910,9 +912,21 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     const shown = pages(children);
     // One region per page: the browser's once, at its live place.
     expect(shown.map((one) => one.identity)).toEqual([
-      { kind: "page", workspaceId: "wa", of: "browser", page: "b" },
-      { kind: "page", workspaceId: "wa", of: "terminal", page: "t1" },
-      { kind: "page", workspaceId: "wa", of: "terminal", page: "t2" },
+      { kind: "page", workspaceId: "wa", of: "browser", page: "b", pane: "p2" },
+      {
+        kind: "page",
+        workspaceId: "wa",
+        of: "terminal",
+        page: "t1",
+        pane: "t1",
+      },
+      {
+        kind: "page",
+        workspaceId: "wa",
+        of: "terminal",
+        page: "t2",
+        pane: "t2",
+      },
     ]);
     const [browser, t1, t2] = shown;
     // The browser was given its rendering last at p2, on the tab on screen.
@@ -981,6 +995,7 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
       workspaceId: "wa",
       of: "terminal",
       page: "t1",
+      pane: "t1",
     });
     // Two panes of the tab on screen show the browser: the one given it
     // last draws it, the other is its placeholder.

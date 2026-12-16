@@ -12,7 +12,7 @@
  * document).
  *
  * A page's key is its region's (`regionKey`): `page:<workspace>:<kind>:<page>`
- * for a page of a tree, `agents` for the Orchestrator row.
+ * for a page of a tree (a browser's: its pane, `regionPage`), `agents` for the Orchestrator row.
  */
 
 import {
@@ -65,14 +65,22 @@ export interface StatusItem {
   /**
    * A small set of exclusive choices, all of them shown: the segmented
    * control at the bar's height, the one in force filled, one press to
-   * choose another. Such an item is its choices alone (no icon, text,
-   * command, switch or card); the tooltip names the set.
+   * choose another. Such an item is its choices, led by its glyph where a
+   * page shows more than one set (no text, command, switch or card); the
+   * tooltip names the set.
    */
   readonly choices?: {
     readonly options: readonly StatusChoice[];
     /** The id of the one in force. */
     readonly chosen: string;
     readonly choose: (id: string) => void;
+    /**
+     * Drawn as the shared select (`mac-popup`) instead: the one in force
+     * shown, the others in its menu, led by the item's `text` saying what
+     * they are of. For choices whose words must be whole sentences to say
+     * what happens, which side by side would take the bar's width.
+     */
+    readonly popup?: true;
   };
 }
 
@@ -124,6 +132,9 @@ export function resetStatus(): void {
  * the one set last. It is the destination itself, never the link's text.
  */
 const hints = new Map<string, string>();
+/** The one reader of each source's hint as it changes (`linkRest.ts`). */
+let hintMoved: (source: string, destination: string | undefined) => void = () =>
+  undefined;
 
 export function setStatusHint(
   source: string,
@@ -133,7 +144,18 @@ export function setStatusHint(
   hints.delete(source);
   if (destination !== undefined && destination !== "")
     hints.set(source, destination);
+  hintMoved(source, hints.get(source));
   told();
+}
+
+/** Hear each source's hint as it changes. Returns the unwatching. */
+export function watchHint(
+  listener: (source: string, destination: string | undefined) => void,
+): () => void {
+  hintMoved = listener;
+  return () => {
+    hintMoved = () => undefined;
+  };
 }
 
 export function statusHint(): string | undefined {

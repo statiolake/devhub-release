@@ -204,7 +204,7 @@ describe("the dialog's sheet", () => {
 
   it("is 440 wide under the title bar, and in a short window scrolls whole", () => {
     const dialog = rule(".mac-dialog");
-    expect(dialog).toContain("width: min(440px,");
+    expect(dialog).toContain("width: min(var(--float-width),");
     expect(dialog).toContain(
       "margin-top: calc(var(--titlebar-height) + var(--space-2))",
     );

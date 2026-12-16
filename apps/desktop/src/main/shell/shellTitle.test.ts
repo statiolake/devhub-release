@@ -372,7 +372,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 			shellTitleFor(
 				orchestrator([
 					running("確認中のもの", [PAYER], "checking"),
-					running("直接対話中のもの", [WORKER], "direct"),
+					running("直接会話中のもの", [WORKER], "direct"),
 				]),
 			),
 		).toBe("Orchestrator — DevHub");

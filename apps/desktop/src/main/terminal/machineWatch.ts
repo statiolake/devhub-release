@@ -41,18 +41,29 @@ export class MachineWatch {
 	/** Each watched stream's slot on its machine (an SSH session on a host). */
 	readonly #plans = new Map<string, PtyPlan>();
 	readonly #machines = new Map<string, RuntimeId>();
+	/** What each machine's stream has said last (`heard`), while it is up. */
+	readonly #heard = new Map<RuntimeId, number>();
+	#said = 0;
+	/** The PTYs a watch was last asked for from (`listed`), by machine. */
+	readonly #askedFor = new Map<RuntimeId, string>();
 
 	constructor(options: MachineWatchOptions) {
 		this.#o = options;
 		options.ptyHost.onPtyEvent((stream, event) => {
 			const machine = this.#machines.get(stream);
-			if (machine !== undefined) options.onEvent(machine, event);
+			if (machine === undefined) return;
+			// Every word from an up stream is news; the first is that it is up.
+			if (event.kind === "watching" || this.#heard.has(machine))
+				this.#heard.set(machine, ++this.#said);
+			if (event.kind === "watching") this.#askedFor.delete(machine);
+			else options.onEvent(machine, event);
 		});
 		options.ptyHost.onMachineEnded((stream, reason) => {
 			this.#plans.get(stream)?.ended();
 			this.#plans.delete(stream);
 			const machine = this.#machines.get(stream);
 			if (machine === undefined) return;
+			this.#heard.delete(machine);
 			void options
 				.runtimeFor(machine)
 				.then((runtime) => {
@@ -60,6 +71,30 @@ export class MachineWatch {
 				})
 				.catch(options.failed);
 		});
+	}
+
+	/**
+	 * What the machine's stream has said: a value that moves with every
+	 * change it says on the machine's PTYs (one added, one that wrote, one
+	 * that ended, a title), and none while main does not hear from it — not
+	 * watched, not up yet, or ended. A listing taken while this was a value
+	 * is the machine as it is for as long as the value stays.
+	 */
+	heard(machine: RuntimeId): number | undefined {
+		return this.#heard.get(machine);
+	}
+
+	/**
+	 * A listing found `ids` on the machine: its stream is watched, so that
+	 * the next listings can be learned of rather than asked for. A watch that
+	 * did not come up is asked again only once the machine's PTYs are others.
+	 */
+	listed(machine: RuntimeId, ids: readonly string[]): void {
+		if (ids.length === 0 || this.#plans.has(machineStreamKey(machine))) return;
+		const these = [...ids].sort().join(" ");
+		if (this.#askedFor.get(machine) === these) return;
+		this.#askedFor.set(machine, these);
+		this.watch(machine).catch(this.#o.failed);
 	}
 
 	/** Watch the machine's PTYs, if they are not watched now. */

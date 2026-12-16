@@ -11,20 +11,26 @@
  * - **The cursor** is a path, not an index: a listing that changes under it
  *   keeps it on the same entry. When that entry is no longer shown, the
  *   cursor is on the row where it was.
- * - **The filter** (`/`) hides the files whose name does not hold it (case
- *   aside); directories stay, as nvim-tree's live filter shows them.
+ * - **The search** (`/` `?`) is the Editor's: the one command line, the
+ *   pattern a regular expression matched against each row's name with the
+ *   Editor's case options, the cursor going to the row it finds as it is
+ *   typed; `<CR>` stays there, `<Esc>` goes back (`tree.ts`). `n` `N` go to
+ *   the next and previous row it finds, round the ends; `<Esc>` puts the
+ *   search away. Nothing is hidden: every row stays where it is.
  * - **Keys** are nvim-tree's as the master's Neovim has them: `j k` move,
  *   `l` (a closed folder opens, an open one is gone into, a file opens),
  *   `h` (an open folder closes, else the parent is gone to and closed),
  *   `<CR>` / `o` open, `;` `+` `<D-CR>` make the node the root, `-` the
- *   root up, `q` closes, `a r d` create, rename, delete, `R` refresh, `/`
- *   filter. `gg G` go to the first and last row. `:` is the window's, as
+ *   root up, `q` closes, `a r d` create, rename, delete, `R` refresh, `/` `?`
+ *   search, `n` `N` again. `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
+ *   page down and up (the view scrolls with the cursor, as Vim's). `:` is the window's, as
  *   in any window, and the pane's keys are DevHub's (`<D-q>l` to the pane
  *   right, `<D-q><Left>` narrower): the tree is a window's
  *   (`session/fileTree.ts`).
  */
 
 import type { Key } from "../../core/types";
+import { findMatch, regexError } from "../../core/search";
 import { withBuffer, type Session } from "../../session/model";
 
 export interface TreeEntry {
@@ -45,10 +51,22 @@ export interface TreeState {
   readonly listings: ReadonlyMap<string, TreeListing>;
   /** The selected row's path. */
   readonly cursor: string | undefined;
-  /** Files whose name holds this (case aside) are shown; empty: every one. */
-  readonly filter: string;
+  /** The last search, what `n` `N` look for again; none before one or after `<Esc>`. */
+  readonly search: TreeSearch | undefined;
   /** A key waiting for the next (`g`). */
   readonly pending: Key | undefined;
+}
+
+/** A search of the rows' names (`/` `?`), as it was typed and read. */
+export interface TreeSearch {
+  /** A regular expression, as the Editor's search takes it. */
+  readonly pattern: string;
+  /** `?`: `n` goes up. */
+  readonly backwards: boolean;
+  /** The Editor's `editor.ignore_case` and `editor.smart_case` read for this pattern. */
+  readonly matchCase: boolean;
+  /** `editor.wrap_scan`: round the ends. */
+  readonly wrap: boolean;
 }
 
 export interface TreeRow {
@@ -70,7 +88,10 @@ export type TreeEffect =
   | { readonly type: "create"; readonly directory: string }
   | { readonly type: "rename"; readonly path: string }
   | { readonly type: "delete"; readonly path: string }
-  | { readonly type: "filter" }
+  /** Open the search line (`/`, or `?` upwards). */
+  | { readonly type: "search"; readonly backwards: boolean }
+  /** Scroll the view by this many rows (down when positive), with the cursor. */
+  | { readonly type: "scroll"; readonly rows: number }
   | { readonly type: "close" };
 
 export interface TreeStep {
@@ -139,7 +160,7 @@ export function initialTree(root: string): TreeState {
     expanded: new Set(),
     listings: new Map(),
     cursor: undefined,
-    filter: "",
+    search: undefined,
     pending: undefined,
   };
 }
@@ -179,17 +200,10 @@ export function withListing(
 /** The rows on screen, top to bottom. */
 export function treeRows(state: TreeState): TreeRow[] {
   const rows: TreeRow[] = [];
-  const needle = state.filter.toLowerCase();
   const walk = (directory: string, depth: number) => {
     const listing = state.listings.get(directory);
     if (listing?.kind !== "entries") return;
     for (const entry of listing.entries) {
-      if (
-        !entry.directory &&
-        needle !== "" &&
-        !entry.name.toLowerCase().includes(needle)
-      )
-        continue;
       const path = joinPath(directory, entry.name);
       const expanded = entry.directory && state.expanded.has(path);
       const own = expanded ? state.listings.get(path) : undefined;
@@ -224,7 +238,7 @@ export function cursorIndex(
   if (cursor === undefined) return 0;
   const here = rows.findIndex((row) => row.path === cursor);
   if (here >= 0) return here;
-  // Gone (collapsed away, deleted, filtered): the nearest shown directory it was in…
+  // Gone (collapsed away, deleted): the nearest shown directory it was in…
   for (let up = parentOf(cursor); up !== state.root && up !== "/"; ) {
     const at = rows.findIndex((row) => row.path === up);
     if (at >= 0) return at;
@@ -239,10 +253,82 @@ export function cursorIndex(
 export function shownDirectories(state: TreeState): string[] {
   return [
     state.root,
-    ...treeRows({ ...state, filter: "" })
+    ...treeRows(state)
       .filter((row) => row.expanded)
       .map((row) => row.path),
   ];
+}
+
+/** The rows' names as the Editor's search reads a buffer: one line each. */
+function namesOf(rows: readonly TreeRow[]) {
+  return {
+    getLineCount: () => rows.length,
+    getLineContent: (line: number) => rows[line - 1]?.name ?? "",
+  };
+}
+
+/**
+ * The row `search` finds from row `from` (`core/search.ts` `findMatch`, the
+ * Editor's search, over the names): the next one down, or up when
+ * `backwards`. `here`: row `from` itself is found first when it matches (a
+ * line typed searches from the row it was opened on, that row included);
+ * otherwise the search starts past it (`n`, `N`). `undefined` when no row
+ * matches, or the pattern does not compile.
+ */
+export function findRow(
+  rows: readonly TreeRow[],
+  search: TreeSearch,
+  from: number,
+  backwards: boolean,
+  here: boolean,
+): number | undefined {
+  if (search.pattern === "" || regexError(search.pattern) !== undefined)
+    return undefined;
+  if (rows.length === 0) return undefined;
+  const start = Math.max(0, Math.min(rows.length - 1, from));
+  const name = rows[start]!.name;
+  if (
+    here &&
+    new RegExp(search.pattern, search.matchCase ? "u" : "iu").test(name)
+  )
+    return start;
+  const found = findMatch(
+    namesOf(rows),
+    search.pattern,
+    search.matchCase,
+    backwards
+      ? { lineNumber: start + 1, column: 1 }
+      : { lineNumber: start + 1, column: name.length + 1 },
+    backwards,
+    search.wrap,
+  );
+  return found === undefined ? undefined : found.match.start.lineNumber - 1;
+}
+
+/**
+ * How many rows `search` finds and which of them row `at` is, as the
+ * Editor's search counts its matches (`3/17`): the last match at or above
+ * it, 0 above the first. `invalid`: the pattern does not compile.
+ */
+export function rowSearchCount(
+  rows: readonly TreeRow[],
+  search: TreeSearch,
+  at: number,
+):
+  | { readonly kind: "count"; readonly index: number; readonly total: number }
+  | { readonly kind: "invalid" }
+  | undefined {
+  if (search.pattern === "") return undefined;
+  if (regexError(search.pattern) !== undefined) return { kind: "invalid" };
+  const regex = new RegExp(search.pattern, search.matchCase ? "u" : "iu");
+  let total = 0;
+  let index = 0;
+  rows.forEach((row, i) => {
+    if (!regex.test(row.name)) return;
+    total += 1;
+    if (i <= at) index = total;
+  });
+  return { kind: "count", index, total };
 }
 
 /** The directory a create of the cursor's row goes in: a directory itself, a file's own. */
@@ -251,6 +337,67 @@ export function createTarget(state: TreeState): string {
   const row = rows[cursorIndex(state, rows)];
   if (row === undefined) return state.root;
   return row.directory ? row.path : parentOf(row.path);
+}
+
+/**
+ * The folder a drop over the row at `path` lands in, as in Finder and
+ * VS Code's Explorer: a folder row itself, a file row's folder, and the
+ * root below the rows (`path` undefined).
+ */
+export function dropFolder(state: TreeState, path: string | undefined): string {
+  if (path === undefined) return state.root;
+  const row = treeRows(state).find((one) => one.path === path);
+  if (row === undefined) return state.root;
+  return row.directory ? row.path : parentOf(row.path);
+}
+
+/** A drop's way: rows of the tree are moved (copied with Option); the OS's files are copied. */
+export type DropWay = "move" | "copy";
+
+/** What a drop does with one dragged path. */
+export type DropMove =
+  | { readonly kind: "go"; readonly from: string; readonly to: string }
+  /** Already there: a move into its own folder does nothing. */
+  | { readonly kind: "stay"; readonly from: string }
+  /** Refused, and why (said to the person): nothing is overwritten. */
+  | { readonly kind: "refused"; readonly from: string; readonly why: string };
+
+/**
+ * What a drop of `paths` on `folder` does with each (`DropMove`). A folder
+ * never goes into itself; a name the folder already has (as far as its
+ * listing is read: main refuses a taken name too) is refused, never
+ * overwritten (statiolake/project-items#324).
+ */
+export function dropMoves(
+  state: TreeState,
+  paths: readonly string[],
+  folder: string,
+  way: DropWay,
+): readonly DropMove[] {
+  const listing = state.listings.get(folder);
+  const taken = new Set(
+    listing?.kind === "entries" ? listing.entries.map((one) => one.name) : [],
+  );
+  const verb = way === "move" ? "移動" : "コピー";
+  return paths.map((from): DropMove => {
+    const name = baseName(from);
+    if (way === "move" && parentOf(from) === folder)
+      return { kind: "stay", from };
+    if (isWithin(folder, from))
+      return {
+        kind: "refused",
+        from,
+        why: `${name} をそれ自身の中に${verb}することはできません`,
+      };
+    if (taken.has(name))
+      return {
+        kind: "refused",
+        from,
+        why: `${baseName(folder)} に ${name} がすでにあります (上書きしません)`,
+      };
+    taken.add(name);
+    return { kind: "go", from, to: joinPath(folder, name) };
+  });
 }
 
 const step = (
@@ -293,8 +440,11 @@ export function setRoot(
   ]);
 }
 
-/** One key, with the tree having the keys. */
-export function treeKey(state: TreeState, key: Key): TreeStep {
+/**
+ * One key, with the tree having the keys. `halfPage`: half the rows the
+ * view shows, what `<C-d>` and `<C-u>` move by.
+ */
+export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
   const pending = state.pending;
   const s: TreeState = { ...state, pending: undefined };
   const rows = treeRows(s);
@@ -316,6 +466,15 @@ export function treeKey(state: TreeState, key: Key): TreeStep {
       return index > 0 ? at(index - 1) : beep(s);
     case "G":
       return at(rows.length - 1);
+    case "<C-d>":
+    case "<C-u>": {
+      const by = Math.max(1, halfPage) * (key === "<C-d>" ? 1 : -1);
+      const to = Math.max(0, Math.min(rows.length - 1, index + by));
+      if (row === undefined || to === index) return beep(s);
+      return step({ ...s, cursor: rows[to]!.path }, [
+        { type: "scroll", rows: by },
+      ]);
+    }
     case "l":
     case "<Right>":
       if (row === undefined) return beep(s);
@@ -364,9 +523,25 @@ export function treeKey(state: TreeState, key: Key): TreeStep {
     case "R":
       return step(s, [{ type: "list", directories: shownDirectories(s) }]);
     case "/":
-      return step(s, [{ type: "filter" }]);
+    case "?":
+      return step(s, [{ type: "search", backwards: key === "?" }]);
+    case "n":
+    case "N": {
+      const search = s.search;
+      if (search === undefined) return beep(s);
+      const found = findRow(
+        rows,
+        search,
+        index,
+        search.backwards !== (key === "N"),
+        false,
+      );
+      return found === undefined ? beep(s) : at(found);
+    }
     case "<Esc>":
-      return s.filter === "" ? step(s) : step({ ...s, filter: "" });
+      return s.search === undefined
+        ? step(s)
+        : step({ ...s, search: undefined });
     default:
       return beep(s);
   }

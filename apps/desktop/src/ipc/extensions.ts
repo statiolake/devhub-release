@@ -66,6 +66,43 @@ export function extensionMismatch(
 }
 
 /**
+ * Why a configured, enabled extension does not run, as one sentence (no
+ * full stop), or `undefined` when it runs (`installed`) or is not enabled:
+ * what `show_page` of it says and what the command line's entry of it
+ * reads (`commandLineEntries`), so it is never silently missing there.
+ */
+export function extensionNotRunning(
+	row: Pick<
+		ExtensionStatusWire,
+		| "repository"
+		| "title"
+		| "state"
+		| "enabled"
+		| "version"
+		| "installedTag"
+		| "problems"
+	>,
+): string | undefined {
+	if (!row.enabled) return undefined;
+	const name = row.title ?? row.repository;
+	switch (row.state) {
+		case "installed":
+		case "not-in-settings":
+			return undefined;
+		case "not-installed":
+			return row.installedTag === undefined
+				? `${name} ${row.version} はインストールされていません`
+				: `${name} ${row.version} はインストールされていません（インストール済みは ${row.installedTag}）`;
+		case "not-allowed":
+			return `${name} ${row.version} はインストール済みですが、まだ許可されていません`;
+		case "damaged":
+		case "older-api":
+		case "newer-api":
+			return `${name} ${row.version} を実行できません: ${row.problems.join("; ")}`;
+	}
+}
+
+/**
  * One thing a part asks for, in words a person reads: a capability's
  * (`capability` its id, which a per-host grant names), a `node` flag or a
  * server it starts.

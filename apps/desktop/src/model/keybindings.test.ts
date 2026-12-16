@@ -47,13 +47,12 @@ describe("DevHub's defaults", () => {
     });
   }
 
-  it("keep a platform-only default off the other platform", () => {
-    const has = (platform: "mac" | "other") =>
-      defaultBindings(platform).some(
-        (b) => b.command === "navigate_back" && b.keys[0] === "<M-Left>",
+  it("are the same on both platforms (none is bound on one alone)", () => {
+    const keys = (platform: "mac" | "other") =>
+      defaultBindings(platform).map(
+        (b) => `${b.place} ${b.keys.join("")} ${b.command}`,
       );
-    expect(has("other")).toBe(true);
-    expect(has("mac")).toBe(false);
+    expect(keys("other")).toEqual(keys("mac"));
   });
 });
 
@@ -178,15 +177,15 @@ describe("one table: the person's word over DevHub's", () => {
   });
 
   it("leaves the default in other places alone", () => {
-    const person = readKeybindings([spec("<D-[>", "terminal", "")]).bindings;
+    const person = readKeybindings([spec("<D-0>", "terminal", "")]).bindings;
     expect(
-      placeTable(defaults, person, "shell").some(
-        (b) => b.command === "navigate_back" && b.keys[0] === "<D-[>",
+      placeTable(defaults, person, "agents").some(
+        (b) => b.command === "terminal_zoom_reset" && b.keys[0] === "<D-0>",
       ),
     ).toBe(true);
     expect(
       placeTable(defaults, person, "terminal").some(
-        (b) => b.command === "navigate_back" && b.keys[0] === "<D-[>",
+        (b) => b.command === "terminal_zoom_reset" && b.keys[0] === "<D-0>",
       ),
     ).toBe(false);
   });
@@ -262,9 +261,9 @@ describe("main's layer", () => {
 
   it("lists each key of a command once, however many places bind it", () => {
     const keymap = new MainKeymap([], "mac");
-    expect(keysForCommand(keymap.bindings, "navigate_back")).toEqual([
-      "⌘Q ,",
-      "⌘[",
+    // Bound in the Agents, the conversations and a terminal: one key.
+    expect(keysForCommand(keymap.bindings, "terminal_zoom_out")).toEqual([
+      "⌘-",
     ]);
   });
 });

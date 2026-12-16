@@ -9,7 +9,7 @@
  * `--json`, the Sidebar and the CLI all read it; nothing else decides.
  *
  * - 処理中 (`processing`): a member's run;
- * - 直接対話中 (`direct`): the person talks with its member directly
+ * - 直接会話中 (`direct`): the person talks with its member directly
  *   (`TaskAgent.directTalk`), and the loop holds what goes to it;
  * - 確認中 (`checking`): a leader turn about it (screening, the start ask,
  *   the person's answer);
@@ -28,7 +28,7 @@
  * **`run_background` is invisible here**: accepted-but-not-started is
  * working exactly as started is, so no state says a task waits for a slot.
  *
- * Precedence, when several hold: 処理中 > 直接対話中 > 確認中 > 回答待ち >
+ * Precedence, when several hold: 処理中 > 直接会話中 > 確認中 > 回答待ち >
  * 未読 > 待機 > 放置.
  * A deadline's risk (遅れ気味 / 間に合わない / 期限超過) is a flag beside
  * the state, never a state.
@@ -37,6 +37,7 @@
  */
 
 import type { CardsState } from "./cardTree.js";
+import { DIRECT_TALK_STATE } from "./directTalk.js";
 
 /** What a task's cards hold it by, when they do. */
 export type CardsHold = Extract<
@@ -94,12 +95,25 @@ export type WaitReason =
    */
   | { readonly kind: "cleanup"; readonly what: "完了" | "外す" };
 
+/**
+ * Why a task's cards are not read (statiolake/project-items#305): GitHub
+ * is read through, so a card not read is one whose read is on its way
+ * (`reading`), one whose read failed — GitHub's words, read again each
+ * pass and from its notice's 「再試行」 (`failed`) — or one held for the
+ * rate limit until its reset (`held`, its words). Never an unexplained
+ * 未読込.
+ */
+export type CardsUnread =
+  | { readonly kind: "reading" }
+  | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "held"; readonly words: string };
+
 export type TaskState =
   | { readonly kind: "processing" }
   | { readonly kind: "direct" }
   | { readonly kind: "checking" }
   | { readonly kind: "answer" }
-  | { readonly kind: "unread" }
+  | { readonly kind: "unread"; readonly why: CardsUnread }
   | { readonly kind: "waiting"; readonly why: WaitReason }
   | { readonly kind: "neglected" }
   | { readonly kind: "done" };
@@ -119,6 +133,8 @@ export interface TaskStateFacts {
   readonly answer: boolean;
   /** Why the loop keeps it waiting; absent: it does not. */
   readonly waitReason?: WaitReason | undefined;
+  /** Its cards not read: why (`CardsUnread`); absent: a read on its way. */
+  readonly unread?: CardsUnread | undefined;
 }
 
 /**
@@ -139,7 +155,7 @@ export function taskStateOf(facts: TaskStateFacts): TaskState {
     facts.waitReason?.kind === "cards" &&
     facts.waitReason.cards.kind === "unknown"
   )
-    return { kind: "unread" };
+    return { kind: "unread", why: facts.unread ?? { kind: "reading" } };
   if (facts.waitReason !== undefined)
     return { kind: "waiting", why: facts.waitReason };
   return { kind: "neglected" };
@@ -148,7 +164,7 @@ export function taskStateOf(facts: TaskStateFacts): TaskState {
 /** The words of each state, as every view says them. */
 export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
   processing: "処理中",
-  direct: "直接対話中",
+  direct: DIRECT_TALK_STATE,
   checking: "確認中",
   answer: "回答待ち",
   unread: "未読",
@@ -220,9 +236,17 @@ export function taskStateWords(state: TaskState | undefined): string {
   const word = TASK_STATE_WORDS[state.kind];
   if (state.kind === "waiting")
     return `${word} (${waitReasonWords(state.why)})`;
-  if (state.kind === "unread") return `${word} (${UNREAD_CARDS})`;
+  if (state.kind === "unread")
+    return `${word} (${UNREAD_CARDS}: ${cardsUnreadWords(state.why)})`;
   return word;
 }
+
+/** The screen's word for a task whose cards are not read, by why. */
+const UNREAD_DISPLAY_WORDS: Readonly<Record<CardsUnread["kind"], string>> = {
+  reading: "読込中",
+  failed: "読込失敗",
+  held: "読込待ち",
+};
 
 /**
  * The words of each state on screen. The CLI, the charter and the prompts say
@@ -232,10 +256,10 @@ export function taskStateWords(state: TaskState | undefined): string {
 export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
   {
     processing: "進行中",
-    direct: "直接対話中",
+    direct: DIRECT_TALK_STATE,
     checking: "確認中",
     answer: "回答待ち",
-    unread: "未読込",
+    unread: UNREAD_DISPLAY_WORDS.reading,
     waiting: "待機",
     done: "完了",
     neglected: "放置",
@@ -263,15 +287,29 @@ export const QUEUED_TEXT_WORDS = "キュー待ち";
 export const QUEUED_TITLE =
   "キュー待ち: 進行中だが、メンバーの実行は実行枠（max_running）の空き待ち — まだ実行していない";
 
+/** Why a task's cards are not read, in words (`CardsUnread`). */
+export function cardsUnreadWords(why: CardsUnread): string {
+  switch (why.kind) {
+    case "reading":
+      return "GitHub から読み込み中";
+    case "failed":
+      return `GitHub から読めない: ${why.reason} (巡回ごとに読み直す)`;
+    case "held":
+      return why.words;
+  }
+}
+
 /**
  * A state in words for the screen: `In progress`, `Waiting`; none: nothing.
  * Waiting is one word whatever holds it (gate, cards, blocked, parked): the
  * reason stays in `taskStateWords` for the CLI and in the task's facts.
- * Cards not read yet are `Not read`, never `Waiting`: nothing is known to
- * hold the task.
+ * Cards not read are 読込中 (a read on its way), 読込失敗 (it failed) or
+ * 読込待ち (the rate limit), never `Waiting`: nothing is known to hold the
+ * task.
  */
 export function taskStateDisplayWords(state: TaskState | undefined): string {
   if (state === undefined) return "";
+  if (state.kind === "unread") return UNREAD_DISPLAY_WORDS[state.why.kind];
   return TASK_STATE_DISPLAY_WORDS[state.kind];
 }
 
@@ -314,7 +352,7 @@ export function workflowStepWords(workflow: WorkflowStepFacts | undefined):
       };
     case "unread":
       return {
-        step: "ステップ未確定 (not read yet)",
+        step: "ステップ未確定 (GitHub から読み込み中)",
         project,
         anomaly: false,
       };

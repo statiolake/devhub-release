@@ -18,10 +18,11 @@ const NO_BUTTONS = {
 
 /** The notice, with its buttons as their labels. */
 function tailscaleSignInCondition(machine: RuntimeId, signIn: TailscaleSignIn) {
-	const notice = tailscaleSignInNotice(machine, signIn, NO_BUTTONS);
+	const said = tailscaleSignInNotice(machine, signIn, NO_BUTTONS);
 	return {
-		...notice,
-		labels: (notice.actions ?? []).map((action) => action.label),
+		...said.notice,
+		bound: said.bound,
+		labels: (said.notice.actions ?? []).map((action) => action.label),
 	};
 }
 
@@ -50,9 +51,10 @@ describe("a Tailscale sign-in's notice", () => {
 			"キャンセル",
 			"login.tailscale.com を開く",
 		]);
-		// Nothing failed: it waits on the person, and stays while it does.
+		// Nothing failed: it waits on the person, and is on screen while it
+		// does.
 		expect(condition.level).toBe("info");
-		expect(condition.stays).toBe(true);
+		expect(condition.bound).toBe(true);
 	});
 
 	it("says how long a second check on DevHub's own connection waits", () => {
@@ -230,6 +232,9 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 			resolve: (key) => {
 				board.resolve(key);
 			},
+			waiting: (list) => {
+				board.conditions("tailscale", list);
+			},
 			again: (key) => {
 				board.again(key);
 			},
@@ -271,7 +276,9 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		// The failure's own toast up, the waiting one's down: two keys, so
 		// putting one away does not hide the other.
 		expect(shown()).toEqual([expect.stringContaining("接続を中止しました")]);
-		expect(board.holds("tailscale-sign-in-waiting:ssh:devbox")).toBe(false);
+		expect(board.history().map((entry) => entry.summary)).toEqual([
+			expect.stringContaining("接続を中止しました"),
+		]);
 		machines.splice(0);
 		notices.reconcile();
 		expect(shown()).toEqual([]);
@@ -330,18 +337,46 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	it("takes down only the notice whose sign-in ended, with two waiting at once", () => {
 		const devbox = holder("ssh:devbox", WAITING);
 		const other = holder("ssh:other", { ...WAITING, host: "other" });
-		const { notices, board } = notices_(devbox, other);
+		const { notices, shown } = notices_(devbox, other);
 		notices.reconcile();
-		expect(board.holds("tailscale-sign-in-waiting:ssh:devbox")).toBe(true);
-		expect(board.holds("tailscale-sign-in-waiting:ssh:other")).toBe(true);
+		expect(shown()).toEqual([
+			expect.stringContaining("devbox"),
+			expect.stringContaining("other"),
+		]);
 		other.signIn = undefined;
 		notices.reconcile();
-		expect(board.holds("tailscale-sign-in-waiting:ssh:devbox")).toBe(true);
-		expect(board.holds("tailscale-sign-in-waiting:ssh:other")).toBe(false);
+		expect(shown()).toEqual([expect.stringContaining("devbox")]);
 	});
 
-	it("puts a standing notice the person put away up again when they go to its machine", () => {
+	it("keeps a waiting sign-in there while it waits: the person puts it away for as long as it waits, and the history never takes it", () => {
 		const devbox = holder("ssh:devbox", WAITING);
+		const { notices, board, shown } = notices_(devbox);
+		notices.reconcile();
+		const [toast] = board.toasts();
+		expect(toast?.bound).toBe(true);
+		// The timer never takes it.
+		board.hide(toast?.id ?? -1, "timeout");
+		expect(shown()).toHaveLength(1);
+		// The person does (the close every notice has, noticeBoard rule 8):
+		// away while it still waits, and not an entry of the history.
+		board.hide(toast?.id ?? -1, "person");
+		board.readAll();
+		expect(shown()).toEqual([]);
+		notices.reconcile();
+		expect(shown()).toEqual([]);
+		expect(board.history()).toEqual([]);
+		devbox.signIn = undefined;
+		notices.reconcile();
+		expect(shown()).toEqual([]);
+		expect(board.history()).toEqual([]);
+	});
+
+	it("puts a failed sign-in the person put away up again when they go to its machine", () => {
+		const devbox = holder("ssh:devbox", {
+			kind: "failed",
+			host: "devbox",
+			reason: "cancelled",
+		});
 		const quiet = holder("ssh:quiet", undefined);
 		const { notices, board, shown } = notices_(devbox, quiet);
 		notices.reconcile();

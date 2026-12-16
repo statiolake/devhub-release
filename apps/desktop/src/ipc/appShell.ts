@@ -1042,6 +1042,14 @@ export interface AppSnapshotWire {
 	 */
 	readonly unreadNotifications?: number;
 	/**
+	 * Every line a key runs, with the keys that run it, from the bindings in
+	 * effect (`model/keybindings.ts`, `keysByLine`): what every key hint
+	 * reads (`nameWithKeys`), so a rebound key is the key each one names.
+	 * Main's, added to the model's snapshot (`projected`); absent: not said
+	 * yet, and a hint is its name alone.
+	 */
+	readonly keysByLine?: Readonly<Record<string, readonly string[]>>;
+	/**
 	 * Where each presentation's Smart Buttons were dragged to; a presentation
 	 * that is absent has them in their default spot.
 	 */
@@ -1326,6 +1334,17 @@ export type WorkspaceLocationWire =
 	| { readonly kind: "local" }
 	| { readonly kind: "ssh"; readonly host: string };
 
+/** What a Workspace's Agents may do (`WorkspaceWire.agentAccess`). */
+export interface AgentAccessWire {
+	readonly browser: "full" | "secret" | "off";
+	readonly terminal: "off" | "text" | "full";
+}
+
+/** One of them changed by the person (`AgentsBridge.setAgentAccess`). */
+export type AgentAccessChangeWire =
+	| { readonly browser: AgentAccessWire["browser"] }
+	| { readonly terminal: AgentAccessWire["terminal"] };
+
 export interface WorkspaceWire {
 	readonly agents: readonly AgentWire[];
 	readonly canCreateAgent: boolean;
@@ -1351,6 +1370,15 @@ export interface WorkspaceWire {
 	 * is `root` unchanged, which is the true path either way.
 	 */
 	readonly displayRoot: string;
+	/**
+	 * What the Workspace's Agents may do with its browser
+	 * (`model/browserModes.ts`) and its terminals
+	 * (`model/terminalModes.ts`): the facts main keeps (`BrowserHost`,
+	 * `TerminalAccessStore`), added to every snapshot a page is handed
+	 * (`AppController.projected`). Absent only in a snapshot that did not
+	 * come through main (a test's).
+	 */
+	readonly agentAccess?: AgentAccessWire;
 	/**
 	 * What makes this Workspace this one: the path for a local folder, and the
 	 * host and path together for a remote one. Two hosts' `/src/api` are two

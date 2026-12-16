@@ -130,7 +130,10 @@ export interface PtyInfo {
 	 * it is known to be there (`self`).
 	 */
 	readonly tty: string;
-	/** The command line of what runs in front, when the system said. */
+	/**
+	 * The command line of what runs in front, when the listing asked for it
+	 * (`PtyServer.list`'s `argv`) and the system said.
+	 */
 	readonly argv?: string;
 	/** The title its program set; "" none. */
 	readonly title: string;
@@ -236,10 +239,16 @@ export interface PtyServer {
 	 * listed throughout, under the same id.
 	 */
 	respawn(spec: PtySpec, cancel?: CancellationToken): Promise<void>;
-	/** Every PTY of this DevHub's on the machine, and the screens asked for. */
+	/**
+	 * Every PTY of this DevHub's on the machine, and the screens asked for.
+	 * A terminal's command line in front (`PtyInfo.argv`) only with `argv`:
+	 * reading it runs processes on the machine, and only what a pane says it
+	 * runs needs it.
+	 */
 	list(
 		screensOf?: readonly string[],
 		cancel?: CancellationToken,
+		argv?: boolean,
 	): Promise<PtyListing>;
 	/** The server's processes and every PTY of this DevHub's, in one look. */
 	processes(cancel?: CancellationToken): Promise<PtyProcesses>;
@@ -279,6 +288,13 @@ export type PtyEvent =
 			readonly facts: PageFacts;
 	  }
 	| { readonly kind: "bell"; readonly id: string }
+	/**
+	 * It wrote: its window's activity or its screen's place moved. Said at
+	 * most once a second (tmux reads a subscription once a second).
+	 */
+	| { readonly kind: "wrote"; readonly id: string }
+	/** A PTY the stream had not seen is there (a window was added). */
+	| { readonly kind: "placed"; readonly id: string }
 	| { readonly kind: "clipboard"; readonly text: string }
 	/**
 	 * Output for it was dropped (it wrote faster than it was read): take a

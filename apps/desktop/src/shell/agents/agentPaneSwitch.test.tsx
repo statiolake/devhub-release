@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentWire, AppSnapshot } from "../../ipc/appShell";
 import { AgentPane } from "./AgentPane";
+import { holdingAll } from "../model/modelFixture";
 
 const mounts: string[] = [];
 const unmounts: string[] = [];
@@ -92,16 +93,12 @@ describe("switching Agents", () => {
     const pane = (activeKey: string | undefined) => (
       <>
         <AgentPane
-          holds={() => true}
-          snapshot={snapshot()}
-          appearance={undefined}
+          holds={holdingAll(snapshot())}
           activeKey={activeKey}
           presentation="tui"
         />
         <AgentPane
-          holds={() => true}
-          snapshot={snapshot()}
-          appearance={undefined}
+          holds={holdingAll(snapshot())}
           activeKey={activeKey}
           presentation="gui"
         />
@@ -132,9 +129,7 @@ describe("the two pages", () => {
       mounts.length = 0;
       const { unmount, container } = render(
         <AgentPane
-          holds={() => true}
-          snapshot={snapshot()}
-          appearance={undefined}
+          holds={holdingAll(snapshot())}
           activeKey="agent:gui-1"
           presentation={presentation}
         />,

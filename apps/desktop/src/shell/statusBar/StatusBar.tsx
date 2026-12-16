@@ -181,11 +181,12 @@ export function StatusBar({
       }}
       onKeyDown={keys}
       // A press leaves the keys where they are (a card's text is selected
-      // and its links pressed as anywhere).
+      // and its links pressed as anywhere; a popup takes them while its
+      // menu is open and gives them back once chosen).
       onMouseDown={(event) => {
         if (
           event.target instanceof Element &&
-          event.target.closest(".status-bar-card") === null
+          event.target.closest(".status-bar-card, .status-bar-popup") === null
         )
           event.preventDefault();
       }}
@@ -262,6 +263,9 @@ function Hint({ to }: { readonly to: string }) {
   );
 }
 
+/** Where the keys were when a popup of the bar was pressed: given back once chosen. */
+const popupKeys: { current: HTMLElement | undefined } = { current: undefined };
+
 function Item({
   item,
   pressed,
@@ -271,9 +275,51 @@ function Item({
   readonly pressed: (item: StatusItem, target: HTMLElement) => void;
   readonly open: boolean;
 }) {
-  if (item.choices !== undefined) {
+  if (item.choices?.popup === true) {
     const { options, chosen, choose } = item.choices;
     return (
+      <label
+        className="status-bar-item status-bar-popup"
+        title={item.tooltip}
+        data-item={item.id}
+      >
+        {item.text === undefined ? null : <span>{item.text}</span>}
+        <select
+          className="mac-popup"
+          tabIndex={-1}
+          aria-label={item.tooltip}
+          value={chosen}
+          onMouseDown={() => {
+            popupKeys.current =
+              document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : undefined;
+          }}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            event.currentTarget.blur();
+            popupKeys.current?.focus();
+            popupKeys.current = undefined;
+            if (value !== chosen) choose(value);
+          }}
+        >
+          {options.map((option) => (
+            <option
+              key={option.id}
+              value={option.id}
+              title={option.tooltip}
+              data-choice={option.id}
+            >
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (item.choices !== undefined) {
+    const { options, chosen, choose } = item.choices;
+    const set = (
       <span
         className="status-bar-item status-bar-choices mac-segmented"
         role="radiogroup"
@@ -299,6 +345,16 @@ function Item({
             {option.label}
           </button>
         ))}
+      </span>
+    );
+    if (item.icon === undefined) return set;
+    // Named by its glyph where a page shows more than one set.
+    return (
+      <span className="status-bar-item status-bar-set">
+        <span className="status-bar-icon" aria-hidden="true">
+          {item.icon}
+        </span>
+        {set}
       </span>
     );
   }

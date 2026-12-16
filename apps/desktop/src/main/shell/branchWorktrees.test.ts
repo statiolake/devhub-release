@@ -22,7 +22,6 @@ import {
 	type GitCommand,
 } from "./git.js";
 import { repositoryWorktrees, resumeFolder } from "./sessionWorktree.js";
-import { obstacleSaid, ResumeRefused } from "../../model/resumeObstacle.js";
 
 const command: GitCommand = {
 	runtime: localRuntime(),
@@ -203,7 +202,6 @@ describe("a session of another worktree, gone on with there", () => {
 			],
 			siblingPrefix: join(parent, "widget_"),
 			removed: [],
-			branches: new Set(["main", "topic"]),
 		});
 		// What DevHub removed from this clone is asked by its main worktree;
 		// one that is a worktree again is git's to say.
@@ -292,18 +290,26 @@ describe("a session of another worktree, gone on with there", () => {
 		).toBe(join(parent, "widget_topic"));
 	});
 
-	it("is refused before anything is made when the folder is gone and the session recorded no branch", async () => {
-		const refused = await resumeFolder(command, repository, {
+	it("makes a worktree whose session recorded no branch again, on a new branch named for its folder cut from the default branch", async () => {
+		const made = await resumeFolder(command, repository, {
 			root: join(parent, "widget_x"),
-		}).catch((error: unknown) => error);
-		expect(refused).toBeInstanceOf(ResumeRefused);
-		expect((refused as ResumeRefused).obstacle).toEqual({
-			kind: "branch_unrecorded",
-			folder: join(parent, "widget_x"),
 		});
+		expect(made).toBe(join(parent, "widget_x"));
+		expect(
+			(
+				await runGit(command, ["branch", "--show-current"], { cwd: made })
+			).trim(),
+		).toBe("widget_x");
+		expect(
+			(await runGit(command, ["rev-parse", "HEAD"], { cwd: made })).trim(),
+		).toBe(
+			(
+				await runGit(command, ["rev-parse", "main"], { cwd: repository })
+			).trim(),
+		);
 	});
 
-	it("is refused before anything is made when the folder is gone and so is its branch", async () => {
+	it("makes a worktree whose branch is gone too again, at its folder, on that branch cut again from the default branch", async () => {
 		// The owner's case: the worktree was removed, then its branch deleted.
 		await commitOn("topic", 1_000_000_000);
 		const ran = join(parent, "widget_topic");
@@ -312,33 +318,24 @@ describe("a session of another worktree, gone on with there", () => {
 		});
 		await runGit(command, ["worktree", "remove", ran], { cwd: repository });
 		await runGit(command, ["branch", "-D", "topic"], { cwd: repository });
-		const before = await runGit(command, ["worktree", "list", "--porcelain"], {
-			cwd: repository,
-		});
 
-		// The listing says so of it...
-		expect(
-			(await repositoryWorktrees(command, repository))?.branches.has("topic"),
-		).toBe(false);
-		// ...and choosing it all the same is refused, with nothing made.
-		const refused = await resumeFolder(command, repository, {
+		const made = await resumeFolder(command, repository, {
 			root: ran,
 			branch: "topic",
-		}).catch((error: unknown) => error);
-		expect(refused).toBeInstanceOf(ResumeRefused);
-		expect((refused as ResumeRefused).obstacle).toEqual({
-			kind: "branch_gone",
-			folder: ran,
-			branch: "topic",
 		});
-		expect(obstacleSaid((refused as ResumeRefused).obstacle)).toBe(
-			"ワークツリー widget_topic は削除済みで、ブランチ topic ももうないため、作り直せません。",
-		);
+		expect(made).toBe(ran);
 		expect(
-			await runGit(command, ["worktree", "list", "--porcelain"], {
-				cwd: repository,
-			}),
-		).toBe(before);
-		await expect(realpath(ran)).rejects.toThrow();
+			(
+				await runGit(command, ["branch", "--show-current"], { cwd: made })
+			).trim(),
+		).toBe("topic");
+		expect(
+			(await runGit(command, ["rev-parse", "HEAD"], { cwd: made })).trim(),
+		).toBe(
+			(
+				await runGit(command, ["rev-parse", "main"], { cwd: repository })
+			).trim(),
+		);
+		expect(await realpath(ran)).toBe(ran);
 	});
 });

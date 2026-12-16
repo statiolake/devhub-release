@@ -259,7 +259,7 @@ export class LocalRuntime implements Runtime {
 					file,
 					args: request.argv.slice(1),
 					cwd: request.cwd,
-					env: request.env ?? {},
+					env: request.env ?? (await this.environment()),
 				},
 				request.deadline,
 				request.cancel,
@@ -307,13 +307,12 @@ export class LocalRuntime implements Runtime {
 		}
 		activityCounters.record(COUNTER.process(basename(file)));
 		return openByteStream(
-			() =>
-				Promise.resolve({
-					file,
-					args: request.argv.slice(1),
-					cwd: request.cwd,
-					env: request.env ?? {},
-				}),
+			async () => ({
+				file,
+				args: request.argv.slice(1),
+				cwd: request.cwd,
+				env: request.env ?? (await this.environment()),
+			}),
 			request.cancel,
 			streamEnds(request),
 		);

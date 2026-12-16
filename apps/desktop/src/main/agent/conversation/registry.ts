@@ -10,13 +10,20 @@
  * Every conversation's events leave through one listener list, tagged with
  * their Agent, so the page is fed from one place — for a conversation run in
  * main (`localHandle`). One run in the conversation engine feeds its page
- * directly, and main is told only of its usage (`onUsage`, which every
- * conversation reports, wherever it runs).
+ * directly, and main is told only of its usage (`onUsage`) and of the CLI
+ * session it names (`onSession`), which every conversation reports, wherever
+ * it runs.
  */
 
 export type ConversationUsageListener = (
 	agentId: AgentId,
 	usage: Usage,
+) => void;
+
+/** A conversation's CLI named its session: its first, or another after `/resume`. */
+export type ConversationSessionListener = (
+	agentId: AgentId,
+	session: string,
 ) => void;
 
 import type { ConversationEvent, Usage } from "../../../model/conversation.js";
@@ -34,6 +41,7 @@ export class ConversationRegistry {
 	readonly #conversations = new Map<AgentId, ConversationHandle>();
 	readonly #listeners = new Set<ConversationEventListener>();
 	readonly #usage = new Set<ConversationUsageListener>();
+	readonly #sessions = new Set<ConversationSessionListener>();
 
 	get(agentId: AgentId): ConversationHandle | undefined {
 		return this.#conversations.get(agentId);
@@ -46,10 +54,22 @@ export class ConversationRegistry {
 	): ConversationHandle {
 		const existing = this.#conversations.get(agentId);
 		if (existing !== undefined) return existing;
+		/** The session last told of, so a `session` event that only changed its model is not. */
+		let named: string | undefined;
 		const conversation = create((revision, event) => {
 			for (const listener of this.#listeners)
 				listener(agentId, revision, event);
 			if (event.type === "usage") this.usage(agentId, event.usage);
+			const session =
+				event.type === "session"
+					? event.session.sessionId
+					: event.type === "session-switched"
+						? event.session
+						: undefined;
+			if (session !== undefined && session !== named) {
+				named = session;
+				for (const listener of this.#sessions) listener(agentId, session);
+			}
 		});
 		this.#conversations.set(agentId, conversation);
 		conversation.start();
@@ -91,6 +111,12 @@ export class ConversationRegistry {
 	onUsage(listener: ConversationUsageListener): () => void {
 		this.#usage.add(listener);
 		return () => this.#usage.delete(listener);
+	}
+
+	/** A conversation run here named its CLI session (the engine's tell `EngineClient.onSession`). */
+	onSession(listener: ConversationSessionListener): () => void {
+		this.#sessions.add(listener);
+		return () => this.#sessions.delete(listener);
 	}
 
 	onEvent(listener: ConversationEventListener): () => void {

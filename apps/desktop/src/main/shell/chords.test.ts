@@ -946,7 +946,7 @@ describe("the default table", () => {
 		expect(press("ArrowLeft", "ArrowLeft")).toBe("pane");
 		expect(press("ArrowUp", "ArrowUp")).toBe("pane");
 		expect(press("ArrowUp", "ArrowUp", { option: true })).toBe("move_entry_up");
-		expect(press("B", "KeyB", { shift: true })).toBe("toggle_sidebar");
+		expect(press("b", "KeyB")).toBe("toggle_sidebar");
 		expect(press("u", "KeyU")).toBe("mark_agent_unread");
 		expect(press("D", "KeyD", { shift: true })).toBe("dismiss_alert");
 		expect(press("d", "KeyD")).toBe("detach_page");
@@ -954,7 +954,6 @@ describe("the default table", () => {
 			"open_notification_history",
 		);
 		// One command, one key: the old ones are not bound beside the new.
-		expect(press("b", "KeyB")).toBe("toggle_file_tree");
 		expect(press("[", "BracketLeft")).toBe("terminal_scroll_mode");
 		expect(press("m", "KeyM")).toBe("pane");
 		expect(press("M", "KeyM", { shift: true })).toBe(
@@ -1408,6 +1407,23 @@ describe("a Workspace's pages and panes", () => {
 		).toEqual({ kind: "browser-pick-element", workspaceId: "one" });
 	});
 
+	it("switches Agents' terminal access from the command line, as the browser's", () => {
+		const here = snapshotOf({
+			workspaces: [one],
+			context: { kind: "agent", agentId: "a1" },
+		});
+		expect(run("toggle_terminal_agents", here)).toEqual({
+			kind: "toggle-terminal-agents",
+			workspaceId: "one",
+		});
+		for (const access of ["off", "text", "full"] as const)
+			expect(run(`terminal_access_${access}`, here)).toEqual({
+				kind: "set-terminal-access",
+				workspaceId: "one",
+				access,
+			});
+	});
+
 	it("still focuses the sidebar from the command line", () => {
 		expect(run("focus_sidebar", snapshotOf())).toEqual({
 			kind: "focus-sidebar",
@@ -1608,5 +1624,87 @@ describe("the orchestrator's restarts from the command line", () => {
 		});
 		expect(run("orchestrator_restart", snapshotOf())).toBeUndefined();
 		expect(run("orchestrator_clean_restart", snapshotOf())).toBeUndefined();
+	});
+});
+
+describe("what a button or a menu did without a command, now one (#299)", () => {
+	const onAgent = (extra: Partial<AgentWire>) =>
+		snapshotOf({
+			workspaces: [{ ...one, agents: [agent("a1", "one", 0, extra)] }],
+			context: { kind: "agent", agentId: "a1" },
+		});
+
+	it("continues an Agent in its other presentation, as the row menu does", () => {
+		const tui = onAgent({ presentation: "tui" });
+		expect(run("continue_in_gui", tui)).toEqual({
+			kind: "continue-agent",
+			agentId: "a1",
+		});
+		expect(run("continue_in_terminal", tui)).toBeUndefined();
+		const gui = onAgent({ presentation: "gui" });
+		expect(run("continue_in_terminal", gui)).toEqual({
+			kind: "continue-agent",
+			agentId: "a1",
+		});
+		expect(
+			run("continue_in_gui", onAgent({ controlState: { kind: "stopping" } })),
+		).toBeUndefined();
+	});
+
+	it("switches direct talk on an Agent the Orchestrator answers for, and only there", () => {
+		expect(run("toggle_direct_talk", onAgent({}))).toBeUndefined();
+		expect(run("toggle_direct_talk", onAgent({ managed: true }))).toEqual({
+			kind: "toggle-direct-talk",
+			agentId: "a1",
+		});
+	});
+
+	it("retries and locates only a Workspace that is not available", () => {
+		const here = { kind: "workspace", workspaceId: "one" } as const;
+		expect(
+			run("retry_workspace", snapshotOf({ workspaces: [one], context: here })),
+		).toBeUndefined();
+		const gone = snapshotOf({
+			workspaces: [
+				{
+					...one,
+					state: { kind: "unavailable" },
+				} as unknown as WorkspaceWire,
+			],
+			context: here,
+		});
+		expect(run("retry_workspace", gone)).toEqual({
+			kind: "retry-workspace",
+			workspaceId: "one",
+		});
+		expect(run("locate_workspace", gone)).toEqual({
+			kind: "locate-workspace",
+			workspaceId: "one",
+		});
+	});
+
+	it("flips Keep awake from what the snapshot says", () => {
+		expect(run("toggle_keep_awake", snapshotOf())).toEqual({
+			kind: "keep-awake",
+			on: true,
+		});
+		expect(
+			run("toggle_keep_awake", { ...snapshotOf(), keepAwake: true }),
+		).toEqual({ kind: "keep-awake", on: false });
+	});
+
+	it("runs the menu bar's items and the board's recheck", () => {
+		expect(run("open_developer_tools", snapshotOf())).toEqual({
+			kind: "open-developer-tools",
+		});
+		expect(run("open_help", snapshotOf())).toEqual({ kind: "open-help" });
+		expect(run("quit", snapshotOf())).toEqual({ kind: "quit" });
+		expect(run("orchestrator_recheck", snapshotOf())).toBeUndefined();
+		expect(
+			run("orchestrator_recheck", {
+				...snapshotOf(),
+				orchestratorAgentId: "o",
+			}),
+		).toEqual({ kind: "orchestrator-recheck" });
 	});
 });

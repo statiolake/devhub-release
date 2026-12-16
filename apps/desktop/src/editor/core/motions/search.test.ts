@@ -241,9 +241,9 @@ describe("'wrapscan'", () => {
     expect(top.engine.message?.text).toMatch(/^E384/u);
   });
 
-  it("on says it went round", () => {
+  it("on goes round and says nothing: the status bar's count says where", () => {
     const v = vim("a b |a").keys("/a<CR>").is("|a b a");
-    expect(v.engine.message?.text).toBe("下まで検索したので上に戻ります");
+    expect(v.engine.message).toBeUndefined();
   });
 
   it("a count that runs out stops there", () => {

@@ -9,6 +9,7 @@
 import type { Question as Asked } from "../core/context";
 import type { CSSProperties } from "react";
 import type { LayoutRect as Rect } from "../../model/windowLayout";
+import { displayKeys } from "../../model/keyNotation";
 
 /** A question's width at most, and its margin from the windows' edges. */
 const QUESTION_WIDTH = 450;
@@ -25,15 +26,6 @@ function questionStyle(area: Rect): CSSProperties {
     top: area.y + area.height - QUESTION_MARGIN,
     width,
   };
-}
-
-/** How a key is written on its chip (`<C-e>` as `Ctrl+E`, `<Esc>` as `Esc`). */
-export function keyLabel(key: string): string {
-  const m = /^<(?:([CMDS])-)?(.+)>$/u.exec(key);
-  if (!m) return key;
-  const mod = { C: "Ctrl+", M: "Alt+", D: "Cmd+", S: "Shift+" }[m[1] ?? ""];
-  const name = m[2].length === 1 ? m[2].toUpperCase() : m[2];
-  return `${mod ?? ""}${name}`;
 }
 
 function QuestionGlyph() {
@@ -81,7 +73,7 @@ export function Question({
           .filter((a) => a.hidden !== true)
           .map((a) => (
             <span key={a.key} className="devhub-editor-question-answer">
-              <kbd className="mac-keycap">{keyLabel(a.key)}</kbd>
+              <kbd className="mac-keycap">{displayKeys(a.key)}</kbd>
               {a.label}
             </span>
           ))}

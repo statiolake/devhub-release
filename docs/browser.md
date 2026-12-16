@@ -35,7 +35,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                                                                                             | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
 | Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                                                                                            | A TCP port on a shared host is anyone's on it                                                                                                     |
 | Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                                                                                                | "Make this button's padding tighter", with what finds the button, said once                                                                       |
-| Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                                                                                            | There is no lock to find and break                                                                                                                |
+| Who acts            | **The person takes over explicitly**: an operated page takes none of their input; only the take-over (the button, `Cmd+Q Cmd+T`) hands it to them                                                                                                                                                                                                                                                                                                                         | A stray click or scroll never interrupts an Agent                                                                                                 |
 
 ## Where it lives: a browser view in a pane
 
@@ -66,10 +66,12 @@ last web tab. Its rules:
   purpose: a split, or the picker. An Agent merely driving does not: the person's layout is theirs.
 - **Each tab keeps its id across a restart** (`browser.json`), so the panes
   showing it find it again. The kept tabs are opened again by the browser
-  itself as it is made (`WorkspaceBrowserImpl.reopen`), and everything else
-  that opens a page waits for them: a link clicked while no view was open
-  makes the browser, and its tab comes after the kept ones, in front (or is
-  the kept tab that already shows the page).
+  itself as it is made (`WorkspaceBrowserImpl.reopen`), one after another,
+  each at its own place in the strip. Nothing else waits for them: a link
+  clicked while no view was open (from the Orchestrator's screen) makes the
+  browser and opens at once, in front, its tab after the kept ones — not
+  after every kept page has committed — unless a kept tab already shows the
+  page, which it then is.
 - **Back and Forward: whose history** is said in one place
   (`historyOwner`, `main/shell/historyKeys.ts`). In a browser view — its
   page, and its own chrome (the address, the strip, the toolbar) — they are
@@ -126,10 +128,14 @@ held by `test/browser`:
 - (a) a webview is never moved in the document — Chromium destroys the guest
   when its element leaves — so it is appended once and removed once;
 - (b) never `display: none`, nor transparent: a tab not on screen is laid
-  out at its slot's size under the shell's ground, drawn there unseen and
-  taking no input (measured: a guest not laid out stops painting and its
-  screenshot never comes; one at `opacity: 0` ran its frames at a few a
-  second);
+  out at its slot's size under the shell's ground, taking no input
+  (measured: a guest not laid out stops painting and its screenshot never
+  comes; one at `opacity: 0` ran its frames at a few a second). It is not
+  drawn there (`visibility: hidden`: Chromium takes its frame as hidden, so
+  it draws no frames, measured at 1 % of a core for a page that took 16 %
+  drawn unseen) unless an Agent works on it (`agentHold.ts`), which keeps
+  it drawn at its rate. Shown again, it is on screen with its last frame at
+  once and draws on from there;
 - (c) `will-attach-webview` gives the guest DevHub's preferences
   (sandboxed, isolated, no Node, no preload) and refuses any other
   partition, a `src` of the element's own, Node or a preload;
@@ -195,8 +201,8 @@ browser (`shell.openExternal`); any other scheme gets no menu.
 (`Cmd+L`; a host is read as `https://`, there is no search engine to send
 words to), **システムブラウザで開く** (`Cmd+Shift+O`, over the page or the
 toolbar: the page in front handed to the system browser), and the switch
-for Agents' access. While an Agent drives, the
-toolbar takes the accent and names it, with **Take over** (`Cmd+Q Cmd+T`);
+for Agents' access. While an Agent operates the page in front (**Operated
+pages**), the toolbar takes the accent and names it, with **Take over** (`Cmd+Q Cmd+T`);
 while the person has it, the waiting colour, with **Hand back**, and under
 the toolbar what the Agent asked. Nothing is drawn round the page itself.
 
@@ -416,7 +422,10 @@ so no page can bind `Cmd+Q`.
   question: asked again while it waits, from anywhere, it is the question
   already shown; and a page asking by itself about what the person already
   answered is not asked again until the person does something in a page
-  (`main/browser/outsideQuestions.ts`). The question is a float over the
+  (`main/browser/outsideQuestions.ts`). A tab made for a page whose only
+  navigation went to another app (a `target=_blank` link redirected to
+  `slack:`) closes, whatever the answer: it has no page of its own to show
+  (`WorkspaceBrowserImpl.handOut`). The question is a float over the
   top of the page, never a band above it: the page does not move under the
   pointer. `devhub:`, `file:`, `javascript:` are never followed
   from a page (a local HTML file is opened by main alone, from DevHub's own
@@ -432,11 +441,14 @@ cache are cleared when its last tab closes. An Agent opens one with
 
 One **mode** per Workspace says what its Agents may do, and it is the only
 control for that (whether a file of the person's may go to a page is apart:
-**ファイル送信**, under **Files: downloads and uploads**): the page's switch in the window's status bar while a
-browser pane has the keys — Full, Secret Only and Off side by side, the
+**ファイル送信**, under **Files: downloads and uploads**): the switch in the window's status bar, with the browser's
+glyph, while a browser pane of the Workspace has the keys (not a
+terminal's or a conversation's: each switch stands where its surface has
+the keys) — Full, Secret Only and Off side by side, the
 one in force filled, one press to change it, as the Orchestrator's run mode
 (`model/browserModes.ts` holds the three, their words and what each does;
-the phone's Browser panel and the Agents' refusal say them from it) — and
+the phone's status sheet and the Agents' refusal say them from it; the
+terminals have the same switch, `docs/terminal-permission.md`) — and
 the command line's **Toggle Agent Browser Control** (Off, or `[browser]
 mode`, or Secret Only if that is Off too), both acting on the current
 Workspace. `browser status` tells an Agent the mode and what it reaches.
@@ -491,8 +503,10 @@ Workspace's):
 
 - a CLI verb in flight is refused at its next CDP command (every Agent
   command passes the gate, `debuggerMux.ts`), and a new one is refused with
-  "the person has this workspace's browser switched off for agents", and a
-  `browser run` script running is stopped;
+  "the person has this workspace's browser switched off for agents"
+  (`OFF_MESSAGE`): the refusal tells the Agent not to fall back to a browser
+  of its own and gives it the words, in Japanese, to ask the person to
+  switch it on; and a `browser run` script running is stopped;
 - that Workspace's Agents' CDP connections are closed, and a command held for the person is
   refused;
 - an `ask` is answered ("switched off").
@@ -543,16 +557,17 @@ the person's own click opened then gets DevHub's open dialog, as it would
 Chromium's. With no Agent on the page, Chromium's own dialog, as ever.
 
 Which file goes is the person's, on an axis apart from the mode:
-**ファイル送信**, per Workspace, the status bar's 「毎回選ぶ」 · 「エージェント
-に任せる」 beside the mode while a browser pane has the keys (also the
+**ファイル送信**, per Workspace, the status bar's popup (ファイル送信:
+「送る前に確かめる」 or 「確かめずに送る」, the shared select, `mac-popup`)
+beside the mode while a browser pane has the keys (also the
 command line's **Toggle Agent File Sending**, and `devhub --tell
 file-sending [ask|agent] [--workspace W]`, the person's only). It is
-「毎回選ぶ」 at every start and for every new Workspace, kept nowhere.
+「送る前に確かめる」 at every start and for every new Workspace, kept nowhere.
 
-| ファイル送信             | A file an Agent names                                                                                                                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **毎回選ぶ**             | is asked of the person (ファイルの送信: the Agent, the site, the paths): 「このファイルを送る」, 「別のファイルを選んで送る…」 (DevHub's open dialog, at the Workspace's folder) or 「送らない」 |
-| **エージェントに任せる** | is sent as named if it is inside the Workspace's folder (by real path, so no link leads out); any other is refused, with why                                                                     |
+| ファイル送信         | A file an Agent names                                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **送る前に確かめる** | is asked of the person (ファイルの送信: the Agent, the site, the paths): 「このファイルを送る」, 「別のファイルを選んで送る…」 (DevHub's open dialog, at the Workspace's folder) or 「送らない」 |
+| **確かめずに送る**   | is sent as named if it is inside the Workspace's folder (by real path, so no link leads out); any other is refused, with why                                                                     |
 
 The question is the pane service's (`PaneService.question`): in the window,
 and through `pane asks` / `pane answer <id> send|choose|deny`, which only the
@@ -571,34 +586,48 @@ intercepted already) and takes its `DOM.setFileInputFiles` — what
 ## How Agents drive it: the CLI
 
 `devhub --tell browser <verb>` from Bash, on the asking Agent's Workspace's
-browser. The verbs are **Playwright MCP's tools**, with `browser_` dropped,
+browser. **It is how an Agent looks at a page**: every text an Agent reads
+(`/devhub-browser`, `/devhub`, `/devhub-member`, the charter, `--help`)
+says to look at or screenshot a web page or a local dev server here, and
+never to install Playwright or puppeteer or write a script that starts a
+browser of its own (#326). The shortest road to a picture:
+
+    devhub --tell browser navigate http://localhost:5173/
+    devhub --tell browser wait-for --load
+    devhub --tell browser take-screenshot --full-page     # the answer names the PNG; the Agent reads it
+
+A local HTML file is not navigable (`file:` is the person's, below): an Agent
+serves its folder over http (`python3 -m http.server`) and opens it on
+localhost, and the refusal of a `file:` URL says so.
+
+The verbs are **Playwright MCP's tools**, with `browser_` dropped,
 `_` as `-`, and the arguments as flags of the same names:
 
-| Playwright MCP                                                 | DevHub                                                                                                     | Notes                                                                                 |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `browser_navigate {url}`                                       | `browser navigate <url>`                                                                                   | http(s) and about:blank only                                                          |
-| `browser_navigate_back`                                        | `browser navigate-back`                                                                                    | also `navigate-forward`, `reload`                                                     |
-| `browser_snapshot`                                             | `browser snapshot`                                                                                         | the same YAML, `[ref=eN]`                                                             |
-| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]`                 |                                                                                       |
-| `browser_type {element, ref, text, submit, slowly}`            | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]`                                                | replaces the value (Playwright's `fill`); `--slowly` presses key by key               |
-| `browser_press_key {key}`                                      | `browser press-key Enter`                                                                                  | Playwright's names: `a`, `Control+a`                                                  |
-| `browser_hover {element, ref}`                                 | `browser hover --ref e6`                                                                                   |                                                                                       |
-| `browser_drag {startRef, endRef, …}`                           | `browser drag --start-ref e1 --end-ref e2`                                                                 |                                                                                       |
-| `browser_select_option {ref, values}`                          | `browser select-option --ref e7 --value a [--value b]`                                                     |                                                                                       |
-| `browser_fill_form {fields}`                                   | `browser fill-form --fields <json\|->`                                                                     | textbox, checkbox, radio, combobox, slider                                            |
-| `browser_wait_for {time, text, textGone}`                      | `browser wait-for [--time S] [--text T] [--text-gone T]`                                                   | the only waiting; also `--handed-back`                                                |
-| `browser_tabs {action, index}`                                 | `browser tabs [list \| new [url] [--incognito \| --container NAME] [--background] \| select N \| close N]` |                                                                                       |
-| `browser_take_screenshot {type, filename, ref, fullPage}`      | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]`                            | written on this Mac; on a host, `--json` carries the bytes                            |
-| `browser_evaluate {function, ref}`                             | `browser evaluate --function <js\|-> [--ref e6]`                                                           | runs in the page                                                                      |
-| `browser_console_messages`                                     | `browser console-messages`                                                                                 | since the tab's last navigation                                                       |
-| `browser_network_requests`                                     | `browser network-requests`                                                                                 | the same                                                                              |
-| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                                              |                                                                                       |
-| `browser_file_upload {paths}`                                  | `browser file-upload --path F [--path G] [--ref e9]`                                                       | the chooser the page opened, or the input by ref; as the person allows; this Mac only |
-| —                                                              | `browser downloads`                                                                                        | the Agents' downloads: saved where, or why not                                        |
-| `browser_resize`                                               | refused                                                                                                    | the pane's size is the person's                                                       |
-| `browser_close`                                                | `browser close`                                                                                            | closes the Agent's current tab                                                        |
-| —                                                              | `browser ask <text\|->`                                                                                    | hand the browser to the person and wait                                               |
-| —                                                              | `browser status`, `browser log`, `browser cdp-endpoint`                                                    |                                                                                       |
+| Playwright MCP                                                 | DevHub                                                                                                     | Notes                                                                                                      |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `browser_navigate {url}`                                       | `browser navigate <url>`                                                                                   | http(s) and about:blank only; answers at once (`wait-for --load`)                                          |
+| `browser_navigate_back`                                        | `browser navigate-back`                                                                                    | also `navigate-forward`, `reload`                                                                          |
+| `browser_snapshot`                                             | `browser snapshot`                                                                                         | the same YAML, `[ref=eN]`                                                                                  |
+| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]`                 |                                                                                                            |
+| `browser_type {element, ref, text, submit, slowly}`            | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]`                                                | replaces the value (Playwright's `fill`); `--slowly` presses key by key                                    |
+| `browser_press_key {key}`                                      | `browser press-key Enter`                                                                                  | Playwright's names: `a`, `Control+a`                                                                       |
+| `browser_hover {element, ref}`                                 | `browser hover --ref e6`                                                                                   |                                                                                                            |
+| `browser_drag {startRef, endRef, …}`                           | `browser drag --start-ref e1 --end-ref e2`                                                                 |                                                                                                            |
+| `browser_select_option {ref, values}`                          | `browser select-option --ref e7 --value a [--value b]`                                                     |                                                                                                            |
+| `browser_fill_form {fields}`                                   | `browser fill-form --fields <json\|->`                                                                     | textbox, checkbox, radio, combobox, slider                                                                 |
+| `browser_wait_for {time, text, textGone}`                      | `browser wait-for [--time S] [--text T] [--text-gone T] [--load]`                                          | the only waiting; `--load`: the page has loaded; also `--handed-back`                                      |
+| `browser_tabs {action, index}`                                 | `browser tabs [list \| new [url] [--incognito \| --container NAME] [--background] \| select N \| close N]` |                                                                                                            |
+| `browser_take_screenshot {type, filename, ref, fullPage}`      | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]`                            | written on this Mac (F, else a temporary file), the answer names it; on a host, `--json` carries the bytes |
+| `browser_evaluate {function, ref}`                             | `browser evaluate --function <js\|-> [--ref e6]`                                                           | runs in the page                                                                                           |
+| `browser_console_messages`                                     | `browser console-messages`                                                                                 | since the tab's last navigation                                                                            |
+| `browser_network_requests`                                     | `browser network-requests`                                                                                 | the same                                                                                                   |
+| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                                              |                                                                                                            |
+| `browser_file_upload {paths}`                                  | `browser file-upload --path F [--path G] [--ref e9]`                                                       | the chooser the page opened, or the input by ref; as the person allows; this Mac only                      |
+| —                                                              | `browser downloads`                                                                                        | the Agents' downloads: saved where, or why not                                                             |
+| `browser_resize`                                               | refused                                                                                                    | the pane's size is the person's                                                                            |
+| `browser_close`                                                | `browser close`                                                                                            | closes the Agent's current tab                                                                             |
+| —                                                              | `browser ask <text\|->`                                                                                    | hand the browser to the person and wait                                                                    |
+| —                                                              | `browser status`, `browser log`, `browser cdp-endpoint`                                                    |                                                                                                            |
 
 Every verb takes `--tab N` (by index, from 0). **The Agent's current tab**
 is the default: the one it opened or selected last — not the one the person
@@ -914,8 +943,8 @@ CDP client that turns no emulation on of its own.
   both roads — time, Agent, road, tab, URL, verb or method, what it acted on,
   outcome. **Typed text is logged by its length only.** A burst of reads is
   one line. Kept 30 days. `browser log` prints the Agent's own.
-- **Visible driving**: the toolbar and the strip say an Agent drives, and
-  which tab, while it does and two seconds after.
+- **Visible driving**: the toolbar and the strip say an Agent operates a
+  page, and which tab, for as long as it does (**Operated pages**).
 - **The kill switch** is the off switch: it stops every Agent at once — a
   script mid-statement — and leaves the person's tabs alone.
 - **Scripts** (`browser run`) have no road of their own to Chromium: each
@@ -968,9 +997,10 @@ the ripple and frame are still. Which it is, is the overlay's own
 **Drawn by DevHub, never in the page, never in the way.** The cursor is
 plain DOM of the window's document over the tab's `<webview>`
 (`shell/pageHost/BrowserOverlay.tsx`), with `pointer-events: none`: a page can
-neither see it nor break it — the test checks nothing is added to the page —
-and every move and press of the person's goes through it to the page (the
-test presses through it with a real pointer under Xvfb). Element boxes come
+neither see it nor break it — the test checks nothing is added to the page.
+The person's pointer does not reach an operated page at all
+(**Take-over and hand-back**; the test presses on it with a real pointer
+under Xvfb and the page hears nothing). Element boxes come
 from the debugger (`DOM.getContentQuads`) in the page's CSS pixels and are
 scaled by the page's zoom, the one DevHub set (**Zoom**), into the
 document's; the screen's pixel ratio does not enter. Chromium sends the
@@ -979,12 +1009,10 @@ place it knows, which after an Agent's press is the press: only a move away
 from there is the person's, and takes the cursor away. The element followed is measured again every 120 ms
 while the cursor shows, so it stays on it while the page scrolls.
 
-**When.** Only while Agents are switched on, an Agent is driving (acting, or
-under two seconds since), and nobody else holds the browser. It goes at once
-on a take-over, when switched off, and when the person moves the mouse over
-the page (read from the page's own input; a press there reaches the page
-and is a take-over, as ever); it comes back
-at the Agent's next act. A tab not in front draws nothing.
+**When.** Only while an Agent operates the tab in front (**Operated
+pages**). It goes at once
+on a take-over, when switched off, and at the end of the Agent's turn. A
+tab not in front draws nothing.
 
 **Every road.** It is fed by the commands an Agent sends through the tab's
 one debugger attachment, which the CLI's verbs, scripts and CDP clients all
@@ -999,19 +1027,69 @@ go through, after the allowlist:
 What a CDP client does inside a frame's own session (an out-of-process
 iframe) is not drawn: its coordinates are the frame's, not the page's.
 
+## Operated pages
+
+An Agent **operates** a page from its first act on it in a turn — a verb of
+the CLI, a script's call, a CDP command — until that turn ends: the prompt
+is the person's again (its status moves into idle, background or an
+error). Not act by act: an Agent's acts come seconds apart, and a page that
+flickered between "the Agent's" and "nobody's" between them is what the
+person cannot work with. It is one fact, kept in the model with the other
+pages an Agent touches in its turn (`AppModel.touchPage`, `touches`), and
+everything an Agent at work on a page changes reads it:
+
+- the page is **held in front** (`main/browser/agentHold.ts`): unthrottled,
+  told it is visible, drawn while its tab is kept (`data-operated` on its
+  webview);
+- the toolbar takes the accent and names the Agent (「<Agent> が操作中」),
+  the strip's tab and every pane showing the page wear the Agent's colour;
+- what in the toolbar acts on the page (back, forward, reload or stop, the
+  address, a comment, closing the tab) is disabled until the person takes
+  it over, as the page itself takes none of their input;
+- the Agent's cursor is drawn over it (**Seeing the Agent**);
+- its downloads land in the Workspace's folder and its file chooser is held
+  for the Agent, and a link of it to another app is refused.
+
+**Operated off screen.** While a page of a Workspace's browser is
+operated and no pane on screen shows it (another Workspace in front,
+another tab of the layout, another web tab in its pane), a notice at the
+window's top right says 「<Workspace> のブラウザをエージェントが操作しています。」
+with 「開く」, which brings the page on screen, and 「引き継ぐ」, which
+brings it on screen and takes it over (the toolbar's 引き継ぐ and
+`Cmd+Q Cmd+T`, `BrowserHost.takeOver`). One notice per browser, bound to
+the operation (`main/browser/operatedNotices.ts`, `NoticeBoard.conditions`):
+it is out of sight once the page is on screen however the person got there,
+drawn again when they leave it while the Agent still operates it, and gone
+at the turn's end or the take-over. Its close puts it away until that
+operation ends; the next operation is a new notice. It is not in the notice
+history.
+
+A popup opened from an operated page is operated with it. It ends early
+when the person takes the browser over, when an Agent asks them
+(`browser ask`), when the Workspace's browser is switched off for Agents,
+and with the Agent. An Agent whose turns DevHub cannot read (a plain
+command with no detector for its screen, status `unknown`) operates a page
+until the person takes it over or the Agent ends: there is no end of a turn
+to read, and a timer would be a guess.
+
 ## Take-over and hand-back
 
-**The person's input comes first.** There is no lock:
+**The person takes over by saying so.** An operated page (**Operated
+pages**) takes none of the person's input, and no input of theirs hands it
+over: an Agent's acts come seconds apart, and a click, a scroll or a key
+in between that took the page away left the Agent failing half-way.
 
-- **Take over** is the person acting in the page while an Agent drives —
-  a key pressed (not a modifier alone: the first half of a chord, of
-  Cmd+Tab), a press, a scroll that moves the page — or `Cmd+Q Cmd+T`, or
-  the toolbar's button. The pointer passing over the page, fingers resting
-  on a trackpad, the pane or the window taking the keys are not acting
-  (`isKeyInteraction`, `isPointerInteraction`, `keyboard.ts`). A key reaches
-  `before-input-event` only when it is the person's (Chromium never raises
-  it for one sent through the debugger, measured); a press is the person's
-  unless one of the Agent's `Input.*` commands is in flight.
+- **While a page is operated** its pane's page slot lies over it
+  (`OperatedGuard`, `shell/pageHost/BrowserPage.tsx`) and takes every
+  press, scroll and drag, so the page hears none; its keys are kept from it
+  in `before-input-event` (`WorkspaceBrowserImpl`) once DevHub's chords
+  have been read. Nothing is drawn over the page until the person reaches
+  for it: then, at its foot, 「<Agent> が操作中です。ページを操作するには引き継いでください。」
+  with **引き継ぐ**. The toolbar stays the person's (the address, Back,
+  Reload, the tabs): it is DevHub's, not the page's.
+- **Take over** is the toolbar's 引き継ぐ, the one at the page's foot, or
+  `Cmd+Q Cmd+T`. A page no Agent operates is the person's as any browser
+  page is.
 - From then until **hand back** (`Cmd+Q Cmd+T`, the button), the CLI refuses
   the Agent's verbs ("the person has the browser", `wait-for --handed-back`
   waits) and the CDP endpoint **holds** its commands — Playwright reads a hold

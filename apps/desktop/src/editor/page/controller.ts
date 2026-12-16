@@ -113,6 +113,7 @@ import {
 } from "../core/execute";
 import type { CmdlineEnv, CmdlineKind } from "../core/cmdline";
 import {
+  activeSearchCount,
   endIncsearch,
   followScroll,
   type HighlightHost,
@@ -282,7 +283,7 @@ import {
   type HostDocument,
 } from "./hosts";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
-import { withFilesBuffer } from "../session/fileTree";
+import { filesBuffer, withFilesBuffer } from "../session/fileTree";
 import { fileBufferAt } from "../session/open";
 import { movedBuffers } from "./fileTree/model";
 import {
@@ -303,7 +304,7 @@ import {
   registerSemanticTokens,
   type SemanticTokensProvider,
 } from "./semanticTokens";
-import type { StatusBar, StatusLine } from "./frames";
+import type { SearchCount, StatusBar, StatusLine } from "./frames";
 import type { FloatPorts } from "./Float";
 import { floatParts, type FloatPart } from "./floatParts";
 import {
@@ -316,6 +317,7 @@ import { LspTraceStore } from "./lspTrace/store";
 import { lspWords } from "../core/ex/commands/lsp";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../ipc/extensionHost";
+import { hasKeys, watchFocus } from "../../shell/window/paneKeys";
 
 /** The notice of the person's bindings the Editor cannot use (`setKeybindings`). */
 const KEYBINDINGS_NOTICE = "keybindings";
@@ -899,14 +901,13 @@ export class EditorController {
       },
       failures: this.serverFailures,
     });
-    // The page gaining or losing the focus (another pane, the window): the
-    // current window's caret is filled or hollow (`syncActive`).
+    // The keys moving (to another pane, a command line, the window going
+    // to the background): the current window's caret is filled or hollow
+    // (`syncActive`).
+    watchFocus(windowsEl.ownerDocument, () => {
+      this.syncActive();
+    });
     const frame = windowsEl.ownerDocument.defaultView;
-    for (const type of ["focus", "blur"]) {
-      frame?.addEventListener(type, () => {
-        this.syncActive();
-      });
-    }
     // The OS's reduce-motion: no scroll animates while it is on
     // (`applyWindowOptions`), followed as it changes.
     const motion = frame?.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -1116,8 +1117,16 @@ export class EditorController {
   }
 
   /** The editor font the windows are drawn in. */
-  get editorFont(): { readonly fontFamily: string; readonly fontSize: number } {
-    return { fontFamily: this.theme.fontFamily, fontSize: this.theme.fontSize };
+  get editorFont(): {
+    readonly fontFamily: string;
+    readonly fontSize: number;
+    readonly lineHeight: number;
+  } {
+    return {
+      fontFamily: this.theme.fontFamily,
+      fontSize: this.theme.fontSize,
+      lineHeight: this.theme.lineHeight,
+    };
   }
 
   mountedWindows(): ReadonlyMap<WindowId, Mounted> {
@@ -2142,10 +2151,7 @@ export class EditorController {
   /** Whether the page has the keys: the current window's frame has the focus. */
   hasKeys(): boolean {
     const m = this.currentMounted();
-    const doc = this.windowsEl.ownerDocument;
-    return (
-      m !== undefined && doc.hasFocus() && m.frame.contains(doc.activeElement)
-    );
+    return m !== undefined && hasKeys(m.frame);
   }
 
   /** The windows of the tree's places, the tab on screen's first. */
@@ -2822,18 +2828,19 @@ export class EditorController {
   }
 
   /**
-   * Which window draws the filled caret: the current one, while this page
-   * has the keys (not the file tree, a picker or another pane). The others
-   * draw it hollow (`devhub-window-active`, `page/editor.css`).
+   * Which window draws the filled caret: the current one, while its pane
+   * has the keys (`hasKeys`, the answer a terminal's cursor reads too: not
+   * while the file tree, a picker, a command line or another pane has
+   * them). The others draw it hollow (`devhub-window-active`,
+   * `page/editor.css`).
    */
   syncActive(): void {
     const current = this.store.state.current;
-    const page =
-      this.windowsEl.ownerDocument.hasFocus() && !this.keysElsewhere();
+    const elsewhere = this.keysElsewhere();
     for (const m of this.mounted.values()) {
       m.host.classList.toggle(
         "devhub-window-active",
-        page && m.window === current,
+        !elsewhere && m.window === current && hasKeys(m.frame),
       );
     }
   }
@@ -2974,6 +2981,29 @@ export class EditorController {
 
   /** Whether something beside the windows has the keys (the file tree, a picker): the focus stays there. */
   keysElsewhere: () => boolean = () => false;
+  /** The file tree's search, for its window's status bar (`mount.tsx` sets it to the tree's `searchCount`). */
+  treeSearch: () => SearchCount | undefined = () => undefined;
+
+  /** Something the status bar says changed outside the windows (the file tree's search): drawn again. */
+  statusChanged(): void {
+    this.redraw();
+  }
+
+  /**
+   * What the status bar says of the search in `m` (`12/24`): the file
+   * tree's in its window, the last search's elsewhere; none while a search
+   * line is open (the line says it, at its end).
+   */
+  private searchCountOf(m: Mounted): SearchCount | undefined {
+    if (m.buffer === filesBuffer(this.store.state)) return this.treeSearch();
+    const line = m.engine.awaitedLine;
+    if (line === "/" || line === "?") return undefined;
+    const set = m.engine.cursors;
+    return activeSearchCount(
+      this.highlightHost(m),
+      set.cursors[set.primary].head,
+    );
+  }
   /** The picker of `gO`'s symbols (`main.tsx` sets it to the pickers). */
   symbolPicker: SymbolPicker = noSymbolPicker;
 
@@ -4685,6 +4715,7 @@ export class EditorController {
       .find((one) => one.id === id);
     const recording = m.engine.recording;
     const waiting = this.shellWaiting()?.engine.waitingFor;
+    const search = this.searchCountOf(m);
     return {
       ...status,
       language:
@@ -4695,6 +4726,7 @@ export class EditorController {
       encoding: "UTF-8",
       eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
       ...(recording === undefined ? {} : { recording: `記録中 @${recording}` }),
+      ...(search === undefined ? {} : { search }),
       ...(waiting?.busy === true
         ? { waiting: `${waiting.server}: ${waiting.what}` }
         : {}),

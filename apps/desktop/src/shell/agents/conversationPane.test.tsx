@@ -25,35 +25,58 @@ import {
   put,
   transcriptOf,
 } from "../conversation/transcriptFixtures";
-import type { RepositoryStatusWire } from "../../ipc/contract";
+import {
+  EMPTY_BOARD,
+  type AgentOrchestrationWire,
+  type OrchestratorBoardWire,
+  type RepositoryStatusWire,
+} from "../../ipc/contract";
+import { useContext, type RefObject } from "react";
+import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
+import type { ComposerSend } from "../conversation/Composer";
+import { StatusPage, resetStatus, statusItems } from "../statusBar/registry";
 import type { IssuePlace } from "../conversation/issueLinks";
 import { ConversationPane } from "./ConversationPane";
 
 const drawn: Transcript[] = [];
 const drafts: (string | undefined)[] = [];
 const repositories: IssuePlace[] = [];
+/** What the composer would send now, as the surface was given it. */
+let composerSends: RefObject<ComposerSend> | undefined;
 vi.mock("../conversation/ConversationSurface", () => ({
   ConversationSurface: ({
     transcript,
     savedDraft,
     issues,
+    composerSend,
   }: {
     transcript: Transcript;
     savedDraft: string | undefined;
     issues: IssuePlace;
+    composerSend?: RefObject<ComposerSend>;
   }) => {
     drawn.push(transcript);
     drafts.push(savedDraft);
     repositories.push(issues);
-    return null;
+    composerSends = composerSend;
+    // What the composer's footer would show above its own row.
+    return (
+      <div data-testid="footer-extra">{useContext(ComposerFooterExtra)}</div>
+    );
   },
 }));
 
 const reportFailure = vi.fn();
 let repositoryStatus: RepositoryStatusWire = { sequence: 0, workspaces: [] };
-vi.mock("./AgentsContext", () => ({
-  useAgents: () => ({ reportFailure, repositoryStatus }),
-}));
+/** No board: a pane drawn alone, unless a test gives it one. */
+let board: OrchestratorBoardWire | undefined;
+vi.mock("./AgentsContext", () => {
+  const value = () => ({ reportFailure, repositoryStatus, board });
+  return {
+    useAgents: value,
+    useAgentsPart: (key: keyof ReturnType<typeof value>) => value()[key],
+  };
+});
 
 /** Animation frames, run by hand. */
 let frames = new Map<number, FrameRequestCallback>();
@@ -74,6 +97,9 @@ beforeEach(() => {
   drafts.length = 0;
   repositories.length = 0;
   repositoryStatus = { sequence: 0, workspaces: [] };
+  board = undefined;
+  composerSends = undefined;
+  resetStatus();
   reportFailure.mockReset();
   frames = new Map();
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -94,6 +120,11 @@ beforeEach(() => {
       },
       detach: () => Promise.resolve(),
     },
+    // The document's snapshot, which the pane's status items read (its
+    // Workspace's switches): never answered here, so it has none.
+    onSnapshot: () => () => undefined,
+    replay: () => new Promise(() => undefined),
+    getSnapshot: () => new Promise(() => undefined),
   };
 });
 
@@ -338,5 +369,97 @@ describe("closing the Agent", () => {
     pane();
     await act(async () => {});
     expect(reportFailure).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ending direct talk with words in the composer (#289)", () => {
+  async function directPane(
+    send: ComposerSend,
+    setAgentDirect: (agentId: string, on: boolean) => Promise<void>,
+  ) {
+    board = {
+      ...EMPTY_BOARD,
+      agentStates: {
+        "agent-1": {
+          orchestrated: true,
+          direct: true,
+        } as unknown as AgentOrchestrationWire,
+      },
+    };
+    (window.devhub as unknown as Record<string, unknown>)["setAgentDirect"] =
+      setAgentDirect;
+    render(
+      <StatusPage.Provider value="page-1">{pane(false)}</StatusPage.Provider>,
+    );
+    await act(async () => {
+      answerAttach({ transcript: STREAMING, revision: 5, draft: "" });
+    });
+    composerSends!.current = send;
+    const toggle = statusItems("page-1").find(
+      (one) => one.id === "conversation.direct",
+    );
+    expect(toggle?.text).toBe("直接会話モード");
+    return toggle!;
+  }
+
+  it("sends the words first, then ends direct talk", async () => {
+    const order: string[] = [];
+    const setAgentDirect = vi.fn((_agentId: string, on: boolean) => {
+      order.push(`direct ${String(on)}`);
+      return Promise.resolve();
+    });
+    const toggle = await directPane(() => {
+      order.push("sent");
+      return Promise.resolve();
+    }, setAgentDirect);
+    await act(async () => {
+      toggle.press?.();
+    });
+    expect(order).toEqual(["sent", "direct false"]);
+  });
+
+  it("registers its own switches only, no terminal or browser access (#312)", async () => {
+    await directPane(
+      () => undefined,
+      vi.fn(() => Promise.resolve()),
+    );
+    expect(statusItems("page-1").map((one) => one.id)).toEqual([
+      "conversation.direct",
+    ]);
+  });
+
+  it("says it under the composer, in the accent's state mark and its words (#323)", async () => {
+    await directPane(
+      () => undefined,
+      vi.fn(() => Promise.resolve()),
+    );
+    const said = document.querySelector(
+      ".conversation-direct .mac-status[data-status='direct']",
+    );
+    expect(said).toHaveTextContent(
+      "直接会話中: Orchestrator からの指示を保留中",
+    );
+  });
+
+  it("ends it at once when the composer holds nothing", async () => {
+    const setAgentDirect = vi.fn(() => Promise.resolve());
+    const toggle = await directPane(() => undefined, setAgentDirect);
+    await act(async () => {
+      toggle.press?.();
+    });
+    expect(setAgentDirect).toHaveBeenCalledWith("agent-1", false);
+  });
+
+  it("stays direct, and says so, when the words could not be sent", async () => {
+    const setAgentDirect = vi.fn(() => Promise.resolve());
+    const toggle = await directPane(
+      () => Promise.reject(new Error("refused")),
+      setAgentDirect,
+    );
+    await act(async () => {
+      toggle.press?.();
+    });
+    expect(setAgentDirect).not.toHaveBeenCalled();
+    expect(reportFailure).toHaveBeenCalled();
   });
 });

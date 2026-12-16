@@ -14,8 +14,10 @@
  *
  * A notice is drawn by what main's board says of it and nothing else: its
  * level is the mark's icon and colour, an info with only its summary is one
- * line, and one that shows progress is not put away by the clock. Its parts
- * are `NoticeParts`, the same the notification history draws.
+ * line, and one bound to a condition (a page an Agent operates off screen,
+ * a build under way) is there while the condition holds: no clock; put
+ * away, it stays away while the condition holds (`noticeBoard.ts`, rule 8). Its parts are `NoticeParts`, the same the notification history
+ * draws.
  *
  * In the window's document, over every region and every browser's page
  * (`--z-toast`, `tokens.css`): the window is what it is drawn in, so a notice
@@ -75,10 +77,10 @@ function Toast({
 }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
-  // A notice that shows progress is not the clock's to put away: whoever
-  // raised it resolves it (`noticeBoard.ts`, rule 4).
+  // A notice bound to a condition is not the clock's to put away: it is
+  // there while the condition holds (`noticeBoard.ts`, rule 8).
   const clock = useAutoHide(
-    toast.leaves && !leaving ? hideAfterSeconds : 0,
+    !toast.bound && !leaving ? hideAfterSeconds : 0,
     onHide,
   );
   const node = useRef<HTMLDivElement | null>(null);

@@ -11,13 +11,12 @@
  *
  * # Its contract with main
  *
- * - **reads**: the snapshot (`workspaces` and their agents, `selection`,
+ * - **reads**, from the document's Model (`model/documentModel.ts`): the
+ *   snapshot (`workspaces` and their agents, `selection`,
  *   `sidebar.{collapsed,width}`, `readiness`), the appearance
- *   (`sidebarDensity`, `titleBar`), the repository status, the agent profiles,
- *   and the command line.
- * - **is pushed**: `snapshotChanged`, `appearanceChanged`,
- *   `repositoryStatusChanged`, `agentProfilesChanged`, `themeChanged`, and
- *   `menuCommand` — of which it answers `open_workspace_picker` and
+ *   (`sidebarDensity`, `titleBar`), the repository status, the agent
+ *   profiles, the usage limits, the board, and the command line.
+ * - **is pushed**: `themeChanged`, and `menuCommand` — of which it answers `open_workspace_picker` and
  *   `focus_sidebar`. The other commands that used to arrive here belong
  *   to other pages now, or to main.
  * - **asks**: `dispatch`, `openModal`, `closeWorkspace`, `openLink`,
@@ -44,7 +43,8 @@
  * where the window's drag region is declared, once.
  */
 
-import { SidebarProvider, useSidebar, useSidebarState } from "./SidebarContext";
+import { SidebarProvider } from "./SidebarContext";
+import { useModel } from "../model/documentModel";
 import { Sidebar } from "../components/sidebar/Sidebar";
 
 export function SidebarApp() {
@@ -65,9 +65,12 @@ export function SidebarApp() {
  * drawing the chrome.
  */
 function Column() {
-  const { appearance } = useSidebar();
-  const state = useSidebarState();
-  if (state.status !== "ready") return null;
+  const snapshot = useModel(["snapshot"], (model) => model.snapshot);
+  const chrome = useModel(["appearance"], ({ appearance }) => ({
+    density: appearance?.sidebarDensity ?? "compact",
+    titleBar: appearance?.titleBar ?? "shown",
+  }));
+  if (snapshot === undefined) return null;
   return (
     // `app-shell` because that is the selector `tokens.css` hangs the two
     // chromes' numbers off; `sidebar-page` because this column is the whole of
@@ -81,11 +84,11 @@ function Column() {
     // the column this region draws the same column.
     <div
       className="app-shell sidebar-page"
-      data-readiness={state.snapshot.readiness}
-      data-sidebar-density={appearance?.sidebarDensity ?? "compact"}
-      data-title-bar={appearance?.titleBar ?? "shown"}
+      data-readiness={snapshot.readiness}
+      data-sidebar-density={chrome.density}
+      data-title-bar={chrome.titleBar}
     >
-      <Sidebar snapshot={state.snapshot} />
+      <Sidebar snapshot={snapshot} />
     </div>
   );
 }

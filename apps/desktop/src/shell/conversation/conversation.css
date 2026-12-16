@@ -239,6 +239,20 @@
   content-visibility: visible;
 }
 
+/* What is drawn again while an answer streams is the answer's tail and
+   nothing else: each entry of the last chunk, and each block of a streaming
+   answer (`Markdown.tsx`), is a group of its own (`isolation`), so the
+   browser keeps what it painted for every one the delta did not touch and
+   walks past it. Without it every delta painted and walked the whole last
+   chunk again — a cost that grew with the chunk and with the answer, not
+   with the delta. It draws nothing of its own; what an entry opens over
+   the others (a lightbox, a menu) is portaled out of it. The chunks before
+   the last do not change, and are skipped off screen. */
+.conversation-chunk:last-child > .conversation-entry,
+.conversation-markdown[data-streaming] > * {
+  isolation: isolate;
+}
+
 /* The top-level entries are in chunks (`entryChunks.tsx`): the first entry of
    a chunk after another is spaced as the entry after the last drawn one of
    the chunk before, whose kind is the chunk's `data-after`. A chunk is a
@@ -487,18 +501,10 @@
   animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
 }
 
-/* While an answer grows, a caret at its end. */
-@keyframes conversation-pulse {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
+/* While an answer grows, a caret at its end, pulsing: an animated image
+   (`../styles/motion/caret.webp`, `scripts/motion_images.py`) used as the
+   mask over its colour, turned by the compositor alone, as the spinner is
+   (`macos.css`, `.mac-spinner`). Under reduced motion it stands, whole. */
 .conversation-markdown[data-streaming]
   > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
 .conversation-markdown[data-streaming]
@@ -510,9 +516,9 @@
   height: var(--space-2);
   border-radius: var(--radius-pill);
   margin-left: var(--space-1);
-  animation: conversation-pulse 1.1s ease-in-out infinite;
   background: var(--primary);
   content: "";
+  mask: url("../styles/motion/caret.webp") center / 100% 100% no-repeat;
 }
 
 .conversation-markdown[data-streaming]:empty::after {
@@ -815,7 +821,7 @@
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   font-size: var(--text-small);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-code);
   overflow-x: auto;
   tab-size: 4;
   white-space: pre;
@@ -1186,7 +1192,7 @@ span.conversation-picture-box > img {
 @media (prefers-reduced-motion: reduce) {
   .conversation-markdown[data-streaming] *::after,
   .conversation-markdown[data-streaming]::after {
-    animation: none;
+    mask: none;
   }
 }
 
@@ -1310,7 +1316,7 @@ span.conversation-picture-box > img {
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   font-size: var(--text-small);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-code);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1448,7 +1454,7 @@ span.conversation-picture-box > img {
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   font-size: var(--text-small);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-code);
   tab-size: 4;
 }
 
@@ -1709,7 +1715,7 @@ span.conversation-picture-box > img {
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   font-size: var(--text-small);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-code);
   white-space: pre-wrap;
 }
 
@@ -2351,7 +2357,7 @@ span.conversation-picture-box > img {
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   font-size: var(--text-small);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-code);
   overflow: auto;
 }
 
@@ -2676,6 +2682,13 @@ span.conversation-picture-box > img {
   animation: conversation-rise-in var(--motion-slow) var(--ease-enter);
 }
 
+/* The past still being read: said only once the wait has lasted
+   `--motion-slower`, so a conversation read at once never flashes it. */
+.conversation-transcript > .conversation-activity[data-phase="restoring"] {
+  animation: conversation-fade-in var(--motion-fast) var(--ease-enter)
+    var(--motion-slower) both;
+}
+
 .conversation-activity[data-leaving] {
   opacity: 0;
   transform: translateY(calc(var(--motion-rise) / 2));
@@ -2822,6 +2835,12 @@ span.conversation-picture-box > img {
   min-height: var(--leading-tight);
   align-items: center;
   gap: var(--space-3);
+}
+
+/* Direct talk, under the composer (`ConversationPane`): it comes and goes
+   with the state, fading in. */
+.conversation-direct {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
 /* What the Agent has working in the background: the CLI footer's quiet line,

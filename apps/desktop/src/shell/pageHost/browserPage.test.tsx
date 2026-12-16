@@ -59,7 +59,7 @@ function pageHostWith(
   const browser = {
     mode: "full",
     holder: "person",
-    driving: false,
+    operated: false,
     connections: 0,
     tabs: tabs.map(tabOf),
     activeTab,
@@ -178,6 +178,28 @@ describe("a browser tab's pane and the tab in front", () => {
   });
 });
 
+describe("a tab closed under its pane (#286)", () => {
+  it("keeps drawing the pane's chrome until the arrangement it follows is drawn with it", async () => {
+    const { bridge, push } = port(pageHostWith([1, 2], 1));
+    const drawn = render(draw(bridge, 1, true));
+    await act(() => Promise.resolve());
+    expect(drawn.container.querySelector(".browser-chrome")).not.toBeNull();
+    // Main says the tab is gone after the arrangement that moves this pane
+    // to the next one: the two are drawn at one frame, never the chrome
+    // without the pane's tab first (an empty pane, a flicker).
+    act(() => {
+      push(pageHostWith([2], 2));
+    });
+    expect(drawn.container.querySelector(".browser-chrome")).not.toBeNull();
+    drawn.rerender(draw(bridge, 2, true));
+    await act(() => new Promise((done) => setTimeout(done, 150)));
+    expect(drawn.container.querySelector(".browser-chrome")).not.toBeNull();
+    expect(drawn.getAllByRole("tab").map((one) => one.textContent)).toEqual([
+      "page 2",
+    ]);
+  });
+});
+
 describe("a tab group", () => {
   // A container is known to the person by its name. Its number is main's
   // handle for it and is shown nowhere: not in a chip's text, a tooltip or
@@ -203,5 +225,40 @@ describe("a tab group", () => {
     );
     expect(drawn.container.textContent).not.toContain("7341");
     expect(said.join("\n")).not.toContain("7341");
+  });
+});
+
+describe("a page an Agent operates", () => {
+  it("leaves the toolbar's acts on the page to the take-over: only 引き継ぐ is pressable", async () => {
+    const wire = pageHostWith([1], 1);
+    const browser = {
+      ...wire.browser,
+      holder: "agent",
+      operated: true,
+      actor: "s2",
+      canGoBack: true,
+      tabs: [{ ...tabOf(1), canGoBack: true, actor: "s2" }],
+    } as unknown as BrowserChromeWire;
+    const { bridge, acts } = port({ ...wire, browser });
+    const drawn = render(draw(bridge, 1, false));
+    await act(() => Promise.resolve());
+    const toolbar = drawn.container.querySelector(".browser-toolbar")!;
+    for (const label of [
+      "戻る",
+      "再読み込み",
+      "要素にコメント",
+      "タブを閉じる",
+    ])
+      expect(
+        toolbar.querySelector(`button[aria-label^="${label}"]`),
+        label,
+      ).toBeDisabled();
+    expect(toolbar.querySelector(".browser-address input")).toBeDisabled();
+    const takeOver = [
+      ...toolbar.querySelectorAll<HTMLButtonElement>(".browser-action"),
+    ].find((one) => one.textContent?.includes("引き継ぐ"));
+    expect(takeOver).toBeEnabled();
+    act(() => takeOver!.click());
+    expect(acts).toContainEqual({ kind: "take-over" });
   });
 });

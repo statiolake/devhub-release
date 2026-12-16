@@ -62,13 +62,15 @@
  * (`picker/PickerApp.tsx`, `bellAnchor`).
  */
 
-import { displayKeys } from "../../../model/keyNotation";
+import { nameWithKeys, type KeysByLine } from "../../../model/keybindings";
+import { useKeysByLine } from "../../model/keysByLine";
 import { NOTIFICATION_HISTORY } from "../../../model/notificationHistory";
-import { useShellPage } from "../../ShellPageContext";
+import { useModel } from "../../model/documentModel";
 import type { AppIntent } from "../../../ipc/appShell";
 import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
 import type { PopoverAnchorWire } from "../../../ipc/contract";
 import { Count, Lingers } from "../../motion";
+import { shellBridge } from "../../window/bridge";
 
 export interface TitleBarProps {
   /** Whether the Sidebar is a rail right now — what the button reports. */
@@ -162,8 +164,15 @@ export function bellAnchor(): { anchor?: PopoverAnchorWire } {
 }
 
 /** What the bell's tooltip and name say, with how many are unseen. */
-export function notificationsTitle(unread: number): string {
-  const head = displayKeys(`${NOTIFICATION_HISTORY} (Cmd+Q M)`);
+export function notificationsTitle(
+  unread: number,
+  keys: KeysByLine | undefined,
+): string {
+  const head = nameWithKeys(
+    NOTIFICATION_HISTORY,
+    ["open_notification_history"],
+    keys,
+  );
   if (unread === 0) return head;
   return `${head}: 未読 ${String(unread)} 件`;
 }
@@ -191,14 +200,6 @@ function ChevronMark({
     </svg>
   );
 }
-
-/**
- * What the arrows' tooltips name. `Cmd+[` and `Cmd+]` are main's
- * (`main/shell/historyKeys.ts`), answered over DevHub's own pages; over an
- * editor those keys are VS Code's, and so is its Back and Forward.
- */
-export const BACK_TITLE = displayKeys("戻る (Cmd+[)");
-export const FORWARD_TITLE = displayKeys("進む (Cmd+])");
 
 /**
  * The window's name, in the room the controls leave. Cut with an ellipsis when
@@ -244,7 +245,8 @@ export function TitleBar({
   unreadNotifications,
   onDispatch,
 }: TitleBarProps) {
-  const { windowTitle } = useShellPage();
+  const windowTitle = useModel(["windowTitle"], (model) => model.windowTitle);
+  const keys = useKeysByLine();
   return (
     // A `header`, not a `div`: it is the window's banner, and it is the only
     // thing in this page that is.
@@ -255,7 +257,7 @@ export function TitleBar({
           className="mac-hit title-bar-button"
           aria-label="サイドバーの表示切替"
           aria-pressed={!sidebarCollapsed}
-          title={displayKeys("サイドバーの表示切替 (Cmd+Q B)")}
+          title={nameWithKeys("サイドバーの表示切替", ["toggle_sidebar"], keys)}
           onClick={() => {
             onDispatch({ type: "toggle_sidebar" });
           }}
@@ -266,7 +268,7 @@ export function TitleBar({
           type="button"
           className="mac-hit title-bar-button"
           aria-label="戻る"
-          title={BACK_TITLE}
+          title={nameWithKeys("戻る", ["navigate_back"], keys)}
           disabled={!canGoBack}
           onClick={() => {
             onDispatch({ type: "navigate_history", direction: "back" });
@@ -278,7 +280,7 @@ export function TitleBar({
           type="button"
           className="mac-hit title-bar-button"
           aria-label="進む"
-          title={FORWARD_TITLE}
+          title={nameWithKeys("進む", ["navigate_forward"], keys)}
           disabled={!canGoForward}
           onClick={() => {
             onDispatch({ type: "navigate_history", direction: "forward" });
@@ -298,8 +300,8 @@ export function TitleBar({
         <button
           type="button"
           className="mac-hit title-bar-button title-bar-notifications"
-          aria-label={notificationsTitle(unreadNotifications)}
-          title={notificationsTitle(unreadNotifications)}
+          aria-label={notificationsTitle(unreadNotifications, keys)}
+          title={notificationsTitle(unreadNotifications, keys)}
           {...(unreadNotifications > 0 ? { "data-unread": "" } : {})}
           onClick={() => {
             onDispatch({ type: "open_notification_history" });
@@ -327,8 +329,9 @@ export function TitleBar({
               ? "Awake on: この Mac はアイドル時にスリープしない"
               : "Awake off: この Mac はアイドル時にスリープすることがある"
           }
+          // The command (`toggle_keep_awake`), as the command line runs it.
           onClick={() => {
-            onDispatch({ type: "keep_awake", on: !keepAwake });
+            void shellBridge().runCommandLine("toggle_keep_awake");
           }}
         >
           <KeepAwakeMark />

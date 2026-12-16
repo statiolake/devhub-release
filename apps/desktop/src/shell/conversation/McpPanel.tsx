@@ -33,6 +33,7 @@ import type {
 } from "../../model/conversation";
 import { findUrls } from "../../model/urlText";
 import { useInitialFocus } from "../picker/initialFocus";
+import { useKeysOffPanes } from "../window/keysOffPanes";
 
 export interface McpPanelActions {
   /** Ask the CLI how its MCP servers stand. */
@@ -91,6 +92,7 @@ export function McpPanel({
   const headingId = useId();
   const questionId = useId();
   const sheet = useInitialFocus<HTMLElement>();
+  useKeysOffPanes();
   // A popup: over every view laid over this page while it is open.
   const { refresh, reportFailure } = actions;
   // Asked as it opens: what the CLI said last may be a turn old.

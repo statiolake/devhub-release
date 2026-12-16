@@ -42,7 +42,7 @@ import {
 import type { TreeTabs } from "../session/treeTabs";
 import { isHtmlFile } from "../../model/fileOpeners";
 
-import { FileTreeWindows, TREE_FILTER_INPUT } from "./fileTree/FileTree";
+import { FileTreeWindows } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
 import { listenDrops } from "./drops";
 import { MarkdownPreview } from "./markdownPreview/preview";
@@ -51,7 +51,7 @@ import {
   PreviewWindows,
   type PreviewPorts,
 } from "./markdownPreview/PreviewWindows";
-import { FileTree } from "./fileTree/tree";
+import { FileTree, overTree } from "./fileTree/tree";
 import { PickerLayer } from "./picker/Picker";
 import { Pickers, type PickerPorts } from "./picker/pickers";
 import { installProbe } from "./probe";
@@ -291,11 +291,14 @@ export async function mountEditor(
       list: (path) => bridge.listEditorDirectory(path),
       create: (path, directory) => bridge.createEditorPath(path, directory),
       rename: (from, to) => bridge.renameEditorPath(from, to),
+      copy: (from, to) => bridge.copyEditorPath(from, to),
       remove: (path) => bridge.deleteEditorPath(path),
       watch: (paths) => {
         bridge.watchEditorDirectories(paths);
       },
       ask: (request) => bridge.askEditor(request),
+      pathForFile: (file) => bridge.pathForFile(file),
+      remote: where.remote,
     },
     controller,
   );
@@ -323,9 +326,12 @@ export async function mountEditor(
       pickers.showSymbols(symbols);
     },
   };
-  // Whoever has the keys draws the filled caret (`controller.syncActive`).
+  // Whoever has the keys draws the filled caret (`controller.syncActive`);
+  // the tree's search is counted on its window's status bar.
+  controller.treeSearch = () => tree.searchCount();
   tree.subscribe(() => {
     controller.syncActive();
+    controller.statusChanged();
   });
   pickers.subscribe(() => {
     controller.syncActive();
@@ -462,7 +468,7 @@ export async function mountEditor(
     cursors: () => controller.current().view.insert.cursors(),
   };
   // The keys: the tree's while its window has the focus (DevHub's
-  // `<D-q>b` shows it, `<D-q>h` goes to it like any pane).
+  // `<D-b>` shows it, `<D-q>h` goes to it like any pane).
   const editorIdle = () => {
     const engine = controller.currentMounted()?.engine;
     return (
@@ -524,12 +530,13 @@ export async function mountEditor(
       optionIsMeta: () => false,
       // A picker's and a float's fields take their own keys, pastes and
       // drops. (The command line is not in the page: `lineLayer.ts`.)
+      // A drop on the file tree is the tree's (`fileTree/tree.ts`).
       passThrough: (event) =>
-        event.target instanceof HTMLElement &&
-        (event.target.closest(".picker") !== null ||
-          event.target.classList.contains(FLOAT_INPUT) ||
-          event.target.classList.contains(TREE_FILTER_INPUT) ||
-          event.target.classList.contains(PAGE_INPUT)),
+        (event.type === "drop" && overTree(event.target)) ||
+        (event.target instanceof HTMLElement &&
+          (event.target.closest(".picker") !== null ||
+            event.target.classList.contains(FLOAT_INPUT) ||
+            event.target.classList.contains(PAGE_INPUT))),
       onPasteText: (text) => {
         controller.pasted(text);
       },

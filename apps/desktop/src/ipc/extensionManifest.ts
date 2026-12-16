@@ -157,6 +157,7 @@ export const API_MEMBERS = {
 	"pages.show": m("call", "page"),
 	"frames.serve": m("call", null),
 	"agents.beside": m("call", "ui.read"),
+	"agents.list": m("call", "ui.read"),
 	"agents.send": m("call", "agents.send"),
 	"links.handleFile": m("register", "links"),
 	"links.open": m("call", "links.open"),

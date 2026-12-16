@@ -27,6 +27,7 @@ import {
 	type PaneWhat,
 } from "./ports.js";
 import type { PtyServer } from "../pty/ptyServer.js";
+import { type TerminalAccess } from "../../model/terminalModes.js";
 
 const W = "w1";
 
@@ -383,6 +384,7 @@ function setup(answer?: (question: PaneQuestion) => Promise<number>) {
 	let saved: OwnersFile | undefined;
 	const shown: string[] = [];
 	const anomalies: string[] = [];
+	let access: TerminalAccess = "text";
 	const service = new PaneService({
 		layout: panes,
 		ptys: () => Promise.resolve(panes.pty as unknown as PtyServer),
@@ -406,6 +408,7 @@ function setup(answer?: (question: PaneQuestion) => Promise<number>) {
 		agentName: (id) =>
 			({ a1: "fix-login", a2: "write-docs" })[id] as string | undefined,
 		touched: () => undefined,
+		terminalAccess: () => access,
 		anomaly: (message) => {
 			anomalies.push(message);
 		},
@@ -441,6 +444,9 @@ function setup(answer?: (question: PaneQuestion) => Promise<number>) {
 		anomalies,
 		closed: () => closed,
 		saved: () => saved,
+		setAccess: (to: TerminalAccess) => {
+			access = to;
+		},
 	};
 }
 
@@ -851,12 +857,22 @@ describe("what is refused, saying why", () => {
 		expect(panes.acts).toEqual(["split %1 right new agent"]);
 	});
 
-	it("a Workspace with no terminal, naming what starts it", async () => {
+	it("lists no panes in an empty Workspace, an answer and not a failure", async () => {
 		const { service, panes } = setup();
 		panes.panes = undefined;
-		await expect(service.runWords("pane", ["list"], agent)).rejects.toThrow(
-			/has nothing laid out: 'pane tab new' starts a terminal/,
+		const answer = await service.runWords("pane", ["list"], agent);
+		expect(answer.message).toMatch(
+			/no panes \('pane tab new' starts a terminal\)/,
 		);
+		expect((answer.data as { panes: unknown[] }).panes).toEqual([]);
+	});
+
+	it("refuses to act on a pane in a Workspace with none, naming what starts one", async () => {
+		const { service, panes } = setup();
+		panes.panes = undefined;
+		await expect(
+			service.runWords("pane", ["split", "right"], agent),
+		).rejects.toThrow(/has nothing laid out: 'pane tab new' starts a terminal/);
 	});
 
 	it("a new pane is a terminal, in the folder of the pane it is made from", async () => {
@@ -1487,6 +1503,115 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		expect(questions).toEqual([]);
 		expect(panes.acts).toEqual(["keys %1 <CR>"]);
+	});
+});
+
+describe("the Workspace's terminal access decides what anyone but the person writes to its terminals", () => {
+	const ownPane = async (service: PaneService) =>
+		(
+			(await service.runWords("pane", ["split", "down"], agent)).data as {
+				pane: string;
+			}
+		).pane;
+
+	it("Text only is the #272 gate: text goes, running asks", async () => {
+		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const id = await ownPane(service);
+		await service.runWords("term", ["type", id, "npm", "test"], agent);
+		expect(questions).toEqual([]);
+		await expect(
+			service.runWords("term", ["keys", id, "<CR>"], agent),
+		).rejects.toThrow(/did not allow/u);
+		expect(questions).toHaveLength(1);
+		expect(panes.acts.at(-1)).toMatch(/^type /u);
+	});
+
+	it("Off refuses every write at once, text and harmless keys included, and asks nobody", async () => {
+		const { service, panes, questions, setAccess } = setup(() =>
+			Promise.resolve(0),
+		);
+		const id = await ownPane(service);
+		const before = panes.acts.length;
+		setAccess("off");
+		for (const words of [
+			["type", id, "ls"],
+			["keys", id, "<Left>"],
+			["keys", id, "<CR>"],
+			["run", "--detach", "--", "make"],
+		])
+			await expect(
+				service.runWords("term", words, agent),
+				words.join(" "),
+			).rejects.toThrow(/terminal access Off/u);
+		await expect(
+			service.runWords("pane", ["split", "down", "--", "make"], agent),
+		).rejects.toThrow(/terminal access Off/u);
+		expect(questions).toEqual([]);
+		expect(panes.acts).toHaveLength(before);
+	});
+
+	it("Off beats a pane the person left to the Agent", async () => {
+		const { service, setAccess } = setup(() => Promise.resolve(1));
+		const made = await service.runWords(
+			"pane",
+			["split", "down", "--", "npm", "test"],
+			agent,
+		);
+		const id = (made.data as { pane: string }).pane;
+		setAccess("off");
+		await expect(
+			service.runWords("term", ["keys", id, "<CR>"], agent),
+		).rejects.toThrow(/terminal access Off/u);
+	});
+
+	it("an allow answered after the switch to Off runs nothing", async () => {
+		const { service, panes, setAccess } = setup();
+		const id = await ownPane(service);
+		const before = panes.acts.length;
+		const pressed = service.runWords("term", ["keys", id, "<CR>"], agent);
+		await settle();
+		setAccess("off");
+		await service.runWords("pane", ["answer", "q1", "once"], person);
+		await expect(pressed).rejects.toThrow(/terminal access Off/u);
+		expect(panes.acts).toHaveLength(before);
+	});
+
+	it("Full access runs without asking, a new terminal's command included", async () => {
+		const { service, panes, questions, setAccess } = setup();
+		setAccess("full");
+		const id = await ownPane(service);
+		await service.runWords("term", ["keys", id, "<CR>"], agent);
+		await service.runWords(
+			"term",
+			["run", "--detach", "--", "make", "check"],
+			agent,
+		);
+		expect(questions).toEqual([]);
+		expect(panes.acts.some((act) => act.startsWith("keys "))).toBe(true);
+	});
+
+	it("the person is never held to it", async () => {
+		const { service, questions, setAccess } = setup();
+		setAccess("off");
+		const id = (
+			(await service.runWords("pane", ["split", "down"], person)).data as {
+				pane: string;
+			}
+		).pane;
+		await service.runWords("term", ["keys", id, "<CR>"], person);
+		expect(questions).toEqual([]);
+	});
+
+	it("pane list says it, for the Agent to read before it tries", async () => {
+		const { service, setAccess } = setup();
+		setAccess("off");
+		const listed = await service.runWords("pane", ["list"], agent);
+		expect(listed.message.split("\n")[0]).toContain(
+			"terminal access for agents: Off",
+		);
+		expect((listed.data as { terminalAccess: string }).terminalAccess).toBe(
+			"off",
+		);
 	});
 });
 

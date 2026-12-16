@@ -10,6 +10,7 @@ import {
 } from "../../src/shell/window/keyboard";
 import type {
   ContentFocusWire,
+  KeyboardCheckWire,
   KeyboardPlacementWire,
 } from "../../src/ipc/contract";
 
@@ -20,6 +21,7 @@ interface StandInBridge {
   ): () => void;
   contentFocused(focus: ContentFocusWire): void;
   keyboardLanded(sequence: number): void;
+  keyboardChecked(check: KeyboardCheckWire): void;
 }
 
 function region(left: number, width: number): HTMLDivElement {

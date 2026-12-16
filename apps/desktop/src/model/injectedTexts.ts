@@ -10,6 +10,7 @@
  * team's own skill is where the person adds to them.
  */
 
+import { DIRECT_TALK, DIRECT_TALK_STATE } from "./directTalk.js";
 import { askHow } from "./ruleCards.js";
 
 export interface InjectedText {
@@ -46,12 +47,12 @@ export const INJECTED_TEXTS = {
   direct_enter: {
     about: "to a member, as the master starts talking with it directly",
     placeholders: [],
-    text: "マスターと直接対話中です。確認や相談はここで直接してください。",
+    text: `マスターと${DIRECT_TALK_STATE}です。確認や相談はここで直接してください。`,
   },
   direct_leave: {
     about: "to a member, as direct talk ends",
     placeholders: [],
-    text: "マスターとの直接対話が終わりました。確認や相談はエスカレーションでしてください。",
+    text: `マスターとの${DIRECT_TALK}が終わりました。確認や相談はエスカレーションでしてください。`,
   },
   plan_first: {
     about:
@@ -150,9 +151,9 @@ export const INJECTED_TEXTS = {
   },
   limit_reopen: {
     about:
-      "to a member started afresh by 「閉じて開き直す」 after the task's member stopped at its CLI's usage limit ({FROM}: the stopped member's name)",
+      "DevHub's words on the task after 「閉じて開き直す」 closed its member stopped at its CLI's usage limit: carried to the next member the leader starts, and listed in `start_member` ({FROM}: the stopped member's name)",
     placeholders: ["TASK", "TITLE", "FROM"],
-    text: "%{TASK}「{TITLE}」を {FROM} から引き継いでください (使用上限で停止)。task show {TASK} と git status / git log から続けてください。",
+    text: "%{TASK}「{TITLE}」を {FROM} から引き継いでください ({FROM} は使用上限で止まったので閉じました)。task show {TASK} と git status / git log から続けてください。",
   },
   start_member: {
     about:
@@ -231,11 +232,6 @@ export const INJECTED_TEXTS = {
     placeholders: ["LEADER"],
     text: "(fork。メインリーダーは {LEADER})",
   },
-  fork_pending: {
-    about: "before the earlier forks' summaries a fork is given",
-    placeholders: [],
-    text: "未報告の fork の要約 (同じタスクなら踏まえる):",
-  },
   gate_check_note: {
     about: "after the gates the gate checker is given",
     placeholders: [],
@@ -253,16 +249,29 @@ export const INJECTED_TEXTS = {
     placeholders: ["TASK", "TITLE"],
     text: "%{TASK} マスターより (メンバーなし): この指示どおりに進めてください:",
   },
-  instruction_copy: {
+  answered_summary: {
     about:
-      "to the main leader, the master's instruction about a task that a fork handles ({TASK}, {WORDS})",
-    placeholders: ["TASK", "WORDS"],
-    text: "マスターが %{TASK} に指示 (中継不要): 「{WORDS}」",
+      "to the main leader, when the master answered an escalation: the head of the one message it is told the answer in — who acts on it and the screener's summary of the escalation, made with its verdict; answered_words and the master's words as they wrote them follow it in the same message ({ID}: the escalation; {TASK}: its task; {SUMMARY}: the screener's summary; {WHO}: who acts on the answer)",
+    placeholders: ["ID", "TASK", "SUMMARY", "WHO"],
+    text: "!{ID} (%{TASK}) にマスターが答えました。{WHO}\n\n■ エスカレーションの要約 (スクリーナーが作成)\n{SUMMARY}",
   },
-  fork_summaries: {
-    about: "before the forks' summaries the main leader is sent",
+  answered_unsummarized: {
+    about:
+      "in place of answered_summary when the escalation has no screener's summary (no screener, it failed, not a member's): the escalation's own title and body instead, saying why; answered_words and the master's words follow it in the same message ({ID}, {TASK}, {WHO} as answered_summary; {WHY}: why there is no summary; {TITLE}, {BODY}: the escalation's)",
+    placeholders: ["ID", "TASK", "WHO", "WHY", "TITLE", "BODY"],
+    text: "!{ID} (%{TASK}) にマスターが答えました。{WHO}\n\n■ エスカレーションの題と本文 (要約がないため ({WHY})、そのまま載せます)\n「{TITLE}」\n{BODY}",
+  },
+  answered_words: {
+    about:
+      "in the main leader's message about an answered escalation, after answered_summary (or answered_unsummarized): the heading above the master's words, quoted as they wrote them",
     placeholders: [],
-    text: "[リーダー] ほかのリーダーの処理結果です (処理済み)。問題がなければ「了解」とだけ返してください。",
+    text: "■ マスターの回答 (マスター本人の言葉、原文のまま)",
+  },
+  answered_next: {
+    about:
+      "to the main leader, at the end of the one message it is told the master's answer in — the copy (after answered_words and the words), or the delivery it carries itself: apply the answer to the other open escalations it settles, and write the one criterion behind it, without this case's particulars, as a 基準: line, which stays in its conversation for every later leader turn ({ID}: the escalation)",
+    placeholders: ["ID"],
+    text: '■ この答えのあとにすること\n1. ほかの開いているエスカレーションにも当てはめる (devhub --tell escalation list)。同じ理由で決まるものは、審査待ちなら devhub --tell escalation screen N answer --text "<メンバーへの言葉>" --reason "!{ID} のマスターの答えと同じ理由" で答え、前提がなくなったものは devhub --tell escalation withdraw N --note "<なぜ>" で取り下げる。ボードにあるものに答えるのはマスターだけ。\n2. この件の個別事情を除いた判断基準を 1 つ、返答に「基準: …」の 1 行で書く。これはあなたの会話に残り、以後のリーダーの番 (審査・自分で答えるとき) はこの基準に沿って代わりに判断する。',
   },
   upgraded: {
     about:

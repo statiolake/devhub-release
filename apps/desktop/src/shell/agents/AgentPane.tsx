@@ -1,6 +1,11 @@
-import { useMemo, type ReactNode } from "react";
-import type { AppAppearance, AppSnapshot } from "../../ipc/appShell";
+import type { ReactNode } from "react";
+import type {
+  AgentPresentationWire,
+  AgentWire,
+  SmartButtonsSpotWire,
+} from "../../ipc/appShell";
 import { runningAgentSurfaces } from "../components/shell/surfacePool";
+import { useModel } from "../model/documentModel";
 import {
   agentFailureSummary,
   agentFailureTitle,
@@ -10,7 +15,6 @@ import { InjectionStatus } from "../components/shell/InjectionStatus";
 import { SmartButtons } from "./SmartButtons";
 import { ConversationPane } from "./ConversationPane";
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
-import type { AgentPresentationWire, AgentWire } from "../../ipc/appShell";
 
 /**
  * The running Agents this pane holds, mounted; the one on screen shown.
@@ -26,15 +30,11 @@ import type { AgentPresentationWire, AgentWire } from "../../ipc/appShell";
  * Agents the person started.
  */
 export function AgentPane({
-  snapshot,
-  appearance,
   activeKey,
   presentation,
   holds,
   footerExtra,
 }: {
-  readonly snapshot: AppSnapshot;
-  readonly appearance: AppAppearance | undefined;
   /**
    * The Agent on screen, as the projection says. `undefined` is "none of
    * them", which is every moment this region is not drawn at all.
@@ -50,35 +50,69 @@ export function AgentPane({
    */
   readonly presentation: AgentPresentationWire;
   /**
-   * Which Agents this pane's pool keeps mounted: an Agent's own place in
-   * its Workspace's tree holds that Agent (`PageApp.tsx`), the
+   * Which Agents this pane's pool keeps mounted, by id: an Agent's own place
+   * in its Workspace's tree holds that Agent (`PageApp.tsx`), the
    * Orchestrator's row its agent and its forks.
    */
-  readonly holds: (agentId: string) => boolean;
+  readonly holds: readonly string[];
   /**
    * What a GUI Agent's composer footer carries besides its background tasks,
    * by Agent (the Orchestrator's forks): undefined for none.
    */
   readonly footerExtra?: (agentId: string) => ReactNode;
 }) {
-  const pool = useMemo(
-    () =>
-      [...runningAgentSurfaces(snapshot).values()].filter(
-        (surface) =>
-          surface.presentation === presentation && holds(surface.agentId),
-      ),
-    [snapshot, presentation, holds],
+  // What the pane draws of the Model, and nothing else: a snapshot in which
+  // none of it moved draws nothing here.
+  const view = useModel(
+    ["snapshot", "appearance"],
+    ({ snapshot, appearance }) => {
+      if (snapshot === undefined) return undefined;
+      const agents = snapshot.workspaces.flatMap(
+        (workspace) => workspace.agents,
+      );
+      const pool = [...runningAgentSurfaces(snapshot).values()]
+        .filter(
+          (surface) =>
+            surface.presentation === presentation &&
+            holds.includes(surface.agentId),
+        )
+        .map((surface) => {
+          const agent = agents.find((one) => one.id === surface.agentId);
+          if (agent === undefined)
+            throw new Error(
+              `the pool has a surface for Agent ${surface.agentId}, which the snapshot does not`,
+            );
+          return {
+            ...surface,
+            cli: cliName(agent),
+            apiBilling: agent.billingVia,
+            apiAsk: agent.apiAsk,
+            filesHere:
+              snapshot.workspaces.find(
+                (workspace) => workspace.id === surface.workspaceId,
+              )?.location?.kind === "local",
+          };
+        });
+      // What floats over the pane belongs to the Agent on screen and to no
+      // other.
+      const active = agents.find(
+        (agent) =>
+          `agent:${agent.id}` === activeKey &&
+          agent.presentation === presentation,
+      );
+      return {
+        pool,
+        active,
+        stored:
+          active === undefined
+            ? undefined
+            : snapshot.smartButtons[active.presentation],
+        appearance: presentation === "tui" ? appearance : undefined,
+      };
+    },
   );
-  // What floats over the pane belongs to the Agent on screen and to no other.
-  // The pool keeps every running Agent mounted so that coming back to one is
-  // unhiding a pane, not drawing its corner again for each hidden one.
-  const active = snapshot.workspaces
-    .flatMap((workspace) => workspace.agents)
-    .find(
-      (agent) =>
-        `agent:${agent.id}` === activeKey &&
-        agent.presentation === presentation,
-    );
+  if (view === undefined) return null;
+  const { pool, active, stored, appearance } = view;
   return (
     <div className="agent-pane" hidden={active === undefined}>
       {pool.map((surface) => (
@@ -99,24 +133,11 @@ export function AgentPane({
                 agentId={surface.agentId}
                 workspaceId={surface.workspaceId}
                 label={surface.label}
-                cli={cliName(snapshot, surface.agentId)}
-                apiBilling={
-                  snapshot.workspaces
-                    .flatMap((workspace) => workspace.agents)
-                    .find((agent) => agent.id === surface.agentId)?.billingVia
-                }
-                apiAsk={
-                  snapshot.workspaces
-                    .flatMap((workspace) => workspace.agents)
-                    .find((agent) => agent.id === surface.agentId)?.apiAsk
-                }
+                cli={surface.cli}
+                apiBilling={surface.apiBilling}
+                apiAsk={surface.apiAsk}
                 hidden={surface.key !== activeKey}
-                leader={snapshot.orchestratorAgentId === surface.agentId}
-                filesHere={
-                  snapshot.workspaces.find(
-                    (workspace) => workspace.id === surface.workspaceId,
-                  )?.location?.kind === "local"
-                }
+                filesHere={surface.filesHere}
               />
             </ComposerFooterExtra.Provider>
           ) : (
@@ -133,7 +154,7 @@ export function AgentPane({
         </div>
       ))}
       {active ? (
-        <OverThePane key={active.id} agent={active} snapshot={snapshot} />
+        <OverThePane key={active.id} agent={active} stored={stored} />
       ) : null}
     </div>
   );
@@ -149,10 +170,11 @@ export function AgentPane({
  */
 function OverThePane({
   agent: active,
-  snapshot,
+  stored,
 }: {
   readonly agent: AgentWire;
-  readonly snapshot: AppSnapshot;
+  /** Where main remembers this presentation's Smart Buttons were put. */
+  readonly stored: SmartButtonsSpotWire | undefined;
 }) {
   return (
     <>
@@ -169,25 +191,14 @@ function OverThePane({
       {/* After the status, so a terminal's buttons can stand on it. Not over
           a failure: the failure's toast offers what can be done then. */}
       {active.failure === undefined ? (
-        <SmartButtons
-          agent={active}
-          stored={snapshot.smartButtons[active.presentation]}
-        />
+        <SmartButtons agent={active} stored={stored} />
       ) : null}
     </>
   );
 }
 
 /** The name of the CLI an Agent runs, as `/resume`'s picker says it. */
-function cliName(snapshot: AppSnapshot, agentId: string): string {
-  const agent = snapshot.workspaces
-    .flatMap((workspace) => workspace.agents)
-    .find((candidate) => candidate.id === agentId);
-  if (agent === undefined) {
-    throw new Error(
-      `the pool has a surface for Agent ${agentId}, which the snapshot does not`,
-    );
-  }
+function cliName(agent: AgentWire): string {
   switch (agent.profileKind) {
     case "claude":
       return "Claude";

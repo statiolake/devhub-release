@@ -11,24 +11,21 @@
 import type { ReactNode } from "react";
 import {
   workspaceForContext,
-  type AppSnapshot,
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
+import { useModel } from "../../model/documentModel";
 import { useShellPage } from "../../ShellPageContext";
 import { useWindowLayout } from "../../window/arrangement";
+import { shellBridge } from "../../window/bridge";
 import { closeDiagnosticLabel, closeFailureLabel } from "./diagnosticLabel";
-import { Failure, Waiting } from "./SurfaceState";
+import { Failure, Waiting, type SurfaceAnswers } from "./SurfaceState";
 import { workbenchRect, type LayoutRect } from "../../../model/windowLayout";
 
 /** Where the workbench is drawn now, from the window's layout as drawn. */
 function useWorkbenchArea(): LayoutRect | undefined {
-  const { size, state } = useWindowLayout();
-  if (state === undefined) return undefined;
-  return workbenchRect(size, state);
-}
-
-export interface SurfaceViewportProps {
-  readonly snapshot: AppSnapshot;
+  return useWindowLayout(({ size, state }) =>
+    state === undefined ? undefined : workbenchRect(size, state),
+  );
 }
 
 /** Why this Workspace cannot be shown, in the Sidebar's own vocabulary. */
@@ -77,7 +74,7 @@ export function Unavailable({
        */
       actions={
         closeFailed
-          ? [{ label: "ワークスペースを閉じる", primary: true, run: onClose }]
+          ? { primary: { label: "ワークスペースを閉じる", run: onClose } }
           : state.kind === "unavailable"
             ? actions
             : undefined
@@ -90,48 +87,42 @@ export function Unavailable({
  * The states no region has anything to show for, drawn in the rectangle the
  * workbench would be in (`workbenchRect`), and the dividers.
  */
-export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
-  const { dispatch, closeWorkspace, chooseWorkspaceFolder } = useShellPage();
-  const layout = snapshot.layout;
-  const workspace = workspaceForContext(snapshot, snapshot.selection.context);
+export function SurfaceViewport() {
+  const { closeWorkspace } = useShellPage();
+  // The readiness, the kind of what the content area holds, and the
+  // Workspace selected when it cannot be shown: nothing else of the snapshot.
+  const view = useModel(["snapshot"], ({ snapshot }) => {
+    if (snapshot === undefined) return undefined;
+    const layout = snapshot.layout;
+    return {
+      readiness: snapshot.readiness,
+      layout,
+      workspace:
+        layout.kind === "unavailable"
+          ? workspaceForContext(snapshot, snapshot.selection.context)
+          : undefined,
+    };
+  });
   const area = useWorkbenchArea();
+  if (view === undefined) return null;
+  const { layout, workspace } = view;
 
-  const unavailableActions =
+  // At most two answers (`SurfaceAnswers`): the way on, and the one way
+  // only this pane offers. Closing it is the Sidebar row's own close.
+  const unavailableActions: SurfaceAnswers | undefined =
     workspace?.state.kind === "unavailable"
-      ? ([
-          {
+      ? {
+          // The commands (`retry_workspace`, `locate_workspace`) on the
+          // Workspace in view, which is this one.
+          primary: {
             label: "再試行",
-            primary: true,
-            run: () =>
-              void dispatch({
-                type: "retry_workspace",
-                workspaceId: workspace.id,
-              }),
+            run: () => void shellBridge().runCommandLine("retry_workspace"),
           },
-          {
+          quiet: {
             label: "場所を探す…",
-            run: () =>
-              void chooseWorkspaceFolder().then((path) => {
-                if (path)
-                  void dispatch({
-                    type: "locate_workspace",
-                    workspaceId: workspace.id,
-                    path,
-                  });
-              }),
+            run: () => void shellBridge().runCommandLine("locate_workspace"),
           },
-          {
-            // Main's one close, the same one the Sidebar's button asks for.
-            // This used to dispatch the raw lifecycle intent, which went around
-            // the worktree rule entirely — so closing an unavailable worktree
-            // from the Sidebar deleted the folder and closing the same
-            // workspace from this pane did not.
-            label: "閉じる",
-            run: () => {
-              closeWorkspace(workspace.id);
-            },
-          },
-        ] as const)
+        }
       : undefined;
 
   let surfaceState: string;
@@ -141,7 +132,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
   // itself, and `aria-live` on it would narrate every frame of output.
   let announce = true;
 
-  if (snapshot.readiness !== "ready") {
+  if (view.readiness !== "ready") {
     surfaceState = "loading";
     body = <Waiting label="接続中…" />;
   } else if (layout.kind === "unavailable") {
@@ -175,7 +166,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
       <section
         className="surface"
         aria-label="表示領域"
-        aria-busy={snapshot.readiness !== "ready" ? "true" : undefined}
+        aria-busy={view.readiness !== "ready" ? "true" : undefined}
         aria-live={announce ? "polite" : undefined}
         data-surface-key={editorKey}
         data-surface-state={surfaceState}

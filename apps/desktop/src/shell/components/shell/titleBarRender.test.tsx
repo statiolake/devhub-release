@@ -12,19 +12,28 @@
  * what it does.
  */
 
-import { displayKeys } from "../../../model/keyNotation";
+import { nameWithKeys } from "../../../model/keybindings";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppAppearance, AppSnapshot } from "../../../ipc/appShell";
 import type { ShellPageBridge } from "../../../ipc/contract";
 import { ShellPageProvider } from "../../ShellPageContext";
+import { modelCommitted } from "../../model/modelFixture";
 import { bellAnchor, notificationsTitle, TitleBar } from "./TitleBar";
 import {
   ON_SCRATCH,
   SCRATCH_ID,
   scratchWorkspace,
 } from "../sidebar/scratchFixture";
+
+/** The bindings in effect as main says them: one rebound from the default. */
+const KEYS = {
+  toggle_sidebar: ["⌘Q S"],
+  navigate_back: ["⌘Q ,"],
+  navigate_forward: ["⌘Q ."],
+  open_notification_history: ["⌘Q ⌘M"],
+};
 
 const SNAPSHOT = {
   schemaVersion: 1,
@@ -34,6 +43,7 @@ const SNAPSHOT = {
   sidebar: { width: 248, collapsed: false },
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [scratchWorkspace()],
+  keysByLine: KEYS,
 } as unknown as AppSnapshot;
 
 const APPEARANCE = {
@@ -52,6 +62,7 @@ function mount(
 ) {
   let publishTitle: (title: string) => void = () => undefined;
   const onDispatch = vi.fn();
+  const runCommandLine = vi.fn(async () => null);
 
   const client = {
     getSnapshot: async () => SNAPSHOT,
@@ -71,6 +82,7 @@ function mount(
     onWorkspacePicker: () => () => undefined,
     getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
     onRepositoryStatus: () => () => undefined,
+    runCommandLine,
   } as unknown as ShellPageBridge;
 
   // The bridge is what a page has, so the fake is installed the way the
@@ -91,11 +103,20 @@ function mount(
 
   return {
     onDispatch,
-    rename: (title: string) =>
+    runCommandLine,
+    rename: async (title: string) => {
       act(() => {
         publishTitle(title);
-      }),
+      });
+      await modelCommitted();
+    },
   };
+}
+
+/** Main's answers in, and the Model's frame that commits them drawn. */
+async function answered(): Promise<void> {
+  await act(async () => undefined);
+  await modelCommitted();
 }
 
 const button = () =>
@@ -113,10 +134,10 @@ describe("the title bar DevHub draws", () => {
     // The name main composed, read over the wire. Nothing here builds one: a
     // second composition is a bar that can disagree with Mission Control about
     // what this window is.
-    await act(async () => undefined);
+    await answered();
     expect(name()).toHaveTextContent("index.ts — devhub — DevHub");
 
-    bar.rename("Reviewing the diff — devhub — DevHub");
+    await bar.rename("Reviewing the diff — devhub — DevHub");
     expect(name()).toHaveTextContent("Reviewing the diff — devhub — DevHub");
   });
 
@@ -125,8 +146,8 @@ describe("the title bar DevHub draws", () => {
     // Control); a tooltip here would need the pointer, and the band under it
     // would stop moving the window.
     const bar = mount(false);
-    await act(async () => undefined);
-    bar.rename("Running: pnpm exec vitest run — devhub — DevHub");
+    await answered();
+    await bar.rename("Running: pnpm exec vitest run — devhub — DevHub");
     expect(name()).not.toHaveAttribute("title");
     expect(name()).not.toHaveAttribute("data-cut");
     expect(name()).toHaveTextContent(
@@ -139,12 +160,12 @@ describe("the title bar DevHub draws", () => {
     // reads as a window that changed, and it did not.
     mount(false);
     expect(name()).toHaveTextContent("");
-    await act(async () => undefined);
+    await answered();
   });
 
   it("reaches `toggle_sidebar` — the chord's own command — and nothing else", async () => {
     const bar = mount(false);
-    await act(async () => undefined);
+    await answered();
     act(() => {
       button().click();
     });
@@ -153,40 +174,46 @@ describe("the title bar DevHub draws", () => {
 
   it("reports which way the Sidebar is", async () => {
     const expanded = mount(false);
-    await act(async () => undefined);
+    await answered();
     expect(button()).toHaveAttribute("aria-pressed", "true");
     expect(button()).toHaveAttribute(
       "title",
-      displayKeys("サイドバーの表示切替 (Cmd+Q B)"),
+      nameWithKeys("サイドバーの表示切替", ["toggle_sidebar"], KEYS),
     );
-    expanded.rename("x");
+    await expanded.rename("x");
     cleanup();
 
     mount(true);
-    await act(async () => undefined);
+    await answered();
     expect(button()).toHaveAttribute("aria-pressed", "false");
   });
 
   it("draws Back and Forward, disabled with nowhere to go", async () => {
     // Disabled, not hidden: the bar does not reflow as history fills.
     mount(false);
-    await act(async () => undefined);
+    await answered();
     expect(back()).toBeDisabled();
     expect(forward()).toBeDisabled();
-    expect(back()).toHaveAttribute("title", displayKeys("戻る (Cmd+[)"));
-    expect(forward()).toHaveAttribute("title", displayKeys("進む (Cmd+])"));
+    expect(back()).toHaveAttribute(
+      "title",
+      nameWithKeys("戻る", ["navigate_back"], KEYS),
+    );
+    expect(forward()).toHaveAttribute(
+      "title",
+      nameWithKeys("進む", ["navigate_forward"], KEYS),
+    );
   });
 
   it("enables each arrow by the model's own answer, separately", async () => {
     mount(false, { back: true, forward: false });
-    await act(async () => undefined);
+    await answered();
     expect(back()).toBeEnabled();
     expect(forward()).toBeDisabled();
   });
 
   it("reaches `navigate_history` in the direction pressed", async () => {
     const bar = mount(false, { back: true, forward: true });
-    await act(async () => undefined);
+    await answered();
     act(() => {
       back().click();
       forward().click();
@@ -199,7 +226,7 @@ describe("the title bar DevHub draws", () => {
 
   it("dispatches nothing from a disabled arrow", async () => {
     const bar = mount(false);
-    await act(async () => undefined);
+    await answered();
     act(() => {
       back().click();
     });
@@ -208,33 +235,31 @@ describe("the title bar DevHub draws", () => {
 
   it("reports Keep awake and flips it from either state", async () => {
     const off = mount(false, undefined, false);
-    await act(async () => undefined);
+    await answered();
     expect(keepAwake()).toHaveAttribute("aria-pressed", "false");
     act(() => {
       keepAwake().click();
     });
-    expect(off.onDispatch.mock.calls).toEqual([
-      [{ type: "keep_awake", on: true }],
-    ]);
+    // The command, which reads the state it flips.
+    expect(off.runCommandLine.mock.calls).toEqual([["toggle_keep_awake"]]);
+    expect(off.onDispatch).not.toHaveBeenCalled();
     cleanup();
 
     const on = mount(false, undefined, true);
-    await act(async () => undefined);
+    await answered();
     expect(keepAwake()).toHaveAttribute("aria-pressed", "true");
     act(() => {
       keepAwake().click();
     });
-    expect(on.onDispatch.mock.calls).toEqual([
-      [{ type: "keep_awake", on: false }],
-    ]);
+    expect(on.runCommandLine.mock.calls).toEqual([["toggle_keep_awake"]]);
   });
 
   it("shows the unseen notifications on the bell, and opens the history", async () => {
     const quiet = mount(false);
-    await act(async () => undefined);
+    await answered();
     const bell = () => screen.getByRole("button", { name: /^通知履歴/ });
     expect(bell()).not.toHaveAttribute("data-unread");
-    expect(bell()).toHaveAccessibleName(notificationsTitle(0));
+    expect(bell()).toHaveAccessibleName(notificationsTitle(0, KEYS));
     act(() => {
       bell().click();
     });
@@ -244,10 +269,12 @@ describe("the title bar DevHub draws", () => {
     cleanup();
 
     mount(false, undefined, false, 3);
-    await act(async () => undefined);
+    await answered();
     expect(bell()).toHaveAttribute("data-unread");
     expect(bell()).toHaveTextContent("3");
-    expect(bell()).toHaveAccessibleName(`${notificationsTitle(0)}: 未読 3 件`);
+    expect(bell()).toHaveAccessibleName(
+      `${notificationsTitle(0, KEYS)}: 未読 3 件`,
+    );
   });
 
   /**
@@ -273,7 +300,7 @@ describe("the title bar DevHub draws", () => {
       );
     try {
       mount(false);
-      await act(async () => undefined);
+      await answered();
       expect(bellAnchor()).toEqual({
         anchor: { x: 900, y: 6, width: 28, height: 26 },
       });

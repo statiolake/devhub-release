@@ -30,6 +30,7 @@ import type {
 	PromptCache,
 	QuestionAsk,
 	SessionRuns,
+	TurnOutcome,
 } from "../../model/conversation.js";
 
 import { AgentActivityReader } from "../agent/activity.js";
@@ -241,6 +242,13 @@ export interface AgentWiringOptions {
 	 */
 	readonly sessionContext?: (agentId: AgentId) => string | undefined;
 	/**
+	 * The CLI session DevHub has on record for `agentId` (the session-meta
+	 * keeper's, else its task's record: what a task's resume goes on with).
+	 * Restart Session of a terminal Agent whose CLI has exited goes on with
+	 * it. Absent or undefined: none recorded.
+	 */
+	readonly recordedSession?: (agentId: AgentId) => string | undefined;
+	/**
 	 * What a listing of earlier sessions knows beyond the CLI's store: the
 	 * repository the folder is in, for its other worktrees' sessions, and the
 	 * names people gave the Agents that ran them. Absent lists the folder's.
@@ -288,6 +296,14 @@ export interface AgentWiringOptions {
 	 */
 	readonly startChanged?: (agentId: AgentId, machine: RuntimeId) => void;
 	/**
+	 * What the machine's PTY stream has said (`MachineWatch.heard`): a value
+	 * that moves whenever it says something on the machine changed, and
+	 * none while main hears nothing from it. Without it every round asks.
+	 */
+	readonly ptysHeard?: (machine: RuntimeId) => number | undefined;
+	/** A round listed these PTYs on `machine` (`MachineWatch.listed`). */
+	readonly ptysListed?: (machine: RuntimeId, ids: readonly string[]) => void;
+	/**
 	 * `profile` with its command looked up on `machine`, as a launch runs it
 	 * (`AppController.locateProfile`, the one lookup), refused with
 	 * `ProfileUnavailable` where it is not there. A command already looked up
@@ -324,7 +340,8 @@ export interface AgentWiring {
 	/**
 	 * Restart Session for a terminal Claude or Codex Agent: its CLI started
 	 * again in its own tmux pane, on the session it is in now (found as
-	 * `terminalSession` finds it), with the command, arguments and variables
+	 * `terminalSession` finds it) or, its CLI exited, the one DevHub has on
+	 * record (`recordedSession`), with the command, arguments and variables
 	 * a launch of its profile runs. Refused, saying why, when the session
 	 * cannot be told — never started on a new conversation instead.
 	 */
@@ -534,9 +551,18 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	const conversationOn = (
 		machine: RuntimeId,
 		agentId: AgentId,
-		profile: AgentProfile,
+		/** Its profile when the conversation is made: what fixes its CLI's kind. */
+		opened: AgentProfile,
 		root: string,
 	): ConversationHandle => {
+		/**
+		 * Its profile now, read at each start of its CLI: a switch of profile
+		 * (`restart_agent` with one) is a restart from the profile the model
+		 * holds by then. Another profile is always of the same CLI, so what
+		 * was made for the kind at the start (the adapter) stays right.
+		 */
+		const profileNow = (): AgentProfile =>
+			options.model().agent(agentId)?.profile ?? opened;
 		// Known once the host is opened: on another machine the skill is a
 		// file DevHub writes there, which can be after this conversation is
 		// made. The adapter asks for its instructions when it opens a thread,
@@ -544,6 +570,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		let skill: DevhubSkill | undefined;
 		let prepared = false;
 		const skilledProfile = async () => {
+			const profile = profileNow();
 			// A bare session loads nothing of the project and is given none of
 			// DevHub's additions (`bare.ts`): nothing to trust, nothing added.
 			if (profile.bare) {
@@ -565,7 +592,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			);
 		};
 		const developerInstructions = () => {
-			if (profile.bare) return undefined;
+			if (profileNow().bare) return undefined;
 			const orchestrator = options.orchestratorSkill?.(machine, agentId);
 			return codexGuiInstructions(
 				skill,
@@ -575,7 +602,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			);
 		};
 		const replace: ReplaceHost = (cli, mark, why) =>
-			replaceHost(machine, agentId, profile, root, cli, mark, why);
+			replaceHost(machine, agentId, profileNow(), root, cli, mark, why);
 		/** The host as main opens it: for a conversation run here, or the engine's on another machine. */
 		const mainsHost = () =>
 			openedLater(async () => {
@@ -590,19 +617,23 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					// now gives a key as plain text is refused, and on another
 					// machine each secret's copy there is written again from the
 					// store, so a restart takes a key put in it since.
-					async (session) =>
-						billed(
+					async (session) => {
+						// A start after a switch of profile composes the new one.
+						const profile = profileNow();
+						const now = profile === opened ? skilled : await skilledProfile();
+						return billed(
 							profile,
 							agentId,
 							machine,
 							guiAgentCli(
-								skilled,
+								now,
 								await profileProcess(profile, () =>
 									options.machineRuntime(machine),
 								),
 								session,
 							),
-						),
+						);
+					},
 					replace,
 				);
 			});
@@ -610,9 +641,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		if (existing !== undefined) return existing;
 		const engine = options.engine;
 		if (engine?.available === true) {
-			if (!isGuiAgentKind(profile.kind))
-				throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
-			const kind = profile.kind;
+			if (!isGuiAgentKind(opened.kind))
+				throw new Error(`a ${opened.kind} Agent cannot be a GUI Agent`);
+			const kind = opened.kind;
 			return registry.open(agentId, () =>
 				engine.open(
 					agentId,
@@ -623,40 +654,44 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						clientVersion: options.clientVersion,
 						resumeThreadId:
 							kind === "codex"
-								? codexStructuredArgs(profile.args).resumeThreadId
+								? codexStructuredArgs(opened.args).resumeThreadId
 								: kind === "opencode"
-									? resumedSession(kind, profile.args)
+									? resumedSession(kind, opened.args)
 									: undefined,
 						...(kind === "codex" &&
-						codexStructuredArgs(profile.args).forkThreadId !== undefined
+						codexStructuredArgs(opened.args).forkThreadId !== undefined
 							? {
-									forkThreadId: codexStructuredArgs(profile.args).forkThreadId,
+									forkThreadId: codexStructuredArgs(opened.args).forkThreadId,
 								}
 							: {}),
-						started: claudeStarted(profile.args),
+						started: claudeStarted(opened.args),
 						hostHere: machine === "local",
-						...(profile.bare ? { bare: true } : {}),
+						...(opened.bare ? { bare: true } : {}),
 					},
 					{
 						prepareHost: async () => {
 							await untilStarted(agentId);
-							const skilled = await skilledProfile();
+							await skilledProfile();
 							return {
 								directory: await stateDirectory(machine, agentId),
-								cli: {
-									kind,
-									command: skilled.command,
-									args: [...skilled.args],
-									bare: skilled.bare,
-								},
 								instructions:
 									kind === "codex" ? developerInstructions() : undefined,
+							};
+						},
+						// Asked at each start: a switch of profile is a restart.
+						cli: async () => {
+							const skilled = await skilledProfile();
+							return {
+								kind,
+								command: skilled.command,
+								args: [...skilled.args],
+								bare: skilled.bare,
 							};
 						},
 						replaceHost: replace,
 						processEnv: async () =>
 							(
-								await profileProcess(profile, () =>
+								await profileProcess(profileNow(), () =>
 									options.machineRuntime(machine),
 								)
 							).env,
@@ -686,7 +721,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 								: undefined,
 						launchEnv: (session) =>
 							kind === "claude" && machine === "local"
-								? options.claudeLaunchEnv?.(agentId, profile.id, session)
+								? options.claudeLaunchEnv?.(agentId, profileNow().id, session)
 								: undefined,
 					},
 				),
@@ -696,7 +731,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			localHandle(
 				new AgentConversation(
 					mainsHost(),
-					adapterFor(profile, {
+					adapterFor(opened, {
 						bootId,
 						cwd: root,
 						clientVersion: options.clientVersion,
@@ -1260,6 +1295,47 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	const lastMarkers = new Map<string, string | undefined>();
 
 	/**
+	 * Each machine's last listing, with what its PTY stream had said when it
+	 * was taken (`ptysHeard`), and whether its terminal Agents were still:
+	 * their activity the same as in the listing before it. A round reads the
+	 * kept listing instead of asking tmux while the stream has said nothing
+	 * since and nothing was writing; a terminal Agent that writes is asked
+	 * about every round, as before, until a listing finds it still.
+	 */
+	const keptListings = new Map<
+		RuntimeId,
+		{
+			readonly heard: number | undefined;
+			readonly round: Awaited<ReturnType<typeof sessions.round>>;
+			readonly still: boolean;
+		}
+	>();
+	const keepListing = (
+		machine: RuntimeId,
+		heard: number | undefined,
+		round: Awaited<ReturnType<typeof sessions.round>>,
+		asked: ReadonlyMap<AgentId, { readonly presentation: AgentPresentation }>,
+	) => {
+		const before = keptListings.get(machine)?.round.live;
+		const activityOf = (
+			live: readonly { readonly agentId: string; readonly activity?: string }[],
+			id: string,
+		) => live.find((one) => one.agentId === id)?.activity;
+		const still =
+			before !== undefined &&
+			[...asked].every(
+				([id, about]) =>
+					about.presentation !== "tui" ||
+					activityOf(round.live, id) === activityOf(before, id),
+			);
+		keptListings.set(machine, { heard, round, still });
+		options.ptysListed?.(
+			machine,
+			round.live.map((one) => one.agentId),
+		);
+	};
+
+	/**
 	 * A round's reading of an Agent its machine was not asked about: what it
 	 * read last, and `failure` on its pane.
 	 */
@@ -1557,32 +1633,60 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			// listings would be two moments, and an Agent could be alive in one
 			// and gone in the other.
 			let round: Awaited<ReturnType<typeof sessions.round>>;
+			// What the machine's PTY stream has said since the listing kept
+			// for it, read before anything is asked (as the model is): a
+			// listing taken after this reading is never older than it.
+			const heard = options.ptysHeard?.(machine);
+			const kept = keptListings.get(machine);
 			const roundCancel = new CancellationToken();
-			try {
-				// Not waited on in silence either: a machine that comes to be
-				// held while the round asks it is said as held, now.
-				const race = await untilSignInStands(
-					machine,
-					signInOf,
-					sessions.round(machine, captureIds, roundCancel),
-				);
-				if (race.kind === "held") {
-					roundCancel.cancel();
-					return heldRound(asked, race.signIn);
+			if (
+				kept !== undefined &&
+				heard !== undefined &&
+				kept.heard === heard &&
+				kept.still &&
+				captureIds.length === 0 &&
+				[...asked.keys()].every(
+					(id) =>
+						notStarted.has(id) ||
+						(!sessions.isLaunching(id) &&
+							kept.round.live.some((one) => one.agentId === id)),
+				)
+			) {
+				// Nothing on the machine can have changed since that listing:
+				// the stream says every window added or closed, every program
+				// that ended and every pane that wrote (`machineStream.ts`),
+				// and nothing has; no screen is due; every Agent asked about
+				// was in it. An Agent is never called ended from a kept
+				// listing — one missing from it is asked about. No screen is
+				// read again from it either.
+				round = { live: kept.round.live, screens: new Map() };
+			} else
+				try {
+					// Not waited on in silence either: a machine that comes to be
+					// held while the round asks it is said as held, now.
+					const race = await untilSignInStands(
+						machine,
+						signInOf,
+						sessions.round(machine, captureIds, roundCancel),
+					);
+					if (race.kind === "held") {
+						roundCancel.cancel();
+						return heldRound(asked, race.signIn);
+					}
+					round = race.value;
+					keepListing(machine, heard, round, asked);
+				} catch (failure: unknown) {
+					// A machine that failed the listing fails it for every Agent on
+					// it, and the round says so on the machine. Its GUI Agents' links
+					// are still followed again — the round is their clock — so that
+					// each pane says what keeps it from its host (a sign-in that
+					// stands, a host out of reach), is given up on as any lost link
+					// is, and follows on by itself once the machine answers.
+					for (const [id, about] of asked) {
+						if (about.presentation === "gui") registry.get(id)?.reattach();
+					}
+					throw failure;
 				}
-				round = race.value;
-			} catch (failure: unknown) {
-				// A machine that failed the listing fails it for every Agent on
-				// it, and the round says so on the machine. Its GUI Agents' links
-				// are still followed again — the round is their clock — so that
-				// each pane says what keeps it from its host (a sign-in that
-				// stands, a host out of reach), is given up on as any lost link
-				// is, and follows on by itself once the machine answers.
-				for (const [id, about] of asked) {
-					if (about.presentation === "gui") registry.get(id)?.reattach();
-				}
-				throw failure;
-			}
 			const listed = round.live;
 			const live = new Set(listed.map((one) => one.agentId));
 			const markers = new Map(
@@ -1653,6 +1757,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly question?: QuestionAsk;
 					readonly limitStop?: AgentLimitStop;
 					readonly stop?: AgentStop;
+					readonly lastTurn?: TurnOutcome;
 					readonly failure: AgentFailure | undefined;
 				};
 				let send: (due: DueInjection) => Promise<Delivered>;
@@ -1767,6 +1872,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						? {}
 						: { limitStop: reading.limitStop }),
 					...(reading.stop === undefined ? {} : { stop: reading.stop }),
+					...(reading.lastTurn === undefined
+						? {}
+						: { lastTurn: reading.lastTurn }),
 					runtimeHealth: health,
 					injection: injections.state(id, status, conversationNow),
 					failure: reading.failure,
@@ -1869,7 +1977,18 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		if (agent.presentation !== "tui") {
 			throw new Error(`${agent.displayName} is not a terminal Agent`);
 		}
-		const session = await terminalSessionOf(agentId);
+		// The session its CLI is in, read from the pane while the CLI runs
+		// (it follows `/clear` and `/resume`); once the CLI has exited the
+		// pane has none to read, and the session DevHub has on record is the
+		// one to go on with, as a task's resume does. Neither: refused,
+		// saying what was in the pane.
+		const session = await terminalSessionOf(agentId).catch(
+			(failure: unknown) => {
+				const recorded = options.recordedSession?.(agentId);
+				if (recorded === undefined) throw failure;
+				return recorded;
+			},
+		);
 		const profile = agent.profile;
 		// The launch's own argv with the session it is in now put where a
 		// resumed launch puts one (`withSession`), so a profile's own

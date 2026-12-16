@@ -32,7 +32,6 @@ import { served } from "../shell/shellPageProtocol.js";
 import {
 	CallRefused,
 	runWebCall,
-	WEB_BROWSER_CHANGED,
 	WEB_PUSHES,
 	type WebCallTargets,
 } from "./webCalls.js";
@@ -85,6 +84,7 @@ const FILE_TYPES: Readonly<Record<string, string>> = {
 	".json": "application/json",
 	".svg": "image/svg+xml",
 	".png": "image/png",
+	".webp": "image/webp",
 	".woff2": "font/woff2",
 	".woff": "font/woff",
 	".ttf": "font/ttf",
@@ -192,21 +192,6 @@ interface Stream extends WebConversationClient {
 	readonly secret: string;
 	/** `key`: what a newer push supersedes (`SseWriter`); absent, it must arrive. */
 	send(channel: string, payloadJson: string, key?: string): void;
-}
-
-/**
- * What a push on `WEB_PUSHES` supersedes: its channel, and for a Workspace's
- * own pushes (review, browser) that Workspace.
- */
-export function supersedingKey(channel: string, payload: unknown): string {
-	if (
-		channel === WEB_BROWSER_CHANGED &&
-		typeof payload === "object" &&
-		payload !== null &&
-		"workspaceId" in payload
-	)
-		return `${channel}/${String(payload.workspaceId)}`;
-	return channel;
 }
 
 interface Context {
@@ -466,7 +451,7 @@ export function startWebServer(options: WebServerOptions): Promise<WebServer> {
 		if (!WEB_PUSHES.has(channel)) return;
 		// Made JSON once for every stream; each push on the list is the whole
 		// state of what it names, so a newer one supersedes a waiting one.
-		const key = supersedingKey(channel, payload);
+		const key = channel;
 		latest.set(key, { channel, payload });
 		if (streams.size === 0) return;
 		const json = wireStringify(payload);

@@ -53,13 +53,13 @@ export function findWorkspace<W extends NamedWorkspace>(
   );
   if (prefixed.length === 1) return prefixed[0]!;
   // Spelled as a path: it names that folder, which no Workspace has open.
-  // (`agent new`, `sessions` and `agent resume` take such a folder as it
+  // (`agent new`, `session list` and `agent resume` take such a folder as it
   // is and never get here; this is a command that acts on an open one.)
   if (trimmed.startsWith("/"))
     throw new Error(
-      `no workspace has ${trimmed} open${machine === undefined ? "" : ` on ${machine}`}, and this acts on an open one. Open it first (devhub --tell workspace open ${trimmed}), or run 'devhub --tell workspaces' to see the open ones.`,
+      `no workspace has ${trimmed} open${machine === undefined ? "" : ` on ${machine}`}, and this acts on an open one. Open it first (devhub --tell workspace open ${trimmed}), or run 'devhub --tell workspace list' to see the open ones.`,
     );
   throw new Error(
-    `no open workspace is called ${JSON.stringify(name)}: it is no workspace's id (or the first four or more characters of one) or name, and not scratch or orchestrator. Run 'devhub --tell workspaces' to see them. A folder's path is accepted too (absolute, ./x, ../x or ~/x): ${JSON.stringify(name)} is not spelled as one.`,
+    `no open workspace is called ${JSON.stringify(name)}: it is no workspace's id (or the first four or more characters of one) or name, and not scratch or orchestrator. Run 'devhub --tell workspace list' to see them. A folder's path is accepted too (absolute, ./x, ../x or ~/x): ${JSON.stringify(name)} is not spelled as one.`,
   );
 }

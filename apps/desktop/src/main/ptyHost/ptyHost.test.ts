@@ -49,6 +49,7 @@ class FakeStream implements HostStream {
 	readonly sized: { id: string; size: PtySize }[] = [];
 	readonly watched: string[] = [];
 	stopped = false;
+	readonly started = Promise.resolve();
 	readonly #watches = new Map<string, ((event: PtyEvent) => void)[]>();
 	constructor(
 		readonly launch: PtyLaunch,

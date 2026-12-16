@@ -364,6 +364,7 @@ function wired(now: () => number = Date.now) {
 			},
 			{
 				prepareHost: () => Promise.reject(new Error("not on this machine")),
+				cli: () => Promise.reject(new Error("not on this machine")),
 				replaceHost: () => Promise.reject(new Error("not on this machine")),
 				processEnv: () => Promise.reject(new Error("not on this machine")),
 				host: () => hostNow(),
@@ -388,13 +389,17 @@ function wired(now: () => number = Date.now) {
 
 describe("a conversation in the engine", () => {
 	it("follows main's host and tells main its facts, not its transcript", async () => {
-		const { open, engines } = wired();
+		const { client, open, engines } = wired();
+		const named: [AgentId, string][] = [];
+		client.onSession((agentId, session) => named.push([agentId, session]));
 		const conversation = open();
 		expect(conversation.facts().observation.status).not.toBe("idle");
 		await settle();
 		expect(conversation.facts().sessionId).toBe(
 			"00000000-0000-4000-8000-000000000001",
 		);
+		// The session its CLI named, told once though its facts changed more.
+		expect(named).toEqual([[AGENT, "00000000-0000-4000-8000-000000000001"]]);
 		expect(conversation.facts().observation).toMatchObject({
 			status: "idle",
 			failure: undefined,
@@ -561,6 +566,8 @@ describe("an engine that ends", () => {
 		client.onRestarted(() => {
 			restarted += 1;
 		});
+		const named: string[] = [];
+		client.onSession((_agentId, session) => named.push(session));
 		const conversation = open();
 		await settle();
 		const held = conversation.snapshot();
@@ -586,6 +593,8 @@ describe("an engine that ends", () => {
 		expect(transcript.session.sessionId).toBe(
 			"00000000-0000-4000-8000-000000000001",
 		);
+		// Replayed to the session it had: not told of it again.
+		expect(named).toEqual(["00000000-0000-4000-8000-000000000001"]);
 	});
 
 	it("has main keep the held messages, and holds them again when it is started again", async () => {
@@ -675,33 +684,57 @@ describe("the CLI an engine's host starts", () => {
 	it("is made from main's answer about its environment at each start", async () => {
 		const asked: string[] = [];
 		let env = { A: "1" };
-		const cliOn = engineCliOn(codex, (question) => {
+		const cliOn = engineCliOn((question) => {
 			asked.push(question.kind);
-			return Promise.resolve(question.kind === "process-env" ? env : null);
+			return Promise.resolve(
+				question.kind === "cli"
+					? codex
+					: question.kind === "process-env"
+						? env
+						: null,
+			);
 		});
 		expect((await cliOn([])).env).toEqual({ A: "1" });
 		env = { A: "2" };
 		expect((await cliOn([])).env).toEqual({ A: "2" });
-		expect(asked).toEqual(["process-env", "process-env"]);
+		expect(asked).toEqual(["cli", "process-env", "cli", "process-env"]);
+	});
+
+	it("is made from the profile main says the Agent has at each start: a switch of profile is a restart", async () => {
+		let cli: { kind: "codex"; command: string; args: string[] } = {
+			...codex,
+			args: [],
+		};
+		const cliOn = engineCliOn((question) =>
+			Promise.resolve(
+				question.kind === "cli"
+					? cli
+					: question.kind === "process-env"
+						? {}
+						: null,
+			),
+		);
+		expect((await cliOn([])).file).toBe("codex");
+		cli = { kind: "codex", command: "codex-work", args: [] };
+		expect((await cliOn([])).file).toBe("codex-work");
 	});
 
 	it("is not made when main refuses its environment, and the refusal is what the start fails with", async () => {
 		const asked: string[] = [];
-		const cliOn = engineCliOn(
-			{ kind: "claude", command: "claude", args: [] },
-			(question) => {
-				asked.push(question.kind);
-				return question.kind === "process-env"
+		const cliOn = engineCliOn((question) => {
+			asked.push(question.kind);
+			return question.kind === "cli"
+				? Promise.resolve({ kind: "claude", command: "claude", args: [] })
+				: question.kind === "process-env"
 					? Promise.reject(
 							new Error("The profile Claude gives a key as plain text"),
 						)
 					: Promise.resolve(null);
-			},
-		);
+		});
 		await expect(cliOn([])).rejects.toThrow(
 			"The profile Claude gives a key as plain text",
 		);
 		// Nothing after it is asked: no account, no backend, no CLI.
-		expect(asked).toEqual(["process-env"]);
+		expect(asked).toEqual(["cli", "process-env"]);
 	});
 });

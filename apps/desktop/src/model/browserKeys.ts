@@ -12,7 +12,11 @@
  * Back on one).
  */
 
-import { hostKeyPlatform, type KeyPlatform } from "./keyNotation.js";
+import {
+  displayKeys,
+  hostKeyPlatform,
+  type KeyPlatform,
+} from "./keyNotation.js";
 
 export type BrowserKey =
   | "address"
@@ -114,22 +118,20 @@ export function browserKeyOf(
   return undefined;
 }
 
-const KEY_NAMES: Readonly<Record<string, string>> = {
-  arrowleft: "Left",
-  arrowright: "Right",
-};
-
-/** The key a person presses for it here, as a tooltip names it: `Cmd+[`, `Alt+Left`, `Ctrl+Shift+C`. */
+/**
+ * The key a person presses for it here, written as every key DevHub shows
+ * is (`displayKeys`): `⌘[`, `⇧⌘O` on the Mac; `Alt+←`, `Ctrl+Shift+C` off it.
+ */
 export function browserKeyHint(
   key: BrowserKey,
   platform: KeyPlatform = hostKeyPlatform(),
 ): string {
   const stroke = STROKES[key][platform][0]!;
-  return [
-    ...(stroke.control === true ? ["Ctrl"] : []),
-    ...(stroke.alt === true ? [platform === "mac" ? "Option" : "Alt"] : []),
-    ...(stroke.shift === true ? ["Shift"] : []),
-    ...(stroke.meta === true ? [platform === "mac" ? "Cmd" : "Super"] : []),
-    KEY_NAMES[stroke.key] ?? stroke.key.toUpperCase(),
-  ].join("+");
+  const modifiers = [
+    ...(stroke.control === true ? ["C"] : []),
+    ...(stroke.alt === true ? ["A"] : []),
+    ...(stroke.shift === true ? ["S"] : []),
+    ...(stroke.meta === true ? ["D"] : []),
+  ];
+  return displayKeys(`<${[...modifiers, stroke.key].join("-")}>`, platform);
 }

@@ -15,6 +15,10 @@
  *   command output, the permission prompt's command;
  * - paths and URLs drawn as text or links.
  *
+ * Inside code it is turned on again, both as the root does, only by a rule
+ * that sets the UI face (`--font-ui`) back: a title in a menu of code reads
+ * as the UI's text does.
+ *
  * Whether the spacing is actually drawn is `autospace.test.ts`'s, in
  * DevHub's Electron.
  */
@@ -58,6 +62,8 @@ const TYPESETTING =
   /text-autospace:\s*normal;[\s\S]*text-spacing-trim:\s*trim-start;/;
 const OFF =
   /text-autospace:\s*no-autospace;[\s\S]*text-spacing-trim:\s*space-all;/;
+// The UI face, set back inside code.
+const UI_FACE = /font-family:\s*var\(--font-ui\)/;
 const INHERITED =
   /text-autospace:\s*inherit;[\s\S]*text-spacing-trim:\s*inherit;/;
 
@@ -132,7 +138,7 @@ describe("text spacing", () => {
     expect(ruleFor(read("shell/styles/macos.css"), ".mac-path")).toMatch(OFF);
   });
 
-  it("is turned on nowhere but the roots", () => {
+  it("is turned on nowhere but the roots, and where the UI face is set back inside code", () => {
     for (const path of stylesheets(SRC)) {
       for (const rule of rules(readFileSync(path, "utf8"))) {
         if (
@@ -141,14 +147,14 @@ describe("text spacing", () => {
           )
         )
           continue;
-        expect(
-          ROOTS.some(
-            ({ file, selector }) =>
-              path.endsWith(join(...file.split("/"))) &&
-              rule.selector === selector,
-          ),
-          `${path}: ${rule.selector}`,
-        ).toBe(true);
+        const root = ROOTS.some(
+          ({ file, selector }) =>
+            path.endsWith(join(...file.split("/"))) &&
+            rule.selector === selector,
+        );
+        if (root) continue;
+        expect(rule.body, `${path}: ${rule.selector}`).toMatch(UI_FACE);
+        expect(rule.body, `${path}: ${rule.selector}`).toMatch(TYPESETTING);
       }
     }
   });

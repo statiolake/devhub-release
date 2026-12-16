@@ -48,6 +48,8 @@ import {
 	carryClaudeSession,
 	claudeProjectName,
 	claudeSessionPresent,
+	sessionPresent,
+	codexThreadFolders,
 	codexImportedThreads,
 	importedThreadIds,
 	placeSessions,
@@ -1274,11 +1276,11 @@ function drawnAsSync(run: () => unknown) {
 }
 
 function fakeRuntime(home: string): Runtime {
+	const machine = { PATH: process.env["PATH"] ?? "/usr/bin:/bin" };
 	const runtime: Partial<Runtime> = {
 		where: "",
 		home: () => Promise.resolve(home),
-		environment: () =>
-			Promise.resolve({ PATH: process.env["PATH"] ?? "/usr/bin:/bin" }),
+		environment: () => Promise.resolve(machine),
 		realpath: (path) => Promise.resolve(path),
 		readTextFile: async (path) => {
 			try {
@@ -1297,7 +1299,9 @@ function fakeRuntime(home: string): Runtime {
 				let unread: Error | undefined;
 				// `stdio` is spawn's, which execFile passes on.
 				const options = {
-					env: request.env as NodeJS.ProcessEnv,
+					// As a runtime does (`ExecRequest.env`): none named is the
+					// machine's own.
+					env: (request.env ?? machine) as NodeJS.ProcessEnv,
 					encoding: "buffer" as const,
 					stdio: [
 						request.stdin === undefined ? "ignore" : "pipe",
@@ -1349,7 +1353,6 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		],
 		siblingPrefix: "/work/widget_",
 		removed: [],
-		branches: new Set(["main", "topic", "old"]),
 	};
 
 	async function claudeSession(
@@ -1375,7 +1378,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		await touch(join(project, `${id}.jsonl`), seconds);
 	}
 
-	it("says of a removed worktree's session that it cannot be made again once its branch is gone, or when it recorded none", async () => {
+	it("offers a removed worktree's session whatever became of its branch: the resume makes the worktree again", async () => {
 		await claudeSession("/work/widget_gone", "kept", "Kept", 3_000, "old");
 		await claudeSession("/work/widget_lost", "lost", "Lost", 2_000, "deleted");
 		await claudeSession("/work/widget_bare", "bare", "Bare", 1_000);
@@ -1392,21 +1395,9 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			["kept", { root: "/work/widget_gone", branch: "old", present: false }],
 			[
 				"lost",
-				{
-					root: "/work/widget_lost",
-					branch: "deleted",
-					present: false,
-					lost: "branch_gone",
-				},
+				{ root: "/work/widget_lost", branch: "deleted", present: false },
 			],
-			[
-				"bare",
-				{
-					root: "/work/widget_bare",
-					present: false,
-					lost: "branch_unrecorded",
-				},
-			],
+			["bare", { root: "/work/widget_bare", present: false }],
 		]);
 	});
 
@@ -1438,15 +1429,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		expect(sessions.map((one) => [one.id, one.worktree])).toEqual([
 			["named", { root: "/work/named", branch: "old", present: false }],
 			["inner", { root: "/work/named", branch: "old", present: false }],
-			[
-				"dropped",
-				{
-					root: "/work/dropped",
-					branch: "deleted",
-					present: false,
-					lost: "branch_gone",
-				},
-			],
+			["dropped", { root: "/work/dropped", branch: "deleted", present: false }],
 		]);
 	});
 
@@ -1471,6 +1454,81 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		expect(
 			await claudeSessionPresent(runtime, CLAUDE, "/work/widget_gone", "x"),
 		).toBe(false);
+	});
+
+	it("asks the CLI by the id, so a session older than any listing shows is still there (#317)", async () => {
+		// More sessions than a listing offers: the oldest is not listed, and
+		// Claude still keeps it.
+		for (let at = 0; at <= 50; at += 1)
+			await claudeSession("/work/widget", `s${String(at)}`, "S", 1_000 + at);
+		const runtime: Runtime = {
+			...fakeRuntime(dir),
+			stat: async (path) =>
+				await stat(path).then(
+					(found) => (found.isFile() ? "file" : "directory"),
+					() => "absent" as const,
+				),
+		};
+		const listed = await listPastSessions(runtime, CLAUDE, "/work/widget");
+		expect(listed.map((one) => one.id)).not.toContain("s0");
+		expect(await sessionPresent(runtime, CLAUDE, "/work/widget", "s0")).toBe(
+			true,
+		);
+		expect(await sessionPresent(runtime, CLAUDE, "/work/widget", "never")).toBe(
+			false,
+		);
+		// Codex: a rollout named for the thread, live or archived.
+		const day = join(dir, ".codex", "sessions", "2026", "01", "02");
+		await mkdir(day, { recursive: true });
+		await writeFile(
+			join(day, "rollout-2026-01-02T03-04-05-t-live.jsonl"),
+			"{}\n",
+		);
+		const archived = join(dir, ".codex", "archived_sessions");
+		await mkdir(archived, { recursive: true });
+		await writeFile(
+			join(archived, "rollout-2026-01-01T03-04-05-t-old.jsonl"),
+			"{}\n",
+		);
+		expect(await sessionPresent(runtime, CODEX, "/work/widget", "t-live")).toBe(
+			true,
+		);
+		expect(await sessionPresent(runtime, CODEX, "/work/widget", "t-old")).toBe(
+			true,
+		);
+		expect(await sessionPresent(runtime, CODEX, "/work/widget", "t-gone")).toBe(
+			false,
+		);
+		// A thread id Codex makes (a UUIDv7) names the day it started: only
+		// that day's folder, the days beside it and the archive are listed.
+		const v7 = "01936f2a-1c00-7abc-8def-0123456789ab";
+		expect(codexThreadFolders(v7)).toEqual([
+			"sessions/2024/11/27",
+			"sessions/2024/11/26",
+			"sessions/2024/11/28",
+			"archived_sessions",
+		]);
+		expect(codexThreadFolders("t-live")).toEqual([
+			"sessions/*/*/*",
+			"archived_sessions",
+		]);
+		// Written the next day in the machine's own time.
+		const local = join(dir, ".codex", "sessions", "2024", "11", "28");
+		await mkdir(local, { recursive: true });
+		await writeFile(
+			join(local, `rollout-2024-11-28T04-47-30-${v7}.jsonl`),
+			"{}\n",
+		);
+		expect(await sessionPresent(runtime, CODEX, "/work/widget", v7)).toBe(true);
+		// Elsewhere in the tree is not where Codex writes it: not looked for.
+		const stray = "01936f2a-1c00-7abc-8def-0123456789ac";
+		await writeFile(
+			join(day, `rollout-2026-01-02T03-04-05-${stray}.jsonl`),
+			"{}\n",
+		);
+		expect(await sessionPresent(runtime, CODEX, "/work/widget", stray)).toBe(
+			false,
+		);
 	});
 
 	it("lists Claude's sessions of every worktree, a removed one's included, each saying which, and named by their Agents", async () => {
@@ -1587,15 +1645,7 @@ done
 			sessions.map((each) => [each.id, each.resumableHere, each.worktree]),
 		).toEqual([
 			["t-here", true, undefined],
-			[
-				"t-gone",
-				false,
-				{
-					root: "/work/widget_gone",
-					present: false,
-					lost: "branch_unrecorded",
-				},
-			],
+			["t-gone", false, { root: "/work/widget_gone", present: false }],
 			[
 				"t-topic",
 				false,

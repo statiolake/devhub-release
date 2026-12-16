@@ -1,6 +1,7 @@
 import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { SAVING_FORK_CAP } from "./mode.js";
-import { answerAbout } from "./events.js";
+import { answerAbout, answeredNext } from "./events.js";
+import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { guiAgentCli } from "../agent/conversation/hostCommand.js";
@@ -16,15 +17,12 @@ import {
 	NoRouterSession,
 	SESSION_INIT_TRIES,
 	forkActivity,
-	ROUTER_FLAG,
-	SUMMARY_BATCH,
 	forkArgs,
 	forkMessage,
 	forkSubject,
 	handledWhileQueued,
 	forksSession,
 	PurposesExhausted,
-	routerSummaryMessage,
 	summaryLine,
 	type ForkAgentNow,
 	type ForkDelivery,
@@ -56,6 +54,11 @@ function raiseShown(
 }
 
 const ORCH = "orch-0000";
+/** The heading over the master's words in the main leader's copy of an answer, as a pattern. */
+const LEADER_WORDS_HEAD = INJECTED_TEXTS.answered_words.text.replace(
+	/[.*+?^${}()|[\]\\]/gu,
+	"\\$&",
+);
 const WORKER = "a1b2c3d4-0000-4000-8000-000000000000";
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const tick = async () => {
@@ -367,17 +370,16 @@ describe("the words", () => {
 		expect(forkSubject([needs(3), needs(4)]).label).toBe("イベント 2 件の対応");
 	});
 
-	it("put the person's words first, then DevHub's note and the pending summaries", async () => {
+	it("put the person's words first, then DevHub's note — nothing of the other forks", async () => {
 		const text = forkMessage(
 			{ texts: ["!12 「承認する」"], events: [answered(12, 7, "承認する")] },
 			ORCH,
-			["[リーダー] !11: 担当に渡した"],
 		);
-		expect(text.startsWith("!12 「承認する」\n\n(fork。")).toBe(true);
-		expect(text).toContain(`メインリーダーは ${ORCH}`);
-		// How a fork ends is the charter's, which it inherits.
-		expect(text).not.toContain(ROUTER_FLAG);
-		expect(text.endsWith("[リーダー] !11: 担当に渡した")).toBe(true);
+		expect(text).toBe(`!12 「承認する」\n\n(fork。メインリーダーは ${ORCH})`);
+		// How a fork ends is the charter's, which it inherits; no line asks
+		// the main leader for anything.
+		expect(text).not.toContain("リーダーへ:");
+		expect(text).not.toContain("[リーダー]");
 	});
 
 	it("flatten and cut a summary", async () => {
@@ -386,7 +388,6 @@ describe("the words", () => {
 		);
 		expect(summaryLine("!12", undefined)).toBe("[リーダー] !12: (要約なし)");
 		expect(summaryLine("k", "x".repeat(2000)).length).toBeLessThan(620);
-		expect(routerSummaryMessage(["[リーダー] a: b"]).text).toMatch(/処理済み/u);
 	});
 });
 
@@ -412,7 +413,7 @@ describe("the pool", () => {
 		).toHaveLength(2);
 	});
 
-	it("forks each delivery, closes the row when its turn ends, and keeps the summary for the next fork", async () => {
+	it("forks each delivery, closes the row when its turn ends, and gives its summary to no one: not the router, not the next fork", async () => {
 		const run = pool();
 		expect(run.forks.offer(ORCH, delivery(answered(12, 7, "はい")))).toBe(
 			"fork",
@@ -422,16 +423,12 @@ describe("the pool", () => {
 		expect(run.routed).toEqual([]);
 		await run.finish("fork-1", "%7 の担当に承認を渡した");
 		expect(run.closed).toEqual(["fork-1"]);
-		expect(run.forks.pending).toEqual([
-			"[リーダー] !12: %7 の担当に承認を渡した",
-		]);
-		// Not the router yet: the next fork carries it.
+		// Its summary is the log's, never the router's.
 		expect(run.routed).toEqual([]);
 		run.forks.offer(ORCH, delivery(answered(13, 8, "いいえ")));
 		await tick();
-		expect(run.started[1]!.text).toContain(
-			"[リーダー] !12: %7 の担当に承認を渡した",
-		);
+		expect(run.started[1]!.text).not.toContain("%7 の担当に承認を渡した");
+		expect(run.routed).toEqual([]);
 	});
 
 	it("closes a fork whose turn ended before it was ever seen working, once nothing is left to send it (F7)", async () => {
@@ -448,7 +445,7 @@ describe("the pool", () => {
 		run.forks.observe([{ id: "fork-1", status: "idle" }]);
 		await tick();
 		expect(run.closed).toEqual(["fork-1"]);
-		expect(run.forks.pending).toEqual(["[リーダー] !12: 渡した"]);
+		expect(run.routed).toEqual([]);
 		expect(
 			run.forks
 				.list()
@@ -471,7 +468,6 @@ describe("the pool", () => {
 			await tick();
 		}
 		expect(run.closed).toEqual([]);
-		expect(run.forks.pending).toEqual([]);
 		expect(run.forks.leaderTurnIds()).toEqual(["fork-1"]);
 		// It runs its turn, then ends it: closed with what it said.
 		run.forks.observe([{ id: "fork-1", status: "working" }]);
@@ -480,7 +476,7 @@ describe("the pool", () => {
 		run.forks.observe([{ id: "fork-1", status: "idle" }]);
 		await tick();
 		expect(run.closed).toEqual(["fork-1"]);
-		expect(run.forks.pending).toEqual(["[リーダー] !12: 渡した"]);
+		expect(run.routed).toEqual([]);
 	});
 
 	it("fails a fork that never runs its turn, loudly: held for the person, never closed as done with no summary", async () => {
@@ -500,7 +496,6 @@ describe("the pool", () => {
 		expect(failed).toEqual([
 			expect.stringContaining("no turn on its delivery ended"),
 		]);
-		expect(run.forks.pending).toEqual([]);
 		expect(
 			run.forks.list().find((one) => one.agentId === "fork-1"),
 		).toMatchObject({ state: "failed" });
@@ -519,7 +514,6 @@ describe("the pool", () => {
 		await tick();
 		await run.finish("fork-1", undefined);
 		expect(run.closed).toEqual(["fork-1"]);
-		expect(run.forks.pending).toEqual([]);
 		expect(run.routed).toEqual([]);
 	});
 
@@ -542,52 +536,23 @@ describe("the pool", () => {
 		expect(run.started).toHaveLength(2);
 	});
 
-	it("tells the router the summaries once SUMMARY_BATCH gather, or one asks for it — never on a clock", async () => {
+	it("tells the router none of the summaries — however many gather, one that asks for it, or a turn of its own", async () => {
 		const run = pool();
-		for (let n = 1; n <= SUMMARY_BATCH; n++) {
+		for (let n = 1; n <= 9; n++) {
 			run.forks.offer(ORCH, delivery(answered(n, n, "はい")));
 			await tick();
-			await run.finish(`fork-${String(n)}`, `done ${String(n)}`);
+			await run.finish(
+				`fork-${String(n)}`,
+				n === 9
+					? "記録した\nリーダーへ: 以後の PR は draft で"
+					: `done ${String(n)}`,
+			);
 		}
-		expect(run.routed).toHaveLength(1);
-		expect(run.routed[0]!.split("\n")).toHaveLength(SUMMARY_BATCH + 1);
-		expect(run.forks.pending).toEqual([]);
-		// Written as the summaries, which the main leader's pane can hide by
-		// it (project-items#130), not as DevHub's events.
-		expect(run.routedOrigins).toEqual(["fork-summary"]);
-
-		run.forks.offer(ORCH, delivery(answered(50, 50, "方針変更")));
-		await tick();
-		await run.finish(
-			`fork-${String(SUMMARY_BATCH + 1)}`,
-			`記録した\n${ROUTER_FLAG} 以後の PR は draft で`,
-		);
-		expect(run.routed).toHaveLength(2);
-
-		run.forks.offer(ORCH, delivery(answered(51, 51, "はい")));
-		await tick();
-		await run.finish(`fork-${String(SUMMARY_BATCH + 2)}`, "渡した");
-		expect(run.routed).toHaveLength(2);
+		// The person talks to it: still nothing piggybacks on its turn.
+		run.forks.observe([{ id: ORCH, status: "working" }]);
+		expect(run.routed).toEqual([]);
 		// No quiet timer: nothing wakes the router on a clock.
 		expect(run.timers.filter((one) => one.live)).toEqual([]);
-		expect(run.forks.pending).toEqual(["[リーダー] !51: 渡した"]);
-	});
-
-	it("piggybacks the pending summaries on a turn the router takes of its own", async () => {
-		const run = pool();
-		run.forks.offer(ORCH, delivery(answered(1, 1, "はい")));
-		await tick();
-		await run.finish("fork-1", "渡した");
-		expect(run.routed).toEqual([]);
-		// The router idle: nothing.
-		run.forks.observe([{ id: ORCH, status: "idle" }]);
-		expect(run.routed).toEqual([]);
-		// The person talks to it: the summaries go, right after its turn.
-		run.forks.observe([{ id: ORCH, status: "working" }]);
-		expect(run.routed).toHaveLength(1);
-		expect(run.routed[0]).toContain("[リーダー] !1: 渡した");
-		run.forks.observe([{ id: ORCH, status: "working" }]);
-		expect(run.routed).toHaveLength(1);
 	});
 
 	it("runs at most saving's cap at once, and more when the cap rises", async () => {
@@ -1143,9 +1108,7 @@ describe("what the screen shows", () => {
 			})),
 		);
 		await tick();
-		// Done: off the list at once, as a background task leaves its list;
-		// its summary is the router's.
-		expect(forks.pending).toEqual(["[リーダー] !1: 渡した"]);
+		// Done: off the list at once, as a background task leaves its list.
 		// The one that waited for a slot starts in the freed one, in its place.
 		expect(forks.list().map((one) => one.key)).toEqual(
 			Array.from({ length: FORK_CAP }, (_, at) => `fork-${String(at + 2)}`),
@@ -1589,27 +1552,38 @@ describe("the service with forks", () => {
 		});
 		await run.service.answer(one.id, "承認する");
 		await tick();
-		// The router is only told of it, as of a fork's work.
+		// The router is told the answer as a record, in one message: the
+		// escalation's summary (no screener here: its own title and body,
+		// said so), then the master's words as written.
 		expect(run.sent).toEqual([
-			expect.stringMatching(
-				/\[リーダー\] !1: マスターが答えた \(別のリーダーが処理する。中継は要らない\): 「承認する」$/u,
+			expect.stringContaining(
+				`!${String(one.id)} (%${String(task.id)}) にマスターが答えました。答えは別のリーダーの番が受けて動きます`,
 			),
 		]);
+		expect(run.sent[0]).toMatch(
+			new RegExp(
+				`${LEADER_WORDS_HEAD}\n!${String(one.id)} 「承認する」\n\n`,
+				"u",
+			),
+		);
+		// Last, what the main leader does with the answer (#321).
+		expect(run.sent[0]!.endsWith(answeredNext(one.id))).toBe(true);
+		expect(run.sent[0]).toContain("要約がないため");
+		expect(run.sent[0]).toContain("「本番DB」");
 		expect(run.started).toHaveLength(1);
 		expect(run.started[0]!.label).toBe(`!${String(one.id)} の対応`);
 		expect(
 			run.started[0]!.text.startsWith(`!${String(one.id)} 「承認する」`),
 		).toBe(true);
 		expect(run.service.isFork("fork-1")).toBe(true);
-		// Its turn: working, then idle — the summary is kept for the router.
+		// Its turn: working, then idle — its summary reaches the router not.
+		run.sent.length = 0;
 		run.agents[1] = { ...run.agents[1]!, status: "working" };
 		run.service.observe();
 		run.agents[1] = { ...run.agents[1]!, status: "idle" };
 		run.service.observe();
 		await tick();
-		expect(run.service.forks().pending).toEqual([
-			`[リーダー] !${String(one.id)}: task の担当に渡した`,
-		]);
+		expect(run.sent.join("\n")).not.toContain("task の担当に渡した");
 	});
 
 	it("never binds the router or a fork to a task", async () => {
@@ -1776,8 +1750,12 @@ describe("the service with forks", () => {
 		await run.service.answer(one.id, "承認する");
 		await tick();
 		expect(run.started).toEqual([]);
+		// The main leader carries the answer: it gets it there, once — no
+		// copy besides (statiolake/project-items#314); after the words, as
+		// DevHub's, what it does with them (#321).
 		expect(run.sent).toEqual([
 			`!${String(one.id)} 「承認する」\n${answerAbout({ id: task.id, title: "移行" }, one.id, "本番DB")}`,
+			answeredNext(one.id),
 		]);
 	});
 	describe("external gate checks", () => {
@@ -2218,15 +2196,23 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		});
 		// The person answers while off: their words go at once — to a fork,
 		// which has no session to fork: held, not failed, not dropped. The
-		// router is told of it (a record), and its init goes now, off or
-		// not: a turn of the pool, its skill invoked.
+		// router is told of it (one record: the escalation — no screener
+		// here, its own title and body — then the words), and its init goes
+		// now, off or not: a turn of the pool, its skill invoked.
 		await service.answer(one.id, "承認する");
 		await tick();
 		expect(started).toEqual([]);
 		expect(sent).toEqual([
-			expect.stringContaining("マスターが答えた"),
+			expect.stringMatching(
+				new RegExp(
+					`^!${String(one.id)} \\(%${String(task.id)}\\) にマスターが答えました。[\\s\\S]*\\n!${String(one.id)} 「承認する」\\n\\n`,
+					"u",
+				),
+			),
 			expect.stringMatching(/^\/make-progress \[devhub\.init\]/u),
 		]);
+		// The copy ends with what the main leader does with the answer (#321).
+		expect(sent[0]!.endsWith(answeredNext(one.id))).toBe(true);
 		expect(service.forkList().map((fork) => fork.state)).toEqual([
 			"queued",
 			"working",
@@ -2311,7 +2297,7 @@ describe("what the person and the leaders read names roles (project-items#28)", 
 	it("calls no one by the delivery mechanism or an old name", () => {
 		const texts = [
 			summaryLine("!12", "担当に渡した"),
-			routerSummaryMessage([summaryLine("!12", undefined)]).text,
+			summaryLine("!12", undefined),
 		];
 		for (const text of texts) {
 			expect(text).not.toMatch(/fork|ルーター|処理役|オーケストレーター/u);

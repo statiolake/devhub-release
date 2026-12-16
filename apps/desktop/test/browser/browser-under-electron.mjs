@@ -16,7 +16,8 @@
  *   `requestAnimationFrame` running.
  * - Switched off, Agents are stopped mid-sequence and every tab stays as it
  *   was; switched on, the same refs work.
- * - The person's input takes over; a CDP command waits for the hand-back.
+ * - The take-over hands the browser to the person; a CDP command waits for
+ *   the hand-back.
  * - An incognito tab's cookie never reaches the kept profile.
  * - Playwright's `connectOverCDP` works over the endpoint, a popup with
  *   features keeps its opener (its own window, a tab to Agents), and the CLI
@@ -77,9 +78,7 @@ const { BrowserComments } = await import(
 );
 const { guardIpc } = await import(new URL("../pageIpc.js", OUT).href);
 const { guardWebviews } = await import(new URL("webviews.js", OUT).href);
-const { heldTabs, heldPageCount } = await import(
-  new URL("agentHold.js", OUT).href
-);
+const { heldPageCount } = await import(new URL("agentHold.js", OUT).href);
 const { CHANNELS } = await import(new URL("../../ipc/contract.js", OUT).href);
 const DOCUMENT = pathToFileURL(
   fileURLToPath(new URL("../../../test-browser/page/page.html", OUT)),
@@ -236,6 +235,14 @@ function site() {
       res.end();
       return;
     }
+    if (url.pathname.startsWith("/late-")) {
+      // Commits only once its headers come, 700 ms on: a slow server.
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<title>${url.pathname}</title><p>${url.pathname}`);
+      }, 700);
+      return;
+    }
     if (url.pathname === "/slow") {
       // Committed at its headers; its document stays empty, with no root
       // element, until the body comes.
@@ -329,12 +336,34 @@ async function frontFollows(workspaceId) {
     (own !== undefined
       ? own.pageShown()?.id
       : currentHost?.host.frontTab(workspaceId)) ?? null;
+  // Who operates it: its pane lies the guard over the page (`BrowserPane`).
+  const agentId =
+    front === null
+      ? undefined
+      : own !== undefined
+        ? own.operatorOf(own.tabs().find((tab) => tab.id === front))
+        : currentHost?.operatorOf(workspaceId, front);
+  const actor =
+    agentId === undefined
+      ? null
+      : agentId === caller.agentId
+        ? caller.agentName
+        : agentId;
+  if (actors.get(workspaceId) !== actor) {
+    actors.set(workspaceId, actor);
+    await ui.webContents.executeJavaScript(
+      `window.testOperator(${JSON.stringify(workspaceId)}, ${JSON.stringify(actor)}); 1`,
+    );
+  }
   if (fronts.get(workspaceId) === front) return;
   fronts.set(workspaceId, front);
   await ui.webContents.executeJavaScript(
     `window.testFront(${JSON.stringify(workspaceId)}, ${JSON.stringify(front)}); 1`,
   );
 }
+
+/** Who operates each Workspace's tab in front, as last told to the document. */
+const actors = new Map();
 
 /** The page slot of `workspaceId` on screen at `rect`: its browser's page is seen there. */
 async function showPage(workspaceId, rect) {
@@ -388,10 +417,23 @@ let browsersMade = 0;
 /** The keys every standalone browser gave its chord router, in order. */
 const keysHeard = [];
 
+/**
+ * The pages Agents operate in each standalone browser, as the model keeps
+ * them (`AppModel.touchPage`): a touch until the turn ends (`turnEnded`).
+ */
+const operations = new WeakMap();
+
+/** The Agents' turns in `browser` ended: no page of it is operated. */
+function turnEnded(browser) {
+  operations.get(browser)?.clear();
+  browser.operationsChanged();
+}
+
 function workspaceBrowser(audit, on = true) {
   browsersMade += 1;
   const workspaceId = browsersMade === 1 ? "w1" : `w${String(browsersMade)}`;
   const holder = {};
+  const operated = new Map();
   const browser = new WorkspaceBrowserImpl({
     workspaceId,
     profile: {
@@ -406,7 +448,16 @@ function workspaceBrowser(audit, on = true) {
     audit,
     agentsOn: on,
     changed: () => {
-      if (holder.browser !== undefined) publishGuests(holder.browser);
+      if (holder.browser === undefined) return;
+      // The person has it, or Agents are off: no page is operated
+      // (`BrowserHost.publish`).
+      const state = holder.browser.control.state();
+      if ((state.holder === "person" || state.off) && operated.size > 0) {
+        operated.clear();
+        holder.browser.operationsChanged();
+        return;
+      }
+      publishGuests(holder.browser);
     },
     onScreen: () => slots.has(workspaceId),
     overlay: (part) => {
@@ -421,14 +472,18 @@ function workspaceBrowser(audit, on = true) {
         keysHeard.push({ tab: tab.id, key: input.key, control: input.control });
     },
     history: () => undefined,
-    touched: () => undefined,
-    personInput: () => {
-      browser.control.personInput();
+    touched: (tab, agentId) => {
+      if (operated.get(tab.id) === agentId) return;
+      operated.set(tab.id, agentId);
+      browser.operationsChanged();
     },
+    operator: (tab) => operated.get(tab.id),
+    personInput: () => undefined,
     zoomFor: () => 1,
     zoomStep: () => undefined,
   });
   holder.browser = browser;
+  operations.set(browser, operated);
   standalone.set(workspaceId, browser);
   return browser;
 }
@@ -768,7 +823,7 @@ async function main() {
         "--function",
         "() => 1",
       ]);
-    assert.equal(heldTabs(own.tabs()).size, 2, "both pages held");
+    assert.equal(own.operated().size, 2, "both pages held");
     // A popup with features from the shown page (an OAuth sign-in's shape):
     // its own window over DevHub's, held with its opener.
     await run(agent, [
@@ -790,11 +845,7 @@ async function main() {
     );
     surfaces["the popup"] = popup.contents;
     await popup.contents.executeJavaScript(DRAWN);
-    assert.equal(
-      heldTabs(own.tabs()).size,
-      3,
-      "the popup held with its opener",
-    );
+    assert.equal(own.operated().size, 3, "the popup held with its opener");
     // And the Agent takes it, as it signs in through one: its focus is the
     // attachment's (`DebuggerMux`), which a popup held only through its
     // opener does not have yet.
@@ -829,9 +880,11 @@ async function main() {
             "visible",
             `${state}, ${name}: told it is visible`,
           );
-          assert.equal(
+          // A kept page is hidden until the Agent holds it (rule (b)): the
+          // hold is it told it is visible, and nothing after it is hidden.
+          assert.doesNotMatch(
             one.told,
-            "",
+            /hidden/u,
             `${state}, ${name}: never told it is hidden`,
           );
           assert.equal(
@@ -894,11 +947,12 @@ async function main() {
         );
       }
 
-      // The Agent's hold ends (the Agent went: its driver lets go), in the
-      // hidden window: at once, each page is as the platform has it there,
+      // The Agent's hold ends (its turn ended), in the hidden window: at
+      // once, each page is as the platform has it there,
       // told it is hidden and drawing nothing, its timers throttled.
       agent.dispose();
-      assert.equal(heldTabs(own.tabs()).size, 0, "no page held");
+      turnEnded(own);
+      assert.equal(own.operated().size, 0, "no page held");
       await sleep(300);
       const after = await rates(surfaces);
       console.log(
@@ -990,6 +1044,16 @@ async function main() {
 
   await test("signs in through the CLI's verbs, Playwright MCP's, with stable refs and no waiting of its own", async () => {
     await run(driver, ["navigate", `${base}/login`]);
+    // The road to a picture of a page (#326): loaded, then a PNG the
+    // answer names, for the Agent to read.
+    const loaded = await run(driver, ["wait-for", "--load"]);
+    assert.match(loaded.message, /The page has loaded\./u);
+    const picture = await run(driver, ["take-screenshot", "--full-page"]);
+    assert.ok(existsSync(picture.data.path), "the screenshot is written");
+    assert.match(
+      picture.message,
+      /saved it as .*\.png: read that file to see it\./u,
+    );
     await run(driver, ["wait-for", "--text", "Sign in"]);
     const first = (await run(driver, ["snapshot"])).message;
     assert.match(first, /### Page state\n- Page URL: .*\/login/u);
@@ -1092,6 +1156,11 @@ async function main() {
     await assert.rejects(
       run(driver, ["navigate", "devhub:workspace"]),
       /http\(s\)/u,
+    );
+    // A local file: refused, with how to see it on localhost instead.
+    await assert.rejects(
+      run(driver, ["navigate", "file:///etc/hosts"]),
+      /serve its folder over http .*http:\/\/localhost:8000/u,
     );
     await assert.rejects(
       run(driver, ["navigate", "javascript:alert(1)"]),
@@ -1711,13 +1780,13 @@ async function main() {
     assert.match(snapshot, /Welcome alice/u);
   });
 
-  await test("the person's input takes over; the CLI is refused and a CDP command waits for the hand-back", async () => {
+  await test("the take-over hands the browser to the person; the CLI is refused and a CDP command waits for the hand-back", async () => {
     let release;
     const driving = browser.control.act(
       "click",
       () => new Promise((resolve) => (release = resolve)),
     );
-    browser.control.personInput();
+    browser.control.takeOver();
     release();
     await driving;
     await assert.rejects(run(driver, ["snapshot"]), /took over/u);
@@ -2254,8 +2323,9 @@ async function main() {
       await tab.contents.executeJavaScript("typeof window.draw"),
       "undefined",
     );
-    // Click-through: the person's press goes to the page, under the cursor,
-    // and is a take-over. A real pointer, through X, where there is one.
+    // An operated page takes none of the person's pointer: their press
+    // under the cursor does nothing there and takes nothing over. A real
+    // pointer, through X, where there is one.
     if (process.platform === "linux") {
       shown.setZoom(tab, 1);
       await waitFor("the page drawn at 100%", () =>
@@ -2286,22 +2356,14 @@ async function main() {
         () => !tab.mux.agentInputActive(),
       );
       execFileSync("xdotool", ["click", "1"]);
-      // The page hears the press, and DevHub (from the same input) takes
-      // the browser over: either may come first.
-      await waitFor(
-        "the person's press reached the page and took over",
-        async () =>
-          (await tab.contents.executeJavaScript("window.pressed")) >
-            agentPresses && shown.control.state().holder === "person",
-      ).catch(() => undefined);
+      await sleep(300);
       assert.equal(
         await tab.contents.executeJavaScript("window.pressed"),
-        agentPresses + 1,
-        "the person's press reached the button under the cursor",
+        agentPresses,
+        "the person's press did not reach the page",
       );
-      assert.equal(shown.control.state().holder, "person", "and took over");
-      assert.equal(shown.cursor.current().shown, false, "the cursor went");
-      shown.control.handBack();
+      assert.equal(shown.control.state().holder, "agent", "nor took it over");
+      assert.equal(shown.cursor.current().shown, true, "the cursor stays");
     }
     // Gone at once on a take-over, and when switched off.
     shown.control.takeOver();
@@ -3183,6 +3245,13 @@ async function main() {
    */
   function hostOn(userData, agents = {}) {
     const laid = new Map();
+    // The model's one fact of who operates a tab (`AppModel.touchPage`),
+    // told to the host as the app tells it when it moves.
+    const operators = new Map();
+    const operationsMoved = () =>
+      queueMicrotask(() => {
+        host.operationsChanged();
+      });
     const host = new BrowserHost({
       userData,
       // As the app's: no window, no shell. A host a failed test left behind
@@ -3194,6 +3263,8 @@ async function main() {
           : {
               window: ui,
               contents: ui.webContents,
+              // Told things directly: this test has no turn's outbox.
+              document: ui.webContents,
               pageHost: () => undefined,
               pageHostInstance: (id) => {
                 throw new Error(`no right area ${String(id)} in this test`);
@@ -3214,8 +3285,20 @@ async function main() {
       workspaceExists: () => true,
       agentName: () => "claude 1",
       workspaceOfAgent: (agentId) => agents[agentId],
-      touched: () => undefined,
-      handedOver: () => undefined,
+      touched: (workspaceId, tab, agentId) => {
+        operators.set(`${workspaceId}\n${String(tab)}`, agentId);
+        operationsMoved();
+      },
+      handedOver: (workspaceId) => {
+        for (const key of [...operators.keys()])
+          if (key.startsWith(`${workspaceId}\n`)) operators.delete(key);
+        operationsMoved();
+      },
+      operator: (workspaceId, tab) =>
+        operators.get(`${workspaceId}\n${String(tab)}`),
+      workspaceFolder: (workspaceId) => join(userData, "folders", workspaceId),
+      askPerson: () =>
+        Promise.reject(new Error("nothing in these tests asks the person")),
       failed: (error) => {
         throw error;
       },
@@ -3223,7 +3306,13 @@ async function main() {
     });
     const handlers = new Map();
     host.install((channel, listener) => handlers.set(channel, listener));
-    currentHost = { host, laid, handlers };
+    currentHost = {
+      host,
+      laid,
+      handlers,
+      operatorOf: (workspaceId, tab) =>
+        operators.get(`${workspaceId}\n${String(tab)}`),
+    };
     return { host, laid };
   }
   const loaded = (tab, title) =>
@@ -3596,11 +3685,26 @@ async function main() {
         `${what} at ${String(factor)}`,
         async () => Math.abs((await dpr(tab)) - factor) < 1e-3,
       );
+    // A kept page is not drawn (rule (b)): what is read of a page's frames
+    // is read of a page on screen, each Workspace's tab in front in its own
+    // pane, A's on the left and B's on the right.
+    const LEFT = { x: 0, y: 40, width: 400, height: 560 };
+    const RIGHT = { x: 400, y: 40, width: 400, height: 560 };
+    const seen = async (workspaceId, tab, on = host) => {
+      on.browser(workspaceId).activate(tab.id);
+      await showPage(workspaceId, workspaceId === "wA" ? LEFT : RIGHT);
+      await waitFor(
+        `${workspaceId}'s tab on screen`,
+        async () => (await webviewOf(tab.contents.id))?.seen === true,
+      );
+    };
     // The screen's own ratio under xvfb is 1, so the ratio is the zoom.
     await host.openLink("wA", `${base}/zoom?a`);
     await host.openLink("wB", `${base}/zoom?b`);
     const a = host.browser("wA").activeTab();
     const b = host.browser("wB").activeTab();
+    await seen("wA", a);
+    await seen("wB", b);
     await loaded(a, "Zoom");
     await loaded(b, "Zoom");
     host.zoom("wA", a, "in");
@@ -3623,8 +3727,10 @@ async function main() {
     // frame is drawn at it, in a new tab and after a navigation.
     await host.openLink("wA", `${base}/zoom?a2`);
     const a2 = host.browser("wA").activeTab();
+    await seen("wA", a2);
     await loaded(a2, "Zoom");
     assert.equal(await first(a2), 1.25, "a new tab of A's starts zoomed");
+    await seen("wA", a);
     await a.contents.loadURL(`${base}/zoom?a3`);
     assert.equal(await first(a), 1.25, "a navigation keeps it");
     assert.equal(a.zoom, 1.25);
@@ -3637,16 +3743,19 @@ async function main() {
     await a.contents.executeJavaScript(`window.open("/zoom?popup"); 1`, true);
     await waitFor("the popup", () => host.browser("wA").tabs().length > before);
     const popup = host.browser("wA").activeTab();
+    await seen("wA", popup);
     await loaded(popup, "Zoom");
     await at(popup, 1.25, "the popup");
     // A secret container's zoom is its own, and never written.
     const secret = await host
       .browser("wA")
       .openTab(`${base}/zoom?s`, { container: 1 });
+    await seen("wA", secret);
     await loaded(secret, "Zoom");
     assert.equal(await dpr(secret), 1);
     host.zoom("wA", secret, "in");
     await at(secret, 1.1, "the secret tab");
+    await seen("wA", a);
     assert.equal(
       await dpr(a),
       1.25,
@@ -3660,7 +3769,11 @@ async function main() {
       modifiers: [process.platform === "darwin" ? "meta" : "control"],
     });
     await at(a, 1, "A's tab after Cmd+0");
-    await at(a2, 1, "A's other tab on the site");
+    // A's other tab on the site, kept: its element is at 1, and so is its
+    // page once it is seen.
+    assert.equal(a2.zoom, 1, "A's other tab on the site");
+    await seen("wA", a2);
+    await at(a2, 1, "A's other tab on the site, seen");
     // The wheel reaches a page on screen only.
     host.browser("wA").activate(a.id);
     await showPage("wA", RECT);
@@ -3721,6 +3834,7 @@ async function main() {
         );
     await waitFor("A's pages", () => onItsPage(againA, keptA));
     for (const tab of againA.tabs()) {
+      await seen("wA", tab, second);
       assert.ok(
         Math.abs((await first(tab)) - wheeled) < 1e-3,
         "A's restored tab starts at A's zoom",
@@ -3728,6 +3842,7 @@ async function main() {
     }
     const againB = second.browser("wB");
     await waitFor("B's page", () => onItsPage(againB, 1));
+    await seen("wB", againB.tabs()[0], second);
     assert.equal(await first(againB.tabs()[0]), 1, "B's at 100 %");
     second.forget("wA");
     assert.equal(
@@ -3736,6 +3851,8 @@ async function main() {
       "a closed Workspace's zoom is not kept",
     );
     second.forget("wB");
+    await hidePage("wA");
+    await hidePage("wB");
   });
 
   await test("switching Workspaces swaps the browser in the page's place, each its own webview", async () => {
@@ -3884,12 +4001,13 @@ async function main() {
     second.forget("wB");
   });
 
-  await test("a link clicked before a Workspace's browser has opened its kept tabs again is opened after them, in front (#217)", async () => {
+  await test("a link clicked before a Workspace's browser has opened its kept tabs again opens at once, in front, its tab after them (#217, #296)", async () => {
     const userData = join(scratch, "link-at-restore");
     const first = hostOn(userData).host;
-    await first.openLink("wA", `${base}/k1`);
-    await first.openLink("wA", `${base}/k2`);
-    await first.openLink("wA", `${base}/k3`);
+    // Kept tabs on a slow server: each commits 700 ms after it is asked for.
+    await first.openLink("wA", `${base}/late-k1`);
+    await first.openLink("wA", `${base}/late-k2`);
+    await first.openLink("wA", `${base}/late-k3`);
     const a = first.browser("wA");
     a.activate(a.tabs()[0].id); // k1 in front
     await first.openLink("wB", `${base}/m1`);
@@ -3904,24 +4022,38 @@ async function main() {
     await sleep(100);
     await restart();
 
-    // No pane shows the browser, so nothing has made it: the link does.
+    // No pane shows the browser, so nothing has made it: the link does
+    // (a link from the Orchestrator's screen). It is not held behind the
+    // kept tabs' pages, 2.1 s of them one after another.
     const second = hostOn(userData).host;
+    const clickedAt = Date.now();
     await second.openLink("wA", `${base}/clicked`);
+    const took = Date.now() - clickedAt;
+    assert.ok(took < 1400, `the link's tab is there in ${String(took)} ms`);
     const againA = second.browser("wA");
-    const urls = (browser) =>
-      browser.tabs().map((tab) => tab.requested ?? tab.contents.getURL());
-    assert.deepEqual(
-      urls(againA),
-      [`${base}/k1`, `${base}/k2`, `${base}/k3`, `${base}/clicked`],
-      "the kept tabs in their order, the link's after them",
-    );
     assert.equal(
       againA.activeTab().contents.getURL(),
       `${base}/clicked`,
       "the link's tab is in front",
     );
+    const urls = (browser) =>
+      browser.tabs().map((tab) => tab.requested ?? tab.contents.getURL());
+    await waitFor(
+      "the kept tabs opened again",
+      () => againA.tabs().length === 4,
+    );
+    assert.deepEqual(
+      urls(againA),
+      [
+        `${base}/late-k1`,
+        `${base}/late-k2`,
+        `${base}/late-k3`,
+        `${base}/clicked`,
+      ],
+      "the kept tabs in their order, the link's after them",
+    );
     assert.equal(second.frontTab("wA"), againA.tabs()[3].id);
-    // And stays there: nothing of the opening again comes after it.
+    // And stays there: the tab in front when DevHub last ran does not take it.
     await sleep(500);
     assert.equal(againA.activeTab().contents.getURL(), `${base}/clicked`);
     assert.equal(againA.tabs().length, 4);
@@ -4280,6 +4412,7 @@ async function main() {
       for (const tab of own.tabs()) own.closeTab(tab.id);
       agent.dispose();
       other.destroy();
+      await hidePage(own.workspaceId);
     }
   });
 

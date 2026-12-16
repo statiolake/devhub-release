@@ -11,7 +11,15 @@
 
 import { useStatusItems } from "../statusBar/registry";
 import { startupMark } from "../startupMarks";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import type { AgentWire } from "../../ipc/appShell";
 import type {
   ContextMenuRequestWire,
@@ -21,7 +29,7 @@ import type {
 } from "../../ipc/contract";
 import type { FileRange } from "../../ipc/conversation";
 import {
-  EMPTY_TRANSCRIPT,
+  UNREAD_TRANSCRIPT,
   TranscriptFold,
   type ConversationEvent,
   type RequestAnswer,
@@ -31,20 +39,46 @@ import {
   type RequestId,
   type Transcript,
 } from "../../model/conversation";
-import { foldForkReports, withoutForkReports } from "../../model/forkReports";
+import { DIRECT_TALK_MODE, DIRECT_TALK_STATE } from "../../model/directTalk";
+import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
+import { StatusMark } from "../components/StatusMark";
 import type { BrowserOpener } from "../../model/fileOpeners";
 import { ConversationSurface } from "../conversation/ConversationSurface";
-import { SourceClockLead, sourceClockLead } from "../conversation/sourceClock";
+import type { ComposerSend } from "../conversation/Composer";
+import { SourceClock, sourceClockLead } from "../conversation/sourceClock";
 import { issuePlaceOf } from "../conversation/issueLinks";
 import { McpPanel, type McpPanelActions } from "../conversation/McpPanel";
 import {
   SessionPicker,
   type SessionSource,
 } from "../components/shell/SessionPicker";
-import { useAgents } from "./AgentsContext";
+import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
 import { agentSurfaceKey } from "../../ipc/terminal";
 import { perfProbe } from "../perfProbe";
+
+/**
+ * The conversation's switch for direct talk (`setAgentDirect`), in the
+ * window's status bar and the phone's status sheet: its name, and what it
+ * does on and off.
+ */
+const DIRECT_TALK_ON_TITLE = `${DIRECT_TALK_MODE}: Orchestrator からの指示を保留中。オフにすると、入力欄の文があればそれを先に送り、保留していた指示を送る。`;
+const DIRECT_TALK_OFF_TITLE = `${DIRECT_TALK_MODE}: 直接入力すると自動でオンになり、Orchestrator からの指示を保留する。`;
+
+/**
+ * Direct talk said where the person types: under the composer, the one
+ * status mark in the accent (statiolake/project-items#323). The switch
+ * itself stays the status bar's.
+ */
+const DIRECT_TALK_LINE = (
+  <div className="conversation-footer-row conversation-direct">
+    <StatusMark
+      status="direct"
+      word={`${DIRECT_TALK_STATE}: Orchestrator からの指示を保留中`}
+      worded
+    />
+  </div>
+);
 
 export function ConversationPane({
   agentId,
@@ -54,7 +88,6 @@ export function ConversationPane({
   hidden,
   apiBilling,
   apiAsk,
-  leader = false,
   filesHere = false,
 }: {
   readonly agentId: string;
@@ -72,21 +105,15 @@ export function ConversationPane({
   /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
   readonly apiAsk?: AgentWire["apiAsk"];
   /**
-   * It is the main leader (the Orchestrator row's agent): its conversation
-   * has the band that hides the delivery leaders' reports (`ForkReportsBanner`).
-   */
-  readonly leader?: boolean;
-  /**
    * Its Workspace is on this Mac, so a link to an HTML file it writes also
    * opens in a browser (`model/fileOpeners.ts`); on another machine, not.
    */
   readonly filesHere?: boolean;
 }) {
-  const {
-    reportFailure: reportAppFailure,
-    repositoryStatus,
-    board,
-  } = useAgents();
+  // Parts, not the whole: a change of one draws only its readers.
+  const reportAppFailure = useAgentsPart("reportFailure");
+  const repositoryStatus = useAgentsPart("repositoryStatus");
+  const board = useAgentsPart("board");
   // A page with no board (a pane drawn alone): none.
   const orchestration = board?.agentStates[agentId];
   const reportFailure = useLiveFailure(reportAppFailure);
@@ -101,24 +128,6 @@ export function ConversationPane({
     agentId,
     reportFailure,
     hidden,
-  );
-  // The delivery leaders' reports and the bare 「了解」 to each, left out of
-  // what is drawn while the person says so (`model/forkReports.ts`). The
-  // band is the main leader's, by what the agent is — never by what its
-  // transcript holds: a member receives DevHub's own messages too (`event`,
-  // `orchestrator`), and its pane neither has the band nor hides them
-  // (statiolake/project-items#192).
-  const reportsBand = leader;
-  const [hidingChoice, setHidingReports] = useHideForkReports();
-  const hidingReports = reportsBand && hidingChoice;
-  const folding = useMemo(
-    () => foldForkReports(transcript.entries, transcript.sending),
-    [transcript.entries, transcript.sending],
-  );
-  const drawnTranscript = useMemo(
-    () =>
-      hidingReports ? withoutForkReports(transcript, folding) : transcript,
-    [hidingReports, transcript, folding],
   );
   // Not declared as `ConversationActions`: that interface grows with the
   // surface (the composer, the header), and what this pane binds is every
@@ -167,6 +176,9 @@ export function ConversationPane({
       cliDefaults: () => bridge.conversation.cliDefaults(agentId),
       setCliDefault: (setting: "model" | "effort", value: string) =>
         bridge.conversation.setCliDefault(agentId, setting, value),
+      profileChoices: () => bridge.conversation.profileChoices(agentId),
+      switchProfile: (profileId: string) =>
+        bridge.conversation.switchProfile(agentId, profileId),
       openResume: () => setResuming(true),
       openMcp: () => setManagingMcp(true),
       restart: () => bridge.conversation.restartSession(agentId),
@@ -224,25 +236,50 @@ export function ConversationPane({
   // render the conversation again when only the page around it did: the
   // Agents page renders every pane for each snapshot of the app, and a long
   // transcript's render was most of the page's time, hidden or not.
+  // The clock's value, kept while it says the same: a new one with each
+  // delta had React look through the whole transcript for its readers.
+  const clock = useMemo(
+    () => ({ lead: clockLead, shown: !hidden }),
+    [clockLead, hidden],
+  );
+  // What the composer holds goes first when direct talk ends (#289).
+  const composerSend = useRef<ComposerSend>(() => undefined);
   const surface = useMemo(
     () => (
-      <SourceClockLead.Provider value={clockLead}>
+      <SourceClock.Provider value={clock}>
         <ConversationSurface
-          transcript={drawnTranscript}
+          transcript={transcript}
           actions={actions}
           hidden={hidden}
           label={label}
           savedDraft={draft}
           issues={issues}
+          composerSend={composerSend}
         />
-      </SourceClockLead.Provider>
+      </SourceClock.Provider>
     ),
-    [drawnTranscript, actions, hidden, label, draft, issues, clockLead],
+    [transcript, actions, hidden, label, draft, issues, clock],
   );
   // What the conversation's switches are, in the window's status bar: on
-  // the right, quiet at rest, lit while on.
+  // the right, quiet at rest, lit while on. The Workspace's terminal and
+  // browser access stand where those surfaces have the keys, not here
+  // (#312, `statusBar/agentAccess.tsx`).
   const orchestrated = orchestration?.orchestrated === true;
   const direct = orchestration?.direct === true;
+  // What the pane's owner puts under the composer, and direct talk first.
+  const ownerFooter = useContext(ComposerFooterExtra);
+  const footer = useMemo(
+    () =>
+      orchestrated && direct ? (
+        <>
+          {DIRECT_TALK_LINE}
+          {ownerFooter}
+        </>
+      ) : (
+        ownerFooter
+      ),
+    [orchestrated, direct, ownerFooter],
+  );
   useStatusItems(`conversation:${agentId}`, [
     ...(orchestrated && !hidden
       ? [
@@ -250,32 +287,17 @@ export function ConversationPane({
             id: "conversation.direct",
             side: "right" as const,
             order: 1,
-            text: "Orchestrator の指示を保留",
+            text: DIRECT_TALK_MODE,
             on: direct,
-            tooltip: direct
-              ? "Orchestrator の指示を保留中。オフにすると、保留していた指示を送る。"
-              : "Orchestrator の指示を保留: 直接入力すると自動でオンになる。",
+            tooltip: direct ? DIRECT_TALK_ON_TITLE : DIRECT_TALK_OFF_TITLE,
+            // Off, with words in the composer: they are sent first, while
+            // the talk is still direct, and then the held instructions go —
+            // in that order. A send that fails leaves the talk direct.
             press: () => {
-              shellBridge()
-                .setAgentDirect(agentId, !direct)
+              const sent = direct ? composerSend.current() : undefined;
+              void (sent ?? Promise.resolve())
+                .then(() => shellBridge().setAgentDirect(agentId, !direct))
                 .catch(reportFailure);
-            },
-          },
-        ]
-      : []),
-    ...(reportsBand && !hidden
-      ? [
-          {
-            id: "conversation.fork-reports",
-            side: "right" as const,
-            order: 0,
-            text: "リーダーの報告を隠す",
-            on: hidingReports,
-            tooltip: hidingReports
-              ? `リーダーの報告を隠す: ${counted(folding.reports, "報告")}と${counted(folding.acks, "「了解」")}を非表示`
-              : "リーダーの報告を隠す: DevHub が送った報告やイベントと、「了解」だけの返事を隠す。",
-            press: () => {
-              setHidingReports(!hidingReports);
             },
           },
         ]
@@ -296,7 +318,9 @@ export function ConversationPane({
       {apiBilling !== undefined && !hidden ? (
         <ApiBillingBand via={apiBilling} />
       ) : null}
-      {surface}
+      <ComposerFooterExtra.Provider value={footer}>
+        {surface}
+      </ComposerFooterExtra.Provider>
       {/* `/mcp`: the Agent's MCP servers, and what can be done about each. */}
       {managingMcp && !hidden ? (
         <McpPanel
@@ -380,8 +404,10 @@ export function useLiveFailure(
  * With it, the unsent draft main kept for this Agent, `undefined` until the
  * attachment answers.
  *
- * Until the attachment answers it is the empty transcript, which is
- * `connecting` — exactly what the Agent is to this page until then. Events
+ * Until the attachment answers it is the unread transcript, `connecting`
+ * with its past still to be read — exactly what the Agent is to this page
+ * until then; from the answer on, whether the past is all there is main's
+ * (`Transcript.restoring`). Events
  * that arrive before the answer are held and folded after it; an event the
  * snapshot already holds is dropped by its revision, and a gap in the
  * revisions is a broken promise of main's, reported rather than folded over.
@@ -410,7 +436,7 @@ function useConversation(
   /** How far the conversation's clock is ahead of this page's (`sourceClock`). */
   readonly clockLead: number;
 } {
-  const [transcript, setTranscript] = useState<Transcript>(EMPTY_TRANSCRIPT);
+  const [transcript, setTranscript] = useState<Transcript>(UNREAD_TRANSCRIPT);
   const [clockLead, setClockLead] = useState(0);
   const [draft, setDraft] = useState<string | undefined>(undefined);
   /** Bumped when the engine holding the conversation is replaced: attached afresh. */
@@ -446,7 +472,11 @@ function useConversation(
       if (frame !== undefined || hiddenRef.current) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        draw();
+        // Committed in this frame, before its style and layout: set and
+        // left to React's scheduler, the render ran in a task after the
+        // frame, and every delta cost a frame that drew nothing and a
+        // second that drew it, a frame late.
+        flushSync(draw);
       });
     };
     publishRef.current = draw;
@@ -603,43 +633,4 @@ export function ApiAskBanner({
       </button>
     </div>
   );
-}
-
-function counted(count: number, what: string): string {
-  return `${what} ${String(count)} 件`;
-}
-
-/**
- * Whether the leaders' reports are hidden: the person's choice, kept for
- * this profile in the page's `localStorage` (a per-viewer convenience, as the
- * dictation language is; each profile has its own user-data folder, and so
- * its own storage). Shown when there is no storage to read.
- */
-export const HIDE_FORK_REPORTS_KEY = "devhub.conversation.hideForkReports";
-
-function storage(): Storage | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function useHideForkReports(): readonly [boolean, (on: boolean) => void] {
-  const [on, setOn] = useState(() => {
-    try {
-      return storage()?.getItem(HIDE_FORK_REPORTS_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-  const set = useCallback((next: boolean) => {
-    setOn(next);
-    try {
-      storage()?.setItem(HIDE_FORK_REPORTS_KEY, next ? "1" : "0");
-    } catch {
-      // Not kept: it holds for as long as the page is open.
-    }
-  }, []);
-  return [on, set] as const;
 }

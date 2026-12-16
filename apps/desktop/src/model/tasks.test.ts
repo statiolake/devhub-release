@@ -23,6 +23,8 @@ import {
   syncPulls,
   markWorked,
   observedAgent,
+  withSessionGone,
+  withFolderGone,
   pickTaskAgent,
   pickWords,
   checkEstimate,
@@ -150,7 +152,7 @@ describe("the person's direct talk, on the agent", () => {
     id: 4,
     taskId: 1,
     title: "マスターが手動で対応中",
-    question: { markdown: "直接対話", at: 50 },
+    question: { markdown: "直接会話", at: 50 },
     links: [],
     createdAt: 50,
     byDevhub: true,
@@ -345,9 +347,34 @@ describe("what a task holds", () => {
     expect(observedAgent(seen, live, 130)).toBe(seen);
     const stopped = observedAgent(seen, undefined, 140);
     expect(stopped.stoppedAt).toBe(140);
+    // Its CLI no longer keeps the session: on the record, for that session.
+    const task = { ...bound, agents: [stopped] };
+    expect(withSessionGone(task, "a1", "s0")).toBe(task);
+    const gone = withSessionGone(task, "a1", "s1");
+    expect(gone.agents[0]!.sessionGone).toBe("s1");
+    expect(withSessionGone(gone, "a1", "s1")).toBe(gone);
+    // Its folder found a file: on the record, for that folder only; a
+    // folder found to serve drops it.
+    const file = { kind: "folder_file", folder: "/w" } as const;
+    expect(withFolderGone(task, "a1", "/elsewhere", file)).toBe(task);
+    const found = withFolderGone(task, "a1", "/w/", file);
+    expect(found.agents[0]!.folderGone).toEqual(file);
+    expect(withFolderGone(found, "a1", "/w", file)).toBe(found);
+    expect(
+      withFolderGone(found, "a1", "/w", undefined).agents[0]!.folderGone,
+    ).toBeUndefined();
+    expect(withFolderGone(task, "a1", "/w", undefined)).toBe(task);
     const resumed = observedAgent(stopped, { ...live, agentId: "a2" }, 150);
     expect(resumed).toMatchObject({ agentId: "a2", sessions: ["s1"] });
     expect(resumed.stoppedAt).toBeUndefined();
+    expect(
+      observedAgent(gone.agents[0]!, { ...live, agentId: "a2" }, 150)
+        .sessionGone,
+    ).toBeUndefined();
+    expect(
+      observedAgent(found.agents[0]!, { ...live, agentId: "a2" }, 150)
+        .folderGone,
+    ).toBeUndefined();
     // What its session says it runs on follows the session, and is kept
     // when it stops and while a resumed session has not said yet (#258).
     const runs = { model: "Opus 4.5", effort: "high" };
@@ -393,6 +420,16 @@ describe("what a task holds", () => {
       tasks: [
         {
           ...task,
+          // What its folder was found to be is kept on its record.
+          agents: task.agents.map((agent) => ({
+            ...agent,
+            folder: "/w_1",
+            folderGone: {
+              kind: "clone_unknown" as const,
+              folder: "/w_1",
+              clones: ["/a/w", "/b/w"],
+            },
+          })),
           deadline: { at: 900, setAt: 5, weight0: 7_200_000 },
           priority: 2.5,
         },

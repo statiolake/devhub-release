@@ -56,7 +56,10 @@ const SESSIONS: readonly PastSessionWire[] = [
   },
 ];
 
-/** A session whose worktree was removed and whose branch was then deleted. */
+/**
+ * A session whose worktree was removed and whose branch was then deleted:
+ * offered all the same, since the resume cuts the branch again.
+ */
 const LOST: PastSessionWire = {
   id: "s-lost",
   title: "Deleted branch",
@@ -66,7 +69,6 @@ const LOST: PastSessionWire = {
     root: "/projects/widget_lost",
     branch: "deleted",
     present: false,
-    lost: "branch_gone",
   },
 };
 
@@ -176,20 +178,19 @@ describe("New Agent's earlier sessions", () => {
     expect(onDismiss).toHaveBeenCalled();
   });
 
-  it("lists a session whose worktree cannot be made again saying why, and does not offer it", async () => {
+  it("offers a session whose worktree's branch is gone too, and hands it over to be made again there", async () => {
     const { dispatch, resumeSessionElsewhere, onDismiss } = mountNewAgent([
       ...SESSIONS,
       LOST,
     ]);
     const row = await screen.findByRole("option", { name: /Deleted branch/u });
-    expect(row).toHaveAttribute("aria-disabled", "true");
-    expect(row).toHaveTextContent(
-      "ワークツリー widget_lost は削除済みで、ブランチ deleted ももうないため、作り直せません。",
-    );
+    expect(row).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(row);
-    expect(resumeSessionElsewhere).not.toHaveBeenCalled();
+    expect(resumeSessionElsewhere).toHaveBeenCalledWith(
+      expect.objectContaining({ session: "s-lost", worktree: LOST.worktree }),
+    );
     expect(dispatch).not.toHaveBeenCalled();
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalled();
   });
 
   it("reports a resume there that failed, never dropping it", async () => {
@@ -249,13 +250,15 @@ describe("/resume", () => {
     expect(onChoose).not.toHaveBeenCalled();
   });
 
-  it("lists a session whose worktree cannot be made again saying why, and does not offer it", async () => {
+  it("offers a session whose worktree's branch is gone too, saying the worktree is made again", async () => {
     const { onChoose, onChooseElsewhere } = mountResume();
     const row = await screen.findByRole("option", { name: /Deleted branch/u });
-    expect(row).toHaveAttribute("aria-disabled", "true");
-    expect(row).toHaveTextContent("ブランチ deleted ももうないため");
+    expect(row).not.toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveTextContent(
+      "deleted（ワークツリー widget_lost、削除済み — 再作成）",
+    );
     fireEvent.click(row);
-    expect(onChooseElsewhere).not.toHaveBeenCalled();
+    expect(onChooseElsewhere).toHaveBeenCalledWith(LOST);
     expect(onChoose).not.toHaveBeenCalled();
   });
 

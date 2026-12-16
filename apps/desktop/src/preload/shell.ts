@@ -15,6 +15,7 @@ import {
 	CHANNELS,
 	type AgentsBridge,
 	type ContentFocusWire,
+	type KeyboardCheckWire,
 	type EditorBridge,
 	type EditorDirectoryChangeWire,
 	type EditorFileChangeWire,
@@ -39,6 +40,7 @@ import {
 	type KeyboardPlacementWire,
 	type BrowserGuestsWire,
 	type BrowserOverlayWire,
+	type BrowserTabRef,
 	type MenuCommand,
 	type NoticeSettingsWire,
 	type OpenModal,
@@ -383,6 +385,13 @@ function editorBridge(instance: number): EditorBridge {
 				from,
 				to,
 			),
+		copyEditorPath: (from, to) =>
+			invokeFor<EditorPathDoneWire>(
+				instance,
+				CHANNELS.copyEditorPath,
+				from,
+				to,
+			),
 		deleteEditorPath: (path) =>
 			invokeFor<EditorPathDoneWire>(instance, CHANNELS.deleteEditorPath, path),
 		watchEditorDirectories: (paths) => {
@@ -448,6 +457,12 @@ const api: ShellBridge = {
 	},
 	keyboardLanded: (sequence: number) => {
 		ipcRenderer.send(CHANNELS.keyboardLanded, sequence);
+	},
+	keyboardChecked: (check: KeyboardCheckWire) => {
+		ipcRenderer.send(CHANNELS.keyboardChecked, check);
+	},
+	linkRested: (url: string, inTab?: BrowserTabRef) => {
+		ipcRenderer.send(CHANNELS.linkRested, url, inTab);
 	},
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
 	onChordArmed: (listener) => on<boolean>(CHANNELS.chordArmedChanged, listener),
@@ -524,6 +539,14 @@ const api: ShellBridge = {
 			CHANNELS.setAgentDirect,
 			agentId,
 			direct,
+		) as Promise<void>,
+	endDirectTalk: (agentId) =>
+		ipcRenderer.invoke(CHANNELS.endDirectTalk, agentId) as Promise<void>,
+	setAgentAccess: (workspaceId, change) =>
+		ipcRenderer.invoke(
+			CHANNELS.setAgentAccess,
+			workspaceId,
+			change,
 		) as Promise<void>,
 	resumeAgent: (agentId) =>
 		ipcRenderer.invoke(CHANNELS.resumeAgent, agentId) as Promise<
@@ -773,6 +796,17 @@ const api: ShellBridge = {
 			listener,
 		),
 };
+
+// What main said in one turn (`main/shell/documentOutbox.ts`): each part to
+// its channel's listeners, in order, in this one task — so the document
+// applies one action's consequences together.
+ipcRenderer.on(
+	CHANNELS.documentBatch,
+	(event, held: readonly (readonly [string, readonly unknown[]])[]) => {
+		for (const [channel, args] of held)
+			ipcRenderer.emit(channel, event, ...args);
+	},
+);
 
 // A port cannot cross the context bridge: an instance's end of the
 // extension hosts' mesh (an Editor's, a page host's) is posted into the

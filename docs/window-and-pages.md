@@ -45,7 +45,8 @@ conversation without either seeing it.
 **A browser's page is a `<webview>`** of this document, one per tab, in a
 layer of its own (`#webviews`, `shell/pageHost/webviewLayer.ts`), placed by CSS
 over the page slot of the pane that shows its tab. The rules a webview is held to — never
-moved in the document, never `display: none` or transparent, preferences
+moved in the document, never `display: none` or transparent (a kept one
+not drawn unless an Agent works on it), preferences
 DevHub's or refused, keys to the chord router, everything done to its guest,
 popups — are in one place (`main/browser/webviews.ts`) and in
 [browser.md](browser.md), "A tab is a webview". The Agent's cursor and the
@@ -121,6 +122,17 @@ Monaco typed into): the terminal's key→paint was p50/p90/max 117/149/168 ms
 with the parse on the thread and 46/58/100 ms with it in workers; Monaco
 30/43/49 ms (`docs/decisions/window.md`). The latency guard (`test/latency`)
 holds that bound.
+
+What was slow on the person's own machine is kept as it happens, always on
+and never in the way (`model/perfRecord.ts`): the document records each
+interaction slower than 40 ms from its input to the next paint (the
+browser's Event Timing: waiting, handlers, rendering) and each long
+animation frame split into script, style and layout, and the rest of
+rendering (`shell/perfRecorder.ts`); main times every request it answers
+and how late its event loop runs (`main/perfRecorder.ts`). Fixed rings, no
+I/O per event. `devhub --tell perf` prints the slowest recent interactions
+with that breakdown, the requests main answered and its lateness during
+each.
 
 ## When the document's renderer goes
 
@@ -724,9 +736,11 @@ with the keys — and paints nothing under its places. Every subject is a
 (`treePlaces`, `windowRegions`); a subject shown at several places is drawn
 at its one live place, and every other is a placeholder that takes the
 rendering back when pressed. The Workspace's Editor is its own `editor`
-region, laid at its place the same way. A browser tab's pane draws its
-toolbar and leaves its page slot transparent: the tab's `<webview>`, in the
-layer under every region, is placed over that slot (`webviewLayer.ts`), and
+region, laid at its place the same way. A browser pane's region is the
+pane's, not a tab's (`regionPage`): it draws the pane's tab strip and
+toolbar, which stay as the pane shows another tab, and leaves its page slot
+transparent: the tab's `<webview>`, in the layer under every region, is
+placed over that slot (`webviewLayer.ts`), and
 the tree's region and the browser pane's region take no pointer there
 (`window/document.css`), so a press on the page reaches the page.
 
@@ -788,9 +802,10 @@ it already has a gesture elsewhere or is rare:
 `open_task_manager`, `open_token_manager` and `install_cli` (**DevHub: Install 'devhub' command in
 PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
 has) are today (`LINE_ONLY_COMMANDS`).
-`navigate_back` and `navigate_forward` are `Cmd+Q H` / `Cmd+Q L` (Vim's left and
-right): `Cmd+[` / `Cmd+]` still work unprefixed on DevHub's own pages, and as
-chords they already belong to the Agent cycle.
+`navigate_back` and `navigate_forward` are `Cmd+Q ,` / `Cmd+Q .` (the keys
+under `<` and `>`) and nothing else: Back is DevHub's, not the page's, so it
+takes no key without the prefix (`docs/keybindings.md`, "Only the prefix");
+`Cmd+Q Cmd+[` / `Cmd+Q Cmd+]` are the Agent cycle.
 
 The stroke is the character `:`, not a physical key, so it is Shift+; on a US
 layout and the unshifted key beside L on a JIS one (`model/vimKeys.ts`).
@@ -1028,15 +1043,11 @@ name (`AppModel.leaveOrchestratorView`). A file's ‹ is the same, to the tree.
 
 ### Keys, buttons, gestures and motion
 
-- `Cmd+[`/`Cmd+]` on macOS — the Mac's own Back and Forward (Finder, Safari,
-  Xcode) — answered on DevHub's own pages (`main/shell/historyKeys.ts`);
-  `Super+[`/`Super+]` elsewhere, the same binding.
-- `Alt+Left`/`Alt+Right` off macOS, the platform's own: answered by main on
-  the pages with no terminal (the window's page, the Sidebar, the
-  Conversations), and by the Agents page itself outside its terminals
-  (`installHistoryKeys`), because in a terminal they are the shell's word
-  motion. Not on macOS, where `Alt+Left` is a text motion.
-- `Cmd+Q H`/`Cmd+Q L`, the chords, from anywhere.
+- `Cmd+Q ,`/`Cmd+Q .`, the chords, from anywhere — the only keys. A key of
+  DevHub's that is not the page's own is after the prefix, so `Cmd+[`/`Cmd+]`
+  and `Alt+Left`/`Alt+Right` are the page's: a terminal program's, the
+  Editor's, a browser tab's own Back (`docs/browser.md`), a shell's word
+  motion (`docs/keybindings.md`, "Only the prefix").
 - The mouse's buttons 4 and 5 (`shell/historyButtons.ts`; `app-command` on
   Linux and Windows), the trackpad's three-finger swipe on macOS (`swipe`, when
   the system is set to it), and the title bar's arrows. Over the board they are

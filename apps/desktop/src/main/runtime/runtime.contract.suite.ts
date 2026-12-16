@@ -149,6 +149,21 @@ export function describeRuntimeContract(
 				expect(result.stdout.toString("utf8")).toBe("yes");
 			});
 
+			it("runs a command that names no environment in the machine's own, never an empty one", async () => {
+				// The default that keeps a caller who forgets `env` from
+				// starting a shell whose PATH finds none of the person's tools
+				// (statiolake/project-items#315).
+				const machine = await runtime.environment();
+				expect(machine["PATH"]).toBeTruthy();
+				const result = await runtime.exec({
+					argv: ["/bin/sh", "-c", 'printf %s "$PATH"'],
+					deadline: OperationDeadline.in(10_000),
+					cancel: new CancellationToken(),
+					limits: TRUNCATING,
+				});
+				expect(result.stdout.toString("utf8")).toBe(machine["PATH"]);
+			});
+
 			it("feeds stdin without putting it on the command line", async () => {
 				const result = await run(runtime, ["/bin/cat"], {
 					stdin: Buffer.from("a secret\n", "utf8"),
@@ -266,6 +281,17 @@ export function describeRuntimeContract(
 				expect(await everything(running.stdout)).toBe(
 					`${await runtime.realpath(scratch)}\nstreamed`,
 				);
+				expect((await running.ended).code).toBe(0);
+			});
+
+			it("runs a program that names no environment in the machine's own", async () => {
+				const machine = await runtime.environment();
+				expect(machine["PATH"]).toBeTruthy();
+				const running = runtime.spawnStream({
+					argv: ["/bin/sh", "-c", 'printf %s "$PATH"'],
+					cancel: new CancellationToken(),
+				});
+				expect(await everything(running.stdout)).toBe(machine["PATH"]);
 				expect((await running.ended).code).toBe(0);
 			});
 

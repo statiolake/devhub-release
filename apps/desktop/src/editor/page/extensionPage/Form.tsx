@@ -13,7 +13,7 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { Chevron } from "../fileTree/icons";
 import { fieldValue, type FormState } from "./formModel";
-import { keyLabels } from "./keyLabel";
+import { displayKeys } from "../../../model/keyNotation";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 
@@ -95,7 +95,7 @@ function FieldRow({
             disabled ??
             (field.key === undefined
               ? undefined
-              : `${field.label} (${keyLabels(field.key).join(" ")})`)
+              : `${field.label} (${displayKeys(field.key)})`)
           }
           onPointerDown={(event) => {
             event.preventDefault();

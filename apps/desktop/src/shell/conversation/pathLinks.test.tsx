@@ -235,15 +235,26 @@ describe("a path in the Agent's prose", () => {
           ),
         ),
     );
+    // Said while the turn runs; the turn ending is the state leaving it.
+    const running: ConversationEvent = {
+      type: "state",
+      state: { phase: "ready", turn: "running" },
+    };
+    const ended: ConversationEvent = {
+      type: "state",
+      state: { phase: "ready", turn: "none" },
+    };
     const said = put(assistant("a1", "I will write src/new.ts next.\n"));
     const view = draw(
-      transcriptOf([IN_CWD, said]),
+      transcriptOf([IN_CWD, running, said]),
       fakeActions({ resolvePaths }),
     );
     await answered();
     expect(links()).toHaveLength(0);
     files.push(`${CWD}/src/new.ts`);
-    view.redraw(transcriptOf([IN_CWD, said, put(turnEnd("e1"))]));
+    view.redraw(
+      transcriptOf([IN_CWD, running, said, put(turnEnd("e1")), ended]),
+    );
     await answered();
     await answered();
     expect(resolvePaths).toHaveBeenCalledTimes(2);

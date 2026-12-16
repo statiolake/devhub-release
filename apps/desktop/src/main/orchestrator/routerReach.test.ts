@@ -1,16 +1,13 @@
 /*
- * What reaches the router now that every delivery is a fork of it: the
- * forks' summaries, batched, `devhub.init`, and a delivery whose fork could not start.
+ * What reaches the router now that every delivery is a fork of it:
+ * `devhub.init`, a delivery whose fork could not start — and never the
+ * forks' summaries (the master's answers reach it from the service,
+ * `orchestratorService.test.ts`).
  */
 import { describe, expect, it } from "vitest";
 import { deliveryPurpose } from "../../model/orchestratorSettings.js";
 import { type OrchestratorEvent } from "./events.js";
-import {
-	ForkPool,
-	SUMMARY_BATCH,
-	type ForkDelivery,
-	type ForkPorts,
-} from "./forks.js";
+import { ForkPool, type ForkDelivery, type ForkPorts } from "./forks.js";
 
 const ORCH = "orch-0000";
 const tick = async () => {
@@ -102,13 +99,13 @@ describe("what reaches the router with every delivery a fork", () => {
 		]);
 	});
 
-	it("sends the forks' summaries, batched", async () => {
+	it("tells the router nothing of what its forks did, however many end, whatever they say", async () => {
 		const run = pool({ summary: "リーダーへ: 見て" });
-		for (let at = 0; at < SUMMARY_BATCH; at++)
+		for (let at = 0; at < 9; at++)
 			run.forks.offer(ORCH, delivery(stalled(at + 1)));
 		await tick();
 		await run.finishAll();
-		expect(run.routed.some((one) => one.startsWith("[リーダー]"))).toBe(true);
+		expect(run.routed).toEqual([]);
 	});
 
 	it("keeps devhub.init for the router itself", () => {

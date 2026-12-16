@@ -39,6 +39,14 @@ class FakeMenu {
 	append(item: FakeMenuItem): void {
 		this.items.push(item);
 	}
+	getMenuItemById(id: string): FakeMenuItem | null {
+		for (const item of this.items) {
+			if (item.id === id) return item;
+			const inner = item.submenu?.getMenuItemById(id);
+			if (inner) return inner;
+		}
+		return null;
+	}
 	static buildFromTemplate(template: FakeItemOptions[]): FakeMenu {
 		const menu = new FakeMenu();
 		for (const entry of template) {
@@ -76,23 +84,21 @@ const { EDITING_COMMAND_GROUPS } = await import("./editingCommands.js");
 
 let settingsOpened = 0;
 let settingsSections: (string | undefined)[] = [];
-let devToolsOpened = 0;
+let commandsRun: string[] = [];
 let awaiting = 0;
 
 function host() {
 	return {
 		snapshot: () => undefined,
 		focusedWindow: () => "shell" as const,
-		closeWorkspace: () => undefined,
-		openWorkspacePicker: () => undefined,
+		runCommand: (id: string) => {
+			commandsRun.push(id);
+		},
 		openSettings: (section?: string) => {
 			settingsOpened += 1;
 			settingsSections.push(section);
 		},
 		extensionsAwaiting: () => awaiting,
-		openDeveloperTools: () => {
-			devToolsOpened += 1;
-		},
 	};
 }
 
@@ -112,7 +118,7 @@ beforeEach(() => {
 	settingsOpened = 0;
 	settingsSections = [];
 	awaiting = 0;
-	devToolsOpened = 0;
+	commandsRun = [];
 	installMenu(host());
 });
 
@@ -125,8 +131,26 @@ describe("the application menu's Settings and Developer Tools", () => {
 	it("reach the commands they name", () => {
 		itemLabelled(applied, "設定…")?.click?.();
 		itemLabelled(applied, "開発者ツール")?.click?.();
+		itemLabelled(applied, "DevHub を終了")?.click?.();
 		expect(settingsOpened).toBe(1);
-		expect(devToolsOpened).toBe(1);
+		expect(commandsRun).toEqual(["open_developer_tools", "quit"]);
+	});
+});
+
+describe("an item that is one of DevHub's commands", () => {
+	it("runs the command, as its key and the command line do", () => {
+		const file = applied?.items.find((item) => item.label === "ファイル");
+		const help = applied?.items.find((item) => item.label === "ヘルプ");
+		for (const item of [
+			...(file?.submenu?.items ?? []),
+			...(help?.submenu?.items ?? []),
+		])
+			if (item.label !== "ウインドウを閉じる") item.click?.();
+		expect(commandsRun).toEqual([
+			"add_workspace",
+			"close_workspace",
+			"open_help",
+		]);
 	});
 });
 

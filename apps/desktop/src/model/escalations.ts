@@ -68,7 +68,7 @@
  *   once nothing stands there.
  *
  * A member's is held for screening (`screening`): first the screener, a
- * light model that sees only its text (`model/screener.ts`), which sends
+ * fresh session that sees only its text (`model/screener.ts`), which sends
  * it back, releases it to the board, or hands it to a leader turn that
  * screens it — sent back (withdrawn), answered by the leader, or released
  * to the board as written. Answered or withdrawn, it is closed for good: a follow-up is
@@ -161,7 +161,7 @@ export type SpecialEffect =
   | "approve"
   /** 「上限回復まで待つ」: the task waits on the reset, holding no slot, and its member is resumed then. */
   | "wait_reset"
-  /** 「閉じて開き直す」: the member's agent closed, a member started afresh on a profile chosen by usage. */
+  /** 「閉じて開き直す」: the member's agent closed and taken off the task; the leader starts the next one on a profile it chooses. */
   | "reopen"
   /** 「通知を止めてよい」: the event is no longer said about its subject (`Task.suppressed`). */
   | "suppress"
@@ -202,7 +202,7 @@ export interface KindCard {
 
 /** A `usage_limit`'s 「上限回復まで待つ」: the task waits on the reset. */
 export const LIMIT_WAIT = "上限回復まで待つ";
-/** A `usage_limit`'s 「閉じて開き直す」: the member started afresh on another profile. */
+/** A `usage_limit`'s 「閉じて開き直す」: the member given up, the next started on a profile the leader chooses. */
 export const LIMIT_REOPEN = "閉じて開き直す";
 
 /**
@@ -349,7 +349,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: LIMIT_REOPEN,
         effect: "reopen",
-        does: 'DevHub closes the agent and starts the task\'s member afresh in the same Workspace, on the profile of the same purpose usage picks (`[orchestrator.purposes]`, "Usage limits")',
+        does: 'DevHub closes the agent and takes it off the task; the leader, told the task has no member (`start_member`), starts the next on a profile it chooses, and the handover waits on the task for it ("Usage limits")',
       },
     ],
   },
@@ -562,6 +562,14 @@ export interface Escalation {
    * the person and the leader see how it was routed.
    */
   readonly screener?: EscalationScreener;
+  /**
+   * The escalation summarised by the screener in its verdict's reply
+   * (`model/screener.ts`, statiolake/project-items#304): internal, never
+   * shown to the person — what the main leader is told the escalation was
+   * when the master answers it (`LeaderCopy`). Absent (no screener, it
+   * failed, not a member's): the copy carries its own title and body.
+   */
+  readonly summary?: string;
   /** An `approval`'s workflow step (`--step`): a state's `approval` or `exit_approval`; set exactly on that kind. */
   readonly step?: string;
   /** A `suppress_event`'s event and subject (`--event`, `--pr`). */
@@ -580,10 +588,52 @@ export interface Escalation {
   /** What it was raised in (`EscalationCause`): recorded by DevHub. */
   readonly cause?: EscalationCause;
   /**
+   * The master's answer to it, owed to the main leader and not delivered
+   * yet (`LeaderCopy`): kept here until it goes, so a restart meanwhile
+   * still delivers it.
+   */
+  readonly leaderCopy?: LeaderCopy;
+  /**
+   * When the main leader got the master's answer to it: its copy
+   * (`LeaderCopy`), or the answer's delivery itself when the main leader
+   * carried it. Each agent gets the answer once: set, no copy goes to the
+   * main leader again — not after a restart, not when the answer is said
+   * again to another leader turn (statiolake/project-items#314).
+   */
+  readonly leaderTold?: number;
+  /**
    * DevHub's: the condition (or failure) it raised it on — what keeps it
    * from raising the same one again while it is open (`standsFor`).
    */
   readonly condition?: EscalationCondition;
+}
+
+/**
+ * The copy of the master's answer the main leader is owed
+ * (`Escalation.leaderCopy`, docs/orchestrator.md, "What reaches the main
+ * leader") when another leader turn carries the answer, never when the
+ * main leader does (it has it then: `Escalation.leaderTold`): recorded
+ * with the answer, cleared the moment it is delivered —
+ * one message: the screener's summary of the escalation
+ * (`Escalation.summary`, else its own title and body), then `words`. What DevHub writes is made
+ * from it and the escalation alone, so it reads the same after a restart.
+ */
+export interface LeaderCopy {
+  /** What the main leader is to do with the answer, in a sentence. */
+  readonly who: string;
+  /**
+   * The master's words, quoted after the summary as theirs, in the same
+   * message. Empty only in a copy recorded before they were kept: the
+   * message says the words are not in the record.
+   */
+  readonly words: readonly LeaderCopyWords[];
+}
+
+/** One of the master's answers in a `LeaderCopy`: their words, the option, their pictures. */
+export interface LeaderCopyWords {
+  readonly text: string;
+  readonly option?: string;
+  readonly pictures?: readonly string[];
 }
 
 /**
@@ -1549,9 +1599,12 @@ function ruleFieldsFrom(
     | "cause"
     | "screening"
     | "screener"
+    | "summary"
     | "draft"
     | "screened"
     | "suppress"
+    | "leaderCopy"
+    | "leaderTold"
   >
 > {
   const recommendation = value["recommendation"];
@@ -1598,6 +1651,9 @@ function ruleFieldsFrom(
       ? { screening: { by: value["screening"]["by"] } }
       : {}),
     ...screenerFrom(value["screener"]),
+    ...(typeof value["summary"] === "string" && value["summary"] !== ""
+      ? { summary: value["summary"] }
+      : {}),
     ...(isRecord(value["draft"]) ? { draft: draftFrom(value["draft"]) } : {}),
     ...suppressFrom(value["suppress"]),
     ...(isRecord(value["screened"]) &&
@@ -1616,6 +1672,40 @@ function ruleFieldsFrom(
       ? { agentId: value["agentId"] }
       : {}),
     ...causeFrom(value["cause"]),
+    ...leaderCopyFrom(value["leaderCopy"]),
+    ...(typeof value["leaderTold"] === "number"
+      ? { leaderTold: value["leaderTold"] }
+      : {}),
+  };
+}
+
+/**
+ * The copy owed to the main leader, read back. Never dropped while it is
+ * there at all: a field that does not read is left out of it, and the copy
+ * still goes (the escalation's own text is its substance).
+ */
+function leaderCopyFrom(value: unknown): { leaderCopy?: LeaderCopy } {
+  if (!isRecord(value)) return {};
+  const words = Array.isArray(value["words"]) ? value["words"] : [];
+  return {
+    leaderCopy: {
+      who: typeof value["who"] === "string" ? value["who"] : "",
+      words: words.filter(isRecord).flatMap((one) =>
+        typeof one["text"] !== "string"
+          ? []
+          : [
+              {
+                text: one["text"],
+                ...(typeof one["option"] === "string"
+                  ? { option: one["option"] }
+                  : {}),
+                ...(Array.isArray(one["pictures"])
+                  ? { pictures: textList(one["pictures"]) }
+                  : {}),
+              },
+            ],
+      ),
+    },
   };
 }
 

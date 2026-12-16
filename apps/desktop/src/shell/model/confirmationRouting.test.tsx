@@ -27,7 +27,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { AppIntent, AppOutcome, AppSnapshot } from "../../ipc/appShell";
 import { reportUnhandled, subscribeToUnhandled } from "../failure";
-import { raiseUnlessReported } from "./pageModel";
+import { raiseUnlessReported } from "./documentModel";
 import { shellBridge } from "../window/bridge";
 import { ShellPageProvider, useShellPage } from "../ShellPageContext";
 import { SidebarProvider, useSidebar } from "../sidebar/SidebarContext";

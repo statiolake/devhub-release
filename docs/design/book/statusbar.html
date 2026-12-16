@@ -321,9 +321,7 @@
             <script>
               DH.put(
                 DH.statusbar({
-                  left: [
-                    { icon: "eye", text: "リーダーの報告を隠す", on: false },
-                  ],
+                  left: [{ text: "直接会話モード", on: false }],
                 }),
               );
             </script>
@@ -333,9 +331,7 @@
             <script>
               DH.put(
                 DH.statusbar({
-                  left: [
-                    { icon: "eye", text: "リーダーの報告を隠す", on: true },
-                  ],
+                  left: [{ text: "直接会話モード", on: true }],
                 }),
               );
             </script>
@@ -556,9 +552,10 @@
           <td>Agent conversation</td>
           <td>Nothing.</td>
           <td>
-            Its switches as toggles, quiet at rest:
-            <code>リーダーの報告を隠す</code>, and direct talk on an Agent the
-            Orchestrator runs. Nothing lies over the conversation’s text.
+            Its switch as a toggle, quiet at rest: direct talk (<code
+              >直接会話モード</code
+            >) on an Agent the Orchestrator runs. Nothing lies over the
+            conversation’s text.
           </td>
         </tr>
         <tr>
@@ -1015,7 +1012,7 @@
             }),
             pane(term("test")),
           ]),
-          status: items.conversation({ hiding: true }),
+          status: items.conversation({ direct: true }),
         }),
       );
       const termWin = (status, cast) =>

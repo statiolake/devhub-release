@@ -3,7 +3,7 @@
  * has one `files` buffer, made the first time it is asked for; a window
  * that shows it is drawn as the tree by the page (`page/fileTree/`), at its
  * place in the Workspace's tree like any window. DevHub shows and hides
- * it (`toggle_file_tree`, `<D-q>b`): a pane at the left edge of the tab on
+ * it (`toggle_file_tree`, `<D-b>` in the Editor): a pane at the left edge of the tab on
  * screen, whatever that tab holds.
  */
 

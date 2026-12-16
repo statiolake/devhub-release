@@ -417,7 +417,7 @@ open <an SSH Workspace's id> --worktree <branch>` makes the worktree on
   given as a folder (`--workspace /srv/app`, or `.`, made absolute where it was
   typed) matches only Workspaces on that machine — the host's `/srv/app` is
   never this Mac's. A path no Workspace on that machine has open is that
-  folder on that machine for `agent new`, `sessions` and `agent resume`
+  folder on that machine for `agent new`, `session list` and `agent resume`
   (`TellService.place`, the one reading of `--workspace`): `agent new`
   opens it there, unselected and unfocused, or makes the worktree of
   `--branch` from it when it is a clone's main checkout, the clone itself
@@ -974,6 +974,9 @@ command on a machine runs in — the frozen launch environment here, the login
 environment above there — and it is asked of the machine rather than handed to
 it. The tmux server on a host, the PATH its tmux and shell are looked up under,
 and the environment its attaching client runs in all come from that one answer.
+It is also what `exec` and `spawnStream` run a program in when the caller names
+no environment, on either machine, so a caller that forgets one cannot start a
+program with an empty environment whose `PATH` finds none of the person's tools.
 
 That is a rule and not a filter, because the filter was the bug. The adapter
 used to be given `launchEnvironment(process.env)` — this Mac's — and `ssh.ts`

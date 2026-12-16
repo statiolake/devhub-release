@@ -17,16 +17,13 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useState,
   type ReactNode,
 } from "react";
 import type {
   AgentProfiles,
   AppAppearance,
   AppIntent,
-  AppLoadState,
   AppOutcome,
 } from "../../ipc/appShell";
 import type {
@@ -35,16 +32,7 @@ import type {
   UsageLimitsWire,
 } from "../../ipc/contract";
 import { shellBridge } from "../window/bridge";
-import {
-  useAgentProfiles,
-  useAppearance,
-  useOrchestratorBoard,
-  useProjection,
-  useRaiseFailure,
-  useRepositoryStatus,
-  useUsageLimits,
-  type PendingConfirmation,
-} from "../model/pageModel";
+import { documentModel, useModel } from "../model/documentModel";
 
 export interface SidebarValue {
   readonly appearance: AppAppearance | undefined;
@@ -69,30 +57,10 @@ export interface SidebarValue {
 
 /** Whether the chord prefix is armed, as main last said. False until it does. */
 export function useChordArmed(): boolean {
-  const bridge = useMemo(() => shellBridge(), []);
-  const [armed, setArmed] = useState(false);
-  useEffect(() => bridge.onChordArmed(setArmed), [bridge]);
-  return armed;
+  return useModel(["chordArmed"], (model) => model.chordArmed);
 }
 
 export const SidebarContext = createContext<SidebarValue | null>(null);
-
-/**
- * The projection, apart from the rest: it changes with every snapshot (2.5–3
- * a second while an Agent streams), and a context's change draws every reader
- * of it. Only the column reads it, and hands the rows what each one needs
- * (`Sidebar.tsx`), so a row whose part did not move is not drawn again.
- */
-export const SidebarStateContext = createContext<AppLoadState | null>(null);
-
-/** The projection as it stands (loading, ready, failed). */
-export function useSidebarState(): AppLoadState {
-  const state = useContext(SidebarStateContext);
-  if (!state) {
-    throw new Error("useSidebarState must be used inside SidebarProvider");
-  }
-  return state;
-}
 
 export function useSidebar(): SidebarValue {
   const value = useContext(SidebarContext);
@@ -130,94 +98,57 @@ export function useSidebarDispatch(): (intent: AppIntent) => void {
 }
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
-  const bridge = useMemo(() => shellBridge(), []);
-  const reportFailure = useRaiseFailure(bridge);
-
-  // This page draws no modals; they stand on the `picker` view, one layer
-  // above every workbench. So a confirmation goes to main, which is the one
-  // place in DevHub where a question can be both seen and answered.
-  const raiseConfirmation = useCallback(
-    (confirmation: PendingConfirmation) => {
-      void bridge
-        .openModal({ kind: "close-confirmation", ...confirmation })
-        .catch(reportFailure);
-    },
-    [bridge, reportFailure],
+  // Each part of the Model the column reads besides the snapshot (which it
+  // is handed by its page, `SidebarApp.tsx`).
+  const appearance = useModel(["appearance"], (model) => model.appearance);
+  const repositoryStatus = useModel(
+    ["repositoryStatus"],
+    (model) => model.repositoryStatus,
   );
-
-  const { state, dispatch } = useProjection(
-    bridge,
-    reportFailure,
-    raiseConfirmation,
+  const agentProfiles = useModel(
+    ["agentProfiles"],
+    (model) => model.agentProfiles,
   );
-  const appearance = useAppearance(bridge, reportFailure);
-  const repositoryStatus = useRepositoryStatus(bridge, reportFailure);
-  const agentProfiles = useAgentProfiles(bridge);
-  const usageLimits = useUsageLimits(bridge, reportFailure);
-  const board = useOrchestratorBoard(bridge, reportFailure);
+  const usageLimits = useModel(["usageLimits"], (model) => model.usageLimits);
+  const board = useModel(["board"], (model) => model.board);
 
-  const closeWorkspace = useCallback(
-    (workspaceId: string) => {
-      void bridge.closeWorkspace(workspaceId).catch(reportFailure);
-    },
-    [bridge, reportFailure],
-  );
-
-  const openLink = useCallback(
-    (url: string, workspaceId: string) => {
-      void bridge.openLink(url, { workspaceId }).catch(reportFailure);
-    },
-    [bridge, reportFailure],
-  );
-
-  const continueAgent = useCallback(
-    (agentId: string) => {
-      void bridge.continueAgent(agentId).catch(reportFailure);
-    },
-    [bridge, reportFailure],
-  );
-
-  const attachContainer = useCallback(
-    (workspaceId: string) => {
-      void bridge.attachContainer(workspaceId).catch(reportFailure);
-    },
-    [bridge, reportFailure],
-  );
+  // The calls, the same for the column's life. This page draws no modals:
+  // a confirmation goes to main, which puts it on the modal layer (the
+  // Model's default).
+  const calls = useMemo(() => {
+    const bridge = shellBridge();
+    const model = documentModel(bridge);
+    return {
+      dispatch: (intent: AppIntent) => model.dispatch(intent),
+      closeWorkspace: (workspaceId: string) => {
+        void bridge.closeWorkspace(workspaceId).catch(model.raise);
+      },
+      openLink: (url: string, workspaceId: string) => {
+        void bridge.openLink(url, { workspaceId }).catch(model.raise);
+      },
+      continueAgent: (agentId: string) => {
+        void bridge.continueAgent(agentId).catch(model.raise);
+      },
+      attachContainer: (workspaceId: string) => {
+        void bridge.attachContainer(workspaceId).catch(model.raise);
+      },
+      reportFailure: model.raise,
+    };
+  }, []);
 
   const value = useMemo<SidebarValue>(
     () => ({
+      ...calls,
       appearance,
-      dispatch,
       agentProfiles,
       repositoryStatus,
       usageLimits,
       board,
-      closeWorkspace,
-      openLink,
-      continueAgent,
-      attachContainer,
-      reportFailure,
     }),
-    [
-      agentProfiles,
-      appearance,
-      board,
-      closeWorkspace,
-      dispatch,
-      openLink,
-      continueAgent,
-      attachContainer,
-      reportFailure,
-      repositoryStatus,
-      usageLimits,
-    ],
+    [calls, agentProfiles, appearance, board, repositoryStatus, usageLimits],
   );
 
   return (
-    <SidebarContext.Provider value={value}>
-      <SidebarStateContext.Provider value={state}>
-        {children}
-      </SidebarStateContext.Provider>
-    </SidebarContext.Provider>
+    <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>
   );
 }

@@ -172,7 +172,10 @@ describe("rewinding through a real host", () => {
 		again.start();
 		await until(
 			again,
-			(transcript) => transcript.entries.length === live.entries.length,
+			// The whole past read: what it shows is all of it (`restoring`).
+			(transcript) =>
+				transcript.entries.length === live.entries.length &&
+				!transcript.restoring,
 		);
 		expect(again.reading().transcript).toEqual(live);
 		expect(await link.sentLog()).toHaveLength(written);

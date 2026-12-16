@@ -117,6 +117,7 @@ import { useInitialFocus } from "../../picker/initialFocus";
 import { PickerHeader, PickerRowText, PickerSearchGlyph } from "./PickerParts";
 import type { PopoverAnchorWire } from "../../../ipc/contract";
 import { PickerResume } from "../../picker/resume";
+import { useKeysOffPanes } from "../../window/keysOffPanes";
 
 /** One row: what is drawn, and what the query is matched against. */
 /**
@@ -560,6 +561,8 @@ export function Picker({
   const initialQuery = givenQuery ?? resume?.initial?.query ?? "";
   const initialActive = givenActive ?? resume?.initial?.active;
   const floatHost = useFloatHost();
+  // A sheet holds the keys; a popover is about the pane it points at.
+  useKeysOffPanes(anchor === undefined);
   const headingId = useId();
   const questionId = useId();
   const composing = useRef(false);
@@ -914,13 +917,20 @@ export function Picker({
       : `${String(state.ranked.length)} / ${String(state.items.length)}`
   }${capped ? "+" : ""}`;
 
-  // The general preview: beside the list when any row has one, and not in a
-  // popover, which is a short list under a control. The old one gives way to
-  // the new by a fade, and by none while keys arrive faster than the fade.
+  // The general preview: beside the list once any row of the source has
+  // had one, and not in a popover, which is a short list under a control.
+  // Once there it stays for as long as the sheet does: rows that come, go
+  // or change never take the preview's room away again, so the sheet's
+  // width is never the rows' (`--picker-width-preview`, #320). The old one
+  // gives way to the new by a fade, and by none while keys arrive faster
+  // than the fade.
+  const previewing = [...items, ...pinned].some(
+    (one) => one.preview !== undefined,
+  );
+  const [previewed, setPreviewed] = useState(false);
+  if (previewing && !previewed) setPreviewed(true);
   const previews =
-    aside === undefined &&
-    anchor === undefined &&
-    [...items, ...pinned].some((one) => one.preview !== undefined);
+    aside === undefined && anchor === undefined && (previewing || previewed);
   const turned = useRef(0);
   const previewOf = activeItem?.id;
   const hurried = useMemo(() => {

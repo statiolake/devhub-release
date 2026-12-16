@@ -234,82 +234,6 @@ body {
   flex-wrap: wrap;
 }
 
-/* The Workspace's browser (`BrowserControl.tsx`): a button in the bar,
-   and its panel under the bar. */
-.web-browser-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.web-browser-mode-tag {
-  color: var(--secondary);
-  font-size: var(--text-small);
-}
-
-.web-browser-button[data-using] .web-browser-mode-tag {
-  color: var(--status-working);
-}
-
-.web-browser-panel {
-  position: absolute;
-  top: 100%;
-  right: var(--space-2);
-  left: var(--space-2);
-  z-index: var(--z-popover);
-  display: grid;
-  gap: var(--space-2);
-  max-width: 420px;
-  margin-left: auto;
-  padding: var(--space-3);
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
-}
-
-.web-modes {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-medium);
-}
-
-.web-modes legend {
-  padding: 0 var(--space-1);
-  color: var(--secondary);
-  font-size: var(--text-small);
-}
-
-.web-mode {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--touch-target);
-}
-
-.web-mode input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
-.web-browser-note,
-.web-browser-problem {
-  margin: 0;
-  color: var(--secondary);
-  font-size: var(--text-small);
-}
-
-.web-browser-problem {
-  color: var(--severity-error);
-}
-
-.web-button[data-tone="danger"] {
-  border-color: var(--severity-error);
-  color: var(--severity-error);
-}
-
 .web-button[data-tone="accent"] {
   border-color: var(--accent);
   background: var(--accent);
@@ -477,4 +401,129 @@ body {
   .web-body kbd {
     display: none;
   }
+}
+
+/* The status sheet (`StatusSheet.tsx`): the window's status bar on the
+   phone. Its handle is a strip at the pane's foot, under the composer, a
+   grip in the middle; the sheet is the phone's one sheet, rising in. */
+.web-status-handle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: var(--space-4);
+  padding: 0 0 env(safe-area-inset-bottom);
+  border: 0;
+  background: var(--chrome);
+  box-sizing: content-box;
+  touch-action: none;
+}
+
+.web-status-grip {
+  width: var(--space-6);
+  height: var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash-strong);
+}
+
+.web-status-sheet {
+  gap: var(--space-2);
+  animation: mac-arrive var(--motion-fast) var(--ease-standard);
+}
+
+.web-sheet-backdrop:has(> .web-status-sheet) {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.web-status-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+}
+
+.web-status-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-target);
+  padding: 0 var(--space-3);
+  font-size: var(--text-touch);
+}
+
+.web-status-state {
+  margin-left: auto;
+  color: var(--secondary);
+}
+
+.web-status-row[aria-checked="true"] {
+  background: var(--selection-focused);
+  color: var(--accent);
+}
+
+.web-status-row[aria-checked="true"] .web-status-state {
+  color: var(--accent);
+}
+
+.web-status-set {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+}
+
+.web-status-choices {
+  flex: 1 1 auto;
+}
+
+.web-status-choices > .mac-button {
+  flex: 1 1 0;
+  min-height: var(--touch-target);
+  font-size: var(--text-touch);
+}
+
+.web-status-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size-small);
+  color: var(--secondary);
+}
+
+.web-status-icon svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+.web-status-item[data-tone="warning"] .web-status-icon {
+  color: var(--severity-warning);
+}
+
+.web-status-item[data-tone="error"] .web-status-icon {
+  color: var(--severity-error);
+}
+
+.web-status-item[data-tone="accent"] .web-status-icon {
+  color: var(--accent);
+}
+
+.web-status-count {
+  color: var(--primary);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.web-status-tooltip,
+.web-status-empty {
+  margin: 0;
+  padding: 0 var(--space-3);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.web-status-card {
+  margin: 0 var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--surface);
 }

@@ -1,52 +1,26 @@
 /**
- * Back and Forward from the keyboard, the mouse's side buttons and the
+ * Back and Forward without the prefix — the mouse's side buttons and the
  * trackpad — and which of the two histories each one means.
  *
  * DevHub has two Back buttons' worth of history and they must not be
  * confused. The app's (`model/navigationHistory.ts`) is the places the window
- * has shown: a Workspace, an Agent, a split. The Editor has its own, over
- * cursor positions and files. **In the Editor, the Editor's keys win**: that
- * is where the person was typing, and a key that threw them out to another
- * Agent instead would lose their place in the file. So everything here is
- * decided **per region** of the window's document (and per web contents for
- * what is not the document), the same shape of answer as the terminal zoom keys'
- * and `editingCommands.ts`, and for the same reason: only the layer in front
- * of every surface (`keyboard.ts`) knows which surface the key landed on.
+ * has shown: a Workspace, an Agent, a split. A page has its own: the
+ * Editor's over cursor positions and files, a browser tab's over its
+ * addresses. So everything here is decided **per region** of the window's
+ * document (and per web contents for what is not the document).
  *
- * # The keys: `Cmd+[` and `Cmd+]`, and `Alt+Left`/`Alt+Right` off the Mac
+ * # No key of its own
  *
- * Off macOS the platform's own Back and Forward are `Alt+Left` and
- * `Alt+Right` (every Linux browser and file manager), answered as well — see
- * `altArrowDirection` for where. `Cmd` there is the Super key, and
- * `Super+[`/`Super+]` keep working for whoever learned them on a Mac.
- *
- * The Mac's own Back and Forward — Finder, Safari, Xcode, Mail, the App Store
- * all spell them this way — and free on every page DevHub draws: chords are
- * behind the `Cmd+Q` prefix, nothing in the menu has an accelerator
- * (`menu.ts`), and a text box on macOS gives these keys no meaning.
- *
- * They are DevHub's default bindings of `navigate_back` / `navigate_forward`
- * (`model/commands.ts`, the one key-binding table, `docs/keybindings.md`),
- * claimed **only in `APP_HISTORY_REGIONS`** and
- * left alone everywhere else. In the Editor `Cmd+[`/`Cmd+]` are Monaco's
- * Outdent and Indent Line, which no one should lose to an app-level binding.
- * That is the editor-first rule for the keyboard: DevHub takes no key in an
- * editor at all, so the editor's bindings are the editor's.
- *
- * `Ctrl+-` was the other candidate, and it was turned down because the
- * Agents region holds terminals, where `Ctrl+-` is a control character
- * (readline's undo) that a TUI Agent is entitled to receive. The modals'
- * region is left out on purpose: a question that is up holds the
- * keyboard, and leaving the place it was asked about from under it would be
- * answering it by walking away.
- *
- * Like every key of the table, the bracket is matched by the *character*
- * (`model/vimKeys.ts` `readKey`): `[` and `]` move between the US and JIS
- * layouts, and what the person means is the bracket printed on the key.
+ * From the keyboard, Back and Forward are `Cmd+Q ,` / `Cmd+Q .` and
+ * nothing else (`navigate_back` / `navigate_forward` in `model/commands.ts`,
+ * `docs/keybindings.md` "Only the prefix"). A key of DevHub's that is not
+ * the page's own is always after the prefix, so `Cmd+[` / `Cmd+]` and
+ * `Alt+Left` / `Alt+Right` are left to whatever has the keyboard: a
+ * terminal's program, the Editor, a browser tab (which answers them as its
+ * own Back, `model/browserKeys.ts`). The pointer's gestures are not keys and
+ * take nothing from a page, so they stay.
  */
 
-import { APP_HISTORY_REGIONS } from "../../model/commands.js";
-import type { KeyStroke } from "./chords.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import {
 	regionOf,
@@ -83,17 +57,27 @@ const DESTINATION_REGIONS: readonly DocumentRegion[] = [
 	"terminal",
 ];
 
+/** The regions whose only history is the window's. */
+const WINDOW_HISTORY_REGIONS: readonly DocumentRegion[] = [
+	"shell",
+	"sidebar",
+	"agents",
+	"conversations",
+	"terminal",
+];
+
 /**
  * Whose history Back and Forward walk from a surface: the one place that
- * says so, for every way they are asked without the prefix (the key, the
- * trackpad's swipe, the mouse's side buttons, a toolbar's button).
+ * says so, for every way they are asked without the prefix (a browser
+ * pane's own Back key over its chrome, the trackpad's swipe, the mouse's
+ * side buttons, a toolbar's button).
  *
  * - `page`: a browser tab's page, and its pane's own chrome (the address,
  *   the strip, the toolbar). The tab's own web history
  *   (`BrowserHost.history`), and nothing else: a tab with nowhere to go
  *   back to stays, it does not fall through to the window's.
  * - `window`: the regions whose only history is the app's
- *   (`APP_HISTORY_REGIONS`).
+ *   (`WINDOW_HISTORY_REGIONS`).
  * - neither: the Editor (its own keys), a modal, the Settings window.
  *
  * `Cmd+Q ,` / `.` are the window's from anywhere: the prefix is how the
@@ -105,7 +89,7 @@ export function historyOwner(surface: KeySurface): HistoryOwner | undefined {
 	const region = regionOf(surface);
 	if (region === "pageHost") return "page";
 	if (region !== undefined)
-		return APP_HISTORY_REGIONS.includes(region) ? "window" : undefined;
+		return WINDOW_HISTORY_REGIONS.includes(region) ? "window" : undefined;
 	// Not the document: a page of somebody else's is a browser tab's.
 	return isDestinationSurface(surface) ? "page" : undefined;
 }
@@ -113,21 +97,7 @@ export function historyOwner(surface: KeySurface): HistoryOwner | undefined {
 /** Whether this surface is one of DevHub's own that walk app history. */
 export function isAppHistorySurface(surface: KeySurface): boolean {
 	const region = regionOf(surface);
-	return region !== undefined && APP_HISTORY_REGIONS.includes(region);
-}
-
-/**
- * `Alt+Left` / `Alt+Right`, exactly: Back and Forward as every browser and
- * file manager on Linux (and Windows) spells them.
- */
-export function altArrowDirection(
-	stroke: KeyStroke,
-): NavigationDirection | undefined {
-	if (!stroke.option || stroke.command || stroke.control || stroke.shift)
-		return undefined;
-	if (stroke.code === "ArrowLeft") return "back";
-	if (stroke.code === "ArrowRight") return "forward";
-	return undefined;
+	return region !== undefined && WINDOW_HISTORY_REGIONS.includes(region);
 }
 
 /**

@@ -120,15 +120,16 @@ const NO_SETTINGS: EngineSettings = {
 
 /**
  * The CLI an engine's host starts, at each start (`hostOn`), from main's
- * answers then: its environment (`process-env`, refused while the profile
+ * answers then: the CLI of the profile the Agent has now (`cli`), its environment (`process-env`, refused while the profile
  * gives a key as plain text, so no CLI is started), and for Claude the
  * account's (`launch-env`) and the backend (`backend`).
  */
 export function engineCliOn(
-	profile: CliProfile,
 	ask: (question: EngineQuestion) => Promise<unknown>,
 ): (session: readonly string[]) => Promise<AgentSessionCommand> {
 	return async (session) => {
+		// Asked at each start: a switch of profile is a restart.
+		const profile = (await ask({ kind: "cli" })) as CliProfile;
 		const made = (await ask({ kind: "process-env" })) as Readonly<
 			Record<string, string>
 		>;
@@ -252,10 +253,9 @@ export class ConversationEngine {
 						kind: "prepare-host",
 					})) as PreparedHost;
 					opened.instructions = prepared.instructions;
-					const profile = prepared.cli;
 					return hostOn(
 						new HostLink(this.#options.localRuntime(), prepared.directory),
-						engineCliOn(profile, (question) => this.#ask(agentId, question)),
+						engineCliOn((question) => this.#ask(agentId, question)),
 						async (cli, mark, why) => {
 							await this.#ask(agentId, {
 								kind: "replace-host",

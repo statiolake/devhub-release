@@ -372,6 +372,35 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		}
 	}
 
+	/**
+	 * Copy `from` (a file, or a directory and everything in it) to `to`
+	 * (the directories on the way made); refused when `to` is taken, so
+	 * nothing is overwritten (the file tree's drop, statiolake/project-items#324).
+	 */
+	async copy(
+		this: EditorFiles<TreeRuntime>,
+		from: string,
+		to: string,
+	): Promise<EditorPathDoneWire> {
+		try {
+			const runtime = await this.resolve();
+			if ((await runtime.stat(from)) === "absent")
+				return {
+					kind: "failed",
+					reason: `${posix.basename(from)} はもうありません`,
+				};
+			if ((await runtime.stat(to)) !== "absent")
+				return {
+					kind: "failed",
+					reason: `${posix.basename(to)} はすでにあります`,
+				};
+			await runtime.makeDirectory(posix.dirname(to));
+			return await this.shell(['cp -R -- "$1" "$2"', from, to]);
+		} catch (error: unknown) {
+			return { kind: "failed", reason: plainReason(failureText(error)) };
+		}
+	}
+
 	/** Delete `path`, and everything in it. */
 	async remove(
 		this: EditorFiles<TreeRuntime>,
@@ -446,8 +475,9 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		return {
 			kind: "failed",
 			reason:
-				plainReason(said.replace(/^(?:\/bin\/)?(?:sh|mv): (?:\d+: )?/u, "")) ||
-				"失敗しました",
+				plainReason(
+					said.replace(/^(?:\/bin\/)?(?:sh|mv|cp): (?:\d+: )?/u, ""),
+				) || "失敗しました",
 		};
 	}
 

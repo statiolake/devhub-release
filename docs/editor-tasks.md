@@ -1841,7 +1841,7 @@ spec then says it) or dropped.
 **A page is a pane**
 
 - An Electron check of the command itself (the harness has no
-  main-process chord path); the Settings window and `--tell commands`
+  main-process chord path); the Settings window and `--tell command list`
   listing a page's command.
 
 **Web frames: the wire**

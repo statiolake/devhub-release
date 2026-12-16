@@ -32,7 +32,6 @@ import {
 	type ContentFocusWire,
 	type FocusedRegionWire,
 	type KeyboardPlacementWire,
-	type WorkspaceTreeWire,
 	type WindowArrangementWire,
 } from "../../ipc/contract.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
@@ -41,6 +40,7 @@ import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./lifecycle.js";
 import { Modals } from "./modals.js";
 import { RegionInstances } from "./regionInstances.js";
+import { DocumentOutbox } from "./documentOutbox.js";
 import type { DocumentRegion } from "./keySurface.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 
@@ -120,6 +120,11 @@ export class ShellWindow {
 	 * `--metrics`.
 	 */
 	readonly titleBar: TitleBarMode;
+	/**
+	 * What is said to the window's document: everything one turn of main's
+	 * work says, as one message (`documentOutbox.ts`).
+	 */
+	readonly document: DocumentOutbox;
 	/** Every DevHub modal (`modals.ts`), drawn by this window's document. */
 	readonly modals: Modals;
 	/**
@@ -151,8 +156,6 @@ export class ShellWindow {
 	 * document lays each page's region by.
 	 */
 	private trees: readonly TreeEntry[] = [];
-	/** The trees of the Workspaces not in the window (`WindowArrangementWire.others`). */
-	private others: readonly WorkspaceTreeWire[] = [];
 	/** How many arrangements were said (`WindowArrangementWire.revision`). */
 	private arrangementRevision = 0;
 	/** `keyboardChild`'s answer as the keyboard was last placed. */
@@ -223,12 +226,12 @@ export class ShellWindow {
 			shellWindowOptions(preloadPath, palette),
 		);
 		const contents = this.window.webContents;
-		this.regions = new RegionInstances(() =>
+		this.document = new DocumentOutbox(() =>
 			this.window.isDestroyed() ? undefined : this.window.webContents,
 		);
+		this.regions = new RegionInstances(() => this.document);
 		this.modals = new Modals({
-			contents: () =>
-				this.window.isDestroyed() ? undefined : this.window.webContents,
+			contents: () => this.document,
 			modalsChanged: () => this.placeKeyboardIfMoved(),
 		});
 
@@ -384,20 +387,12 @@ export class ShellWindow {
 	}
 
 	/**
-	 * The layout tree of every Workspace whose tree is shown, by its editor
-	 * key, as the model holds it now.
+	 * The layout tree of every Workspace, by its editor key, as the model
+	 * holds it now.
 	 */
-	syncTrees(
-		entries: readonly TreeEntry[],
-		others: readonly WorkspaceTreeWire[] = [],
-	): void {
-		if (
-			JSON.stringify(entries) === JSON.stringify(this.trees) &&
-			JSON.stringify(others) === JSON.stringify(this.others)
-		)
-			return;
+	syncTrees(entries: readonly TreeEntry[]): void {
+		if (JSON.stringify(entries) === JSON.stringify(this.trees)) return;
 		this.trees = entries;
-		this.others = others;
 		this.arrangementChanged();
 	}
 
@@ -420,6 +415,16 @@ export class ShellWindow {
 	 */
 	browserOnScreen(workspaceId: string, tab: number): boolean {
 		if (this.window.isDestroyed() || !this.window.isVisible()) return false;
+		return this.browserInView(workspaceId, tab);
+	}
+
+	/**
+	 * Whether a pane of the window's arrangement draws a tab of a
+	 * Workspace's browser, whether the window is shown or not: what the
+	 * notices drawn in the same window read (`operatedNotices.ts`).
+	 */
+	browserInView(workspaceId: string, tab: number): boolean {
+		if (this.window.isDestroyed()) return false;
 		return windowRegions(this.layoutInput()).some(
 			(child) =>
 				child.visible &&
@@ -501,7 +506,7 @@ export class ShellWindow {
 		if (answer !== this.keyboardAnswer && this.keyboardFollowed)
 			this.heldKeys.placed(answer);
 		this.keyboardAnswer = answer;
-		this.window.webContents.send(CHANNELS.placeKeyboard, this.placement());
+		this.document.state(CHANNELS.placeKeyboard, () => [this.placement()]);
 		this.placeKeyboardIn();
 	}
 
@@ -685,7 +690,6 @@ export class ShellWindow {
 			revision: this.arrangementRevision,
 			state: this.state,
 			trees: this.trees,
-			others: this.others,
 			sides: this.regions
 				.list("pageHost")
 				.map((one) => ({ workspaceId: one.workspaceId, instance: one.id })),
@@ -706,18 +710,19 @@ export class ShellWindow {
 		changed(!this.window.isDestroyed() && this.window.isFocused());
 	}
 
-	/** Tell the document what the window holds, when that moved. */
+	/**
+	 * Tell the document what the window holds, when that moved: once a turn,
+	 * as the turn left it (`DocumentOutbox.state`).
+	 */
 	private arrangementChanged(): void {
 		if (this.window.isDestroyed()) return;
-		const wire = JSON.stringify({ ...this.arrangement(), revision: 0 });
-		if (wire !== this.publishedArrangement) {
+		this.document.state(CHANNELS.windowArrangementChanged, () => {
+			const wire = JSON.stringify({ ...this.arrangement(), revision: 0 });
+			if (wire === this.publishedArrangement) return undefined;
 			this.publishedArrangement = wire;
 			this.arrangementRevision += 1;
-			this.window.webContents.send(
-				CHANNELS.windowArrangementChanged,
-				this.arrangement(),
-			);
-		}
+			return [this.arrangement()];
+		});
 		this.placeKeyboardIfMoved();
 	}
 
@@ -755,7 +760,11 @@ function documentRegionOf(region: FocusedRegionWire): DocumentRegion {
 						// there is the page's (`historyKeys.ts`).
 						region.of === "browser"
 						? "pageHost"
-						: "shell";
+						: // An Editor's window, its file tree's included: the
+							// Editor's keys (`<D-b>`, its own Cmd+C; `docs/editor.md`).
+							region.of === "editor"
+							? "editor"
+							: "shell";
 		case "tree":
 			return "shell";
 		default:
@@ -776,6 +785,14 @@ export function createShellWindow(
 	}
 	current = new ShellWindow(preloadPath, pageUrl, palette, titleBar);
 	return current;
+}
+
+/**
+ * Say something to the window's document, with everything else this turn
+ * says (`documentOutbox.ts`); nothing once the window is gone.
+ */
+export function toDocument(channel: string, ...args: unknown[]): void {
+	shellWindow().document.send(channel, ...args);
 }
 
 /** Runs the App Shell window's document, once everything it asks for exists. */

@@ -3,23 +3,24 @@
  * Agent's conversation and the Orchestrator — the window's own components,
  * one pane at a time below a width of 900 CSS pixels, the Sidebar beside the
  * other above it. Which pane is shown is the address (`router.ts`). The
- * window's page host has no pane here: of it the phone has the Workspace's
- * browser's mode and its stop (`BrowserControl.tsx`).
+ * window's page host has no pane here. The status bar is a sheet at the
+ * pane's foot (`StatusSheet.tsx`): the items the pane registers, as the
+ * window's bar draws them — the Workspace's switches for its Agents among
+ * them.
  */
 
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { AgentWire, AppSnapshot } from "../ipc/appShell";
-import { AgentsProvider, useAgents } from "../shell/agents/AgentsContext";
+import { AgentsProvider, useAgentsPart } from "../shell/agents/AgentsContext";
+import { useModel } from "../shell/model/documentModel";
 import { AgentPane } from "../shell/agents/AgentPane";
 import { AgentsDevhubLinks } from "../shell/agents/devhubLinks";
 import { OrchestratorBoard } from "../shell/agents/OrchestratorScreen";
 import { Sidebar } from "../shell/components/sidebar/Sidebar";
-import {
-  SidebarProvider,
-  useSidebar,
-  useSidebarState,
-} from "../shell/sidebar/SidebarContext";
-import { BrowserControl } from "./BrowserControl";
+import { SidebarProvider, useSidebar } from "../shell/sidebar/SidebarContext";
+import { StatusSheet } from "./StatusSheet";
+import { StatusPage, useStatusItems } from "../shell/statusBar/registry";
+import { useAgentAccessItems } from "../shell/statusBar/agentAccess";
 import { PhoneUiLayer, type PhoneUiStore } from "./phoneUi";
 import { parentOf, type Route, type Router } from "./router";
 import "../shell/agents/orchestrator.css";
@@ -58,21 +59,6 @@ function agentOf(
   return undefined;
 }
 
-/**
- * The snapshot with no Agent but `agentId`: the window's pane keeps every
- * running Agent's conversation attached, so coming back to one is instant;
- * a phone attaches only the one on screen.
- */
-function onlyAgent(snapshot: AppSnapshot, agentId: string): AppSnapshot {
-  return {
-    ...snapshot,
-    workspaces: snapshot.workspaces.map((workspace) => ({
-      ...workspace,
-      agents: workspace.agents.filter((agent) => agent.id === agentId),
-    })),
-  };
-}
-
 export function WebApp({
   router,
   failures,
@@ -106,10 +92,9 @@ function Layout({
 }) {
   const route = useRoute(router);
   const wide = useWide();
-  const { state } = useAgents();
-  if (state.status === "loading")
+  const snapshot = useModel(["snapshot"], (model) => model.snapshot);
+  if (snapshot === undefined)
     return <p className="web-empty">DevHub に接続中…</p>;
-  const snapshot = state.snapshot;
   const sidebarRoute = route.kind === "agents" || route.kind === "unknown";
   return (
     <div
@@ -148,16 +133,16 @@ function Layout({
 
 function SidebarColumn() {
   const { appearance } = useSidebar();
-  const state = useSidebarState();
-  if (state.status !== "ready") return null;
+  const snapshot = useModel(["snapshot"], (model) => model.snapshot);
+  if (snapshot === undefined) return null;
   return (
     <div
       className="app-shell sidebar-page"
-      data-readiness={state.snapshot.readiness}
+      data-readiness={snapshot.readiness}
       data-sidebar-density={appearance?.sidebarDensity ?? "compact"}
       data-title-bar="shown"
     >
-      <Sidebar snapshot={state.snapshot} />
+      <Sidebar snapshot={snapshot} />
     </div>
   );
 }
@@ -209,7 +194,7 @@ function Pane({
   readonly route: Route;
   readonly snapshot: AppSnapshot;
 }) {
-  const { appearance, board } = useAgents();
+  const board = useAgentsPart("board");
   if (route.kind === "orchestrator" || route.kind === "task") {
     // Not before the board's first reading: the board opens the task its
     // address names from the board, and a task it cannot find yet it
@@ -244,12 +229,15 @@ function Pane({
             )
           }
         />
-        <div
-          className="web-body app-shell agents-page"
-          data-orchestrator="true"
-        >
-          <OrchestratorBoard snapshot={snapshot} />
-        </div>
+        <StatusPage.Provider value="phone:orchestrator">
+          <div
+            className="web-body app-shell agents-page"
+            data-orchestrator="true"
+          >
+            <OrchestratorBoard snapshot={snapshot} />
+          </div>
+        </StatusPage.Provider>
+        <StatusSheet page="phone:orchestrator" />
       </>
     );
   }
@@ -273,29 +261,44 @@ function Pane({
         route={route}
         title={agent.displayName}
         subtitle={workspace?.label}
-        trailing={<BrowserControl workspaceId={workspaceId} />}
       />
-      <div className="web-body app-shell agents-page">
-        {agent.presentation === "gui" ? (
-          <div className="agents-main">
-            <AgentPane
-              snapshot={onlyAgent(snapshot, agent.id)}
-              appearance={appearance}
-              activeKey={`agent:${agent.id}`}
-              presentation="gui"
-              holds={(id) => id === agent.id}
-            />
-          </div>
-        ) : (
-          <p className="web-empty" role="status">
-            {agent.displayName}{" "}
-            はターミナルで動いています。そのターミナルはまだスマートフォンでは表示できません。デスクトップの
-            DevHub で開くか、そこで GUI として続けてください。
-          </p>
-        )}
-      </div>
+      <StatusPage.Provider value={`phone:agent:${agent.id}`}>
+        <div className="web-body app-shell agents-page">
+          {agent.presentation === "gui" ? (
+            <div className="agents-main">
+              <AgentPane
+                activeKey={`agent:${agent.id}`}
+                presentation="gui"
+                // A phone attaches only the one on screen; the window keeps
+                // every running Agent's conversation attached.
+                holds={[agent.id]}
+              />
+            </div>
+          ) : (
+            <p className="web-empty" role="status">
+              <AgentAccessStatus workspaceId={workspaceId} />
+              {agent.displayName}{" "}
+              はターミナルで動いています。そのターミナルはまだスマートフォンでは表示できません。デスクトップの
+              DevHub で開くか、そこで GUI として続けてください。
+            </p>
+          )}
+        </div>
+      </StatusPage.Provider>
+      <StatusSheet page={`phone:agent:${agent.id}`} />
     </>
   );
+}
+
+/**
+ * The Workspace's switches for a terminal Agent, whose conversation (which
+ * registers them for a GUI one) is not drawn here.
+ */
+function AgentAccessStatus({ workspaceId }: { readonly workspaceId: string }) {
+  useStatusItems(
+    "agent-access",
+    useAgentAccessItems(workspaceId, ["terminal", "browser"], 2),
+  );
+  return null;
 }
 
 /** What went wrong on the page, until it is put away. */

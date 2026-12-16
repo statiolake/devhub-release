@@ -120,7 +120,7 @@ Re-read after the bar was built (`shell/statusBar/`).
 - [x] An item's card hangs `--space-2` above the bar (`shell/statusBar/statusBar.css:77`).
 - [x] The page's items fade in over `--motion-fast` (`shell/statusBar/statusBar.css:15`).
 - [x] P 27.4: the Editor registers its items and has no status line of its own (`editor/page/Chrome.tsx:153-220`; `editor/page/editor.css`: no `.devhub-editor-statusbar`).
-- [x] P 27.5, L "switches on the right": the conversation's direct talk and リーダーの報告を隠す are `side: "right"` toggles (`shell/agents/ConversationPane.tsx:251-271`).
+- [x] P 27.5, L "switches on the right": the conversation's direct talk is a `side: "right"` toggle (`shell/agents/ConversationPane.tsx`, `conversation.direct`).
 - [x] P 27.6: the plan's counts are left items; the run mode and GitHub are right items (`shell/agents/OrchestratorSummary.tsx:170`; `shell/agents/OrchestratorDelivery.tsx:71-72`; `shell/agents/OrchestratorGitHub.tsx:78-79`); the plan's header is gone (`shell/agents/orchestrator.css`: no `.orchestrator-board-header`).
 - [x] P 27.8: a terminal registers its mode in the app's words: ノーマル, スクロールバック, スクロールバック · ビジュアル, スクロールバック · ビジュアル 行 (`shell/terminal/control/ControlTerminalSurface.tsx:174-187,947-952`).
 - [x] P 27.8: a terminal registers its mode first (`shell/terminal/control/ControlTerminalSurface.tsx`, `terminal-mode`) and then its title with the terminal glyph (`shell/pane/PageApp.tsx`, `TerminalStatus`, `terminal.title`).
@@ -165,12 +165,12 @@ Re-read after the bar was built (`shell/statusBar/`).
 - [x] The completion menu's selected row keeps its kind's colour, and the guard holds the two lists equal (`editor/page/editor.css:503-870`; `designLanguage.test.ts`).
 - [x] L 1 "no 3px rules": the sheet draws no scrollbar. Monaco's slider is named in the one rule that draws every thumb (`shell/styles/tokens.css`, "Every scrollbar"), whose transparent border is the thumb's inset, not a rule.
 - [x] L 5 "states once": the sheet states none. The thumb under the pointer is the shared scrollbar rule's (`shell/styles/tokens.css`); the outline taken off inside Monaco is said for `:focus` alone, which covers the keys' focus (`editor/page/editor.css`, "Focus is the status line's"). The file tree's rows are `.mac-list-row` and state nothing.
-- [ ] L 2 "heights": one is left, the command line's body with a preview, 400 (`editor/page/editor.css`, `.devhub-editor-cmdline[data-preview] .devhub-editor-cmdline-body`). The Markdown preview reads `--leading` as the conversation's Markdown does (its headings set their own leading from the tokens); the others read `--leading` or `--leading-tight`; the file tree's rows are `--row-height`.
+- [x] L 2 "heights": the command line's body has no preview height any more (it is the list alone, 640; a command's meaning is the completion menu's details, project-items #297). The Markdown preview reads `--leading` as the conversation's Markdown does (its headings set their own leading from the tokens); the others read `--leading` or `--leading-tight`; the file tree's rows are `--row-height`.
 - [x] L 1 "one ground inside a float": the Editor's question (`:s///c`) is the shared float (`.mac-float`) with the shared keycap (`.mac-keycap`); `.devhub-editor-notification` and the page's bare `kbd` rule are deleted, and the sheet says only where it stands (`editor/page/Question.tsx`; `editor/page/editor.css`, `.devhub-editor-question`).
 - [?] Gutter: numbers `--tertiary`, right-aligned, 16 before the text, the current line's in `--primary`, the severity's sign in the 16 before the number (`editor/monaco/options.ts:134` turns the glyph margin off): look at a file with an error.
 - [?] The current line is the wash across the pane, rounded only at the card's corner (`editor/monaco/options.ts:228`).
 - [?] Squiggles: wavy for error and warning, three dots for a hint, faded `Unnecessary`, struck `Deprecated`.
-- [?] Completion: the menu `--radius-medium` padded 4, rows `--radius-small` at `--row-height`, the details a second float 4 beside it, 240 to 440 wide.
+- [x] Completion: the menu `--radius-medium` padded 4 (its edge, `monaco/load.ts` `padMenu`; rows inset 4), rows `--radius-small` at `--row-height` (`monaco/options.ts`), the kind a 16 square clear of the row, the details a second float 4 beside it (`fitDetails`), 240 to 440 wide. Seen in the command line, dark and light (project-items #298).
 - [?] Hover and signature help: `--radius-medium`, soft dividers, at most 500 × 250.
 - [?] Markdown preview bound to its window: the tie in the gap, a link opens in that window.
 - [?] The diff: the same grounds and lines (no second set of colours).
@@ -332,7 +332,7 @@ instead of a menu's (4 and 12).
 - [x] L "the notice's own answer last": the app puts it first and calls it primary (`main/shell/noticeBoard.ts:84`; `main/shell/appController.ts:8525-8529`: retry, then the rest).
 - [x] L "its parts: mark, summary, close, detail, actions": every error also gets a copy button, named only for a screen reader (`shell/toasts/ToastStack.tsx:186-190`).
 - [x] L "an info notice is one line, as narrow as its text, the icon with no wash box, the summary regular": an info is drawn as the same grid with the mark's box (`shell/toasts/ToastStack.tsx:95-170`; `toast.css` has no rule for the level).
-- [x] Every notice leaves by itself after the notice time, an error too; one that shows progress `stays` (`main/shell/noticeBoard.ts:14-18`).
+- [x] Every notice leaves by itself after the notice time, an error too; one bound to a condition (progress among them) is on screen exactly while it holds (`main/shell/noticeBoard.ts`, rule 8, `conditions`).
 - [x] The levels are the app's two, error and info (`main/shell/noticeBoard.ts:62-65`).
 - [x] L 8 "never more than three; older ones go to the history": the stack has no limit (`shell/toasts/ToastStack.tsx:242`).
 - [x] L 5 "states once": the notice states its own focus (`shell/styles/toast.css`, guard seed `STATES` 1) and one height (`HEIGHTS` 1).
@@ -373,7 +373,7 @@ Failures by code (`ipc/appShell.ts:596-660`, raised through `noticeOf`):
 - [x] `terminal_launcher_unavailable` (AC:11179): the detail is `${runtime.id}: ${reason}`, an id.
 - [x] `agent_profile_unavailable`, `conversation_not_resumable`, `conversation_refused`, `conversation_stopped`, `sessions_unreadable`: one sentence, the person's terms.
 - [x] `machine_unavailable`, `machine_timed_out`, `machine_command_failed`: one sentence; the machine is named in the detail.
-- [x] `machine_sign_in_failed` "マシンへの再サインインを待っています。": a state said as a failure; it is the sign-in notice that `stays` (`main/shell/tailscaleSignInNotice.ts:154`), a notice that shows progress worded as a failure; it is an info that stays.
+- [x] `machine_sign_in_failed` "マシンへの再サインインを待っています。": a state said as a failure; it is the sign-in notice bound to its waiting (`main/shell/tailscaleSignInNotice.ts`), a notice that shows progress worded as a failure; it is an info on screen while it waits.
 - [x] `github_unavailable`, `git_fetch_failed`, `file_unreadable`, `extension_refused`, `link_unavailable`, `file_not_opened`, `container_unavailable` (AC:6720).
 - [x] `api_billing_switched` "Claude エージェントの課金方法が変わりました。" (AC:2641, 2736): raised as an error; it is a fact to know, an info.
 - [x] `state_migrated` "このバージョン向けに保存済みのワークスペースを更新しました。" (AC:7961, 10002): raised as an error; it is an info, or not said.
@@ -488,6 +488,7 @@ Written where they are raised:
 - [x] Field: the well `--field` with a `--line` edge; hover `--field-hover` and `--line-strong`; in error the error's edge and a note; disabled `--field-disabled` (`shell/styles/macos.css` `.mac-field`, `.mac-field-note`; verified from source).
 - [x] Badge: a pill 16 tall on `--wash-strong`; keycap 20 on `--wash` (`shell/styles/macos.css` `.mac-badge`, `.mac-keycap`).
 - [x] A button's face carries no key: the answers' digits, the Orchestrator's task entries, the browser's take-over/hand-back/Esc and an extension page's buttons tell theirs in the tooltip (`designLanguage.test.ts`, "no button shows a key on its face").
+- [x] Every key told is written one way, by `displayKeys` (`model/keyNotation.ts`), whatever notation it came in (a binding, an extension's `<C-d>`, a browser stroke); a DevHub control's tooltip reads its keys from the bindings in effect, main's table handed with the snapshot (`keysByLine`, `nameWithKeys`, `model/keybindings.ts`), never a literal nor the defaults, so a rebind changes every hint (statiolake/project-items#242).
 - [x] Segmented control: quiet buttons with the chosen one filled (`shell/styles/macos.css` `.mac-segmented`; verified from source).
 
 ## 21. Status, flag, place chip, item link (P 18)

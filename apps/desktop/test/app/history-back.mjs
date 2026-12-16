@@ -257,12 +257,14 @@ try {
   const A = paths.workspaceA;
   const B = paths.workspaceB;
   writeFileSync(join(A, "back.txt"), "one\n");
+  // Scratch starts with nothing: its terminal, as the person starts one.
+  app.cli(["--tell", "pane", "tab", "new", "--workspace", "scratch"], root);
   await until("the window's first terminal", () => shows(TERMINAL));
 
-  // A folder opened: its terminal is laid out a moment after it is
-  // selected, and that is one place, not two.
+  // A folder opened, and its terminal started: one place, not two.
   app.cli([A], root);
   await until("A's tree", () => shows(treeOf(A)));
+  app.cli(["--tell", "pane", "tab", "new", "--workspace", A], root);
   await until("A's terminal", () => shows(TERMINAL));
   await backAndForward("a folder just opened: one press of Back leaves it", 1);
 
@@ -289,6 +291,7 @@ try {
   // Another Workspace, and back through both tabs of the first, twice.
   app.cli([B], root);
   await until("B's tree", () => shows(treeOf(B)));
+  app.cli(["--tell", "pane", "tab", "new", "--workspace", B], root);
   await until("B's terminal", () => shows(TERMINAL));
   await backAndForward("from another Workspace", 3);
 

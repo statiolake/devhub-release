@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useConversationActions } from "./ConversationContext";
 import { CheckIcon, CopyIcon } from "./icons";
 
@@ -20,7 +20,7 @@ export const COPIED_MS = 1500;
  * because saying "Copied" about a clipboard that was not written is the one
  * thing it must not do.
  */
-export function CopyButton({
+export const CopyButton = memo(function CopyButton({
   text,
   copy,
   label,
@@ -64,4 +64,4 @@ export function CopyButton({
       </span>
     </button>
   );
-}
+});

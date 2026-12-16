@@ -75,8 +75,9 @@ describe("devhub --tell's words, as the app reads them", () => {
 			workspace: "/work/app",
 		});
 		expect(
-			command(["sessions", "--workspace", "../tools"], "/work/app").command,
-		).toMatchObject({ verb: "sessions", workspace: "/work/tools" });
+			command(["session", "list", "--workspace", "../tools"], "/work/app")
+				.command,
+		).toMatchObject({ verb: "session-list", workspace: "/work/tools" });
 		expect(
 			command(["agent", "resume", "c1", "--workspace", "~/x"]).command,
 		).toMatchObject({ verb: "agent-resume", workspace: "/home/d/x" });

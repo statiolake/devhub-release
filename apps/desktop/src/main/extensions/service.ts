@@ -17,6 +17,7 @@ import {
 import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
 import {
 	extensionMismatch,
+	extensionNotRunning,
 	type ExtensionInstalledWire,
 	type ExtensionRuntimeWire,
 	type ExtensionStatusWire,
@@ -111,6 +112,23 @@ export class ExtensionService {
 		} catch {
 			return 0;
 		}
+	}
+
+	/**
+	 * Each configured, enabled extension that does not run, with why
+	 * (`extensionNotRunning`), in the settings' order: what the command line
+	 * names in its place. Throws when the lock cannot be read.
+	 */
+	notRunning(): readonly {
+		readonly repository: string;
+		readonly why: string;
+	}[] {
+		return Object.entries(this.#options.config()).flatMap(
+			([repository, config]) => {
+				const why = extensionNotRunning(this.#local(repository, config));
+				return why === undefined ? [] : [{ repository, why }];
+			},
+		);
 	}
 
 	/**

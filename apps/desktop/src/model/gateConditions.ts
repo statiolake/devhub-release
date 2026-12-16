@@ -133,6 +133,59 @@ export const CMD_MIN_EVERY_MS = 60_000;
 export const CMD_DEFAULT_EVERY_MS = 10 * 60_000;
 /** How long one run may take before it is stopped (and counts as unmet). */
 export const CMD_TIMEOUT_MS = 60_000;
+
+/**
+ * How one run of a gate's `cmd:` condition ended: it exited (0 meets the
+ * gate), ran past `CMD_TIMEOUT_MS`, or did not run to an exit at all
+ * (could not start, killed by a signal) — `reason` says which.
+ */
+export type CommandRun =
+  | {
+      readonly kind: "exited";
+      readonly code: number;
+      /** The last line it wrote to stderr; "" none. */
+      readonly stderr: string;
+    }
+  | { readonly kind: "timed_out" }
+  | { readonly kind: "not_run"; readonly reason: string };
+
+/**
+ * Why a run of a `cmd:` condition did not meet its gate, as the board and
+ * `task plan` say it (statiolake/project-items#315): the command not found
+ * (exit 127, the shell's), found but not runnable (126), another exit code,
+ * a run past its time, or one that never ran — with the last line it wrote
+ * to stderr, its own words. Undefined: it met the gate (exit 0).
+ */
+export function commandRunWords(run: CommandRun): string | undefined {
+  switch (run.kind) {
+    case "timed_out":
+      return `${String(Math.round(CMD_TIMEOUT_MS / 1000))} 秒で終わらず止めた`;
+    case "not_run":
+      return `実行できなかった (${run.reason})`;
+    case "exited": {
+      if (run.code === 0) return undefined;
+      const what =
+        run.code === 127
+          ? "コマンドが見つからない (終了コード 127)"
+          : run.code === 126
+            ? "コマンドを実行できない (終了コード 126)"
+            : `終了コード ${String(run.code)}`;
+      const said = run.stderr.trim();
+      return said === "" ? what : `${what}「${said}」`;
+    }
+  }
+}
+
+/** The last non-empty line of a command's stderr, cut to 200 characters. */
+export function lastErrorLine(stderr: string): string {
+  const line =
+    stderr
+      .split("\n")
+      .map((one) => one.trim())
+      .filter((one) => one !== "")
+      .at(-1) ?? "";
+  return line.length <= 200 ? line : `${line.slice(0, 199)}…`;
+}
 export const CMD_LIMIT = 2_000;
 export const EXTERNAL_LIMIT = 500;
 export const PARTY_LIMIT = 120;

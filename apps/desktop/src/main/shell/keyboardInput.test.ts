@@ -146,6 +146,8 @@ function host(zoomActs = true) {
 		showPage: record("showPage"),
 		browserTakeOver: record("browserTakeOver"),
 		toggleBrowserAgents: record("toggleBrowserAgents"),
+		toggleTerminalAgents: record("toggleTerminalAgents"),
+		setTerminalAccess: record("setTerminalAccess"),
 		toggleBrowserFileSending: record("toggleBrowserFileSending"),
 		browserPickElement: record("browserPickElement"),
 		toggleMarkdownPreview: record("toggleMarkdownPreview"),
@@ -191,6 +193,15 @@ function host(zoomActs = true) {
 		openTokenManager: record("openTokenManager"),
 		installCli: record("installCli"),
 		restartTerminals: record("restartTerminals"),
+		continueAgent: record("continueAgent"),
+		toggleDirectTalk: record("toggleDirectTalk"),
+		retryWorkspace: record("retryWorkspace"),
+		locateWorkspace: record("locateWorkspace"),
+		keepAwake: record("keepAwake"),
+		openDeveloperTools: record("openDeveloperTools"),
+		openHelp: record("openHelp"),
+		quit: record("quit"),
+		recheckOrchestrator: record("recheckOrchestrator"),
 		openCommandLine: record("openCommandLine"),
 		copyLink: record("copyLink"),
 	};
@@ -537,24 +548,25 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	/**
-	 * Back and Forward: taken in the document's own regions, never over the
-	 * Editor or a browser's page, whose brackets are their own.
+	 * Back and Forward: only after the prefix, from anywhere. Without it
+	 * their old keys are the page's, in every region.
 	 */
-	it("walks the app's history on Cmd+[ and Cmd+] in the document's regions", () => {
-		const { calls, chordHost } = host();
-		const taken = type(
-			chordHost,
-			[
-				input("BracketLeft", "[", { meta: true }),
-				input("BracketRight", "]", { meta: true }),
-			],
-			region("sidebar"),
-		);
-		expect(taken).toEqual([true, true]);
-		expect(calls).toEqual(["navigateHistory back", "navigateHistory forward"]);
+	it("walks the app's history on Cmd+Q , and Cmd+Q .", () => {
+		for (const surface of [region("sidebar"), region("editor"), PAGE]) {
+			const { calls, chordHost } = host();
+			type(
+				chordHost,
+				[PREFIX, input("Comma", ","), PREFIX, input("Period", ".")],
+				surface,
+			);
+			expect(calls).toEqual([
+				"navigateHistory back",
+				"navigateHistory forward",
+			]);
+		}
 	});
 
-	it("says a key typed into a surface is somebody being there, but not a chord or a history key", () => {
+	it("says a key typed into a surface is somebody being there, but not a chord", () => {
 		const { chordHost, interactions } = host();
 		type(chordHost, [input("KeyF", "f")]);
 		expect(interactions).toEqual([PAGE]);
@@ -564,30 +576,47 @@ describe("a chord, as Electron delivers it", () => {
 		// Neither stroke of a chord: passing on with Cmd+Q N records nothing.
 		type(chordHost, [PREFIX, input("KeyN", "n")]);
 		expect(interactions).toHaveLength(1);
-		// Nor Back itself, on DevHub's own pages.
+		// Cmd+[ is the page's own key now: typed in an Agent, it is being there.
 		type(
 			chordHost,
 			[input("BracketLeft", "[", { meta: true })],
 			region("agents"),
 		);
-		expect(interactions).toHaveLength(1);
+		expect(interactions).toEqual([PAGE, region("agents")]);
+		// So is Alt+Left, off the Mac as on it: a shell's word motion.
+		type(
+			chordHost,
+			[input("ArrowLeft", "ArrowLeft", { alt: true })],
+			region("terminal"),
+		);
+		expect(interactions).toEqual([PAGE, region("agents"), region("terminal")]);
 	});
 
-	it("leaves Cmd+[ and Cmd+] to a browser's page, and the Editor", () => {
-		const { calls, chordHost } = host();
-		const taken = type(chordHost, [
-			input("BracketLeft", "[", { meta: true }),
-			input("Minus", "-", { control: true }),
-		]);
-		expect(taken).toEqual([false, false]);
-		expect(calls).toEqual([]);
-		const editor = type(
-			chordHost,
-			[input("BracketLeft", "[", { meta: true })],
+	it("leaves Cmd+[, Cmd+] and Alt+arrows to whatever has the keyboard, in every region", () => {
+		for (const surface of [
+			PAGE,
+			region("shell"),
+			region("sidebar"),
+			region("agents"),
+			region("conversations"),
+			region("terminal"),
 			region("editor"),
-		);
-		expect(editor).toEqual([false]);
-		expect(calls).toEqual([]);
+		]) {
+			const { calls, chordHost } = host();
+			const taken = type(
+				chordHost,
+				[
+					input("BracketLeft", "[", { meta: true }),
+					input("BracketRight", "]", { meta: true }),
+					input("ArrowLeft", "ArrowLeft", { alt: true }),
+					input("ArrowRight", "ArrowRight", { alt: true }),
+					input("Minus", "-", { control: true }),
+				],
+				surface,
+			);
+			expect(taken).toEqual([false, false, false, false, false]);
+			expect(calls).toEqual([]);
+		}
 	});
 });
 

@@ -47,8 +47,6 @@ export interface BrowserTab {
 	 */
 	readonly owner?: string;
 	readonly containerName?: string;
-	/** The Agent acting on it last, while it does: the strip names it. */
-	actor?: string;
 	/**
 	 * The zoom its page is drawn at, DevHub's (`zoom.ts`): its site's, said
 	 * as each navigation starts and when the person zooms; the document's
@@ -132,7 +130,6 @@ export interface WorkspaceBrowser {
 			 * roads name none.
 			 */
 			readonly named?: string;
-			readonly actor?: string;
 			readonly id?: number;
 		},
 	): Promise<BrowserTab>;
@@ -155,8 +152,11 @@ export interface WorkspaceBrowser {
 	cookies(): Promise<readonly Electron.Cookie[]>;
 	setCookies(cookies: readonly Electron.CookiesSetDetails[]): Promise<void>;
 	clearCookies(): Promise<void>;
-	/** An Agent is acting on a tab, by its name (or stopped: `undefined`): the strip names it. */
-	setActor(tab: BrowserTab, name: string | undefined): void;
+	/**
+	 * Agent `agentId` acts on `tab`: it operates the page from now until its
+	 * turn ends (`model/appModel.ts` `touches`).
+	 */
+	touch(tab: BrowserTab, agentId: string): void;
 }
 
 /** Chromium's own id for a tab, which Playwright keys its main frame by. */

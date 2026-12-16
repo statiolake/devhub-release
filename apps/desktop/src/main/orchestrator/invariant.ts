@@ -347,7 +347,7 @@ export interface NeedsActionSubject {
 	readonly facts: readonly string[];
 }
 
-/** How an agent stands, for its row, `agent status` and `status`. */
+/** How an agent stands, for its row, `agent show` and `status`. */
 export interface AgentStanding {
 	readonly settled: boolean;
 	/** The clause it fails, when it is its own subject (`no_task`). */

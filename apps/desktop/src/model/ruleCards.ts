@@ -65,7 +65,7 @@ export function charterKinds(): string {
           case "wait_reset":
             return `。「${special.button}」でタスクは実行枠を使わずにリセットを待ち、リセット後に DevHub がメンバーを再開する`;
           case "reopen":
-            return `。「${special.button}」で DevHub がエージェントを閉じ、同じ用途で使用率から選んだプロファイルで担当を起動し直す`;
+            return `。「${special.button}」で DevHub がエージェントを閉じてタスクから外し、start_member であなたに次の担当を頼む (プロファイルは profile list を読んで選び直す)`;
           case "suppress":
             return `。「${special.button}」でそのイベントの条件が一度偽と読まれるかタスクが終わるまで通知しない`;
           case "decline_browser":
@@ -135,8 +135,8 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     verdict: "answer",
     args: { ja: ' --text "<メンバーへの言葉>"', en: " --text T" },
     when: {
-      ja: "自分で決められる (マスターの決定から決まる、あなたが手配できる)。言葉はタスクへの指示としてメンバーに届く。",
-      en: "the leader can settle it itself: a decision that follows from the person's decisions (search the log first), something the leader can do or arrange",
+      ja: "マスターの代わりに決められる: マスターにしか決められないもの以外はすべて (マスターの決定から決まる、あなたが手配できる、取り消せる選択)。これが既定: 決定ログを引いて決める。言葉はタスクへの指示としてメンバーに届く。",
+      en: "the leader can decide it for the person — the default: everything but what only the person can decide (a decision that follows from the person's decisions — search the log first —, something the leader can do or arrange, a choice that can be undone)",
     },
     then: "answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」); not in the decision log",
   },
@@ -144,7 +144,7 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     verdict: "release",
     args: { ja: "", en: "" },
     when: {
-      ja: "マスターにしか決められず、報告がそのまま見せられる。そのボタンでボードに出る。DevHub が報告が自己完結しているか (外を指す言葉がない、#12 や PR 1234 が URL、題名が言葉) と、工程の承認なら証拠を確かめ、足りなければ断る (そのときは send-back)。",
+      ja: "マスターにしか決められない (スクリーナーの基準 3) ときだけ。報告がそのまま見せられる。そのボタンでボードに出る。DevHub が報告が自己完結しているか (外を指す言葉がない、#12 や PR 1234 が URL、題名が言葉) と、工程の承認なら証拠を確かめ、足りなければ断る (そのときは send-back)。",
       en: "only the person can settle it",
     },
     then: "on the board as the member wrote it, with its buttons; an approval (`--step`) takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads)",
@@ -211,8 +211,8 @@ export const SCREENER_CRITERIA = {
     en: "worth escalating: it asks what its raiser cannot settle or do by its own work — not a progress report, not something it can find out, not an implementation choice it may make itself",
   },
   toMaster: {
-    ja: "マスターに直接: 取り消せない外への作用 (本番への apply、マージ、リリース、デプロイ、削除、誰かへの連絡、お金)、マスターにしかないもの (サインイン、鍵やトークン、OAuth の承認、アクセス権)、ワークフローの工程の承認 (--step)、イベントの通知を止める許し (--event)",
-    en: "straight to the master: an irreversible effect outside (a production apply, a merge, release, deploy, deletion, a message to someone, money), what only the master has (a sign-in, a key or token, an OAuth approval, access), the approval of a workflow step (`--step`), or muting an event (`--event`)",
+    ja: "マスターにしか決められない: 取り消せない外への作用 (本番への apply、マージ、リリース、デプロイ、削除、誰かへの連絡、お金)、マスターにしかないもの (サインイン、鍵やトークン、OAuth の承認、アクセス権)、ワークフローの工程の承認 (--step)、イベントの通知を止める許し (--event)。これ以外 (設計・実装・方針の選び方、順番や優先度、どのエージェントに任せるか、マスターの決定から決まること、取り消せる選択) はリーダーがマスターの代わりに決める",
+    en: "only the master can decide it: an irreversible effect outside (a production apply, a merge, release, deploy, deletion, a message to someone, money), what only the master has (a sign-in, a key or token, an OAuth approval, access), the approval of a workflow step (`--step`), or muting an event (`--event`). Everything else — a design, implementation or plan choice, an order or priority, which agent does what, what follows from the master's decisions, any choice that can be undone — the leader decides for the master",
   },
 } as const satisfies Readonly<Record<string, Words>>;
 
@@ -241,8 +241,8 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
     verdict: "master",
     label: "あなたへ",
     when: {
-      ja: "自己完結していてエスカレーションに値し、マスターに直接の条件に当たる",
-      en: "self-contained, worth escalating, and straight to the master",
+      ja: "自己完結していてエスカレーションに値し、マスターにしか決められない (基準 3)。理由には、なぜリーダーには決められないかを書く",
+      en: "self-contained, worth escalating, and only the master can decide it",
     },
     then: "on the board as the member wrote it, past the leader, once the release checks pass (a check about the report sends it back with what is missing; an approval's head not read yet hands it to the leader)",
   },
@@ -250,10 +250,10 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
     verdict: "leader",
     label: "リーダーへ",
     when: {
-      ja: "自己完結していてエスカレーションに値するが、マスターに直接の条件に当たらない",
-      en: "self-contained and worth escalating, but not straight to the master",
+      ja: "自己完結していてエスカレーションに値し、リーダーがマスターの代わりに決められる (マスターにしか決められないもの以外はすべて。迷うときもこちら)。理由には、なぜリーダーが決められるかを書く",
+      en: "self-contained and worth escalating, and the leader can decide it for the master — everything but what only the master can decide, and whatever is in doubt",
     },
-    then: "the leader's screening turn, the screener's verdict and reason in its message: it answers it, releases it to the master or sends it back",
+    then: "the leader's screening turn, the screener's verdict and reason in its message (why it was handed this): it decides it for the master (`answer`) wherever it can, releases it to the master only when only the master can decide it, or sends it back",
   },
 };
 
@@ -277,7 +277,7 @@ export function screenerLine(screener: {
 export function charterScreener(): string {
   const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
   return [
-    "メンバーのエスカレーションは、まずスクリーナー (軽いモデル、経緯を知らず文面だけを見る) が審査する。",
+    "メンバーのエスカレーションは、まずスクリーナー (新しいセッション。経緯を知らず文面だけを見る) が審査する。",
     `  - ${selfContained.ja}。`,
     `  - ${worth.ja}。`,
     `  - ${toMaster.ja}。`,
@@ -292,13 +292,13 @@ export function charterScreener(): string {
 export function memberSkillScreener(): string {
   const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
   return [
-    "Every escalation you raise is first read by the screener, a light model that sees only its text — no history, no transcript. It sends it back to you (with its reason) unless it is:",
+    "Every escalation you raise is first read by the screener, a fresh session that sees only its text — no history, no transcript. It sends it back to you (with its reason) unless it is:",
     "",
     wrap(`- ${selfContained.en};`, 74, "  "),
     wrap(`- ${worth.en}.`, 74, "  "),
     "",
     wrap(
-      `${toMaster.en.replace(/^s/u, "S")}. Anything else goes to the leader, which may decide it for the master or pass it on.`,
+      `It goes to the master only when ${toMaster.en.split(". Everything else")[0]!.replace(/^only the master can decide it: /u, "it is ")}; everything else goes to the leader, which decides it for the master.`,
       74,
       "",
     ),
@@ -482,15 +482,15 @@ export const VERB_CARDS = {
     for: ["person"],
     class: "read",
   },
-  workspaces: {
-    spelled: "workspaces",
-    help: "workspaces",
+  "workspace-list": {
+    spelled: "workspace list",
+    help: "workspace list",
     for: ["anyone"],
     class: "read",
   },
-  "workspace-status": {
-    spelled: "workspace status",
-    help: "workspace status",
+  "workspace-show": {
+    spelled: "workspace show",
+    help: "workspace show",
     for: ["anyone"],
     class: "read",
   },
@@ -512,21 +512,21 @@ export const VERB_CARDS = {
     for: ["leader", "anyone"],
     class: "act",
   },
-  profiles: {
-    spelled: "profiles",
-    help: "profiles",
+  "profile-list": {
+    spelled: "profile list",
+    help: "profile list",
     for: ["leader", "anyone"],
     class: "read",
   },
-  agents: {
-    spelled: "agents",
-    help: "agents",
-    for: ["member", "anyone"],
+  "agent-list": {
+    spelled: "agent list",
+    help: "agent list",
+    for: ["anyone"],
     class: "read",
   },
-  "agent-status": {
-    spelled: "agent status",
-    help: "agent status",
+  "agent-show": {
+    spelled: "agent show",
+    help: "agent show",
     for: ["anyone"],
     class: "transcript",
   },
@@ -611,12 +611,12 @@ export const VERB_CARDS = {
   "agent-restart": {
     spelled: "agent restart",
     help: "agent restart",
-    for: ["anyone"],
+    for: ["leader", "anyone"],
     class: "act",
   },
-  sessions: {
-    spelled: "sessions",
-    help: "sessions",
+  "session-list": {
+    spelled: "session list",
+    help: "session list",
     for: ["anyone"],
     class: "transcript",
   },
@@ -659,7 +659,7 @@ export const VERB_CARDS = {
   browser: {
     spelled: "browser",
     help: "browser navigate",
-    for: ["member", "anyone"],
+    for: ["leader", "member", "anyone"],
     class: "act",
   },
   pane: {
@@ -710,6 +710,12 @@ export const VERB_CARDS = {
     for: ["person"],
     class: "act",
   },
+  "terminal-access": {
+    spelled: "terminal-access",
+    help: "terminal-access",
+    for: ["person"],
+    class: "act",
+  },
   "secrets-list": {
     spelled: "secrets list",
     help: "secrets list",
@@ -740,9 +746,9 @@ export const VERB_CARDS = {
     for: ["person"],
     class: "act",
   },
-  commands: {
-    spelled: "commands",
-    help: "commands",
+  "command-list": {
+    spelled: "command list",
+    help: "command list",
     for: ["anyone"],
     class: "read",
   },
@@ -764,6 +770,7 @@ export const VERB_CARDS = {
     for: ["person"],
     class: "act",
   },
+  perf: { spelled: "perf", help: "perf", for: ["person"], class: "act" },
   "debug-cpu-profile": {
     spelled: "debug cpu-profile",
     help: "debug cpu-profile",

@@ -11,7 +11,7 @@ import type {
   EmptyNode,
   ToolbarNode,
 } from "../../../../../../packages/extension-api/devhub";
-import { keyLabels } from "./keyLabel";
+import { displayKeys } from "../../../model/keyNotation";
 import { stripItems, type StripItem } from "./model";
 import type { ExtensionPage } from "./surface";
 
@@ -40,7 +40,7 @@ function StripButton({
         disabled ??
         (item.key === undefined
           ? undefined
-          : `${item.label} (${keyLabels(item.key).join(" ")})`)
+          : `${item.label} (${displayKeys(item.key)})`)
       }
       onPointerDown={(event) => {
         // The page keeps the keys; the press is the model's.

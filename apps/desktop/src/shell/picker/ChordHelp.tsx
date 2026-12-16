@@ -18,6 +18,7 @@ import { useFloatHost } from "../components/shell/floatHost";
 import { useInitialFocus } from "./initialFocus";
 import type { ChordHelpRowWire } from "../../ipc/contract";
 import { displayKeys } from "../../model/keyNotation";
+import { useKeysOffPanes } from "../window/keysOffPanes";
 
 export interface ChordHelpProps {
   readonly rows: readonly ChordHelpRowWire[];
@@ -26,6 +27,7 @@ export interface ChordHelpProps {
 
 export function ChordHelp({ rows, onDismiss }: ChordHelpProps) {
   const host = useFloatHost();
+  useKeysOffPanes();
   // The sheet takes the keyboard so that Escape reaches it. Nothing else on
   // this layer is focusable while it stands, so there is nowhere for a key to
   // go that is not here.

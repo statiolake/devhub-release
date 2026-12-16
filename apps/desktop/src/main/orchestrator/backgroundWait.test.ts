@@ -69,7 +69,7 @@ describe("the rule", () => {
 	it("is in the charter alone: a fork inherits it, its message repeats nothing", () => {
 		const delivery = { texts: ["x"], events: [] };
 		expect(ORCHESTRATOR_CHARTER).toContain(NO_BACKGROUND_WAIT);
-		expect(forkMessage(delivery, "o", [])).not.toContain(NO_BACKGROUND_WAIT);
+		expect(forkMessage(delivery, "o")).not.toContain(NO_BACKGROUND_WAIT);
 		expect(nudgeMessage(60)).toContain("TaskStop");
 	});
 });

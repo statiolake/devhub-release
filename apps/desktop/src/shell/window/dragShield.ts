@@ -8,7 +8,7 @@
  * leave every page out of reach.
  */
 
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 
 /** What is dragged: a tree's seam (by its axis) or the Sidebar's edge. */
 export type DragShield = "pane-row" | "pane-column" | "pane-move" | "sidebar";
@@ -32,4 +32,39 @@ export function useDragShield(
       document.body.classList.remove(name);
     };
   }, [shield, end]);
+}
+
+/** The body's mark while the pointer is over a divider (`document.css`). */
+const OVER = "is-over-divider";
+
+/**
+ * Shield the pages from the moment the pointer is on a divider, not from
+ * the press: a page still heard a drag's first move over it when the shield
+ * came at the press. A mark on the body while the pointer is over the
+ * divider, never `:has(.divider:hover)`: a `:hover` in `:has()` makes every
+ * hover change anywhere in the document restyle every element a `:has()`
+ * rule styles. Spread the handlers on the divider.
+ */
+export function useOverDividerShield(): {
+  readonly onPointerEnter: () => void;
+  readonly onPointerLeave: () => void;
+} {
+  // A divider that goes while the pointer is on it takes the mark with it.
+  useEffect(
+    () => () => {
+      document.body.classList.remove(OVER);
+    },
+    [],
+  );
+  return useMemo(
+    () => ({
+      onPointerEnter: () => {
+        document.body.classList.add(OVER);
+      },
+      onPointerLeave: () => {
+        document.body.classList.remove(OVER);
+      },
+    }),
+    [],
+  );
 }

@@ -20,12 +20,12 @@ export const BROWSER_FILE_SENDING: readonly {
 }[] = [
   {
     sending: "ask",
-    label: "毎回選ぶ",
+    label: "送る前に確かめる",
     hint: "エージェントがページに送るファイルを、毎回あなたが確かめてから送る。別のファイルを選ぶこともできる。",
   },
   {
     sending: "agent",
-    label: "エージェントに任せる",
+    label: "確かめずに送る",
     hint: "エージェントが指定したファイルを、確かめずに送る。送れるのはワークスペースのフォルダの中のファイルだけ。",
   },
 ];
@@ -33,7 +33,10 @@ export const BROWSER_FILE_SENDING: readonly {
 /** What every Workspace starts with, at every start of DevHub. */
 export const DEFAULT_FILE_SENDING: BrowserFileSending = "ask";
 
-/** A choice's label: `毎回選ぶ`. */
+/** What the choices are of, where they stand in the status bar. */
+export const FILE_SENDING_LEAD = "ファイル送信";
+
+/** A choice's label: `送る前に確かめる`. */
 export function fileSendingLabel(sending: BrowserFileSending): string {
   const found = BROWSER_FILE_SENDING.find((one) => one.sending === sending);
   if (found === undefined) throw new Error(`no file sending ${sending}`);

@@ -28,7 +28,11 @@ import {
   type ToastWire,
 } from "../../ipc/contract";
 import { NoticeJournal } from "../../main/diagnostics/notices";
-import { NoticeBoard, type Notice } from "../../main/shell/noticeBoard";
+import {
+  NoticeBoard,
+  type ConditionNotice,
+  type Notice,
+} from "../../main/shell/noticeBoard";
 import { ToastsApp } from "./ToastsApp";
 
 const GH_MISSING = "`gh` is not on the PATH DevHub was given.";
@@ -85,6 +89,10 @@ function mount(
     writeClipboard,
     listening: () => listening,
     report: (notice: Notice) => act(() => board.report(notice)),
+    conditions: (source: string, notices: readonly ConditionNotice[]) =>
+      act(() => {
+        board.conditions(source, notices);
+      }),
     resolve: (key: string) =>
       act(() => {
         board.resolve(key);
@@ -376,23 +384,43 @@ describe("a toast's time on screen", () => {
     expect(toasts()).toHaveLength(0);
   });
 
-  it("is the clock's for an error as for an info; only one that shows progress stays until it is done", () => {
+  it("is the clock's for an error as for an info; only one bound to a condition stays while it holds", () => {
     vi.useFakeTimers();
     const page = mount();
-    page.report({
-      key: "container-build",
-      summary: "Dev Container をビルド中…",
-      level: "info",
-      stays: true,
-    });
+    page.conditions("build", [
+      { key: "container-build", summary: "Dev Container をビルド中…" },
+    ]);
     page.report({ summary: "全 120 行", level: "info" });
     page.report({ key: "repository_status", summary: GH_MISSING });
     wait((DEFAULT_NOTICE_SECONDS + 1) * 1000);
     expect(said()).toEqual([
       expect.stringContaining("Dev Container をビルド中…"),
     ]);
-    page.resolve("container-build");
+    page.conditions("build", []);
     expect(toasts()).toHaveLength(0);
+  });
+
+  it("one bound to a condition is put away by its close and stays away while it holds; held again, it is back", () => {
+    vi.useFakeTimers();
+    const page = mount();
+    const building = [
+      { key: "container-build", summary: "Dev Container をビルド中…" },
+    ];
+    page.conditions("build", building);
+    const close = toasts()[0]?.querySelector<HTMLButtonElement>(".toast-close");
+    expect(close).not.toBeNull();
+    act(() => {
+      close?.click();
+    });
+    wait(1_000);
+    expect(toasts()).toHaveLength(0);
+    page.conditions("build", building);
+    expect(toasts()).toHaveLength(0);
+    page.conditions("build", []);
+    page.conditions("build", building);
+    expect(said()).toEqual([
+      expect.stringContaining("Dev Container をビルド中…"),
+    ]);
   });
 
   it("does not come back on screen when the fact it says is said again", () => {
@@ -483,14 +511,9 @@ describe("a notice is drawn by its level", () => {
     ).toEqual(["設定を開く", "再試行"]);
   });
 
-  it("one that shows progress has its level's mark, as every notice: severity is the mark only", () => {
+  it("one bound to a condition has its level's mark, as every notice: severity is the mark only", () => {
     const page = mount();
-    page.report({
-      key: "build",
-      summary: "ビルド中…",
-      level: "info",
-      stays: true,
-    });
+    page.conditions("build", [{ key: "build", summary: "ビルド中…" }]);
     const toast = toasts()[0] as HTMLElement;
     expect(toast.querySelector(".toast-mark.mac-severity-info")).not.toBeNull();
   });

@@ -56,6 +56,12 @@ import {
 	type NamedWorkspace,
 } from "../../model/workspaceNames.js";
 import type { PaneOwners } from "./owners.js";
+import { type TerminalAccess } from "../../model/terminalModes.js";
+import {
+	terminalAccessLabel,
+	terminalAccessOf,
+	terminalOffRefusal,
+} from "../../model/terminalModes.js";
 import {
 	EndRefused,
 	endLosses,
@@ -189,6 +195,11 @@ export interface PaneServicePorts {
 	/** Something that should not happen, said where the person looks. */
 	anomaly(message: string): void;
 	/**
+	 * What anyone but the person may do with a Workspace's terminals
+	 * (`model/terminalModes.ts`): the one fact the gate (`mayAct`) reads.
+	 */
+	terminalAccess(workspaceId: string): TerminalAccess;
+	/**
 	 * Agent `agentId` acts on a pane's page: named it, or opened it
 	 * (`AppModel.touchPage`, which the pane's look is drawn from).
 	 */
@@ -242,10 +253,11 @@ interface AskRow extends PaneQuestionRow {
 
 /**
  * What an act in a pane is, for who may do it (`mayAct`): `"run"` runs
- * something in a terminal; `"arrange"` is anything else an Agent may do in
- * a pane of its own.
+ * something in a terminal; `"text"` writes to it what only edits or moves
+ * (text, a key that runs nothing); `"arrange"` is anything else an Agent
+ * may do in a pane of its own.
  */
-type PaneAct = "arrange" | "run";
+type PaneAct = "arrange" | "text" | "run";
 
 /** The question before an act the asker may not do on its own (`mayAct`). */
 const PERMISSION_ROWS: readonly (AskRow & { readonly word: AskAnswer })[] = [
@@ -508,16 +520,27 @@ export class PaneService {
 		return findWorkspace(all, viewed, undefined);
 	}
 
-	private async panesOf(workspace: NamedWorkspace): Promise<readonly Pane[]> {
-		const panes = await this.ports.layout.list(workspace.id);
-		if (panes === undefined || panes.length === 0)
-			throw new Error(
-				`${workspace.name} has nothing laid out: 'pane tab new' starts a terminal.`,
-			);
+	/**
+	 * The Workspace's panes, read now; none is an empty list (nothing laid
+	 * out). What `pane list` answers with, and what the commands that act
+	 * on a pane refuse on when it is empty (`panesOf`).
+	 */
+	private async allPanes(workspace: NamedWorkspace): Promise<readonly Pane[]> {
+		const panes = (await this.ports.layout.list(workspace.id)) ?? [];
 		this.ports.owners.keepOnly(
 			workspace.id,
 			panes.map((pane) => pane.id),
 		);
+		return panes;
+	}
+
+	/** The Workspace's panes, for a command that acts on one: refused when there is none. */
+	private async panesOf(workspace: NamedWorkspace): Promise<readonly Pane[]> {
+		const panes = await this.allPanes(workspace);
+		if (panes.length === 0)
+			throw new Error(
+				`${workspace.name} has nothing laid out: 'pane tab new' starts a terminal.`,
+			);
 		return panes;
 	}
 
@@ -700,22 +723,41 @@ export class PaneService {
 	/**
 	 * Whether the caller may do `act` in `pane` without asking. The person
 	 * may do anything. Anyone else may arrange, stop or close what is its
-	 * own or was let to it; but running something in a terminal (`"run"`:
+	 * own or was let to it. What it may write to a terminal is the
+	 * Workspace's terminal access (`model/terminalModes.ts`), the one fact:
+	 * Off, nothing; Text only, text, but running something (`"run"`:
 	 * Return, a control key, a command) is never the caller's on its own
-	 * say, its own pane included (statiolake/project-items#272): only the
+	 * say, its own pane included (statiolake/project-items#272) — only the
 	 * person's word lets it, this once or for the pane (`pane share`, or
-	 * "this pane" to the question).
+	 * "this pane" to the question); Full access, both.
 	 */
 	private mayAct(
 		caller: PaneCaller,
+		workspaceId: string,
 		pane: Pane,
 		act: PaneAct = "arrange",
 	): boolean {
 		const key = actorKey(caller.actor);
 		if (key === undefined) return true;
-		return act === "run"
-			? this.ports.owners.granted(pane.id, key)
-			: this.ports.owners.allows(pane.id, key);
+		if (act === "arrange") return this.ports.owners.allows(pane.id, key);
+		const access = this.ports.terminalAccess(workspaceId);
+		if (access === "off") return false;
+		if (act === "text" || access === "full") return true;
+		return this.ports.owners.granted(pane.id, key);
+	}
+
+	/**
+	 * A write to a terminal while the Workspace's terminal access is Off:
+	 * refused at once, nobody asked — no grant and no answer lets it.
+	 */
+	private refuseWhileOff(
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		act: PaneAct,
+	): void {
+		if (act === "arrange" || actorKey(caller.actor) === undefined) return;
+		if (this.ports.terminalAccess(workspace.id) === "off")
+			throw new Error(terminalOffRefusal(workspace.name));
 	}
 
 	/** Go on when the caller may; else ask the person; throws on no. */
@@ -726,7 +768,8 @@ export class PaneService {
 		what: string,
 		act: PaneAct = "arrange",
 	): Promise<void> {
-		if (this.mayAct(caller, pane, act)) return;
+		this.refuseWhileOff(caller, workspace, act);
+		if (this.mayAct(caller, workspace.id, pane, act)) return;
 		const key = actorKey(caller.actor)!;
 		const answer = await this.consent(caller, workspace, {
 			pane: pane.id,
@@ -734,6 +777,8 @@ export class PaneService {
 			// The pane by what its tab calls it, the id only on the CLI's line.
 			where: `${paneName(pane)} (${pane.program?.command ?? KIND_LABELS[pane.of]}、${this.ownerWords(this.ports.owners.owner(pane.id))}のもの)`,
 		});
+		// Switched off while the question waited: the answer is too late.
+		this.refuseWhileOff(caller, workspace, act);
 		if (answer === "pane") this.ports.owners.grant(workspace.id, pane.id, key);
 	}
 
@@ -751,12 +796,15 @@ export class PaneService {
 		where: string,
 	): Promise<boolean> {
 		if (!consented(caller, what) || what.kind !== "new") return false;
+		this.refuseWhileOff(caller, workspace, "run");
+		if (this.ports.terminalAccess(workspace.id) === "full") return false;
 		const { command, cwd } = what.terminal!;
 		const answer = await this.consent(caller, workspace, {
 			pane: "",
 			what: `コマンドを実行する: ${command.join(" ")}`,
 			where: `${where} (${cwd ?? "既定のフォルダ"})`,
 		});
+		this.refuseWhileOff(caller, workspace, "run");
 		return answer === "pane";
 	}
 
@@ -1437,7 +1485,7 @@ export class PaneService {
 			case "equalize": {
 				const panes = await panesOf();
 				for (const pane of panes.filter((p) => p.tabActive))
-					if (!this.mayAct(caller, pane)) {
+					if (!this.mayAct(caller, ws, pane)) {
 						await this.permit(
 							caller,
 							workspace,
@@ -1456,7 +1504,7 @@ export class PaneService {
 				);
 				// What the person types there would go to panes that are theirs.
 				for (const pane of inTab)
-					if (!this.mayAct(caller, pane)) {
+					if (!this.mayAct(caller, ws, pane)) {
 						await this.permit(
 							caller,
 							workspace,
@@ -1543,7 +1591,7 @@ export class PaneService {
 					throw new Error("only the person shares their pane.");
 				if (this.ports.agentName(request.with) === undefined)
 					throw new Error(
-						`there is no Agent ${request.with} ('devhub --tell agents' lists them).`,
+						`there is no Agent ${request.with} ('devhub --tell agent list' lists them).`,
 					);
 				const pane = await one(request.pane);
 				this.ports.owners.grant(ws, pane.id, `agent:${request.with}`);
@@ -1554,14 +1602,13 @@ export class PaneService {
 			}
 			case "type": {
 				const pane = this.live(await one(request.pane));
-				if (!plainText(request.text))
-					await this.permit(
-						caller,
-						workspace,
-						pane,
-						`制御文字を含む文字を打つ: ${visible(request.text)}`,
-						"run",
-					);
+				await this.permit(
+					caller,
+					workspace,
+					pane,
+					`制御文字を含む文字を打つ: ${visible(request.text)}`,
+					plainText(request.text) ? "text" : "run",
+				);
 				await (
 					await this.ports.ptys(ws)
 				).input(pane.id, { kind: "text", text: request.text });
@@ -1572,14 +1619,13 @@ export class PaneService {
 				const keys = keyStrokes(request.keys);
 				if (keys.length === 0) throw new Error("keys takes at least one key.");
 				const risky = keys.filter((key) => !harmless(key));
-				if (risky.length > 0)
-					await this.permit(
-						caller,
-						workspace,
-						pane,
-						`キーを押す: ${keys.map((key) => key.spelled).join(" ")}`,
-						"run",
-					);
+				await this.permit(
+					caller,
+					workspace,
+					pane,
+					`キーを押す: ${keys.map((key) => key.spelled).join(" ")}`,
+					risky.length > 0 ? "run" : "text",
+				);
 				await (
 					await this.ports.ptys(ws)
 				).input(pane.id, { kind: "keys", keys });
@@ -1590,14 +1636,13 @@ export class PaneService {
 			}
 			case "paste": {
 				const pane = this.live(await one(request.pane));
-				if (!plainText(request.text.replace(/\t/gu, "")))
-					await this.permit(
-						caller,
-						workspace,
-						pane,
-						`改行や制御文字を含む文字を貼り付ける: ${visible(request.text)}`,
-						"run",
-					);
+				await this.permit(
+					caller,
+					workspace,
+					pane,
+					`改行や制御文字を含む文字を貼り付ける: ${visible(request.text)}`,
+					plainText(request.text.replace(/\t/gu, "")) ? "text" : "run",
+				);
 				await (
 					await this.ports.ptys(ws)
 				).input(pane.id, { kind: "paste", text: request.text });
@@ -1720,7 +1765,8 @@ export class PaneService {
 		workspace: NamedWorkspace,
 		caller: PaneCaller,
 	): Promise<PaneAnswer> {
-		const panes = await this.panesOf(workspace);
+		// An empty Workspace is an answer, not a failure: no panes.
+		const panes = await this.allPanes(workspace);
 		const mine = actorKey(caller.actor);
 		const tabs = [...new Set(panes.map((pane) => pane.tab))].sort(
 			(a, b) => a - b,
@@ -1754,10 +1800,13 @@ export class PaneService {
 				exitSignal: program?.exitSignal ?? null,
 				owner: owner ?? "person",
 				yours: owner === mine || (mine === undefined && owner === undefined),
-				mayAct: this.mayAct(caller, pane),
+				mayAct: this.mayAct(caller, workspace.id, pane),
 			};
 		});
-		const lines = [`${workspace.name}: ${String(tabs.length)} tab(s)`];
+		const access = this.ports.terminalAccess(workspace.id);
+		const lines = [
+			`${workspace.name}: ${panes.length === 0 ? "no panes ('pane tab new' starts a terminal)" : `${String(tabs.length)} tab(s)`}; terminal access for agents: ${terminalAccessLabel(access)} (${terminalAccessOf(access).reach})`,
+		];
 		for (const tab of tabs) {
 			const inTab = described.filter((pane) => pane.tab === tab);
 			lines.push(
@@ -1770,7 +1819,12 @@ export class PaneService {
 		}
 		return {
 			message: lines.join("\n"),
-			data: { workspaceId: workspace.id, tabs: tabs.length, panes: described },
+			data: {
+				workspaceId: workspace.id,
+				tabs: tabs.length,
+				terminalAccess: access,
+				panes: described,
+			},
 			output: true,
 		};
 	}

@@ -16,7 +16,7 @@ import type {
   ProgressNode,
   TextNode,
 } from "../../../../../../packages/extension-api/devhub";
-import { keyLabels } from "./keyLabel";
+import { displayKeys } from "../../../model/keyNotation";
 
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -96,14 +96,16 @@ export function ProgressView({ node }: { readonly node: ProgressNode }) {
 export function KbdView({ node }: { readonly node: KbdNode }) {
   return (
     <div className="devhub-extension-page-flow">
-      {keyLabels(node.keys).map((label, index) => (
-        <kbd
-          key={`${label}-${String(index)}`}
-          className="devhub-extension-page-kbd"
-        >
-          {label}
-        </kbd>
-      ))}
+      {displayKeys(node.keys)
+        .split(" ")
+        .map((label, index) => (
+          <kbd
+            key={`${label}-${String(index)}`}
+            className="devhub-extension-page-kbd"
+          >
+            {label}
+          </kbd>
+        ))}
     </div>
   );
 }

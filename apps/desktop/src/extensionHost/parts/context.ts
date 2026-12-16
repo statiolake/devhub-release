@@ -513,6 +513,7 @@ export class PartContext {
       },
       agents: {
         beside: (id) => this.#maybe("agents.beside", [id]),
+        list: async (id) => (await this.#call("agents.list", [id])) as never,
         send: async (agent, text) => {
           await this.#call("agents.send", [agent, text]);
         },

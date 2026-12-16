@@ -218,8 +218,10 @@ Each of these was found by measurement, and the design follows from it.
   its first page has committed (`attachGuest`); the browser suite's "a tab
   touched the moment it is made" pins it for an upgrade.
 - **A page at `opacity: 0` is throttled** to a few frames a second. A
-  hidden tab is instead drawn under the shell's ground (z −1, no pointer
-  events), never `display: none` and never moved.
+  hidden tab is instead laid out under the shell's ground (z −1, no pointer
+  events), never `display: none` and never moved; it is drawn there only
+  while an Agent works on it, `visibility: hidden` otherwise (a kept page
+  drawn unseen took a sixth of a core each, measured).
 - **The page zoom is the element's CSS `zoom`.** A preload's
   `webFrame.setZoomFactor` left a new guest's first document at
   `devicePixelRatio` 1. CSS `zoom` on the `<webview>` passes to the guest

@@ -24,7 +24,8 @@
    row paints it, in the theme's `cursor_text` (`paintCursorInk`), as Ghostty
    and the old terminal draw it; not a colour blended over the text, which
    showed neither colour (a dark cursor on a light ground came out light
-   grey). Without the keyboard any shape is a hollow block, as in Ghostty. */
+   grey). Without the keys (`data-keys`, `window/paneKeys.ts`, the answer
+   the Editor's caret reads too) any shape is a hollow block, as in Ghostty. */
 .control-cursor {
   position: absolute;
   /* Over the grid's canvas, which the painter stacks at its z. */
@@ -65,12 +66,15 @@
 }
 
 .control-cursor[data-shape="3"],
-.control-terminal:not(:focus-within) .control-cursor {
+.control-terminal:not([data-keys]) .control-cursor {
+  /* The hollow block every page's cursor is without the keys: a hairline
+     inside the cell (the Editor's is `editor.css`'s). */
   background: none;
-  border: 1px solid var(--control-cursor);
+  border: none;
+  box-shadow: inset 0 0 0 var(--hairline) var(--control-cursor);
 }
 
-.control-terminal:not(:focus-within) .control-cursor > .control-cursor-ink {
+.control-terminal:not([data-keys]) .control-cursor > .control-cursor-ink {
   display: none;
 }
 

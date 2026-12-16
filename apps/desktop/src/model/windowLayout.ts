@@ -228,13 +228,15 @@ export type ChildIdentity =
   | { readonly kind: "tree"; readonly editorKey: string }
   /**
    * One page's renderer — a terminal, an Agent, … — laid at the
-   * rectangle of the pane holding its live rendering.
+   * rectangle of the pane holding its live rendering (`pane`). What keeps
+   * it mounted is `regionPage`.
    */
   | {
       readonly kind: "page";
       readonly workspaceId: string;
       readonly of: PageKind;
       readonly page: string;
+      readonly pane: string;
     }
   /**
    * A Workspace's Editor page: what it draws over its windows (its floats,
@@ -397,7 +399,13 @@ export function statusPage(input: LayoutInput): string | undefined {
     return undefined;
   const pane = leaves(layout).find((one) => one.id === tab.focused);
   if (pane === undefined) return undefined;
-  return `page:${tree.workspaceId}:${pane.of}:${pageOf(pane)}`;
+  return regionKey({
+    kind: "page",
+    workspaceId: tree.workspaceId,
+    of: pane.of,
+    page: pageOf(pane),
+    pane: pane.id,
+  });
 }
 
 /**
@@ -567,6 +575,7 @@ function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
     workspaceId: tree.workspaceId,
     of: pane.of,
     page: pageOf(pane),
+    pane: pane.id,
   };
 }
 
@@ -901,6 +910,7 @@ function pageRegions(
           workspaceId: tree.workspaceId,
           of: pane.of,
           page: pageOf(pane),
+          pane: pane.id,
         },
         rect: at ?? panes[index]!.panes.get(tab.zoomed ?? "") ?? rect,
         visible:
@@ -922,8 +932,40 @@ function pageRegions(
 
 function regionOrder(identity: ChildIdentity): string {
   return identity.kind === "page"
-    ? `${identity.workspaceId}\u0000${identity.of}\u0000${identity.page}`
+    ? `${identity.workspaceId}\u0000${identity.of}\u0000${regionPage(identity)}`
     : identity.kind;
+}
+
+/**
+ * What a page's region is keyed by: it stays mounted, and in its place
+ * among the regions, while this stays. Its page, which keeps its renderer
+ * whatever pane draws it — except a browser's: a tab's page (its webview)
+ * is the webview layer's, not the region's (`webviewLayer.ts`), and what
+ * the region draws is its pane's chrome (the tab strip, the toolbar) round
+ * whichever tab the pane shows. So it is the pane's, and showing another
+ * tab changes only which page is laid in its slot.
+ */
+export function regionPage(
+  identity: Extract<ChildIdentity, { readonly kind: "page" }>,
+): string {
+  return identity.of === "browser" ? identity.pane : identity.page;
+}
+
+/**
+ * The key a region is mounted, registered and marked by
+ * (`data-region-key`), and its status items are kept by (`statusPage`).
+ */
+export function regionKey(identity: ChildIdentity): string {
+  switch (identity.kind) {
+    case "tree":
+      return `tree:${identity.editorKey}`;
+    case "page":
+      return `page:${identity.workspaceId}:${identity.of}:${regionPage(identity)}`;
+    case "editor":
+      return `${identity.kind}:${identity.workspaceId}`;
+    default:
+      return identity.kind;
+  }
 }
 
 /** What is laid under a strip `chromeHeight` tall: the rest, the full width. */

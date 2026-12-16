@@ -106,6 +106,8 @@ export function fakeActions(
     // No defaults for new sessions are offered unless a test says so.
     cliDefaults: vi.fn(() => Promise.resolve(undefined)),
     setCliDefault: vi.fn(() => Promise.resolve()),
+    profileChoices: vi.fn(() => Promise.resolve([])),
+    switchProfile: vi.fn(() => Promise.resolve()),
     openResume: vi.fn(),
     openMcp: vi.fn(),
     restart: vi.fn(() => Promise.resolve()),
