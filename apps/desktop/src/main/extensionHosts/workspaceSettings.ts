@@ -70,14 +70,18 @@ import {
 } from "../../model/settingsProblems.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { Runtime } from "../runtime/runtime.js";
+import {
+	machineNote,
+	machinePrefix,
+	type Runtime,
+} from "../runtime/runtime.js";
 import type { ProgramToolchain } from "../agent/folderTrust.js";
 
 /**
  * What the extensions declare not read (`rules`): said as the person's,
  * since it is no Workspace's, by this name in the place of a file.
  */
-export const RULES_UNREAD = "the installed extensions";
+export const RULES_UNREAD = "インストールされた拡張機能";
 
 /**
  * A problem said as the person's (`said` with `null`): of their file or
@@ -204,10 +208,10 @@ export function withSetting(
 ): Record<string, TomlValue> {
 	const segments = key.split(".");
 	if (segments.some((one) => one === ""))
-		throw new Error(`${key} is not a setting's name`);
+		throw new Error(`${key} は設定の名前ではありません`);
 	if (segments.includes("__proto__"))
 		throw new Error(
-			`${key} has a part __proto__, which DevHub does not take as a setting's name`,
+			`${key} は __proto__ という部分を含みます。DevHub はこれを設定の名前として扱いません`,
 		);
 	const place = (
 		table: Readonly<Record<string, unknown>>,
@@ -236,7 +240,7 @@ export function withSetting(
 export function tomlValue(value: SettingValue, key: string): TomlValue {
 	if (value === null)
 		throw new Error(
-			`${key} cannot be set to null: TOML has none (set it to undefined to remove it)`,
+			`${key} を null にはできません。TOML には null がありません (消すときは undefined にします)`,
 		);
 	if (Array.isArray(value))
 		return value.map((one: SettingValue) => tomlValue(one, key));
@@ -245,7 +249,7 @@ export function tomlValue(value: SettingValue, key: string): TomlValue {
 		for (const [name, one] of Object.entries(value)) {
 			if (name === "__proto__")
 				throw new Error(
-					`${key}.__proto__ is not a setting's name, so ${key} was not written`,
+					`${key}.__proto__ は設定の名前ではないため、${key} を書き込みませんでした`,
 				);
 			out[name] = tomlValue(one, `${key}.${name}`);
 		}
@@ -282,9 +286,10 @@ export function parseLayer(
 					: parseJsonc(text)
 				: parseTomlValue(text);
 	} catch (failure: unknown) {
-		throw new Error(`not read: ${failureText(failure)}`);
+		throw new Error(`読み込みません: ${failureText(failure)}`);
 	}
-	if (!isTree(parsed)) throw new Error("not read: it is not an object");
+	if (!isTree(parsed))
+		throw new Error("読み込みません: 中身がテーブルではありません");
 	return parsed;
 }
 
@@ -322,12 +327,12 @@ export function settingsFileKind(
 		const kind = of(as);
 		if (kind === undefined)
 			throw new Error(
-				`--as takes ${settingsFileNames(settingsName).join(", ")}, not ${as}`,
+				`--as に指定できるのは ${settingsFileNames(settingsName).join(", ")} です (${as} ではありません)`,
 			);
 		return kind;
 	}
 	if (!posix.isAbsolute(path))
-		throw new Error(`${path} is not an absolute path`);
+		throw new Error(`${path} は絶対パスではありません`);
 	const normal = posix.normalize(path);
 	for (const old of Object.keys(RETIRED_LAYER_FILES))
 		if (normal.endsWith(`/${old}`))
@@ -338,7 +343,7 @@ export function settingsFileKind(
 	const kind = of(posix.basename(normal));
 	if (kind !== undefined) return kind;
 	throw new Error(
-		`${path} is not a settings file DevHub knows by its name (${settingsFileNames(settingsName).join(", ")}); say which it is with --as`,
+		`${path} は、DevHub が名前で判別できる設定ファイル (${settingsFileNames(settingsName).join(", ")}) ではありません。どれにあたるかを --as で指定してください`,
 	);
 }
 
@@ -500,12 +505,12 @@ export class WorkspaceSettings {
 				message:
 					why +
 					(last === undefined
-						? "; it counts as empty until it reads"
-						: "; what it last gave stays in effect until it reads"),
+						? "。読めるまでは空として扱います"
+						: "。読めるまでは、前回読んだ内容を使います"),
 			});
 			return last;
 		};
-		if ("failure" in read) return fallBack(`could not be read${read.failure}`);
+		if ("failure" in read) return fallBack(`読めませんでした${read.failure}`);
 		if (read.text === undefined) {
 			if (keep) this.#lastGood.delete(key);
 			return undefined;
@@ -529,7 +534,9 @@ export class WorkspaceSettings {
 				text: await place.machine.readTextFile(path, MAX_SETTINGS_BYTES),
 			};
 		} catch (failure: unknown) {
-			return { failure: `${place.machine.where}: ${failureText(failure)}` };
+			return {
+				failure: `${machineNote(place.machine.where)}: ${failureText(failure)}`,
+			};
 		}
 	}
 
@@ -588,18 +595,20 @@ export class WorkspaceSettings {
 			place = await this.#ports.place(workspace);
 			if (place === undefined)
 				throw new WorkspaceNotOpen(
-					`the workspace ${workspace} is no longer open`,
+					`ワークスペース ${workspace} はもう開いていません`,
 				);
 		} catch (failure: unknown) {
 			if (failure instanceof WorkspaceNotOpen) throw failure;
-			placeFailure = `: its folder could not be found: ${failureText(failure)}`;
+			placeFailure = failureText(failure);
 		}
 		if (place !== undefined) this.#at(workspace, place);
 		for (const layer of FILE_LAYERS) {
 			if (layer.owner !== "repository") continue;
 			const read: FileRead =
 				place === undefined
-					? { failure: placeFailure ?? "" }
+					? {
+							failure: `: フォルダが見つかりませんでした: ${placeFailure ?? ""}`,
+						}
 					: await this.#text(place, layer.fileName);
 			flat[layer.id] = this.#layer(workspace, layer, read, problems, keep);
 		}
@@ -614,7 +623,7 @@ export class WorkspaceSettings {
 					problems.push({
 						file: old,
 						kind: "unread",
-						message: `could not be looked for${place.machine.where}: ${failureText(failure)}`,
+						message: `探せませんでした${machineNote(place.machine.where)}: ${failureText(failure)}`,
 					});
 					continue;
 				}
@@ -633,7 +642,7 @@ export class WorkspaceSettings {
 				? await this.#programsCovered(
 						place === undefined
 							? {
-									unknown: `its folder could not be found${placeFailure ?? ""}`,
+									unknown: `フォルダが見つかりませんでした: ${placeFailure ?? ""}`,
 								}
 							: place,
 						flat,
@@ -654,9 +663,9 @@ export class WorkspaceSettings {
 			for (const key of PROGRAM_SETTINGS)
 				settings = withoutSetting(settings, key);
 			problems.push({
-				file: "the trust",
+				file: "信頼",
 				kind: "program",
-				message: `${unsettled}, so the settings are read as untrusted, with no program named`,
+				message: `${unsettled}。そのため設定は信頼されていないものとして読み、プログラムは指定しません`,
 			});
 		}
 		return {
@@ -694,14 +703,11 @@ export class WorkspaceSettings {
 		const judged = (key: string, value: string): string | undefined =>
 			answers.has(id(key, value))
 				? answers.get(id(key, value))
-				: "it was not looked at";
+				: "確認していません";
 		if (asked.length === 0) return judged;
 		if (place !== undefined && "unknown" in place) {
 			for (const { key, value } of asked)
-				answers.set(
-					id(key, value),
-					`where it is cannot be told: ${place.unknown}`,
-				);
+				answers.set(id(key, value), `場所を判断できません（${place.unknown}）`);
 			return judged;
 		}
 		if (
@@ -712,7 +718,7 @@ export class WorkspaceSettings {
 			for (const { key, value } of asked)
 				answers.set(
 					id(key, value),
-					`where it is cannot be told: ${place.toolchain.unknown}`,
+					`場所を判断できません: ${place.toolchain.unknown}`,
 				);
 			return judged;
 		}
@@ -727,7 +733,7 @@ export class WorkspaceSettings {
 			if (folder === undefined && inAnyFolder(value)) {
 				answers.set(
 					id(key, value),
-					"the servers of every Workspace have no folder for it to be in",
+					"すべてのワークスペースに共通のサーバーには、そのプログラムを置くフォルダがありません",
 				);
 				continue;
 			}
@@ -743,7 +749,7 @@ export class WorkspaceSettings {
 						`${String(covered.length)} answers came for ${String(targets.length)} programs`,
 					);
 			} catch (failure: unknown) {
-				const why = `where it is could not be told, so it counts as in an untrusted folder: ${failureText(failure)}`;
+				const why = `場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${failureText(failure)}`;
 				covered = targets.map(() => why);
 			}
 		of.forEach(({ key, value }, at) =>
@@ -773,7 +779,7 @@ export class WorkspaceSettings {
 			const problem: SettingsProblem = {
 				file: RULES_UNREAD,
 				kind: "unread",
-				message: `what the installed extensions declare of the settings could not be read, so what was last read stands: ${failureText(failure)}`,
+				message: `宣言する設定を読めませんでした。前回読んだ内容を使います: ${failureText(failure)}`,
 			};
 			// Said with a read's problems; else (a write, a check) logged.
 			if (problems !== undefined) problems.push(problem);
@@ -800,7 +806,7 @@ export class WorkspaceSettings {
 		place: SettingsPlace | undefined,
 	): Promise<TreeRules["trusted"]> {
 		if (place === undefined)
-			return { unknown: "its folder could not be found" };
+			return { unknown: "フォルダが見つかりませんでした" };
 		try {
 			return await this.#ports.trusted(place);
 		} catch (failure: unknown) {
@@ -842,7 +848,7 @@ export class WorkspaceSettings {
 				return await this.#ports.programsCovered(place, targets, delivered);
 			} catch (failure: unknown) {
 				return all(
-					`where it is could not be told, so it counts as in an untrusted folder: ${failureText(failure)}`,
+					`場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${failureText(failure)}`,
 				);
 			}
 		};
@@ -853,20 +859,20 @@ export class WorkspaceSettings {
 			place = await this.#ports.place(workspace);
 		} catch (failure: unknown) {
 			return all(
-				`where it is cannot be told: its folder could not be found: ${failureText(failure)}`,
+				`場所を判断できません（フォルダが見つかりませんでした: ${failureText(failure)}）`,
 			);
 		}
 		if (place === undefined)
-			return all(`where it is cannot be told: ${workspace} is no longer open`);
+			return all(`場所を判断できません（${workspace} はもう開いていません）`);
 		if (where === "machine")
 			return covered({ folder: place.folder, machine: place.machine });
 		// A container's paths with no container known to take them through.
 		if (place.toolchain === undefined)
 			return all(
-				`where it is cannot be told: ${workspace}'s servers run in a container, and no container is known for it`,
+				`場所を判断できません（${workspace} のサーバーはコンテナで動きますが、そのコンテナがわかりません）`,
 			);
 		if ("unknown" in place.toolchain)
-			return all(`where it is cannot be told: ${place.toolchain.unknown}`);
+			return all(`場所を判断できません（${place.toolchain.unknown}）`);
 		return covered(place);
 	}
 
@@ -929,7 +935,7 @@ export class WorkspaceSettings {
 				read = await this.#compute(
 					workspace,
 					true,
-					`which folders are trusted changed each time they were read (${String(tries)} times)`,
+					`読むたびに、信頼するフォルダが変わりました (${String(tries)} 回)`,
 				);
 				break;
 			}
@@ -1124,7 +1130,7 @@ export class WorkspaceSettings {
 		const place = await this.#ports.place(workspace);
 		if (place === undefined)
 			throw new WorkspaceNotOpen(
-				`the workspace ${workspace} is no longer open, so ${key} was not written`,
+				`ワークスペース ${workspace} はもう開いていないため、${key} を書き込みませんでした`,
 			);
 		// Its trust is of the folder written to.
 		this.#at(workspace, place);
@@ -1137,7 +1143,7 @@ export class WorkspaceSettings {
 				const trusted = await this.#trust(place);
 				if (trusted !== true)
 					throw new Error(
-						`${key} was not written to ${file}: ${refused.map((one) => personOnlyText(one, trusted)).join("; ")}`,
+						`${key} を ${file} に書き込みませんでした: ${refused.map((one) => personOnlyText(one, trusted)).join(" / ")}`,
 					);
 			}
 		}
@@ -1152,7 +1158,7 @@ export class WorkspaceSettings {
 			raw = parseTomlValue(source);
 		} catch (failure: unknown) {
 			throw new Error(
-				`${file} is not TOML, so ${key} was not written: ${failure instanceof Error ? failure.message : String(failure)}`,
+				`${file} が TOML として読めないため、${key} を書き込みませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
 			);
 		}
 		const desired = withSetting(
@@ -1174,7 +1180,7 @@ export class WorkspaceSettings {
 			});
 			if (made.code !== 0)
 				throw new Error(
-					`${posix.dirname(path)} could not be made${place.machine.where}: ${made.stderr.toString("utf8").trim() || `exit ${String(made.code)}`}`,
+					`${machinePrefix(place.machine.where)}${posix.dirname(path)} を作れませんでした: ${made.stderr.toString("utf8").trim() || `終了コード ${String(made.code)}`}`,
 				);
 		}
 		await place.machine.writeTextFile(path, text, 0o644);
@@ -1204,14 +1210,16 @@ export class WorkspaceSettings {
 		const file = USER_SETTINGS;
 		const { user, writeUser } = this.#ports;
 		if (user === undefined || writeUser === undefined)
-			throw new Error(`${file} is not written here, so ${key} was not`);
+			throw new Error(
+				`${file} はここでは書き込まないため、${key} を書き込みませんでした`,
+			);
 		const source = (await user()) ?? "";
 		let raw: Record<string, unknown>;
 		try {
 			raw = parseTomlValue(source);
 		} catch (failure: unknown) {
 			throw new Error(
-				`${file} is not TOML, so ${key} was not written: ${failure instanceof Error ? failure.message : String(failure)}`,
+				`${file} が TOML として読めないため、${key} を書き込みませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
 			);
 		}
 		const desired = withSetting(

@@ -25,6 +25,7 @@ import {
 	readGitHubToken,
 	readIssueLinkedBranch,
 	readIssueProjects,
+	readItemKinds,
 	resetProjectScopeMemory,
 	readPullRequestHead,
 } from "./github.js";
@@ -1190,5 +1191,54 @@ describe("GitHub's rate-limit headers", () => {
 		const api = readGitHubApis().graphql;
 		expect(api.lastFailure?.at).toBe(api.rates[0]?.readAt);
 		expect(rateVerdict(api, api.rates[0]!, Date.now()).kind).toBe("live");
+	});
+});
+
+describe("readItemKinds", () => {
+	/** A REST client answering each `issues/N` from `answers`, by N. */
+	function restOf(answers: Record<number, unknown>) {
+		const get = vi.fn((path: string) => {
+			const number = Number(/\/issues\/(\d+)$/u.exec(path)?.[1]);
+			const answer = answers[number];
+			if (answer instanceof Error) return Promise.reject(answer);
+			return Promise.resolve({
+				body: answer,
+				changed: true,
+				known: false,
+				stamp: "s",
+			});
+		});
+		return { get };
+	}
+	const at = (number: number) => ({
+		owner: "acme",
+		repository: "app",
+		number,
+	});
+
+	it("says a pull request by GitHub's pull_request key, an Issue without it, and none for no such number", async () => {
+		const rest = restOf({
+			1: { number: 1, title: "An Issue" },
+			2: { number: 2, title: "A pull request", pull_request: { url: "u" } },
+			3: new GitHubUnavailable("GitHub has no such Issue.", 404),
+			4: new GitHubUnavailable("Gone.", 410),
+		});
+		expect(
+			await readItemKinds([at(1), at(2), at(3), at(4)], "t", rest),
+		).toEqual(["issue", "pull", "none", "none"]);
+		expect(rest.get).toHaveBeenCalledWith("/repos/acme/app/issues/2", "t");
+	});
+
+	it('throws a refusal that is not "no such number", and an answer that is not the number asked', async () => {
+		await expect(
+			readItemKinds(
+				[at(1)],
+				"t",
+				restOf({ 1: new GitHubUnavailable("rate limited", 403) }),
+			),
+		).rejects.toThrow();
+		await expect(
+			readItemKinds([at(1)], "t", restOf({ 1: { number: 7 } })),
+		).rejects.toThrow();
 	});
 });

@@ -51,13 +51,13 @@ describe("Gemini CLI over ACP, signed out", () => {
 		});
 		const detail = state.phase === "broken" ? state.failure.detail : "";
 		expect(detail).toContain(
-			"Gemini CLI 0.71.1 is not signed in: Gemini API key is missing or not configured.",
+			"Gemini CLI 0.71.1 はサインインしていません: Gemini API key is missing or not configured。",
 		);
 		expect(detail).toContain(
 			"`oauth-personal` (Log in with Google: Log in with your Google account)",
 		);
 		expect(detail).toContain(
-			"Sign it in as its own documentation says, in a terminal on this Agent's machine, then restart the session.",
+			"このエージェントのマシンのターミナルで、そのエージェントの説明書どおりにサインインし、セッションを再起動してください。",
 		);
 	});
 });

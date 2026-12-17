@@ -214,8 +214,9 @@ Each of these was found by measurement, and the design follows from it.
   first command on every attachment, was enough). Playwright's `newPage`
   crashed one every few tabs, calm or loaded; on Electron 44.12.2, a
   debugger attached while the element's `about:blank` loaded, then a load,
-  crashed 7 guests of 40. A tab is handed out only once
-  its first page has committed (`attachGuest`); the browser suite's "a tab
+  crashed 7 guests of 40. A tab is handed to Agents only
+  once its first page has committed (`loadFirst`), though it is the
+  person's, on screen, as soon as its element's empty page has settled; the browser suite's "a tab
   touched the moment it is made" pins it for an upgrade.
 - **A page at `opacity: 0` is throttled** to a few frames a second. A
   hidden tab is instead laid out under the shell's ground (z −1, no pointer

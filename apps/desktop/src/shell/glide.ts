@@ -2,13 +2,13 @@
  * Things that change place glide there: FLIP measured against the committed
  * layout (docs/motion.md).
  *
- * After each commit `revision` names, every element under `container` that
- * `selector` finds is measured where the layout put it — its place in the
- * container's content, so a scroll is not a move, and with the transform it
+ * Around each commit that brings a new `cause`, every element under
+ * `container` that `selector` finds is measured where the layout put it —
+ * its place in the container's content, so a scroll is not a move, and with the transform it
  * is gliding on taken off, so a glide is not mistaken for the layout — and
  * one that was somewhere else is put back there by a transform and let go to
- * its place. Where it was is where it was *seen*: its place after the commit
- * before, plus how far a glide still running had it then. A change that
+ * its place. Where it was is where it was *seen*: its place as the commit
+ * began, plus how far a glide still running had it then. A change that
  * arrives mid-glide therefore starts the next glide from exactly where the
  * element is drawn, and every glide ends exactly on the layout: nothing
  * jumps at either end, and nothing moves twice to one change.
@@ -81,17 +81,18 @@ export function useGlide(
   container: RefObject<HTMLElement | null>,
   selector: string,
   keyOf: (element: HTMLElement) => string | undefined,
-  revision: unknown,
+  /**
+   * What moves things: a commit whose `cause` is not the last committed
+   * one's glides what changed place and raises what arrived. Nothing is
+   * measured for any other commit: the places a glide starts from are read
+   * in the render that brings the new cause, while the document still shows
+   * the last commit, and the places it ends on right after its own commit.
+   * `undefined` is "not ready yet" (the Sidebar before the Orchestrator's
+   * board is read): nothing moves, and the first cause after it moves
+   * nothing either.
+   */
+  cause: string | undefined,
   options: {
-    /**
-     * What may move things, when not every commit may: a commit whose
-     * `cause` is the one before's is measured (so the next glide starts from
-     * where things really were) and nothing glides or rises. The Sidebar's
-     * tree glides when the Orchestrator row's group changes, and not when
-     * the rail folds or a row is renamed. Absent: every commit may. `""`
-     * is "not ready yet": the first cause after it moves nothing either.
-     */
-    readonly cause?: string;
     /**
      * A glide longer than this many pixels passes over the rows between
      * its ends, so it dips to faint on the way (opacity 1, 0.3, 1) and the
@@ -105,44 +106,39 @@ export function useGlide(
     readonly arrival?: "rise" | "scale";
   } = {},
 ): void {
-  const { cause, dimBeyond, arrival: arrives } = options;
-  const places = useRef<Map<string, Place> | undefined>(undefined);
-  const lastCause = useRef(cause);
+  const { dimBeyond, arrival: arrives } = options;
+  // The cause of the last commit; nothing before the first.
+  const committed = useRef<{ readonly cause: string | undefined }>(undefined);
   const glides = useRef(new WeakMap<HTMLElement, Animation>());
   // The changes of place still running (not the arrivals): what an arrival
   // waits for.
   const moving = useRef(new Set<Animation>());
-  const keyOfNow = useRef(keyOf);
-  keyOfNow.current = keyOf;
 
-  // Measured again whenever the container's box changes (a resize reflows
-  // without a commit), so a glide never starts from a stale place.
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (places.current === undefined) return;
-      places.current = measure(element, selector, keyOfNow.current);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [container, selector]);
+  // Where everything is now, read in the render that will move it, before
+  // React changes the document: the last commit's layout, as it is drawn
+  // this moment (a resize since that commit included). A render of the same
+  // cause reads nothing, so a commit that moves nothing forces no layout.
+  const last = committed.current;
+  const element = container.current;
+  const before =
+    last !== undefined &&
+    last.cause !== undefined &&
+    cause !== undefined &&
+    cause !== last.cause &&
+    element !== null &&
+    typeof element.animate === "function" &&
+    !reducedMotion()
+      ? measure(element, selector, keyOf)
+      : undefined;
 
   useLayoutEffect(() => {
+    committed.current = { cause };
     const element = container.current;
-    if (!element) return;
-    const before = places.current;
+    if (!element || before === undefined) return;
     const box = element.getBoundingClientRect();
-    const now = new Map<string, Place>();
-    const caused =
-      cause === undefined ||
-      (cause !== lastCause.current && lastCause.current !== "");
-    lastCause.current = cause;
-    const still =
-      !caused || reducedMotion() || typeof element.animate !== "function";
     const arrivals: HTMLElement[] = [];
     for (const item of element.querySelectorAll<HTMLElement>(selector)) {
-      const key = keyOfNow.current(item);
+      const key = keyOf(item);
       if (key === undefined) continue;
       const place = placeOf(item, element, box);
       const track = (animation: Animation) => {
@@ -152,8 +148,6 @@ export function useGlide(
             glides.current.delete(item);
         };
       };
-      now.set(key, place);
-      if (before === undefined || still) continue;
       const was = before.get(key);
       if (was === undefined) {
         arrivals.push(item);
@@ -225,8 +219,7 @@ export function useGlide(
         if (glides.current.get(item) === arrival) glides.current.delete(item);
       };
     }
-    places.current = now;
-  }, [container, selector, revision, cause, dimBeyond, arrives]);
+  }, [container, selector, keyOf, cause, before, dimBeyond, arrives]);
 }
 
 function measure(

@@ -35,7 +35,7 @@
  * resume), or whose session is gone, is not started afresh under its old name
  * — that would be a new conversation pretending to be the closed one. The
  * reopen says why in a notice and drops the entry, so the next press goes
- * further back; `Cmd+Q C` starts a new Agent for whoever wants one.
+ * further back; `Cmd+Q c` starts a new Agent for whoever wants one.
  *
  * **A Workspace brings its Agents back.** Closing a Workspace closes its
  * Agents with it, and reopening it is undoing that close — so every Agent that

@@ -11,7 +11,7 @@
  * 1. **Level.** What is raised for a condition — DevHub's
  *    (`Escalation.condition`: a CLI's prompt or question, a usage limit, a
  *    browser handover; a member's stop or a close held at a worktree's
- *    leftovers, `BugReport.condition`) or an agent's event (`Escalation.suppress`) — stands while it holds and
+ *    leftovers, `Trouble.condition`) or an agent's event (`Escalation.suppress`) — stands while it holds and
  *    goes the pass it reads false: shown, in screening, a draft or held
  *    alike, so it is never shown while false (`standsForCondition`;
  *    `#closeGone` in the service, the one rule). Closed while it still
@@ -19,7 +19,7 @@
  *    — an agent's words — goes when its member runs, and at the person's
  *    re-check (「一括再確認」); a
  *    report of what happened (an agent's report, DevHub's own failure, a
- *    ladder run out, `BugReport.ladder`) is history and stands until the
+ *    ladder run out, `Trouble.ladder`) is history and stands until the
  *    person handles it.
  * 2. **An escalation is a question**: words and buttons, every answer to
  *    the leader. What it is about decides the one thing DevHub adds to its
@@ -28,7 +28,7 @@
  *    closes the task. About nothing more it is a plain question that
  *    records nothing. No agent names a kind: `askedKind` reads it off what
  *    is carried.
- * 3. **A bug report is something wrong** (`model/bugReports.ts`), a member
+ * 3. **A trouble is something wrong** (`model/troubles.ts`), a member
  *    stopped by a failure included: two buttons, 「再試行」 (do again what
  *    failed) and 「閉じる」 (close; nothing more), its words anyone's to
  *    revise.
@@ -56,13 +56,13 @@
  *   (「一括再確認」, `OrchestratorService.recheck`), withdraws every shown
  *   one an agent raised in its own words and tells its raiser to look
  *   again; whatever still needs the person is raised again by its raiser.
- * - **Two slots per task**: one shown, one draft. What an agent raises is
- *   the task's draft (a second is refused, naming it), shown once its
+ * - **One shown per task**, its drafts behind it. What an agent raises is
+ *   a draft of the task (never refused for another), shown once its
  *   raiser stops and the slot is free; what DevHub raises (a member's live
  *   request) is shown at once on its task, about no task on a tracking
  *   task of its own, never dropped. One stands per DevHub condition
  *   (`Escalation.condition`). **One thing is shown on a task at a time**,
- *   the strongest (`model/forMaster.ts`): a bug report, then a member's
+ *   the strongest (`model/forMaster.ts`): a trouble, then a member's
  *   live request, then any other escalation — what is outranked is put
  *   back to the task's draft (`held`), shown again by the same promotion
  *   once nothing stands there.
@@ -99,7 +99,7 @@ export type EscalationOrigin = "member" | "leader" | "devhub";
  * `--event`), the approval of a step of its task's workflow (`approval`,
  * `--step`), or muting an event of its task DevHub keeps saying, believed
  * wrong (`suppress_event`, `--event`). A DevHub bug is no escalation: it is
- * a bug report (`model/bugReports.ts`).
+ * a trouble (`model/troubles.ts`).
  */
 export const ASKED_KINDS = ["question", "approval", "suppress_event"] as const;
 
@@ -125,7 +125,7 @@ export type EscalationKind = (typeof ESCALATION_KINDS)[number];
 
 /** Refused: both `--step` and `--event`. */
 export const STEP_OR_EVENT =
-  "--step and --event do not go together: an escalation asks one thing (a step's approval, or muting an event).";
+  "--step と --event は一緒に使えません。エスカレーションで聞くのは 1 つ (工程の許しか、イベントの消音) です。どちらかにしてください。";
 
 /**
  * The kind of what an agent asks: an `approval` when it names a step
@@ -194,7 +194,7 @@ export interface KindCard {
   readonly options?: readonly string[];
   /** Its special buttons and what DevHub does on each by rule, first. */
   readonly specials?: readonly SpecialButton[];
-  /** What a member is told besides, raising it (the member's skill). */
+  /** What a member is told besides, raising it (the member's skill, in Japanese). */
   readonly memberNote?: string;
   /** How the member's skill names it, for a kind an agent asks. */
   readonly asked?: string;
@@ -223,16 +223,16 @@ export const SUPPRESS_NO = "通知を続ける";
  */
 export function suppressRefusal(event: string): string | undefined {
   if (isStandingKind(event)) return undefined;
-  return `--event ${JSON.stringify(event)} is no event DevHub says: name the event as its notification did (ci_failing, review_comments, no_progress, …).`;
+  return `--event ${JSON.stringify(event)} は DevHub が知らせるイベントではありません。通知に出た名前 (ci_failing、review_comments、no_progress …) で指定してください。`;
 }
 
 /** Refused: an event to mute on another kind than `suppress_event`. */
 export const SUPPRESS_ONLY =
-  "an event to mute (--event, --pr) makes the escalation a mute of that event: it goes with nothing else (no --step).";
+  "消音するイベント (--event、--pr) を付けると、そのイベントの消音のエスカレーションになります。ほかのもの (--step) は外してください。";
 
 /** Refused: a `suppress_event` without its event. */
 export const SUPPRESS_NEEDS =
-  "muting an event needs --event <the event's kind> (and --pr <URL> to mute it about one pull request only): which event of your task to mute.";
+  "イベントの消音には --event <イベントの種類> を付けてください (1 つの pull request についてだけなら --pr <URL> も): 自分のタスクのどのイベントを消音するかです。";
 
 /**
  * What a `suppress_event` asks to mute (`Escalation.suppress`): an event of the task by its kind, and its
@@ -247,13 +247,13 @@ export interface EventSuppression {
 /**
  * An event muted on a task (`Task.suppressed`): the person's
  * 「通知を止めてよい」 on `suppress_event` `escalation`, or (stored before
- * every report had the same two buttons) a bug report's former
- * 「既知: 通知しない」 (`bug`). It lasts until its condition is read false once
+ * every report had the same two buttons) a trouble's former
+ * 「既知: 通知しない」 (`trouble`). It lasts until its condition is read false once
  * (no row of it stands), or the task ends.
  */
 export interface SuppressedEvent extends EventSuppression {
   readonly escalation?: number;
-  readonly bug?: number;
+  readonly trouble?: number;
   readonly at: number;
 }
 
@@ -283,11 +283,11 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       ja: "方針の確認・他人への連絡・本番作業の依頼・マージ・リリース・削除・マスターにしかない認証情報やアクセス (秘密そのものは書かない)",
       en: "a policy check, writing to someone, asking for production work, merging, releasing, deleting, a login, credential or access only the master has (never the secret itself)",
     },
-    asked: "A plain question",
+    asked: "ただの問い",
     raisedBy:
       "a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too)",
     memberNote:
-      'The base case, for anything you ask the master: `escalation new --title "顧客に連絡してよいか" --body -`. Its buttons are yours (`--option TEXT`, repeated, at most 8; none: the master answers in words); no answer records anything, and every answer goes to the leader. Say what is needed, where (which machine, which command) and what goes on once answered; never a secret itself. Show the evidence (real output, test or CI results, screenshots, the pull request).',
+      'マスターに聞くことの基本形: `escalation new --task N --title "顧客に連絡してよいか" --body -`。ボタンは自分で付ける (`--option TEXT` を繰り返す。8 つまで)。どの答えも何も記録せず、答えはリーダーに届く。何が要るか、どこで (どのマシン、どのコマンド)、答えのあと何が進むかを書く。秘密そのものは書かない。証拠 (実際の出力、テストや CI の結果、スクリーンショット、PR) を見せる。',
   },
   approval: {
     kind: "approval",
@@ -299,7 +299,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       ja: "状態の approval (入るとき) か exit_approval (出るとき) の工程",
       en: "a state's `approval` (entering it) or `exit_approval` (leaving it)",
     },
-    asked: "A step's approval (`--step S`)",
+    asked: "工程の承認 (`--step S`)",
     raisedBy: "a member or the leader (`escalation new --step S`)",
     options: ["すすめてよい", "直してほしい"],
     specials: [
@@ -310,7 +310,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       },
     ],
     memberNote:
-      "A question that names a step of your task's workflow (`--step <step>`: a state's `approval` = entering it, or `exit_approval` = leaving it; `task show` says which); a step the workflow does not have is refused. The master's 「すすめてよい」 records the approval, which lets the task pass that step once: it is used up when the task leaves the step, and nothing is recorded if the task or its pull request's head changed after it was shown. Show the evidence (real output, test or CI results, screenshots, the pull request).",
+      "タスクのワークフローの工程を名指す問い (`--step <工程>`: 状態の `approval` = 入るとき、`exit_approval` = 出るとき。`task show` が示す)。ワークフローにない工程は断られる。マスターの「すすめてよい」で承認が記録され、タスクはその工程を一度だけ通れる (工程を出ると使い切る。表示のあとタスクか PR の先頭が変わっていれば何も記録しない)。証拠 (実際の出力、テストや CI の結果、スクリーンショット、PR) を見せる。",
   },
   done: {
     kind: "done",
@@ -363,7 +363,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       ja: "作業の外の原因 (外部サービスの障害など) で落ち続ける CI の ci_failing",
       en: "ci_failing for a CI that fails from a cause outside the work, such as an external service",
     },
-    asked: "Muting an event (`--event KIND [--pr URL]`)",
+    asked: "通知を止める (`--event KIND [--pr URL]`)",
     raisedBy:
       "a member or the leader (`escalation new --event KIND [--pr URL]`)",
     options: [SUPPRESS_YES, SUPPRESS_NO],
@@ -375,7 +375,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       },
     ],
     memberNote:
-      "Name the event as its notification did (`--event ci_failing`, …), and `--pr URL` to mute it about one pull request only, when you believe DevHub is wrong about it (a CI failing from a cause outside the work). The master's 「通知を止めてよい」 mutes it until its condition is read false once; any other answer leaves it told.",
+      "DevHub の通知が誤っていると考えるとき (作業の外の原因で落ち続ける CI など)、通知が名指したとおりにイベントを書く (`--event ci_failing` など。1 つの PR についてだけなら `--pr URL`)。マスターの「通知を止めてよい」で、条件が一度偽と読まれるまで止まる。ほかの答えなら通知は続く。",
   },
   browser_handover: {
     kind: "browser_handover",
@@ -498,8 +498,6 @@ export interface EscalationAnsweredBy {
   readonly agentId: string;
   /** Why, citing the decision or answer it rests on. */
   readonly reason: string;
-  /** The decision-log id it cites (`decisions show`). */
-  readonly decision?: string;
   /** The undo, as the question declared it. */
   readonly undo?: string;
 }
@@ -545,7 +543,7 @@ export interface Escalation {
    * idle or gone; none: an outside caller, at once) and the task's
    * escalation slot empty makes it the task's escalation (`promoteDraft`).
    * `held`: one that was shown (or in screening), put back to the task's
-   * draft because something stronger stands on its task — a bug report, or
+   * draft because something stronger stands on its task — a trouble, or
    * a member's live request (`holdEscalation`, `model/forMaster.ts`) — kept
    * as it was, not amended, shown again by the same promotion once nothing
    * stands on the task.
@@ -570,10 +568,25 @@ export interface Escalation {
    * failed, not a member's): the copy carries its own title and body.
    */
   readonly summary?: string;
+  /**
+   * What DevHub noticed when it was raised and took it anyway, in words —
+   * a step that is no approval of its workflow, a link that leads
+   * nowhere, a task already done, an event not standing — put to whoever
+   * screens it with the pre-checks (`model/escalationBrief.ts`): never a
+   * refusal.
+   */
+  readonly checks?: readonly string[];
   /** An `approval`'s workflow step (`--step`): a state's `approval` or `exit_approval`; set exactly on that kind. */
   readonly step?: string;
   /** A `suppress_event`'s event and subject (`--event`, `--pr`). */
   readonly suppress?: EventSuppression;
+  /**
+   * A `suppress_event` raised while its event did not stand on the task
+   * (said in `checks`, never refused): it stands for no condition, so the
+   * level rule (principle 1) does not withdraw it as gone; whoever screens
+   * it and the master judge it.
+   */
+  readonly notStanding?: true;
   /** The leader's screening turn released it to the person (`escalation screen … release`). */
   readonly screened?: {
     readonly at: number;
@@ -650,17 +663,17 @@ export interface EscalationDraft {
 
 /**
  * What a held escalation was put back under (`model/forMaster.ts`): the
- * bug report `bug` on its task, or the member's live request `escalation`
+ * trouble `trouble` on its task, or the member's live request `escalation`
  * shown there.
  */
 export type HeldUnder =
-  | { readonly bug: number; readonly escalation?: undefined }
-  | { readonly escalation: number; readonly bug?: undefined };
+  | { readonly trouble: number; readonly escalation?: undefined }
+  | { readonly escalation: number; readonly trouble?: undefined };
 
-/** What a held escalation is held under, as the CLI and the log name it: `bug N` or `!N`. */
+/** What a held escalation is held under, as the CLI and the log name it: `trouble N` or `!N`. */
 export function heldUnderRef(under: HeldUnder): string {
-  return under.bug !== undefined
-    ? `bug ${String(under.bug)}`
+  return under.trouble !== undefined
+    ? `trouble ${String(under.trouble)}`
     : `!${String(under.escalation)}`;
 }
 
@@ -772,6 +785,13 @@ export function causeWords(cause: EscalationCause): string {
 /** The person's "yes": take the recommendation. */
 export const YES_REPLY = "はい (推奨どおり)";
 
+/**
+ * The one quick reply of a question with no buttons and no recommendation
+ * (statiolake/project-items#306): the person acknowledges it in one press,
+ * and can still answer in words.
+ */
+export const OK_REPLY = "OK";
+
 /** Whether the person's answer is "yes" to its recommendation. */
 export function isYes(escalation: Escalation, text: string): boolean {
   const said = text.trim().toLowerCase();
@@ -827,8 +847,8 @@ export function isPending(escalation: Escalation): boolean {
  * nothing. The one fact every "has the member escalated?" reads: the loop's
  * `no_progress`, an event on its way, the notices' pending.
  *
- * A report the leader sends back is withdrawn, so it does not count: the
- * send-back is a delivery to the member (it works on it, or its run waits
+ * A report the screener sends back is withdrawn, so it does not count: the
+ * return is a delivery to the member (it works on it, or its run waits
  * behind `max_running`, which is `is_working()` too), and once its turn
  * ends without raising again the ordinary nag applies. Answered and
  * withdrawn ones never count. Never `isOpen` (on the board for the person:
@@ -865,19 +885,19 @@ export function closedAt(escalation: Escalation): number | undefined {
 // eslint-disable-next-line no-control-regex -- control characters are the point
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 
-export function checkTitle(title: string, what = "an escalation"): string {
+export function checkTitle(title: string, what = "エスカレーション"): string {
   const trimmed = title.trim();
-  if (trimmed.length === 0) refuse(`${what} needs a title.`);
+  if (trimmed.length === 0) refuse(`${what}には題を付けてください。`);
   if ([...trimmed].length > TITLE_LIMIT)
-    refuse(`a title is at most ${String(TITLE_LIMIT)} characters.`);
-  if (CONTROL.test(trimmed)) refuse("a title is one line of text.");
+    refuse(`題は ${String(TITLE_LIMIT)} 文字までにしてください。`);
+  if (CONTROL.test(trimmed)) refuse("題は 1 行にしてください。");
   return trimmed;
 }
 
-export function checkMarkdown(markdown: string, what = "the body"): string {
-  if (markdown.trim().length === 0) refuse(`${what} is empty.`);
+export function checkMarkdown(markdown: string, what = "本文"): string {
+  if (markdown.trim().length === 0) refuse(`${what}が空です。書いてください。`);
   if (markdown.length > MARKDOWN_LIMIT)
-    refuse(`${what} is longer than ${String(MARKDOWN_LIMIT)} characters.`);
+    refuse(`${what}は ${String(MARKDOWN_LIMIT)} 文字までにしてください。`);
   return markdown.replace(/\s+$/u, "");
 }
 
@@ -886,17 +906,18 @@ export function checkOptions(
 ): readonly string[] | undefined {
   if (options === undefined || options.length === 0) return undefined;
   if (options.length > OPTIONS_MAX)
-    refuse(`at most ${String(OPTIONS_MAX)} options.`);
+    refuse(`選択肢は ${String(OPTIONS_MAX)} 個までにしてください。`);
   const checked = options.map((option) => {
     const trimmed = option.trim();
-    if (trimmed.length === 0) refuse("an option is empty.");
+    if (trimmed.length === 0)
+      refuse("空の選択肢があります。書くか外してください。");
     if ([...trimmed].length > OPTION_LIMIT)
-      refuse(`an option is at most ${String(OPTION_LIMIT)} characters.`);
-    if (CONTROL.test(trimmed)) refuse("an option is one line of text.");
+      refuse(`選択肢は ${String(OPTION_LIMIT)} 文字までにしてください。`);
+    if (CONTROL.test(trimmed)) refuse("選択肢は 1 行にしてください。");
     return trimmed;
   });
   if (new Set(checked).size !== checked.length)
-    refuse("the same option is given twice.");
+    refuse("同じ選択肢が 2 回あります。1 回にしてください。");
   return checked;
 }
 
@@ -910,7 +931,7 @@ export function checkLink(link: string): string {
     const parsed = parseDevhubLink(link);
     if (!parsed.ok)
       refuse(
-        `${JSON.stringify(link)} is not a devhub: link: ${parsed.problem}`,
+        `${JSON.stringify(link)} は devhub: リンクとして読めません: ${parsed.problem}`,
       );
     return formatDevhubLink(parsed.link);
   }
@@ -918,21 +939,23 @@ export function checkLink(link: string): string {
   try {
     url = new URL(link);
   } catch {
-    refuse(`${JSON.stringify(link)} is not a URL.`);
+    refuse(`${JSON.stringify(link)} は URL ではありません。`);
   }
   if (url.protocol !== "https:" && url.protocol !== "http:")
     refuse(
-      `a link is an http(s) URL or a devhub: link, not ${JSON.stringify(link)}.`,
+      `リンクは http(s) の URL か devhub: リンクにしてください (${JSON.stringify(link)} ではなく)。`,
     );
   return url.toString();
 }
 
 export function checkLinkLabel(label: string): string {
   const trimmed = label.trim();
-  if (trimmed === "") refuse("a link's label is empty.");
+  if (trimmed === "") refuse("リンクのラベルが空です。書くか外してください。");
   if ([...trimmed].length > LINK_LABEL_LIMIT)
-    refuse(`a link's label is at most ${String(LINK_LABEL_LIMIT)} characters.`);
-  if (CONTROL.test(trimmed)) refuse("a link's label is one line of text.");
+    refuse(
+      `リンクのラベルは ${String(LINK_LABEL_LIMIT)} 文字までにしてください。`,
+    );
+  if (CONTROL.test(trimmed)) refuse("リンクのラベルは 1 行にしてください。");
   return trimmed;
 }
 
@@ -940,7 +963,7 @@ export function checkNote(note: string | undefined): string | undefined {
   const trimmed = (note ?? "").trim();
   if (trimmed === "") return undefined;
   if (trimmed.length > NOTE_LIMIT)
-    refuse(`a note is at most ${String(NOTE_LIMIT)} characters.`);
+    refuse(`メモは ${String(NOTE_LIMIT)} 文字までにしてください。`);
   return trimmed;
 }
 
@@ -961,12 +984,15 @@ export function checkLinks(
 } {
   const all = [...before.links];
   for (const one of links.map(checkLink)) if (!all.includes(one)) all.push(one);
-  if (all.length > LINKS_MAX) refuse(`at most ${String(LINKS_MAX)} links.`);
+  if (all.length > LINKS_MAX)
+    refuse(`リンクは ${String(LINKS_MAX)} 個までにしてください。`);
   const next: Record<string, string> = { ...before.linkLabels };
   for (const [link, label] of Object.entries(labels ?? {})) {
     const stored = checkLink(link);
     if (!all.includes(stored))
-      refuse(`${JSON.stringify(link)} is labelled and not one of its links.`);
+      refuse(
+        `${JSON.stringify(link)} にラベルがありますが、リンクにありません。--link で付けてください。`,
+      );
     next[stored] = checkLinkLabel(label);
   }
   return Object.keys(next).length === 0
@@ -994,6 +1020,8 @@ export interface NewEscalation {
   readonly step?: string;
   /** A `suppress_event`'s event and subject. */
   readonly suppress?: EventSuppression;
+  /** A `suppress_event` whose event did not stand when raised (`Escalation.notStanding`). */
+  readonly notStanding?: true;
   /** The contact agent (`--agent`): one of the task's. */
   readonly agentId?: string;
   /** What it was raised in, as DevHub found it. */
@@ -1008,6 +1036,8 @@ export interface NewEscalation {
   readonly draft?: { readonly by?: string };
   /** DevHub's: what it raised it on (`Escalation.condition`). */
   readonly condition?: EscalationCondition;
+  /** What DevHub noticed raising it (`Escalation.checks`). */
+  readonly checks?: readonly string[];
 }
 
 /** A recommendation, checked: refused when it is not one. */
@@ -1017,30 +1047,28 @@ export function checkRecommendation(
 ): Recommendation {
   if (recommendation === undefined || recommendation.text.trim() === "")
     refuse(
-      "an escalation needs a recommendation (--recommend: what \"yes\" does), safe to carry out on its own. With no safe one the question is not ready: plan an investigation first (task new --title '調査: …' --before <task>), or split the task.",
+      "エスカレーションには推奨 (「はい」ですること) が要ります。単独で安全に実行できるものにしてください。安全なものがなければ問いはまだ早いので、先に調査を計画するか (task new --title '調査: …' --before <task>)、タスクを分けてください。",
     );
   const text = recommendation.text.trim();
   if (text.length > RECOMMENDATION_LIMIT)
-    refuse(
-      `a recommendation is at most ${String(RECOMMENDATION_LIMIT)} characters.`,
-    );
+    refuse(`推奨は ${String(RECOMMENDATION_LIMIT)} 文字までにしてください。`);
   if (
     recommendation.option !== undefined &&
     !(options ?? []).includes(recommendation.option)
   )
     refuse(
-      `--recommend-option ${JSON.stringify(recommendation.option)} is not one of the --option given.`,
+      `--recommend-option ${JSON.stringify(recommendation.option)} は渡した --option のどれでもありません。`,
     );
   // With options, "yes" is one of them: the person sees one button that
   // does what is recommended, never a separate 推奨 beside them.
   if (recommendation.option === undefined && (options ?? []).length > 0)
     refuse(
-      `--recommend-option is required with --option: name which of ${(options ?? []).map((one) => JSON.stringify(one)).join(", ")} you recommend ("yes" is that option).`,
+      `--option には --recommend-option を付けてください: ${(options ?? []).map((one) => JSON.stringify(one)).join("、")} のどれを推奨するか (「はい」がその選択肢) です。`,
     );
   const undo = checkNote(recommendation.undo);
   if (!recommendation.reversible && undo !== undefined)
     refuse(
-      "--undo says how to undo a reversible one; this one is --irreversible.",
+      "--undo は戻せるものの戻し方です。これは --irreversible なので --undo を外してください。",
     );
   return {
     text,
@@ -1097,12 +1125,12 @@ export function checkStep(
   if (kind !== "approval") {
     if (step !== undefined)
       refuse(
-        `a step goes with an approval only (this is a ${kind}): an escalation that names a step is the approval of that step.`,
+        `工程を付けられるのは許し (approval) だけです (これは ${kind})。工程を名指すエスカレーションは、その工程の許しです。`,
       );
     return {};
   }
   if (step === undefined || step.trim() === "")
-    refuse("an approval names the step it approves (--step <step>).");
+    refuse("許しには、許す工程を --step <step> で付けてください。");
   return { step: step.trim() };
 }
 
@@ -1142,6 +1170,12 @@ export function createEscalation(
       ? {}
       : { condition: request.condition }),
     ...(request.draft === undefined ? {} : { draft: request.draft }),
+    ...(request.checks === undefined || request.checks.length === 0
+      ? {}
+      : { checks: request.checks }),
+    ...(request.notStanding === true && request.kind === "suppress_event"
+      ? { notStanding: true as const }
+      : {}),
   };
 }
 
@@ -1157,12 +1191,12 @@ export function screenEscalation(
   now: number,
 ): Escalation {
   if (escalation.screening === undefined)
-    refuse(`!${String(escalation.id)} is not waiting for screening.`);
+    refuse(`!${String(escalation.id)} は代理判断待ちではありません。`);
   const { screening: _screening, ...rest } = escalation;
   void _screening;
   const checked = checkNote(reason);
   if (checked === undefined)
-    refuse("--reason is required: why only the person can settle this one.");
+    refuse("--reason を付けてください: なぜマスターにしか決められないかです。");
   return { ...rest, screened: { at: now, by, reason: checked } };
 }
 
@@ -1198,14 +1232,14 @@ export function answerEscalation(
 ): Escalation {
   if (!isOpen(escalation))
     refuse(
-      `!${String(escalation.id)} is ${escalationState(escalation)}: a follow-up is a new escalation.`,
+      `!${String(escalation.id)} は ${escalationState(escalation)} です。続きは新しいエスカレーションにしてください。`,
     );
-  const text = checkMarkdown(markdown, "the answer");
+  const text = checkMarkdown(markdown, "答え");
   if (
     choice !== undefined &&
     !escalationQuickReplies(escalation).includes(choice)
   )
-    refuse("The selected answer is not a quick reply on this escalation.");
+    refuse("選んだ答えは、このエスカレーションのクイック返信にありません。");
   const option =
     choice ?? escalation.question.options?.find((one) => one === text.trim());
   return {
@@ -1239,17 +1273,20 @@ export function approveAnswer(kind: EscalationKind): string | undefined {
  * (`KIND_CARDS`, given when it is shown: `releaseScreened`, `onTheBoard`),
  * or a plain question's (`--option`; the CLI gives no others to a kind
  * that has its own) — with 「はい」 first where its recommendation names
- * none of them.
+ * none of them. One with none of these still has one: 「OK」
+ * (`OK_REPLY`), so every question can be answered in one press.
  */
 export function escalationQuickReplies(escalation: {
   readonly question: { readonly options?: readonly string[] };
   readonly recommendation?: { readonly option?: string };
 }): readonly string[] {
   const options = escalation.question.options ?? [];
-  return escalation.recommendation !== undefined &&
+  const replies =
+    escalation.recommendation !== undefined &&
     escalation.recommendation.option === undefined
-    ? [YES_REPLY, ...options]
-    : options;
+      ? [YES_REPLY, ...options]
+      : options;
+  return replies.length === 0 ? [OK_REPLY] : replies;
 }
 
 /**
@@ -1286,7 +1323,7 @@ export function escalationAnswers(escalation: {
 
 /**
  * Pending `escalation` put back to its task's draft (`EscalationDraft.held`):
- * something stronger stands on its task (`under`: a bug report, or a
+ * something stronger stands on its task (`under`: a trouble, or a
  * member's live request), and a task shows one thing at a time
  * (`model/forMaster.ts`). Kept as it was — its screening, its release, its
  * premise, its condition — and told to nobody: shown again by the draft's
@@ -1299,14 +1336,14 @@ export function holdEscalation(
 ): Escalation {
   if (!isPending(escalation))
     refuse(
-      `!${String(escalation.id)} is ${escalationState(escalation)}: only a pending one is put back to its draft.`,
+      `!${String(escalation.id)} は ${escalationState(escalation)} です。下書きに戻せるのは未処理のものだけです。`,
     );
   return {
     ...escalation,
     draft: {
       held:
-        under.bug !== undefined
-          ? { at: now, bug: under.bug }
+        under.trouble !== undefined
+          ? { at: now, trouble: under.trouble }
           : { at: now, escalation: under.escalation },
     },
   };
@@ -1516,7 +1553,7 @@ interface ReadKind {
  * the one place they are read (`kindOf`, on load): a `proceed` that named a
  * step is that step's `approval`; one that named none, a
  * `blocked_by_mechanism`, an `observed`, and DevHub's `sign_in` and
- * `member_failed` (a member's stop, a bug report now: `RETIRED_STOP_CONDITIONS`)
+ * `member_failed` (a member's stop, a trouble now: `RETIRED_STOP_CONDITIONS`)
  * are plain `question`s, their buttons kept as they were raised.
  */
 export function retiredKind(
@@ -1538,9 +1575,9 @@ export function retiredKind(
 
 /**
  * The conditions DevHub raised a member's stop on as an escalation before
- * a stop was a bug report (`sign_in`, `member_failed`): one still open on
+ * a stop was a trouble (`sign_in`, `member_failed`): one still open on
  * load is withdrawn (`retireStopEscalations`), and the pass raises the
- * stop as a bug report if it still reads.
+ * stop as a trouble if it still reads.
  */
 export const RETIRED_STOP_CONDITIONS: readonly string[] = [
   "sign_in",
@@ -1549,7 +1586,7 @@ export const RETIRED_STOP_CONDITIONS: readonly string[] = [
 
 /** The note on a member's stop escalation withdrawn on load. */
 export const RETIRED_STOP_NOTE =
-  "メンバーの停止は不具合報告で上がるようになったので取り下げ (止まったままなら不具合報告として上がる)";
+  "メンバーの停止は困りごとで上がるようになったので取り下げ (止まったままなら困りごととして上がる)";
 
 /**
  * A stored escalation's origin and kind, both as this DevHub knows them —
@@ -1579,8 +1616,8 @@ function draftFrom(value: Record<string, unknown>): EscalationDraft {
     ...(typeof value["by"] === "string" ? { by: value["by"] } : {}),
     ...(!isRecord(held) || typeof held["at"] !== "number"
       ? {}
-      : typeof held["bug"] === "number"
-        ? { held: { at: held["at"], bug: held["bug"] } }
+      : typeof held["trouble"] === "number"
+        ? { held: { at: held["at"], trouble: held["trouble"] } }
         : typeof held["escalation"] === "number"
           ? { held: { at: held["at"], escalation: held["escalation"] } }
           : {}),
@@ -1600,9 +1637,11 @@ function ruleFieldsFrom(
     | "screening"
     | "screener"
     | "summary"
+    | "checks"
     | "draft"
     | "screened"
     | "suppress"
+    | "notStanding"
     | "leaderCopy"
     | "leaderTold"
   >
@@ -1654,8 +1693,12 @@ function ruleFieldsFrom(
     ...(typeof value["summary"] === "string" && value["summary"] !== ""
       ? { summary: value["summary"] }
       : {}),
+    ...(textList(value["checks"]).length === 0
+      ? {}
+      : { checks: textList(value["checks"]) }),
     ...(isRecord(value["draft"]) ? { draft: draftFrom(value["draft"]) } : {}),
     ...suppressFrom(value["suppress"]),
+    ...(value["notStanding"] === true ? { notStanding: true as const } : {}),
     ...(isRecord(value["screened"]) &&
     typeof value["screened"]["at"] === "number" &&
     typeof value["screened"]["by"] === "string" &&
@@ -1769,14 +1812,12 @@ function answeredByFrom(value: unknown): { by?: EscalationAnsweredBy } {
   if (kind !== "handler" && kind !== "router") return {};
   if (typeof agentId !== "string" || agentId === "") return {};
   if (typeof reason !== "string") return {};
-  const decision = value["decision"];
   const undo = value["undo"];
   return {
     by: {
       kind,
       agentId,
       reason,
-      ...(typeof decision === "string" && decision !== "" ? { decision } : {}),
       ...(typeof undo === "string" && undo !== "" ? { undo } : {}),
     },
   };
@@ -1824,8 +1865,8 @@ export function leaderTurnAnswerRefusal(
   const state = escalationState(escalation);
   if (state === "screening") return undefined;
   if (state !== "open")
-    return `${id} is ${state}: only a pending one is answered.`;
-  return `${id} is on the person's board: only they answer it. Tell the member what to do meanwhile (agent send), or withdraw it if it no longer stands.`;
+    return `${id} は ${state} です。答えられるのは未処理のものだけです。`;
+  return `${id} はマスターのボードにあり、答えるのはマスターだけです。それまでにすることをメンバーに伝えるか (agent send)、もう成り立たないなら取り下げてください。`;
 }
 
 /** `#12`, `12`, `E12` or `!12`: the id it names, or undefined. */

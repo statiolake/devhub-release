@@ -31,8 +31,8 @@ function keyLine(entry: ConfigKeyReference, section: string): string {
 			? entry.key.slice(section.length + 3)
 			: entry.key;
 	const fallback =
-		entry.default === undefined ? "" : `; default \`${entry.default}\``;
-	return `- \`${name} = ${entry.example}\` ${entry.type}${fallback}. ${entry.means}${entry.machine === true ? " (this machine)" : ""}`;
+		entry.default === undefined ? "" : `。既定 \`${entry.default}\``;
+	return `- \`${name} = ${entry.example}\` ${entry.type}${fallback}。${entry.means}${entry.machine === true ? " (このマシン)" : ""}`;
 }
 
 /** The section's own prefix, for shortening its keys' names: its first key's table. */
@@ -55,78 +55,52 @@ export function configSkillText(cli: string): string {
 		...Object.keys(REFUSED_KEYS).map((key) => `- ${retiredKeySentences(key)}`),
 		...Object.entries(RETIRED_EVENT_TYPES).map(
 			([type, replacement]) =>
-				`- \`orchestrator.events\` pattern \`${type}\`: ${replacement}`,
+				`- \`orchestrator.events\` のパターン \`${type}\`: ${replacement}`,
 		),
 	];
 	return `---
 name: ${CONFIG_SKILL_NAME}
-description: Every DevHub setting - the keys of settings.toml (sections, types, allowed values, defaults, examples), the keys refused by name and what replaced them, where the file lives, and how to check it after editing. Use when the person asks to change, explain or check a DevHub setting (theme, fonts, agent profiles, Smart Buttons, orchestrator, keybindings...).
+description: DevHub のすべての設定 - settings.toml のキー (セクション、型、取れる値、既定、例)、名前で断るキーとその置き換え、ファイルの場所、編集後の確かめ方。マスターが DevHub の設定 (テーマ、フォント、エージェントのプロファイル、Smart Button、Orchestrator、キー割り当て…) を変える・説明する・確かめるよう頼んだときに使う。
 ---
 
-# /devhub-config - DevHub's settings
+# /devhub-config - DevHub の設定
 
-## The file
+## ファイル
 
-- \`~/.config/devhub/settings.toml\` (\`$XDG_CONFIG_HOME/devhub/\` when set;
-  a non-default DevHub profile \`DEVHUB_PROFILE=<p>\` reads
-  \`~/.config/devhub-<p>/settings.toml\`). It is the only settings file of
-  DevHub's own: there is no layering. An old \`settings.local.toml\` or
-  \`config.toml\` is not read; never write one.
-- Unknown keys are refused. The whole file is validated before any of it is
-  adopted; DevHub picks up a saved edit at once, and a file that does not
-  load leaves the last good settings in effect (the window says why).
-- What the language servers are told (VS Code's settings as TOML keys:
-  \`rust-analyzer.check.command = "clippy"\`, \`[gopls]\`; a quoted
-  \`"a.b"\` is one key and names no setting) is not in it: it is the
-  settings tree, ${settingsFilesWhere()}. \`[editor.language_servers.<name>]\` here says how
-  to run a server (\`command\`, \`languages\`, \`root_markers\`,
-  \`init_options_section\`: the tree's section it takes as its
-  \`initializationOptions\`); an \`init_options\` or \`settings\` key there
-  is refused.
-- Themes are \`[themes."<name>"]\` tables in this same file
-  (docs/themes.md). Runtime state (\`state.json\` in DevHub's user data) is
-  DevHub's own: never edit it by hand.
+- \`~/.config/devhub/settings.toml\` (\`$XDG_CONFIG_HOME\` があれば \`$XDG_CONFIG_HOME/devhub/\`。既定でない DevHub プロファイル \`DEVHUB_PROFILE=<p>\` は \`~/.config/devhub-<p>/settings.toml\` を読む)。DevHub 自身の設定ファイルはこれだけで、重ね合わせはない。古い \`settings.local.toml\` や \`config.toml\` は読まない。書かない。
+- 知らないキーは断る。どれかを採る前にファイル全体を確かめる。DevHub は保存した編集をすぐ読み、読み込めないファイルなら最後に読めた設定のまま動く (理由はウインドウに出る)。
+- 言語サーバーに伝えるもの (VS Code の設定を TOML のキーで: \`rust-analyzer.check.command = "clippy"\`、\`[gopls]\`。引用した \`"a.b"\` は 1 つのキーで、どの設定も指さない) はここにはない: 設定ツリー、${settingsFilesWhere()} にある。ここの \`[editor.language_servers.<name>]\` はサーバーの動かし方 (\`command\`、\`languages\`、\`root_markers\`、\`init_options_section\`: ツリーのうち \`initializationOptions\` として渡すセクション) を言う。そこに \`init_options\` や \`settings\` のキーを書くと断る。
+- テーマは同じファイルの \`[themes."<name>"]\` の表 (docs/themes.md)。実行時の状態 (DevHub のユーザーデータの \`state.json\`) は DevHub のもの: 手で編集しない。
 
-## Editing it
+## 編集する
 
-- Edit the file yourself for the person: DevHub never rewrites it on its
-  own. It writes it only on the first start (the defaults) and when the
-  person saves in the Settings window, which keeps comments and order and
-  refuses to overwrite a file changed underneath it.
-- Read the file first, including its header comment: if the settings file
-  is generated from elsewhere (e.g. the person's dotfiles), edit the source,
-  not the generated file; check for a header saying so.
-- Change only the keys asked about; keep comments and order. Leave out a key
-  to get its default.
-- Then check it, always:
+- マスターのためにファイルを自分で編集する: DevHub がひとりでに書き換えることはない。書くのは最初の起動 (既定) と、マスターが設定ウインドウで保存したとき (コメントと順序を保ち、裏で変わったファイルは上書きしない) だけ。
+- まずヘッダーのコメントも含めてファイルを読む: 設定ファイルがほかから生成されている (マスターの dotfiles など) なら、生成されたファイルではなく元を編集する。そう書いたヘッダーがないか確かめる。
+- 頼まれたキーだけを変え、コメントと順序を保つ。既定にするにはキーを書かない。
+- それから必ず確かめる:
 
-      "${cli}" --tell settings check                 # settings.toml and editor-settings.toml as DevHub reads them
-      "${cli}" --tell settings check --workspace W   # ...and Workspace W's own settings files
-      "${cli}" --tell settings check --file PATH     # one file by its name
-      "${cli}" --tell settings check --file DRAFT --as settings.toml   # a draft, as the file it will be
+      "${cli}" --tell settings check                 # DevHub が読むとおりに settings.toml と editor-settings.toml を
+      "${cli}" --tell settings check --workspace W   # ...とワークスペース W 自身の設定ファイルを
+      "${cli}" --tell settings check --file PATH     # 名前で 1 つのファイルを
+      "${cli}" --tell settings check --file DRAFT --as settings.toml   # 下書きを、なる予定のファイルとして
 
-  It reads each file as DevHub does and prints OK, or the refusal (code,
-  key, line), or what would not be taken. It exits non-zero when anything would be refused or not taken.
-  Fix and re-run until OK.
+  どのファイルも DevHub と同じに読み、OK、断り (コード、キー、行)、または採られないものを出す。断られるか採られないものがあれば 0 以外で終わる。OK になるまで直して実行し直す。
 
-## Keys
+## キー
 
-One line per key: \`key = example\`, its type and allowed values, its
-default (none: unset), what it means. "(this machine)": a path or program
-true of one machine only. \`[[...]]\` is an array of tables, one per entry.
+キーごとに 1 行: \`key = 例\`、型と取れる値、既定 (なし: 未設定)、意味。「(このマシン)」: 1 台のマシンでだけ正しいパスやプログラム。\`[[...]]\` は表の配列で、1 項目に 1 つ。
 
 ${sections.join("\n\n")}
 
-## Injected texts (\`[orchestrator.texts]\`)
+## 差し込み文面 (\`[orchestrator.texts]\`)
 
-Name ({placeholders}): what it is. Default.
+名前 ({プレースホルダー}): 何か。既定。
 
 ${injectedTextsDoc()}
 
-## Keys refused by name
+## 名前で断るキー
 
-A file that names one is refused, as an unknown key is, saying where it
-moved or why it went; remove it and use what replaced it.
+これを書いたファイルは、知らないキーと同じく断られ、移った先かなくなった理由を言う。消して、置き換えたものを使う。
 
 ${retired.join("\n")}
 `;

@@ -1040,7 +1040,7 @@ describe("a command too long for tmux", () => {
    * 128 KiB `exec` takes for one argument (`EXEC_ARGUMENT_LIMIT`).
    */
   function leaderArgs(): readonly string[] {
-    const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(500);
+    const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(1000);
     const prompt = charterFor("fork", guide);
     expect(Buffer.byteLength(prompt)).toBeGreaterThan(64 * 1024);
     return ["--model", "opus", "--append-system-prompt", prompt];
@@ -1221,7 +1221,7 @@ describe("a launch script with secrets", () => {
     const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
     expect(answer.status).not.toBe(0);
     expect(answer.stderr).toContain(
-      `DevHub could not read KEY_VAR from the file ${path}: it is not a 0600 file of this login's own, so it did not start the command`,
+      `DevHub は ファイル ${path} から KEY_VAR を読めなかったため (このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした`,
     );
     expect(answer.stderr).not.toContain(VALUE);
     expect(existsSync(out)).toBe(false);
@@ -1235,7 +1235,7 @@ describe("a launch script with secrets", () => {
       const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
       expect(answer.status).not.toBe(0);
       expect(answer.stderr).toContain(
-        `DevHub could not read KEY_VAR from the file ${path}`,
+        `DevHub は ファイル ${path} から KEY_VAR を読めなかったため`,
       );
       expect(existsSync(out)).toBe(false);
     }
@@ -1252,7 +1252,7 @@ describe("a launch script with secrets", () => {
       },
     });
     expect(text.split("\n").slice(1, 3)).toEqual([
-      `KEY_VAR=$(/usr/bin/security find-generic-password -s 'devhub.cursor-api-key' -w) && [ -n "$KEY_VAR" ] || { echo 'DevHub could not read KEY_VAR from the Keychain item devhub.cursor-api-key, so it did not start the command' >&2; exit 1; }`,
+      `KEY_VAR=$(/usr/bin/security find-generic-password -s 'devhub.cursor-api-key' -w) && [ -n "$KEY_VAR" ] || { echo 'DevHub は キーチェーンの項目 devhub.cursor-api-key から KEY_VAR を読めなかったため、コマンドを始めませんでした' >&2; exit 1; }`,
       "export KEY_VAR",
     ]);
   });

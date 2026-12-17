@@ -67,7 +67,7 @@ export interface LimitResumeRecord {
 
 export const LIMIT_RESUME_RECORDS: AgentRecordsKind<LimitResumeRecord> = {
 	key: "resumes",
-	lost: "no GUI Agent resumes by itself after a usage limit it had stopped at",
+	lost: "使用上限で止まった GUI エージェントは自動では再開しません",
 	decode: (value, agentId) => {
 		const record = value as Partial<Record<keyof LimitResumeRecord, unknown>>;
 		if (

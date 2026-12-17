@@ -68,43 +68,22 @@ import {
   orchestratorLaunchProfile,
   deliveryPurpose,
   pickPurposeProfile,
-  planFirstProfile,
   workingPurposes,
   type Unusable,
 } from "./orchestratorSettings.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
 
 describe("[orchestrator] settings", () => {
-  it("reads plan_first (the profiles whose members settle their plan first), writes it back, and refuses an id that is no profile", () => {
-    expect(defaultConfig().orchestrator.plan_first).toEqual([]);
-    expect(
-      configDocument(defaultConfig())["orchestrator"] ?? {},
-    ).not.toHaveProperty("plan_first");
-    const read = interpretConfig({ orchestrator: { plan_first: ["claude"] } });
-    expect(read.orchestrator.plan_first).toEqual(["claude"]);
-    expect(planFirstProfile(read.orchestrator, "claude")).toBe(true);
-    expect(planFirstProfile(read.orchestrator, "codex")).toBe(false);
-    expect(configDocument(read)["orchestrator"]).toMatchObject({
-      plan_first: ["claude"],
-    });
-    expect(
-      interpretConfig(configDocument(read)).orchestrator.plan_first,
-    ).toEqual(["claude"]);
-    expect(
-      refusalOf({ orchestrator: { plan_first: ["nope-profile"] } }),
-    ).toMatchObject({
-      code: "invalid_orchestrator",
-      path: "orchestrator.plan_first",
-    });
-    expect(refusalOf({ orchestrator: { plan_first: "claude" } })).toMatchObject(
-      { code: "invalid_type", path: "orchestrator.plan_first" },
+  it("refuses the removed plan_first, saying the skill decides it now", () => {
+    expect(() =>
+      interpretConfig({ orchestrator: { plan_first: ["claude"] } }),
+    ).toThrow(
+      /retired_key at orchestrator\.plan_first: .*方針を先にリーダーと相談するかどうかはスキルで決める/u,
     );
   });
 
   it("reads [orchestrator.purposes] (one id or a list), writes it back, and refuses an unknown purpose or profile, or a terminal one", () => {
-    const gui = { default_presentation: "gui" };
     const read = interpretConfig({
-      agents: gui,
       orchestrator: {
         purposes: { quick_text: "claude", gate_checker: ["codex", "claude"] },
       },
@@ -122,13 +101,11 @@ describe("[orchestrator] settings", () => {
     );
     expect(() =>
       interpretConfig({
-        agents: gui,
         orchestrator: { purposes: { fast: "claude" } },
       }),
     ).toThrow(/orchestrator\.purposes\.fast/u);
     expect(() =>
       interpretConfig({
-        agents: gui,
         orchestrator: {
           purposes: { gate_checker: ["claude", "nope-profile"] },
         },
@@ -136,19 +113,23 @@ describe("[orchestrator] settings", () => {
     ).toThrow(
       /invalid_orchestrator_purpose at orchestrator\.purposes\.gate_checker/u,
     );
-    // The orchestrator's side starts GUI agents only.
-    expect(() =>
-      interpretConfig({
-        agents: { default_presentation: "tui" },
-        orchestrator: { purposes: { gate_checker: "claude" } },
-      }),
-    ).toThrow(/invalid_orchestrator_purpose/u);
-    expect(() =>
-      interpretConfig({
-        agents: { default_presentation: "tui" },
-        orchestrator: { purposes: { quick_text: "cursor" } },
-      }),
-    ).toThrow(/invalid_orchestrator_purpose/u);
+    // The orchestrator's side starts GUI agents only: a custom profile is
+    // a terminal (statiolake/project-items#337).
+    const terminal = [
+      {
+        id: "mine",
+        display_name: "Mine",
+        kind: "custom",
+        command: "my-agent",
+      },
+    ];
+    for (const purposes of [{ gate_checker: "mine" }, { quick_text: ["mine"] }])
+      expect(() =>
+        interpretConfig({
+          agent_profiles: terminal,
+          orchestrator: { purposes },
+        }),
+      ).toThrow(/invalid_orchestrator_purpose/u);
     // The old keys are gone, not shimmed.
     expect(() =>
       interpretConfig({ orchestrator: { agent_profile: "claude" } }),
@@ -164,7 +145,6 @@ describe("[orchestrator] settings", () => {
     // `[orchestrator.tiers]` became purposes: refused, no shim.
     expect(() =>
       interpretConfig({
-        agents: gui,
         orchestrator: { tiers: { standard: "claude" } },
       }),
     ).toThrow(
@@ -197,7 +177,6 @@ describe("[orchestrator] settings", () => {
   it("refuses the handler purpose: leaders are forks on the leader's model", () => {
     expect(() =>
       interpretConfig({
-        agents: { default_presentation: "gui" },
         orchestrator: { purposes: { handler: "claude" } },
       }),
     ).toThrow(
@@ -215,7 +194,6 @@ describe("[orchestrator] settings", () => {
     ])
       expect(
         refusalOf({
-          agents: { default_presentation: "gui" },
           orchestrator: { purposes: { [purpose]: "claude" } },
         }),
       ).toMatchObject({
@@ -230,7 +208,6 @@ describe("[orchestrator] settings", () => {
   it("takes a profile of any kind for gate_checker: it is not a fork", () => {
     expect(
       interpretConfig({
-        agents: { default_presentation: "gui" },
         orchestrator: { purposes: { gate_checker: ["codex", "claude"] } },
       }).orchestrator.purposes,
     ).toEqual({ gate_checker: ["codex", "claude"] });
@@ -340,12 +317,7 @@ describe("[orchestrator] settings", () => {
     expect(
       interpretConfig(configDocument(read)).agentProfiles[0],
     ).toMatchObject({ bare: true });
-    expect(
-      profilePresentation(read.agentProfiles[0]!, {
-        ...read.agents,
-        default_presentation: "tui",
-      }),
-    ).toBe("gui");
+    expect(profilePresentation(read.agentProfiles[0]!)).toBe("gui");
     expect(
       refusalOf({
         agent_profiles: [
@@ -353,6 +325,7 @@ describe("[orchestrator] settings", () => {
         ],
       }),
     ).toMatchObject({ code: "invalid_profile" });
+    // No profile chooses a terminal any more (#337): the key itself goes.
     expect(
       refusalOf({
         agent_profiles: [
@@ -365,7 +338,7 @@ describe("[orchestrator] settings", () => {
           },
         ],
       }),
-    ).toMatchObject({ code: "invalid_profile" });
+    ).toMatchObject({ code: "retired_key" });
   });
 
   it("picks the first usable profile of a purpose, by its chain", () => {
@@ -673,7 +646,7 @@ describe("[orchestrator] settings", () => {
         {
           code: "invalid_orchestrator",
           path: "orchestrator.events",
-          hint: expect.stringContaining(`renamed \`${now}\``),
+          hint: expect.stringContaining(`\`${now}\` に改名されました`),
         },
       );
   });

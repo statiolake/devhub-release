@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  archiveV11,
   migrateOldFiles,
   migrateTasksV1,
   migrateTasksV5,
+  migrateTasksV9,
   GUESSED_SATISFIER_NOTE,
   readTasksFile,
   withPriorities,
@@ -652,7 +654,8 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
         }),
         0,
       );
-      expect(said).toEqual([]);
+      // Its one agent becomes its primary member (version 10).
+      expect(said).toEqual(["%1's one agent w1 is its primary member."]);
       expect(file.version).toBe(TASKS_FILE_VERSION);
       expect(file.tasks[0]!.escalationAnswers).toEqual([
         {
@@ -703,6 +706,7 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
       expect.stringMatching(
         /^%1's answer for the leader did not read and was left out: \{"escalation":5/u,
       ),
+      "%1's one agent w1 is its primary member.",
     ]);
     expect(file.tasks[1]).not.toHaveProperty("escalationAnswers");
   });
@@ -747,6 +751,7 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
     expect(said).toEqual([
       expect.stringContaining("task 1 (g5 500) left out"),
       expect.stringContaining("a gate_overdue row (gate 6) said 1 time(s)"),
+      "%1's one agent w1 is its primary member.",
     ]);
   });
 
@@ -923,7 +928,12 @@ describe("what only a conversion or an older build wrote, at every version (`rea
     tasks: [
       task(1, { lastReview: { at: 1 }, queuedStart: 2 }),
       task(2, { done: { at: 5 } }),
-      task(3, { issue: ISSUE, pulls: [PR], lastNeedsHandling: 3 }),
+      task(3, {
+        issue: ISSUE,
+        pulls: [PR],
+        lastNeedsHandling: 3,
+        masterCommentRun: { at: 4, seenRunning: true },
+      }),
     ],
     escalations: [],
     gates: [],
@@ -968,6 +978,7 @@ describe("what only a conversion or an older build wrote, at every version (`rea
     "%1's lastReview (the retired 完了 review) was dropped: nothing reads it now.",
     "%1's queuedStart (the retired run queue's start) was dropped: nothing reads it now.",
     "%3's lastNeedsHandling (the retired reminder's last reading) was dropped: nothing reads it now.",
+    "%3's masterCommentRun (the retired master's comment's run (a viewer's comment is no master's words)) was dropped: nothing reads it now.",
     "gate=1's own check cadence (checkEveryMs 60000) was dropped: every gate is checked on one cadence now.",
     `gate=1's mark "made from a wait" was dropped: its note says the satisfier was a guess now.`,
     `gate=2's mark "made from a wait" was dropped: its satisfier (not a party) was not a guess.`,
@@ -987,7 +998,11 @@ describe("what only a conversion or an older build wrote, at every version (`rea
       one["id"] === 1
         ? { ...one, lastReview: { at: 1 }, queuedStart: 2 }
         : one["id"] === 3
-          ? { ...one, lastNeedsHandling: 3 }
+          ? {
+              ...one,
+              lastNeedsHandling: 3,
+              masterCommentRun: { at: 4, seenRunning: true },
+            }
           : one,
     );
     return { ...plain, tasks, ...leftovers, version };
@@ -1008,6 +1023,7 @@ describe("what only a conversion or an older build wrote, at every version (`rea
         expect(one).not.toHaveProperty("lastReview");
         expect(one).not.toHaveProperty("queuedStart");
         expect(one).not.toHaveProperty("lastNeedsHandling");
+        expect(one).not.toHaveProperty("masterCommentRun");
       }
       expect(file.tasks.find((one) => one.id === 3)).toMatchObject({
         issue: ISSUE,
@@ -1075,7 +1091,7 @@ describe("what only a conversion or an older build wrote, at every version (`rea
     const { file, said, aside } = readTasksFile(
       {
         ...plain,
-        version: TASKS_FILE_VERSION,
+        version: 10,
         bugReports: [
           { ...report, id: 1, answer: { markdown: "もう一度やらせて", at: 6 } },
           {
@@ -1103,14 +1119,147 @@ describe("what only a conversion or an older build wrote, at every version (`rea
       "bug 2, handled by words for the leader, was dropped from the handled reports: that handling is gone.",
       "bug 3, handled 「直した・読み直して」 (gone), is recorded as handled by 「再試行」, which is what it did.",
       "bug 4, handled 「直した・読み直して」 (gone), is recorded as handled by 「閉じる」, which is what it did.",
+      "the tasks file was converted to version 11: the bug reports are 困りごと (troubles); the old file is copied aside as /d/tasks.json.v10.migrated before the converted one is written.",
     ]);
-    expect(aside).toBe(`/d/tasks.json.v${String(TASKS_FILE_VERSION)}.migrated`);
-    expect(file.bugReports?.map((one) => [one.id, one.handled?.how])).toEqual([
+    expect(aside).toBe("/d/tasks.json.v10.migrated");
+    expect(file.troubles?.map((one) => [one.id, one.handled?.how])).toEqual([
       [1, undefined],
       [3, "retry"],
       [4, "close"],
     ]);
-    expect(file.bugReports?.[0]).not.toHaveProperty("answer");
-    expect(file.nextBugReport).toBe(5);
+    expect(file.troubles?.[0]).not.toHaveProperty("answer");
+    expect(file.nextTrouble).toBe(5);
+  });
+
+  it("version 10 → 11 (migrateTasksV10): renames the stored bug reports, their next number, a draft held under one and a mute stored by one", () => {
+    const plain = JSON.parse(
+      JSON.stringify(migrateTasksV5(v5(), 0).file),
+    ) as Record<string, unknown>;
+    const report = {
+      id: 3,
+      taskId: 1,
+      blocking: false,
+      origin: "agent",
+      title: "CI が長い",
+      markdown: "本文",
+      at: 5,
+    };
+    const tasks = (plain["tasks"] as Record<string, unknown>[]).map(
+      (task, at) =>
+        at === 0
+          ? {
+              ...task,
+              suppressed: [
+                { event: "no_progress", subject: "", bug: 3, at: 6 },
+              ],
+            }
+          : task,
+    );
+    const { file, said, aside } = readTasksFile(
+      {
+        ...plain,
+        version: 10,
+        tasks,
+        bugReports: [report],
+        nextBugReport: 4,
+      },
+      "/d/tasks.json",
+      99,
+    );
+    expect(said).toContain(
+      "the tasks file was converted to version 11: the bug reports are 困りごと (troubles); the old file is copied aside as /d/tasks.json.v10.migrated before the converted one is written.",
+    );
+    expect(aside).toBe("/d/tasks.json.v10.migrated");
+    expect(file.version).toBe(11);
+    expect(file.troubles).toEqual([expect.objectContaining({ id: 3 })]);
+    expect(file.nextTrouble).toBe(4);
+    expect(file).not.toHaveProperty("bugReports");
+    expect(file.tasks[0]?.suppressed).toEqual([
+      { event: "no_progress", subject: "", trouble: 3, at: 6 },
+    ]);
+  });
+
+  it("names a closed bug report of the archive a trouble, the rest as it is", () => {
+    const lines = [
+      JSON.stringify({
+        kind: "bug",
+        id: 1,
+        taskId: 2,
+        title: "t",
+        at: 3,
+        handled: "close",
+        record: {},
+      }),
+      JSON.stringify({
+        kind: "task",
+        id: 2,
+        title: "t",
+        at: 3,
+        how: "完了",
+        record: {},
+      }),
+      "not json",
+      "",
+    ].join("\n");
+    const out = archiveV11(lines).split("\n");
+    expect(JSON.parse(out[0]!)).toMatchObject({ kind: "trouble", id: 1 });
+    expect(out.slice(1)).toEqual(lines.split("\n").slice(1));
+  });
+});
+
+describe("version 9 → 10: each task records its primary member (migrateTasksV9)", () => {
+  const agent = (agentId: string, sessions: string[], stoppedAt?: number) => ({
+    agentId,
+    name: agentId,
+    sessions,
+    boundAt: 1,
+    ...(stoppedAt === undefined ? {} : { stoppedAt }),
+  });
+  const task = (id: number, agents: unknown[]) => ({
+    id,
+    title: `t${String(id)}`,
+    rev: 1,
+    premiseRev: 1,
+    pulls: [],
+    agents,
+    createdAt: 1,
+    updatedAt: 1,
+    priority: id,
+  });
+  const file = (tasks: unknown[]) => ({
+    version: 9,
+    nextTask: 9,
+    nextEscalation: 1,
+    tasks,
+    escalations: [],
+    gates: [],
+    nextGate: 1,
+    edges: [],
+  });
+
+  it("makes a task's one agent its primary; several leave none for the leader", () => {
+    const { file: read, said } = migrateTasksV9(
+      file([
+        task(1, [agent("a", ["s1"])]),
+        task(2, [agent("b", ["s2"], 5), agent("c", ["s3"])]),
+        task(3, []),
+      ]),
+    );
+    expect(read.version).toBe(11);
+    expect(read.tasks.map((one) => one.primary)).toEqual([
+      "a",
+      undefined,
+      undefined,
+    ]);
+    expect(said.join("\n")).toContain("%2 has 2 agents and no primary member");
+  });
+
+  it("drops an entry provably superseded by a resume under a new id, then makes the one left primary", () => {
+    const { file: read, said } = migrateTasksV9(
+      file([task(1, [agent("old", ["s1"], 5), agent("new", ["s1"])])]),
+    );
+    expect(read.tasks[0]!.agents.map((one) => one.agentId)).toEqual(["new"]);
+    expect(read.tasks[0]!.primary).toBe("new");
+    expect(said.join("\n")).toContain("its conversation s1 goes on as new");
   });
 });

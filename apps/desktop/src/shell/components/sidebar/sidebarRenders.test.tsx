@@ -142,15 +142,20 @@ function mount(first: AppSnapshot) {
       <Sidebar snapshot={first} />
     </SidebarContext.Provider>,
   );
-  return (next: AppSnapshot) => {
+  return (next: AppSnapshot, value: SidebarValue = context) => {
     act(() => {
       view.rerender(
-        <SidebarContext.Provider value={context}>
+        <SidebarContext.Provider value={value}>
           <Sidebar snapshot={next} />
         </SidebarContext.Provider>,
       );
     });
   };
+}
+
+function forget() {
+  drawn.workspaces.length = 0;
+  drawn.agents.length = 0;
 }
 
 describe("a snapshot", () => {
@@ -189,5 +194,38 @@ describe("a snapshot", () => {
     };
     next(selected);
     expect(new Set(drawn.workspaces)).toEqual(new Set([SCRATCH_ID, "w-3"]));
+  });
+});
+
+describe("the column", () => {
+  it("draws no row again when what it reads besides the rows moves", () => {
+    const first = snapshot();
+    const next = mount(first);
+    forget();
+    // The usage limits and the repository status come and go on their own
+    // clocks; neither is a row's (the status reaches a row as its entry).
+    next(first, {
+      ...context,
+      usageLimits: { clis: [] },
+      repositoryStatus: { sequence: 2, workspaces: [] },
+    } as unknown as SidebarValue);
+    expect(drawn.workspaces).toEqual([]);
+    expect(drawn.agents).toEqual([]);
+  });
+
+  it("taking the keys draws only the row that holds the selection", () => {
+    const view = render(
+      <SidebarContext.Provider value={context}>
+        <Sidebar snapshot={snapshot()} />
+      </SidebarContext.Provider>,
+    );
+    forget();
+    const tree = view.container.querySelector("aside")!;
+    act(() => {
+      tree.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(new Set(drawn.workspaces)).toEqual(new Set([SCRATCH_ID]));
+    expect(drawn.agents).toEqual([]);
+    expect(view.container.querySelectorAll("[data-current]")).toHaveLength(1);
   });
 });

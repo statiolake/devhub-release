@@ -161,6 +161,18 @@ const SCRATCH_ORIGIN = "scratch";
  */
 const NO_AGENT_ORIGIN = "none";
 
+/**
+ * The Agent whose pane an open was asked from (`origin`'s Agent field), if
+ * any: the command was the Agent's own act, not the person's, and takes
+ * nothing of the person's keyboard (#335).
+ */
+export function askingAgent(origin: string | undefined): string | undefined {
+	const asked = parseOrigin(origin);
+	return asked === undefined || asked.agentId === NO_AGENT_ORIGIN
+		? undefined
+		: asked.agentId;
+}
+
 export function routeOpen(
 	path: CanonicalPath,
 	machine: string,

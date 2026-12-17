@@ -847,7 +847,7 @@ export class LspClient {
     if (!devhub && config.rootRequired && marked === undefined)
       place = {
         kind: "none",
-        reason: `root_required: none of ${config.rootMarkers.join(", ")} is in ${dirname(path)} or a folder above it`,
+        reason: `root_required: ${config.rootMarkers.join(", ")} のどれも ${dirname(path)} とその上のフォルダにありません`,
       };
     else {
       const root = devhub
@@ -1138,7 +1138,7 @@ export class LspClient {
               .map((one) => ({
                 name: one.name,
                 state: "none" as const,
-                reason: `${doc.path} is in no mount of the container, so no server in it can be given it`,
+                reason: `${doc.path} はコンテナのどのマウントにもないため、コンテナの言語サーバーには渡せません`,
               })),
           });
       }
@@ -1162,7 +1162,7 @@ export class LspClient {
       return {
         name,
         state: "off",
-        reason: `${config.enabledBy ?? "its setting"} is false for this document`,
+        reason: `この文書では ${config.enabledBy ?? "その設定"} が false です`,
       };
     const place = this.#placement(ready, config, doc);
     if (place.kind === "none")
@@ -1181,7 +1181,7 @@ export class LspClient {
           {
             name,
             state: "none",
-            reason: "it has not been started for this document",
+            reason: "この文書のためにはまだ起動していません",
           };
     const instance = {
       root: server.root,
@@ -1227,7 +1227,7 @@ export class LspClient {
           return {
             name,
             state: "off",
-            reason: `its extension withholds it: ${status.text}${status.detail === undefined ? "" : ` (${status.detail})`}`,
+            reason: `拡張機能が止めています: ${status.text}${status.detail === undefined ? "" : ` (${status.detail})`}`,
             ...instance,
           };
         return {

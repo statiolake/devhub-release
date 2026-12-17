@@ -15,28 +15,30 @@ profiles always GUIs. Cursor's and an `acp` agent's GUI have no past sessions
 to resume or rewind to: a restart goes on with the session only where the
 agent advertises `session/resume`, and otherwise begins a new one, saying so.
 
-## Choosing a terminal or a GUI
+## A GUI wherever the kind has one
 
-Every Agent is launched as one or the other and stays that way. The choice has
-three places, each overriding the one before:
+Nothing chooses between a terminal and a GUI (statiolake/project-items#337).
+A new Agent is a GUI wherever its profile's kind has one — Claude, Codex,
+OpenCode, Cursor and `acp` — and a `custom` profile, whose command DevHub
+has no protocol to read, is a terminal (`launchPresentation`,
+`model/domain.ts`). It is the same in New Agent, Assign Issue, the
+workspace picker, `devhub --tell agent new` / `issue assign` / `pane split
+--kind agent`, and the orchestrator's starts.
 
-- **The app-wide default.** `[agents] default_presentation = "tui" | "gui"` in
-  `settings.toml` (Settings > General > Show agents as). Absent means `"tui"`.
-  A kind that cannot be a GUI is a terminal under a `"gui"` default, with no
-  error: the default is a preference, not a demand on every kind.
-- **The profile's default.** `presentation = "tui" | "gui"` on an
-  `[[agent_profiles]]` table. Absent means the app-wide default. A `"gui"` on a
-  kind that cannot be one is refused as an invalid profile, at the key. A file
-  older than version 3 wrote `presentation = "tui"` on every profile as a copy
-  of the only default there was; that copy is read as absent, once.
-- **This launch, the other way.** In New Agent (the sidebar's sheet, and the
-  Agent step of the workspace picker) and in Assign Issue's agent step, each
-  row — a new session or an earlier one — says `GUI` or `TUI`. Holding ⌘
-  flips it, and ⌘Return (or ⌘-click) launches the Agent the other way. ⌥Return
-  (⌥-click), as in VS Code, opens it beside the editor, and ⌘⌥Return does both. A kind with no GUI does not flip.
+- **No setting.** `[agents] default_presentation` and a profile's
+  `presentation` are retired keys: a file with either is refused, saying to
+  delete them (`REFUSED_KEYS`, `model/config.ts`).
+- **No flag.** `--gui` and `--tui` are refused, saying DevHub decides it from
+  the profile's kind (`RETIRED_FLAGS`, `main/cli/tell/command.ts`).
+- **No gesture.** The agent picker's rows launch the one way; ⌘Return no
+  longer flips a row. ⌥Return (⌥-click), as in VS Code, still opens it
+  beside the editor.
 
-There is no switching an Agent between the two in place. "Continue in
-terminal" (below) starts a new terminal Agent on the same session instead.
+An Agent is launched as one or the other and stays that way. There is no
+switching it in place: "Continue in terminal" (below) starts a new terminal
+Agent on the same session instead, and a CLI that is not signed in is
+opened in a terminal to sign in there. Those are the only terminals a kind
+with a GUI gets.
 
 ## What runs
 
@@ -140,8 +142,7 @@ any other: any GUI Agent can be started from one. "Bare" only takes away:
 the model and effort are the profile's own (its `args`, else
 `[agents.<cli>]`), so put the lowest effort the question needs there
 (`--effort low`, `-c model_reasoning_effort=low`). A bare profile is GUI
-only: `presentation = "tui"` with it is refused on load, and so is a launch
-of it as a terminal. (`main/agent/conversation/bare.ts` holds what follows.)
+only: a launch of it as a terminal is refused. (`main/agent/conversation/bare.ts` holds what follows.)
 
 **A bare profile never runs an agent that works.** With no tools it has no
 `devhub` CLI, so a member could never report, a gate checker never read a
@@ -165,7 +166,6 @@ quick_text = ["quick-bare"]  # quick questions
 id = "claude-haiku"                          # the leader may choose it for text-only members
 display_name = "Claude Haiku"
 kind = "claude"
-presentation = "gui"
 args = ["--model", "haiku"]
 description = "short text work with tools: summaries, classification, lookups"
 
@@ -901,18 +901,33 @@ code block has one in its header (a preview's copies what it draws; see
 
 **Settings in the composer.** Model, Effort and Permissions sit under the
 message box at the same size as what you type. DevHub starts every Claude and
-Codex session on a model and an effort it names itself, so neither is left to
-the CLI's own default: Claude gets `--model` / `--effort`, Codex
-`-c model=…` / `-c model_reasoning_effort=…`. They come from
-`[agents.claude]` and `[agents.codex]` in `settings.toml` (`model`, `effort`;
-built in: `opus` / `medium` for Claude, `gpt-6.2-sol` / `medium` for Codex),
-and one rule decides between them and a profile: **what the Agent's command
-line already names wins, and `[agents.<cli>]` fills in what it leaves out.**
-The command line is the profile's `args` with a model given to the Agent
-(`agent new --model`) over them; a Codex profile's `-m` names its model too,
-and is handed on as `-c model=…`, which its app-server reads. A resumed
-session keeps the model it ran on and is given the effort only. The orchestrator's `[orchestrator] model` /
-`effort` are its command line in the same way.
+Codex session on a model, an effort and a permission mode it names itself, so
+none is left to the CLI's own default: Claude gets `--model` / `--effort` /
+`--permission-mode`, Codex `-c model=…` / `-c model_reasoning_effort=…` and
+its mode's `-c approval_policy=…` / `-c sandbox_mode=…`. They come from
+`[agents.claude]` and `[agents.codex]` in `settings.toml` (`model`, `effort`,
+`mode`; built in: `opus` / `medium` / `auto` for Claude, `gpt-6.2-sol` /
+`medium` / `auto` for Codex), and one rule decides between them and a
+profile: **what the Agent's command line already names wins, and
+`[agents.<cli>]` fills in what it leaves out.** The command line is the
+profile's `args` with a model given to the Agent (`agent new --model`) over
+them; a Codex profile's `-m` names its model too, and is handed on as
+`-c model=…`, which its app-server reads. A Claude profile's
+`--dangerously-skip-permissions` names its mode, and so does anything a Codex
+profile says of its approvals or sandbox (`-c approval_policy=…`,
+`-c sandbox_mode=…`, `-a`, `-s`, `--full-auto`, the bypass flag); DevHub then
+adds no mode of its own. A resumed session keeps the model it ran on and is
+given the effort and the mode only (neither CLI keeps a permission mode with
+the session). The orchestrator's `[orchestrator] model` / `effort` are its
+command line in the same way; its mode is `[agents.claude] mode`.
+
+**Auto by default.** Both CLIs start in their Auto mode unless told
+otherwise: Claude's `auto` (its classifier approves what it judges safe) and
+Codex's Auto (a workspace-write sandbox, its approval requests routed to its
+automatic reviewer). What either still asks stops on a permission prompt in
+the conversation; an Agent the orchestrator manages raises that prompt as an
+escalation on the board, which only the person answers
+([the orchestrator](orchestrator.md), "The kinds").
 
 So the pickers show those values from the moment the CLI has answered its
 handshake; only before that does a value read _Not known yet_. Claude's
@@ -1284,8 +1299,7 @@ was from, whether only the file is gone or a whole folder above it (a
 worktree or checkout removed since), and the same path under another open
 Workspace — the main checkout, another worktree — when it is there. A
 check that could not be made — the machine, its connection or the probe
-failed — is said as that (`Could not check <path>: the connection to <host>
-did not answer`), never as "not found": the file was not looked at. A file
+failed — is said as that (`<path> を確認できませんでした: <host> への接続 が応答しませんでした`), never as "not found": the file was not looked at. A file
 that is there is handed to the Workspace's Editor (`docs/editor.md`,
 "Opening a file from outside"), which reads it itself; a word that named nothing is
 checked again when the Agent's turn ends, since the turn may have made it. A
@@ -1308,9 +1322,12 @@ an empty editor for a file that is not there.
 ## Issue and pull request references open on GitHub
 
 `#128`, `repo#128` and `owner/repo#128` are links to that Issue or pull
-request on GitHub: a click opens `https://github.com/owner/repo/issues/128`
-in the default browser, which GitHub sends on to the pull request when 128
-is one. DevHub has no Issue view of its own for them to open in. The grammar
+request on GitHub, opened in the default browser: DevHub has no Issue or
+pull request view of its own for them to open in. A pull request's link has
+the pull request's mark and opens `https://github.com/owner/repo/pull/128`;
+an Issue's has the Issue's mark and opens `…/issues/128`. GitHub numbers
+both in one sequence, so which one 128 is is read, not guessed (see
+"Pull request or Issue" below). The grammar
 and the choice of repository are one mechanism for every surface
 (`model/issueReferences.ts`): the conversation, a thread's text on the
 Orchestrator screen, and a terminal's output
@@ -1388,7 +1405,22 @@ a branch was started from, or a branch naming a different Issue
 (`feature/130-…` still tracking `origin/feature/128-…`); the local name is
 asked about instead.
 
-**Nothing is asked of GitHub** to draw a link. Hovering one says its title
+**Pull request or Issue.** The Workspace's own Issue and pull request are
+what the Sidebar's status already says they are. Any other number is read
+after the link is drawn — never while it is drawn: GitHub's
+`issues/{n}`, whose answer marks a pull request (`readItemKinds`), every
+reference a document draws in a moment asked in one request, and the answer
+kept for as long as the document is open, since a number never changes
+which it is (`shell/conversation/itemKinds.ts`). Until it is known, the
+link has no mark and opens `…/issues/128`, which GitHub sends on to the pull
+request when 128 is one. Not signed in to GitHub, it stays so (the Sidebar
+says why); a refusal by GitHub is said once for the request, and the number
+is asked about again a minute later when it is drawn again. A number GitHub
+has none of in the resolved repository stays a link without a mark. A
+terminal's reference is not drawn before it is pointed at, and opens
+`…/issues/128`.
+
+Nothing else is asked of GitHub to draw a link. Hovering one says its title
 only when DevHub already has it — the Workspace's own Issue and pull request,
 from the Sidebar's status — and the URL otherwise. A browser that could not
 be opened is said the way every other failure on the Agents page is.
@@ -2416,8 +2448,8 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   until they all have. A listing that fails says why in the sheet's note
   (`sessions_unreadable`, or the profile's own refusal), and the New rows stay.
 - **Taking one.** Return starts a new Agent from that profile resuming the
-  session (a launch that resumes, below), ⌘Return in the other presentation,
-  ⌥Return beside the editor, ⌘⌥Return both, exactly as a New row does.
+  session (a launch that resumes, below), ⌥Return beside the editor,
+  exactly as a New row does.
 - **Assign Issue** makes the folder before it asks which agent, and opens it
   only once the agent is chosen. Its agent list also has a **Just open the
   editor** row, after the New rows (so Return still starts the first
@@ -2446,7 +2478,7 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   New Agent's picker, word for word under the title "Agent for
   owner/repo#128", about that folder by its path on its machine: New rows,
   the folder's earlier sessions with their preview (read by cwd, as New
-  Agent's are), ⌘Return, ⌥Return, ⌘⌥Return. An existing worktree or the root checkout
+  Agent's are), ⌥Return. An existing worktree or the root checkout
   offers its sessions — the session that wrote a pull request is there when
   review comments arrive; a worktree just created has none, so it offers the
   New rows only. Choosing the agent is one act: the folder is opened as the
@@ -3012,8 +3044,9 @@ fails the start instead of being trusted unseen.
 DevHub does not mark a folder trusted for Codex or approve a server for Cursor
 on the person's behalf in their own config: those remain each CLI's own, after
 DevHub's. What is remembered is in `folder-trust.json` beside `state.json`
-(mode 0600), with when each was granted. A terminal Agent (⌘Return) is not
-asked by DevHub: the CLI asks itself there.
+(mode 0600), with when each was granted. A terminal Agent (a `custom`
+profile, or one carried on in a terminal) is not asked by DevHub: the CLI
+asks itself there.
 
 **Settings ▸ Trust** lists every remembered decision as a tree, one group per
 machine: its parent grants, each with the repositories and folders it also
@@ -3043,14 +3076,17 @@ there: dropping a grant only ever asks more. The repository, folder, parent
 and server grants of versions 2 and 3 are kept as they are; one showing no
 time is from before DevHub recorded when.
 
-## Permissions follow your Claude settings
+## Permissions follow the mode DevHub starts Claude on
 
-A GUI Claude Agent asks what your Claude settings say it should ask, like the
-terminal UI does. DevHub only answers the requests the CLI sends. If your
-`permissions.defaultMode` is `auto`, for example, Claude approves many tool
-calls itself, and no permission card appears for them, in the GUI as in a
-terminal. The composer's Permissions picker shows the mode the session reports
-and changes it for this session.
+A GUI Claude Agent asks what its permission mode and your Claude settings say
+it should ask, like the terminal UI does. DevHub names the mode
+(`[agents.claude] mode`, `auto` built in; see "Settings in the composer"), so
+your `permissions.defaultMode` is not what a session starts on; your allow
+and deny rules still apply. DevHub only answers the requests the CLI sends. In
+`auto`, Claude approves many tool calls itself, and no permission card
+appears for them. The composer's Permissions picker shows the mode the
+session reports and changes it for this session; a CLI started again (Restart
+Session, a rewind) is on its starting mode again.
 
 ## What has been checked against the real CLIs
 

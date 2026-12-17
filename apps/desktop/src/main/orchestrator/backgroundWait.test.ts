@@ -70,6 +70,7 @@ describe("the rule", () => {
 		const delivery = { texts: ["x"], events: [] };
 		expect(ORCHESTRATOR_CHARTER).toContain(NO_BACKGROUND_WAIT);
 		expect(forkMessage(delivery, "o")).not.toContain(NO_BACKGROUND_WAIT);
-		expect(nudgeMessage(60)).toContain("TaskStop");
+		expect(nudgeMessage(60)).toContain("待たずに");
+		expect(nudgeMessage(60)).not.toMatch(/TaskStop|kill/u);
 	});
 });

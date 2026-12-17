@@ -106,12 +106,12 @@ export function pageMethodAllowed(method: string): boolean {
  */
 export function refusedMethodMessage(method: string): string {
 	if (method === "DOM.setFileInputFiles") return FILES_MESSAGE;
-	return `${method} is not offered in DevHub's browser: only what acts inside your own pages is (docs/browser.md).`;
+	return `${method} は DevHub のブラウザでは使えない。使えるのは、あなた自身のページの中で働くものだけ (docs/browser.md)。`;
 }
 
 /** Why an input's files are not set by a command: what to do instead. */
 export const FILES_MESSAGE =
-	"files reach a page only through DevHub, as the person allows: 'devhub --tell browser file-upload --path F' (with --ref eN for an input, or for the file chooser the page opened).";
+	"ファイルは DevHub を通してだけ、マスターが許したものがページに届く: 'devhub --tell browser file-upload --path F' (入力欄に送るなら --ref eN を付ける。付けなければ、ページが開いたファイル選択に送る)。";
 
 /** A command an Agent named that the policy refuses. */
 export class PolicyRefusal extends Error {
@@ -165,5 +165,5 @@ export function agentNavigable(url: string): boolean {
  * a browser of its own instead.
  */
 export function notNavigableMessage(url: string): string {
-	return `${url} is not a page an agent may open: http(s) and about:blank only. To look at a local HTML file, serve its folder over http in the background (python3 -m http.server 8000 --directory <folder>) and open http://localhost:8000/<file>; a dev server is its http://localhost:<port>/ address.`;
+	return `${url} はエージェントが開けるページではない。開けるのは http(s) と about:blank だけ。ローカルの HTML ファイルを見るには、そのフォルダをバックグラウンドで http で配信して (python3 -m http.server 8000 --directory <folder>)、http://localhost:8000/<file> を開く。開発サーバーは、その http://localhost:<port>/ を開く。`;
 }

@@ -16,7 +16,7 @@
  * did not happen is reported the way every other failure on the page is.
  */
 
-import type { CliDefaults } from "../../model/cliDefaults";
+import type { CliDefaults, CliSetting } from "../../model/cliDefaults";
 import type { AgentProfileChoice } from "../../model/profileChoices";
 import { createContext, useContext } from "react";
 import type {
@@ -121,10 +121,7 @@ export interface ConversationActions {
    * Make `value` the CLI's default `setting` for new sessions, in DevHub's
    * `settings.toml` (`[agents.<cli>]`). This session is not changed.
    */
-  readonly setCliDefault: (
-    setting: "model" | "effort",
-    value: string,
-  ) => Promise<void>;
+  readonly setCliDefault: (setting: CliSetting, value: string) => Promise<void>;
   /**
    * The profiles this Agent can be switched to: its CLI's, with what each
    * is for and what its plan has left as last read. Empty where there is no

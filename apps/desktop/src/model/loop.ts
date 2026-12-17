@@ -3,7 +3,7 @@
  * the task's facts in, what the pass does for it out. Pure: the service
  * reads the facts (`OrchestratorService.#pass`), asks `loopStep` for each
  * open task in the plan order, and carries the actions out — a member's
- * run or a leader turn through `run_background`, a send, a bug report.
+ * run or a leader turn through `run_background`, a send, a trouble.
  *
  * ```
  * for task in order_by_priority(tasks):
@@ -14,9 +14,9 @@
  *     if its member's question is due, no leader turn and not off: ask(task)   # its own leader turn
  *     match judge(task):                    # the one task-level judgment
  *         active or off: continue           # someone works on it: nothing is told
- *         escalated: screen it if due; continue   # it waits for the master (an escalation, a bug report)
+ *         escalated: screen it if due; continue   # it waits for the master (an escalation, a trouble)
  *         quiescent:                        # nobody touches it
- *             tell(task.event_in_flight, its next rung)   # member, leader, or the master's bug report
+ *             tell(task.event_in_flight, its next rung)   # member, leader, or the master's trouble
  * ```
  *
  * The one judgment (`judge`, "Active and quiescent"): a task is **active**
@@ -25,7 +25,7 @@
  * not yet carried — and nothing is told about it then, nor while the
  * person talks with its member (`direct`) or the mode leaves it alone
  * (`left`: off, a terminal bound). Quiescent, an escalation open on it or
- * a bug report (`escalated`) waits for the master; only then does
+ * a trouble (`escalated`) waits for the master; only then does
  * a standing condition reach anyone, one event at a time
  * (`model/standing.ts`, `eventInFlight`). No clock is part of it.
  *
@@ -93,14 +93,14 @@ export interface LoopTask {
   /**
    * An escalation of it waits for the leader's screening turn, and its
    * `screening` notice is due (`model/notices.ts`): given once, retried
-   * once; still without a verdict, the master's bug report.
+   * once; still without a verdict, the master's trouble.
    */
   readonly screening: boolean;
   /**
    * An escalation is open on it — shown on the board, waiting for the
    * leader's screening (`screening` too), or a draft — or its member's
    * CLI waits on the person (a prompt or a question): whoever raised it,
-   * DevHub included — or a bug report stands on it (`forMaster`:
+   * DevHub included — or a trouble stands on it (`forMaster`:
    * blocking, its error state; separate, on its own task). The quiescent
    * task waits for the master then: nothing is told about it but the
    * escalation's own screening.
@@ -128,7 +128,7 @@ export type LoopAction =
   /**
    * Its event in flight told on `rung`: the member (a member's run;
    * `gated`: the task is not due yet, and its member is told so), the
-   * leader (a leader turn), or the master (a blocking bug report).
+   * leader (a leader turn), or the master (a blocking trouble).
    */
   | {
       readonly kind: "tell";

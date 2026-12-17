@@ -1,8 +1,8 @@
 /**
  * The archive (statiolake/project-items#207): what leaves the tasks file
  * for good — a task done or dropped, an escalation closed past the kept
- * ones, a handled bug report past the kept ones — is kept apart, never
- * edited again, so that a reference to it (`%N`, `!N`, `bug N`, a
+ * ones, a handled trouble past the kept ones — is kept apart, never
+ * edited again, so that a reference to it (`%N`, `!N`, `trouble N`, a
  * `devhub:` link) still says what it was instead of nothing.
  *
  * - **Apart.** One line of JSON each, appended in the order they left, in
@@ -19,7 +19,7 @@
  * Pure.
  */
 
-import type { BugReport } from "./bugReports.js";
+import type { Trouble } from "./troubles.js";
 import { closedAt, escalationState, type Escalation } from "./escalations.js";
 import type { Task } from "./tasks.js";
 
@@ -57,19 +57,19 @@ export interface ClosedEscalation {
   readonly record: unknown;
 }
 
-/** A bug report handled. */
-export interface ClosedBug {
-  readonly kind: "bug";
+/** A trouble handled. */
+export interface ClosedTrouble {
+  readonly kind: "trouble";
   readonly id: number;
   readonly taskId: number;
   readonly title: string;
-  /** "retry", "close" or "over" (`BugReportHandling`). */
+  /** "retry", "close" or "over" (`TroubleHandling`). */
   readonly handled: string;
   readonly at: number;
   readonly record: unknown;
 }
 
-export type Closed = ClosedTask | ClosedEscalation | ClosedBug;
+export type Closed = ClosedTask | ClosedEscalation | ClosedTrouble;
 
 /**
  * A task leaving the tasks file: how it ended, read off what it records —
@@ -116,9 +116,9 @@ export function closedEscalation(
   };
 }
 
-export function closedBug(report: BugReport, now: number): ClosedBug {
+export function closedTrouble(report: Trouble, now: number): ClosedTrouble {
   return {
-    kind: "bug",
+    kind: "trouble",
     id: report.id,
     taskId: report.taskId,
     title: report.title,
@@ -185,24 +185,24 @@ function closedFrom(line: string): Closed | undefined {
       return number("taskId") && typeof one["state"] === "string"
         ? (one as unknown as ClosedEscalation)
         : undefined;
-    case "bug":
+    case "trouble":
       return number("taskId") && typeof one["handled"] === "string"
-        ? (one as unknown as ClosedBug)
+        ? (one as unknown as ClosedTrouble)
         : undefined;
     default:
       return undefined;
   }
 }
 
-/** How a closed one is named: `%N`, `!N`, `bug N`. */
+/** How a closed one is named: `%N`, `!N`, `trouble N`. */
 export function closedRef(one: Pick<Closed, "kind" | "id">): string {
   switch (one.kind) {
     case "task":
       return `%${String(one.id)}`;
     case "escalation":
       return `!${String(one.id)}`;
-    case "bug":
-      return `bug ${String(one.id)}`;
+    case "trouble":
+      return `trouble ${String(one.id)}`;
   }
 }
 
@@ -211,23 +211,23 @@ export function closedLine(one: Closed): string {
   const at = new Date(one.at).toISOString();
   switch (one.kind) {
     case "task":
-      return `${closedRef(one)} 「${one.title}」 closed: ${one.how} at ${at}${one.why === undefined ? "" : ` (${one.why})`}`;
+      return `${closedRef(one)} 「${one.title}」: ${at} に ${one.how} で閉じました${one.why === undefined ? "" : ` (${one.why})`}`;
     case "escalation":
-      return `${closedRef(one)} 「${one.title}」 on %${String(one.taskId)} closed: ${one.state} at ${at}`;
-    case "bug":
-      return `${closedRef(one)} 「${one.title}」 on %${String(one.taskId)} closed: ${one.handled} at ${at}`;
+      return `${closedRef(one)} 「${one.title}」 (%${String(one.taskId)}): ${at} に ${one.state} で閉じました`;
+    case "trouble":
+      return `${closedRef(one)} 「${one.title}」 (%${String(one.taskId)}): ${at} に ${one.handled} で閉じました`;
   }
 }
 
-/** Where its record and its log are read (`task show`, `decisions search`). */
+/** Where its record is read (`task show`, `escalation show`). */
 export function closedReading(one: Closed): string {
   switch (one.kind) {
     case "task":
-      return `its record: 'devhub --tell task show ${String(one.id)}'; its log: 'devhub --tell decisions search %${String(one.id)}'`;
+      return `記録: 'task show ${String(one.id)}'`;
     case "escalation":
-      return `its record: 'devhub --tell escalation show ${String(one.id)}'; its log: 'devhub --tell decisions search !${String(one.id)}'`;
-    case "bug":
-      return `its task: 'devhub --tell task show ${String(one.taskId)}'`;
+      return `記録: 'escalation show ${String(one.id)}'`;
+    case "trouble":
+      return `タスク: 'task show ${String(one.taskId)}'`;
   }
 }
 
@@ -237,7 +237,7 @@ export function closedReading(one: Closed): string {
  * new task.
  */
 export function closedRefusal(one: Closed): string {
-  return `${closedLine(one)}. What is closed is read only: nothing changed (${closedReading(one)}).${one.kind === "task" ? ` Work that goes on is a new task: 'devhub --tell task new'.` : ""}`;
+  return `${closedLine(one)}。閉じたものは読むだけで、何も変えていません (${closedReading(one)})。${one.kind === "task" ? `続きの作業は新しいタスクにしてください: 'task new'。` : ""}`;
 }
 
 /**
@@ -251,9 +251,9 @@ export function closedRecordLines(one: Closed): readonly string[] {
     ...(one.kind === "escalation" && one.how !== undefined
       ? [`${one.state === "answered" ? "answer" : "withdrawn"}: ${one.how}`]
       : []),
-    `read only (in the archive): ${closedReading(one)}`,
+    `読むだけ (アーカイブ): ${closedReading(one)}`,
     "",
-    "as stored when it closed:",
+    "閉じたときの記録:",
     JSON.stringify(one.record, null, 1),
   ];
 }
@@ -273,7 +273,7 @@ const ESCALATION_CLOSED_WORDS: Readonly<Record<string, string>> = {
 
 /**
  * A closed task or escalation as a `devhub:` link shows it (`ClosedLinkWire`):
- * what it was, how and when it closed. A bug report has no link of its own.
+ * what it was, how and when it closed. A trouble has no link of its own.
  */
 export function closedLink(one: Closed):
   | {
@@ -303,7 +303,7 @@ export function closedLink(one: Closed):
         at: one.at,
         taskId: one.taskId,
       };
-    case "bug":
+    case "trouble":
       return undefined;
   }
 }

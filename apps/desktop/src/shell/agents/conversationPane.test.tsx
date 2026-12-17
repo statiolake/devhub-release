@@ -288,7 +288,7 @@ describe("the Workspace's GitHub repository", () => {
     await attached();
     const last = repositories.at(-1);
     expect(last?.current).toEqual({ owner: "example", repository: "widget" });
-    expect(last?.titles.get(128)).toBe("Tidy");
+    expect(last?.items.get(128)).toEqual({ title: "Tidy", kind: "issue" });
     expect(last?.known).toEqual([
       { owner: "other-org", repository: "gadget" },
       { owner: "example", repository: "widget" },

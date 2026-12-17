@@ -3,17 +3,14 @@
 /**
  * New Agent, and how the Agent it starts is shown.
  *
- * Return launches with the profile's own presentation; Command-Return launches
- * with the other one, for that one Agent. The sheet has to say which of the two
- * the key about to be pressed will do, so each row names it at its right end
- * and names the other while Option is held. A profile whose kind has no GUI
- * has nowhere for Option to turn it, and says so by not changing.
+ * A row launches its profile; it does not choose between a terminal and a GUI,
+ * which DevHub decides from the profile's kind (statiolake/project-items#337).
+ * No modifier turns it, and no row names it.
  *
  * Under the New rows, the earlier sessions that ran in the Workspace's folder:
  * filled in once the sheet is up, previewed, and launched the same way.
  */
 
-import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -41,22 +38,19 @@ const PROFILES = [
     id: "claude",
     displayName: "Claude",
     kind: "claude",
-    presentation: "tui",
-    presentations: ["tui", "gui"],
+    presentation: "gui",
   },
   {
     id: "codex",
     displayName: "Codex",
     kind: "codex",
     presentation: "gui",
-    presentations: ["tui", "gui"],
   },
   {
     id: "cursor",
     displayName: "Cursor",
     kind: "cursor",
-    presentation: "tui",
-    presentations: ["tui"],
+    presentation: "gui",
   },
 ];
 
@@ -131,38 +125,28 @@ function narrowTo(query: string) {
 }
 
 describe("launching from New Agent", () => {
-  it("launches with the profile's own presentation on Return", () => {
+  it("launches the profile on Return, saying nothing of a terminal or a GUI", () => {
     const { dispatch } = mount();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(dispatch).toHaveBeenCalledWith({
       type: "request_create_agent",
       workspaceId: WORKSPACE,
       profileId: "claude",
-      presentation: "tui",
     });
   });
 
-  it("launches with the other presentation on Command-Return", () => {
-    const { dispatch } = mount();
-    fireEvent.keyDown(screen.getByRole("dialog"), {
-      key: "Enter",
-      metaKey: true,
-    });
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ profileId: "claude", presentation: "gui" }),
-    );
-  });
-
-  it("turns a GUI default into a terminal the same way", () => {
+  it("launches the same with Command held: there is no other presentation to turn to", () => {
     const { dispatch } = mount();
     narrowTo("codex");
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
       metaKey: true,
     });
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ profileId: "codex", presentation: "tui" }),
-    );
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "request_create_agent",
+      workspaceId: WORKSPACE,
+      profileId: "codex",
+    });
   });
 
   it("opens in the Workspace's tree whatever modifier is held: there is no beside", () => {
@@ -173,71 +157,29 @@ describe("launching from New Agent", () => {
       shiftKey: true,
     });
     expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ presentation: "tui" }),
+      expect.objectContaining({ profileId: "claude" }),
     );
     expect(dispatch.mock.calls.at(-1)?.[0]).not.toHaveProperty("split");
-  });
-
-  it("launches a profile with no GUI as a terminal whatever is held", () => {
-    const { dispatch } = mount();
-    narrowTo("cursor");
-    fireEvent.keyDown(screen.getByRole("dialog"), {
-      key: "Enter",
-      metaKey: true,
-    });
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ profileId: "cursor", presentation: "tui" }),
-    );
-  });
-
-  it("takes Option from a click too", () => {
-    const { dispatch } = mount();
-    fireEvent.click(row(/^新規 Codex セッション/u), { metaKey: true });
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ profileId: "codex", presentation: "tui" }),
-    );
   });
 });
 
 describe("what the sheet says will happen", () => {
-  it("names each profile's own presentation", () => {
-    mount();
-    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("TUI");
-    expect(row(/^新規 Codex セッション/u)).toHaveTextContent("GUI");
-    expect(row(/^新規 Cursor セッション/u)).toHaveTextContent("TUI");
-  });
-
-  it("names the other one while Option is held, and only then", () => {
+  it("names no presentation on a row, even with Command held", () => {
     mount();
     const dialog = screen.getByRole("dialog");
+    for (const name of [/^新規 Claude セッション/u, /^新規 Codex セッション/u])
+      expect(row(name)).not.toHaveTextContent(/TUI|GUI/u);
     fireEvent.keyDown(dialog, { key: "Meta", metaKey: true });
-    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("GUI");
-    expect(row(/^新規 Codex セッション/u)).toHaveTextContent("TUI");
-    // Nowhere to turn it, so nothing to say differently.
-    expect(row(/^新規 Cursor セッション/u)).toHaveTextContent("TUI");
-
-    fireEvent.keyUp(dialog, { key: "Meta", metaKey: false });
-    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("TUI");
-    expect(row(/^新規 Codex セッション/u)).toHaveTextContent("GUI");
+    for (const name of [/^新規 Claude セッション/u, /^新規 Codex セッション/u])
+      expect(row(name)).not.toHaveTextContent(/TUI|GUI/u);
   });
 
-  it("stops naming the other one when the window loses the keyboard", () => {
-    mount();
-    fireEvent.keyDown(screen.getByRole("dialog"), {
-      key: "Meta",
-      metaKey: true,
-    });
-    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("GUI");
-    // Option let go in another app is a keyup this sheet never hears.
-    fireEvent.blur(window);
-    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("TUI");
-  });
-
-  it("says what Option does", () => {
+  it("says only where the agent starts", () => {
     mount();
     expect(screen.getByRole("status")).toHaveTextContent(
-      `${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`,
+      "エージェントはこのフォルダで起動します。",
     );
+    expect(screen.getByRole("status")).not.toHaveTextContent(/TUI|GUI/u);
   });
 });
 
@@ -334,7 +276,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     ]);
   });
 
-  it("resumes the session taken, with Option turning its presentation like a New row's", async () => {
+  it("resumes the session taken, as a New row launches", async () => {
     const { dispatch } = mount(
       vi.fn((_place: unknown, profileId: string) =>
         Promise.resolve(
@@ -354,14 +296,11 @@ describe("earlier sessions in the Workspace's folder", () => {
     const session = await screen.findByRole("option", {
       name: /^Codex セッション: Fix the login flow/u,
     });
-    // Codex's own default is GUI; Option makes this one a terminal.
-    expect(session).toHaveTextContent("GUI");
     fireEvent.click(session, { metaKey: true });
     expect(dispatch).toHaveBeenCalledWith({
       type: "request_create_agent",
       workspaceId: WORKSPACE,
       profileId: "codex",
-      presentation: "tui",
       resume: "thread-1",
     });
   });

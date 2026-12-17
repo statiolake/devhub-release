@@ -69,11 +69,18 @@ import type {
 	TrustItemWire,
 	TrustUnitWire,
 } from "../../ipc/trust.js";
-import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+import {
+	machineName,
+	machineNote,
+	machinePrefix,
+	type Runtime,
+	type RuntimeId,
+} from "../runtime/runtime.js";
 import type { FolderIdentity, WorkTree } from "./folderIdentity.js";
 import { programPlaces, type PlacedDirectory } from "./programPlaces.js";
 import type { PathMap } from "../runtime/pathMap.js";
 import { failureText } from "../../model/wire.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { identityLine, mcpIdentity, type McpProbe } from "./mcpIdentity.js";
 import {
 	discoverMcpServers,
@@ -295,7 +302,7 @@ export class FolderTrust {
 			const aside = setAside(path);
 			return {
 				trust: new FolderTrust(path, options, emptyState()),
-				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and every folder is asked about again.`,
+				refused: `${path} を読めませんでした (${error.message})。${aside} に移し、どのフォルダーももう一度確認します。`,
 				dropped: [],
 			};
 		}
@@ -445,15 +452,13 @@ export class FolderTrust {
 					grantedAt,
 				});
 			} else if (!start.partial) {
-				refused.push(
-					`the MCP server ${item.server.name} (${item.server.file})`,
-				);
+				refused.push(`MCP サーバー ${item.server.name} (${item.server.file})`);
 			}
 		});
 		this.#write();
 		if (refused.length > 0) {
 			throw new FolderTrustRefused(
-				`${refused.join(" and ")} ${refused.length === 1 ? "is" : "are"} not trusted, so no Agent was started in ${root}. Open the Agent again to be asked once more.`,
+				`${refused.join("、")} を信頼しなかったため、${root} ではエージェントを始めませんでした。エージェントを開き直すと、もう一度確認します。`,
 			);
 		}
 		return outcome();
@@ -557,7 +562,7 @@ export class FolderTrust {
 		try {
 			places = await programPlaces(frame.runtime, frame.folder, targets);
 		} catch (failure: unknown) {
-			const why = `where it is could not be looked at${frame.runtime.where}, so it counts as in an untrusted folder: ${failureText(failure)}`;
+			const why = `${machinePrefix(frame.runtime.where, "で").trimEnd()}場所を調べられなかったため、信頼されていないフォルダにあるものとして扱います: ${failureText(failure)}`;
 			return targets.map(() => why);
 		}
 		const trees = new Map<string, Promise<WorkTree>>();
@@ -576,11 +581,11 @@ export class FolderTrust {
 			ownOnly: boolean,
 		): Promise<string | undefined> => {
 			if ("failed" in place)
-				return `${place.failed}${frame.runtime.where}, so it counts as in an untrusted folder`;
+				return `${place.failed}${machineNote(frame.runtime.where)}。信頼されていないフォルダにあるものとして扱います`;
 			if (place.inFolder && !workspaceTrusted)
 				return trustUnknown === undefined
-					? `it is in the Workspace's folder ${folder ?? ""}, which is not trusted (Settings ▸ Trust)`
-					: `it is in the Workspace's folder ${folder ?? ""}, and whether that is trusted could not be told (${trustUnknown})`;
+					? `ワークスペースのフォルダ ${folder ?? ""} の中にあり、そのフォルダは信頼されていません (${settingsPath("信頼")})`
+					: `ワークスペースのフォルダ ${folder ?? ""} の中にあり、そのフォルダを信頼しているかどうかがわかりません (${trustUnknown})`;
 			// DevHub's own, delivered: only whether it is in the folder.
 			if (ownOnly) return undefined;
 			let directory = place.directory;
@@ -591,7 +596,7 @@ export class FolderTrust {
 						isUnder(place.directory, mount.destination),
 					);
 					return mounted
-						? `${place.directory} is under a mount of the container that is not a folder of the machine, so whose it is cannot be told`
+						? `${place.directory} はコンテナのマウントの下にありますが、マシンのフォルダではないため、どこのものか判断できません`
 						: undefined;
 				}
 				directory = mapped;
@@ -601,13 +606,13 @@ export class FolderTrust {
 			try {
 				tree = await treeOf(directory);
 			} catch (failure: unknown) {
-				return `which repository ${directory} is in could not be told${runtime.where}, so it counts as untrusted: ${failureText(failure)}`;
+				return `${machinePrefix(runtime.where, "で")}${directory} がどのリポジトリにあるか判断できなかったため、信頼されていないものとして扱います: ${failureText(failure)}`;
 			}
 			if (tree.kind === "none") {
 				if (tree.reason === "not-a-repository") return undefined;
 				return place.inFolder
 					? undefined
-					: `git is not there${runtime.where}, so which repository ${directory} is in cannot be told, and it counts as untrusted`;
+					: `${machineName(runtime.where) === "" ? "" : `${machineName(runtime.where)} に`}git がないため、${directory} がどのリポジトリにあるか判断できません。信頼されていないものとして扱います`;
 			}
 			if (this.#repositoryGranted(machine, tree)) return undefined;
 			// In the trusted folder, and its repository the folder's own
@@ -621,8 +626,8 @@ export class FolderTrust {
 			)
 				return undefined;
 			return place.inFolder
-				? `it is in the repository at ${tree.toplevel}, which is not trusted (Settings ▸ Trust)`
-				: `it is in the repository at ${tree.toplevel}, which is not trusted: trusting ${tree.toplevel} (Settings ▸ Trust, a parent folder) runs it`;
+				? `リポジトリ ${tree.toplevel} の中にあり、そのリポジトリは信頼されていません (${settingsPath("信頼")})`
+				: `リポジトリ ${tree.toplevel} の中にあり、そのリポジトリは信頼されていません。${tree.toplevel} を信頼すると (${settingsPath("信頼")}、親フォルダとして) 実行できます`;
 		};
 		return Promise.all(
 			places.map(async (three, at) => {
@@ -678,10 +683,12 @@ export class FolderTrust {
 		const real = await runtime.realpath(path);
 		if (real === "/")
 			throw new Error(
-				"trusting everything on a machine is not offered: choose a folder below /",
+				"マシンのすべてを信頼することはできません。/ より下のフォルダを選んでください",
 			);
 		if ((await runtime.stat(real)) !== "directory")
-			throw new Error(`${real}${runtime.where} is not a folder`);
+			throw new Error(
+				`${machinePrefix(runtime.where)}${real} はフォルダではありません`,
+			);
 		const unit: TrustUnitWire = { kind: "parent", machine, path: real };
 		if (this.#units.has(unitKey(unit))) return;
 		this.#units.set(unitKey(unit), {
@@ -757,14 +764,15 @@ export class FolderTrust {
 
 /** A unit in words, with its machine. */
 export function describeUnit(unit: TrustUnitWire): string {
-	const on = unit.machine === "local" ? "" : ` on ${unit.machine}`;
+	const on =
+		unit.machine === "local" ? "" : `${unit.machine.replace(/^ssh:/u, "")} の`;
 	switch (unit.kind) {
 		case "repository":
-			return `the repository ${unit.worktree}${on}`;
+			return `${on}リポジトリ ${unit.worktree}`;
 		case "folder":
-			return `the folder ${unit.path}${on}`;
+			return `${on}フォルダ ${unit.path}`;
 		case "parent":
-			return `everything under ${unit.path}${on}`;
+			return `${on === "" ? "" : `${on} `}${unit.path} の下のすべて`;
 	}
 }
 
@@ -1157,7 +1165,7 @@ export function withProjectTrust<T extends StartProfile>(
 		case "cursor":
 			if (names.length > 0)
 				throw new Error(
-					"a Cursor Agent cannot be started without some of its servers",
+					"Cursor のエージェントは、サーバーの一部を外して始めることはできません",
 				);
 			return {
 				...profile,
@@ -1169,7 +1177,7 @@ export function withProjectTrust<T extends StartProfile>(
 			const before = settings === undefined ? {} : jsonObject(settings.value);
 			if (before === undefined)
 				throw new Error(
-					"a Claude Agent whose --settings is a file cannot be started without some of its servers",
+					"--settings がファイルの Claude エージェントは、サーバーの一部を外して始めることはできません",
 				);
 			const disabled = Array.isArray(before["disabledMcpjsonServers"])
 				? (before["disabledMcpjsonServers"] as unknown[]).filter(
@@ -1192,7 +1200,7 @@ export function withProjectTrust<T extends StartProfile>(
 			const before = content === undefined ? {} : jsonObject(content);
 			if (before === undefined)
 				throw new Error(
-					"an opencode Agent whose OPENCODE_CONFIG_CONTENT is not a JSON object cannot be started without some of its servers",
+					"OPENCODE_CONFIG_CONTENT が JSON オブジェクトでない opencode のエージェントは、サーバーの一部を外して始めることはできません",
 				);
 			const mcp =
 				typeof before["mcp"] === "object" && before["mcp"] !== null

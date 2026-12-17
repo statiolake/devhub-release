@@ -138,6 +138,8 @@ export interface ConversationServices {
 	launchEnv?(
 		session: string | undefined,
 	): Readonly<Record<string, string>> | undefined;
+	/** Whether the CLI composed now needs a host of its own (`fresh-host`). */
+	freshHost(): boolean;
 }
 
 export interface EngineClientOptions {
@@ -347,7 +349,7 @@ export class EngineClient {
 	): Promise<unknown> {
 		if (this.#gaveUp || this.#disposed) {
 			return Promise.reject(
-				new ConversationStopped("DevHub's conversation engine is not running."),
+				new ConversationStopped("DevHub の会話エンジンが動いていません。"),
 			);
 		}
 		const id = this.#nextCall++;
@@ -536,6 +538,8 @@ export class EngineClient {
 			} else if (question.kind === "launch-env") {
 				value =
 					proxy.services.launchEnv?.(question.session ?? undefined) ?? null;
+			} else if (question.kind === "fresh-host") {
+				value = proxy.services.freshHost();
 			} else if (question.kind === "backend") {
 				value = proxy.services.backend?.() ?? null;
 			} else if (question.kind === "keep-held") {

@@ -13,7 +13,12 @@ import type {
 	ManifestJson,
 	ServerDeclaration,
 } from "../../ipc/extensionManifest.js";
-import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
+import {
+	machineName,
+	machinePrefix,
+	type NodeProgram,
+	type ToolchainRuntime,
+} from "../runtime/runtime.js";
 
 /** What resolves a settings server's `package` (`main/languageServers/packages.ts`). */
 export interface SettingsPackages {
@@ -99,7 +104,7 @@ export async function languageServersWire(
 				});
 				return {
 					...base,
-					installing: `DevHub is installing the package ${server.package}${server.version === undefined ? "" : ` ${server.version}`}${place.where} (since ${since.toTimeString().slice(0, 8)}); the server starts once it is installed`,
+					installing: `DevHub が${machinePrefix(place.where) === "" ? "" : ` ${machinePrefix(place.where).trimEnd()}`}パッケージ ${server.package}${server.version === undefined ? "" : ` ${server.version}`} をインストールしています (${since.toTimeString().slice(0, 8)} から)。終わると言語サーバーが起動します`,
 				};
 			});
 		}),
@@ -159,18 +164,18 @@ export async function partServersWire(
 		try {
 			directory = await source.deliver(extension.repository, place);
 		} catch (failure: unknown) {
-			undelivered = `its extension ${extension.repository} could not be delivered${place.where}: ${failure instanceof Error ? failure.message : String(failure)}`;
+			undelivered = `${machinePrefix(place.where, "で").trimEnd()}拡張機能 ${extension.repository} を配置できませんでした: ${failure instanceof Error ? failure.message : String(failure)}`;
 		}
 		for (const server of declared) {
 			if (names.has(server.id)) {
 				problem(
-					`the server ${server.id} of ${extension.repository} is not run: another server is named ${server.id}`,
+					`${extension.repository} の言語サーバー ${server.id} は実行しません: 同じ名前の言語サーバーがほかにあります`,
 				);
 				continue;
 			}
 			const refuse = (why: string): void => {
 				log(
-					`the server ${server.id} of ${extension.repository} is not run: ${why}`,
+					`${extension.repository} の言語サーバー ${server.id} は実行しません: ${why}`,
 				);
 				names.add(server.id);
 				out.push(
@@ -186,7 +191,7 @@ export async function partServersWire(
 				server.command.some((word) => word.includes("${root}"))
 			) {
 				refuse(
-					`its \${root} names the Workspace's folder, ${folder}, which is not mounted${place.where}`,
+					`\${root} はワークスペースのフォルダ ${folder} を指していますが、${machineName(place.where) === "" ? "" : `${machineName(place.where)} に`}マウントされていません`,
 				);
 				continue;
 			}
@@ -201,7 +206,7 @@ export async function partServersWire(
 			if (server.package !== undefined) {
 				if (packages === undefined) {
 					refuse(
-						`it names the package ${server.package}, and no package can be installed${place.where}`,
+						`パッケージ ${server.package} を指定していますが、${machineName(place.where) === "" ? "ここ" : `${machineName(place.where)} `}にはパッケージをインストールできません`,
 					);
 					continue;
 				}
@@ -248,7 +253,9 @@ export async function partServersWire(
 			}
 			const node = await nodeFor(server.command, () => place.nodeProgram());
 			if (node.kind === "unavailable") {
-				refuse(`its \${node} is not there${place.where}: ${node.reason}`);
+				refuse(
+					`${machineName(place.where) === "" ? "" : `${machineName(place.where)} に`}\${node} がありません: ${node.reason}`,
+				);
 				continue;
 			}
 			names.add(server.id);
@@ -288,13 +295,13 @@ export async function uiServersWire(
 		for (const server of part.servers) {
 			if (names.has(server.id)) {
 				problem(
-					`the server ${server.id} of ${extension.repository} is not run: another server is named ${server.id}`,
+					`${extension.repository} の言語サーバー ${server.id} は実行しません: 同じ名前の言語サーバーがほかにあります`,
 				);
 				continue;
 			}
 			const refuse = (why: string): void => {
 				log(
-					`the server ${server.id} of ${extension.repository} is not run: ${why}`,
+					`${extension.repository} の言語サーバー ${server.id} は実行しません: ${why}`,
 				);
 				names.add(server.id);
 				out.push(
@@ -303,19 +310,19 @@ export async function uiServersWire(
 			};
 			if (server.package !== undefined) {
 				refuse(
-					"a ui part's server cannot name a package (decision 23: a machine or toolchain part's can)",
+					"ui パートの言語サーバーはパッケージを指定できません (指定できるのは machine か toolchain のパート)",
 				);
 				continue;
 			}
 			if (server.command.some((word) => word.includes("${root}"))) {
 				refuse(
-					"a ui part's server serves every Workspace, so ${root} names nothing",
+					"ui パートの言語サーバーはすべてのワークスペースに使われるため、${root} は何も指しません",
 				);
 				continue;
 			}
 			const program = await nodeFor(server.command, node);
 			if (program.kind === "unavailable") {
-				refuse(`its \${node} is not there: ${program.reason}`);
+				refuse(`\${node} がありません: ${program.reason}`);
 				continue;
 			}
 			names.add(server.id);

@@ -117,7 +117,7 @@ describe("reading a conversation", () => {
 			failure: {
 				code: "conversation_host_lost",
 				detail:
-					"the journal stopped DevHub tries again each round, and goes on from where it stopped once it can.",
+					"the journal stopped DevHub は毎回試し直し、できるようになれば止まったところから続けます。",
 			},
 		});
 		// Host files gone are not tried again, and it does not say they are.

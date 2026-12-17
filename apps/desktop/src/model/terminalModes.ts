@@ -36,19 +36,18 @@ const WORDS: Readonly<
   full: {
     label: "Full access",
     hint: "確かめずに実行できる（Enter を含む）。",
-    reach: "you may type and run in its terminals without asking",
+    reach: "確かめずにターミナルで文字を打ち、実行できます",
   },
   text: {
     label: "Text only",
     hint: "文字は打てる。実行（Enter、制御キー、コマンド）は毎回あなたに確かめる。「このペーンはこの相手に任せる」で許したペーンは確かめずに実行できる。",
     reach:
-      "you may type text; anything that runs (Return, a control key, a command) asks the person first, except in a pane they left to you",
+      "文字は打てます。実行するもの (Return、制御キー、コマンド) はまずマスターに確かめます。マスターが任せたペーンでは確かめません",
   },
   off: {
     label: "Off",
     hint: "ターミナルに何も書き込めない。文字を打つことも、コマンドを実行することもできない。",
-    reach:
-      "you may not write to its terminals at all: no text, no key, no command",
+    reach: "ターミナルには何も書き込めません (文字もキーもコマンドも)",
   },
 };
 
@@ -84,5 +83,5 @@ export function terminalAccessLabel(access: TerminalAccess): string {
  * it may not do, and where the person changes it.
  */
 export function terminalOffRefusal(workspace: string): string {
-  return `the person has ${workspace}'s terminals switched off for agents (terminal access ${terminalAccessLabel("off")}: ${terminalAccessOf("off").reach}). Only the person changes it: ${terminalAccessLabel("text")} or ${terminalAccessLabel("full")} in the status bar, for this workspace. Ask the person, or do it without a terminal.`;
+  return `マスターが ${workspace} のターミナルをエージェントに対して切っています (ターミナルへのアクセス ${terminalAccessLabel("off")}: ${terminalAccessOf("off").reach})。変えられるのはマスターだけです (ステータスバーで、このワークスペースを ${terminalAccessLabel("text")} か ${terminalAccessLabel("full")} に)。マスターに頼むか、ターミナルを使わずに進めてください。`;
 }

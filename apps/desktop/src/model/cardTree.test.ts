@@ -41,11 +41,13 @@ describe("a task's card tree", () => {
     expect(syncPulls(synced, [P(10)], 2)).toBe(synced);
     expect(linkPull(synced, P(11), 3).pulls).toEqual([P(10), P(11)]);
     expect(() => linkPull(synced, I(2), 3)).toThrow(
-      /not a GitHub pull request/u,
+      /GitHub の pull request の URL ではありません/u,
     );
     const bare = createTask(2, { title: "y" }, 0);
-    expect(() => linkPull(bare, P(10), 1)).toThrow(/has no Issue/u);
-    expect(() => syncPulls(bare, [P(10)], 1)).toThrow(/has no Issue/u);
+    expect(() => linkPull(bare, P(10), 1)).toThrow(/には Issue がない/u);
+    expect(() => syncPulls(bare, [P(10)], 1)).toThrow(
+      /には Issue がありません/u,
+    );
   });
 });
 

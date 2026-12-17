@@ -276,9 +276,9 @@ try {
   await sleep(1500);
   await backAndForward("with the keys in the Editor beside the terminal", 1);
 
-  // A second tab (\`Cmd+Q c\`), from the Editor.
+  // A second tab (\`Cmd+Q C\`, the same), from the Editor.
   key("super+q");
-  key("c");
+  key("C");
   await until(
     "the second tab alone on screen",
     async () => (await pages()) === 1,

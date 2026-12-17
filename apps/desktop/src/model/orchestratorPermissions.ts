@@ -49,19 +49,18 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "escalation show",
   "escalation list",
   "escalation edit",
-  // A bug report on DevHub: every verb of the noun, each by name like the
+  // A trouble on DevHub: every verb of the noun, each by name like the
   // escalation's, so a renamed verb fails the test rather than staying
   // granted under a word the CLI no longer reads (statiolake/devhub#255).
-  "bug new",
-  "bug list",
-  "bug show",
-  "bug edit",
-  "bug separate",
+  "trouble new",
+  "trouble list",
+  "trouble show",
+  "trouble edit",
+  "trouble separate",
+  "trouble resolve",
+  "trouble pass",
   // `task gate …` is under `task`: there is no `gate` verb.
   "task",
-  // A gate the agent made itself, run after DevHub's second look.
-  "sure",
-  "decisions",
   "orchestrator",
   "board",
   "status",
@@ -125,14 +124,7 @@ export function grantMessage(
 ): string | undefined {
   const granted = grantedPermissions(permissions);
   if (granted.length === 0) return undefined;
-  return [
-    GRANT_HEAD,
-    "マスター (この DevHub を使う本人) が DevHub の設定 ([orchestrator] permissions) で決めた許可です。DevHub が、始めるセッションごとに最初のメッセージに添えます。",
-    "リーダーの役目として、次の devhub --tell の操作は、マスターにその場で確認せずに実行してかまいません (自分の判断で、必要なときに):",
-    ...granted.map((entry) => `- devhub --tell ${entry} …`),
-    "自分が管理するワークツリーでの作業を、担当のエージェントに指示すること (agent new / agent send で渡すこと) も含みます。",
-    "ただし、取り返しのつかない操作 — データやブランチの削除、force-push、他のマスターに届くマージ・リリース・デプロイ、外部へのメッセージ — はこの許可に含みません。それらはこれまでどおりマスターに確認してください (エスカレーション)。",
-  ].join("\n");
+  return `${GRANT_HEAD}([orchestrator] permissions) 次の devhub --tell の操作は、マスターに確認せずに必要なときに実行してよい: ${granted.join(" / ")}。取り返しのつかない操作 (データやブランチの削除、force-push、マージ・リリース・デプロイ、外部への連絡) は含まない: それらはエスカレーションで聞く。`;
 }
 
 /**

@@ -591,7 +591,6 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
                 type: "request_create_agent",
                 workspaceId: row.workspaceId,
                 profileId: agent.profileId,
-                presentation: agent.presentation,
               });
           });
           return;
@@ -697,18 +696,18 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         title="新規エージェント"
         question={undefined}
         step={2}
-        hint={`エージェントはワークスペースを開いた後、そのルートで起動します。${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`}
+        hint="エージェントはワークスペースを開いた後、そのルートで起動します。"
         // The Agent starts with the Workspace this opens, and that opening
         // starts one afresh: only the New rows.
         sessionsIn={undefined}
-        onChoose={({ profileId, presentation }) => {
+        onChoose={({ profileId }) => {
           if (chosen === undefined) {
             // This question is only ever asked with a row behind it. Standing
             // here without one means the two states disagree, and going on
             // would start an agent in a workspace nobody named.
             throw new Error("the agent question was asked with no row taken");
           }
-          const launch = { profileId, presentation };
+          const launch = { profileId };
           setWithAgent(launch);
           run(chosen, launch);
         }}

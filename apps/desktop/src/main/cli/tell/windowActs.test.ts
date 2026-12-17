@@ -149,7 +149,9 @@ describe("agent restart, the menu's way", () => {
 			const { sent, dispatch } = coordinator(undefined);
 			await expect(
 				restartAsTheMenuDoes(agent({ controlState }), dispatch),
-			).rejects.toThrow(/only a running agent's session can be restarted/);
+			).rejects.toThrow(
+				/再起動できるのは動いているエージェントのセッションだけです/u,
+			);
 			expect(sent).toEqual([]);
 		}
 		const refused = coordinator(

@@ -448,7 +448,7 @@ describe("the samples", () => {
     });
     expect(v.option("editor.tab_width")).toBe(4);
     expect(() => vim("|a", { options: { "editor.tab_width": 0 } })).toThrow(
-      /less than 1/u,
+      /1 未満です/u,
     );
   });
 });

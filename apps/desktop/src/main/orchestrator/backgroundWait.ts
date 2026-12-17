@@ -20,16 +20,17 @@
  * foreground call that waits from one that works, so DevHub leaves both
  * alone.
  *
- * **The ladder**: `BACKGROUND_WAIT_MS` in `background` with no turn in
- * between, and DevHub sends the session one message (`nudgeMessage`): stop
- * the background work now and end the pass, the work goes to an agent.
- * `BACKGROUND_WAIT_MS` after that nudge, still (or again) in `background`,
- * and DevHub ends the pass itself: a leader turn is closed as if its turn ended
- * (its last message its summary, its slot freed; the loop then reads the
- * task afresh); the
- * router or reviewer has its background tasks stopped and its turn
- * interrupted. One nudge per wait: the wait ends only when the session goes
- * `idle` (its background work over) or away.
+ * **The ladder**, as a member's (`illegal_wait`): DevHub never stops the
+ * work. `BACKGROUND_WAIT_MS` in `background` with no turn in between, and
+ * DevHub sends the session one message (`nudgeMessage`): do not wait, end
+ * the pass, hand what takes long to an agent — its background work left
+ * running. `BACKGROUND_WAIT_MS` after that nudge, still (or again) in
+ * `background`, and DevHub files a 困りごと saying how it waits (one per
+ * session), so the master sees a wait DevHub may misjudge. A fork, whose
+ * turn is over already, is then closed as any fork whose turn is over (its
+ * slot freed: a slot held by a wait would hold every delivery); the main
+ * leader is left as it is. One nudge per wait: the wait ends only when the
+ * session goes `idle` (its background work over) or away.
  *
  * A constant, not a setting: like the other timings of the orchestrator's
  * mechanism (`FAILED_HOLD_MS`, `ACTIVITY_EVERY_MS`), it is DevHub's, not
@@ -43,7 +44,7 @@ export const BACKGROUND_WAIT_MS = 60_000;
 
 /** The rule, as the charter and every handler's message carry it. */
 export const NO_BACKGROUND_WAIT =
-	"**バックグラウンドを待たない**: バックグラウンドの Bash・Monitor・until ループ・sleep やポーリング・バックグラウンドのタスク・エージェントの完了を待って番を止めない。1 分以上かかりそうなことはあなたの側で始めず、エージェントに渡し (devhub --tell agent send)、番を終える。変化があれば DevHub が知らせる。バックグラウンドの作業を始めてしまったら、終える前に止める (TaskStop / kill)。DevHub は 1 分以上バックグラウンドを待っているセッションに止めるよう一度伝え、さらに 1 分待てば番を終わらせる。";
+	"**バックグラウンドを待たない**: バックグラウンドの Bash・Monitor・sleep やポーリング・サブエージェントの完了を待って番を止めない。1 分以上かかることはエージェントに渡し (agent send)、番を終える。変化は DevHub が知らせる。1 分以上待っていると DevHub が一度伝え、それでも待てば困りごとにする (作業は止めない)。";
 
 /** DevHub's one message to a session found waiting on its background work. */
 export function nudgeMessage(seconds: number): string {

@@ -21,9 +21,20 @@ class FakeTarget implements OpenTarget {
   readonly sent: string[][] = [];
   store: { state: Session };
   focused = 0;
+  jumps: number[] = [];
   private readonly listeners = new Set<() => void>();
   constructor(session: Session) {
     this.store = { state: session };
+  }
+  get session(): Session {
+    return this.store.state;
+  }
+  /** No tab of the tree's here: the current window stands for the one last used. */
+  textWindow(): undefined {
+    return undefined;
+  }
+  markJump(window: number): void {
+    this.jumps.push(window);
   }
   apply(step: Step): void {
     expect(step.error).toBeUndefined();
@@ -89,17 +100,44 @@ describe("the Editor page's opens", () => {
     const { target, send } = await started([
       { path: "/work/a.ts", wait: false },
     ]);
+    // What the held open sent (the window that shows it focused) aside.
+    const from = target.sent.length;
     send({ path: "/work/b.ts", wait: false, split: "horizontal" });
-    expect(target.sent[0]?.slice(0, 2)).toEqual(["split", "down"]);
+    expect(target.sent[from]?.slice(0, 2)).toEqual(["split", "down"]);
     send({ path: "/work/c.ts", wait: false, split: "vertical" });
-    expect(target.sent[1]?.slice(0, 2)).toEqual(["split", "right"]);
+    expect(target.sent[from + 1]?.slice(0, 2)).toEqual(["split", "right"]);
     send({ path: "/work/d.ts", wait: false, split: "tab" });
     const s = target.store.state;
-    expect(target.sent[2]).toEqual([
+    expect(target.sent[from + 2]).toEqual([
       ...TAB_NEW,
       String(bufferForPath(s, "/work/d.ts")),
       "--focus",
     ]);
+  });
+
+  it("opens a file in the Editor window last used, which switches its buffer (a jump there), no window made", async () => {
+    const { target, send } = await started([
+      { path: "/work/a.ts", wait: false },
+    ]);
+    const s0 = target.store.state;
+    const window = currentWindow(s0).id;
+    const from = target.sent.length;
+    send({ path: "/work/b.ts", wait: false });
+    const s = target.store.state;
+    expect(currentWindow(s).id).toBe(window);
+    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/b.ts");
+    expect(target.sent.slice(from).some((w) => w[0] === "split")).toBe(false);
+    expect(target.jumps).toContain(window);
+  });
+
+  it("an Agent's open (focus false) leaves the keys where they are (#335)", async () => {
+    const { target, send } = await started([]);
+    const before = target.focused;
+    send({ path: "/work/b.ts", wait: false, focus: false });
+    const s = target.store.state;
+    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/b.ts");
+    expect(target.focused).toBe(before);
+    expect(target.sent.some((w) => w[0] === "focus")).toBe(false);
   });
 
   it("opens one sent later the same way", async () => {

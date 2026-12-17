@@ -184,15 +184,15 @@ describe("the strip's new-tab button", () => {
     expect(view.queryByRole("menu")).toBeNull();
   });
 
-  it("dispatches the line the prefix's C runs: the picker on what opens in the new tab", () => {
-    expect(paneKeyWords("C")).toEqual(["tab", "new", "--choose", "--focus"]);
-    expect(paneKeyWords("C")).toBe(
-      PANE_DEFAULT_KEYS.find((one) => one.keys === "<D-q>C")?.args,
+  it("dispatches the line the prefix's c runs: the picker on what opens in the new tab", () => {
+    expect(paneKeyWords("c")).toEqual(["tab", "new", "--choose", "--focus"]);
+    expect(paneKeyWords("c")).toBe(
+      PANE_DEFAULT_KEYS.find((one) => one.keys === "<D-q>c")?.args,
     );
     // Its owner hands the strip that line and no other for a new tab.
     const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
     expect(
-      /onNew=\{\(\) => \{\s*act\(paneKeyWords\("C"\)\);\s*\}\}/u.test(owner),
+      /onNew=\{\(\) => \{\s*act\(paneKeyWords\("c"\)\);\s*\}\}/u.test(owner),
     ).toBe(true);
   });
 

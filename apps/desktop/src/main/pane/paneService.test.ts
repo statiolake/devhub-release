@@ -493,7 +493,7 @@ describe("an Agent in the person's pane (#25)", () => {
 			/devhub|q1|rperson01/u,
 		);
 		expect((await service.runWords("pane", ["asks"], person)).message).toBe(
-			"No question is waiting.",
+			"待っている質問はありません。",
 		);
 		// The window heads the question with its first line, one line that
 		// gives way at its end: what is asked leads it, before where.
@@ -541,13 +541,15 @@ describe("an Agent in the person's pane (#25)", () => {
 		};
 		await expect(
 			service.runWords("term", ["keys", "left", "<CR>"], stray),
-		).rejects.toThrow(/did not allow/);
+		).rejects.toThrow(/マスターは許しませんでした/);
 		expect(questions[0]!.title).toContain(
 			"DevHub が知らないエージェント (a-gone)",
 		);
 		await service.runWords("pane", ["list"], stray);
 		expect(anomalies).toHaveLength(1);
-		expect(anomalies[0]).toMatch(/a-gone.*does not have.*treated as an Agent/);
+		expect(anomalies[0]).toMatch(
+			/DevHub にないエージェント a-gone.*エージェントとして扱う/,
+		);
 		// A known Agent is nothing to say.
 		await service.runWords("pane", ["list"], agent);
 		expect(anomalies).toHaveLength(1);
@@ -557,7 +559,7 @@ describe("an Agent in the person's pane (#25)", () => {
 		const { panes, service } = setup(() => Promise.resolve(2));
 		await expect(
 			service.runWords("term", ["keys", "left", "<CR>"], agent),
-		).rejects.toThrow(/did not allow/);
+		).rejects.toThrow(/マスターは許しませんでした/);
 		expect(panes.acts).toEqual([]);
 	});
 
@@ -566,7 +568,7 @@ describe("an Agent in the person's pane (#25)", () => {
 		const pressed = service.runWords("term", ["keys", "left", "<C-c>"], agent);
 		await settle();
 		clock.timeOut();
-		await expect(pressed).rejects.toThrow(/did not allow/);
+		await expect(pressed).rejects.toThrow(/マスターは許しませんでした/);
 		expect(panes.acts).toEqual([]);
 		expect(closed()).toBe(1);
 		expect(service.pendingAsks()).toEqual([]);
@@ -586,7 +588,7 @@ describe("an Agent in the person's pane (#25)", () => {
 				...agent,
 				stdin: "a\nb",
 			}),
-		).rejects.toThrow(/did not allow/);
+		).rejects.toThrow(/マスターは許しませんでした/);
 	});
 
 	it("is answered from the CLI by the person, and the window's question goes", async () => {
@@ -596,15 +598,15 @@ describe("an Agent in the person's pane (#25)", () => {
 		expect(questions).toHaveLength(1);
 		const asks = await service.runWords("pane", ["asks"], person);
 		expect(asks.data).toMatchObject({
-			asks: [{ id: "q1", who: "Agent fix-login", pane: "rperson01" }],
+			asks: [{ id: "q1", who: "エージェント fix-login", pane: "rperson01" }],
 		});
 		// Not by the Agent itself, nor by a program DevHub did not start.
 		await expect(
 			service.runWords("pane", ["answer", "q1", "once"], agent),
-		).rejects.toThrow(/only the person/);
+		).rejects.toThrow(/マスターだけです/);
 		await expect(
 			service.runWords("pane", ["answer", "q1", "once"], outside),
-		).rejects.toThrow(/only the person/);
+		).rejects.toThrow(/マスターだけです/);
 		await service.runWords("pane", ["answer", "q1", "pane"], person);
 		await pressed;
 		expect(panes.acts).toEqual(["keys %1 <CR>"]);
@@ -633,7 +635,7 @@ describe("an Agent in the person's pane (#25)", () => {
 		expect(questions).toHaveLength(1);
 		answerFirst(0);
 		await first;
-		await expect(second).rejects.toThrow(/did not allow/);
+		await expect(second).rejects.toThrow(/マスターは許しませんでした/);
 		expect(questions).toHaveLength(2);
 	});
 
@@ -693,7 +695,7 @@ describe("an Agent in the person's pane (#25)", () => {
 			await expect(
 				service.runWords(name, words, agent),
 				words.join(" "),
-			).rejects.toThrow(/did not allow/);
+			).rejects.toThrow(/マスターは許しませんでした/);
 		}
 		expect(questions).toHaveLength(8);
 		expect(panes.acts).toEqual([]);
@@ -707,7 +709,7 @@ describe("an Agent in the person's pane (#25)", () => {
 				["keys", "left", "<CR>", "--workspace", "alpha"],
 				outside,
 			),
-		).rejects.toThrow(/did not allow/);
+		).rejects.toThrow(/マスターは許しませんでした/);
 		expect(questions[0]!.title).toContain("claude-desktop");
 	});
 });
@@ -738,7 +740,7 @@ describe("an Agent's own panes", () => {
 					actor: { kind: "agent", agentId: "a2" },
 				},
 			),
-		).rejects.toThrow(/did not allow/);
+		).rejects.toThrow(/マスターは許しませんでした/);
 	});
 
 	it("are listed as the caller's, and the person's as theirs", async () => {
@@ -762,10 +764,10 @@ describe("an Agent's own panes", () => {
 		const { service, questions } = setup();
 		await expect(
 			service.runWords("pane", ["share", "left", "--with", "a1"], agent),
-		).rejects.toThrow(/only the person/);
+		).rejects.toThrow(/マスターだけです/);
 		await expect(
 			service.runWords("pane", ["share", "left", "--with", "zz"], person),
-		).rejects.toThrow(/no Agent zz/);
+		).rejects.toThrow(/エージェント zz はいません/);
 		await service.runWords("pane", ["share", "left", "--with", "a1"], person);
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		expect(questions).toEqual([]);
@@ -798,7 +800,7 @@ describe("the person", () => {
 		panes.panes = panes.panes.map(({ previous: _p, ...one }) => one);
 		await expect(
 			service.runWords("pane", ["focus", "back"], person),
-		).rejects.toThrow(/no other pane of this tab has had the keyboard/);
+		).rejects.toThrow(/このタブでほかにキーボードを持ったペーンがありません/);
 	});
 
 	it("swaps two panes and rotates a split; a swap with no partner says to name one", async () => {
@@ -808,7 +810,7 @@ describe("the person", () => {
 		expect(panes.acts).toEqual(["swap %1 %2", "rotate %1 back"]);
 		await expect(
 			service.runWords("pane", ["swap", "left"], person),
-		).rejects.toThrow(/name the pane to swap it with \(--with\)/);
+		).rejects.toThrow(/入れ替える相手を --with で指定してください/);
 	});
 
 	it("is told what was asked for, not that a change was made: that is on screen", async () => {
@@ -845,7 +847,7 @@ describe("what is refused, saying why", () => {
 		for (const kind of ["page", "group", "board"])
 			await expect(
 				service.runWords("pane", ["split", "right", "--kind", kind], person),
-			).rejects.toThrow(/is not made on demand; '--choose' offers/);
+			).rejects.toThrow(/は頼んで作るものではありません。--choose なら/);
 		expect(panes.acts).toEqual([]);
 		// One that does is made.
 		panes.kinds = ["terminal", "agent"];
@@ -862,7 +864,7 @@ describe("what is refused, saying why", () => {
 		panes.panes = undefined;
 		const answer = await service.runWords("pane", ["list"], agent);
 		expect(answer.message).toMatch(
-			/no panes \('pane tab new' starts a terminal\)/,
+			/ペーンなし \(pane tab new でターミナルを始められます\)/u,
 		);
 		expect((answer.data as { panes: unknown[] }).panes).toEqual([]);
 	});
@@ -872,7 +874,9 @@ describe("what is refused, saying why", () => {
 		panes.panes = undefined;
 		await expect(
 			service.runWords("pane", ["split", "right"], agent),
-		).rejects.toThrow(/has nothing laid out: 'pane tab new' starts a terminal/);
+		).rejects.toThrow(
+			/には何も並んでいません。pane tab new でターミナルを始めてください/,
+		);
 	});
 
 	it("a new pane is a terminal, in the folder of the pane it is made from", async () => {
@@ -1025,7 +1029,9 @@ describe("what is refused, saying why", () => {
 		expect(asks.message).toContain("pane answer q1 new:terminal");
 		await expect(
 			service.runWords("pane", ["answer", "q1", "once"], person),
-		).rejects.toThrow(/once does not answer q1: new:terminal does/);
+		).rejects.toThrow(
+			/once は q1 の答えではありません。答えは new:terminal です/,
+		);
 		await service.runWords("pane", ["answer", "q1", "new:terminal"], person);
 		await opening;
 		expect(panes.acts).toEqual([expect.stringMatching(/^tab /)]);
@@ -1062,22 +1068,12 @@ describe("what is refused, saying why", () => {
 		panes.several = { agent: PROFILES };
 		await service.runWords(
 			"pane",
-			[
-				"tab",
-				"new",
-				"--kind",
-				"agent",
-				"--profile",
-				"claude",
-				"--gui",
-				"--name",
-				"fix",
-			],
+			["tab", "new", "--kind", "agent", "--profile", "claude", "--name", "fix"],
 			person,
 		);
 		expect(questions).toEqual([]);
 		expect(panes.acts).toEqual([
-			'tab new agent {"profile":"claude","presentation":"gui","name":"fix"}',
+			'tab new agent {"profile":"claude","name":"fix"}',
 		]);
 	});
 
@@ -1231,7 +1227,7 @@ describe("what is refused, saying why", () => {
 	it("a question nobody could answer is still a failure", async () => {
 		const { service, clock } = setup();
 		const asked = service.runWords("pane", ["focus", "--choose"], person);
-		const failed = expect(asked).rejects.toThrow(/no pane was chosen/);
+		const failed = expect(asked).rejects.toThrow(/ペーンが選ばれませんでした/);
 		await settle();
 		clock.timeOut();
 		await failed;
@@ -1257,7 +1253,9 @@ describe("what is refused, saying why", () => {
 				...agent,
 				selfTty: "/dev/pts/ragent077",
 			}),
-		).rejects.toThrow(/an Agent's own pane is not a pane of this Workspace/);
+		).rejects.toThrow(
+			/エージェント自身のペーンはこのワークスペースのペーンではありません/,
+		);
 		const read = await service.runWords("term", ["capture", "self"], {
 			...person,
 			selfTty: "/dev/pts/rperson02",
@@ -1273,10 +1271,14 @@ describe("what is refused, saying why", () => {
 				machine: "ssh:elsewhere",
 				selfTty: "/dev/pts/rperson02",
 			}),
-		).rejects.toThrow(/does not run in a pane of this Workspace\./);
+		).rejects.toThrow(
+			/この devhub はこのワークスペースのペーンで動いていません。/,
+		);
 		await expect(
 			service.runWords("term", ["capture", "self"], person),
-		).rejects.toThrow(/does not run in a pane of this Workspace\./);
+		).rejects.toThrow(
+			/この devhub はこのワークスペースのペーンで動いていません。/,
+		);
 	});
 
 	it("a pane two panes fit, listing them", async () => {
@@ -1289,7 +1291,9 @@ describe("what is refused, saying why", () => {
 		];
 		await expect(
 			service.runWords("term", ["capture", "right"], person),
-		).rejects.toThrow(/no pane is right there: .*ra0000003 top-right/);
+		).rejects.toThrow(
+			/そこの right にペーンはありません: .*ra0000003 top-right/,
+		);
 	});
 
 	it("an outside caller with no --workspace", async () => {
@@ -1315,7 +1319,7 @@ describe("what is refused, saying why", () => {
 		];
 		await expect(
 			service.runWords("term", ["type", "whole", "x"], person),
-		).rejects.toThrow(/program has ended \(exit 2\)/);
+		).rejects.toThrow(/のプログラムは終わっていて \(終了 2\)/);
 	});
 
 	it("term on a pane that is no program in a terminal", async () => {
@@ -1329,11 +1333,13 @@ describe("what is refused, saying why", () => {
 		const id = (opened.data as { pane: string }).pane;
 		await expect(
 			service.runWords("term", ["type", id, "x"], person),
-		).rejects.toThrow(/is ブラウザ \(browser\), not a program in a terminal/);
+		).rejects.toThrow(
+			/は ブラウザ \(browser\) で、ターミナルのプログラムではありません/,
+		);
 	});
 
 	it("a Cmd key, which a terminal has not", () => {
-		expect(() => keyStrokes(["<D-c>"])).toThrow(/no Cmd key/);
+		expect(() => keyStrokes(["<D-c>"])).toThrow(/Cmd キーはありません/);
 	});
 });
 
@@ -1353,7 +1359,9 @@ describe("where a new terminal starts", () => {
 	it("is not a folder of another machine", () => {
 		const beta = { ...alpha, machine: "ssh:box" };
 		expect(terminalFolder(undefined, agent, beta)).toBeUndefined();
-		expect(() => terminalFolder("x", agent, beta)).toThrow(/absolute/);
+		expect(() => terminalFolder("x", agent, beta)).toThrow(
+			/絶対パスで渡してください/u,
+		);
 	});
 	it("is what split, tab new and run are given", async () => {
 		const { service, panes } = setup();
@@ -1374,7 +1382,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		await expect(
 			service.runWords("term", ["run", "--", "rm", "-rf", "build"], agent),
-		).rejects.toThrow(/did not allow.*rm -rf build/u);
+		).rejects.toThrow(/マスターは許しませんでした.*rm -rf build/u);
 		expect(panes.acts).toEqual([]);
 		expect(questions).toHaveLength(1);
 		const [heading, where] = questions[0]!.question.split("\n");
@@ -1398,7 +1406,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 		);
 		await settle();
 		clock.timeOut();
-		await expect(ran).rejects.toThrow(/did not allow/u);
+		await expect(ran).rejects.toThrow(/マスターは許しませんでした/u);
 		expect(panes.acts).toEqual([]);
 	});
 
@@ -1412,7 +1420,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 		await settle();
 		await expect(
 			service.runWords("pane", ["answer", "q1", "once"], agent),
-		).rejects.toThrow(/only the person/u);
+		).rejects.toThrow(/マスターだけです/u);
 		await service.runWords("pane", ["answer", "q1", "once"], person);
 		await ran;
 		expect(panes.acts).toEqual([
@@ -1429,7 +1437,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 			await expect(
 				service.runWords("pane", words, agent),
 				words.join(" "),
-			).rejects.toThrow(/did not allow/u);
+			).rejects.toThrow(/マスターは許しませんでした/u);
 		expect(questions).toHaveLength(2);
 		expect(panes.acts).toEqual([]);
 		await service.runWords("pane", ["split", "right"], agent);
@@ -1455,16 +1463,16 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 		const before = panes.acts.length;
 		await expect(
 			service.runWords("term", ["keys", id, "<CR>"], agent),
-		).rejects.toThrow(/did not allow/u);
+		).rejects.toThrow(/マスターは許しませんでした/u);
 		await expect(
 			service.runWords("term", ["keys", id, "<C-c>"], agent),
-		).rejects.toThrow(/did not allow/u);
+		).rejects.toThrow(/マスターは許しませんでした/u);
 		await expect(
 			service.runWords("term", ["paste", id, "-"], {
 				...agent,
 				stdin: "rm -rf build\n",
 			}),
-		).rejects.toThrow(/did not allow/u);
+		).rejects.toThrow(/マスターは許しませんでした/u);
 		expect(questions).toHaveLength(3);
 		expect(questions[0]!.question.split("\n")[1]).toContain(
 			"エージェント fix-loginのもの",
@@ -1521,7 +1529,7 @@ describe("the Workspace's terminal access decides what anyone but the person wri
 		expect(questions).toEqual([]);
 		await expect(
 			service.runWords("term", ["keys", id, "<CR>"], agent),
-		).rejects.toThrow(/did not allow/u);
+		).rejects.toThrow(/マスターは許しませんでした/u);
 		expect(questions).toHaveLength(1);
 		expect(panes.acts.at(-1)).toMatch(/^type /u);
 	});
@@ -1542,10 +1550,10 @@ describe("the Workspace's terminal access decides what anyone but the person wri
 			await expect(
 				service.runWords("term", words, agent),
 				words.join(" "),
-			).rejects.toThrow(/terminal access Off/u);
+			).rejects.toThrow(/ターミナルへのアクセス Off/u);
 		await expect(
 			service.runWords("pane", ["split", "down", "--", "make"], agent),
-		).rejects.toThrow(/terminal access Off/u);
+		).rejects.toThrow(/ターミナルへのアクセス Off/u);
 		expect(questions).toEqual([]);
 		expect(panes.acts).toHaveLength(before);
 	});
@@ -1561,7 +1569,7 @@ describe("the Workspace's terminal access decides what anyone but the person wri
 		setAccess("off");
 		await expect(
 			service.runWords("term", ["keys", id, "<CR>"], agent),
-		).rejects.toThrow(/terminal access Off/u);
+		).rejects.toThrow(/ターミナルへのアクセス Off/u);
 	});
 
 	it("an allow answered after the switch to Off runs nothing", async () => {
@@ -1572,7 +1580,7 @@ describe("the Workspace's terminal access decides what anyone but the person wri
 		await settle();
 		setAccess("off");
 		await service.runWords("pane", ["answer", "q1", "once"], person);
-		await expect(pressed).rejects.toThrow(/terminal access Off/u);
+		await expect(pressed).rejects.toThrow(/ターミナルへのアクセス Off/u);
 		expect(panes.acts).toHaveLength(before);
 	});
 
@@ -1607,7 +1615,7 @@ describe("the Workspace's terminal access decides what anyone but the person wri
 		setAccess("off");
 		const listed = await service.runWords("pane", ["list"], agent);
 		expect(listed.message.split("\n")[0]).toContain(
-			"terminal access for agents: Off",
+			"エージェントのターミナルへのアクセス: Off",
 		);
 		expect((listed.data as { terminalAccess: string }).terminalAccess).toBe(
 			"off",
@@ -1632,7 +1640,9 @@ describe("term wait and term run", () => {
 				["wait", "left", "--text", "ready", "--timeout", "2"],
 				agent,
 			),
-		).rejects.toThrow(/waited 2 s and rperson01 still does not show \/ready\//);
+		).rejects.toThrow(
+			/2 秒待ちましたが、rperson01 はまだ \/ready\/ を表示していません/,
+		);
 	});
 
 	it("run answers the exit status once the pane's program ends, and closes it", async () => {
@@ -1660,7 +1670,7 @@ describe("term wait and term run", () => {
 			output: "error: x",
 			pane: null,
 		});
-		expect(ran.message).toBe("error: x\n[exit 4]");
+		expect(ran.message).toBe("error: x\n[終了 4]");
 		expect(panes.acts[0]).toBe(
 			'tab {"command":["make","check"],"cwd":"/w/sub","keep":true}',
 		);
@@ -1825,13 +1835,15 @@ describe("pane broadcast", () => {
 	it("turns the tab on screen's on and off for the person, and says which it is now", async () => {
 		const { service, panes, questions } = setup();
 		const on = await service.runWords("pane", ["broadcast", "toggle"], person);
-		expect(on.message).toMatch(/^Broadcast is on in the tab on screen/u);
+		expect(on.message).toMatch(
+			/^画面のタブ のブロードキャストをオンにしました/u,
+		);
 		const off = await service.runWords(
 			"pane",
 			["broadcast", "off", "--tab", "1"],
 			person,
 		);
-		expect(off.message).toBe("Broadcast is off in tab 1.");
+		expect(off.message).toBe("タブ 1 のブロードキャストをオフにしました。");
 		expect(panes.acts).toEqual(["broadcast screen toggle", "broadcast 1 off"]);
 		expect(questions).toEqual([]);
 	});
@@ -1840,7 +1852,7 @@ describe("pane broadcast", () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		await expect(
 			service.runWords("pane", ["broadcast", "on"], agent),
-		).rejects.toThrow(/did not allow/u);
+		).rejects.toThrow(/マスターは許しませんでした/u);
 		expect(questions).toHaveLength(1);
 		expect(panes.acts).toEqual([]);
 	});
@@ -1854,6 +1866,6 @@ describe("pane broadcast", () => {
 				(row) => row.broadcast,
 			),
 		).toEqual([true, true]);
-		expect(listed.message).toContain("t1 (on screen) (broadcast: ");
+		expect(listed.message).toContain("t1 (表示中) (ブロードキャスト: ");
 	});
 });

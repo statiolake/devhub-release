@@ -63,7 +63,7 @@ describe("selectors", () => {
       "r123",
     ])
       expect(readSelector(bad)).toMatchObject({
-        error: expect.stringContaining("names no pane"),
+        error: expect.stringContaining("はペーンを指していません"),
       });
   });
 });
@@ -138,13 +138,13 @@ describe("pane", () => {
     });
     expect(
       told("pane", "split", "right", "--kind", "editor", "--choose"),
-    ).toMatch(/one of them/);
+    ).toMatch(/どれか 1 つにしてください|どちらかにしてください/);
     expect(told("pane", "split", "right", "--choose", "vim")).toMatch(
-      /puts no terminal/,
+      /ではこの行のターミナルを置きません/,
     );
     expect(
       told("pane", "split", "right", "--kind", "editor", "--keep"),
-    ).toMatch(/puts no terminal/);
+    ).toMatch(/ではこの行のターミナルを置きません/);
     expect(typeof told("pane", "split", "right", "--kind", "chart")).toBe(
       "string",
     );
@@ -163,7 +163,6 @@ describe("pane", () => {
         "agent",
         "--profile",
         "codex",
-        "--tui",
         "--name",
         "fix",
         "--model",
@@ -172,23 +171,20 @@ describe("pane", () => {
     ).toMatchObject({
       page: {
         kind: "agent",
-        start: {
-          profile: "codex",
-          presentation: "tui",
-          name: "fix",
-          model: "m1",
-        },
+        start: { profile: "codex", name: "fix", model: "m1" },
       },
     });
-    expect(
-      told("pane", "split", "right", "--kind", "agent", "--gui", "--tui"),
-    ).toMatch(/one of them/);
+    // How it is shown is its profile's kind's (#337): no flag chooses it.
+    for (const flag of ["--gui", "--tui"])
+      expect(told("pane", "split", "right", "--kind", "agent", flag)).toMatch(
+        new RegExp(`${flag} というフラグはありません`, "u"),
+      );
     expect(told("pane", "split", "right", "--profile", "codex")).toMatch(
-      /go with --kind agent/,
+      /--kind agent と一緒に使います/,
     );
     expect(
       told("pane", "split", "right", "--choose", "--profile", "codex"),
-    ).toMatch(/go with --kind agent/);
+    ).toMatch(/--kind agent と一緒に使います/);
   });
 
   it("reads every tab form", () => {
@@ -238,7 +234,7 @@ describe("pane", () => {
     });
     expect(
       told("pane", "move", "rab12cd34", "new-tab", "--of", "rcd34ef56"),
-    ).toBe("--of goes with a side: left, right, up or down");
+    ).toBe("--of には側を付けてください: left、right、up、down");
     // Along a whole edge of another tab (a drag's drop on that tab's edge).
     expect(told("pane", "move", "rab12cd34", "left", "--tab", "2")).toEqual({
       kind: "move",
@@ -247,9 +243,9 @@ describe("pane", () => {
     });
     expect(
       told("pane", "move", "rab12cd34", "left", "--tab=2", "--of=rcd34ef56"),
-    ).toBe("--of names a pane and --tab a tab: give one");
+    ).toBe("--of はペーン、--tab はタブを指します。どちらかにしてください");
     expect(told("pane", "move", "rab12cd34", "left", "--tab", "x")).toBe(
-      "--tab: a tab's number, 1 first",
+      "--tab にはタブの番号 (1 が最初) を渡してください",
     );
   });
 
@@ -275,7 +271,7 @@ describe("pane", () => {
       pane: { kind: "self" },
       width: { kind: "step", cells: 4 },
     });
-    expect(told("pane", "resize", "self")).toMatch(/--width or --height/);
+    expect(told("pane", "resize", "self")).toMatch(/--width か --height/);
   });
 
   it("switches what a view shows: the pane and the thing by its id", () => {
@@ -294,7 +290,7 @@ describe("pane", () => {
   });
 
   it("refuses a selector that names no pane", () => {
-    expect(told("pane", "close", "%3")).toMatch(/names no pane/);
+    expect(told("pane", "close", "%3")).toMatch(/はペーンを指していません/);
   });
 
   it("reads asks and answers", () => {
@@ -353,7 +349,7 @@ describe("term", () => {
       },
     );
     expect(told("term", "capture", "self", "--screen", "--all")).toMatch(
-      /one of/,
+      /のどれか 1 つを付けてください/,
     );
   });
 
@@ -364,9 +360,9 @@ describe("term", () => {
       until: { kind: "text", pattern: "ready" },
       timeoutSeconds: 60,
     });
-    expect(told("term", "wait", "self")).toMatch(/one of/);
+    expect(told("term", "wait", "self")).toMatch(/のどれか 1 つ/);
     expect(told("term", "wait", "self", "--exit", "--idle", "2")).toMatch(
-      /one of/,
+      /のどれか 1 つを付けてください/,
     );
     expect(told("term", "wait", "self", "--text", "(")).toMatch(/--text/);
   });

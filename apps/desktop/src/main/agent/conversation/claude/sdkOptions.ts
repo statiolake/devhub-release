@@ -30,6 +30,8 @@
  * `sdkEnvironment`'s.
  */
 
+import { CLAUDE_MODES } from "../../../../model/cliDefaults.js";
+
 /** The options this argv sets; the rest (`canUseTool`, `env`, …) are the bridge's. */
 export interface SdkArgvOptions {
 	resume?: string;
@@ -77,14 +79,7 @@ const SDK_OWN: Readonly<Record<string, boolean>> = {
 const SOURCES = new Set(["user", "project", "local"]);
 
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const MODES = new Set([
-	"default",
-	"acceptEdits",
-	"bypassPermissions",
-	"plan",
-	"dontAsk",
-	"auto",
-]);
+const MODES = new Set(CLAUDE_MODES.map((mode) => mode.id));
 
 function list(value: string): string[] {
 	return value

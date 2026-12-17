@@ -47,14 +47,15 @@ import {
 } from "../../../model/escalations.js";
 import { decoyAnswer } from "../../../model/decoys.js";
 import {
-	BUG_REPORT_IS,
+	TROUBLE_IS,
 	ESCALATION_IS,
 	askHow,
-	helpColumn,
+	helpEntry,
 	type DecoyName,
 } from "../../../model/ruleCards.js";
 import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
 import type { PriorityPlace } from "../../../model/priority.js";
+import type { TaskRole } from "../../../model/tasks.js";
 import {
 	metaKeyProblem,
 	metaValueProblem,
@@ -75,10 +76,6 @@ import {
 	wordsReadOnly,
 	type PaneCommandName,
 } from "../../../model/paneCommands.js";
-import {
-	DECISION_KINDS,
-	type DecisionKind,
-} from "../../orchestrator/decisions.js";
 import {
 	CPU_PROFILE_DEFAULT_SECONDS,
 	CPU_PROFILE_MAX_SECONDS,
@@ -136,8 +133,6 @@ export type TellAttachment =
 
 export type TellCommand =
 	| { readonly verb: "help" }
-	/** `sure <confirm-id>`: the held command, confirmed (`confirmations.ts`). */
-	| { readonly verb: "sure"; readonly id: string }
 	/**
 	 * The /devhub skill's text, for an agent DevHub did not start; with
 	 * `orchestrator`, the /devhub-orchestrator skill's instead.
@@ -231,12 +226,16 @@ export type TellCommand =
 			readonly profile?: string;
 			readonly name?: string;
 			readonly prompt?: string;
-			readonly presentation?: "gui" | "tui";
 			readonly meta?: readonly AgentMetaPair[];
 			/** `--managed` / `--unmanaged`: required, refused when missing. */
 			readonly managed?: boolean;
 			/** `--task T`: bound to that task from the start. */
 			readonly task?: number;
+			/**
+			 * `--primary` / `--secondary`, with `--task` only and required
+			 * there: the task's primary member, or a secondary one.
+			 */
+			readonly role?: TaskRole;
 			/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
 			readonly model?: string;
 			/**
@@ -256,8 +255,8 @@ export type TellCommand =
 			readonly verb: "issue-assign";
 			readonly url: string;
 			/**
-			 * `--repo`: the code repository's GitHub URL. Absent: the caller's
-			 * task's repository, else the Issue's own (`tell/service.ts`).
+			 * `--repo`: the code repository's GitHub URL. Absent: `--task`'s
+			 * repository, else the Issue's own (`tell/service.ts`).
 			 */
 			readonly repo?: string;
 			/**
@@ -279,7 +278,6 @@ export type TellCommand =
 			readonly action?: string;
 			readonly prompt?: string;
 			readonly editorOnly: boolean;
-			readonly presentation?: "gui" | "tui";
 			readonly meta?: readonly AgentMetaPair[];
 			/** `--managed` / `--unmanaged`: required unless --editor-only. */
 			readonly managed?: boolean;
@@ -290,6 +288,11 @@ export type TellCommand =
 			 * item, or a new one linked to it.
 			 */
 			readonly task?: number;
+			/**
+			 * `--primary` / `--secondary`, with `--task` only and required
+			 * there: the task's primary member, or a secondary one.
+			 */
+			readonly role?: TaskRole;
 			/**
 			 * `--offline`: a failed fetch of `origin` is gone past, from the copy
 			 * on disk. Absent: a failed fetch stops the assignment.
@@ -579,36 +582,47 @@ export type TellCommand =
 	  }
 	| {
 			/**
-			 * `bug new "TITLE" [--body -] [--blocking] [--task T]`
-			 * (`docs/orchestrator.md`, "Bug reports"): DevHub is wrong — no
-			 * draft, no screening. Separate unless `--blocking`.
+			 * `trouble new "TITLE" --body - (--task T | --no-task) [--blocking]`
+			 * (`docs/orchestrator.md`, "困りごと"): DevHub is wrong — no
+			 * draft, no screening. Separate unless `--blocking`. Every
+			 * argument given: nothing is filled from the caller's context.
 			 */
-			readonly verb: "bug-new";
+			readonly verb: "trouble-new";
 			readonly title: string;
-			readonly body?: string;
+			readonly body: string;
 			readonly blocking: boolean;
-			/** The task it came from: the caller's own when absent. */
+			/** The task it came from (`--task T`); absent: `--no-task`, about no task. */
 			readonly task?: number;
 	  }
 	| {
-			/** `bug list [--task T]`: the open bug reports, a line each. */
-			readonly verb: "bug-list";
+			/** `trouble list [--task T]`: the open troubles, a line each. */
+			readonly verb: "trouble-list";
 			readonly task?: number;
 	  }
 	| {
-			/** `bug show N`: one open bug report, whole. */
-			readonly verb: "bug-show";
+			/** `trouble show N`: one open trouble, whole. */
+			readonly verb: "trouble-show";
 			readonly id: number;
 	  }
 	| {
-			/** `bug separate N [--reason R]`: a blocking report moved to a task of its own. */
-			readonly verb: "bug-separate";
+			/** `trouble separate N [--reason R]`: a blocking report moved to a task of its own. */
+			readonly verb: "trouble-separate";
 			readonly id: number;
 			readonly reason?: string;
 	  }
 	| {
-			/** `bug edit N [--title T] [--body -]`: an open report's words revised, by anyone. */
-			readonly verb: "bug-edit";
+			/**
+			 * `trouble resolve N --reason R` / `trouble pass N --reason R`: the
+			 * leader's review of an agent's report — settled without the master
+			 * (closed, the task told why), or raised to the master.
+			 */
+			readonly verb: "trouble-resolve" | "trouble-pass";
+			readonly id: number;
+			readonly reason: string;
+	  }
+	| {
+			/** `trouble edit N [--title T] [--body -]`: an open report's words revised, by anyone. */
+			readonly verb: "trouble-edit";
 			readonly id: number;
 			readonly title?: string;
 			readonly body?: string;
@@ -652,19 +666,17 @@ export type TellCommand =
 	  }
 	| {
 			/**
-			 * The screening leader turn's verdict on a member's escalation
+			 * The leader's proxy turn's verdict on a member's escalation
 			 * (`docs/orchestrator.md`, "Screening: the screener, then the leader"):
-			 * released as written, sent back, or answered by the leader
-			 * (`--text`: its words for the member).
+			 * answered by the leader for the master (`--text`: its words for the
+			 * member), or released as written.
 			 */
 			readonly verb: "escalation-screen";
 			readonly id: number;
-			readonly verdict: "release" | "send-back" | "answer";
+			readonly verdict: "release" | "answer";
 			readonly reason: string;
 			/** `answer --text T`: the leader's words for the task's member. */
 			readonly text?: string;
-			/** `answer --decision <id>`: the decision-log entry it rests on. */
-			readonly decision?: string;
 	  }
 	| {
 			readonly verb: "escalation-show";
@@ -769,17 +781,6 @@ export type TellCommand =
 			readonly order: readonly number[];
 	  }
 	| {
-			/** `decisions search <words>`: the decision log, newest first. */
-			readonly verb: "decisions-search";
-			readonly words: readonly string[];
-			readonly task?: number;
-			/** `--since 3d` (ago, ms) or a date (`at`, ms since the epoch). */
-			readonly since?: { readonly agoMs: number } | { readonly at: number };
-			readonly kind?: DecisionKind;
-			readonly limit?: number;
-	  }
-	| { readonly verb: "decisions-show"; readonly id: number }
-	| {
 			/** `orchestrator forks stop <fork-N>`: a running leader turn stopped. */
 			readonly verb: "orchestrator-forks-stop";
 			readonly key: string;
@@ -793,6 +794,8 @@ export type TellCommand =
 	| {
 			readonly verb: "task-gate-edit";
 			readonly id: number;
+			/** `--until`, given whole: the gate's new conditions (any of). */
+			readonly until?: readonly GateCondition[];
 			readonly by?: string;
 			readonly note?: string;
 			readonly expectMs?: number;
@@ -815,6 +818,14 @@ export type TellCommand =
 			readonly verb: "task-bind";
 			readonly id: number;
 			readonly agents: readonly string[];
+			/** `--primary` (one agent) or `--secondary`: required. */
+			readonly role: TaskRole;
+	  }
+	| {
+			/** `task primary T <agent>`: one of T's agents made its primary member. */
+			readonly verb: "task-primary";
+			readonly id: number;
+			readonly agent: string;
 	  }
 	| {
 			readonly verb: "task-unbind";
@@ -858,7 +869,6 @@ export type TellCommand =
 			readonly verb: "orchestrator-start";
 			/** Required: the folder it runs in (the window reads orchestrator.root). */
 			readonly root?: string;
-			readonly presentation?: "gui" | "tui";
 			/** Sent in place of the init event's message. */
 			readonly prompt?: string;
 	  }
@@ -914,886 +924,360 @@ export const MAX_SESSIONS_LIMIT = 200;
  * line's `:pane --help` shows, without the `--workspace` every line takes.
  */
 const PANE_USAGE = [
-	"pane / term (your Workspace's terminal: its panes and tabs, and what runs",
-	"             in them; every line takes --workspace <w>; a pane is its id",
-	"             (r…, from 'pane list'), focused, self, or where it is:",
-	"             left, bottom-right, whole, … or t2/right for tab 2)",
+	"pane / term (自分のワークスペースのターミナル: そのペインとタブ、その中で動くもの。どの行も",
+	"             --workspace <w> を取る。ペインは id (r…、pane list の)、focused、self、または",
+	"             場所: left、bottom-right、whole、… タブ 2 なら t2/right)",
 	...PANE_DECLARATIONS.flatMap((declaration) =>
-		(declaration.signatures ?? []).flatMap((signature) => [
-			`  ${signatureText(declaration, {
-				...signature,
-				flags: (signature.flags ?? []).filter(
-					(flag) => flag.name !== "workspace",
-				),
-			}).replace(/^:/u, "")}`,
-			`${" ".repeat(35)}${signature.title ?? declaration.title}`,
-		]),
+		(declaration.signatures ?? []).map((signature) =>
+			helpEntry(
+				`  ${signatureText(declaration, {
+					...signature,
+					flags: (signature.flags ?? []).filter(
+						(flag) => flag.name !== "workspace",
+					),
+				}).replace(/^:/u, "")}`,
+				signature.title ?? declaration.title ?? "",
+			),
+		),
 	),
 ].join("\n");
 
-const BUG_LIST_HELP = `the open bug reports, a line each (${BUG_REPORT_IS}; questions to the master are escalation list)`;
-const ESCALATION_LIST_HELP = `the pending escalations (${ESCALATION_IS}; reports that DevHub is wrong are bug list)`;
+const TROUBLE_LIST_HELP = `開いている困りごとを 1 行ずつ (${TROUBLE_IS}。マスターへの問いは escalation list)`;
+const ESCALATION_LIST_HELP = `未処理のエスカレーション (${ESCALATION_IS}。困りごとは trouble list)`;
 
-export const TELL_USAGE = `devhub --tell — ask the running DevHub to do what its window does.
+export const TELL_USAGE = `devhub --tell — 動いている DevHub に、ウィンドウでできることを頼む。
 
 usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
 
-  --json       print the answer as JSON (for scripts and agents) instead of text
-  --as <name>  for a caller DevHub did not start (Claude Desktop, a script):
-               the name it is known by - what it has read for 'agent wait
-               --any', and who answered in 'answered via devhub CLI by
-               <name>'. Without it every such caller is one, "external".
-               Refused inside DevHub, where the caller is its agent
-  --help, -h   this text, wherever it stands before a --
-  --           every word after it is text, whatever it looks like (a
-               message starting with -); before it an option no command
-               takes is refused, never read as text
+${helpEntry("  --json", "答えをテキストではなく JSON で出す (スクリプトとエージェント向け)")}
+${helpEntry("  --as <name>", 'DevHub が起動していない呼び出し元 (Claude Desktop、スクリプト) の名前。agent wait --any で何を読んだかと、「devhub CLI で <name> が回答」の回答者はこの名前で記録する。付けなければそうした呼び出し元はすべて 1 つの "external"。DevHub の中では断る (呼び出し元はそのエージェント)')}
+${helpEntry("  --help, -h", "この説明 (-- より前ならどこに置いてもよい)")}
+${helpEntry("  --", "これより後の語はすべて文として読む (- で始まるメッセージなど)。これより前で、どのコマンドも取らないオプションは文として読まずに断る")}
 
-  skill                            the /devhub skill (SKILL.md) for this
-                                   DevHub's devhub command: an agent DevHub
-                                   did not start (Claude Desktop, another
-                                   tool) can read this to learn the CLI
-  skill --orchestrator             the /devhub-orchestrator skill (SKILL.md)
-                                   DevHub gives the orchestrator agent only:
-                                   how to write the team's skill
-                                   (domain knowledge only) (for an
-                                   orchestrator DevHub did not start)
-  skill --config                   the /devhub-config skill (SKILL.md): every
-                                   settings.toml key, those refused by
-                                   name, and how to check an edit
-  skill --member | --terminal | --browser
-                                   the on-demand skills beside /devhub: a
-                                   member's work (escalations, completion
-                                   reports), your terminal's panes (pane,
-                                   term), DevHub's browser
-  settings check [--file PATH [--as NAME] | --workspace W]
-                                   read DevHub's settings.toml and the
-                                   settings tree's file beside it as DevHub
-                                   reads them (and W's own files of the
-                                   tree; or PATH alone, read on DevHub's
-                                   machine, as the file its name or NAME
-                                   says, e.g. --as settings.toml): OK, or what would
-                                   be refused (code, key, line) and what
-                                   would not be taken. Exits non-zero when
-                                   anything would be refused or not taken
+${helpEntry("  skill", "この DevHub の devhub コマンドの /devhub スキル (SKILL.md)。DevHub が起動していないエージェント (Claude Desktop、ほかのツール) はこれで CLI を学べる")}
+${helpEntry("  skill --orchestrator", "DevHub がリーダーにだけ渡す /devhub-orchestrator スキル (SKILL.md): チームのスキル (領域の知識だけ) の書き方 (DevHub が起動していないリーダー向け)")}
+${helpEntry("  skill --config", "/devhub-config スキル (SKILL.md): settings.toml のすべてのキー、名前で断るキー、編集の確かめ方")}
+${helpEntry("  skill --member | --terminal | --browser", "/devhub の隣の、必要なときに読むスキル: メンバーの仕事 (エスカレーション、完了の報告)、自分のターミナルのペイン (pane、term)、DevHub のブラウザ")}
+${helpEntry("  settings check [--file PATH [--as NAME] | --workspace W]", "DevHub の settings.toml と、その隣の設定ツリーのファイル (と W 自身のツリーのファイル) を DevHub と同じに読む。PATH だけなら、DevHub のマシンでそのファイルを、名前か NAME の示すファイル (例: --as settings.toml) として読む。OK か、断られるもの (コード、キー、行) と取り込まれないものを言う。断られる・取り込まれないものがあれば 0 以外で終わる")}
 
-Commands that start or create something take every choice as an argument:
-the flags marked (required) have no default, so what you get never depends
-on the person's settings or on which item is listed first. Run 'profile list'
-and 'issue actions' for the values. A call missing one changes nothing and
-says which flags, and their values.
+何かを始めたり作ったりするコマンドは、選ぶことをすべて引数で受け取る。必須のフラグには
+既定がないので、結果はマスターの設定や一覧の先頭に左右されない。値は profile list と
+issue actions で見る。足りない呼び出しは何も変えず、足りないフラグとその値を言う。
 
 workspaces
-  workspace list                   list open workspaces: id, name, path,
-                                   machine, branch, worktree, Issue, pull
-                                   request, unresolved review conversations,
-                                   CI (--json: the row tooltip's facts under
-                                   "github", null when unknown, and fetchedAt)
-  workspace show <w>               one workspace in detail: branch, worktree,
-                                   Issue (number, title, state, url, its
-                                   Projects lanes), pull request (draft,
-                                   review decision), unresolved
-                                   conversations, CI counts, and as of when
-  workspace open <path> [--worktree <branch> [--worktree-name <folder>]]
-                                   open a folder as a workspace (Cmd+Q f);
-                                   with --worktree, open (making it if needed)
-                                   the worktree of <branch> in the clone at
-                                   <path>: a branch that is nowhere yet is
-                                   started from origin's default. One that
-                                   names an Issue (feature/123-x) goes in
-                                   the Issue's folder, <repo>_123; one that
-                                   names none (investigate-api-500s: work
-                                   with no Issue yet) in <repo>_<branch>.
-                                   --worktree-name puts it in the folder
-                                   <folder> beside the clone, exactly, and
-                                   is required from the orchestrator's side
-                                   (the orchestrator, a fork, a managed
-                                   agent): nothing is derived there.
-                                   Without --worktree, <path> itself:
-                                   nothing here reads a setting. An open
-                                   workspace's id for <path> is its folder
-                                   on its own machine (an SSH workspace's
-                                   on its host, git run there)
-  workspace manage <w>             put a workspace under the orchestrator's
-                                   management (the Sidebar draws it under the
-                                   Orchestrator row). A folder the
-                                   orchestrator opens for its work, and one an
-                                   agent is put under management in, is
-                                   managed already
-  workspace close <w> [--worktree keep|remove] [--agents stop]
-                      [--terminals close] [--discard-unsaved]
-                                   Close Workspace, as the window does. Each
-                                   question its sheets would ask is a flag,
-                                   required when it applies: --worktree for a
-                                   worktree workspace (remove deletes the
-                                   folder), --agents stop for busy agents,
-                                   --terminals close for running terminals,
-                                   --discard-unsaved for unsaved editors
-                                   (named). Missing one: nothing is closed,
-                                   and the open ones are listed. Not Scratch,
-                                   not the orchestrator's, not your own
-                                   workspace. If it was selected,
-                                   the window selects the next row, as when a
-                                   person closes it; nothing else moves
+${helpEntry("  workspace list", '開いているワークスペースの一覧: id、名前、パス、マシン、ブランチ、worktree、Issue、pull request、未解決のレビューの会話、CI (--json: 行のツールチップの事実を "github" の下に (分からなければ null) と fetchedAt)')}
+${helpEntry("  workspace show <w>", "1 つのワークスペースの詳細: ブランチ、worktree、Issue (番号、題、状態、url、Projects のレーン)、pull request (draft、レビューの判定)、未解決の会話、CI の件数、いつの時点か")}
+${helpEntry(
+	"  workspace open <path> [--worktree <branch> [--worktree-name <folder>]]",
+	"フォルダをワークスペースとして開く (Cmd+Q f)。--worktree なら、<path> のクローンの <branch> の worktree を (なければ作って) 開く。どこにもないブランチは origin の既定から始める。Issue を示すブランチ (feature/123-x) は Issue のフォルダ <repo>_123 に、示さないブランチ (investigate-api-500s: まだ Issue のない作業) は <repo>_<branch> に置く。--worktree-name はクローンの隣のフォルダ <folder> にそのまま置き、リーダーの側 (リーダー、fork、管理下のエージェント) からは必須 (そこでは何も導かない)。--worktree なしなら <path> そのもの。ここでは設定を読まない。開いているワークスペースの id を <path> に渡すと、そのマシン上のフォルダ (SSH ワークスペースならホスト上、git もそこで動く)",
+)}
+${helpEntry("  workspace manage <w>", "ワークスペースを Orchestrator の管理下に置く (Sidebar で Orchestrator 行の下に出る)。リーダーが作業のために開くフォルダと、エージェントを管理下に置いたフォルダは、もう管理下")}
+${helpEntry(
+	`  workspace close <w> [--worktree keep|remove] [--agents stop]
+                      [--terminals close] [--discard-unsaved]`,
+	"ウィンドウと同じにワークスペースを閉じる。シートが聞くことはそれぞれフラグで、当てはまるときは必須: worktree のワークスペースなら --worktree (remove はフォルダを消す)、動いているエージェントがあれば --agents stop、動いているターミナルがあれば --terminals close、保存していないエディタがあれば --discard-unsaved (名前を出す)。足りなければ何も閉じず、要るものを並べる。Scratch、リーダーのもの、自分のワークスペースは閉じられない。選択中なら、手で閉じたときと同じく次の行を選ぶ。ほかは何も動かない",
+)}
 
 agents
-  profile list                     the agent profiles, as the agent picker
-                                   offers them: id, name, kind, the modes it
-                                   has (--gui/--tui), the window's default
-                                   one, and whether it can start here (and
-                                   why not); under it what its plan has left
-                                   (each window's share and reset, as 'usage'
-                                   last read it) and why it cannot start a
-                                   session now, whether a member may run on
-                                   it now (and why not: bare, no GUI, at its
-                                   limit), then its description (what it is
-                                   good and bad at). The orchestrator's side
-                                   chooses each member's profile from these
-                                   two, at every start
-  agent list [--workspace <w>] [--meta KEY=VALUE]...
-                                   list agents: id, name, kind, status (and
-                                   for how long), unread entries, open
-                                   requests, context, activity, metadata;
-                                   --json has each one's full 'agent show'
-                                   as state. --meta keeps only the agents
-                                   carrying every pair given
-  agent show <a>                   one agent in detail: kind, profile, model,
-                                   workspace, status and since when, turn,
-                                   last activity, open questions and
-                                   permission prompts, entries you have not
-                                   read and the cursor, context use, prompt
-                                   cache, why it stopped or broke, whether
-                                   it is managed, and how it stands against
-                                   the invariant (its task, and the clause
-                                   it or its task fails); its whole state:
-                                   'status <a>'
-  agent new --workspace <w> --profile <p> --gui|--tui
-            --managed|--unmanaged
-            [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]... [--task <t>]
+${helpEntry("  profile list", "エージェントのプロファイルを、エージェントの選択と同じに: id、名前、種類、GUI か TUI か (種類で決まる: custom だけが TUI)、ここで始められるか (と、なぜ無理か)。その下にプランの残り (usage が最後に読んだ、窓ごとの割合とリセット) といまセッションを始められない理由、いまメンバーを動かせるか (と、なぜ無理か: bare、GUI なし、上限)、説明 (得手不得手)。リーダーの側は、始めるたびにこの 2 つでメンバーのプロファイルを選ぶ")}
+${helpEntry(
+	"  agent list [--workspace <w>] [--meta KEY=VALUE]...",
+	"エージェントの一覧: id、名前、種類、状態 (とその長さ)、未読の項目、開いている依頼、コンテキスト、活動、メタデータ。--json は各エージェントの agent show の全体を state に持つ。--meta は与えたすべての組を持つエージェントだけ残す",
+)}
+${helpEntry("  agent show <a>", "1 体の詳細: 種類、プロファイル、モデル、ワークスペース、状態といつからか、番、最後の活動、開いている質問と許可の確認、未読の項目と cursor、コンテキストの使用量、プロンプトのキャッシュ、止まった・壊れた理由、管理下か、不変条件に対してどうか (タスクと、それかタスクが満たさない条項)。状態の全体は status <a>")}
+${helpEntry(
+	`  agent new --workspace <w> --profile <p> --managed|--unmanaged
+            [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+            [--task <t> --primary|--secondary]
             [--model haiku|sonnet|opus|<id>]
-            [--branch <b> --worktree-name <folder>]
-                                   start an agent (Cmd+Q c) and, with
-                                   --prompt, tell it something once it is up
-                                   (without: an idle agent). --managed puts
-                                   it under the orchestrator's management
-                                   (its state is the orchestrator's to keep
-                                   settled); --unmanaged leaves it out, as
-                                   the window's New Agent does — from the
-                                   person's own terminal only: asked from
-                                   the orchestrator's side (it, a fork, a
-                                   managed agent) the agent is managed and
-                                   --unmanaged is refused, and it is GUI
-                                   only: --tui, or a profile with no GUI, is
-                                   refused there (and for issue assign and
-                                   DevHub's queued starts; agent resume goes
-                                   on in the GUI). --task binds
-                                   it to that task from the start, and
-                                   takes --managed: --unmanaged --task is
-                                   refused (an agent on a task is the
-                                   orchestrator's).
-                                   --profile is always named: from the
-                                   orchestrator's side (agent new, issue
-                                   assign) the starter chooses it each time
-                                   by what each profile is good at and what
-                                   its plan has left ('profile list'); one
-                                   that is bare, has no GUI or is at its
-                                   limit now is refused, as is a start
-                                   without it, with the profiles a member
-                                   may run on now.
-                                   From the orchestrator's side: a task
-                                   that links an Issue is refused here (use
-                                   issue assign <url> --task T --name <n>,
-                                   which binds a member and makes its worktree), --name is
-                                   required, and a clone's main checkout as
-                                   --workspace is replaced by a worktree of
-                                   --branch in the folder --worktree-name
-                                   beside the clone (both required there,
-                                   refused in any other Workspace; DevHub
-                                   names nothing itself). The person may
-                                   give both for a main checkout too.
-                                   <w> may be the path of a folder that is
-                                   not open: a clone's main checkout takes
-                                   --branch and --worktree-name the same way
-                                   (the worktree is made and opened, not the
-                                   clone); any other folder is opened as a
-                                   workspace, unselected and unfocused, and
-                                   the agent starts there. The answer says
-                                   what was opened. The person is asked to
-                                   trust a folder at the start, as always.
-                                   --model runs it on that model in place of
-                                   any --model in the profile's arguments
-                                   (Claude profiles only; an alias or a full
-                                   id, passed through); kept across restarts
-                                   and resumes, shown in 'agent list'
-  agent manage <a>                 put an agent under the orchestrator's
-                                   management (kept across restarts and
-                                   resumes; shown in 'agent list', 'agent show'
-                                   and the row); a GUI agent only: a terminal
-                                   is refused
-  agent rename <a> <name>          the row menu's Rename...: the name the
-  agent rename <a> --clear         Sidebar, the pane and the resume lists
-                                   show (--clear: back to DevHub's label)
-  agent meta <a>                   an agent's own KEY=VALUE metadata (yours
-  agent meta <a> set <key> <value> or other agents': role=reviewer,
-  agent meta <a> unset <key>       parent=<id>, ...); kept across restarts,
-                                   shown in the row's tooltip. A key is a
-                                   letter then up to 31 of [A-Za-z0-9_.-]; a
-                                   value is one line of up to 256 characters
-  agent read <a> [--last <n>] [--since <cursor>] [--full]
-                                   the transcript of a GUI agent, as text;
-                                   prints a cursor to pass as --since. A long
-                                   entry is clipped (2,000 characters; a
-                                   tool's output left out) and says so, with
-                                   its length and the --entry to read it
-                                   whole; --full clips nothing (--json: the
-                                   whole text; otherwise truncated and length)
-  agent read <a> --entry <id>      one entry, whole. Moves no cursor: what
-                                   'agent wait --any' owes you is unchanged
-  agent send <a> <text>|-          say something to an agent; queued while
-                                   it is busy, like the composer does
-  agent interrupt <a>              stop the agent's current turn
-  agent requests <a>               the questions and permission prompts it
-                                   is waiting on, with ids and numbered
-                                   choices
-  agent answer <a> <request> [--option <n>]... [--text <t>]
-                                   answer an AskUserQuestion-style question;
-                                   a permission prompt: the leader passes on
-                                   the person's answer to the escalation
-                                   DevHub raised for it (one --option, and
-                                   --text where the choice takes a reason)
-  agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
-                           [--q <question> ...]...
-                                   answer a request of several questions in
-                                   one call: --q names each (its index in
-                                   'agent requests', its id or its header),
-                                   then its options (numbered within it;
-                                   several for a multi-select one) and/or
-                                   its own words (--text, where it takes
-                                   Other). Every question must be answered
-  agent forward <a> <request> [--note <why>]
-                                   the leader raises a managed member's
-                                   question to the master as an escalation
-                                   on its task (only what only the master
-                                   can decide); their answer comes back to
-                                   the leader, which answers the question
-  agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
-                                   return when the agent is idle, waiting on
-                                   somebody, or either (default: any)
-  agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
-                                   return as soon as one GUI agent has news
-                                   for you: idle with entries you have not
-                                   read, or a request you have not seen;
-                                   prints which, why, and the --since to read
-                                   from. Without <a>: every GUI agent but you.
-                                   What you have not read stays news until
-                                   'agent read' (or 'agent requests', for a
-                                   request), so nothing between two waits is
-                                   missed
-  agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
-                                   return once every one is in the state
-  agent stop <a>                   Stop Agent, as its row does; the window's
-                                   question is not asked (this is the
-                                   decision): a busy agent's turn stops with
-                                   it, and its terminal moves to the editor
-  agent restart <a> [--profile <p>]
-                                   Restart Session, as the row menu does
-                                   (an agent cannot stop or restart itself).
-                                   --profile switches it to another profile
-                                   of its CLI (profile list): the same
-                                   session goes on from <p>, the agent and
-                                   its pane kept; a busy agent's turn stops
-                                   with it, as agent stop's does. Another
-                                   CLI's profile is refused: that is a new
-                                   agent. A task's agent that is closed is
-                                   resumed under <p> (agent resume).
-  session list [--workspace <w> | --all] [--profile <p>]
-           [--limit <n>] [--meta KEY=VALUE]...
-                                   earlier Claude/Codex sessions to resume, as
-                                   the agent picker lists them: id, profile,
-                                   when, title or agent name, branch or
-                                   worktree, the folder it resumes in and
-                                   whether a workspace has it open, the agent
-                                   running it now, and the metadata of the
-                                   agent that ran it, kept after it is
-                                   stopped or closed (default: your
-                                   workspace, 20). <w> may also be the path
-                                   of a folder that is not open (see <w>
-                                   below); --all: every folder's on
-                                   this machine, newest first (each CLI's
-                                   newest 50 are read). --meta keeps only the
-                                   sessions carrying every pair
-  session meta <session> [--workspace <w>] [--profile <p>]
-               [set <key> <value> | unset <key>]
-                                   a stopped session's metadata, as 'agent
-                                   meta' (the same keys and values); a
-                                   session an agent runs is that agent's.
-                                   Kept for the 500 most recently changed
-                                   sessions, 180 days each
-  agent resume <session> [--workspace <w>] [--profile <p>]
+            [--branch <b> --worktree-name <folder>]`,
+	"エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウィンドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。--task には --primary か --secondary が必須: --primary は主担当 (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は横に付ける (副担当: 並行の検証役など)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、得手不得手とプランの残り (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T --name <n> を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る",
+)}
+${helpEntry("  agent manage <a>", "エージェントを Orchestrator の管理下に置く (再起動・再開をまたいで残る。agent list、agent show、行に出る)。GUI エージェントだけ: ターミナルは断る")}
+${helpEntry(
+	`  agent rename <a> <name>
+  agent rename <a> --clear`,
+	"行のメニューの Rename...: Sidebar、ペイン、再開の一覧に出る名前 (--clear: DevHub の表示名に戻す)",
+)}
+${helpEntry(
+	`  agent meta <a>
+  agent meta <a> set <key> <value>
+  agent meta <a> unset <key>`,
+	"エージェント自身の KEY=VALUE のメタデータ (自分のものもほかのものも: role=reviewer、parent=<id>、…)。再起動をまたいで残り、行のツールチップに出る。キーは英字 1 つに [A-Za-z0-9_.-] が 31 個まで、値は 256 文字までの 1 行",
+)}
+${helpEntry(
+	"  agent read <a> [--last <n>] [--since <cursor>] [--full]",
+	"GUI エージェントの記録をテキストで。--since に渡す cursor を出す。長い項目は 2,000 文字で切り (ツールの出力は省く)、そう言って長さと全体を読む --entry を添える。--full は何も切らない (--json: 全文。それ以外は truncated と length)",
+)}
+${helpEntry("  agent read <a> --entry <id>", "1 つの項目の全体。cursor は動かさない (agent wait --any の未読は変わらない)")}
+${helpEntry("  agent send <a> <text>|-", "エージェントに話す。忙しい間はコンポーザーと同じに並べる")}
+${helpEntry("  agent interrupt <a>", "エージェントのいまの番を止める")}
+${helpEntry("  agent requests <a>", "エージェントが待っている質問と許可の確認を、id と番号つきの選択肢で")}
+${helpEntry(
+	"  agent answer <a> <request> [--option <n>]... [--text <t>]",
+	"AskUserQuestion 型の質問に答える。許可の確認は、DevHub が上げたエスカレーションへのマスターの答えをリーダーが渡す (--option を 1 つ、理由を取る選択肢には --text)",
+)}
+${helpEntry(
+	`  agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
+                           [--q <question> ...]...`,
+	"複数の質問のある依頼に 1 回で答える: --q で各質問を指し (agent requests の番号、id、見出し)、その選択肢 (質問ごとの番号。multi-select なら複数) と自分の言葉 (--text、Other を取るとき) を続ける。すべての質問に答える",
+)}
+${helpEntry(
+	"  agent forward <a> <request> [--note <why>]",
+	"リーダーが管理下のメンバーの質問を、そのタスクのエスカレーションとしてマスターに上げる (マスターにしか決められないことだけ)。答えはリーダーに戻り、リーダーが質問に答える",
+)}
+${helpEntry(
+	"  agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]",
+	"エージェントが待機・誰か待ち・そのどちらか (既定: any) になったら戻る",
+)}
+${helpEntry(
+	"  agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]",
+	"GUI エージェントのどれかに知らせが出たらすぐ戻る: 未読の項目を持って待機しているか、まだ見ていない依頼がある。どれが、なぜかと、読み始める --since を出す。<a> なしなら自分以外のすべての GUI エージェント。未読は agent read (依頼なら agent requests) まで知らせのままなので、2 回の待ちの間のものも逃さない",
+)}
+${helpEntry(
+	"  agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]",
+	"すべてがその状態になったら戻る",
+)}
+${helpEntry("  agent stop <a>", "行と同じに Stop Agent。ウィンドウの確認は聞かない (これが答え): 忙しいエージェントの番も止まり、ターミナルはエディタに移る")}
+${helpEntry(
+	"  agent restart <a> [--profile <p>]",
+	"行のメニューと同じに Restart Session (エージェントは自分を止めたり再起動したりできない)。--profile なしは同じプロファイルのまま。--profile は同じ CLI の別のプロファイルに切り替える (profile list): 同じセッションを <p> で続け、エージェントとペインは残る。CLI は <p> の環境変数・シークレット・アカウントで起動し直し、モデルは <p> のもの (<p> の --model、なければ既定) で、前に --model で選んだモデルは引き継がない。答えは会話を引き継いだか (引き継げない CLI ではそう言う) とモデルを言う。忙しければ agent stop と同じく番も止まる。別の CLI のプロファイルは断る (それは新しいエージェント)。止めたタスクのエージェントは <p> と <p> のモデルで再開する (agent resume)",
+)}
+${helpEntry(
+	`  session list [--workspace <w> | --all] [--profile <p>]
+           [--limit <n>] [--meta KEY=VALUE]...`,
+	"再開できる以前の Claude/Codex のセッションを、エージェントの選択と同じに: id、プロファイル、いつ、題かエージェント名、ブランチか worktree、再開するフォルダとそれを開いているワークスペース、いま動かしているエージェント、動かしたエージェントのメタデータ (停止・終了後も残る) (既定: 自分のワークスペース、20 件)。<w> は開いていないフォルダのパスでもよい (下の <w>)。--all: このマシンのすべてのフォルダのものを新しい順に (各 CLI の最新 50 件を読む)。--meta は与えたすべての組を持つセッションだけ残す",
+)}
+${helpEntry(
+	`  session meta <session> [--workspace <w>] [--profile <p>]
+               [set <key> <value> | unset <key>]`,
+	"止まったセッションのメタデータ (agent meta と同じキーと値)。エージェントが動かしているセッションは、そのエージェントのもの。最近変えた 500 セッションまで、それぞれ 180 日残る",
+)}
+${helpEntry(
+	`  agent resume <session> [--workspace <w>] [--profile <p>]
                [--name <n>] [--prompt <text>|-] [--model <m>]
   agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
-               [--workspace <clone>]
-                                   bring back the latest agent bound to a
-                                   task (%12) or a task's stopped agent
-                                   by its id or name, on its latest session,
-                                   in its folder (an SSH host's too), with
-                                   its name, metadata and management, bound
-                                   to the task again; --prompt is its first
-                                   message. --profile: it goes on under that
-                                   profile, not the one it ran as; refused by
-                                   name when unknown, and when it runs another
-                                   CLI than the session's (Claude <-> Codex).
-                                   Refused, saying so, when no agent worked
-                                   on it or the session cannot be resumed
-                                   (start a new agent then). One open now
-                                   is not resumed: agent restart --profile
-                                   switches its profile in place; to change
-                                   its model, agent stop it first. One open
-                                   but broken (its CLI exited, its Stop
-                                   failed) is stopped, and the session
-                                   started afresh. Whether the CLI keeps
-                                   the session is asked by its id. Its folder
-                                   gone, its worktree is made again from
-                                   the clone DevHub finds, or the one
-                                   --workspace names.
-                                   The session form: go on with one in a new
-                                   GUI agent, as the picker does. Where it opens is the
-                                   session's own: its folder, or its
-                                   worktree (opened, or checked out again);
-                                   a folder that is not open is opened as a
-                                   workspace, unselected and unfocused.
-                                   --workspace is where it is looked up: a
-                                   workspace, or the path of a folder that
-                                   is not open (default: yours, then every
-                                   folder's as 'session list --all' lists them;
-                                   a fact of where you run, not a setting).
-                                   A session not there whose folder is gone
-                                   is looked up everywhere, its worktree
-                                   made again from that clone.
-                                   When more than one folder could take it,
-                                   nothing is opened and they are listed:
-                                   give --workspace <path>. --profile is required only
-                                   when two profiles run the session's CLI.
-                                   Always GUI: there is no --tui here. The
-                                   new agent gets the session's metadata and
-                                   given name back (--name: yours instead).
-                                   Either form goes on on the model the
-                                   session ran on; --model: that one instead
-                                   (a stronger one, when a cheaper one fails)
+               [--workspace <clone>]`,
+	"タスク (%12) に付いた最新のエージェント、またはタスクの止まったエージェントを id か名前で、最新のセッション・そのフォルダ (SSH ホストでも)・名前・メタデータ・管理のまま戻し、またタスクに付ける。--prompt は最初のメッセージ。--profile: 動いていたものではなくそのプロファイルで、そのプロファイルのモデル (その --model、なければ既定) で続ける。セッションが動いていたモデルは引き継がず、答えがそう言う (知らない名前と、セッションと別の CLI (Claude <-> Codex) は断る)。作業したエージェントがない・セッションを再開できないときは、そう言って断る (そのときは新しいエージェントを始める)。いま開いているものは再開しない: agent restart --profile でその場でプロファイルを切り替え、モデルを替えるなら先に agent stop。開いているが壊れているもの (CLI が終わった、停止に失敗した) は止めてセッションを始め直す。CLI がセッションを持っているかは id で聞く。フォルダがなければ、DevHub が見つけたクローン (か --workspace のもの) から worktree を作り直す。セッションの形: そのセッションを新しい GUI エージェントで続ける (選択と同じ)。開く場所はセッションのもの: そのフォルダか worktree (開くか、チェックアウトし直す)。開いていないフォルダは選択もフォーカスもせずにワークスペースとして開く。--workspace は探す場所: ワークスペースか、開いていないフォルダのパス (既定: 自分のもの、次に session list --all と同じにすべてのフォルダのもの。設定ではなく、どこで動いているかで決まる)。そこになくフォルダもないセッションはどこでも探し、そのクローンから worktree を作り直す。取れるフォルダが複数あれば何も開かずに並べるので、--workspace <path> を付ける。--profile が要るのは、セッションの CLI を動かすプロファイルが 2 つあるときだけ。いつも GUI で続ける。新しいエージェントはセッションのメタデータと付けた名前を取り戻す (--name: その名前)。どちらの形も、--profile がなければセッションのモデルで続ける。--model: そのモデルで (安いものが失敗したら強いものへ)",
+)}
 
-group chat (docs/group-chat.md: a Workspace's GUI agents and the person in
-one conversation; the person adds agents on its グループ tab)
-  group ask <handle> [<handle>...]
-                                   during your own group turn, hand the
-                                   floor to these members: each speaks after
-                                   your turn ends, in the order named, while
-                                   the round's budget lasts (past it, held
-                                   for the person). Answers at once: queued
-                                   (and the budget left), already due, or
-                                   held. Your turn's final text is what they
-                                   read; the command takes no text. Refused
-                                   outside your group turn, for yourself and
-                                   for a handle that is no member
-  group show [<w>]                 a workspace's group (default: yours): its
-                                   members and handles, who answers now,
-                                   who is due, the held 指名, the budget
-                                   left, and the log (--json: all of it)
+group chat (docs/group-chat.md: ワークスペースの GUI エージェントとマスターの 1 つの会話。
+エージェントはマスターがグループのタブで加える)
+${helpEntry(
+	`  group ask <handle> [<handle>...]`,
+	"自分のグループの番の間に、発言をこのメンバーたちに渡す: 自分の番が終わったあと、名指した順に、この回の予算が続く限り話す (越えればマスターのために保留)。すぐ答える: 並べた (と残りの予算)、もう予定にある、保留。読まれるのは自分の番の最後の文で、コマンドは文を取らない。自分のグループの番の外、自分自身、メンバーでない handle は断る",
+)}
+${helpEntry("  group show [<w>]", "ワークスペースのグループ (既定: 自分のもの): メンバーと handle、いま答える者、予定の者、保留の指名、残りの予算、記録 (--json: すべて)")}
 
 issues
-  issue actions                    the Issue actions Assign Issue offers: id,
-                                   label and its wording
-  issue assign <url> --branch <name>|--root [--worktree-name <folder>]
-               --profile <p> --gui|--tui --action <id>|none
+${helpEntry("  issue actions", "Assign Issue が出す Issue のアクション: id、ラベル、文面")}
+${helpEntry(
+	`  issue assign <url> --branch <name>|--root [--worktree-name <folder>]
+               --profile <p> --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
-               [--task <t>] [--offline] [--model <m>] (all but [] required)
+               [--task <t> --primary|--secondary] [--offline] [--model <m>]
+               ([] 以外は必須)
   issue assign <url> --branch <name>|--root --editor-only
-               [--repo <github-url>] [--workspace <w>] [--offline]
-                                   hand an Issue or pull request to a new
-                                   agent (Cmd+Q i): in a clone of the code
-                                   repository, in a worktree of --branch
-                                   (made if need be; for a pull request, its
-                                   own branch), or with --root in the clone
-                                   itself (--branch too: switched to it;
-                                   alone: as it is). The code repository is
-                                   --repo (https://github.com/OWNER/NAME),
-                                   else --task's (or your task's) Workspace's
-                                   repository, else the Issue's own. Its
-                                   clone is the one already open as a
-                                   Workspace (this machine or an SSH host
-                                   alike); with none open, the one on this
-                                   machine, else one on an SSH host.
-                                   Several, or none, is refused with each
-                                   clone and the Workspace open on it.
-                                   --workspace <w>
-                                   names the open Workspace whose clone to
-                                   use (on any machine); it must be in the
-                                   code repository.
-                                   --action is required: one of 'issue
-                                   actions' (issue_assignment: read the
-                                   Issue and implement it), whose wording
-                                   is sent as the agent's first message (no
-                                   review sheet); none tells it nothing.
-                                   --managed / --unmanaged and --model as
-                                   'agent new'. --worktree-name puts the
-                                   worktree in the folder <folder> beside
-                                   the clone, exactly (without it: <repo>_<N>
-                                   from the Issue). Managed starts require
-                                   --branch, --worktree-name (with a worktree),
-                                   --name, and --task. The task given must
-                                   be the item's: its Issue (task new
-                                   --issue), or one of that Issue's pull
-                                   requests. Unmanaged starts can use
-                                   DevHub's labels.
-                                   The agent's meta issue=<URL> names the item. When the code repository is another
-                                   than the Issue's (a tracker's Issue), the
-                                   agent is told the PR goes in the code
-                                   repository and references owner/repo#n.
-                                   --editor-only opens the editor and
-                                   starts no agent. --name gives the agent
-                                   its name from the start, as 'agent new
-                                   --name' (default: DevHub's label).
-                                   With --branch, origin is fetched once,
-                                   first, before the branch is looked for or
-                                   started; a failed fetch stops with git's
-                                   reason, unless --offline: then the copy on
-                                   this machine is used, and the answer says so
+               [--repo <github-url>] [--workspace <w>] [--offline]`,
+	"Issue か pull request を新しいエージェントに渡す (Cmd+Q i): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ)、または --root でクローンそのもので (--branch もあればそれに切り替え、なければそのまま)。コードのリポジトリは --repo (https://github.com/OWNER/NAME)、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (issue_assignment: Issue を読んで実装する) で、その文面を最初のメッセージとして送る (レビューのシートなし)。none は何も伝えない。--managed / --unmanaged、--primary / --secondary、--model は agent new と同じ。--worktree-name は worktree をクローンの隣のフォルダ <folder> にそのまま置く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う",
+)}
 
 ${BROWSER_USAGE}
 
 ${PANE_USAGE}
 
 app
-  usage                            each CLI's plan limits, as the Sidebar
-                                   shows them: per window (5-hour, 7-day, ...)
-                                   the percent used and when it resets, or
-                                   no plan limits; when DevHub last read them
-                                   and why it could not since. Never reads
-                                   them itself: the latest known, with its
-                                   age (--json: a stable schema, nulls for
-                                   what is not known)
-  usage --by agent|task|workspace|role|model [--since <when>]
-        [--until <when>] [--cache raw|weighted]
-                                   who used how many tokens, from the
-                                   agents' transcripts (subagents within
-                                   their agent; every request once): input,
-                                   cache read, cache write, output, total
-                                   (raw), or input weighted by price, hit
-                                   rate and the cost estimated at API list
-                                   price, which a plan is not billed
-                                   (weighted). --since: window (Claude's
-                                   5-hour window, the default), today, week
-                                   (its weekly window), 7d, 90m/12h/3d, or a
-                                   date[Thh:mm]. --json: the whole report
-  secrets set <name>               keep the secret piped in (an API key) in
-                                   DevHub's secret store: the Keychain on
-                                   macOS, a 0600 file elsewhere. Read from
-                                   stdin only, never the command line, and
-                                   never printed: devhub --tell secrets set
-                                   anthropic-api-key < key.txt
-  secrets list                     the names in the store, never a value
-  file-sending [ask|agent] [--workspace <w>]
-                                   the person only: whether a file an Agent
-                                   names for a page in the workspace's
-                                   browser is sent as you approve each time
-                                   (ask, 送る前に確かめる: the default at
-                                   every start) or as the Agent says, from
-                                   inside the workspace's folder only
-                                   (agent, 確かめずに送る); no word says it
-  terminal-access [full|text|off] [--workspace <w>]
-                                   the person only: what Agents may do with
-                                   the workspace's terminals — type and run
-                                   (full, Full access), type text and ask
-                                   you before anything runs (text, Text
-                                   only: the default unless [terminal]
-                                   agent_access says), or write nothing
-                                   (off); for this run. No word says it
-  secrets delete <name>            take one out of the store
-  extensions list                  the installed extensions: version, state,
-                                   enabled, problems
-  extensions update                as list, checking each for a newer version
-  extensions forget <owner/repo>   the person only: drop an extension's
-                                   approval and pinned bytes (the next
-                                   install asks again)
-  command list                     list the command line's commands
-  run <command-id>                 run one of them, exactly as the command line
-                                   does - only those that move nothing in
-                                   the window (refresh_repositories,
-                                   mark_agent_unread); one that would ask or
-                                   go somewhere is refused, naming the --tell
-                                   command to use instead
-  focus <agent|workspace|orchestrator>
-                                   select it in DevHub ('orchestrator': the
-                                   Orchestrator screen)
-  debug keys                       the last keys typed and where each went
-                                   (the page, the pty host, the terminal's
-                                   replies, main) - run it when keys stop reaching a
-                                   terminal; keys are named, text is not kept
-  perf                             the slowest recent clicks and keys, input
-                                   to the next paint, and where the time
-                                   went (waiting, handlers, rendering, long
-                                   frames, requests to main, main's lateness)
-                                   - run it right after DevHub felt slow
-  debug cpu-profile [seconds]      record main's CPU for seconds (10; 1-120)
-                                   and print the .cpuprofile's path (in the
-                                   log folder; nothing leaves the machine) -
-                                   run it while DevHub is slow, and send it
-  notify <text>                    show a notification in DevHub
-  link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>
-       | escalation <id> | orchestrator | session <session>
-                                   print the canonical devhub: link to it
-                                   (checked: it must be open), for an
-                                   escalation's --link or a Markdown link
-                                   [text](devhub:...) in a body or a chat
-                                   answer. DevHub draws it as a chip that
-                                   goes there
+${helpEntry("  usage", "各 CLI のプランの上限を Sidebar と同じに: 窓 (5-hour、7-day、…) ごとの使用率とリセットの時刻、またはプランの上限なし。DevHub が最後に読んだ時刻と、それ以降読めなかった理由。自分では読まず、分かっている最新のものとその古さを出す (--json: 決まったスキーマ、分からないものは null)")}
+${helpEntry(
+	`  usage --by agent|task|workspace|role|model [--since <when>]
+        [--until <when>] [--cache raw|weighted]`,
+	"誰がどれだけトークンを使ったかを、エージェントの記録から (サブエージェントはそのエージェントに含め、各リクエストは 1 回): 入力、キャッシュ読み、キャッシュ書き、出力、合計 (raw)、または価格で重み付けした入力、ヒット率、API の定価での推定費用 (プランはこの額では課金されない) (weighted)。--since: window (Claude の 5 時間の窓、既定)、today、week (週の窓)、7d、90m/12h/3d、または date[Thh:mm]。--json: 報告の全体",
+)}
+${helpEntry("  secrets set <name>", "パイプで渡したシークレット (API キー) を DevHub のシークレットの保存先に保存する: macOS ではキーチェーン、ほかでは 0600 のファイル。読むのは標準入力だけでコマンドラインからは読まず、表示もしない: devhub --tell secrets set anthropic-api-key < key.txt")}
+${helpEntry("  secrets list", "保存先にある名前 (値は出さない)")}
+${helpEntry(
+	"  file-sending [ask|agent] [--workspace <w>]",
+	"マスターだけ: エージェントがワークスペースのブラウザのページに渡すファイルを、毎回マスターが承認して送る (ask、送る前に確かめる: 起動時の既定) か、ワークスペースのフォルダの中のものだけエージェントの言うとおり送る (agent、確かめずに送る) か。語なしならいまの値を言う",
+)}
+${helpEntry(
+	"  terminal-access [full|text|off] [--workspace <w>]",
+	"マスターだけ: エージェントがワークスペースのターミナルでしてよいこと — 入力して実行する (full、Full access)、文字を入力し実行の前にマスターに聞く (text、Text only: [terminal] agent_access がなければ既定)、何も書かない (off)。この起動の間だけ。語なしならいまの値を言う",
+)}
+${helpEntry("  secrets delete <name>", "保存先から 1 つ取り出す")}
+${helpEntry("  extensions list", "インストールした拡張機能: バージョン、状態、有効か、問題")}
+${helpEntry("  extensions update", "list と同じで、それぞれ新しいバージョンがあるかも確かめる")}
+${helpEntry("  extensions forget <owner/repo>", "マスターだけ: 拡張機能の承認と固定した中身を捨てる (次のインストールでまた確認する)")}
+${helpEntry("  command list", "コマンドラインのコマンドの一覧")}
+${helpEntry("  run <command-id>", "その 1 つをコマンドラインと同じに実行する — ウィンドウで何も動かさないもの (refresh_repositories、mark_agent_unread) だけ。何かを聞く・どこかへ移るものは、代わりに使う --tell のコマンドを示して断る")}
+${helpEntry("  focus <agent|workspace|orchestrator>", "DevHub でそれを選ぶ (orchestrator: Orchestrator の画面)")}
+${helpEntry("  debug keys", "最近入力したキーと、それぞれの行き先 (ページ、pty ホスト、ターミナルの返答、main) — キーがターミナルに届かなくなったら実行する。キーは名前で記録し、文は残さない")}
+${helpEntry("  perf", "最近の遅いクリックとキー、入力から次の描画までと、時間の行き先 (待ち、ハンドラ、描画、長いフレーム、main への依頼、main の遅れ) — DevHub が遅いと感じたらすぐ実行する")}
+${helpEntry("  debug cpu-profile [seconds]", "main の CPU を seconds 秒 (10。1-120) 記録し、.cpuprofile のパス (ログのフォルダ。マシンの外には出ない) を出す — DevHub が遅い間に実行して送る")}
+${helpEntry("  notify <text>", "DevHub に通知を出す")}
+${helpEntry(
+	`  link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>
+       | escalation <id> | orchestrator | session <session>`,
+	"それへの正規の devhub: リンクを出す (確かめる: 開いていること)。エスカレーションの --link や、本文やチャットの答えの Markdown のリンク [text](devhub:...) に使う。DevHub はそこへ移るチップとして描く",
+)}
 
-<w> is a workspace id, its folder, its name, "scratch", or "orchestrator"
-(the orchestrator's folder, the Orchestrator row's workspace). A folder is a
-folder on the machine devhub runs on: on an SSH host, the host's. Spelled
-as a path (/x, ./x, ../x, ~/x) it is only ever a folder: the workspace that
-has it open, and for 'agent new', 'session list' and 'agent resume' that folder
-itself when none has (agent new opens it, unselected and unfocused, or makes
-the worktree of --branch from it when it is a clone's main checkout, the
-clone itself left unopened). Every other command acts on an open workspace
-and says to open the folder first ('workspace open <path>').
-<a> is an agent id (or a unique prefix of one) or its name. <session> is a
-session id from 'session list' (or a unique prefix of one).
+<w> はワークスペースの id、フォルダ、名前、"scratch"、"orchestrator" (リーダーのフォルダ、
+Orchestrator 行のワークスペース)。フォルダは devhub が動くマシンのもの (SSH ホストなら
+ホストのもの)。パス (/x、./x、../x、~/x) で書けばいつもフォルダで、それを開いている
+ワークスペース。agent new、session list、agent resume では、開いているものがなければ
+そのフォルダそのもの (agent new は選択もフォーカスもせずに開くか、クローンのメインの
+チェックアウトなら --branch の worktree を作り、クローンは開かない)。ほかのコマンドは
+開いているワークスペースに対して働き、先にフォルダを開くよう言う (workspace open <path>)。
+<a> はエージェントの id (か、一意に決まるその先頭) か名前。<session> は session list の
+セッションの id (か、一意に決まるその先頭)。
 
-No --tell command puts a picker or a sheet up in the window, and none but
-'focus' (and an explicit --focus) changes what the window selects or shows,
-moves its keyboard or brings it to the front: what a command makes appears
-in the Sidebar, unselected (a closed workspace that was selected is the one
-exception: its row is gone, and the window selects the next). Where the
-window would ask, the command takes the answer as an argument.
+--tell のコマンドはウィンドウに選択やシートを出さない。focus (と明示した --focus) のほか
+は、ウィンドウの選択や表示を変えず、キーボードを移さず、前面にも出さない: コマンドが作るも
+のは Sidebar に選択せずに出る (例外は、選択中のワークスペースを閉じたとき: 行がなくなり、
+次の行を選ぶ)。ウィンドウなら聞くところは、コマンドが答えを引数で受け取る。
 
-orchestrator (the Orchestrator row: tasks, escalations, events)
-  board                            the board as data: the open tasks by status
-                                   (回答待ち, 処理中, 待機; a done one leaves
-                                   at once),
-                                   the plan's gates and run queue, the
-                                   mode, the forks, and the states that
-                                   hold now (--json needsAction: each
-                                   subject and its clause). For the plan
-                                   to edit, task plan --json
-  status <task|item|agent>         one subject's whole state, as one call: a
-                                   task (%12) — its status, links (as
-                                   DevHub read them: state, PR, review,
-                                   checks), agents and how each stands,
-                                   and questions; an item
-                                   (its URL, or owner/repo#N) — its state,
-                                   whether it is assigned to me and in the
-                                   population, its lanes, its pull request,
-                                   the tasks that link it; or an agent (id,
-                                   prefix or name) — its task and the
-                                   clause it fails
-  task new --title <t> [--issue <url>]
+orchestrator (Orchestrator 行: タスク、エスカレーション、イベント)
+${helpEntry("  board", "ボードをデータで: 開いているタスクを状態ごとに (回答待ち、処理中、待機。完了したものはすぐ外れる)、計画のゲートと実行の待ち行列、モード、fork、いま成り立つ状態 (--json の needsAction: 対象とその条項)。編集する計画は task plan --json")}
+${helpEntry("  status <task|item|agent>", "1 つの対象の状態の全体を 1 回で: タスク (%12) — 状態、リンク (DevHub が読んだとおり: 状態、PR、レビュー、チェック)、エージェントとそれぞれの状態、質問。項目 (URL か owner/repo#N) — 状態、自分に割り当てられ対象に入っているか、レーン、pull request、リンクしているタスク。エージェント (id、先頭、名前) — そのタスクと満たさない条項")}
+${helpEntry(
+	`  task new --title <t> [--issue <url>]
            [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
            [--estimate S|M|L] [--scope <path>]...
            [--priority <v> | --priority-before <t> | --priority-after <t>]
-           [--ephemeral]
-                                   a task: one piece of work, a node of the
-                                   plan. --issue: its controlling Issue,
-                                   given now or never (none: work before
-                                   its Issue, with no cards). --after: it waits for these (a task
-                                   12, a gate g3); --before: these wait for
-                                   it. Its state is derived, never set (task
-                                   plan shows it). --deadline: only a real,
-                                   explicit deadline (the person's or the
-                                   Issue's), never a provisional one; none
-                                   by default. The tasks before it get a
-                                   latest finish.
-                                   --estimate: S, M (default), L — half a
-                                   unit, one, two (a unit ~2h of an agent).
-                                   --scope: the paths or areas it changes;
-                                   two unordered tasks on the same paths
-                                   are refused: order them with an edge. A merge conflict's
-                                   fix is an ordinary task between the two
-                                   (--after A --before B), owned by an
-                                   agent. Refused on a cycle. --priority…:
-                                   its priority (see task priority); none:
-                                   below the lowest open task. --ephemeral: only
-                                   while handling a custom timer's
-                                   delivery (its fork, or the main leader
-                                   in the turn it was sent the timer
-                                   itself) — off the board, no
-                                   workflow, closed at once by task done. A task a leader turn makes is that
-                                   turn's (確認中, never 放置) until its
-                                   pass ends: give it its owner (agent
-                                   new --task / task bind) in that pass
-  task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
-                [--no-scope]
-                                   retitle it, set its estimate or its scope
-  task deadline <t> <datetime> | --clear
-                                   its own deadline: the share of work left
-                                   and the share of time left are frozen
-                                   now; behind is nudged at the computed
-                                   moment, a deadline past is asked of the
-                                   person
-  task after <t> <node>,... [--remove] | task before <t> <node>,... [--remove]
-                                   edges: <t> after each node (after), or
-                                   each node after <t> (before). Refused on
-                                   a cycle
-  task deps set <t>=[<t2>,...]...
-                                   replace the listed tasks' dependencies
-                                   in one change; their gates stay.
-  task priority set <t> <t2> ...   every open task, highest priority first.
-                                   Updates the entire order in one change.
-                                   The runnable tasks with nobody on them
-                                   wait in it; at most max_running run at
-                                   once (5; saving and off: 2), a task
-                                   waiting for the person's answer taking no
-                                   slot. agent new / issue assign / agent
-                                   resume --task on a task beyond the free
-                                   slots is not refused: the start is kept
-                                   and DevHub carries it out, as given,
-                                   when a slot frees and it is the task's
-                                   turn; the task is 処理中 from then on,
-                                   as with a slot free. One per task: a
-                                   new start replaces it
-  task plan                        the plan as text: 実行枠 n/m · 枠待ちの
-                                   起動 k · 配信待ち j and the run queue,
-                                   each tree of the DAG with each task's
-                                   state (処理中, ${DIRECT_TALK_STATE}, 確認中,
-                                   回答待ち, 待機),
-                                   gates (◇) with who satisfies them,
-                                   deadlines and
-                                   their risk, and stalled
-                                   gates (--all: done ones too). --json
-                                   (before the subcommand): tasks with rev,
-                                   place (the state), deadline, risk,
-                                   queue, agents and open questions; run
-                                   (running, queued, pending, idle); gates
-                                   with checks
-  task gate new --before <t>,... [--after <node>,...] --until <cond>...
-                --by <who> --expect <duration|datetime> [--note <text>]
-                                   a gate: what the work after it waits for,
-                                   any of: cmd:'<shell>' [every=10m];
-                                   time:<datetime>; external:'<what>' (only
-                                   its satisfier can say); changed:<owner/
-                                   repo#N|URL> (any change to an Issue or
-                                   pull request OUTSIDE the task's own
-                                   cards: its state, a comment, a review,
-                                   a thread, a label, an assignee, a push,
-                                   its lane). An item already closed or
-                                   merged meets it at once. checks-*: and
-                                   lane-left: are gone (refused).
-                                   Added only before a task that is
-                                   blocked — its Issue's Project workflow
-                                   state is work = "waiting" or
-                                   "deferred" — or that has no card at
-                                   all. A gate on a task no longer
-                                   blocked is removed by DevHub, and so is
-                                   one with checks-*:/lane-left: or a
-                                   --by loop (logged and notified). Do not
-                                   wait with changed: on the task's own
-                                   Issue or pull request for a change you
-                                   or its member will make: that is work,
-                                   not a wait, and the gate opens on your
-                                   own push or comment; a task
-                                   blocked with no gate raises
-                                   wait_unrecorded to the leader.
-                                   --by is required (a time alone is the
-                                   clock's): agent=<a>, %<t>, or a
-                                   party outside DevHub ('upstream
-                                   maintainer'; never the person: ask them
-                                   with an escalation). %<t> is
-                                   refused when <t> itself waits on the
-                                   task it would free.
-                                   --expect is required: past it the gate
-                                   is on the ladder (gate_overdue). DevHub
-                                   reads every kind itself but external:;
-                                   a gate with one is asked about every
-                                   30m, on the clock's :00 and :30 —
-                                   answer task gate pass, or task gate
-                                   wait. Refused before a task with an
-                                   open question (it waits on the answer)
-  task gate pass <g> [--note <text>]
-                                   it is met (an external: one: you checked)
-  task gate wait <g> --note <what was checked>
-                                   an external: gate checked and not met
-                                   yet: records the check and what it
-                                   found; the next check is the next slot
-  task gate edit <g> [--by …] [--expect …] [--note …]
+           [--ephemeral]`,
+	"タスク: 1 つの作業で、計画のノード。--issue: それを決める Issue で、いま渡すか、渡さないか (なし: Issue より前の作業で、カードもない)。--after: これらを待つ (タスク 12、ゲート g3)。--before: これらがこれを待つ。状態は導かれ、設定しない (task plan で見る)。--deadline: 本当の、はっきりした期限 (マスターか Issue のもの) だけ。仮の期限は付けない。既定はなし。前のタスクには最遅完了が付く。--estimate: S、M (既定)、L — 0.5、1、2 単位 (1 単位はエージェントで約 2 時間)。--scope: 変えるパスや領域。順序のない 2 つのタスクが同じパスなら断るので、辺で順序を付ける。マージ衝突の修正は 2 つの間の普通のタスク (--after A --before B) で、エージェントが受け持つ。循環は断る。--priority…: 優先度 (task priority を参照)。なしなら開いているタスクの最下位。--ephemeral: マスターのタイマーの配信を扱っている間だけ (その fork か、タイマーを受けた番のメインのリーダー) — ボードに出ず、ワークフローなし、task done ですぐ閉じる。リーダーの番が作ったタスクは、そのパスが終わるまでその番のもの (確認中で、放置にならない): そのパスで担当を付ける (agent new --task / task bind)",
+)}
+${helpEntry(
+	`  task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
+                [--no-scope]`,
+	"題、見積もり、スコープを変える",
+)}
+${helpEntry(
+	"  task deadline <t> <datetime> | --clear",
+	"タスク自身の期限: 残りの作業の割合と残りの時間の割合をいま固め、計算した時点で遅れを促し、過ぎた期限はマスターに聞く",
+)}
+${helpEntry(
+	"  task after <t> <node>,... [--remove] | task before <t> <node>,... [--remove]",
+	"辺: <t> を各ノードの後に (after)、または各ノードを <t> の後に (before)。循環は断る",
+)}
+${helpEntry("  task deps set <t>=[<t2>,...]...", "並べたタスクの依存を 1 つの変更で置き換える。ゲートはそのまま")}
+${helpEntry("  task priority set <t> <t2> ...", "開いているすべてのタスクを優先度の高い順に。全体の順を 1 つの変更で更新する。誰も付いていない動かせるタスクはこの順で待ち、同時に動くのは max_running まで (5。saving と off は 2)。マスターの答え待ちのタスクは枠を使わない。空き枠を越えたタスクへの agent new / issue assign / agent resume --task は断らず、開始を取っておき、枠が空いてそのタスクの番になったら DevHub が指定どおり行う。そこからタスクは処理中 (枠が空いているときと同じ)。タスクごとに 1 つで、新しい開始が置き換える")}
+${helpEntry(
+	"  task plan",
+	`計画をテキストで: 実行枠 n/m · 枠待ちの起動 k · 配信待ち j と実行の待ち行列、DAG の木ごとに各タスクの状態 (処理中、${DIRECT_TALK_STATE}、確認中、回答待ち、待機)、ゲート (◇) と満たす者、期限とその危うさ、止まっているゲート (--all: 完了も)。--json (サブコマンドの前): タスクの rev、place (状態)、deadline、risk、queue、agents、開いている質問。run (running、queued、pending、idle)。ゲートと checks`,
+)}
+${helpEntry(
+	`  task gate new --before <t>,... [--after <node>,...] --until <cond>...
+                --by <who> --expect <duration|datetime> [--note <text>]`,
+	"ゲート: 後の作業が待つもの。次のどれか: cmd:'<shell>' [every=10m]、time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。checks-*: と lane-left: はもうない (断る)。足せるのは、止まっている (Issue の Project のワークフローの状態が work = \"waiting\" か \"deferred\") タスクか、カードのないタスクの前だけ。止まっていないタスクのゲートと、checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は必須 (時刻だけなら時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは 30 分ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない",
+)}
+${helpEntry("  task gate pass <g> [--note <text>]", "満たされた (external: なら確かめた)")}
+${helpEntry("  task gate wait <g> --note <what was checked>", "external: のゲートを確かめ、まだ満たされていない: 確かめたことと分かったことを記録する。次の確認は次の枠")}
+${helpEntry("  task gate edit <g> [--until <cond>...] [--by …] [--expect …] [--note …]", "直す。--until は条件をまるごと置き換え (new と同じ形、何個でも)、そのときゲートは今から有効になったものとして数え直す (--expect の期間、30 分ごとの確認、changed: の新しい項目)。時計のゲート (時刻だけ) をほかの条件にするなら --by も付ける")}
   task gate remove <g>
-  sure <confirm-id>                an agent's gate creation (task gate new,
-                                   a gate put before work) writes nothing
-                                   at first: it answers a second look and
-                                   an id. sure runs it as asked, checked
-                                   again now; only the agent given the id,
-                                   once, before its turn ends
-  task link <t> <pr>               a pull request of the task's work,
-                                   attached to the task: this is what makes
-                                   it the task's (DevHub also attaches the
-                                   ones GitHub relates to its Issue as it
-                                   reads it). Nothing else is linked: no
-                                   other Issue, no other URL, no label
-  task unlink <t> <pr>             a pull request taken off the task
-  task bind <t> <a>... | task unbind <t> <a>
-                                   the agents working on it (an agent is on
-                                   one open task: binding moves it)
-  task done <t> --body <text>|- [--title <t>] [--agent <a>]
-                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]...
-                                   the work is done, nothing left: its
-                                   member (or the leader) raises the task's
-                                   done escalation, straight to the board;
-                                   the master's 完了 closes the task (its
-                                   agents stopped, its worktrees removed).
-                                   --agent: the task's agent it is from and
-                                   the answer is for (default: the caller if
-                                   it is the task's, else the agent %T
-                                   names). Allowed in a workflow state with
-                                   done = "confirm" (with done = "self" or
-                                   "auto" there, the task closes at once:
-                                   no escalation, as 完了 would), or with no
-                                   workflow; elsewhere a decoy (finish the
-                                   workflow's steps: DevHub closes the task
-                                   in a done = "auto" state). --follow-up is a
-                                   decoy (done leaves nothing behind). An
-                                   ephemeral or tracking task closes at once
-  task drop <t>                    the leader only (the main leader or a
-                                   fork): give up a task, cards or not
-                                   (not done, nothing said; its agents
-                                   stopped, its worktrees removed; refused
-                                   while anything runs for it)
-  task cleanup <t> [--discard]     the leader or the person: settle a close
-                                   or drop whose cleanup stopped at work
-                                   left in the task's worktrees (待機:
-                                   後片付け待ち, the notice
-                                   cleanup_leftovers): run it again
-                                   (refused while work is left); --discard
-                                   destroys what is left — uncommitted
-                                   changes and untracked files, removed
-                                   with the worktree — and closes or drops
-                                   the task as decided (the branch and its
-                                   commits stay)
-  task show <t>                    the task, its agents and its open
-                                   questions
-  task list                        the open tasks (DevHub keeps no other)
-  task workflow enter <t> [<state>] [--project <owner/n>]
-                                   the leader or the person: put the task's
-                                   Issue in its workflow's entry state (or
-                                   the named one)
-  escalation new --title <t> --body <text>|- [--option <o>]... [--step <s>]
-                 [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]...
-${helpColumn(`ask the master about your task: ${askHow("en")}. With neither it records nothing, whatever the answer; every answer goes to the leader. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. The work done is task done's; --to-master is a decoy`)}
-  bug new <title> [--body <text>|-] [--blocking] [--task <t>]
-${helpColumn("DevHub is wrong (a システム通知 that is not true, a command that should work and does not): a bug report, raised at once, no draft and no screening; go on with your work. Separate by default: a task of its own, naming yours. --blocking: you cannot go on until it is fixed — your task waits for the master. --task: the task it came from (the leader's; a member's is its own); needed only with --blocking, the task it holds")}
-  bug list [--task <t>]
-${helpColumn(BUG_LIST_HELP)}
-  bug show <n>                     one open bug report, whole: its task,
-                                   its words, the master's buttons
-  bug edit <n> [--title <t>] [--body <text>|-]
-${helpColumn("revise an open bug report's words into a better one (anyone may: its raiser, another agent, the leader, the person): it stays standing as it was, the same number; the master sees the new words, and the words it had are kept on it with who revised it and when")}
-  bug separate <n> [--reason <r>]
-${helpColumn("a blocking bug report moved to a task of its own (anyone may): the task it held goes on (a way around it was found; --reason says why). Not a stopped member's: its task cannot go on")}
-  escalation new --task <t> --title <t> --body - [--step <s>]
-                 [--agent <a>]
-                                   the leader's own route to the person,
-                                   for what a screening wrongly sent back
-                                   or answered (an effect outside, what
-                                   only the person has): the member's
-                                   report and why it is the person's in
-                                   the body; the task's draft until your
-                                   turn ends, then on the board. --agent:
-                                   the task's agent it is from and the
-                                   answer is for, required on a task with
-                                   agents
-  escalation reraise <id> [--add <text>|-] [--body <text>|-] [--title <t>]
-${helpColumn("raise a withdrawn escalation again (the person's re-check, the member running, sent back): everything it carried is kept (kind, step or event, title, body, buttons, recommendation, links, attachments, contact); --add appends to its body, --body and --title replace that field whole (--body is the full new text, not what changed). It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
-  escalation show <id> [--body]    the question (--body: Markdown only)
-  escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
-                [--cause <kind>]
-${helpColumn(`${ESCALATION_LIST_HELP}: every pending one of every kind, its state shown (screening: waiting for the leader's screening turn, on no board yet) unless --state (draft: raised, not shown until its raiser's turn ends); --kind: ${ESCALATION_KINDS.join(", ")}; --cause: raised in that kind of delivery (gate.check, timer.review_plan, router, unknown …); each shows 起票のきっかけ`)}
-  decisions search <words> [--task <t>] [--since 3d|2026-11-12]
-                [--kind answer|correction|instruction|bug_report] [--last <n>]
-                                   the master's decisions, newest first:
-                                   what was decided and its scope, from
-                                   their answers, corrections and
-                                   instructions (DevHub keeps it; search
-                                   only)
-  decisions show <id>              one decision, whole
-  escalation edit <id> [--title <t>] [--body <text>|-] [--add <text>|-] [--agent <a>]
-${helpColumn("--title, --body, --add: your draft amended as reraise amends (only its raiser, before it is shown); --agent: another of the task's agents to contact, the answer for it")}
-  escalation screen <id> release|send-back --reason "<why>"
-  escalation screen <id> answer --text <words> --reason "<why>" [--decision <id>]
-                                   the leader's screening turn on a
-                                   member's escalation, judged from what it
-                                   says (no transcript): release it to the
-                                   board as written (checked: it stands
-                                   alone; an approval has evidence; DevHub
-                                   records the PR's head), send it back
-                                   with what is missing (withdrawn; the
-                                   member raises it again), or answer it
-                                   yourself (--text goes to the member).
-                                   What it asks is the member's. release
-                                   --incomplete is a decoy: what cannot be
-                                   judged is sent back
-  escalation withdraw <id> [--note <why>]
-                                   the question no longer stands: take it
-                                   back
-  orchestrator start --root <path> [--gui] [--prompt <text>|-]
-                                   open <path> as a workspace, start the
-                                   orchestrator agent in it unfocused, and
-                                   send it the init event (or --prompt). It
-                                   always runs Claude Code as a GUI agent on
-                                   [orchestrator] model, effort and env;
-                                   --profile and --tui are refused. Refused
-                                   while one runs
-  orchestrator status              its agent, state, task counts, whether
-                                   its events are paused, and each GitHub
-                                   board's items and assigned to me
-  orchestrator stop | restart      Stop Agent / Restart Session on it
-  orchestrator mode [full|saving|off]
-                                   the mode, or choose one: full delivers
-                                   each event at once, each on its own;
-                                   saving is full with lower concurrency
-                                   (2 forks, 2 running tasks), nothing
-                                   else differs; off holds everything but the
-                                   person's answers, and drops timers (every
-                                   launch starts off). Full switches to saving
-                                   by itself at saving_threshold (80%) of a
-                                   plan window, and back when it resets
-                                   and goes off by itself at every hour on
-                                   the hour in [orchestrator.auto_off]
-                                   (20:00-05:00; never on by itself)
-  orchestrator pause | resume      mode off / mode full: off sends only the
-                                   person's words and keeps nothing for
-                                   later; turning on says what still stands
-  orchestrator recheck             back to work: withdraw every escalation
-                                   an agent raised in its own words and
-                                   tell its raiser to look again (raise it
-                                   again only if still needed), and send
-                                   the plan review now; the board's
-                                   一括再確認 does the same
-  orchestrator forks [--json]      the forks of its session for each delivery:
-                                   waiting, running, the last few that
-                                   ended (failed ones say why)
-  orchestrator forks stop <fork-N> stop a running fork
-  orchestrator forks drop <fork-N> [--words] | --all-waiting
-                                   drop a waiting delivery, or a failed one
-                                   held, logged as dropped (person);
-                                   the person's own words only by key, with
-                                   --words
-  orchestrator events [--last <n>] the recent events, one line each, and what
-                                   came of them: delivered, filtered,
-                                   dropped-stale, dropped
-                                   (default 20; --json: data)
-  orchestrator emit --type custom.<name> --text <text>|-
-                                   send a script's event: at once, or kept
-                                   while off (or none runs) and said once
-                                   on; a type [orchestrator] events filters
-                                   out is refused (non-zero exit)
-  orchestrator timer list          the person's [[orchestrator.timers]]
-                                   (timer.elapsed); the orchestrator sets no
-                                   timers of its own: a wait is a gate
+${helpEntry("  task link <t> <pr>", "タスクの作業の pull request をタスクに付ける: これでそのタスクのものになる (GitHub が Issue に関連付けたものも、DevHub が読むときに付ける)。ほかは何もリンクしない: ほかの Issue、ほかの URL、ラベルはなし")}
+${helpEntry("  task unlink <t> <pr>", "pull request をタスクから外す")}
+${helpEntry(
+	`  task bind <t> <a> --primary | task bind <t> <a>... --secondary
+  task unbind <t> <a>`,
+	"タスクで作業するエージェント (エージェントは開いているタスク 1 つに付く: 付けると移る)。タスクには主担当が 1 体いて、イベント、マスターの言葉、%T が届く。ほかは副担当。unbind は止まった・古いエージェントをタスクから外す (会話は CLI に残る)",
+)}
+${helpEntry("  task primary <t> <a>", "タスクのエージェント (動いていても止まっていても) を主担当にする。前の主担当は副担当として残る")}
+${helpEntry(
+	`  task done <t> --body <text>|- [--title <t>] [--agent <a>]
+                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]...`,
+	'作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「完了」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「完了」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる',
+)}
+${helpEntry("  task drop <t>", "リーダー (メインか fork): カードがあってもなくてもタスクをあきらめる (完了ではなく、何も伝えない。エージェントは止まり、worktree は消える。何かが動いている間は断る)。メンバーが使うと、リーダーへの頼みになる")}
+${helpEntry("  task cleanup <t> [--discard]", "リーダーかマスター (メンバーが使うとリーダーへの頼み): worktree に作業が残って後片付けが止まった完了・取り下げを片付ける (待機: 後片付け待ち、通知 cleanup_leftovers)。もう一度実行する (作業が残っていれば断る)。--discard は残ったもの — コミットしていない変更と追跡していないファイル — を worktree ごと消し、決まったとおりタスクを閉じるか取り下げる (ブランチとそのコミットは残る)")}
+${helpEntry("  task show <t>", "タスク、そのエージェント、開いている質問")}
+${helpEntry("  task list", "開いているタスク (DevHub はほかを持たない)")}
+${helpEntry(
+	"  task workflow enter <t> [<state>] [--project <owner/n>]",
+	"リーダーかマスター: タスクの Issue をワークフローの入口の状態 (か指定した状態) に入れる",
+)}
+${helpEntry(
+	`  escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
+                 [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
+                 [--link <url>[=<label>]]...`,
+	`自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはすべてリーダーに届く。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--to-master はおとり`,
+)}
+${helpEntry(
+	"  trouble new <title> --body <text>|- (--task <t> | --no-task) [--blocking]",
+	"行き詰まった、動かない、断られた、通知や断りが不適当で何もできない (例: CI がとても長く、待ちが誤りと判定された) ときの困りごと。すぐ上がり、下書きもスクリーナーもない。上げたら作業を続ける。既定では別タスクになり、自分のタスクを名指す。--body: 何が起きたか、何を期待したか、証拠。--task: どのタスクで起きたか (メンバーなら自分のタスク)。--no-task: どのタスクにもよらない。何も補わないので、どちらかを付ける。--blocking (--task と): 直るまで進めない — タスクはマスターを待つ",
+)}
+${helpEntry("  trouble list [--task <t>]", TROUBLE_LIST_HELP)}
+${helpEntry("  trouble show <n>", "開いている困りごと 1 つの全体: タスク、文面、マスターのボタン")}
+${helpEntry(
+	"  trouble edit <n> [--title <t>] [--body <text>|-]",
+	"開いている困りごとの文面をよりよく書き直す (誰でもよい: 上げた者、ほかのエージェント、リーダー、マスター)。状態も番号もそのままで、マスターには新しい文面が見え、前の文面は書き直した者と時刻とともに残る",
+)}
+${helpEntry(
+	"  trouble separate <n> [--reason <r>]",
+	"止めている困りごとを別タスクに移す (誰でもよい): 止めていたタスクは続く (回り道が見つかった。--reason で理由を言う)。止まったメンバーのものは移せない (タスクが続けられない)",
+)}
+${helpEntry(
+	"  trouble resolve <n> --reason <r>",
+	"リーダーの確認: メンバーの困りごとが誤解・誤用か、あなたが決められることなら、マスターに知らせずに閉じる (理由はタスクに伝わる)",
+)}
+${helpEntry(
+	"  trouble pass <n> --reason <r>",
+	"リーダーの確認: 通知や断りが本当に不適当・DevHub の誤りなら、確かめたことを添えてマスターに上げる (確認しないまま 10 分たつと DevHub が上げる)",
+)}
+${helpEntry(
+	`  escalation new --task <t> --title <t> --body - [--step <s>]
+                 [--agent <a>]`,
+	"代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとボードに出る。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)",
+)}
+${helpEntry(
+	"  escalation reraise <id> [--add <text>|-] [--body <text>|-] [--title <t>]",
+	"取り下げたエスカレーション (マスターの一括再確認、メンバーが動いた、差し戻し) を上げ直す: 持っていたものはすべて残る (種類、工程かイベント、題、本文、ボタン、推奨、リンク、添付、窓口)。--add は本文の後に足し、--body と --title はその欄を丸ごと置き換える (--body は変えたところではなく新しい全文)。タスクの下書きになり、番が終わると新しいものとして出る",
+)}
+${helpEntry("  escalation show <id> [--body]", "問い (--body: Markdown だけ)")}
+${helpEntry(
+	`  escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
+                [--cause <kind>]`,
+	`${ESCALATION_LIST_HELP}: すべての種類の未処理のものを状態つきで (screening: スクリーナーかリーダーの代理判断の番を待っていて、まだどのボードにもない)。--state で絞る (draft: 上げたが、上げた者の番が終わるまで出ない)。--kind: ${ESCALATION_KINDS.join(", ")}。--cause: その種類の配信で上がったもの (gate.check、timer.review_plan、router、unknown …)。それぞれ起票のきっかけを出す`,
+)}
+${helpEntry(
+	"  escalation edit <id> [--title <t>] [--body <text>|-] [--add <text>|-] [--agent <a>]",
+	"--title、--body、--add: 自分の下書きを reraise と同じに直す (上げた者だけ、出る前だけ)。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)",
+)}
+${helpEntry(
+	`  escalation screen <id> answer --text <words> --reason "<why>"
+  escalation screen <id> release --reason "<why>"`,
+	"スクリーナーがリーダーに回したメンバーのエスカレーションへの、リーダーの代理判断の番。書いてあることから判断する (記録は見ない): 原則は過去のマスターの判断に従って代理回答する (answer。--text がメンバーに届く)。回答してはいけない部類だけ、理由をつけて書いたとおりボードに出す (release。承認なら DevHub が PR の head を記録する)。問う中身はメンバーのもの。release --incomplete はおとり: 情報が足りないと感じても手元のもので代理回答する",
+)}
+${helpEntry("  escalation withdraw <id> [--note <why>]", "問いがもう成り立たない: 取り下げる")}
+${helpEntry(
+	"  orchestrator start --root <path> [--prompt <text>|-]",
+	"<path> をワークスペースとして開き、そこでフォーカスせずにリーダーを始め、init イベント (か --prompt) を送る。いつも Claude Code の GUI エージェントとして [orchestrator] の model、effort、env で動く。--profile は断る。動いている間は断る",
+)}
+${helpEntry("  orchestrator status", "エージェント、状態、タスクの数、イベントを止めているか、GitHub のボードごとの項目と自分への割り当て")}
+${helpEntry("  orchestrator stop | restart", "それに Stop Agent / Restart Session")}
+${helpEntry(
+	"  orchestrator mode [full|saving|off]",
+	"モードを見る、または選ぶ: full はイベントをそれぞれすぐ届ける。saving は並列を抑えた full (fork 2、実行中のタスク 2) で、ほかは同じ。off はマスターの答え以外をすべて止め、タイマーを捨てる (起動時はいつも off)。full はプランの窓の saving_threshold (80%) で自分で saving に切り替わり、リセットで戻る。[orchestrator.auto_off] の時間 (20:00-05:00) には毎正時に自分で off になる (自分で on にはならない)",
+)}
+${helpEntry("  orchestrator pause | resume", "mode off / mode full: off はマスターの言葉だけを届け、後のために何も取っておかない。on にすると、いま成り立っていることを伝える")}
+${helpEntry("  orchestrator recheck", "仕事に戻る: エージェントが自分の言葉で上げたエスカレーションをすべて取り下げて上げた者に見直すよう伝え (まだ要るときだけ上げ直す)、計画の見直しをいま送る。ボードの一括再確認と同じ")}
+${helpEntry("  orchestrator forks [--json]", "配信ごとのセッションの fork: 待ち、実行中、最近終わったもの (失敗したものは理由も)")}
+${helpEntry("  orchestrator forks stop <fork-N>", "実行中の fork を止める")}
+${helpEntry(
+	"  orchestrator forks drop <fork-N> [--words] | --all-waiting",
+	"待っている配信、または保留した失敗したものを捨て、マスターが捨てたと記録する。マスターの言葉はキーと --words を付けたときだけ",
+)}
+${helpEntry("  orchestrator events [--last <n>]", "最近のイベントを 1 行ずつ、どうなったかとともに: delivered、filtered、dropped-stale、dropped (既定 20。--json: データ)")}
+${helpEntry(
+	"  orchestrator emit --type custom.<name> --text <text>|-",
+	"スクリプトのイベントを送る: すぐ届くか、off (かリーダーなし) の間は取っておいて on で一度伝える。[orchestrator] events が除く種類は断る (0 以外で終わる)",
+)}
+${helpEntry("  orchestrator timer list", "マスターの [[orchestrator.timers]] (timer.elapsed)。リーダーは自分のタイマーを作らない: 待ちはゲート")}
 
-The few defaults left are fixed, never read from settings: agent read
---last 20, agent wait --until any --timeout 300, session list --limit 20,
-and your own workspace where session list and agent resume look sessions up
-(agent resume then every folder's, as session list --all) - which is where
-you run, not a setting.`;
+残っている既定は決まっていて、設定からは読まない: agent read --last 20、agent wait --until any
+--timeout 300、session list --limit 20、session list と agent resume がセッションを探す自分の
+ワークスペース (agent resume はその次に session list --all と同じすべてのフォルダ) — これは
+どこで動いているかで、設定ではない。`;
 
 export type TellParse =
 	| {
@@ -1812,7 +1296,7 @@ const CALLER_LABEL = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/u;
 export function callerLabelProblem(label: string): string | undefined {
 	return CALLER_LABEL.test(label)
 		? undefined
-		: `--as takes a name: a letter or digit, then up to 63 letters, digits, '_', '.', '@' or '-'; not ${JSON.stringify(label)}.`;
+		: `--as には名前を渡してください: 英数字 1 つに、英数字・'_'・'.'・'@'・'-' が 63 個まで。${JSON.stringify(label)} は使えません。`;
 }
 
 /** `skill`'s switches: which skill it prints. */
@@ -1843,6 +1327,12 @@ interface Flags {
 	readonly positional: readonly string[];
 	readonly values: ReadonlyMap<string, readonly string[]>;
 	readonly switches: ReadonlySet<string>;
+	/**
+	 * Each positional that came right after a flag's value, by its index:
+	 * that flag and value (an unquoted `--expect 2026-12-20 18:00` is a
+	 * date split by a space, said so: statiolake/project-items#338).
+	 */
+	readonly follows?: ReadonlyMap<number, { flag: string; value: string }>;
 }
 
 class Refusal extends Error {}
@@ -1851,14 +1341,14 @@ class Refusal extends Error {}
 function secretName(name: string): string {
 	if (!isSecretName(name))
 		throw new Refusal(
-			`${JSON.stringify(name)} is not a secret name: lower case letters, digits, . _ -; at most 64.`,
+			`${JSON.stringify(name)} はシークレットの名前に使えません: 英小文字・数字・. _ - で 64 文字まで。`,
 		);
 	return name;
 }
 
 /** Where `--tier` and `--purpose` went: the starter names the profile. */
 function profileChosen(flag: string): string {
-	return `${flag} is gone: name the profile with --profile, chosen by what each is good at and what its plan has left (devhub --tell profile list).`;
+	return `${flag} はなくなりました。プロファイルは、得手不得手とプランの残りで選んで --profile で指定してください (devhub --tell profile list)。`;
 }
 
 /** Flags DevHub no longer takes, each refused with where its job went. */
@@ -1866,14 +1356,38 @@ export const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
 	"--tier": () => profileChosen("--tier"),
 	"--purpose": () => profileChosen("--purpose"),
 	"--memo": () =>
-		"--memo is gone: tasks have no memo. Tell the member in the prompt.",
-	"--clear-memo": () => "--clear-memo is gone: tasks have no memo.",
+		"--memo はなくなりました (タスクにメモはありません)。メンバーにはプロンプトで伝えてください。",
+	"--clear-memo": () =>
+		"--clear-memo はなくなりました (タスクにメモはありません)。",
+	"--gui": () => presentationChosen("--gui"),
+	"--tui": () => presentationChosen("--tui"),
+};
+
+/**
+ * `--gui` and `--tui`, gone (statiolake/project-items#337): DevHub starts
+ * every agent as a GUI wherever its profile's kind has one, and a `custom`
+ * profile as a terminal. Nothing chooses it, so the flag is not taken.
+ */
+export function presentationChosen(flag: "--gui" | "--tui"): string {
+	return `${flag} はなくなりました。GUI か TUI かは DevHub がプロファイルの種類で決めます (GUI のある種類は GUI、custom だけが TUI)。${flag} を外して、同じコマンドをもう一度実行してください。`;
+}
+
+/**
+ * Flags of other commands, refused where they are no flag with where they
+ * go (statiolake/project-items#339: `task new --meta parent=` was refused
+ * with no word of where --meta belongs).
+ */
+const MISPLACED_FLAGS: Readonly<Record<string, string>> = {
+	"--meta":
+		"--meta はこのコマンドには付けられません。--meta KEY=VALUE を付けるのは、始めるエージェントに印を付ける agent new、issue assign と、印で絞る agent list、session list です (動いているエージェントの印は agent meta で変えます)。task new などタスクのコマンドには要りません。リーダーの側から始めたエージェントの parent は DevHub が付けます。",
 };
 
 function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 	const positional: string[] = [];
 	const values = new Map<string, string[]>();
 	const switches = new Set<string>();
+	const follows = new Map<number, { flag: string; value: string }>();
+	let last: { flag: string; value: string } | undefined;
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index]!;
 		if (arg === END_OF_OPTIONS) {
@@ -1887,56 +1401,74 @@ function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 			const name = equals > 2 ? arg.slice(0, equals) : arg;
 			if (spec.values.includes(name)) {
 				const value = equals > 2 ? arg.slice(equals + 1) : args[++index];
-				if (value === undefined) throw new Refusal(`${name} needs a value.`);
+				if (value === undefined)
+					throw new Refusal(`${name} に値を渡してください。`);
 				values.set(name, [...(values.get(name) ?? []), value]);
+				last = { flag: name, value };
 				continue;
 			}
 			if (spec.switches.includes(name) && equals < 0) {
 				switches.add(name);
+				last = undefined;
 				continue;
 			}
 			throw new Refusal(
-				RETIRED_FLAGS[name]?.() ?? `${arg} is not an option here.`,
+				RETIRED_FLAGS[name]?.() ??
+					MISPLACED_FLAGS[name] ??
+					`${arg} はここでは使えないオプションです。`,
 			);
 		}
+		if (last !== undefined) follows.set(positional.length, last);
+		last = undefined;
 		positional.push(arg);
 	}
-	return { positional, values, switches };
+	return { positional, values, switches, follows };
 }
 
 function one(flags: Flags, name: string): string | undefined {
 	const all = flags.values.get(name);
 	if (all === undefined) return undefined;
-	if (all.length > 1) throw new Refusal(`${name} is given more than once.`);
+	if (all.length > 1)
+		throw new Refusal(`${name} が 2 回以上あります。1 回にしてください。`);
 	return all[0];
 }
 
 function positionals(flags: Flags, names: readonly string[]): string[] {
 	if (flags.positional.length < names.length)
 		throw new Refusal(
-			`missing ${names.slice(flags.positional.length).join(" ")}.`,
+			`${names.slice(flags.positional.length).join(" ")} を付けてください。`,
 		);
-	if (flags.positional.length > names.length)
-		throw new Refusal(
-			`unexpected ${JSON.stringify(flags.positional[names.length])}.`,
-		);
+	if (flags.positional.length > names.length) {
+		const extra = flags.positional[names.length]!;
+		const split = splitDateTime(flags.follows?.get(names.length), extra);
+		if (split !== undefined) throw new Refusal(split);
+		throw new Refusal(`${JSON.stringify(extra)} は余分です。外してください。`);
+	}
 	return [...flags.positional];
 }
 
-function count(value: string, name: string, min: number, max: number): number {
-	if (!/^\d+$/.test(value)) throw new Refusal(`${name} takes a whole number.`);
-	const number = Number(value);
-	if (number < min || number > max)
-		throw new Refusal(`${name} takes a number from ${min} to ${max}.`);
-	return number;
+/**
+ * A date and its time typed apart (`--expect 2026-12-20 18:00`, unquoted):
+ * the time is half of the value, not an extra word. Said with the one form
+ * that joins them; nothing is joined for the caller.
+ */
+function splitDateTime(
+	before: { flag: string; value: string } | undefined,
+	extra: string,
+): string | undefined {
+	if (before === undefined) return undefined;
+	if (!/\d{4}-\d{2}-\d{2}$/u.test(before.value)) return undefined;
+	if (!/^\d{1,2}:\d{2}/u.test(extra)) return undefined;
+	return `${before.flag} の日時が空白で 2 つに分かれています (${JSON.stringify(before.value)} と ${JSON.stringify(extra)})。日付と時刻は T でつないで 1 語にしてください: ${before.flag} ${before.value}T${extra}`;
 }
 
-function presentation(flags: Flags): "gui" | "tui" | undefined {
-	const gui = flags.switches.has("--gui");
-	const tui = flags.switches.has("--tui");
-	if (gui && tui)
-		throw new Refusal("--gui and --tui ask for different things.");
-	return gui ? "gui" : tui ? "tui" : undefined;
+function count(value: string, name: string, min: number, max: number): number {
+	if (!/^\d+$/.test(value))
+		throw new Refusal(`${name} には整数を渡してください。`);
+	const number = Number(value);
+	if (number < min || number > max)
+		throw new Refusal(`${name} には ${min} から ${max} の数を渡してください。`);
+	return number;
 }
 
 /**
@@ -1948,9 +1480,37 @@ function managedOnTask(flags: Flags): boolean | undefined {
 	const managed = managedFlag(flags);
 	if (managed === false && flags.values.has("--task"))
 		throw new Refusal(
-			"--unmanaged with --task: to put it on a task, use --managed; to keep it the person's, drop --task.",
+			"--unmanaged と --task は一緒に使えません。タスクに付けるなら --managed、マスターのものにするなら --task を外してください。",
 		);
 	return managed;
+}
+
+/** `--primary` / `--secondary`: the role, or undefined when neither is given. */
+function roleFlag(flags: Flags): TaskRole | undefined {
+	const primary = flags.switches.has("--primary");
+	const secondary = flags.switches.has("--secondary");
+	if (primary && secondary)
+		throw new Refusal(
+			"--primary と --secondary は一緒に使えません (タスクの主担当は 1 体で、ほかは副担当)。どちらかにしてください。",
+		);
+	return primary ? "primary" : secondary ? "secondary" : undefined;
+}
+
+/**
+ * `--primary` / `--secondary` beside `--task` (`agent new`): required with
+ * it, refused without it — never chosen for the caller.
+ */
+function roleOnTask(flags: Flags, verb: string): TaskRole | undefined {
+	const role = roleFlag(flags);
+	if (flags.values.has("--task") && role === undefined)
+		throw new Refusal(
+			`${verb} --task には --primary か --secondary を付けてください: --primary は主担当にし (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は主担当の横に付けます (並行の検証役など)。`,
+		);
+	if (!flags.values.has("--task") && role !== undefined)
+		throw new Refusal(
+			`--primary / --secondary はタスクでのエージェントの役割です。--task <t> を一緒に付けるか、外してください。`,
+		);
+	return role;
 }
 
 /** `--managed` / `--unmanaged`: true, false, or undefined when neither is given. */
@@ -1958,7 +1518,9 @@ function managedFlag(flags: Flags): boolean | undefined {
 	const managed = flags.switches.has("--managed");
 	const unmanaged = flags.switches.has("--unmanaged");
 	if (managed && unmanaged)
-		throw new Refusal("--managed and --unmanaged ask for different things.");
+		throw new Refusal(
+			"--managed と --unmanaged は一緒に使えません。どちらかにしてください。",
+		);
 	return managed ? true : unmanaged ? false : undefined;
 }
 
@@ -1971,7 +1533,9 @@ function metaPairs(flags: Flags): readonly AgentMetaPair[] | undefined {
 		const pair = parseMetaPair(text);
 		if (typeof pair === "string") throw new Refusal(pair);
 		if (pairs.some((one) => one.key === pair.key))
-			throw new Refusal(`--meta ${pair.key} is given more than once.`);
+			throw new Refusal(
+				`--meta ${pair.key} が 2 回以上あります。1 回にしてください。`,
+			);
 		pairs.push(pair);
 	}
 	return pairs;
@@ -1986,7 +1550,9 @@ function oneWhere(
 ): { workspace: string | undefined } {
 	const workspace = one(flags, "--workspace");
 	if (workspace !== undefined && all)
-		throw new Refusal("--workspace and --all name different places: give one.");
+		throw new Refusal(
+			"--workspace と --all は別の場所を指します。どちらかにしてください。",
+		);
 	return { workspace };
 }
 
@@ -2011,15 +1577,17 @@ function parseSessionMeta(rest: readonly string[]): TellCommand {
 		return { verb: "session-meta", session: session!, op: "list", ...where };
 	const [op, key, ...words] = readFlags(rest.slice(at), NO_FLAGS)
 		.positional as ["set" | "unset", ...string[]];
-	if (key === undefined) throw new Refusal("missing KEY.");
+	if (key === undefined) throw new Refusal("KEY を付けてください。");
 	const keyProblem = metaKeyProblem(key);
 	if (keyProblem !== undefined) throw new Refusal(keyProblem);
 	if (op === "unset") {
 		if (words.length > 0)
-			throw new Refusal(`unexpected ${JSON.stringify(words[0])}.`);
+			throw new Refusal(
+				`${JSON.stringify(words[0])} は余分です。外してください。`,
+			);
 		return { verb: "session-meta", session: session!, op, key, ...where };
 	}
-	if (words.length === 0) throw new Refusal("missing VALUE.");
+	if (words.length === 0) throw new Refusal("VALUE を付けてください。");
 	const value = words.join(" ");
 	const valueProblem = metaValueProblem(value);
 	if (valueProblem !== undefined) throw new Refusal(valueProblem);
@@ -2049,7 +1617,8 @@ export function parseTellArguments(argv: readonly string[]): TellParse {
 			}
 			if (args[0] === "--as" || args[0]?.startsWith("--as=") === true) {
 				const value = args[0] === "--as" ? args[1] : args[0].slice(5);
-				if (value === undefined) throw new Refusal("--as needs a value.");
+				if (value === undefined)
+					throw new Refusal("--as に値を渡してください。");
 				const problem = callerLabelProblem(value);
 				if (problem !== undefined) throw new Refusal(problem);
 				as = value;
@@ -2080,12 +1649,10 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "--help":
 		case "-h":
 			return { verb: "help" };
-		case "sure": {
-			const [id] = positionals(readFlags(args.slice(1), NO_FLAGS), [
-				"<confirm-id>",
-			]);
-			return { verb: "sure", id: id! };
-		}
+		case "sure":
+			throw new Refusal(
+				"sure はなくなりました。ゲートはすぐ作られます (確認待ちはありません)。要らないゲートなら devhub --tell task gate remove <g> で外してください。",
+			);
 		case "skill": {
 			const flags = readFlags(args.slice(1), {
 				values: [],
@@ -2094,7 +1661,9 @@ function parseVerb(args: readonly string[]): TellCommand {
 			positionals(flags, []);
 			const given = SKILL_SWITCHES.filter((one) => flags.switches.has(one));
 			if (given.length > 1)
-				throw new Refusal(`give one of ${SKILL_SWITCHES.join(", ")}.`);
+				throw new Refusal(
+					`${SKILL_SWITCHES.join(", ")} のどれか 1 つを付けてください。`,
+				);
 			switch (given[0]) {
 				case "--orchestrator":
 					return { verb: "skill", orchestrator: true };
@@ -2113,7 +1682,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "settings": {
 			if (sub !== "check")
 				throw new Refusal(
-					"usage: settings check [--file PATH [--as NAME] | --workspace W].",
+					"使い方: settings check [--file PATH [--as NAME] | --workspace W]",
 				);
 			const flags = readFlags(rest, {
 				values: ["--file", "--as", "--workspace"],
@@ -2125,11 +1694,11 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const as = one(flags, "--as");
 			if (as !== undefined && file === undefined)
 				throw new Refusal(
-					"settings check --as says which file --file is; give --file too.",
+					"settings check --as は --file がどのファイルかを言うものです。--file も付けてください。",
 				);
 			if (file !== undefined && workspace !== undefined)
 				throw new Refusal(
-					"settings check takes --file or --workspace, not both: --file reads that one file.",
+					"settings check には --file か --workspace のどちらか一方を付けてください (--file はそのファイルだけを読みます)。",
 				);
 			return {
 				verb: "settings-check",
@@ -2153,7 +1722,9 @@ function parseVerb(args: readonly string[]): TellCommand {
 				return { verb: "workspace-manage", workspace: workspace! };
 			}
 			if (sub !== "open")
-				throw new Refusal("workspace takes: list, show, open, close, manage.");
+				throw new Refusal(
+					"workspace のあとには list、show、open、close、manage のどれかを付けてください。",
+				);
 			const flags = readFlags(rest, {
 				values: ["--worktree", "--worktree-name"],
 				switches: [],
@@ -2163,7 +1734,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const worktreeName = one(flags, "--worktree-name");
 			if (worktreeName !== undefined && worktree === undefined)
 				throw new Refusal(
-					"--worktree-name names the folder of --worktree <branch>: give the branch too.",
+					"--worktree-name は --worktree <branch> のフォルダ名です。ブランチも付けてください。",
 				);
 			return {
 				verb: "workspace-open",
@@ -2173,7 +1744,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 			};
 		}
 		case "profile":
-			if (sub !== "list") throw new Refusal("profile takes: list.");
+			if (sub !== "list")
+				throw new Refusal("profile のあとには list を付けてください。");
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: "profile-list" };
 		case "agent":
@@ -2183,7 +1755,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				const flags = readFlags(rest, NO_FLAGS);
 				if (flags.positional.length === 0)
 					throw new Refusal(
-						"missing <handle>: group ask <handle> [<handle>...].",
+						"<handle> を付けてください: group ask <handle> [<handle>...]",
 					);
 				return { verb: "group-ask", handles: flags.positional };
 			}
@@ -2191,7 +1763,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				const flags = readFlags(rest, NO_FLAGS);
 				if (flags.positional.length > 1)
 					throw new Refusal(
-						`unexpected ${JSON.stringify(flags.positional[1])}.`,
+						`${JSON.stringify(flags.positional[1])} は余分です。外してください。`,
 					);
 				const [workspace] = flags.positional;
 				return {
@@ -2199,11 +1771,12 @@ function parseVerb(args: readonly string[]): TellCommand {
 					...(workspace === undefined ? {} : { workspace }),
 				};
 			}
-			throw new Refusal("group takes: ask, show.");
+			throw new Refusal("group のあとには ask か show を付けてください。");
 		}
 		case "session": {
 			if (sub === "meta") return parseSessionMeta(rest);
-			if (sub !== "list") throw new Refusal("session takes: list, meta.");
+			if (sub !== "list")
+				throw new Refusal("session のあとには list か meta を付けてください。");
 			const flags = readFlags(rest, {
 				values: ["--workspace", "--profile", "--limit", "--meta"],
 				switches: ["--all"],
@@ -2231,7 +1804,10 @@ function parseVerb(args: readonly string[]): TellCommand {
 				positionals(readFlags(rest, NO_FLAGS), []);
 				return { verb: "issue-actions" };
 			}
-			if (sub !== "assign") throw new Refusal("issue takes: assign, actions.");
+			if (sub !== "assign")
+				throw new Refusal(
+					"issue のあとには assign か actions を付けてください。",
+				);
 			const flags = readFlags(rest, {
 				values: [
 					"--repo",
@@ -2251,16 +1827,18 @@ function parseVerb(args: readonly string[]): TellCommand {
 					"--root",
 					"--worktree",
 					"--editor-only",
-					"--gui",
-					"--tui",
 					"--offline",
 					"--managed",
 					"--unmanaged",
+					"--primary",
+					"--secondary",
 				],
 			});
 			const [url] = positionals(flags, ["<url>"]);
 			if (flags.switches.has("--root") && flags.switches.has("--worktree"))
-				throw new Refusal("--root and --worktree ask for different things.");
+				throw new Refusal(
+					"--root と --worktree は一緒に使えません。どちらかにしてください。",
+				);
 			const prompt = one(flags, "--prompt") ?? one(flags, "--prompt-extra");
 			const optional = {
 				repo: one(flags, "--repo"),
@@ -2270,11 +1848,11 @@ function parseVerb(args: readonly string[]): TellCommand {
 				profile: one(flags, "--profile"),
 				action: one(flags, "--action"),
 				prompt,
-				presentation: presentation(flags),
 				meta: metaPairs(flags),
 				name: one(flags, "--name"),
 				managed: managedOnTask(flags),
 				task: taskFlag(flags),
+				role: roleOnTask(flags, "issue assign"),
 				model: modelFlag(flags),
 			};
 			return {
@@ -2300,7 +1878,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 			return { verb: "browser", words };
 		}
 		case "command":
-			if (sub !== "list") throw new Refusal("command takes: list.");
+			if (sub !== "list")
+				throw new Refusal("command のあとには list を付けてください。");
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: "command-list" };
 		case "secrets": {
@@ -2323,7 +1902,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 					return { verb: "secrets-list" };
 				default:
 					throw new Refusal(
-						`secrets takes set <name>, list or delete <name>; not ${String(what)}.`,
+						`secrets のあとには set <name>、list、delete <name> のどれかを付けてください (${String(what)} ではなく)。`,
 					);
 			}
 		}
@@ -2333,11 +1912,13 @@ function parseVerb(args: readonly string[]): TellCommand {
 				switches: [],
 			});
 			if (flags.positional.length > 1)
-				throw new Refusal(`unexpected ${JSON.stringify(flags.positional[1])}.`);
+				throw new Refusal(
+					`${JSON.stringify(flags.positional[1])} は余分です。外してください。`,
+				);
 			const sending = flags.positional[0];
 			if (sending !== undefined && sending !== "ask" && sending !== "agent")
 				throw new Refusal(
-					`file-sending takes ask (送る前に確かめる) or agent (確かめずに送る); not ${sending}.`,
+					`file-sending には ask (送る前に確かめる) か agent (確かめずに送る) を付けてください (${sending} ではなく)。`,
 				);
 			const workspace = one(flags, "--workspace");
 			return {
@@ -2352,14 +1933,16 @@ function parseVerb(args: readonly string[]): TellCommand {
 				switches: [],
 			});
 			if (flags.positional.length > 1)
-				throw new Refusal(`unexpected ${JSON.stringify(flags.positional[1])}.`);
+				throw new Refusal(
+					`${JSON.stringify(flags.positional[1])} は余分です。外してください。`,
+				);
 			const access = flags.positional[0];
 			if (
 				access !== undefined &&
 				!(TERMINAL_ACCESSES as readonly string[]).includes(access)
 			)
 				throw new Refusal(
-					`terminal-access takes ${TERMINAL_ACCESS.map((one) => `${one.access} (${one.label})`).join(", ")}; not ${access}.`,
+					`terminal-access には ${TERMINAL_ACCESS.map((one) => `${one.access} (${one.label})`).join(", ")} のどれかを付けてください (${access} ではなく)。`,
 				);
 			const workspace = one(flags, "--workspace");
 			return {
@@ -2382,12 +1965,14 @@ function parseVerb(args: readonly string[]): TellCommand {
 						"<owner/repo>",
 					]);
 					if (!/^[\w.-]+\/[\w.-]+$/u.test(repository!))
-						throw new Refusal(`${repository!} is not an owner/repo.`);
+						throw new Refusal(
+							`${repository!} は owner/repo の形ではありません。`,
+						);
 					return { verb: "extensions-forget", repository: repository! };
 				}
 				default:
 					throw new Refusal(
-						`extensions takes list, update or forget <owner/repo>; not ${String(what)}.`,
+						`extensions のあとには list、update、forget <owner/repo> のどれかを付けてください (${String(what)} ではなく)。`,
 					);
 			}
 		}
@@ -2417,7 +2002,9 @@ function parseVerb(args: readonly string[]): TellCommand {
 			if (what === "cpu-profile") {
 				const rest = flags.positional.slice(1);
 				if (rest.length > 1)
-					throw new Refusal(`unexpected ${JSON.stringify(rest[1])}.`);
+					throw new Refusal(
+						`${JSON.stringify(rest[1])} は余分です。外してください。`,
+					);
 				return {
 					verb: "debug-cpu-profile",
 					seconds:
@@ -2429,7 +2016,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const [keys] = positionals(flags, ["keys"]);
 			if (keys !== "keys")
 				throw new Refusal(
-					`debug takes keys or cpu-profile; not ${String(keys)}.`,
+					`debug のあとには keys か cpu-profile を付けてください (${String(keys)} ではなく)。`,
 				);
 			return { verb: "debug-keys" };
 		}
@@ -2451,11 +2038,13 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const by = one(flags, "--by") ?? "agent";
 			if (!(TOKEN_GROUPINGS as readonly string[]).includes(by))
 				throw new Refusal(
-					`--by takes ${TOKEN_GROUPINGS.join(", ")}; not ${by}.`,
+					`--by には ${TOKEN_GROUPINGS.join(", ")} のどれかを渡してください (${by} ではなく)。`,
 				);
 			const cache = one(flags, "--cache") ?? "raw";
 			if (cache !== "raw" && cache !== "weighted")
-				throw new Refusal(`--cache takes raw or weighted; not ${cache}.`);
+				throw new Refusal(
+					`--cache には raw か weighted を渡してください (${cache} ではなく)。`,
+				);
 			const sinceText = one(flags, "--since");
 			const since =
 				sinceText === undefined
@@ -2463,17 +2052,17 @@ function parseVerb(args: readonly string[]): TellCommand {
 					: parseSince(sinceText);
 			if (since === undefined)
 				throw new Refusal(
-					`--since takes window, today, week, 7d, a duration (90m, 12h, 3d) or a date (2026-11-12, 2026-11-12T09:00); not ${sinceText ?? ""}.`,
+					`--since には window、today、week、7d、期間 (90m、12h、3d)、日付 (2026-11-12、2026-11-12T09:00) のどれかを渡してください (${sinceText ?? ""} ではなく)。`,
 				);
 			const untilText = one(flags, "--until");
 			const until = untilText === undefined ? undefined : parseUntil(untilText);
 			if (untilText !== undefined && until === undefined)
 				throw new Refusal(
-					`--until takes a date and time (2026-11-12T18:00); not ${untilText}.`,
+					`--until には日時 (2026-11-12T18:00) を渡してください (${untilText} ではなく)。`,
 				);
 			if (until !== undefined && "range" in since)
 				throw new Refusal(
-					"--until goes with a --since that is a duration or a date.",
+					"--until は、期間か日付の --since と一緒に使ってください。",
 				);
 			return {
 				verb: "usage-tokens",
@@ -2486,28 +2075,30 @@ function parseVerb(args: readonly string[]): TellCommand {
 		}
 		case "escalation":
 			return parseEscalation(sub, rest);
+		case "trouble":
+			return parseTrouble(sub, rest);
 		case "bug":
-			return parseBug(sub, rest);
-		case "decisions":
-			return parseDecisions(sub, rest);
+			throw new Refusal(
+				`bug はなくなり、trouble (困りごと) になりました。動詞は同じです (${TROUBLE_VERBS})。${TROUBLE_NEW_FORM} で上げ、開いているものは trouble list で見てください。`,
+			);
 		case "attachment":
 			throw new Refusal(
-				"attachment is gone: attach a picture to the escalation that shows it, escalation new --attach FILE[=CAPTION].",
+				"attachment はなくなりました。画像は見せるエスカレーションに添付してください: escalation new --attach FILE[=CAPTION]。",
 			);
 		case "orchestrator":
 			return parseOrchestrator(sub, rest);
 		case "task":
 			return parseTask(sub, rest);
 		case "memo":
-			throw new Refusal("memo is gone: tasks have no memo.");
+			throw new Refusal("memo はなくなりました (タスクにメモはありません)。");
 		case "notify": {
 			const words = readFlags(args.slice(1), NO_FLAGS).positional;
-			if (words.length === 0) throw new Refusal("missing <text>.");
+			if (words.length === 0) throw new Refusal("<text> を付けてください。");
 			return { verb: "notify", text: words.join(" ") };
 		}
 		default:
 			throw new Refusal(
-				`${JSON.stringify(head)} is not a --tell subcommand. Run 'devhub --tell help'.`,
+				`${JSON.stringify(head)} は --tell のサブコマンドではありません。devhub --tell help で確かめてください。`,
 			);
 	}
 }
@@ -2520,7 +2111,7 @@ function parseLink(args: readonly string[]): TellCommand {
 	const kind = args[0];
 	if (kind === undefined || !(LINK_TARGET_KINDS as string[]).includes(kind))
 		throw new Refusal(
-			`link takes what to link to: ${LINK_TARGET_KINDS.join(", ")} (e.g. 'link agent a1b2c3d4', 'link file src/app.ts:12').`,
+			`link にはリンク先を付けてください: ${LINK_TARGET_KINDS.join(", ")} (例: link agent a1b2c3d4、link file src/app.ts:12)。`,
 		);
 	const typed = kind as LinkTargetKind;
 	if (typed === "orchestrator") {
@@ -2539,7 +2130,7 @@ function parseLink(args: readonly string[]): TellCommand {
 	const line = at?.[2] === undefined ? undefined : Number(at[2]);
 	const column = at?.[3] === undefined ? undefined : Number(at[3]);
 	if (line === 0 || column === 0)
-		throw new Refusal("a line and a column start at 1.");
+		throw new Refusal("行と列は 1 から数えます。");
 	return {
 		verb: "link",
 		kind: typed,
@@ -2557,7 +2148,9 @@ function oneOf<T extends string>(
 	const value = one(flags, name);
 	if (value === undefined) return undefined;
 	if (!(allowed as readonly string[]).includes(value))
-		throw new Refusal(`${name} takes ${allowed.join(" or ")}.`);
+		throw new Refusal(
+			`${name} には ${allowed.join("、")} のどれかを渡してください。`,
+		);
 	return value as T;
 }
 
@@ -2569,7 +2162,7 @@ function isoTime(text: string, name: string): number {
 		: Number.NaN;
 	if (!Number.isFinite(ms))
 		throw new Refusal(
-			`${name} takes an ISO date and time, like 2026-11-10T09:00 or 2026-11-10, not ${JSON.stringify(text)}.`,
+			`${name} には 2026-11-10T09:00 や 2026-11-10 のような ISO の日時を渡してください (${JSON.stringify(text)} ではなく)。`,
 		);
 	return ms;
 }
@@ -2592,7 +2185,7 @@ function nodeRef(text: string, name: string): NodeRef {
 	const ref = parseNodeRef(text);
 	if (ref === undefined)
 		throw new Refusal(
-			`${name} names nodes of the plan: a task (12, %12) or a gate (g3, gate=3), not ${JSON.stringify(text)}.`,
+			`${name} には計画のノードを渡してください: タスク (12、%12) かゲート (g3、gate=3) (${JSON.stringify(text)} ではなく)。`,
 		);
 	return ref;
 }
@@ -2602,7 +2195,7 @@ function priorityValue(text: string): number {
 	const value = Number(text);
 	if (text.trim() === "" || !Number.isFinite(value))
 		throw new Refusal(
-			`a priority is a number (higher goes first), not ${JSON.stringify(text)}.`,
+			`優先度は数です (大きいほど先)。${JSON.stringify(text)} は使えません。`,
 		);
 	return value;
 }
@@ -2619,7 +2212,7 @@ function priorityFlags(
 	const given = [value, before, after].filter((one) => one !== undefined);
 	if (given.length > 1)
 		throw new Refusal(
-			`${[valueFlag, names.before, names.after].filter((one) => one !== undefined).join(", ")}: one of them, not several.`,
+			`${[valueFlag, names.before, names.after].filter((one) => one !== undefined).join(", ")}: どれか 1 つにしてください。`,
 		);
 	if (value !== undefined) return { value: priorityValue(value) };
 	if (before !== undefined) return { before: taskId(before) };
@@ -2636,7 +2229,14 @@ function expectFlag(flags: Flags): {
 	if (value === undefined) return {};
 	const ms = duration(value);
 	if (ms !== undefined) return { expectMs: ms };
-	return { expectAt: isoTime(value, "--expect") };
+	try {
+		return { expectAt: isoTime(value, "--expect") };
+	} catch (error) {
+		if (!(error instanceof Refusal)) throw error;
+		throw new Refusal(
+			`--expect には期間 (整数と単位 s・m・h・d: 90m、2h、3d) か日時 (2026-12-20T18:00、2026-12-20) を渡してください。${JSON.stringify(value)} はどちらの形でもありません。期間はゲートが有効になったときから数え、日時はそのまま予定の時刻です。`,
+		);
+	}
 }
 
 /** Each `--until` of a gate (any of); refused with the kinds it takes. */
@@ -2657,97 +2257,18 @@ function escalationId(text: string | undefined): number {
 	const id = match === null ? 0 : Number(match[1]);
 	if (id < 1)
 		throw new Refusal(
-			`${JSON.stringify(text ?? "")} is not an escalation id (like 12 or #12).`,
+			`${JSON.stringify(text ?? "")} はエスカレーションの id ではありません (12 や #12 のように)。`,
 		);
 	return id;
 }
 
 /** `#12`, `12`, `T12` or `%12`. */
-/** `decisions search|show`: the master's decisions. */
-function parseDecisions(
-	sub: string | undefined,
-	rest: readonly string[],
-): TellCommand {
-	switch (sub) {
-		case "search": {
-			const flags = readFlags(rest, {
-				values: ["--task", "--since", "--kind", "--last"],
-				switches: [],
-			});
-			const sinceText = one(flags, "--since");
-			let since: { agoMs: number } | { at: number } | undefined;
-			if (sinceText !== undefined) {
-				const ago = /^(\d+(?:\.\d+)?)(m|h|d)$/u.exec(sinceText);
-				const at = /^\d{4}-\d{2}-\d{2}/u.test(sinceText)
-					? Date.parse(sinceText)
-					: Number.NaN;
-				if (ago !== null)
-					since = {
-						agoMs:
-							Number(ago[1]) *
-							{ m: 60_000, h: 3_600_000, d: 86_400_000 }[ago[2] as "m"],
-					};
-				else if (!Number.isNaN(at)) since = { at };
-				else
-					throw new Refusal(
-						`--since takes a duration (90m, 12h, 3d) or a date (2026-11-12); not ${sinceText}.`,
-					);
-			}
-			const kindText = one(flags, "--kind");
-			if (
-				kindText !== undefined &&
-				!(DECISION_KINDS as readonly string[]).includes(kindText)
-			)
-				throw new Refusal(
-					`--kind takes ${DECISION_KINDS.join(", ")}; not ${kindText}. The log keeps the master's decisions only.`,
-				);
-			const kind = kindText as DecisionKind | undefined;
-			const task = one(flags, "--task");
-			const last = one(flags, "--last");
-			const limit = last === undefined ? undefined : Number(last);
-			if (limit !== undefined && !(Number.isInteger(limit) && limit > 0))
-				throw new Refusal(`--last takes a count; not ${last ?? ""}.`);
-			return {
-				verb: "decisions-search",
-				words: flags.positional,
-				...(task === undefined ? {} : { task: taskId(task) }),
-				...(since === undefined ? {} : { since }),
-				...(kind === undefined ? {} : { kind }),
-				...(limit === undefined ? {} : { limit }),
-			};
-		}
-		case "show": {
-			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<id>"]);
-			return { verb: "decisions-show", id: decisionId(id) };
-		}
-		case "add":
-		case "ng":
-		case "revert":
-			throw new Refusal(
-				`decisions ${sub} is gone: the decision log holds the master's decisions only, which DevHub records from their answers, corrections and instructions. Search it (decisions search); carry your own state in the task (task show, task plan).`,
-			);
-		default:
-			throw new Refusal(
-				"decisions takes: search <words> [--task T] [--since 3d|2026-11-12] [--kind answer|correction|instruction|bug_report] [--last N], show <id>.",
-			);
-	}
-}
-
-function decisionId(text: string | undefined): number {
-	const number = Number((text ?? "").replace(/^#/u, ""));
-	if (!(Number.isInteger(number) && number > 0))
-		throw new Refusal(
-			`${JSON.stringify(text ?? "")} is not a decision id (like 12 or #12).`,
-		);
-	return number;
-}
-
 function taskId(text: string | undefined): number {
 	const match = /^(?:%|#|t|T|task=)?(\d{1,9})$/u.exec((text ?? "").trim());
 	const id = match === null ? 0 : Number(match[1]);
 	if (id < 1)
 		throw new Refusal(
-			`${JSON.stringify(text ?? "")} is not a task id (like 12, #12 or %12).`,
+			`${JSON.stringify(text ?? "")} はタスクの id ではありません (12、#12、%12 のように)。`,
 		);
 	return id;
 }
@@ -2802,7 +2323,7 @@ export function splitLink(value: string): {
 
 /** `task new --link`: gone (`docs/orchestrator.md`, "One controlling Issue"). */
 const TASK_NEW_LINK_GONE =
-	"task new --link is gone: a task is made for one Issue, its controlling Issue — task new --title … --issue <Issue URL> — or for none (work before its Issue). Its pull requests are attached with task link (DevHub also attaches the ones GitHub relates to that Issue); nothing else is linked (no other URLs, no labels). Nothing was made.";
+	"task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (Issue より前の作業)。pull request は task link で付けます (GitHub がその Issue に関連付けたものは DevHub も付けます)。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。";
 
 function linkFlags(flags: Flags): {
 	readonly links: readonly string[];
@@ -2826,11 +2347,13 @@ export function attachmentOf(value: string): TellAttachment {
 	const target = equals < 0 ? value : value.slice(0, equals);
 	const caption = equals < 0 ? undefined : value.slice(equals + 1).trim();
 	if (target.trim() === "")
-		throw new Refusal("--attach needs a file: --attach shot.png[=caption].");
+		throw new Refusal(
+			"--attach にはファイルを渡してください: --attach shot.png[=caption]",
+		);
 	const extra = caption === undefined || caption === "" ? {} : { caption };
 	if (/^att-[0-9a-f]{8}$/u.test(target))
 		throw new Refusal(
-			`${target}: attachment ids are gone. Attach the file itself: --attach FILE[=CAPTION].`,
+			`${target}: 添付の id はなくなりました。ファイルそのものを添付してください: --attach FILE[=CAPTION]`,
 		);
 	return { kind: "path", path: target, ...extra };
 }
@@ -2872,37 +2395,41 @@ function refuseRetiredRaise(flags: Flags): void {
 	];
 	if (given.length === 0) return;
 	throw new Refusal(
-		`${given.join(", ")}: gone from escalation new. An escalation is a title, a body, its buttons (--option), attachments and links; nothing names its kind: ${askHow("en")}${given.includes("--branch") ? "; DevHub reads the pull request's head itself" : ""}. Say what you need in the body, ready for the master to read as is, and raise it again without ${given.length === 1 ? "it" : "them"}.`,
+		`${given.join(", ")} は escalation new からなくなりました。エスカレーションは題、本文、ボタン (--option)、添付、リンクで、種類を名前で選びません: ${askHow()}${given.includes("--branch") ? " (pull request の head は DevHub が自分で読みます)" : ""}。要ることは本文にマスターがそのまま読めるように書き、${given.join(", ")} を外して上げ直してください。`,
 	);
 }
 
-/** The verbs of `bug`, as every record noun has them: `new`, `list`, `show`, and its own. */
-const BUG_VERBS = "new|list|show|edit|separate";
+/** The whole form of `trouble new`, as every refusal of it says it. */
+export const TROUBLE_NEW_FORM =
+	'devhub --tell trouble new "<題>" --body - (--task <t> | --no-task) [--blocking]';
 
-/** A bug report's number, as `bug show|edit|separate` take it. */
-function bugId(verb: string, id: string | undefined): number {
+/** The verbs of `trouble`, as every record noun has them: `new`, `list`, `show`, and its own. */
+const TROUBLE_VERBS = "new|list|show|edit|separate|resolve|pass";
+
+/** A trouble's number, as `trouble show|edit|separate` take it. */
+function troubleId(verb: string, id: string | undefined): number {
 	const n = Number(id);
 	if (!Number.isInteger(n) || n < 1)
 		throw new Refusal(
-			`bug ${verb} takes a report's number, not ${JSON.stringify(id)} (bug list shows them).`,
+			`trouble ${verb} には困りごとの番号を渡してください (${JSON.stringify(id)} ではなく。番号は trouble list で見られます)。`,
 		);
 	return n;
 }
 
-/** `bug new|list|show|edit|separate` (`docs/orchestrator.md`, "Bug reports"). */
-function parseBug(
+/** `trouble new|list|show|edit|separate` (`docs/orchestrator.md`, "困りごと"). */
+function parseTrouble(
 	sub: string | undefined,
 	rest: readonly string[],
 ): TellCommand {
 	if (sub === "list") {
 		const flags = readFlags(rest, { values: ["--task"], switches: [] });
 		positionals(flags, []);
-		return { verb: "bug-list", ...defined({ task: taskFlag(flags) }) };
+		return { verb: "trouble-list", ...defined({ task: taskFlag(flags) }) };
 	}
 	if (sub === "show") {
 		const flags = readFlags(rest, { values: [], switches: [] });
 		const [id] = positionals(flags, ["<n>"]);
-		return { verb: "bug-show", id: bugId("show", id) };
+		return { verb: "trouble-show", id: troubleId("show", id) };
 	}
 	if (sub === "edit") {
 		const flags = readFlags(rest, {
@@ -2910,49 +2437,82 @@ function parseBug(
 			switches: [],
 		});
 		const [id] = positionals(flags, ["<n>"]);
-		const n = bugId("edit", id);
+		const n = troubleId("edit", id);
 		const title = one(flags, "--title");
 		const body = one(flags, "--body");
 		if (title === undefined && body === undefined)
 			throw new Refusal(
-				"bug edit takes --title <t> and/or --body <text>|-: the report's words revised (its number and place kept, the words it had kept with who and when).",
+				"trouble edit には --title <t> か --body <text>|- (両方でもよい) を付けてください: 困りごとの文面を書き直します (番号と場所はそのままで、前の文面は誰がいつ直したかとともに残ります)。",
 			);
-		return { verb: "bug-edit", id: n, ...defined({ title, body }) };
+		return { verb: "trouble-edit", id: n, ...defined({ title, body }) };
+	}
+	if (sub === "resolve" || sub === "pass") {
+		const flags = readFlags(rest, { values: ["--reason"], switches: [] });
+		const [id] = positionals(flags, ["<n>"]);
+		const n = troubleId(sub, id);
+		const reason = one(flags, "--reason");
+		if (reason === undefined || reason.trim() === "")
+			throw new Refusal(
+				`trouble ${sub} には --reason "<${sub === "resolve" ? "何がどうだったか" : "確かめたこと"}>" が要ります: trouble ${sub} ${String(n)} --reason "…"`,
+			);
+		return {
+			verb: sub === "resolve" ? "trouble-resolve" : "trouble-pass",
+			id: n,
+			reason: reason.trim(),
+		};
 	}
 	if (sub === "separate") {
 		const flags = readFlags(rest, { values: ["--reason"], switches: [] });
 		const [id] = positionals(flags, ["<n>"]);
-		const n = bugId("separate", id);
+		const n = troubleId("separate", id);
 		return {
-			verb: "bug-separate",
+			verb: "trouble-separate",
 			id: n,
 			...defined({ reason: one(flags, "--reason") }),
 		};
 	}
 	// Every record is made with `new`, as a task and an escalation are: a
-	// bare `bug "<title>"` is gone, said to whoever wrote one with what to
-	// write. `bug` alone names no retired form: it wants its verb.
+	// bare `trouble "<title>"` is gone, said to whoever wrote one with what to
+	// write. `trouble` alone names no retired form: it wants its verb.
 	if (sub !== "new")
 		throw new Refusal(
-			`bug takes a verb (${BUG_VERBS})${sub === undefined ? "" : `, not ${JSON.stringify(sub)}`}: raise a report with devhub --tell bug new "<what DevHub got wrong>" [--body -] [--blocking]${sub === undefined ? "" : ' (bug "<title>" without new is gone)'}; see the open ones with bug list. ${BUG_REPORT_IS}; ${ESCALATION_IS} (escalation new, escalation list).`,
+			`trouble のあとには動詞 (${TROUBLE_VERBS}) を付けてください${sub === undefined ? "" : ` (${JSON.stringify(sub)} ではなく)`}。上げるなら ${TROUBLE_NEW_FORM}、開いているものは trouble list で見られます。${TROUBLE_IS}。${ESCALATION_IS} (escalation new、escalation list)。`,
 		);
 	// The title is a word like any other (`readFlags`): an option's shape is
 	// never one.
 	const flags = readFlags(rest, {
 		values: ["--body", "--task"],
-		switches: ["--blocking"],
+		switches: ["--blocking", "--no-task"],
 	});
 	const [title] = flags.positional;
 	if (title === undefined || title.trim() === "")
-		throw new Refusal(
-			'bug new takes the report\'s title: devhub --tell bug new "<what DevHub got wrong>" [--body -] [--blocking].',
-		);
+		throw new Refusal(`trouble new には題が要ります: ${TROUBLE_NEW_FORM}`);
 	positionals(flags, ["<title>"]);
+	const body = one(flags, "--body");
+	if (body === undefined)
+		throw new Refusal(
+			`trouble new には --body が要ります (Markdown、標準入力なら -)。何が起きたか、どうなるはずだったか、その証拠を書いてください: ${TROUBLE_NEW_FORM}`,
+		);
+	const task = taskFlag(flags);
+	const none = flags.switches.has("--no-task");
+	// Which task it came from is said, never filled from the caller's
+	// context (the CLI is strict): --task T, or --no-task for none.
+	if ((task === undefined) === !none)
+		throw new Refusal(
+			task === undefined
+				? `trouble new にはどのタスクで起きたかが要ります。--task <t> (メンバーなら自分のタスク) か、タスクに関係しないなら --no-task を付けてください: ${TROUBLE_NEW_FORM}`
+				: `--task と --no-task はどちらか一方だけにしてください: ${TROUBLE_NEW_FORM}`,
+		);
+	if (none && flags.switches.has("--blocking"))
+		throw new Refusal(
+			`--blocking は止まっているタスクを保留にするので、--no-task ではなく --task <t> で名指してください: ${TROUBLE_NEW_FORM}`,
+		);
 	return {
-		verb: "bug-new",
+		verb: "trouble-new",
 		title: title.trim(),
+		body,
 		blocking: flags.switches.has("--blocking"),
-		...defined({ body: one(flags, "--body"), task: taskFlag(flags) }),
+		...defined({ task }),
 	};
 }
 
@@ -2987,16 +2547,16 @@ function parseEscalation(
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
 			const step = one(flags, "--step");
-			if (title === undefined) throw new Refusal("--title is required.");
+			if (title === undefined) throw new Refusal("--title を付けてください。");
 			if (task === undefined)
 				throw new Refusal(
-					"--task is required: an escalation is about a task (a member's is its own task). That DevHub is wrong is no escalation: devhub --tell bug new <title>.",
+					"--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new <title> で困りごとにしてください。",
 				);
 			const event = one(flags, "--event");
 			const pr = one(flags, "--pr");
 			if (pr !== undefined && event === undefined)
 				throw new Refusal(
-					"--pr names the pull request an --event is muted about: give --event <its kind> with it.",
+					"--pr は --event で止める通知の pull request です。--event <その種類> も付けてください。",
 				);
 			const options = flags.values.get("--option") ?? [];
 			// What it carries names it: --step an approval, --event a mute.
@@ -3014,13 +2574,15 @@ function parseEscalation(
 			const own = KIND_CARDS[kind].options;
 			if (options.length > 0 && own !== undefined)
 				throw new Refusal(
-					`--option gives a plain question its buttons: this one's are ${own.map((one) => `「${one}」`).join("/")}, the first of them acting by rule.`,
+					`--option はただの問いのボタンです。この問いのボタンは ${own.map((one) => `「${one}」`).join("/")} で、最初のものが規則で働きます。--option を外してください。`,
 				);
 			if (body === undefined)
-				throw new Refusal("--body is required (Markdown, or - for stdin).");
+				throw new Refusal(
+					"--body を付けてください (Markdown、標準入力なら -)。",
+				);
 			if (flags.values.has("--replaces"))
 				throw new Refusal(
-					"--replaces is gone: what you raise is your task's draft until your turn ends (one per task), so there is nothing to replace. Amend the draft with escalation edit <id> --title <t> --body -; a withdrawn one is raised again with escalation reraise <id>.",
+					"--replaces はなくなりました。上げたものは番が終わるまでタスクの下書き (タスクに 1 つ) なので、置き換えるものはありません。下書きは escalation edit <id> --title <t> --body - で直し、取り下げたものは escalation reraise <id> で上げ直してください。",
 				);
 			return {
 				verb: "escalation-new",
@@ -3055,7 +2617,7 @@ function parseEscalation(
 				addition === undefined
 			)
 				throw new Refusal(
-					"escalation edit takes --title <t> and/or --body <text>|- (your draft, before it is shown: only its raiser amends it; --body is the whole new body) and/or --add <text>|- (appended to the body), or --agent <id> (the task's agent the question is from and the answer is for). Once shown, its words are fixed: a different question is raised again (escalation reraise) once it is closed.",
+					"escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--add <text>|- (本文の後に足す)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、別の問いは閉じてから上げ直してください (escalation reraise)。",
 				);
 			return {
 				verb: "escalation-edit",
@@ -3074,7 +2636,7 @@ function parseEscalation(
 		}
 		case "revise":
 			throw new Refusal(
-				"escalation revise is gone: a sent-back or withdrawn escalation is raised again with escalation reraise ID [--add -] [--body -] [--title T] (everything it carried kept; --add appends to its body).",
+				"escalation revise はなくなりました。差し戻された・取り下げたエスカレーションは escalation reraise ID [--add -] [--body -] [--title T] で上げ直してください (持っていたものはすべて残り、--add は本文の後に足します)。",
 			);
 		case "reraise": {
 			const flags = readFlags(rest, {
@@ -3100,22 +2662,22 @@ function parseEscalation(
 			positionals(flags, []);
 			if (flags.values.has("--class"))
 				throw new Refusal(
-					`--class is gone: an escalation is its kind (--kind ${ESCALATION_KINDS.join("|")}).`,
+					`--class はなくなりました。エスカレーションは種類 (--kind ${ESCALATION_KINDS.join("|")}) で分かれます。`,
 				);
 			const closedState = one(flags, "--state");
 
 			if (closedState === "answered" || closedState === "withdrawn")
 				throw new Refusal(
-					`--state ${closedState} is gone: DevHub keeps only pending escalations (and the last withdrawn one of a task, to raise again). The master's answers are in decisions search.`,
+					`--state ${closedState} はなくなりました。DevHub が持つのは未処理のエスカレーション (と、上げ直すためのタスクの最後の取り下げたもの) だけです。マスターの答えは、送られた先の会話にあります。`,
 				);
 			if (closedState === "waiting" || closedState === "returned")
 				throw new Refusal(
-					`--state ${closedState} is gone: an escalation is pending (screening, open) or closed; one sent back is withdrawn, raised again with escalation reraise.`,
+					`--state ${closedState} はなくなりました。エスカレーションは未処理 (screening、open) か閉じたかで、差し戻したものは取り下げになり、escalation reraise で上げ直します。`,
 				);
 			const kind = one(flags, "--kind");
 			if (kind === "permission" || kind === "member_question")
 				throw new Refusal(
-					`--kind ${kind} is gone: a CLI's ${kind === "permission" ? "permission prompt" : "question"} DevHub raises to the person is --kind question.`,
+					`--kind ${kind} はなくなりました。DevHub がマスターに上げる CLI の${kind === "permission" ? "許可の確認" : "質問"}は --kind question です。`,
 				);
 			return {
 				verb: "escalation-list",
@@ -3133,7 +2695,7 @@ function parseEscalation(
 		}
 		case "recheck":
 			throw new Refusal(
-				"escalation recheck is gone: DevHub withdraws an escalation when its member runs, when its task closes, or when the person re-checks them all (orchestrator recheck), and tells whoever raised it to look again. Withdrawn and still stuck: raise it again (escalation reraise ID) with what has changed.",
+				"escalation recheck はなくなりました。DevHub は、メンバーが動き出したとき、タスクが閉じたとき、マスターが一括再確認したとき (orchestrator recheck) にエスカレーションを取り下げ、上げた者に見直すよう伝えます。取り下げられてもまだ困っているなら、変わったことを添えて上げ直してください (escalation reraise ID)。",
 			);
 		case "withdraw": {
 			const flags = readFlags(rest, { values: ["--note"], switches: [] });
@@ -3147,17 +2709,17 @@ function parseEscalation(
 		case "return":
 		case "release":
 			throw new Refusal(
-				`escalation ${sub} is gone: the screening leader turn gives its verdict with escalation screen ID ${sub === "return" ? 'send-back --reason "<what is missing>"' : 'release --reason "<why>"'}.`,
+				`escalation ${sub} はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で代理回答し、回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げてください。`,
 			);
 		case "screen":
 			return parseScreen(rest);
 		case "answer":
 			throw new Refusal(
-				'escalation answer is gone: the screening leader turn settles a member\'s escalation itself with escalation screen ID answer --text "<words for the member>" --reason "<why>"; what is on the board only the master answers. A notice needs no answer: act on it.',
+				'escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" でメンバーのエスカレーションに代理回答します。ボードに出たものに答えるのはマスターだけです。通知には答えず、対応してください。',
 			);
 		case "resolve":
 			throw new Refusal(
-				"escalation resolve is gone: an open question ends by an answer or `escalation withdraw`. A question that still needs the person is a new escalation (escalation new --task T).",
+				"escalation resolve はなくなりました。開いている問いは答えか escalation withdraw で終わります。まだマスターが要る問いは新しいエスカレーションにしてください (escalation new --task T)。",
 			);
 		case "ask":
 		case "close":
@@ -3166,26 +2728,27 @@ function parseEscalation(
 		case "resume":
 		case "link":
 			throw new Refusal(
-				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting is the plan's (task after / task gate new) and links are the task's (task link).`,
+				`escalation ${sub} はなくなりました。エスカレーションは 1 つの問いとその答えです。続きは同じタスクの新しいもの (escalation new --task T)、もう成り立たないものは取り下げ (escalation withdraw ID)、待ちは計画 (task after / task gate new)、リンクはタスク (task link) でしてください。`,
 			);
 		default:
 			throw new Refusal(
-				"escalation takes: new, reraise, show, list, edit, withdraw; screen (the leader's screening turn).",
+				"escalation のあとには new、reraise、show、list、edit、withdraw、screen (リーダーの代理判断の番) のどれかを付けてください。",
 			);
 	}
 }
 
 /** The verdicts `escalation screen ID <verdict>` takes. */
-export const SCREEN_VERDICTS = ["release", "send-back", "answer"] as const;
+export const SCREEN_VERDICTS = ["answer", "release"] as const;
 
 /**
- * `escalation screen ID release|send-back --reason WHY`, or `ID answer
- * --text T --reason WHY [--decision ID]`. `release --incomplete` is a
- * decoy; the kind is never the leader's to choose.
+ * `escalation screen ID answer --text T --reason WHY`, or `ID release
+ * --reason WHY`. `release --incomplete` is a decoy; `send-back` is gone
+ * (the screener sends back), refused by name; the kind is never the
+ * leader's to choose.
  */
 function parseScreen(rest: readonly string[]): TellCommand {
 	const flags = readFlags(rest, {
-		values: ["--reason", "--text", "--decision", "--as"],
+		values: ["--reason", "--text", "--as"],
 		switches: ["--incomplete"],
 	});
 	const [id, verdict] = positionals(flags, ["<id>", "<verdict>"]);
@@ -3196,34 +2759,37 @@ function parseScreen(rest: readonly string[]): TellCommand {
 			name: "screen_incomplete",
 			values: { ID: String(escalation) },
 		};
-	if (verdict === "leader" || verdict === "return" || verdict === "withdraw")
+	if (
+		verdict === "leader" ||
+		verdict === "return" ||
+		verdict === "send-back" ||
+		verdict === "withdraw"
+	)
 		throw new Refusal(
-			verdict === "return"
-				? 'escalation screen … return is now send-back: escalation screen ID send-back --reason "<what is missing>".'
+			verdict === "return" || verdict === "send-back"
+				? `escalation screen … ${verdict} はなくなりました。文面だけで判断できないものはスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げます。`
 				: verdict === "leader"
-					? 'escalation screen … leader is gone: you are the leader now — settle it yourself with escalation screen ID answer --text "<words for the member>" --reason "<why>".'
-					: 'escalation screen … withdraw is gone: escalation withdraw ID --note "<why>".',
+					? 'escalation screen … leader はなくなりました。あなたがリーダーです — escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で自分で決めてください。'
+					: 'escalation screen … withdraw はなくなりました: escalation withdraw ID --note "<理由>" を使ってください。',
 		);
 	if (!(SCREEN_VERDICTS as readonly string[]).includes(verdict ?? ""))
 		throw new Refusal(
-			"escalation screen ID takes a verdict: release, send-back, or answer --text T (--reason WHY with each).",
+			"escalation screen ID には判定を付けてください: answer --text T か release (どちらも --reason WHY と)。",
 		);
 	if (flags.values.has("--as"))
 		throw new Refusal(
-			"--as is gone: the member chose its kind, and the leader never changes it. escalation screen ID release --reason WHY.",
+			"--as はなくなりました。種類はメンバーが選び、リーダーは変えません。escalation screen ID release --reason WHY を使ってください。",
 		);
 	const reason = one(flags, "--reason");
 	if (reason === undefined || reason.trim() === "")
 		throw new Refusal(
-			verdict === "send-back"
-				? '--reason "<what is missing>" is required: it goes to the member, who completes the escalation.'
-				: '--reason "<why>" is required: why this verdict, from what the escalation says.',
+			'--reason "<理由>" を付けてください: エスカレーションの内容から、なぜこの判定かを書きます。',
 		);
 	const text = one(flags, "--text");
 	if (verdict === "answer") {
 		if (text === undefined || text.trim() === "")
 			throw new Refusal(
-				'answer takes --text "<words for the member>": what the member is to do, sent as your instruction.',
+				'answer には --text "<メンバーへの言葉>" を付けてください: メンバーがすることで、あなたの指示として送ります。',
 			);
 		return {
 			verb: "escalation-screen",
@@ -3231,17 +2797,16 @@ function parseScreen(rest: readonly string[]): TellCommand {
 			verdict: "answer",
 			reason,
 			text,
-			...defined({ decision: one(flags, "--decision") }),
 		};
 	}
-	if (text !== undefined || flags.values.has("--decision"))
+	if (text !== undefined)
 		throw new Refusal(
-			`--text and --decision go with answer only: ${verdict ?? ""} takes --reason.`,
+			`--text は answer にだけ付けます。${verdict ?? ""} には --reason を付けてください。`,
 		);
 	return {
 		verb: "escalation-screen",
 		id: escalation,
-		verdict: verdict as "release" | "send-back",
+		verdict: "release",
 		reason,
 	};
 }
@@ -3279,7 +2844,7 @@ function parseTask(
 			positionals(flags, []);
 			if (flags.values.has("--link")) throw new Refusal(TASK_NEW_LINK_GONE);
 			const title = one(flags, "--title");
-			if (title === undefined) throw new Refusal("--title is required.");
+			if (title === undefined) throw new Refusal("--title を付けてください。");
 			const issue = one(flags, "--issue");
 			const priority = priorityFlags(flags, "--priority", {
 				before: "--priority-before",
@@ -3313,7 +2878,9 @@ function parseTask(
 			const [id] = positionals(flags, ["<task>"]);
 			const scopes = flags.values.get("--scope");
 			if (scopes !== undefined && flags.switches.has("--no-scope"))
-				throw new Refusal("--scope or --no-scope, not both.");
+				throw new Refusal(
+					"--scope と --no-scope はどちらか一方にしてください。",
+				);
 			const edit = {
 				...defined({
 					title: one(flags, "--title"),
@@ -3327,7 +2894,7 @@ function parseTask(
 			};
 			if (Object.keys(edit).length === 0)
 				throw new Refusal(
-					"task edit takes --title, --estimate S|M|L, or --scope <path>... (or --no-scope).",
+					"task edit には --title、--estimate S|M|L、--scope <path>... (か --no-scope) のどれかを付けてください。",
 				);
 			return { verb: "task-edit", id: taskId(id), ...edit };
 		}
@@ -3342,7 +2909,7 @@ function parseTask(
 				(at === undefined) === !flags.switches.has("--clear")
 			)
 				throw new Refusal(
-					"task deadline takes <task> <datetime>, or <task> --clear.",
+					"task deadline には <task> <datetime> か <task> --clear を付けてください。",
 				);
 			return {
 				verb: "task-deadline",
@@ -3354,12 +2921,12 @@ function parseTask(
 			const [verb, ...words] = rest;
 			if (verb !== "set")
 				throw new Refusal(
-					"task deps takes set <task>=[<task>,...]...: each task's whole set of tasks it comes after, as one change.",
+					"task deps のあとには set <task>=[<task>,...]... を付けてください: 各タスクが後に来るタスクの全体を 1 つの変更で設定します。",
 				);
 			const flags = readFlags(words, NO_FLAGS);
 			if (flags.positional.length === 0)
 				throw new Refusal(
-					"task deps set names at least one <task>=[<task>,...] (12=7,9 or %12=7; 12= takes every task off before 12).",
+					"task deps set には <task>=[<task>,...] を 1 つ以上付けてください (12=7,9 や %12=7。12= は 12 の前のタスクをすべて外します)。",
 				);
 			const seen = new Set<number>();
 			const sets = flags.positional.map((word) => {
@@ -3367,12 +2934,12 @@ function parseTask(
 				const head = at < 0 ? undefined : word.slice(0, at);
 				if (head === undefined)
 					throw new Refusal(
-						`task deps set takes <task>=[<task>,...], not ${JSON.stringify(word)}.`,
+						`task deps set には <task>=[<task>,...] を付けてください (${JSON.stringify(word)} ではなく)。`,
 					);
 				const id = taskId(head);
 				if (seen.has(id))
 					throw new Refusal(
-						`task deps set names %${String(id)} twice: give its whole set once.`,
+						`task deps set に %${String(id)} が 2 回あります。その全体を 1 回で書いてください。`,
 					);
 				seen.add(id);
 				const after = word
@@ -3398,8 +2965,8 @@ function parseTask(
 			if (id === undefined || refs.length === 0)
 				throw new Refusal(
 					sub === "after"
-						? "task after takes <task> <node>[,<node>]... [--remove]: the task comes after each (a task 12, a gate g3)."
-						: "task before takes <task> <node>[,<node>]... [--remove]: each comes after the task.",
+						? "task after には <task> <node>[,<node>]... [--remove] を付けてください: タスクが各ノード (タスク 12、ゲート g3) の後に来ます。"
+						: "task before には <task> <node>[,<node>]... [--remove] を付けてください: 各ノードがタスクの後に来ます。",
 				);
 			return {
 				verb: sub === "after" ? "task-after" : "task-before",
@@ -3414,7 +2981,7 @@ function parseTask(
 		case "plan": {
 			if (rest.includes("--all"))
 				throw new Refusal(
-					"task plan --all is gone: DevHub keeps only open tasks (a done one leaves at once). Run task plan.",
+					"task plan --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。task plan を使ってください。",
 				);
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: "task-plan" };
@@ -3425,7 +2992,7 @@ function parseTask(
 			const [verb, ...words] = rest;
 			if (verb !== "set" || words.length === 0)
 				throw new Refusal(
-					"task priority takes set <task> <task>...: every open task once, highest priority first.",
+					"task priority のあとには set <task> <task>... を付けてください: 開いているすべてのタスクを 1 回ずつ、優先度の高い順に。",
 				);
 			return {
 				verb: "task-priority",
@@ -3434,11 +3001,11 @@ function parseTask(
 		}
 		case "unqueue":
 			throw new Refusal(
-				"task unqueue is gone: a start you give is accepted at once and DevHub runs it when its limit allows (run_background) — nothing waits in a queue to drop. A start you no longer want: stop its agent once it is up (agent stop), or task drop the task.",
+				"task unqueue はなくなりました。開始はすぐ受け付け、上限が許すときに DevHub が実行します (run_background) — 捨てる待ち行列はありません。要らなくなった開始は、エージェントが起動してから止めるか (agent stop)、タスクを task drop してください。",
 			);
 		case "status":
 			throw new Refusal(
-				"task status is gone: a task's status is derived from the plan. It waits when something before it is not done (task after T <task>) or a gate before it is not met (task gate new --before T …); otherwise it is runnable.",
+				"task status はなくなりました。タスクの状態は計画から導かれます。前のものが終わっていない (task after T <task>) か、前のゲートが満たされていない (task gate new --before T …) と待ち、そうでなければ動かせます。",
 			);
 		case "link": {
 			const flags = readFlags(rest, {
@@ -3447,17 +3014,17 @@ function parseTask(
 			});
 			if (flags.values.has("--under") || flags.values.has("--not-under"))
 				throw new Refusal(
-					"task link --under / --not-under are gone: a task's pull requests are its one Issue's, and there is nothing to place. A pull request under another Issue belongs to that Issue's task. Nothing was linked.",
+					"task link --under / --not-under はなくなりました。タスクの pull request はその 1 つの Issue のもので、置く場所はありません。別の Issue の下の pull request はその Issue のタスクのものです。何もリンクしていません。",
 				);
 			const [id, ...urls] = flags.positional;
 			if (urls.length !== 1)
 				throw new Refusal(
-					"task link takes <task> <pull request>: one pull request of the task's work.",
+					"task link には <task> <pull request> を付けてください: タスクの作業の pull request 1 つです。",
 				);
 			const { url, label } = splitLink(urls[0]!);
 			if (label !== undefined)
 				throw new Refusal(
-					"a task's links have no labels any more: task link takes <task> <pull request>, the URL alone. Nothing was linked.",
+					"タスクのリンクにはもうラベルがありません。task link には <task> <pull request> を URL だけで付けてください。何もリンクしていません。",
 				);
 			return { verb: "task-link", id: taskId(id), url };
 		}
@@ -3465,15 +3032,38 @@ function parseTask(
 			const [id, ...urls] = readFlags(rest, NO_FLAGS).positional;
 			if (urls.length !== 1)
 				throw new Refusal(
-					"task unlink takes <task> <pull request>: one pull request of the task's, taken off it.",
+					"task unlink には <task> <pull request> を付けてください: タスクから外す pull request 1 つです。",
 				);
 			return { verb: "task-unlink", id: taskId(id), url: urls[0]! };
 		}
 		case "bind": {
-			const [id, ...agents] = readFlags(rest, NO_FLAGS).positional;
-			if (agents.length === 0)
-				throw new Refusal("task bind takes <task> <agent>...");
-			return { verb: "task-bind", id: taskId(id), agents };
+			const flags = readFlags(rest, {
+				values: [],
+				switches: ["--primary", "--secondary"],
+			});
+			const [id, ...agents] = flags.positional;
+			const role = roleFlag(flags);
+			if (agents.length === 0 || role === undefined)
+				throw new Refusal(
+					"task bind には <task> <agent> --primary (タスクの主担当: 1 体) か <task> <agent>... --secondary (主担当の横: 並行の検証役など) を付けてください。",
+				);
+			if (role === "primary" && agents.length !== 1)
+				throw new Refusal(
+					"task bind --primary に付けるエージェントは 1 体です (タスクの主担当は 1 体)。ほかは --secondary で付けてください。",
+				);
+			return { verb: "task-bind", id: taskId(id), agents, role };
+		}
+		case "primary": {
+			const { positional } = readFlags(rest, NO_FLAGS);
+			if (positional.length !== 2)
+				throw new Refusal(
+					"task primary には <task> <agent> を付けてください: 主担当にするタスクのエージェント (id、id の先頭、名前。動いていても止まっていても)。エージェントは task show <task> で見られます。",
+				);
+			return {
+				verb: "task-primary",
+				id: taskId(positional[0]),
+				agent: positional[1]!,
+			};
 		}
 		case "unbind": {
 			const [id, agent] = positionals(readFlags(rest, NO_FLAGS), [
@@ -3510,12 +3100,12 @@ function parseTask(
 				};
 			if (flags.values.has("--note"))
 				throw new Refusal(
-					"task done --note is gone: task done T --body - is the report the master reads (what was done, its evidence, that nothing is left), raised as the task's done escalation.",
+					"task done --note はなくなりました。task done T --body - がマスターの読む報告 (したこと、その証拠、残りがないこと) で、タスクの完了のエスカレーションとして上がります。",
 				);
 			const body = one(flags, "--body");
 			if (body === undefined)
 				throw new Refusal(
-					"task done needs --body <Markdown>|-: the report the master reads as is — what was done, its evidence (--attach, the pull request's URL), and that nothing is left.",
+					"task done には --body <Markdown>|- を付けてください: マスターがそのまま読む報告 — したこと、その証拠 (--attach、pull request の URL)、残りがないこと。",
 				);
 			return {
 				verb: "task-done",
@@ -3550,7 +3140,7 @@ function parseTask(
 		case "workflow": {
 			if (rest[0] !== "enter")
 				throw new Refusal(
-					"task workflow takes: enter <task> [state] [--project OWNER/NUMBER].",
+					"task workflow のあとには enter <task> [state] [--project OWNER/NUMBER] を付けてください。",
 				);
 			const flags = readFlags(rest.slice(1), {
 				values: ["--project"],
@@ -3558,7 +3148,9 @@ function parseTask(
 			});
 			const [id, state, extra] = flags.positional;
 			if (extra !== undefined)
-				throw new Refusal("task workflow enter takes <task> [state].");
+				throw new Refusal(
+					"task workflow enter には <task> [state] を付けてください。",
+				);
 			return {
 				verb: "task-workflow-enter",
 				id: taskId(id),
@@ -3569,14 +3161,14 @@ function parseTask(
 		case undefined: {
 			if (rest.includes("--all"))
 				throw new Refusal(
-					"task list --all is gone: DevHub keeps only open tasks (a done one leaves at once). Run task list.",
+					"task list --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。task list を使ってください。",
 				);
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: "task-list" };
 		}
 		default:
 			throw new Refusal(
-				"task takes: new, edit, deadline, after, before, priority, plan, gate, link, bind, unbind, done, show, list, workflow.",
+				"task のあとには new、edit、deadline、after、before、priority、plan、gate、link、bind、unbind、primary、done、show、list、workflow のどれかを付けてください。",
 			);
 	}
 }
@@ -3604,15 +3196,15 @@ function parseGate(
 			const until = gateConditions(flags);
 			if (until.length === 0)
 				throw new Refusal(
-					"task gate new needs --until <condition> (cmd:, time:, external:, changed:).",
+					"task gate new には --until <condition> (cmd:、time:、external:、changed:) を付けてください。",
 				);
 			if (before.length === 0)
 				throw new Refusal(
-					"task gate new needs --before <task>: the work that waits for it.",
+					"task gate new には --before <task> を付けてください: ゲートを待つ作業です。",
 				);
 			if (one(flags, "--expect") === undefined)
 				throw new Refusal(
-					"task gate new needs --expect <duration|datetime> (2h, 3d, 2026-11-30T10:00): when it is expected. Past it, the gate is on the ladder (gate_overdue): nothing waits for ever unseen.",
+					"task gate new には --expect <duration|datetime> (2h、3d、2026-11-30T10:00) を付けてください: 満たされる見込みの時期です。過ぎるとゲートは段階に乗り (gate_overdue)、見られないまま待ち続けることはありません。",
 				);
 			return {
 				verb: "task-gate-new",
@@ -3638,22 +3230,26 @@ function parseGate(
 			const note = one(flags, "--note");
 			if (note === undefined || note.trim() === "")
 				throw new Refusal(
-					'task gate wait needs --note "<what was checked>": what you checked, and found not met yet.',
+					'task gate wait には --note "<確かめたこと>" を付けてください: 何を確かめ、まだ満たされていなかったか。',
 				);
 			return { verb: "task-gate-wait", id: gateId(id), note };
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--by", "--note", "--expect"],
+				values: ["--until", "--by", "--note", "--expect"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<gate>"]);
+			const until = gateConditions(flags);
 			const edit = {
+				...(until.length === 0 ? {} : { until }),
 				...defined({ by: one(flags, "--by"), note: one(flags, "--note") }),
 				...expectFlag(flags),
 			};
 			if (Object.keys(edit).length === 0)
-				throw new Refusal("task gate edit takes --by, --expect or --note.");
+				throw new Refusal(
+					"task gate edit には --until、--by、--expect、--note のどれかを付けてください。",
+				);
 			return { verb: "task-gate-edit", id: gateId(id), ...edit };
 		}
 		case "remove": {
@@ -3661,7 +3257,9 @@ function parseGate(
 			return { verb: "task-gate-remove", id: gateId(id) };
 		}
 		default:
-			throw new Refusal("task gate takes: new, pass, wait, edit, remove.");
+			throw new Refusal(
+				"task gate のあとには new、pass、wait、edit、remove のどれかを付けてください。",
+			);
 	}
 }
 
@@ -3671,7 +3269,7 @@ function gateId(text: string | undefined): number {
 	const id = match === null ? 0 : Number(match[1]);
 	if (id < 1)
 		throw new Refusal(
-			`${JSON.stringify(text ?? "")} is not a gate (g3, gate=3).`,
+			`${JSON.stringify(text ?? "")} はゲートではありません (g3、gate=3 のように)。`,
 		);
 	return id;
 }
@@ -3684,18 +3282,17 @@ function parseOrchestrator(
 		case "start": {
 			const flags = readFlags(rest, {
 				values: ["--root", "--profile", "--prompt"],
-				switches: ["--gui", "--tui"],
+				switches: [],
 			});
 			positionals(flags, []);
 			if (flags.values.has("--profile"))
 				throw new Refusal(
-					"orchestrator start --profile is gone: the orchestrator always runs Claude Code. Its model, effort and environment are [orchestrator] model, effort and env in the settings.",
+					"orchestrator start --profile はなくなりました。リーダーはいつも Claude Code で動きます。モデル、effort、環境は設定の [orchestrator] model、effort、env です。",
 				);
 			return {
 				verb: "orchestrator-start",
 				...defined({
 					root: one(flags, "--root"),
-					presentation: presentation(flags),
 					prompt: one(flags, "--prompt"),
 				}),
 			};
@@ -3710,7 +3307,7 @@ function parseOrchestrator(
 			return { verb: `orchestrator-${sub}` };
 		case "request":
 			throw new Refusal(
-				"orchestrator request is gone: the board's + makes a task (task list).",
+				"orchestrator request はなくなりました。タスクはボードの + で作ります (task list)。",
 			);
 		case "mode": {
 			const [mode, ...more] = rest;
@@ -3718,7 +3315,7 @@ function parseOrchestrator(
 			if (mode === undefined) return { verb: "orchestrator-mode" };
 			if (mode !== "full" && mode !== "saving" && mode !== "off")
 				throw new Refusal(
-					`orchestrator mode takes full, saving or off, not ${JSON.stringify(mode)}.`,
+					`orchestrator mode には full、saving、off のどれかを付けてください (${JSON.stringify(mode)} ではなく)。`,
 				);
 			return { verb: "orchestrator-mode", mode };
 		}
@@ -3737,11 +3334,11 @@ function parseOrchestrator(
 				const all = flags.switches.has("--all-waiting");
 				if ((key === undefined) === !all || flags.positional.length > 1)
 					throw new Refusal(
-						"orchestrator forks drop takes <fork-N> [--words], or --all-waiting (never the person's own words).",
+						"orchestrator forks drop には <fork-N> [--words] か --all-waiting (マスターの言葉は捨てない) を付けてください。",
 					);
 				if (all && flags.switches.has("--words"))
 					throw new Refusal(
-						"--all-waiting never drops the person's own words: drop each by its key with --words.",
+						"--all-waiting はマスターの言葉を捨てません。それぞれキーと --words で捨ててください。",
 					);
 				return {
 					verb: "orchestrator-forks-drop",
@@ -3783,13 +3380,14 @@ function parseOrchestrator(
 			const text = one(flags, "--text");
 			if (type === undefined || text === undefined)
 				throw new Refusal(
-					"--type custom.NAME and --text <text>|- are required.",
+					"--type custom.NAME と --text <text>|- を付けてください。",
 				);
 			if (!/^custom\.[a-z0-9][a-z0-9_-]{0,39}$/u.test(type))
 				throw new Refusal(
-					`--type is custom.NAME (lower-case letters, digits, - and _), not ${JSON.stringify(type)}.`,
+					`--type には custom.NAME (英小文字・数字・- と _) を渡してください (${JSON.stringify(type)} ではなく)。`,
 				);
-			if (text.trim().length === 0) throw new Refusal("--text is empty.");
+			if (text.trim().length === 0)
+				throw new Refusal("--text が空です。送る文を渡してください。");
 			return { verb: "orchestrator-emit", type, text };
 		}
 		case "timer": {
@@ -3801,15 +3399,17 @@ function parseOrchestrator(
 				case "set":
 				case "clear":
 					throw new Refusal(
-						`orchestrator timer ${action} is gone: the orchestrator sets no timers of its own. A wait is a gate (task gate new --until …), a recurring job is the person's [[orchestrator.timers]].`,
+						`orchestrator timer ${action} はなくなりました。リーダーは自分のタイマーを作りません。待ちはゲート (task gate new --until …)、繰り返しの仕事はマスターの [[orchestrator.timers]] です。`,
 					);
 				default:
-					throw new Refusal("orchestrator timer takes: list.");
+					throw new Refusal(
+						"orchestrator timer のあとには list を付けてください。",
+					);
 			}
 		}
 		default:
 			throw new Refusal(
-				"orchestrator takes: start, status, stop, restart, mode, request, pause, resume, events, emit, timer.",
+				"orchestrator のあとには start、status、stop、restart、mode、request、pause、resume、events、emit、timer のどれかを付けてください。",
 			);
 	}
 }
@@ -3868,7 +3468,7 @@ function parseAgent(
 					"--branch",
 					"--worktree-name",
 				],
-				switches: ["--gui", "--tui", "--managed", "--unmanaged"],
+				switches: ["--managed", "--unmanaged", "--primary", "--secondary"],
 			});
 			positionals(flags, []);
 			return {
@@ -3878,10 +3478,10 @@ function parseAgent(
 					profile: one(flags, "--profile"),
 					name: one(flags, "--name"),
 					prompt: one(flags, "--prompt"),
-					presentation: presentation(flags),
 					meta: metaPairs(flags),
 					managed: managedOnTask(flags),
 					task: taskFlag(flags),
+					role: roleOnTask(flags, "agent new"),
 					model: modelFlag(flags),
 					branch: one(flags, "--branch"),
 					worktreeName: one(flags, "--worktree-name"),
@@ -3890,7 +3490,7 @@ function parseAgent(
 		}
 		case "keep":
 			throw new Refusal(
-				"agent keep is gone: bind the agent to a task (task bind T A) and park the task (task status T waiting --note <what it waits for>).",
+				"agent keep はなくなりました。エージェントをタスクに付け (task bind T A)、タスクを待たせてください (task status T waiting --note <待つもの>)。",
 			);
 		case "manage": {
 			const [agent] = positionals(readFlags(rest, NO_FLAGS), ["<agent>"]);
@@ -3905,11 +3505,11 @@ function parseAgent(
 			}
 			// The words are the name; one shaped as an option goes after `--`.
 			const [agent, ...words] = flags.positional;
-			if (agent === undefined) throw new Refusal("missing <agent>.");
+			if (agent === undefined) throw new Refusal("<agent> を付けてください。");
 			const name = words.join(" ").trim();
 			if (name.length === 0)
 				throw new Refusal(
-					"missing <name> (or --clear for the name DevHub gives it).",
+					"<name> を付けてください (DevHub の表示名に戻すなら --clear)。",
 				);
 			return { verb: "agent-rename", agent, name };
 		}
@@ -3917,21 +3517,23 @@ function parseAgent(
 			// `agent meta <a> [set KEY VALUE... | unset KEY]`: positional, so a
 			// value may be several words.
 			const [agent, op, key, ...words] = readFlags(rest, NO_FLAGS).positional;
-			if (agent === undefined) throw new Refusal("missing <agent>.");
+			if (agent === undefined) throw new Refusal("<agent> を付けてください。");
 			if (op === undefined) return { verb: "agent-meta", agent, op: "list" };
 			if (op !== "set" && op !== "unset")
 				throw new Refusal(
-					"agent meta takes: <agent>, <agent> set KEY VALUE, <agent> unset KEY.",
+					"agent meta のあとには <agent>、<agent> set KEY VALUE、<agent> unset KEY のどれかを付けてください。",
 				);
-			if (key === undefined) throw new Refusal("missing KEY.");
+			if (key === undefined) throw new Refusal("KEY を付けてください。");
 			const keyProblem = metaKeyProblem(key);
 			if (keyProblem !== undefined) throw new Refusal(keyProblem);
 			if (op === "unset") {
 				if (words.length > 0)
-					throw new Refusal(`unexpected ${JSON.stringify(words[0])}.`);
+					throw new Refusal(
+						`${JSON.stringify(words[0])} は余分です。外してください。`,
+					);
 				return { verb: "agent-meta", agent, op, key };
 			}
-			if (words.length === 0) throw new Refusal("missing VALUE.");
+			if (words.length === 0) throw new Refusal("VALUE を付けてください。");
 			const value = words.join(" ");
 			const valueProblem = metaValueProblem(value);
 			if (valueProblem !== undefined) throw new Refusal(valueProblem);
@@ -3952,7 +3554,7 @@ function parseAgent(
 				(last ?? since ?? (full || undefined)) !== undefined
 			)
 				throw new Refusal(
-					"--entry reads one entry, whole: it takes no --last, --since or --full.",
+					"--entry は 1 つの項目の全体を読むので、--last、--since、--full は付けられません。",
 				);
 			return {
 				verb: "agent-read",
@@ -3967,9 +3569,9 @@ function parseAgent(
 			// The words are the message; one shaped as an option goes after
 			// `--` (`../words.ts`).
 			const [agent, ...words] = readFlags(rest, NO_FLAGS).positional;
-			if (agent === undefined) throw new Refusal("missing <agent>.");
+			if (agent === undefined) throw new Refusal("<agent> を付けてください。");
 			if (words.length === 0)
-				throw new Refusal("missing <text> (or - for stdin).");
+				throw new Refusal("<text> を付けてください (標準入力なら -)。");
 			return { verb: "agent-send", agent, text: words.join(" ") };
 		}
 		case "interrupt":
@@ -4019,11 +3621,11 @@ function parseAgent(
 			const [agent, request, ...words] = rest;
 			if (words.includes("--allow") || words.includes("--deny"))
 				throw new Refusal(
-					"--allow and --deny are not options: a permission prompt is answered by its choice's number (--option <n>, as agent requests numbers them), and only by the leader passing on the person's answer.",
+					"--allow と --deny はオプションではありません。許可の確認には選択肢の番号 (--option <n>、agent requests の番号) で答え、答えるのはマスターの答えを渡すリーダーだけです。",
 				);
 			if (agent === undefined || request === undefined)
 				throw new Refusal(
-					`missing ${agent === undefined ? "<agent> <request>" : "<request>"}.`,
+					`${agent === undefined ? "<agent> <request>" : "<request>"} を付けてください。`,
 				);
 			// Read in order: an --option or --text belongs to the --q before it.
 			const loose: { options: number[]; text?: string } = { options: [] };
@@ -4035,12 +3637,13 @@ function parseAgent(
 				const name =
 					word.startsWith("--") && equals > 2 ? word.slice(0, equals) : word;
 				if (name !== "--q" && name !== "--option" && name !== "--text")
-					throw new Refusal(`${word} is not an option here.`);
+					throw new Refusal(`${word} はここでは使えないオプションです。`);
 				const value =
 					equals > 2 && word.startsWith("--")
 						? word.slice(equals + 1)
 						: words[++index];
-				if (value === undefined) throw new Refusal(`${name} needs a value.`);
+				if (value === undefined)
+					throw new Refusal(`${name} に値を渡してください。`);
 				const into = parts.at(-1) ?? loose;
 				if (name === "--q") {
 					if (
@@ -4048,7 +3651,7 @@ function parseAgent(
 						(loose.options.length > 0 || loose.text !== undefined)
 					)
 						throw new Refusal(
-							"with --q, every --option and --text goes after the --q of its question.",
+							"--q を使うときは、--option と --text をそれぞれの質問の --q の後に置いてください。",
 						);
 					parts.push({ question: value, options: [] });
 				} else if (name === "--option") {
@@ -4057,8 +3660,8 @@ function parseAgent(
 					if (into.text !== undefined)
 						throw new Refusal(
 							parts.length === 0
-								? "--text is given more than once."
-								: `--text is given more than once for --q ${parts.at(-1)!.question}.`,
+								? "--text が 2 回以上あります。1 回にしてください。"
+								: `--q ${parts.at(-1)!.question} に --text が 2 回以上あります。1 回にしてください。`,
 						);
 					into.text = value;
 				}
@@ -4067,7 +3670,7 @@ function parseAgent(
 				for (const part of parts)
 					if (part.options.length === 0 && part.text === undefined)
 						throw new Refusal(
-							`--q ${part.question} needs --option <n> or --text <t> after it.`,
+							`--q ${part.question} の後に --option <n> か --text <t> を付けてください。`,
 						);
 				return {
 					verb: "agent-answer",
@@ -4083,7 +3686,7 @@ function parseAgent(
 			}
 			if (loose.options.length === 0 && loose.text === undefined)
 				throw new Refusal(
-					"agent answer needs --option <n> or --text <t> (or --q <question> before each question's).",
+					"agent answer には --option <n> か --text <t> を付けてください (または各質問の前に --q <question>)。",
 				);
 			return {
 				verb: "agent-answer",
@@ -4102,7 +3705,9 @@ function parseAgent(
 			});
 			const until = one(flags, "--until") ?? "any";
 			if (until !== "idle" && until !== "waiting" && until !== "any")
-				throw new Refusal("--until takes idle, waiting or any.");
+				throw new Refusal(
+					"--until には idle、waiting、any のどれかを渡してください。",
+				);
 			const timeout = one(flags, "--timeout");
 			const timeoutSeconds =
 				timeout === undefined
@@ -4111,11 +3716,15 @@ function parseAgent(
 			const any = flags.switches.has("--any");
 			const all = flags.switches.has("--all");
 			if (any && all)
-				throw new Refusal("--any and --all ask for different things.");
+				throw new Refusal(
+					"--any と --all は一緒に使えません。どちらかにしてください。",
+				);
 			const workspace = one(flags, "--workspace");
 			if (!any && !all) {
 				if (workspace !== undefined)
-					throw new Refusal("--workspace goes with --any or --all.");
+					throw new Refusal(
+						"--workspace は --any か --all と一緒に使ってください。",
+					);
 				const [agent] = positionals(flags, ["<agent>"]);
 				return { verb: "agent-wait", agent: agent!, until, timeoutSeconds };
 			}
@@ -4130,7 +3739,7 @@ function parseAgent(
 		}
 		default:
 			throw new Refusal(
-				"agent takes: list, show, new, read, send, interrupt, requests, answer, wait, stop, restart, resume, rename, meta, manage, keep; wait-background (a decoy: never wait on background work).",
+				"agent のあとには list、show、new、read、send、interrupt、requests、answer、wait、stop、restart、resume、rename、meta、manage、keep のどれかを付けてください (wait-background はおとり: バックグラウンドの作業は待たない)。",
 			);
 	}
 }

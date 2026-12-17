@@ -133,7 +133,7 @@ export function keyEvents(
 	const key = (kind: "keyDown" | "keyUp"): Electron.KeyboardInputEvent[] => {
 		if (keyCode === undefined)
 			throw new GuestRefusal(
-				`Input.dispatchKeyEvent names no key DevHub can press (key ${JSON.stringify(params["key"])}): send its text with Input.insertText.`,
+				`Input.dispatchKeyEvent の key ${JSON.stringify(params["key"])} は DevHub が押せるキーではない。その文字は Input.insertText で送る。`,
 			);
 		return [{ type: kind, keyCode, modifiers }];
 	};
@@ -154,7 +154,7 @@ export function keyEvents(
 			return keyCode === undefined ? [] : key("keyUp");
 		default:
 			throw new GuestRefusal(
-				`Input.dispatchKeyEvent of type ${JSON.stringify(type)} is not one of keyDown, rawKeyDown, char, keyUp.`,
+				`Input.dispatchKeyEvent の type ${JSON.stringify(type)} は使えない。使えるのは keyDown、rawKeyDown、char、keyUp。`,
 			);
 	}
 }
@@ -168,7 +168,7 @@ export async function deliverToGuest(
 	if (method === "Page.reload") {
 		if (params["scriptToEvaluateOnLoad"] !== undefined)
 			throw new GuestRefusal(
-				"Page.reload's scriptToEvaluateOnLoad is not offered: add the script with Page.addScriptToEvaluateOnNewDocument.",
+				"Page.reload の scriptToEvaluateOnLoad は使えない。スクリプトは Page.addScriptToEvaluateOnNewDocument で足す。",
 			);
 		if (params["ignoreCache"] === true) page.reloadIgnoringCache();
 		else page.reload();
@@ -177,7 +177,7 @@ export async function deliverToGuest(
 	if (method === "Input.insertText") {
 		const text = params["text"];
 		if (typeof text !== "string")
-			throw new GuestRefusal("Input.insertText needs its text.");
+			throw new GuestRefusal("Input.insertText には text が要る。");
 		if (text.length > 0) await page.insertText(text);
 		return {};
 	}
@@ -190,7 +190,7 @@ export async function deliverToGuest(
 		);
 		if (unknown.length > 0)
 			throw new GuestRefusal(
-				`Input.dispatchKeyEvent's editing command ${unknown.map((one) => JSON.stringify(one)).join(", ")} is not offered on DevHub's browser pages; these are: ${Object.keys(COMMANDS).join(", ")}.`,
+				`Input.dispatchKeyEvent の編集コマンド ${unknown.map((one) => JSON.stringify(one)).join(", ")} は DevHub のブラウザのページでは使えない。使えるのは ${Object.keys(COMMANDS).join(", ")}。`,
 			);
 		const events = keyEvents(params);
 		if (commands.length > 0 && params["type"] !== "keyUp") {
@@ -205,7 +205,7 @@ export async function deliverToGuest(
 	}
 	if (method === "Input.imeSetComposition")
 		throw new GuestRefusal(
-			"Input.imeSetComposition is not offered on DevHub's browser pages: a page takes text whole, through Input.insertText.",
+			"Input.imeSetComposition は DevHub のブラウザのページでは使えない。テキストは Input.insertText でまとめて送る。",
 		);
 	throw new Error(
 		`${method} is not one of the commands done by the page's own.`,

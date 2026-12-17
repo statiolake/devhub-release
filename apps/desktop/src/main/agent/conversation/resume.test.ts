@@ -26,7 +26,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Runtime } from "../../runtime/runtime.js";
 import { RuntimeFileError } from "../../runtime/runtime.js";
 import { errorWire } from "../../../model/wire.js";
@@ -357,7 +357,7 @@ describe("a Claude session read back as history", () => {
 					subtype: "informational",
 					level: "warning",
 					content:
-						"This session's file is larger than DevHub reads back (32 MiB), so its earlier conversation is not drawn here. The CLI has all of it.",
+						"このセッションのファイルは DevHub が読み戻せる大きさ (32 MiB) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。",
 				},
 			},
 		]);
@@ -372,10 +372,77 @@ describe("a Claude session read back as history", () => {
 		);
 	});
 
-	it("refuses a file that is not JSON lines rather than drawing part of it", () => {
-		expect(() => claudeHistoryLines(SESSION, "{}\nnot json\n")).toThrow(
-			/not a JSON object/,
-		);
+	it("reads past lines an unclean end left as NUL bytes or cut short, wherever they are, saying how many and logging their numbers", () => {
+		const line = (fields: Record<string, unknown>) =>
+			JSON.stringify({
+				type: "user",
+				message: { role: "user", content: "x" },
+				...fields,
+			});
+		const warned: string[] = [];
+		const warn = vi
+			.spyOn(console, "warn")
+			.mockImplementation((said: string) => void warned.push(said));
+		try {
+			const lines = claudeHistoryLines(
+				SESSION,
+				[
+					line({ uuid: "u1", parentUuid: null }),
+					// A line cut short, and an unclean end's NUL padding, as the
+					// CLI appends after them when the session goes on.
+					line({ uuid: "u2", parentUuid: "u1" }).slice(0, 30),
+					"\0".repeat(844),
+					line({ uuid: "u3", parentUuid: "u1" }),
+					`{"type":"user","uuid":"u4","parentUuid":"u3","mes`,
+					"\0".repeat(3262),
+				].join("\n"),
+			).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
+			expect(lines.map((each) => each.record["uuid"])).toEqual([
+				undefined,
+				"u1",
+				"u3",
+			]);
+			expect(lines[0]!.record).toEqual({
+				type: "system",
+				subtype: "informational",
+				level: "warning",
+				content:
+					"このセッションのファイルのうち 4 行は壊れていて読めないため (異常終了で NUL バイトになった行や途中で切れた行)、読み飛ばしました。それ以外の会話はそのまま続けられます。",
+			});
+			expect(warned).toHaveLength(1);
+			expect(warned[0]).toContain(SESSION);
+			expect(warned[0]).toContain("line 2, 3, 5, 6 ");
+			expect(warned[0]).not.toContain("\0");
+			expect(warned[0]).not.toContain("u4");
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("resumes a session whose file ends in NUL bytes, reading the history before them", async () => {
+		const text = `${await readFile(FIXTURE, "utf8")}${"\0".repeat(1024)}`;
+		const runtime = {
+			...fakeRuntime("/home/testuser"),
+			readTextFile: () => Promise.resolve(text),
+		} as Runtime;
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		try {
+			const lines = await claudeHistory(
+				runtime,
+				CLAUDE,
+				"/work/project",
+				SESSION,
+			);
+			expect(
+				lines.map(
+					(line) =>
+						(JSON.parse(line) as { record: { uuid?: string } }).record.uuid,
+				),
+			).toEqual([undefined, "u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
+			expect(warn).toHaveBeenCalledTimes(1);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });
 
@@ -729,7 +796,7 @@ done
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail:
-				"codex app-server did not list its threads: terminal runtime timed out",
+				"codex app-server がスレッドを一覧できませんでした: terminal runtime timed out",
 		});
 	});
 
@@ -749,7 +816,7 @@ done
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail: expect.stringContaining(
-				"DevHub could not list Claude's sessions in",
+				"の Claude のセッションを一覧できませんでした",
 			) as string,
 		});
 	});
@@ -764,14 +831,14 @@ done
 			),
 		).toMatchObject({
 			code: "sessions_unreadable",
-			detail: "codex did not list its threads: no such cwd (-32600)",
+			detail: "codex がスレッドを一覧できませんでした: no such cwd (-32600)",
 		});
 		expect(
 			drawnAsSync(() => parseCodexListing("", "error: not logged in\n")),
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail:
-				"codex app-server ended without listing its threads: error: not logged in",
+				"codex app-server がスレッドを一覧せずに終了しました: error: not logged in",
 		});
 	});
 });
@@ -840,7 +907,7 @@ describe("a session's preview", () => {
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail: expect.stringContaining(
-				`DevHub could not read the end of session ${SESSION}`,
+				`DevHub はセッション ${SESSION}`,
 			) as string,
 		});
 	});
@@ -1049,7 +1116,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		const refusal = terminalSession(fakeRuntime(dir), CLAUDE, quiet);
 		await expect(refusal).rejects.toBeInstanceOf(SessionNotResumable);
 		await expect(refusal).rejects.toThrow(
-			/no process of its pane \(pid \d+\) has Claude's record of it in .*sessions\. .*no longer running in the pane, or when it is a version too old to keep one/,
+			/ペイン \(pid \d+\) のどのプロセスにも、.*sessions に Claude の記録がありません。.*ペインで Claude がもう動いていないか、記録を残さない古いバージョンだと/u,
 		);
 	});
 
@@ -1061,7 +1128,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		expect(await drawnAs(terminalSession(runtime, CLAUDE, 1))).toMatchObject({
 			code: "sessions_unreadable",
 			detail: expect.stringContaining(
-				"DevHub could not read the processes of the terminal Agent's pane (pid 1): terminal runtime timed out",
+				"DevHub はターミナルのエージェントのペイン (pid 1) のプロセスを読めませんでした: terminal runtime timed out",
 			) as string,
 		});
 	});
@@ -1075,7 +1142,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			await drawnAs(terminalSession(fakeRuntime(dir), CLAUDE, running)),
 		).toMatchObject({
 			code: "sessions_unreadable",
-			detail: expect.stringMatching(/names no sessionId$/) as string,
+			detail: expect.stringMatching(/に sessionId がありません$/) as string,
 		});
 	});
 
@@ -1094,7 +1161,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		const quiet = await pane(': >"$READY"; exec sleep 30');
 		await expect(
 			terminalSession(fakeRuntime(dir), CODEX, quiet),
-		).rejects.toThrow(/has no thread open yet/);
+		).rejects.toThrow(/まだスレッドを開いていません/);
 	});
 
 	const HAS_LSOF = (() => {
@@ -1173,7 +1240,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		expect(refusal).toMatchObject({
 			code: "conversation_not_resumable",
 			detail: expect.stringMatching(
-				/No process in the pane is Codex.*Processes looked at: .*sleep \(\d+\)/,
+				/ペインに Codex のプロセスがありません.*調べたプロセス: .*sleep \(\d+\)/,
 			) as string,
 		});
 	});
@@ -1221,7 +1288,7 @@ describe("the thread a pane's Codex holds open", () => {
 				"note\t\t\tlsof exited 1 listing the files of processes 9,10\n\n",
 		);
 		expect(() => codexPaneThread(records, "pane pid 9")).toThrow(
-			/has no thread open yet.*Processes looked at: zsh \(9\), \/opt\/homebrew\/bin\/codex \(10\)\. Rollouts open but not taken: .*rollout-2026-10-22T09-00-00-h\.jsonl \(a subagent's\)\. lsof exited 1/,
+			/まだスレッドを開いていません.*調べたプロセス: zsh \(9\), \/opt\/homebrew\/bin\/codex \(10\)。 開いているが選ばなかったロールアウト: .*rollout-2026-10-22T09-00-00-h\.jsonl \(サブエージェントのもの\)。 lsof exited 1/,
 		);
 	});
 });

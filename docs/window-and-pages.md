@@ -747,7 +747,10 @@ the tree's region and the browser pane's region take no pointer there
 **Where a page goes** is the tree's one rule (`TreeLayout.show`): where it
 is shown already, its rendering taken if that place was dimmed; else a new
 place right of the pane with the keys, or a new tab when nothing is laid
-out. Every way of showing one asks it (`AppController.showWorkspacePage`:
+out. It never goes in place of a pane's page: a page mounted in a pane is
+never replaced (only a browser view shows another of its own web tabs;
+[decisions/layout.md](decisions/layout.md), "A pane's page is never
+replaced"). Every way of showing one asks it (`AppController.showWorkspacePage`:
 a file opened by `devhub <file>` or `--wait`, a link, an extension's
 `editor.open` with `reveal` or `pages.show`, `show_terminal`,
 `show_browser`, `show_editor` and `show_page:<owner/repo>`). The
@@ -799,7 +802,8 @@ what it `needs`, and the line's completion shows each by its id with
 the person's own. A command may be command line only — no default key — when
 it already has a gesture elsewhere or is rare:
 `focus_sidebar`, `open_log`, `open_recently_closed`, `attach_container`, `detach_container`, `open_container_terminal`, `preview_color_theme`,
-`open_task_manager`, `open_token_manager` and `install_cli` (**DevHub: Install 'devhub' command in
+`open_task_manager`, `open_token_manager`, `import_browser_cookies` (**Import
+Cookies from Chrome or Edge…**, `docs/browser.md`) and `install_cli` (**DevHub: Install 'devhub' command in
 PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
 has) are today (`LINE_ONLY_COMMANDS`).
 `navigate_back` and `navigate_forward` are `Cmd+Q ,` / `Cmd+Q .` (the keys

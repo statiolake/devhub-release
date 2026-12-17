@@ -69,7 +69,7 @@ describe("session-meta.json", () => {
 		writeFileSync(path, "{ not json");
 		const { index, refused } = SessionMetaFile.load(path);
 		expect(index.records).toEqual([]);
-		expect(refused).toContain("moved to");
+		expect(refused).toContain("に移し");
 		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe("{ not json");
 	});
 });

@@ -155,7 +155,9 @@ describe("the file tree's keys", () => {
     s = keys(s, "l").state;
     expect(cursorName(s)).toBe("/w/src/lib");
     r = keys(s, "j", "l");
-    expect(r.effects).toEqual([{ type: "open", path: "/w/src/a.ts" }]);
+    expect(r.effects).toEqual([
+      { type: "open", path: "/w/src/a.ts", way: "edit" },
+    ]);
   });
 
   it("h closes an open folder, else goes to the parent and closes it", () => {
@@ -177,8 +179,19 @@ describe("the file tree's keys", () => {
     s = keys(s, "o").state;
     expect(s.expanded.has("/w/src")).toBe(false);
     expect(keys(s, "j", "o").effects).toEqual([
-      { type: "open", path: "/w/.env" },
+      { type: "open", path: "/w/.env", way: "edit" },
     ]);
+  });
+
+  it("<C-v> opens a file in a new window right, <C-x> below; on a folder, as <CR>", () => {
+    const s = keys(tree(), "j", "<CR>").state; // src/ open
+    expect(keys(s, "o", "j", "<C-v>").effects).toEqual([
+      { type: "open", path: "/w/.env", way: "vsplit" },
+    ]);
+    expect(keys(s, "o", "j", "<C-x>").effects).toEqual([
+      { type: "open", path: "/w/.env", way: "split" },
+    ]);
+    expect(keys(s, "<C-v>").state.expanded.has("/w/src")).toBe(false);
   });
 
   it("; + <D-CR> make the node (a file's folder) the root, and - goes up", () => {

@@ -439,7 +439,7 @@ class Run
       persist: (name, value, scope) => {
         if (settings === undefined)
           return Promise.reject(
-            new Error("there is no settings file here: nothing to write"),
+            new Error("ここには設定ファイルがないため、書き込めません"),
           );
         const why =
           value === undefined ? undefined : options.refusal(name, value, scope);

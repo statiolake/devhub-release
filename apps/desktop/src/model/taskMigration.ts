@@ -55,6 +55,7 @@ import {
   tasksFromJson,
   trackingTitle,
   unparsedStandings,
+  unparsedMemory,
   withDirectTalk,
   withGateMet,
   withoutEmptyGates,
@@ -1982,16 +1983,16 @@ export function readTasksFile(
   if (!isRecord(parsed)) return { file: tasksFromJson(parsed), said: [] };
   const leftovers = withoutLeftovers(parsed);
   const read = convertedToCurrent(leftovers.value, path, now);
-  // A member's stop raised as an escalation before a stop was a bug report
+  // A member's stop raised as an escalation before a stop was a trouble
   // (`RETIRED_STOP_CONDITIONS`): withdrawn, said; the pass raises the stop
-  // as a bug report if it still reads.
+  // as a trouble if it still reads.
   const stops = retireStopEscalations(read.file, now);
   const converted = {
     ...read,
     file: stops.file,
     said: [...read.said, ...stops.said],
   };
-  // A task holding two things standing (an escalation and a bug report,
+  // A task holding two things standing (an escalation and a trouble,
   // or two escalations: stored before the owner's ruling,
   // `model/forMaster.ts`): the precedence applied, said once.
   const precedence = applyPrecedence(converted.file, now);
@@ -2037,7 +2038,7 @@ function retireStopEscalations(
     )
       return one;
     said.push(
-      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (a member's stop, ${one.condition.kind}) was withdrawn: a member's stop is a bug report now, raised again by the pass while the stop still reads.`,
+      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (a member's stop, ${one.condition.kind}) was withdrawn: a member's stop is a trouble now, raised again by the pass while the stop still reads.`,
     );
     return withdrawEscalation(one, RETIRED_STOP_NOTE, now);
   });
@@ -2076,7 +2077,7 @@ function convertedToCurrent(
       file: converted.file,
       aside,
       said: [
-        `the tasks file was converted to the plan and the ledger (version 9): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
+        `the tasks file was converted to the plan and the ledger (version 11): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
       ],
     };
@@ -2103,12 +2104,12 @@ function convertedToCurrent(
       aside,
       said: [
         version === 2
-          ? `the tasks file was converted to the ledger (version 9): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+          ? `the tasks file was converted to the ledger (version 11): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
           : version === 3
-            ? `the tasks file was converted to version 9: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+            ? `the tasks file was converted to version 11: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
             : version === 4
-              ? `the tasks file was converted to version 9: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
-              : `the tasks file was converted to version 9: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
+              ? `the tasks file was converted to version 11: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+              : `the tasks file was converted to version 11: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
       ],
     };
@@ -2124,7 +2125,7 @@ function convertedToCurrent(
       file: v8.file,
       aside,
       said: [
-        `the tasks file was converted to version 9: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept, each on a task; the old file is copied aside as ${aside} before the converted one is written.`,
+        `the tasks file was converted to version 11: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept, each on a task; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
         ...v8.said,
       ],
@@ -2139,8 +2140,33 @@ function convertedToCurrent(
       file: converted.file,
       aside,
       said: [
-        `the tasks file was converted to version 9: every escalation is on a task; the old file is copied aside as ${aside} before the converted one is written.`,
+        `the tasks file was converted to version 11: every escalation is on a task; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
+      ],
+    };
+  }
+  if (version === 9) {
+    // Version 9: each task records its primary member (`migrateTasksV9`).
+    const converted = migrateTasksV9(value);
+    const aside = `${path}.v9.migrated`;
+    return {
+      file: converted.file,
+      aside,
+      said: [
+        `the tasks file was converted to version 11: each task records its primary member, and the bug reports are 困りごと (troubles); the old file is copied aside as ${aside} before the converted one is written.`,
+        ...converted.said,
+      ],
+    };
+  }
+  if (version === 10) {
+    // Version 10: the bug report is the 困りごと (`migrateTasksV10`).
+    const converted = migrateTasksV10(value);
+    const aside = `${path}.v10.migrated`;
+    return {
+      file: converted.file,
+      aside,
+      said: [
+        `the tasks file was converted to version 11: the bug reports are 困りごと (troubles); the old file is copied aside as ${aside} before the converted one is written.`,
       ],
     };
   }
@@ -2152,13 +2178,16 @@ function convertedToCurrent(
       file: converted.file,
       aside,
       said: [
-        `the tasks file was converted to version 9: each row's notices are the rungs told, open DevHub bugs are bug reports; the old file is copied aside as ${aside} before the converted one is written.`,
+        `the tasks file was converted to version 11: each row's notices are the rungs told, open DevHub bugs are 困りごと (troubles); the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
       ],
     };
   }
   // This version, or one this DevHub does not read: refused by the reader.
-  return { file: tasksFromJson(value), said: [...unparsedStandings(value)] };
+  return {
+    file: tasksFromJson(value),
+    said: [...unparsedStandings(value), ...unparsedMemory(value)],
+  };
 }
 
 /** The words a gate made from a wait carries: its satisfier was a guess. */
@@ -2178,6 +2207,8 @@ const RETIRED_TASK_KEYS: Readonly<Record<string, string>> = {
   lastReview: "the retired 完了 review",
   queuedStart: "the retired run queue's start",
   lastNeedsHandling: "the retired reminder's last reading",
+  masterCommentRun:
+    "the retired master's comment's run (a viewer's comment is no master's words)",
 };
 
 /**
@@ -2694,17 +2725,152 @@ export function migrateTasksV8(
       }),
     };
   });
+  const v10 = migrateTasksV9({
+    ...value,
+    version: 9,
+    tasks,
+    escalations,
+    ...(standings === undefined ? {} : { standings }),
+    ...(bugReports.length === 0 ? {} : { bugReports, nextBugReport: nextBug }),
+  });
+  return { file: v10.file, said: [...said, ...v10.said] };
+}
+
+/**
+ * Version 9 → 10 (`TASKS_FILE_VERSION`): each task records its primary
+ * member (`Task.primary`), on the file as parsed.
+ *
+ * - An entry provably superseded — stopped, its last session one a later
+ *   entry of the task went on with — is dropped (`withoutSuperseded`'s
+ *   rule): the same agent, resumed under a new id beside its old entry.
+ * - A task left with one agent: that agent is its primary.
+ * - A task with several: none — which one is the primary is the leader's
+ *   to decide (`start_member` lists them, `task primary`), never guessed.
+ *
+ * Each thing dropped or chosen is a line of `said`.
+ */
+export function migrateTasksV9(value: Record<string, unknown>): {
+  readonly file: TasksFile;
+  readonly said: readonly string[];
+} {
+  const said: string[] = [];
+  const tasks = list(value["tasks"]).map((task) => {
+    if (!isRecord(task) || task["primary"] !== undefined) return task;
+    const id = String(task["id"]);
+    const entries = list(task["agents"]);
+    const sessionsOf = (one: unknown): readonly unknown[] =>
+      isRecord(one) ? list(one["sessions"]) : [];
+    const agents = entries.filter((one, at) => {
+      if (!isRecord(one) || one["stoppedAt"] === undefined) return true;
+      const last = sessionsOf(one).at(-1);
+      if (typeof last !== "string") return true;
+      const later = entries
+        .slice(at + 1)
+        .find(
+          (other) =>
+            isRecord(other) &&
+            other["agentId"] !== one["agentId"] &&
+            sessionsOf(other).includes(last),
+        );
+      if (later === undefined) return true;
+      said.push(
+        `%${id}'s agent ${String(one["agentId"])} (${String(one["name"])}) was dropped: its conversation ${last} goes on as ${String((later as Record<string, unknown>)["agentId"])}.`,
+      );
+      return false;
+    });
+    const only =
+      agents.length === 1 && isRecord(agents[0]) ? agents[0] : undefined;
+    if (only !== undefined && typeof only["agentId"] === "string") {
+      said.push(`%${id}'s one agent ${only["agentId"]} is its primary member.`);
+      return { ...task, agents, primary: only["agentId"] };
+    }
+    if (agents.length > 1 && task["done"] === undefined)
+      said.push(
+        `%${id} has ${String(agents.length)} agents and no primary member: the leader chooses one (task primary).`,
+      );
+    return { ...task, agents };
+  });
   return {
-    file: tasksFromJson({
-      ...value,
-      version: 9,
-      tasks,
-      escalations,
-      ...(standings === undefined ? {} : { standings }),
-      ...(bugReports.length === 0
-        ? {}
-        : { bugReports, nextBugReport: nextBug }),
-    }),
+    file: migrateTasksV10({ ...value, version: 10, tasks }).file,
     said,
   };
+}
+
+/** `record` with its key `from` renamed `to` (absent: as it is). */
+function renamed(
+  record: Record<string, unknown>,
+  from: string,
+  to: string,
+): Record<string, unknown> {
+  if (!(from in record)) return record;
+  const { [from]: kept, ...rest } = record;
+  return { ...rest, [to]: kept };
+}
+
+/**
+ * Version 10 → 11 (`TASKS_FILE_VERSION`): the bug report is the 困りごと
+ * (`model/troubles.ts`), its stored names renamed once: the file's
+ * `bugReports` and `nextBugReport` are `troubles` and `nextTrouble`, and
+ * what names one — an escalation's draft held under it, a task's mute
+ * stored by it — names it as `trouble`, not `bug`.
+ */
+export function migrateTasksV10(value: Record<string, unknown>): {
+  readonly file: TasksFile;
+} {
+  const escalations = list(value["escalations"]).map((one) => {
+    if (!isRecord(one) || !isRecord(one["draft"])) return one;
+    const draft = one["draft"];
+    return isRecord(draft["held"])
+      ? {
+          ...one,
+          draft: { ...draft, held: renamed(draft["held"], "bug", "trouble") },
+        }
+      : one;
+  });
+  const tasks = list(value["tasks"]).map((task) =>
+    isRecord(task) && Array.isArray(task["suppressed"])
+      ? {
+          ...task,
+          suppressed: task["suppressed"].map((one: unknown) =>
+            isRecord(one) ? renamed(one, "bug", "trouble") : one,
+          ),
+        }
+      : task,
+  );
+  const file = renamed(
+    renamed(value, "bugReports", "troubles"),
+    "nextBugReport",
+    "nextTrouble",
+  );
+  return {
+    file: tasksFromJson({
+      ...file,
+      ...("escalations" in value ? { escalations } : {}),
+      ...("tasks" in value ? { tasks } : {}),
+      version: 11,
+    }),
+  };
+}
+
+/**
+ * The archive's text (`model/archive.ts`) as version 11 names a closed
+ * 困りごと: each line of kind `bug` is of kind `trouble`, the rest as it
+ * is. Run once, with the tasks file's conversion from version 10 or older
+ * (`TaskStore.load`).
+ */
+export function archiveV11(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      if (line.trim() === "") return line;
+      try {
+        const one: unknown = JSON.parse(line);
+        return isRecord(one) && one["kind"] === "bug"
+          ? JSON.stringify({ ...one, kind: "trouble" })
+          : line;
+      } catch {
+        return line;
+      }
+    })
+    .join("\n");
 }

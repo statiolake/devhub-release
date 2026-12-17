@@ -175,7 +175,7 @@ describe("validateManifest", () => {
 
 	it("refuses another API version with the design's sentence", () => {
 		expect(refusals((m) => (m.apiVersion = 2))).toEqual([
-			`apiVersion: "docker" is written for DevHub's extension API 2, and this DevHub has API 4: it needs a release written for API 4`,
+			`apiVersion: "docker" は DevHub の拡張 API 2 向けです。この DevHub は API 4 のため、API 4 向けの版が必要です`,
 		]);
 	});
 
@@ -197,7 +197,7 @@ describe("validateManifest", () => {
 		const result = parseManifest("{");
 		expect(result.ok).toBe(false);
 		expect(!result.ok && describeProblems(result.problems)).toMatch(
-			/^manifest is not JSON: /u,
+			/^マニフェスト: JSON として読めません: /u,
 		);
 	});
 
@@ -205,130 +205,142 @@ describe("validateManifest", () => {
 		[
 			"an unknown top-level key",
 			(m) => (m.contributes = {}),
-			"contributes: is not a key here",
+			"contributes: ここに置けるキーではありません",
 		],
-		["a bad name", (m) => (m.name = "Docker"), "name: must be lower case"],
-		["a bad version", (m) => (m.version = "v1"), "version: must be a version"],
-		["no parts", (m) => (m.parts = {}), "parts: must have at least one part"],
+		[
+			"a bad name",
+			(m) => (m.name = "Docker"),
+			"name: 英小文字・数字・`-`（先頭は英字）にしてください",
+		],
+		[
+			"a bad version",
+			(m) => (m.version = "v1"),
+			"version: 1.2.0 のようなバージョンにしてください",
+		],
+		[
+			"no parts",
+			(m) => (m.parts = {}),
+			"parts: パートを 1 つ以上書いてください",
+		],
 		[
 			"an unknown role",
 			(m) => (m.parts.wasm = { main: "a.wasm" }),
-			"parts.wasm: is not a key here",
+			"parts.wasm: ここに置けるキーではありません",
 		],
 		[
 			"an unknown part key",
 			(m) => (m.parts.machine.kind = "wasm"),
-			"parts.machine.kind: is not a key here",
+			"parts.machine.kind: ここに置けるキーではありません",
 		],
 		[
 			"node on a ui part",
 			(m) => (m.parts.ui.node = { worker: true }),
-			"parts.ui.node: a ui part has no Node",
+			"parts.ui.node: ui パートは Node を持たない Worker のため、node は書けません",
 		],
 		[
 			"an unknown node key",
 			(m) => (m.parts.machine.node.network = true),
-			"parts.machine.node.network: is not a key here",
+			"parts.machine.node.network: ここに置けるキーではありません",
 		],
 		[
 			"a node flag that is not a boolean",
 			(m) => (m.parts.machine.node.worker = "yes"),
-			"parts.machine.node.worker: must be true or false",
+			"parts.machine.node.worker: true か false にしてください",
 		],
 		[
 			"an unknown capability",
 			(m) => m.parts.machine.capabilities.push("fs"),
-			`parts.machine.capabilities[4]: "fs" is not a capability`,
+			`parts.machine.capabilities[4]: "fs" という capability はありません`,
 		],
 		[
 			"page on a machine part",
 			(m) => m.parts.machine.capabilities.push("page"),
-			`parts.machine.capabilities[4]: "page" is a ui part's only`,
+			`parts.machine.capabilities[4]: "page" は ui パートだけが宣言できます`,
 		],
 		[
 			"a repeated capability",
 			(m) => m.parts.machine.capabilities.push("terminal"),
-			`parts.machine.capabilities[4]: repeats "terminal"`,
+			`parts.machine.capabilities[4]: "terminal" が重複しています`,
 		],
 		[
 			"an absolute main",
 			(m) => (m.parts.ui.main = "/etc/x.js"),
-			"parts.ui.main: must be a path inside the extension",
+			"parts.ui.main: 拡張機能の中のパスにしてください",
 		],
 		[
 			"a main with ..",
 			(m) => (m.parts.ui.main = "dist/../../x.js"),
-			"parts.ui.main: must be a path inside the extension",
+			"parts.ui.main: 拡張機能の中のパスにしてください",
 		],
 		[
 			"an unknown variable",
 			(m) => (m.parts.machine.node.fs.read = ["${home}/x"]),
-			"parts.machine.node.fs.read[0]: names ${home}",
+			"parts.machine.node.fs.read[0]: ${home} は使えません",
 		],
 		[
 			"${git} inside a path",
 			(m) => (m.parts.machine.node.fs.read = ["${git}/refs"]),
-			"parts.machine.node.fs.read[0]: ${git} is only a whole entry of node.fs.read",
+			"parts.machine.node.fs.read[0]: ${git} は node.fs.read の 1 項目全体としてだけ使えます",
 		],
 		[
 			"${git} to write",
 			(m) => (m.parts.machine.node.fs.write = ["${git}"]),
-			"parts.machine.node.fs.write[0]: ${git} is only a whole entry of node.fs.read",
+			"parts.machine.node.fs.write[0]: ${git} は node.fs.read の 1 項目全体としてだけ使えます",
 		],
 		[
 			"a relative place path",
 			(m) => (m.parts.machine.node.fs.write = ["target"]),
-			"parts.machine.node.fs.write[0]: must be absolute",
+			"parts.machine.node.fs.write[0]: 絶対パスにするか",
 		],
 		[
 			"a program by a relative path",
 			(m) => (m.parts.machine.node.exec = ["bin/core"]),
-			"parts.machine.node.exec[0]: must be absolute",
+			"parts.machine.node.exec[0]: 絶対パスにするか",
 		],
 		[
 			"a page's placement (one placement: a pane of its own)",
 			(m) => (m.page.placement = "editor"),
-			"page.placement: is not a manifest's any more: a page has one placement, a pane of its own, opened by show_page:<owner/repo> (or the extension's ex command) right of the focused pane; remove it",
+			"page.placement: マニフェストにはもう書けません。ページの置き場所は専用のペーン 1 つだけで、show_page:<owner/repo>（または拡張機能の ex コマンド）でフォーカス中のペーンの右に開きます。削除してください",
 		],
 		[
 			"a chord in the manifest (keys are the person's, decision 13)",
 			(m) => (m.page.chord = "Cmd+r"),
-			"page.chord: is not a key here",
+			"page.chord: ここに置けるキーではありません",
 		],
 		[
 			"an editor marker that is not a boolean",
 			(m) => (m.editor = "yes"),
-			"editor: must be true or false",
+			"editor: true か false にしてください",
 		],
 		[
 			"a page with no ui part",
 			(m) => delete m.parts.ui,
-			"page: a page is drawn by a ui part",
+			"page: ページを描くのは ui パートですが",
 		],
 		[
 			"a page without the page capability",
 			(m) => m.parts.ui.capabilities.shift(),
-			`parts.ui.capabilities: the page needs the ui part's "page" capability`,
+			`parts.ui.capabilities: ページには ui パートの "page" capability が必要です`,
 		],
 		[
 			"page declared with no page",
 			(m) => delete m.page,
-			`parts.ui.capabilities: "page" is declared, and the manifest has no page`,
+			`parts.ui.capabilities: "page" を宣言していますが、マニフェストに page がありません`,
 		],
 		[
 			"a page event, which is implied",
 			(m) => m.activation.unshift("page"),
-			`activation[0]: "page" is implied: every extension starts when its page is opened or one of its commands runs; remove it (activation lists only what starts it earlier: startup, language:<id>)`,
+			`activation[0]: "page" は書かなくても含まれます。どの拡張機能もページが開かれたときやコマンドが実行されたときに起動します。削除してください（activation に書くのは、それより早く起動させるもの: startup、language:<id>）`,
 		],
 		[
 			"a command event, which is implied",
 			(m) => m.activation.push("command"),
-			`activation[2]: "command" is implied: every extension starts when its page is opened or one of its commands runs; remove it`,
+			`activation[2]: "command" は書かなくても含まれます。どの拡張機能もページが開かれたときやコマンドが実行されたときに起動します。削除してください`,
 		],
 		[
 			"an unknown event",
 			(m) => m.activation.push("onStartupFinished"),
-			`activation[2]: "onStartupFinished" is not an activation event (startup, language:<id>)`,
+			`activation[2]: "onStartupFinished" は activation のイベントではありません（使えるもの: startup、language:<id>）`,
 		],
 		[
 			"a lower-case ex command",
@@ -336,47 +348,47 @@ describe("validateManifest", () => {
 				m.editor = true;
 				m.command.ex = "docker";
 			},
-			"command.ex: must be an ex command's name",
+			"command.ex: ex コマンドの名前",
 		],
 		[
 			"an ex command of an extension that is not an Editor extension",
 			(m) => (m.command.ex = "Docker"),
-			'command.ex: only an Editor extension ("editor": true) may add an ex command; use command.palette',
+			'command.ex: ex コマンドを足せるのはエディタの拡張機能（"editor": true）だけです。command.palette を使ってください',
 		],
 		[
 			"a command part that is absent",
 			(m) => (m.command.part = "toolchain"),
-			"command.part: names the toolchain part, and there is none",
+			"command.part: toolchain パートを指定していますが、そのパートはありません",
 		],
 		[
 			"a secret for an absent part",
 			(m) => (m.secrets[0].part = "toolchain"),
-			"secrets[0].part: must name one of the extension's parts",
+			"secrets[0].part: 拡張機能のパートのどれかを指定してください",
 		],
 		[
 			"a secret for a part without secrets",
 			(m) => (m.secrets[0].part = "machine"),
-			`secrets[0].part: the machine part does not declare "secrets"`,
+			`secrets[0].part: machine パートは "secrets" を宣言していません`,
 		],
 		[
 			"secrets with no slot",
 			(m) => (m.secrets = []),
-			`parts.ui.capabilities: "secrets" is declared, and no slot names the ui part`,
+			`parts.ui.capabilities: "secrets" を宣言していますが、ui パートを指定するスロットがありません`,
 		],
 		[
 			"a repeated slot",
 			(m) => m.secrets.push({ ...m.secrets[0] }),
-			`secrets[1].slot: repeats "token"`,
+			`secrets[1].slot: "token" が重複しています`,
 		],
 		[
 			"a setting's default of another type",
 			(m) => (m.settings.interval.default = 1.5),
-			"settings.interval.default: must be a integer",
+			"settings.interval.default: integer にしてください",
 		],
 		[
 			"a setting without its scope (there is no default)",
 			(m) => delete m.settings.interval.scope,
-			"settings.interval.scope: must be person or workspace: whether only the person sets it, or a Workspace's own files may too",
+			"settings.interval.scope: person か workspace にしてください（人だけが設定するか、ワークスペース自身のファイルでも設定できるか）",
 		],
 		[
 			"a server's personOnly key with an empty part",
@@ -389,17 +401,17 @@ describe("validateManifest", () => {
 						personOnly: ["http."],
 					},
 				]),
-			"parts.ui.servers[0].personOnly[0]: must be a settings key (dotted, no empty part)",
+			"parts.ui.servers[0].personOnly[0]: 設定のキー（ドット区切りで、空の部分がないもの）にしてください",
 		],
 		[
 			"a setting of an unknown type",
 			(m) => (m.settings.interval.type = "array"),
-			"settings.interval.type: must be string, integer, number or boolean",
+			"settings.interval.type: string、integer、number、boolean のどれかにしてください",
 		],
 		[
 			"languages with no server",
 			(m) => m.parts.machine.capabilities.push("languages"),
-			`parts.machine.capabilities: "languages" reaches the part's own servers, and it declares none`,
+			`parts.machine.capabilities: "languages" が届くのはこのパート自身のサーバーですが、サーバーを 1 つも宣言していません`,
 		],
 		[
 			"a server with no languages",
@@ -407,7 +419,7 @@ describe("validateManifest", () => {
 				(m.parts.machine.servers = [
 					{ id: "ra", command: ["ra"], languages: [] },
 				]),
-			"parts.machine.servers[0].languages: must name at least one language",
+			"parts.machine.servers[0].languages: 言語を 1 つ以上指定してください",
 		],
 		[
 			"a server's ${extension} word climbing out with ..",
@@ -419,7 +431,7 @@ describe("validateManifest", () => {
 						languages: ["rust"],
 					},
 				]),
-			"parts.machine.servers[0].command[0]: names ${extension} with a `..`, which may leave the extension's directory",
+			"parts.machine.servers[0].command[0]: ${extension} に `..` を付けています。拡張機能のディレクトリの外に出るおそれがあります",
 		],
 		[
 			"a server id twice",
@@ -431,7 +443,7 @@ describe("validateManifest", () => {
 					{ id: "ra", command: ["ra"], languages: ["rust"] },
 				];
 			},
-			`parts.machine.servers: server "ra" is declared by the ui part too`,
+			`parts.machine.servers: サーバー "ra" は ui パートでも宣言されています`,
 		],
 		[
 			"a server's options naming an unknown variable",
@@ -444,7 +456,7 @@ describe("validateManifest", () => {
 						initializationOptions: { editorInfo: { version: "${version}" } },
 					},
 				]),
-			"parts.ui.servers[0].initializationOptions.editorInfo.version: names ${version}; only ${devhub.version} and ${extension.version} are known",
+			"parts.ui.servers[0].initializationOptions.editorInfo.version: ${version} は使えません。使えるのは ${devhub.version} と ${extension.version} です",
 		],
 		[
 			"a server's settings not an object",
@@ -457,17 +469,17 @@ describe("validateManifest", () => {
 						settings: [],
 					},
 				]),
-			"parts.ui.servers[0].settings: must be an object",
+			"parts.ui.servers[0].settings: オブジェクトにしてください",
 		],
 		[
 			"host.fs with nothing declared",
 			(m) => m.parts.ui.capabilities.push("host.fs"),
-			`parts.ui.host.fs: "host.fs" reaches only what is declared here, and nothing is`,
+			`parts.ui.host.fs: "host.fs" が届くのはここで宣言したものだけですが、何も宣言されていません`,
 		],
 		[
 			"host paths without host.fs",
 			(m) => (m.parts.ui.host = { fs: { read: ["~/x"] } }),
-			`parts.ui.host.fs: declares what "host.fs" reaches, and the part does not declare "host.fs"`,
+			`parts.ui.host.fs: "host.fs" が届く先を宣言していますが、このパートは "host.fs" を宣言していません`,
 		],
 		[
 			"a host path that is relative",
@@ -475,7 +487,7 @@ describe("validateManifest", () => {
 				m.parts.ui.capabilities.push("host.fs");
 				m.parts.ui.host = { fs: { read: ["x"] } };
 			},
-			"parts.ui.host.fs.read[0]: must be a path on this Mac",
+			"parts.ui.host.fs.read[0]: この Mac のパス",
 		],
 		[
 			"a host origin with a path",
@@ -483,21 +495,21 @@ describe("validateManifest", () => {
 				m.parts.ui.capabilities.push("host.net");
 				m.parts.ui.host = { net: ["https://a.example/x"] };
 			},
-			"parts.ui.host.net[0]: must be an origin",
+			"parts.ui.host.net[0]: https://api.github.com のようなオリジンにしてください",
 		],
 		[
 			"a setting's scopes without global",
 			(m) => {
 				m.settings.interval.scopes = ["language"];
 			},
-			"settings.interval.scopes: must include global",
+			"settings.interval.scopes: global を含めてください",
 		],
 		[
 			"a setting's window scope",
 			(m) => {
 				m.settings.interval.scopes = ["global", "window"];
 			},
-			'settings.interval.scopes: "window" is not a scope (global, language, buffer)',
+			'settings.interval.scopes: "window" は範囲ではありません（使える範囲: global, language, buffer）',
 		],
 		[
 			"a server's gate that is no setting of its own",
@@ -511,7 +523,7 @@ describe("validateManifest", () => {
 					},
 				];
 			},
-			'parts.ui.servers[0].enabledBy: names "nope", which is not one of this extension\'s settings',
+			'parts.ui.servers[0].enabledBy: "nope" を指定していますが、この拡張機能の設定ではありません',
 		],
 		[
 			"a server's gate that is not a boolean",
@@ -525,7 +537,7 @@ describe("validateManifest", () => {
 					},
 				];
 			},
-			"parts.ui.servers[0].enabledBy: names interval, which is not a boolean",
+			"parts.ui.servers[0].enabledBy: interval を指定していますが、boolean の設定ではありません",
 		],
 		[
 			"a server's status command that is no palette entry",
@@ -539,7 +551,7 @@ describe("validateManifest", () => {
 					},
 				];
 			},
-			`parts.ui.servers[0].statusCommand: names "dashboard", which is not one of this extension's command.palette ids`,
+			`parts.ui.servers[0].statusCommand: "dashboard" を指定していますが、この拡張機能の command.palette の id ではありません`,
 		],
 	])("refuses %s", (_what, change, expected) => {
 		expect(refusals(change).join("\n")).toContain(expected);
@@ -804,8 +816,8 @@ describe("per-host grants", () => {
 		expect(
 			checkHostGrants(manifest, grants).map((p) => `${p.path}: ${p.message}`),
 		).toEqual([
-			`hosts."build-box"[1]: "ui.read" is granted at approval; a host grants only host-sensitive capabilities`,
-			`hosts."build-box/toolchain"[1]: no toolchain part of "docker" declares "secrets"; it grants nothing`,
+			`hosts."build-box"[1]: "ui.read" は許可のときに与えられます。ホストごとに与えるのは、ホストによって変わる capability だけです`,
+			`hosts."build-box/toolchain"[1]: "docker" の toolchain パートは "secrets" を宣言していないため、何も与えません`,
 		]);
 	});
 
@@ -894,7 +906,7 @@ describe("the API as messages", () => {
 
 describe("no when on the extension side", () => {
 	const NO_WHEN =
-		"is not a manifest's any more: a page is shown when the person opens it (show_page:<owner/repo>, a pane of its own), and a palette entry is listed wherever the extension runs; remove it";
+		"マニフェストにはもう書けません。ページは人が開いたときに表示され（show_page:<owner/repo>、専用のペーン）、パレットの項目は拡張機能が動く場所ならどこでも並びます。削除してください";
 
 	it("refuses files, a page's when and a palette entry's when, naming the fix", () => {
 		expect(
@@ -967,18 +979,20 @@ describe("no when on the extension side", () => {
 				];
 			}),
 		).toEqual([
-			"command.task[0].key: t is the task action area's own key",
-			"command.task[2].key: d is already another command.task entry's key",
-			"command.task[3].id: open is already a subcommand of this manifest's command.palette or command.task: one id runs one subcommand",
-			"command.task[4].key: must be one lower-case letter or digit",
-			"command.task[5].when.taskHas: must be workspace or pr",
-			"command.task[6].when.workspaceHas: is not a key here (taskHas)",
-			"command.task[6].when.taskHas: must be workspace or pr",
+			"command.task[0].key: t はタスクの操作欄が使うキーです",
+			"command.task[2].key: d は既に別の command.task の項目のキーです",
+			"command.task[3].id: open はこのマニフェストの command.palette か command.task で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
+			"command.task[4].key: 英小文字か数字 1 文字にしてください",
+			"command.task[5].when.taskHas: workspace か pr にしてください",
+			"command.task[6].when.workspaceHas: ここに置けるキーではありません（置けるキー: taskHas）",
+			"command.task[6].when.taskHas: workspace か pr にしてください",
 		]);
 		expect(
 			refusals((m) => {
 				m.command.task = { id: "a" };
 			}),
-		).toEqual(["command.task: must be a list of { id, title, key?, when? }"]);
+		).toEqual([
+			"command.task: { id, title, key?, when? } のリストにしてください",
+		]);
 	});
 });

@@ -30,8 +30,6 @@ export interface BrowserPagesHost {
 export function browserPages(host: BrowserPagesHost): PageKindPort {
 	return {
 		of: "browser",
-		// A browser view: a pane with the Workspace's web tabs inside it.
-		views: true,
 		pages: (workspaceId) => Promise.resolve(host.tabPages(workspaceId)),
 		make: async (workspaceId, request) =>
 			String(await host.newTab(workspaceId, request.browser?.url)),

@@ -7,10 +7,17 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WorkspaceRepositoryWire } from "../../ipc/contract";
-import { issuePlaceOf, type IssuePlace } from "./issueLinks";
+import {
+  IssueLink,
+  IssuePlaceProvider,
+  issuePlaceOf,
+  type IssuePlace,
+} from "./issueLinks";
+import { ConversationActionsProvider } from "./ConversationContext";
+import { ItemKinds, ItemKindsProvider } from "./itemKinds";
 import {
   draw,
   entry,
@@ -31,7 +38,7 @@ const WIDGET: IssuePlace = {
     { owner: "example", repository: "widget" },
     { owner: "acme", repository: "tracker" },
   ],
-  titles: new Map([[128, "Tidy the sidebar"]]),
+  items: new Map([[128, { title: "Tidy the sidebar", kind: "issue" }]]),
 };
 
 function links(): readonly HTMLAnchorElement[] {
@@ -265,9 +272,9 @@ describe("issuePlaceOf", () => {
   it("is the Workspace's GitHub repository with its titles, and every Workspace's clone", () => {
     const found = issuePlaceOf(row, [row, other]);
     expect(found.current).toEqual({ owner: "example", repository: "widget" });
-    expect([...found.titles]).toEqual([
-      [128, "Tidy"],
-      [130, "Tidy the sidebar"],
+    expect([...found.items]).toEqual([
+      [128, { title: "Tidy", kind: "issue" }],
+      [130, { title: "Tidy the sidebar", kind: "pull" }],
     ]);
     expect(found.known).toEqual([
       { owner: "example", repository: "widget" },
@@ -283,5 +290,84 @@ describe("issuePlaceOf", () => {
     const none = issuePlaceOf(undefined, [other]);
     expect(none.current).toBeUndefined();
     expect(none.known).toEqual([{ owner: "acme", repository: "tracker" }]);
+  });
+});
+
+describe("which of the two a reference is", () => {
+  function drawLink(
+    kinds: ItemKinds | undefined,
+    number: number,
+    place: IssuePlace = WIDGET,
+  ) {
+    const actions = fakeActions();
+    const link = (
+      <ConversationActionsProvider value={actions}>
+        <IssuePlaceProvider value={place}>
+          <IssueLink
+            target={{
+              repository: { owner: "example", repository: "widget" },
+              number,
+            }}
+          >
+            #{number}
+          </IssueLink>
+        </IssuePlaceProvider>
+      </ConversationActionsProvider>
+    );
+    render(
+      kinds === undefined ? (
+        link
+      ) : (
+        <ItemKindsProvider value={kinds}>{link}</ItemKindsProvider>
+      ),
+    );
+    return actions;
+  }
+
+  it("draws a pull request as one, and opens its page, once main has said", async () => {
+    const resolve = vi.fn(() => Promise.resolve(["pull" as const]));
+    const actions = drawLink(new ItemKinds(resolve, vi.fn()), 9);
+    const [link] = links();
+    // Not known yet: no mark, and the Issue's URL GitHub sends on.
+    expect(link!.querySelector(".mac-item-link-glyph")).toBeNull();
+    expect(link!.getAttribute("href")).toBe(
+      "https://github.com/example/widget/issues/9",
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolve).toHaveBeenCalledWith([
+      { owner: "example", repository: "widget", number: 9 },
+    ]);
+    expect(link!.getAttribute("href")).toBe(
+      "https://github.com/example/widget/pull/9",
+    );
+    expect(link!.querySelector(".mac-item-link-glyph")).not.toBeNull();
+    fireEvent.click(link!);
+    expect(actions.openLink).toHaveBeenCalledWith(
+      "https://github.com/example/widget/pull/9",
+    );
+  });
+
+  it("takes the Workspace's own pull request as one without asking", () => {
+    const resolve = vi.fn(() => Promise.resolve([]));
+    drawLink(new ItemKinds(resolve, vi.fn()), 130, {
+      ...WIDGET,
+      items: new Map([[130, { title: "Tidy the sidebar", kind: "pull" }]]),
+    });
+    expect(links()[0]!.getAttribute("href")).toBe(
+      "https://github.com/example/widget/pull/130",
+    );
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("stays the Issue's URL with no mark where nothing reads kinds", () => {
+    drawLink(undefined, 9);
+    const [link] = links();
+    expect(link!.getAttribute("href")).toBe(
+      "https://github.com/example/widget/issues/9",
+    );
+    expect(link!.querySelector(".mac-item-link-glyph")).toBeNull();
   });
 });

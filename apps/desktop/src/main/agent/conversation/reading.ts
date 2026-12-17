@@ -184,7 +184,7 @@ export class HostGaveUp extends Error {
 		readonly seconds: number,
 	) {
 		super(
-			`DevHub stopped following this conversation again after ${String(attempts)} attempts in ${String(seconds)} seconds failed the same way: ${lost.message}`,
+			`${String(seconds)} 秒のあいだに ${String(attempts)} 回、同じ失敗で追い直せなかったため、DevHub はこの会話を追うのをやめました: ${lost.message}`,
 			{ cause: lost },
 		);
 		this.name = "HostGaveUp";
@@ -221,8 +221,8 @@ export function observeConversation(
 				detail: !followedAgainByItself(lost)
 					? lost.message
 					: lost.code === "sign_in_failed"
-						? `${lost.message} DevHub goes on from where it stopped once the machine is signed in again.`
-						: `${lost.message} DevHub tries again each round, and goes on from where it stopped once it can.`,
+						? `${lost.message} マシンに再びサインインすれば、DevHub は止まったところから続けます。`
+						: `${lost.message} DevHub は毎回試し直し、できるようになれば止まったところから続けます。`,
 			},
 		};
 	}

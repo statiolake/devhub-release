@@ -74,7 +74,7 @@ func WaitForClose(world WaitWorld) error {
 			return nil
 		}
 		if look%WaitPingEvery == 0 && !world.DevhubAnswers() {
-			return fmt.Errorf("DevHub is not listening on %s: it stopped while the file was still open, so the file was never closed and nothing was saved by closing it.", world.SocketPath)
+			return fmt.Errorf("DevHub が %s で待ち受けていません。ファイルが開いたまま止まったので、ファイルは閉じられず、閉じることでの保存もされていません。", world.SocketPath)
 		}
 		world.Pause(WaitPoll)
 	}

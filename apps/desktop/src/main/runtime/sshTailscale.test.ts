@@ -946,7 +946,7 @@ describe("a host Tailscale holds for a check", () => {
 			pixelHeight: 0,
 			env: {},
 		};
-		expect(() => runtime.ptyPlan(terminal)).toThrow(/opening its connection/u);
+		expect(() => runtime.ptyPlan(terminal)).toThrow(/への接続を開いています/u);
 		// What it asked for instead: the host opened, by the gate.
 		await until(
 			"the prompt is up",
@@ -972,7 +972,7 @@ describe("a host Tailscale holds for a check", () => {
 		// is not known to be gone. What the terminal says is the sign-in it
 		// waits on, which is what the person can act on.
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
-			/tailnet-box is waiting for its Tailscale sign-in/u,
+			/tailnet-box は Tailscale のサインイン待ちです/u,
 		);
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");
@@ -988,15 +988,15 @@ describe("a host Tailscale holds for a check", () => {
 		await rm(join(tailscale, "approved"));
 		await rm(join(control, "fake-master"));
 		await rm(join(tailscale, "prompts"), { force: true });
-		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/opening its connection/u);
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/への接続を開いています/u);
 		// The second pane comes before the opening has a socket to show.
-		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/opening its connection/u);
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/への接続を開いています/u);
 		await until(
 			"the prompt is up",
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
 		);
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
-			/waiting for its Tailscale sign-in/u,
+			/Tailscale のサインイン待ちです/u,
 		);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(await prompts()).toEqual(["open", "hold"]);

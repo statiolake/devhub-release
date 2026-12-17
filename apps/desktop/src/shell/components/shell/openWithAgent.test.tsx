@@ -66,14 +66,12 @@ function mount() {
           displayName: "Claude",
           kind: "claude",
           presentation: "gui",
-          presentations: ["tui", "gui"],
         },
         {
           id: "codex",
           displayName: "Codex",
           kind: "codex",
           presentation: "tui",
-          presentations: ["tui", "gui"],
         },
       ],
       sequence: 1,
@@ -154,7 +152,7 @@ describe("opening a workspace with an agent", () => {
       expect(selectWorkspacePicker).toHaveBeenCalledWith(
         "/projects/devhub",
         false,
-        { profileId: "codex", presentation: "tui" },
+        { profileId: "codex" },
       );
     });
   });
@@ -175,12 +173,11 @@ describe("opening a workspace with an agent", () => {
     await waitFor(() => {
       expect(createProject).toHaveBeenCalledWith("/projects/", {
         profileId: "claude",
-        presentation: "gui",
       });
     });
   });
 
-  it("carries the other presentation into the opening on Command", async () => {
+  it("carries the same profile into the opening on Command: there is no other presentation", async () => {
     const { selectWorkspacePicker } = mount();
     fireEvent.click(workspaceRow(), { metaKey: true });
     fireEvent.click(await screen.findByRole("option", { name: /Codex/u }), {
@@ -190,7 +187,7 @@ describe("opening a workspace with an agent", () => {
       expect(selectWorkspacePicker).toHaveBeenCalledWith(
         "/projects/devhub",
         false,
-        { profileId: "codex", presentation: "gui" },
+        { profileId: "codex" },
       );
     });
   });

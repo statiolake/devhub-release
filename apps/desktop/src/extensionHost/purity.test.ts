@@ -48,6 +48,8 @@ const SHARED = [
   "model/schema.ts",
   // The settings' scopes, declarations and language sections: the schema's type only.
   "model/settingLayers.ts",
+  // A menu's path as running text (「設定 ▸ 信頼」): no import.
+  "model/menuPath.ts",
 ].map((file) => join(SRC, file));
 /**
  * `@devhub/api` (`packages/extension-api/`): its types, and the std modules

@@ -367,6 +367,7 @@ function wired(now: () => number = Date.now) {
 				cli: () => Promise.reject(new Error("not on this machine")),
 				replaceHost: () => Promise.reject(new Error("not on this machine")),
 				processEnv: () => Promise.reject(new Error("not on this machine")),
+				freshHost: () => false,
 				host: () => hostNow(),
 				journal: async () => ({
 					runtime: hostNow().runtime,
@@ -697,7 +698,15 @@ describe("the CLI an engine's host starts", () => {
 		expect((await cliOn([])).env).toEqual({ A: "1" });
 		env = { A: "2" };
 		expect((await cliOn([])).env).toEqual({ A: "2" });
-		expect(asked).toEqual(["cli", "process-env", "cli", "process-env"]);
+		// Last, whether that environment is the running host's.
+		expect(asked).toEqual([
+			"cli",
+			"process-env",
+			"fresh-host",
+			"cli",
+			"process-env",
+			"fresh-host",
+		]);
 	});
 
 	it("is made from the profile main says the Agent has at each start: a switch of profile is a restart", async () => {
@@ -717,6 +726,24 @@ describe("the CLI an engine's host starts", () => {
 		expect((await cliOn([])).file).toBe("codex");
 		cli = { kind: "codex", command: "codex-work", args: [] };
 		expect((await cliOn([])).file).toBe("codex-work");
+	});
+
+	it("starts in a host of its own when main says the running host's environment is another (another profile's, statiolake/project-items#331, or account's)", async () => {
+		let fresh = false;
+		const cliOn = engineCliOn((question) =>
+			Promise.resolve(
+				question.kind === "cli"
+					? codex
+					: question.kind === "process-env"
+						? {}
+						: question.kind === "fresh-host"
+							? fresh
+							: null,
+			),
+		);
+		expect((await cliOn([])).freshHost).toBeUndefined();
+		fresh = true;
+		expect((await cliOn([])).freshHost).toBe(true);
 	});
 
 	it("is not made when main refuses its environment, and the refusal is what the start fails with", async () => {

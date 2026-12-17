@@ -423,7 +423,7 @@ export class LanguageServer {
           if (generation !== this.#generation || this.#stopping !== undefined)
             return;
           this.#fail(
-            `${this.name}: its extension's part did not resolve its launch: ${text(failure)}`,
+            `${this.name}: 拡張機能のパートが起動のしかたを決められませんでした: ${text(failure)}`,
           );
         },
       );
@@ -469,13 +469,13 @@ export class LanguageServer {
     const resolved = resolveProgram(command[0] ?? "", this.#options.env);
     if (resolved.kind === "missing") {
       this.#fail(
-        `${this.name}: ${command[0] ?? ""} was not found on PATH (searched ${resolved.searched.length === 0 ? "nothing: PATH's absolute folders are none" : resolved.searched.join(", ")})`,
+        `${this.name}: ${command[0] ?? ""} が PATH にありません (${resolved.searched.length === 0 ? "PATH に絶対パスのフォルダがないため、どこも探していません" : `探した場所: ${resolved.searched.join(", ")}`})`,
       );
       return;
     }
     if (!resolved.path.startsWith("/")) {
       this.#fail(
-        `${this.name}: ${resolved.path} is a relative path, which names a program wherever the server starts; a server's program is an absolute path or a name on PATH`,
+        `${this.name}: ${resolved.path} は相対パスで、言語サーバーが起動する場所によって指すプログラムが変わります。言語サーバーのプログラムは、絶対パスか PATH 上の名前で指定してください`,
       );
       return;
     }
@@ -495,7 +495,7 @@ export class LanguageServer {
             this.#run(command, env, generation);
             return;
           }
-          this.#fail(`${this.name} is not started: ${refused}${AGAIN}`);
+          this.#fail(`${this.name} を起動しません: ${refused}${AGAIN}`);
           return;
         }
         this.#spawn(argv, env);
@@ -506,7 +506,7 @@ export class LanguageServer {
         if (stale()) return;
         this.#asking = undefined;
         this.#fail(
-          `${this.name} is not started: whether its program may run could not be asked of DevHub: ${text(failure)}${AGAIN}`,
+          `${this.name} を起動しません: プログラムを実行してよいか DevHub に確かめられませんでした: ${text(failure)}${AGAIN}`,
         );
       },
     );
@@ -533,11 +533,11 @@ export class LanguageServer {
         programSettingsOf(this.#settings()),
       );
     } catch (failure: unknown) {
-      refused = `whether its program may run could not be asked of DevHub: ${text(failure)}`;
+      refused = `プログラムを実行してよいか DevHub に確かめられませんでした: ${text(failure)}`;
     }
     if (refused === undefined || generation !== this.#generation) return;
     await this.stop();
-    this.#fail(`${this.name} is stopped: ${refused}${AGAIN}`);
+    this.#fail(`${this.name} を停止しました: ${refused}${AGAIN}`);
   }
 
   #spawn(
@@ -554,7 +554,7 @@ export class LanguageServer {
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (failure: unknown) {
-      this.#fail(`${this.name} could not be started: ${text(failure)}`);
+      this.#fail(`${this.name} を起動できませんでした: ${text(failure)}`);
       return;
     }
     this.#process = child;
@@ -596,12 +596,14 @@ export class LanguageServer {
       ended = true;
       this.#exited(child, connection, how);
     };
-    child.on("error", (error) => end(`could not be run: ${error.message}`));
+    child.on("error", (error) =>
+      end(`を実行できませんでした: ${error.message}`),
+    );
     child.on("exit", (code, signal) =>
       end(
         signal === null
-          ? `exited with code ${String(code)}`
-          : `was killed by ${signal}`,
+          ? `がコード ${String(code)} で終了しました`
+          : `が ${signal} で強制終了されました`,
       ),
     );
     this.#log(
@@ -1019,7 +1021,7 @@ export class LanguageServer {
       : undefined;
     if (encoding !== undefined && encoding !== "utf-16") {
       this.#fail(
-        `${this.name} speaks ${String(encoding)}; DevHub offers utf-16 alone`,
+        `${this.name} の文字位置の単位は ${String(encoding)} ですが、DevHub は utf-16 にしか対応していません`,
       );
       this.#process?.kill("SIGKILL");
       return;
@@ -1084,7 +1086,7 @@ export class LanguageServer {
     this.#registeredSemantic.clear();
     this.#semantic.clear();
     this.#unwatch();
-    this.#log(`${how}`);
+    this.#log(`${this.name} ${how}`);
     // Its diagnostics went with it.
     for (const path of [...this.diagnostics.keys()]) {
       this.diagnostics.delete(path);
@@ -1099,9 +1101,7 @@ export class LanguageServer {
     const message = `${this.name} ${how}${last === "" ? "" : `: ${last}`}`;
     if (this.#state === "failed") return;
     if (!this.#budget.take(this.#options.now())) {
-      this.#fail(
-        `${message} (it has been restarted as often as the rule allows: 5 times in 3 minutes)`,
-      );
+      this.#fail(`${message} (再起動の上限に達しました: 3 分間に 5 回)`);
       return;
     }
     this.#restarts++;
@@ -1470,7 +1470,7 @@ export function resolveProgram(name: string, env: NodeJS.ProcessEnv): Resolved {
 }
 
 /** What a refusal ends with: how it is asked again. */
-const AGAIN = " (starting it again, :lsp restart, asks again)";
+const AGAIN = " (:lsp restart で起動し直すと、もう一度確かめます)";
 
 /** A server's `PATH` when none of the one it would have is absolute. */
 export const FALLBACK_PATH = "/usr/bin:/bin";

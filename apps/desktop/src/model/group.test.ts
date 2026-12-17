@@ -365,7 +365,7 @@ describe("what each member is told", () => {
     g.person("q", ["a"]);
     const text = catchUp(g.state, "a", { workspace: "app" });
     expect(text).toMatch(
-      /^あなたはグループ「app」のメンバー a です。メンバー: a \(claude\), b \(claude\)。/u,
+      /^あなたはグループ「app」のメンバー a です \(メンバー: a \(claude\), b \(claude\)\)。/u,
     );
     expect(text).toMatch(/\n\[グループ #1–#3\] /u);
     expect(text.endsWith("あなたの番です。")).toBe(true);

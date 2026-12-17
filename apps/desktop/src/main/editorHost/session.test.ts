@@ -70,7 +70,7 @@ describe("the Editor's sessions", () => {
 		writeFileSync(file(), "{ not json");
 		const sessions = new EditorSessions(dir);
 		expect(sessions.get(A)).toBeUndefined();
-		expect(sessions.refused).toMatch(/could not be read/u);
+		expect(sessions.refused).toMatch(/を読めませんでした/u);
 		expect(readdirSync(dir).some((name) => name.includes(".unreadable-"))).toBe(
 			true,
 		);

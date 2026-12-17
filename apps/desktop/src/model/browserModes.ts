@@ -27,7 +27,7 @@ const WORDS: Readonly<
   },
   secret: {
     label: "Secret Only",
-    hint: "Secret container のタブだけを使える。Full Session には届かない。",
+    hint: "シークレットコンテナのタブだけを使える。Full Session には届かない。",
   },
   off: {
     label: "Off",

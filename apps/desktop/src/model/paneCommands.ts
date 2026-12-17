@@ -129,7 +129,7 @@ export function readSelector(
       ...(tabbed === null ? {} : { tab: Number(tabbed[1]) }),
     };
   return {
-    error: `${text} names no pane: give its id (r…, from 'pane list'), focused, self, ${RELATIVES.join(", ")} (from the focused one), <kind>:<page> (the pane showing it, editor:3), or where it is (${POSITIONS.join(", ")}; t2/right for another tab)`,
+    error: `${text} はペーンを指していません。id (r…、pane list の)、focused、self、${RELATIVES.join(", ")} (フォーカスのあるものから)、<kind>:<page> (それを表示しているペーン、editor:3)、または場所 (${POSITIONS.join(", ")}。別のタブなら t2/right) で指定してください`,
   };
 }
 
@@ -143,16 +143,16 @@ export function readSize(text: string): SizeSpec | { readonly error: string } {
   const m = /^([+-]?)([0-9]+)(%?)$/u.exec(text);
   if (m === null)
     return {
-      error: `${text} is no size: 40 (cells), +5 or -5 (cells more or fewer), or 30% (of the tab)`,
+      error: `${text} は大きさではありません。40 (セル)、+5 か -5 (セルを増減)、30% (タブに対して) で指定してください`,
     };
   const n = Number(m[2]);
   if (m[3] === "%") {
     if (m[1] !== "" || n < 1 || n > 99)
-      return { error: `${text}: a share is 1% to 99%, without a sign` };
+      return { error: `${text}: 割合は符号なしの 1% から 99% です` };
     return { kind: "percent", percent: n };
   }
   if (m[1] === "") {
-    if (n < 1) return { error: `${text}: a pane is at least one cell` };
+    if (n < 1) return { error: `${text}: ペーンは 1 セル以上です` };
     return { kind: "cells", cells: n };
   }
   return { kind: "step", cells: m[1] === "-" ? -n : n };
@@ -192,13 +192,12 @@ export type NewPage =
   | { readonly kind: Exclude<PageKind, "terminal" | "agent" | "editor"> };
 
 /**
- * A new Agent's start, as `agent new` names it: its profile, and with it
- * its presentation (`--gui`/`--tui`; absent: the profile's own), its name
- * and its model.
+ * A new Agent's start, as `agent new` names it: its profile, its name and
+ * its model. Whether it is a GUI is its profile's kind's
+ * (statiolake/project-items#337).
  */
 export interface AgentStart {
   readonly profile?: string;
-  readonly presentation?: "gui" | "tui";
   readonly name?: string;
   readonly model?: string;
   /**
@@ -412,7 +411,7 @@ const word = (value: string, name: string): Parameter => ({
 const SELECTOR: Schema = {
   type: "string",
   description:
-    "a pane: its id (r…), focused, self, next, prev, first, last, back, or where it is (left, bottom-right, whole, …; t2/right)",
+    "ペーン: id (r…)、focused、self、next、prev、first、last、back、または場所 (left、bottom-right、whole …。t2/right)",
 };
 const selector = (name = "pane", optional = false): Parameter => ({
   name,
@@ -433,7 +432,7 @@ const command = (optional: boolean): Parameter => ({
   name: "command",
   schema: {
     type: "string",
-    description: "the command and its arguments (after --); none: the shell",
+    description: "コマンドと引数 (-- の後)。なければシェル",
   },
   many: true,
   ...(optional ? { optional: true } : {}),
@@ -460,19 +459,25 @@ const WORKSPACE: FlagParameter = {
   name: "workspace",
   schema: { type: "string", candidates: "workspace" },
 };
-const FOCUS = flag("focus", "and give it the keyboard");
-const CWD = flag("cwd", "start it in this folder", STRING);
+const FOCUS = flag("focus", "キーボードも渡す");
+const CWD = flag("cwd", "このフォルダで始める", STRING);
 const KEEP = flag(
   "keep",
-  "keep the pane, with its last screen and exit status, once its command ends",
+  "コマンドが終わってもペーンを残す (最後の画面と終了ステータスつき)",
 );
 /** A new Agent's start (`--kind agent`), as `agent new` takes it. */
 const AGENT_START = [
-  flag("profile", "a new Agent's profile, as 'agent new --profile'", STRING),
-  flag("gui", "a new Agent in DevHub's conversation view"),
-  flag("tui", "a new Agent in a terminal"),
-  flag("name", "a new Agent's name, as 'agent new --name'", STRING),
-  flag("model", "a new Agent's model, as 'agent new --model'", STRING),
+  flag(
+    "profile",
+    "新しいエージェントのプロファイル (agent new --profile と同じ)",
+    STRING,
+  ),
+  flag("name", "新しいエージェントの名前 (agent new --name と同じ)", STRING),
+  flag(
+    "model",
+    "新しいエージェントのモデル (agent new --model と同じ)",
+    STRING,
+  ),
 ];
 
 /** Every signature with the flags every one takes. */
@@ -484,48 +489,47 @@ const withCommon = (signatures: readonly Signature[]): readonly Signature[] =>
 
 const KIND = flag(
   "kind",
-  "what goes there: terminal (the default), agent (its start: --profile, --gui/--tui, --name, --model; else the person is asked), editor (a window: --buffer), browser, page, group or board",
+  "そこに置くもの: terminal (既定)、agent (始め方: --profile、--name、--model。なければマスターに聞く)、editor (ウィンドウ: --buffer)、browser、page、group、board",
   enumOf(PAGE_KINDS),
 );
 const BUFFER = flag(
   "buffer",
-  "a new Editor window's buffer, by its number (:ls); default: the one of the window it is split from",
+  "新しいエディタのウィンドウのバッファ (:ls の番号)。既定は分割元のウィンドウのもの",
   { type: "number", integer: true, minimum: 1 },
 );
 const CHOOSE = flag(
   "choose",
-  "ask the person what goes there: the picker (answerable with 'pane answer')",
+  "そこに置くものをマスターに聞く: ピッカー (pane answer で答えられる)",
 );
 const SAME = flag(
   "same",
-  "another like the pane it is made from, as its kind defines it: a terminal in the same folder, a window on the same buffer, an Agent of the same profile, a browser at the same address, the same shared page",
+  "元のペーンと同じ種類のもの: 同じフォルダのターミナル、同じバッファのウィンドウ、同じプロファイルのエージェント、同じアドレスのブラウザ、同じ共有ページ",
 );
 
 export const PANE_DECLARATION: CommandDeclaration = {
   name: PANE_COMMAND,
-  title: "A Workspace's panes: list, split, tabs, focus, move, resize, close",
+  title:
+    "ワークスペースのペーン: 一覧、分割、タブ、フォーカス、移動、大きさ、閉じる",
+  english: "A Workspace's panes: list, split, tabs, focus, move, resize, close",
   category: "ペーン",
   needs: "nothing",
   signatures: withCommon([
     {
-      title: "Every pane of the Workspace, with its id and where it is",
+      title: "ワークスペースのすべてのペーンを、id と場所つきで",
       positionals: [literal("list")],
     },
     {
-      title: "A new pane beside one, a terminal unless another flag says",
+      title: "横に新しいペーン (フラグがなければターミナル)",
       positionals: [
         literal("split"),
         { name: "direction", schema: enumOf(DIRECTIONS) },
         command(true),
       ],
       flags: [
-        flag("of", "beside this pane (default: focused)", SELECTOR),
-        flag("size", "the new pane's size: 40 (cells) or 30%", STRING),
+        flag("of", "このペーンの横に (既定: フォーカスのあるもの)", SELECTOR),
+        flag("size", "新しいペーンの大きさ: 40 (セル) か 30%", STRING),
         FOCUS,
-        flag(
-          "bound",
-          "bound to the pane it is made beside: the two close, move and swap as one",
-        ),
+        flag("bound", "横のペーンと結ぶ: 2 つは一緒に閉じ、動き、入れ替わる"),
         CWD,
         KEEP,
         KIND,
@@ -536,30 +540,30 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title: "A new tab, a terminal unless --kind or --choose says",
+      title: "新しいタブ (--kind か --choose がなければターミナル)",
       positionals: [literal("tab"), word("new", "which"), command(true)],
       flags: [FOCUS, CWD, KEEP, KIND, BUFFER, CHOOSE, SAME, ...AGENT_START],
     },
     {
-      title: "Name the tab on screen (empty: its pane's label again)",
+      title: "画面のタブに名前を付ける (空ならペーンのラベルに戻す)",
       positionals: [
         literal("tab"),
         word("rename", "which"),
         {
-          ...text("name", "the name; none: its pane's label again"),
+          ...text("name", "名前。なければペーンのラベルに戻す"),
           optional: true,
         },
       ],
     },
     {
-      title: "Show the next or the previous tab",
+      title: "次か前のタブを表示する",
       positionals: [
         literal("tab"),
         { name: "which", schema: enumOf(["next", "prev"]) },
       ],
     },
     {
-      title: "Show tab N (1 is the first)",
+      title: "タブ N を表示する (1 が最初)",
       positionals: [
         literal("tab"),
         {
@@ -569,7 +573,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title: "Move the tab on screen to pane N",
+      title: "画面のタブを N 番目に動かす",
       positionals: [
         literal("tab"),
         word("move", "which"),
@@ -577,7 +581,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title: "Move the tab on screen one pane on or back",
+      title: "画面のタブを 1 つ先か後に動かす",
       positionals: [
         literal("tab"),
         word("move", "which"),
@@ -586,26 +590,26 @@ export const PANE_DECLARATION: CommandDeclaration = {
     },
     {
       title:
-        "Put all of tab N into the tab on screen, along that side of it (--of: on that side of the pane named)",
+        "タブ N の全体を画面のタブのその辺に入れる (--of: 指したペーンのその側に)",
       positionals: [
         literal("tab"),
         word("join", "which"),
         { name: "tab", schema: { type: "number", integer: true, minimum: 1 } },
         { name: "side", schema: enumOf(DIRECTIONS) },
       ],
-      flags: [flag("of", "the pane it goes beside, on that side", STRING)],
+      flags: [flag("of", "その側に置く相手のペーン", STRING)],
     },
     {
-      title: "Give a pane the keyboard",
+      title: "ペーンにキーボードを渡す",
       positionals: [literal("focus"), selector()],
     },
     {
-      title: "Give the keyboard to a pane the person picks, of any tab",
+      title: "マスターが選ぶペーン (どのタブでも) にキーボードを渡す",
       positionals: [literal("focus")],
       flags: [CHOOSE],
     },
     {
-      title: "Give the keyboard to the pane beside the focused one",
+      title: "フォーカスのあるペーンの隣にキーボードを渡す",
       positionals: [
         literal("go"),
         { name: "direction", schema: enumOf(DIRECTIONS) },
@@ -613,24 +617,24 @@ export const PANE_DECLARATION: CommandDeclaration = {
     },
     {
       title:
-        "Move a pane to an edge of its tab (--of: to that side of the pane named; --tab: to that edge of tab N), or to a tab of its own",
+        "ペーンをタブの端に動かす (--of: 指したペーンのその側に。--tab: タブ N のその端に)、または自分だけのタブに",
       positionals: [
         literal("move"),
         selector(),
         { name: "to", schema: enumOf([...DIRECTIONS, "new-tab"]) },
       ],
       flags: [
-        flag("of", "the pane it goes beside, on that side", STRING),
-        flag("tab", "the tab whose edge it goes to (1 first)", STRING),
+        flag("of", "その側に置く相手のペーン", STRING),
+        flag("tab", "端に置くタブ (1 が最初)", STRING),
       ],
     },
     {
-      title: "Move a pane into a tab the person picks",
+      title: "マスターが選ぶタブにペーンを動かす",
       positionals: [literal("move"), selector()],
       flags: [CHOOSE],
     },
     {
-      title: "Move a pane into tab N",
+      title: "ペーンをタブ N に動かす",
       positionals: [
         literal("move"),
         selector(),
@@ -639,52 +643,46 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title:
-        "Swap a pane with another (--with), or with the next one in its split",
+      title: "ペーンをほかのもの (--with) か、分割の次のものと入れ替える",
       positionals: [literal("swap"), selector()],
-      flags: [flag("with", "the pane it swaps with", STRING)],
+      flags: [flag("with", "入れ替える相手のペーン", STRING)],
     },
     {
-      title:
-        "Rotate the split that holds a pane: each child one pane on (--reverse: back)",
+      title: "ペーンを含む分割を回す: 子をそれぞれ 1 つ先に (--reverse: 後に)",
       positionals: [literal("rotate"), selector("pane", true)],
-      flags: [flag("reverse", "the first child to the end instead")],
+      flags: [flag("reverse", "代わりに最初の子を最後に")],
     },
     {
-      title: "Size a pane: --width and --height take 40, +5, -5 or 30%",
+      title: "ペーンの大きさ: --width と --height に 40、+5、-5、30%",
       positionals: [literal("resize"), selector()],
-      flags: [
-        flag("width", "its width", STRING),
-        flag("height", "its height", STRING),
-      ],
+      flags: [flag("width", "幅", STRING), flag("height", "高さ", STRING)],
     },
     {
-      title: "Make the panes of the tab on screen equal",
+      title: "画面のタブのペーンを等しくする",
       positionals: [literal("equalize")],
     },
     {
       title:
-        "Show another of the Workspace's things of its kind in a pane (a browser view: a web tab, by its id)",
+        "ペーンに、ワークスペースの同じ種類の別のものを表示する (ブラウザなら web タブを id で)",
       positionals: [
         literal("switch"),
         selector(),
-        text("to", "the thing's id"),
+        text("to", "表示するものの id"),
       ],
     },
     {
-      title:
-        "Make what a pane shows over another thing a pane of its own, to the right",
+      title: "ほかのものの上に表示しているものを、右に自分のペーンとして出す",
       positionals: [literal("detach"), selector("pane", true)],
     },
     {
       title:
-        "Broadcast: what the person types in one terminal of a tab goes to every terminal of it (on, off, toggle; --tab N, else the tab on screen)",
+        "ブロードキャスト: タブの 1 つのターミナルに打ったものを、タブのすべてのターミナルに送る (on、off、toggle。--tab N、なければ画面のタブ)",
       positionals: [
         literal("broadcast"),
         { name: "to", schema: enumOf(BROADCAST_WORDS) },
       ],
       flags: [
-        flag("tab", "the tab, 1 first (none: the tab on screen)", {
+        flag("tab", "タブ、1 が最初 (なければ画面のタブ)", {
           type: "number",
           integer: true,
           minimum: 1,
@@ -692,35 +690,35 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title: "Fill the tab with a pane, or put it back",
+      title: "ペーンでタブを埋める、または戻す",
       positionals: [literal("zoom"), selector("pane", true)],
     },
     {
       title:
-        "Close a pane (what it owns ends; refused while that would lose something, unless --force)",
+        "ペーンを閉じる (持つものも終わる。何か失うなら --force がなければ断る)",
       positionals: [literal("close"), selector()],
       flags: [
         flag(
           "force",
-          "close it even while what it shows would lose something (a program running, an unsaved buffer, an Agent's turn)",
+          "表示しているものが何かを失っても閉じる (動いているプログラム、保存していないバッファ、エージェントの番)",
         ),
         flag(
           "scope",
-          "which panes: pane (it alone, the default), tab (its tab), kind (every pane of its kind)",
+          "どのペーンか: pane (それだけ、既定)、tab (そのタブ)、kind (同じ種類のすべて)",
           enumOf(CLOSE_SCOPES),
         ),
         flag(
           "top",
-          "end only what it shows: what it was opened over comes back (an editor opened over a terminal by 'devhub <file>'); a pane with nothing under closes",
+          "表示しているものだけ終える: 下にあったものが戻る (devhub <file> でターミナルの上に開いたエディタ)。下に何もなければペーンを閉じる",
         ),
         flag(
           "alone",
-          "close it alone though it is bound to another pane, which stays as an ordinary pane",
+          "ほかのペーンと結んでいてもそれだけ閉じる (相手は普通のペーンとして残る)",
         ),
       ],
     },
     {
-      title: "Show the Workspace's terminal, browser or Editor",
+      title: "ワークスペースのターミナル、ブラウザ、エディタを表示する",
       positionals: [
         literal("show"),
         { name: "page", schema: enumOf(SHOWN_PAGES) },
@@ -728,17 +726,18 @@ export const PANE_DECLARATION: CommandDeclaration = {
       flags: [FOCUS],
     },
     {
-      title: "Let an Agent run and stop things in one of your panes",
+      title:
+        "自分のペーンで、エージェントがものを動かしたり止めたりできるようにする",
       positionals: [literal("share"), selector()],
-      flags: [flag("with", "the Agent (its id)", STRING)],
+      flags: [flag("with", "エージェント (id)", STRING)],
     },
     {
-      title: "The questions waiting for the person's answer",
+      title: "マスターの答えを待っている質問",
       positionals: [literal("asks")],
     },
     {
       title:
-        "Answer a waiting question with one of its words ('pane asks' lists them: once, pane, deny; a kind for the picker)",
+        "待っている質問に、その言葉のどれかで答える (pane asks で一覧: once、pane、deny。ピッカーには種類)",
       positionals: [
         literal("answer"),
         { name: "ask", schema: STRING },
@@ -750,67 +749,68 @@ export const PANE_DECLARATION: CommandDeclaration = {
 
 export const TERM_DECLARATION: CommandDeclaration = {
   name: TERM_COMMAND,
-  title: "The terminal in a pane: type, keys, capture, wait, run, signal",
+  title: "ペーンのターミナル: 入力、キー、取得、待ち、実行、シグナル",
+  english: "The terminal in a pane: type, keys, capture, wait, run, signal",
   category: "ペーン",
   needs: "nothing",
   signatures: withCommon([
     {
-      title: "Type text, literally (no Return); - reads it from stdin",
-      positionals: [literal("type"), selector(), text("text", "the text")],
+      title: "テキストをそのまま入力する (Return なし)。- なら標準入力から",
+      positionals: [literal("type"), selector(), text("text", "テキスト")],
     },
     {
-      title: "Press keys, in Vim notation: <CR> <C-c> <Up> <Esc> x",
-      positionals: [literal("keys"), selector(), text("keys", "the keys")],
+      title: "キーを押す (Vim の書き方: <CR> <C-c> <Up> <Esc> x)",
+      positionals: [literal("keys"), selector(), text("keys", "キー")],
     },
     {
-      title: "Paste text (bracketed when the program asked); - reads stdin",
-      positionals: [literal("paste"), selector(), text("text", "the text")],
+      title:
+        "テキストを貼り付ける (プログラムが求めれば bracketed)。- なら標準入力",
+      positionals: [literal("paste"), selector(), text("text", "テキスト")],
     },
     {
-      title: "What the terminal shows: the last lines, the screen, or all",
+      title: "ターミナルの表示: 最後の行、画面、すべて",
       positionals: [literal("capture"), selector()],
       flags: [
-        flag(
-          "lines",
-          `the last N lines (default ${String(DEFAULT_CAPTURE_LINES)})`,
-          { type: "number", integer: true, minimum: 1 },
-        ),
-        flag("screen", "the screen only"),
-        flag("all", "every line it has"),
-        flag("ansi", "with colours and attributes, as escape sequences"),
+        flag("lines", `最後の N 行 (既定 ${String(DEFAULT_CAPTURE_LINES)})`, {
+          type: "number",
+          integer: true,
+          minimum: 1,
+        }),
+        flag("screen", "画面だけ"),
+        flag("all", "持っているすべての行"),
+        flag("ansi", "色と属性をエスケープシーケンスで付ける"),
       ],
     },
     {
-      title: "Wait until text shows, the program ends, or output stops",
+      title: "テキストが出る、プログラムが終わる、出力が止まるまで待つ",
       positionals: [literal("wait"), selector()],
       flags: [
-        flag("text", "a regular expression to wait for", STRING),
-        flag("exit", "until its program ends"),
-        flag("idle", "until nothing changes for this many seconds", SECONDS),
+        flag("text", "待つ正規表現", STRING),
+        flag("exit", "プログラムが終わるまで"),
+        flag("idle", "この秒数だけ何も変わらなくなるまで", SECONDS),
         flag(
           "timeout",
-          `give up after this many seconds (default ${String(DEFAULT_WAIT_SECONDS)})`,
+          `この秒数であきらめる (既定 ${String(DEFAULT_WAIT_SECONDS)})`,
           SECONDS,
         ),
       ],
     },
     {
-      title:
-        "Run a command in a new pane of your own, and say its output and exit status",
+      title: "自分の新しいペーンでコマンドを実行し、出力と終了ステータスを返す",
       positionals: [literal("run"), command(false)],
       flags: [
         CWD,
         KEEP,
-        flag("detach", "return at once with the pane's id (a server)"),
+        flag("detach", "すぐにペーンの id を返す (サーバー用)"),
         flag(
           "timeout",
-          `give up waiting after this many seconds (default ${String(DEFAULT_WAIT_SECONDS)})`,
+          `この秒数で待つのをあきらめる (既定 ${String(DEFAULT_WAIT_SECONDS)})`,
           SECONDS,
         ),
       ],
     },
     {
-      title: "Signal what runs in front in the pane",
+      title: "ペーンの前面で動くものにシグナルを送る",
       positionals: [
         literal("signal"),
         selector(),
@@ -875,16 +875,10 @@ function terminal(invocation: Invocation): NewPage & { kind: "terminal" } {
 }
 
 /** A new Agent's start from its flags; undefined when none is given. */
-function agentStart(
-  invocation: Invocation,
-): AgentStart | { readonly error: string } | undefined {
+function agentStart(invocation: Invocation): AgentStart | undefined {
   const f = invocation.flags;
-  if (f.gui === true && f.tui === true)
-    return { error: "--gui and --tui: one of them" };
   const start: AgentStart = {
     ...(typeof f.profile === "string" ? { profile: f.profile } : {}),
-    ...(f.gui === true ? { presentation: "gui" as const } : {}),
-    ...(f.tui === true ? { presentation: "tui" as const } : {}),
     ...(typeof f.name === "string" ? { name: f.name } : {}),
     ...(typeof f.model === "string" ? { model: f.model } : {}),
   };
@@ -903,7 +897,7 @@ function newPage(invocation: Invocation): NewPage | { readonly error: string } {
   if ((choose ? 1 : 0) + (same ? 1 : 0) + (kind === undefined ? 0 : 1) > 1)
     return {
       error:
-        "--kind says what goes there, --choose asks and --same takes the pane's own: one of them",
+        "--kind は置くものを言い、--choose は聞き、--same はペーンと同じものにします。どれか 1 つにしてください",
     };
   const terminalOnly =
     words(invocation.arguments.command).length > 0 ||
@@ -914,18 +908,18 @@ function newPage(invocation: Invocation): NewPage | { readonly error: string } {
     terminalOnly
   )
     return {
-      error: `${choose ? "--choose" : same ? "--same" : `--kind ${String(kind)}`} puts no terminal of the line's there: a command, --cwd and --keep are a terminal's`,
+      error: `${choose ? "--choose" : same ? "--same" : `--kind ${String(kind)}`} ではこの行のターミナルを置きません。コマンド、--cwd、--keep はターミナル用です`,
     };
   const start = agentStart(invocation);
-  if (start !== undefined && "error" in start) return start;
   if (start !== undefined && kind !== "agent")
     return {
       error:
-        "--profile, --gui, --tui, --name and --model start an Agent: they go with --kind agent",
+        "--profile、--name、--model はエージェントを始めるもので、--kind agent と一緒に使います",
     };
   if (f.buffer !== undefined && kind !== "editor")
     return {
-      error: "--buffer is an Editor window's: it goes with --kind editor",
+      error:
+        "--buffer はエディタのウィンドウ用で、--kind editor と一緒に使います",
     };
   if (choose) return { kind: "choose" };
   if (same) return { kind: "same" };
@@ -962,7 +956,7 @@ export function paneRequest(invocation: Invocation): Read {
           f.size === undefined ? undefined : readSize(String(f.size));
         if (size !== undefined && "error" in size) return size;
         if (size?.kind === "step")
-          return { error: "--size is the new pane's size: 40 or 30%" };
+          return { error: "--size は新しいペーンの大きさです: 40 か 30%" };
         const page = newPage(invocation);
         if ("error" in page) return page;
         return {
@@ -1004,7 +998,9 @@ export function paneRequest(invocation: Invocation): Read {
         if (a.pane === undefined)
           return f.choose === true
             ? { kind: "focus-choose" }
-            : { error: "focus needs a pane, or --choose to pick one" };
+            : {
+                error: "focus にはペーンか、選ぶなら --choose を付けてください",
+              };
         return withPane((pane) => ({ kind: "focus", pane }));
       case "go":
         return { kind: "go", direction: a.direction as Direction };
@@ -1014,13 +1010,18 @@ export function paneRequest(invocation: Invocation): Read {
             ? withPane((pane) => ({ kind: "move-choose", pane }))
             : {
                 error:
-                  "move needs where: an edge, new-tab, 'tab N', or --choose to pick a tab",
+                  "move には行き先を付けてください: 端、new-tab、tab N、またはタブを選ぶなら --choose",
               };
         if (f.of !== undefined) {
           if (a.into === "tab" || a.to === "new-tab")
-            return { error: "--of goes with a side: left, right, up or down" };
+            return {
+              error: "--of には側を付けてください: left、right、up、down",
+            };
           if (f.tab !== undefined)
-            return { error: "--of names a pane and --tab a tab: give one" };
+            return {
+              error:
+                "--of はペーン、--tab はタブを指します。どちらかにしてください",
+            };
           const beside = readSelector(String(f.of));
           if ("error" in beside) return { error: `--of: ${beside.error}` };
           return withPane((pane) => ({
@@ -1032,9 +1033,13 @@ export function paneRequest(invocation: Invocation): Read {
         if (f.tab !== undefined) {
           const tab = Number(f.tab);
           if (a.into === "tab" || a.to === "new-tab")
-            return { error: "--tab goes with a side: left, right, up or down" };
+            return {
+              error: "--tab には側を付けてください: left、right、up、down",
+            };
           if (!Number.isInteger(tab) || tab < 1)
-            return { error: "--tab: a tab's number, 1 first" };
+            return {
+              error: "--tab にはタブの番号 (1 が最初) を渡してください",
+            };
           return withPane((pane) => ({
             kind: "move",
             pane,
@@ -1084,7 +1089,9 @@ export function paneRequest(invocation: Invocation): Read {
         if (height !== undefined && "error" in height)
           return { error: `--height: ${height.error}` };
         if (width === undefined && height === undefined)
-          return { error: "resize needs --width or --height (or both)" };
+          return {
+            error: "resize には --width か --height (か両方) を付けてください",
+          };
         return withPane((pane) => ({
           kind: "resize",
           pane,
@@ -1131,7 +1138,10 @@ export function paneRequest(invocation: Invocation): Read {
         };
       case "share": {
         if (typeof f.with !== "string")
-          return { error: "share needs --with <agent>: the Agent it is for" };
+          return {
+            error:
+              "share には --with <agent> を付けてください: 許す相手のエージェントです",
+          };
         const agent = f.with;
         return withPane((pane) => ({ kind: "share", pane, with: agent }));
       }
@@ -1140,7 +1150,7 @@ export function paneRequest(invocation: Invocation): Read {
       case "answer":
         return { kind: "answer", ask: String(a.ask), answer: String(a.answer) };
     }
-    return { error: `pane has no ${action}` };
+    return { error: `pane に ${action} はありません` };
   }
   switch (action) {
     case "type":
@@ -1160,7 +1170,10 @@ export function paneRequest(invocation: Invocation): Read {
         f.all === true,
       ].filter(Boolean).length;
       if (ranges > 1)
-        return { error: "capture takes one of --lines, --screen and --all" };
+        return {
+          error:
+            "capture には --lines、--screen、--all のどれか 1 つを付けてください",
+        };
       return withPane((pane) => ({
         kind: "capture",
         pane,
@@ -1185,7 +1198,7 @@ export function paneRequest(invocation: Invocation): Read {
       if (kinds !== 1)
         return {
           error:
-            "wait takes one of --text <regex>, --exit and --idle <seconds>",
+            "wait には --text <regex>、--exit、--idle <seconds> のどれか 1 つを付けてください",
         };
       if (typeof f.text === "string") {
         try {
@@ -1212,8 +1225,7 @@ export function paneRequest(invocation: Invocation): Read {
       const page = terminal(invocation);
       if (f.detach === true && f.timeout !== undefined)
         return {
-          error:
-            "--detach waits for nothing: --timeout is for a run that is waited for",
+          error: "--detach は何も待ちません。--timeout は待つ run 用です",
         };
       return {
         kind: "run",
@@ -1232,7 +1244,7 @@ export function paneRequest(invocation: Invocation): Read {
         signal: a.signal as PaneSignal,
       }));
   }
-  return { error: `term has no ${action}` };
+  return { error: `term に ${action} はありません` };
 }
 
 // --- where a pane is ------------------------------------------------------
@@ -1324,8 +1336,8 @@ export const PANE_EX: Readonly<
  * them), their args read against the same declarations as the `:` line and
  * `devhub --tell pane`. Each is one key after the prefix, the same
  * whatever kind of pane has the keyboard: `h j k l` go, `H J K L` move the
- * pane to an edge, `v s c` open "the same" right, below, in a new tab,
- * `V S C` ask what opens there, and the rest arrange.
+ * pane to an edge, `v s c` ask what opens right, below, in a new tab
+ * (the picker), `V S C` open "the same" there, and the rest arrange.
  *
  * Close (`<D-q>x`), rename (`<D-q>r`) and the next and previous tab
  * (`<D-q>n`, `<D-q>p`) are DevHub's commands that act on what has the
@@ -1352,12 +1364,12 @@ export const PANE_DEFAULT_KEYS: readonly {
     ...vim.map(([key, direction]) =>
       pane(key.toUpperCase(), "move", "focused", direction),
     ),
-    pane("v", "split", "right", "--same", "--focus"),
-    pane("s", "split", "down", "--same", "--focus"),
-    pane("V", "split", "right", "--choose", "--focus"),
-    pane("S", "split", "down", "--choose", "--focus"),
-    pane("c", "tab", "new", "--same", "--focus"),
-    pane("C", "tab", "new", "--choose", "--focus"),
+    pane("v", "split", "right", "--choose", "--focus"),
+    pane("s", "split", "down", "--choose", "--focus"),
+    pane("V", "split", "right", "--same", "--focus"),
+    pane("S", "split", "down", "--same", "--focus"),
+    pane("c", "tab", "new", "--choose", "--focus"),
+    pane("C", "tab", "new", "--same", "--focus"),
     pane("N", "tab", "move", "next"),
     pane("P", "tab", "move", "prev"),
     pane("X", "close", "focused", "--scope", "tab"),

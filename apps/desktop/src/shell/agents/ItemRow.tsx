@@ -342,7 +342,7 @@ export function pullLinkState(pull: TaskPullWire): ItemLinkState {
  * number, its title cut at its end; no meta line. The only form an Issue
  * or a pull request reference takes outside a list of them. `state` is
  * what DevHub already knows; unknown, the glyph is quiet (nothing is asked
- * of GitHub for a link).
+ * of GitHub for a link's state).
  */
 export function ItemLink({
   url,
@@ -363,7 +363,8 @@ export function ItemLink({
   /** Those facts in words, for the tooltip after the title. */
   readonly says?: string;
   readonly url: string;
-  readonly glyph: GlyphName;
+  /** None while which of the two it is is not known (`issueLinks.tsx`). */
+  readonly glyph: GlyphName | undefined;
   readonly state: ItemLinkState;
   /** As the line names it: `#12`, `repo#12`, or the words written there. */
   readonly number: ReactNode;
@@ -390,9 +391,11 @@ export function ItemLink({
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}
     >
-      <span className="mac-item-link-glyph" data-state={state}>
-        <Glyph name={glyph} />
-      </span>
+      {glyph === undefined ? null : (
+        <span className="mac-item-link-glyph" data-state={state}>
+          <Glyph name={glyph} />
+        </span>
+      )}
       {/* The link's label, the one part its underline marks: the title,
           or the reference as written while no title is known. */}
       <span

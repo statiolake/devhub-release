@@ -14,7 +14,7 @@ import {
 } from "./servers.js";
 
 const container = {
-	where: " in box",
+	where: " in the container box",
 	paths: pathMapFromMounts([
 		{ type: "bind", source: "/Users/me/w", destination: "/workspaces/w" },
 	]),
@@ -167,7 +167,7 @@ describe("the servers a host runs", () => {
 		expect(first.map((one) => [one.name, one.installing])).toEqual([
 			[
 				"gopls",
-				"DevHub is installing the package gopls on box (since 10:00:00); the server starts once it is installed",
+				"DevHub が box のパッケージ gopls をインストールしています (10:00:00 から)。終わると言語サーバーが起動します",
 			],
 		]);
 		const failed = {
@@ -327,11 +327,11 @@ describe("the servers a host runs", () => {
 		).toEqual([
 			[
 				"ruff",
-				"it names the package ruff, and no package can be installed in box",
+				"パッケージ ruff を指定していますが、コンテナ box にはパッケージをインストールできません",
 			],
 		]);
 		expect(said).toEqual([
-			"the server ruff of o/python is not run: it names the package ruff, and no package can be installed in box",
+			"o/python の言語サーバー ruff は実行しません: パッケージ ruff を指定していますが、コンテナ box にはパッケージをインストールできません",
 		]);
 	});
 
@@ -365,13 +365,13 @@ describe("the servers a host runs", () => {
 		expect(servers.map((one) => [one.name, one.unavailable])).toEqual([
 			[
 				"tool-ls",
-				"its ${root} names the Workspace's folder, /Users/me/elsewhere, which is not mounted in box",
+				"${root} はワークスペースのフォルダ /Users/me/elsewhere を指していますが、コンテナ box にマウントされていません",
 			],
 			["plain-ls", undefined],
 		]);
 		expect(servers[1]!.command).toEqual(["/ext/o/plain/ls"]);
 		expect(said).toEqual([
-			"the server tool-ls of o/tools is not run: its ${root} names the Workspace's folder, /Users/me/elsewhere, which is not mounted in box",
+			"o/tools の言語サーバー tool-ls は実行しません: ${root} はワークスペースのフォルダ /Users/me/elsewhere を指していますが、コンテナ box にマウントされていません",
 		]);
 	});
 
@@ -455,13 +455,13 @@ describe("the servers a host runs", () => {
 				settings: {},
 				initOptions: {},
 				unavailable:
-					"its extension o/far could not be delivered in box: ssh dropped",
+					"コンテナ box で拡張機能 o/far を配置できませんでした: ssh dropped",
 			},
 		]);
 		expect(delivered).toEqual(["o/tools", "o/dup", "o/far"]);
 		expect(said).toEqual([
-			"the server ra of o/dup is not run: another server is named ra",
-			"the server far of o/far is not run: its extension o/far could not be delivered in box: ssh dropped",
+			"o/dup の言語サーバー ra は実行しません: 同じ名前の言語サーバーがほかにあります",
+			"o/far の言語サーバー far は実行しません: コンテナ box で拡張機能 o/far を配置できませんでした: ssh dropped",
 		]);
 	});
 
@@ -525,13 +525,13 @@ describe("the servers a host runs", () => {
 			[
 				"rooted",
 				["r", "${root}"],
-				"a ui part's server serves every Workspace, so ${root} names nothing",
+				"ui パートの言語サーバーはすべてのワークスペースに使われるため、${root} は何も指しません",
 			],
 		]);
 		expect(asked).toBe(0);
 		expect(said).toEqual([
-			"the server rooted of o/rooted is not run: a ui part's server serves every Workspace, so ${root} names nothing",
-			"the server ghost of o/again is not run: another server is named ghost",
+			"o/rooted の言語サーバー rooted は実行しません: ui パートの言語サーバーはすべてのワークスペースに使われるため、${root} は何も指しません",
+			"o/again の言語サーバー ghost は実行しません: 同じ名前の言語サーバーがほかにあります",
 		]);
 	});
 	it("carry a part's initializationOptions and settings, DevHub's and the extension's versions filled (CP2)", async () => {

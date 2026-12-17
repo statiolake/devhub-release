@@ -216,8 +216,11 @@ followed. What is forbidden is an animation whose end is a number computed
 before the layout settled.
 
 A change of place uses FLIP, measured against the committed layout:
-`apps/desktop/src/shell/glide.ts` (`useGlide`). After a commit each keyed
-leaf is measured where the layout put it — in its container's _content_,
+`apps/desktop/src/shell/glide.ts` (`useGlide`). A commit that brings a new
+`cause` (for a list, its keys in order) is the only one measured: the render
+that brings it reads where each keyed leaf is while the document still
+shows the commit before, and after its commit each one is measured where
+the layout put it — in its container's _content_,
 so a scroll is not a move, and with its own transform taken off, so a
 running glide is not mistaken for the layout. One that was elsewhere is
 translated back to where it was _seen_ (its last place plus how far a glide
@@ -230,8 +233,10 @@ frame is a new row over one still passing through. Name leaves, never their
 containers, or a child glides twice. The
 Orchestrator board uses it for its cards and lane headings, and the Sidebar
 for its rows when the Orchestrator row's group changes shape (a lane
-change, an arrival, a fold): `cause` says which commits may move things
-(every commit is still measured), and `dimBeyond` dips a row that passes
+change, an arrival, a fold): `cause` says which commits may move things,
+and no other commit is measured — a commit that moves nothing forces no
+layout (it did on every Sidebar commit, a forced style and layout of the
+whole document each time, statiolake/project-items#275), and `dimBeyond` dips a row that passes
 over others to faint on the way (`docs/orchestrator.md`, "The
 orchestrator's work in the Sidebar").
 

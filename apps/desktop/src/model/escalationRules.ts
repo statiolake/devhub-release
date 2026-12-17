@@ -13,12 +13,12 @@
  *   task made for it (the store's) — never dropped, never mixed into
  *   another's. One stands per DevHub condition.
  * - **One thing is shown on a task at a time, the strongest**
- *   (`model/forMaster.ts`): a bug report, then a member's live request
+ *   (`model/forMaster.ts`): a trouble, then a member's live request
  *   (DevHub's raise), then any other escalation. What is outranked is put
  *   back to the task's draft (`applyPrecedence`, on every write of the
  *   store) — a live request raised where one stands is held at once — and
  *   comes back by the draft's promotion once nothing stands there. Where a
- *   bug report stands, DevHub's raise is not made.
+ *   trouble stands, DevHub's raise is not made.
  * - **An escalation touches no gate, no edge and no plan**: its task
  *   waits on the master, and nothing else.
  * - **The premise** (an `approval`'s). Released, it keeps its task's
@@ -55,8 +55,8 @@ import {
   type NewEscalation,
 } from "./escalations.js";
 import type { TasksFile } from "./tasks.js";
-import { bugRef } from "./bugReports.js";
-import { overridingBug } from "./forMaster.js";
+import { troubleRef } from "./troubles.js";
+import { overridingTrouble } from "./forMaster.js";
 
 /** A pull request's head now, by its key; undefined when it cannot be read. */
 export type BranchHeads = (branch: string) => string | undefined;
@@ -95,18 +95,11 @@ export function pendingOn(
   );
 }
 
-/** The task's draft, if any (one per task). */
-export function draftOn(
-  file: TasksFile,
-  taskId: number,
-): Escalation | undefined {
-  return file.escalations.find((one) => one.taskId === taskId && isDraft(one));
-}
-
 /**
  * The file with an agent's escalation `request` registered as the task's
- * draft (`Escalation.draft`, raised by `by`), and it: refused while the
- * task has a draft — its raiser amends that one (`escalation edit`).
+ * draft (`Escalation.draft`, raised by `by`), and it. Never refused for
+ * another draft on the task: drafts wait their turn (`#promoteDrafts`
+ * shows them one at a time, strongest first), so no state blocks a raise.
  */
 export function raiseEscalation(
   given: TasksFile,
@@ -119,15 +112,12 @@ export function raiseEscalation(
   if (task === undefined)
     refuse(
       options.finished?.(taskId) === true
-        ? `%${String(taskId)} is finished: an escalation is about open work.`
-        : `there is no %${String(taskId)}.`,
+        ? `%${String(taskId)} は終わっています。エスカレーションは開いている作業について上げてください。`
+        : `%${String(taskId)} はありません。task show で番号を確かめてください。`,
     );
   if (task.done !== undefined)
-    refuse(`%${String(task.id)} is done: an escalation is about open work.`);
-  const draft = draftOn(given, taskId);
-  if (draft !== undefined)
     refuse(
-      `%${String(taskId)} already has a draft escalation, !${String(draft.id)} (${draft.kind}「${draft.title}」): one draft per task. ${draft.draft?.held !== undefined ? `It was shown and is held under ${heldUnderRef(draft.draft.held)} (a task shows one thing at a time, the strongest): it is shown again once that is over. End your turn, and raise yours once that one is answered or withdrawn, if it still needs the person.` : draft.draft?.by !== undefined && draft.draft.by === options.by ? `It is yours: amend it (escalation edit ${String(draft.id)} --title … --body -); it is shown once your turn ends.` : `It is ${draft.draft?.by === undefined ? "an outside caller's" : `${draft.draft.by}'s`}, shown once its raiser stops: end your turn, and raise yours once that one is answered or withdrawn, if it still needs the person.`}`,
+      `%${String(task.id)} は完了しています。エスカレーションは開いている作業について上げてください。`,
     );
   const id = given.nextEscalation;
   const made = onTheBoard(
@@ -188,7 +178,7 @@ export function amendedWords(
       changes.addition === undefined
         ? body
         : checkMarkdown(
-            `${body}\n\n${ADDITION_HEADING}\n\n${checkMarkdown(changes.addition, "the addition")}`,
+            `${body}\n\n${ADDITION_HEADING}\n\n${checkMarkdown(changes.addition, "追記")}`,
           ),
   };
 }
@@ -207,25 +197,30 @@ export function editDraft(
   changes: DraftChanges,
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const one = file.escalations.find((each) => each.id === id);
-  if (one === undefined) refuse(`there is no escalation !${String(id)}.`);
+  if (one === undefined)
+    refuse(
+      `!${String(id)} はありません。escalation list で番号を確かめてください。`,
+    );
   if (!isDraft(one))
     refuse(
-      `!${String(id)} is ${escalationState(one)}, not a draft: only a draft is amended (it is the person's to answer now; raise what is new as the task's next draft).`,
+      `!${String(id)} は下書きではないので直せません (状態: ${escalationState(one)}。いまはマスターが答えるものです)。新しいことは、タスクの次のエスカレーションとして上げてください。`,
     );
   if (one.draft?.held !== undefined)
     refuse(
-      `!${String(id)} was shown and is held under ${heldUnderRef(one.draft.held)}: it is not amended (the person may have read it), and it is shown again as it was once that is over. Withdraw it (escalation withdraw ${String(id)}) and raise anew if it no longer says what is needed.`,
+      `!${String(id)} は一度マスターに出て、いまは ${heldUnderRef(one.draft.held)} の下で待っているので直せません (マスターが読んだかもしれません)。それが済めば元のまま出ます。もう要ることを言っていなければ escalation withdraw ${String(id)} で取り下げ、新しく上げてください。`,
     );
   if (one.draft?.by !== by)
     refuse(
-      `!${String(id)} is ${one.draft?.by === undefined ? "an outside caller's" : `${one.draft.by}'s`} draft: only its raiser amends it.`,
+      `!${String(id)} は ${one.draft?.by === undefined ? "外部の呼び出し元" : one.draft.by} の下書きです。直せるのは上げた本人だけです。`,
     );
   if (
     changes.title === undefined &&
     changes.markdown === undefined &&
     changes.addition === undefined
   )
-    refuse("escalation edit needs --title, --body or --add.");
+    refuse(
+      "escalation edit には --title、--body、--add のどれかを付けてください。",
+    );
   const words = amendedWords(one, changes);
   const edited: Escalation = {
     ...one,
@@ -256,7 +251,7 @@ export function promoteDraft(
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const one = file.escalations.find((each) => each.id === id);
   if (one === undefined || !isDraft(one))
-    refuse(`!${String(id)} is not a draft.`);
+    refuse(`!${String(id)} は下書きではありません。`);
   const { draft: _draft, ...rest } = one;
   void _draft;
   const promoted: Escalation = {
@@ -333,8 +328,8 @@ export function slotFree(file: TasksFile, taskId: number): boolean {
  * raised on it, of its kind (`devhubKindOf`), pending: the store's
  * precedence (`applyPrecedence`) then puts back to the draft whichever of
  * it and what the task showed is outranked. The store picks `taskId` (its
- * task, else a tracking task): one not open, or one where a bug report
- * stands (`overridingBug`: the caller holds the raise), is a DevHub bug,
+ * task, else a tracking task): one not open, or one where a trouble
+ * stands (`overridingTrouble`: the caller holds the raise), is a DevHub bug,
  * thrown.
  */
 export function raiseByDevhub(
@@ -351,12 +346,12 @@ export function raiseByDevhub(
     throw new Error(
       `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, which is not open.`,
     );
-  // A bug report standing there overrides it (`model/forMaster.ts`): the
-  // caller holds it (`overridingBug`), its condition read again each pass.
-  const bug = overridingBug(file, taskId);
-  if (bug !== undefined)
+  // A trouble standing there overrides it (`model/forMaster.ts`): the
+  // caller holds it (`overridingTrouble`), its condition read again each pass.
+  const trouble = overridingTrouble(file, taskId);
+  if (trouble !== undefined)
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, where ${bugRef(bug.id)} stands: never both.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, where ${troubleRef(trouble.id)} stands: never both.`,
     );
   const kind = devhubKindOf(raise.condition);
   const options = raise.options ?? [];
@@ -438,7 +433,10 @@ export function withdrawInFile(
   now: number,
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const one = file.escalations.find((each) => each.id === id);
-  if (one === undefined) refuse(`there is no escalation !${String(id)}.`);
+  if (one === undefined)
+    refuse(
+      `!${String(id)} はありません。escalation list で番号を確かめてください。`,
+    );
   const withdrawn = withdrawEscalation(one, note, now);
   return {
     file: {
@@ -471,18 +469,18 @@ export function reraiseRequest(
   const old = file.escalations.find((one) => one.id === id);
   if (old === undefined)
     refuse(
-      `!${String(id)} is not kept any more (the store keeps the last ${String(CLOSED_KEPT)} closed): raise a new one (escalation new).`,
+      `!${String(id)} はもう残っていません (閉じたものは最後の ${String(CLOSED_KEPT)} 件だけ残ります)。escalation new で新しく上げてください。`,
     );
   if (old.condition !== undefined)
     refuse(
-      `!${String(id)} is DevHub's: DevHub raises it again itself while what it raised it on still needs the person.`,
+      `!${String(id)} は DevHub が上げたものです。上げた理由がまだマスターを要する間は、DevHub が自分で上げ直します。`,
     );
   const state = escalationState(old);
   if (state !== "withdrawn")
     refuse(
       state === "answered"
-        ? `!${String(id)} was answered: a follow-up is a new escalation (escalation new).`
-        : `!${String(id)} is ${state}: only a withdrawn escalation is raised again.`,
+        ? `!${String(id)} には答えが出ています。続きの問いは escalation new で新しく上げてください。`
+        : `!${String(id)} は ${state} です。上げ直せるのは取り下げられたものだけです。`,
     );
   const kind = old.kind;
   return {
@@ -508,7 +506,7 @@ export function reraiseRequest(
  * The leader's screening turn releases escalation `id` to the person
  * (`escalation screen … release`): shown now, as the member wrote it, with
  * its kind's buttons; an `approval`'s premise is taken now. Whether it
- * passes the release checks is the caller's (`releaseProblems`), before.
+ * was screened is the caller's, before.
  */
 export function releaseScreened(
   file: TasksFile,
@@ -520,7 +518,10 @@ export function releaseScreened(
   branches: Readonly<Record<string, string>> = {},
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const was = file.escalations.find((one) => one.id === id);
-  if (was === undefined) refuse(`there is no escalation !${String(id)}.`);
+  if (was === undefined)
+    refuse(
+      `!${String(id)} はありません。escalation list で番号を確かめてください。`,
+    );
   const screened = screenEscalation(was, by, reason, now);
   const options = kindOptions(screened.kind);
   const { premise: _premise, ...rest } = screened;
@@ -654,14 +655,14 @@ export function answerInFile(
   let found = file.escalations.find((candidate) => candidate.id === id);
   if (found === undefined)
     refuse(
-      `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
+      `!${String(id)} はありません。escalation list で番号を確かめてください。`,
     );
   if (choice !== undefined && !isOpen(found))
-    refuse("A quick reply can only answer an open escalation.");
+    refuse("答えられるのは開いているエスカレーションだけです。");
   // A draft is not shown yet: nobody answers it (its raiser amends it).
   if (isDraft(found))
     refuse(
-      `!${String(id)} is a draft, not shown yet: it is shown once its raiser stops and the task's member is not running.`,
+      `!${String(id)} はまだ下書きで、マスターには出ていません。上げた者が止まり、タスクのメンバーが動いていないときに出ます。`,
     );
   // The leader's screening turn answers it (`escalation screen N answer`):
   // no longer waiting for screening, it is answered as an open one.

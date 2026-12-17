@@ -69,7 +69,7 @@ export const GATE_KINDS = ["cmd", "time", "external", "changed"] as const;
  * Which kinds a gate takes (`Plan.gateRefusal`): what a refusal says.
  */
 export const GATE_LANE_KINDS =
-  "A gate takes cmd:, external:, time: and changed:.";
+  "ゲートに使えるのは cmd:、external:、time:、changed: です。";
 
 /**
  * What of an item a `changed:` condition compares, as read: everything
@@ -253,10 +253,12 @@ export function gateItemUrl(
     );
   if (url === null)
     refuse(
-      `${kind}: ${JSON.stringify(text)} is not an Issue or a pull request (owner/repo#N, or its GitHub URL).`,
+      `${kind}: ${JSON.stringify(text)} は Issue でも pull request でもありません (owner/repo#N か GitHub の URL)。`,
     );
   if (PULL_KINDS.has(kind) && url[3] !== "pull")
-    refuse(`${kind}: ${JSON.stringify(text)} is an Issue, not a pull request.`);
+    refuse(
+      `${kind}: ${JSON.stringify(text)} は Issue で、pull request ではありません。`,
+    );
   return `https://github.com/${url[1]!}/${url[2]!}/${url[3]!}/${url[4]!}`;
 }
 
@@ -272,51 +274,58 @@ export function parseGateCondition(
   if (kind === "external") {
     const what = rest.trim();
     if (what === "")
-      refuse("external: says what is waited for (external:'Bob の返事').");
+      refuse(
+        "external: には待つものを書いてください (external:'Bob の返事')。",
+      );
     const unquoted = /^'(.*)'$/su.exec(what)?.[1] ?? what;
     if (unquoted.length > EXTERNAL_LIMIT)
-      refuse(`external: is at most ${String(EXTERNAL_LIMIT)} characters.`);
+      refuse(`external: は ${String(EXTERNAL_LIMIT)} 文字までにしてください。`);
     return { kind: "external", what: unquoted };
   }
   if (kind === "lane-left")
     refuse(
-      `--until ${JSON.stringify(text)}: lane-left: is gone. A task whose Issue's workflow state is waiting (work = "waiting") waits on its gates; one in a paused state is waiting by itself, with no gate. ${GATE_LANE_KINDS}`,
+      `--until ${JSON.stringify(text)}: lane-left: はなくなりました。Issue のワークフローの状態が待ち (work = "waiting") のタスクはゲートを待ち、一時停止の状態のタスクはゲートなしでそれ自体が待ちです。${GATE_LANE_KINDS}`,
     );
   if (kind === "changed") {
     if (rest.trim() === "")
-      refuse("changed: needs an item (changed:owner/repo#N, or its URL).");
+      refuse(
+        "changed: には項目を付けてください (changed:owner/repo#N か、その URL)。",
+      );
     return { kind: "changed", item: gateItemUrl(rest, "changed") };
   }
   if (kind === "checks-passed" || kind === "checks-failed")
     refuse(
-      `--until ${JSON.stringify(text)}: ${kind}: is gone. A pull request's checks are notified as they settle, with or without a gate: do not wait for them. ${GATE_LANE_KINDS}`,
+      `--until ${JSON.stringify(text)}: ${kind}: はなくなりました。pull request のチェックはゲートがあってもなくても決まると通知されるので、待たないでください。${GATE_LANE_KINDS}`,
     );
   if ((OLD_ITEM_KINDS as readonly string[]).includes(kind))
     refuse(
-      `--until ${JSON.stringify(text)}: ${kind}: is gone. A change to an Issue or a pull request (closed, merged, a review) is notified as it is, with or without a gate: do not wait for it.`,
+      `--until ${JSON.stringify(text)}: ${kind}: はなくなりました。Issue や pull request の変化 (閉じた、マージした、レビュー) はゲートがあってもなくても通知されるので、待たないでください。`,
     );
   if (kind === "task-done")
     refuse(
-      `${JSON.stringify(text)}: another task is not a gate's condition but an edge of the plan: task after <this task> <that task>.`,
+      `${JSON.stringify(text)}: ほかのタスクはゲートの条件ではなく計画の辺です: task after <このタスク> <そのタスク> を使ってください。`,
     );
   if (kind === "cmd") {
     const every = /\s+every=(\S+)\s*$/u.exec(rest);
     const command = (every === null ? rest : rest.slice(0, every.index)).trim();
     const unquoted = /^'(.*)'$/su.exec(command)?.[1] ?? command;
-    if (unquoted.trim() === "") refuse("cmd: needs a command (cmd:'<shell>').");
+    if (unquoted.trim() === "")
+      refuse("cmd: にはコマンドを付けてください (cmd:'<shell>')。");
     if (unquoted.length > CMD_LIMIT)
-      refuse(`cmd: a command is at most ${String(CMD_LIMIT)} characters.`);
+      refuse(`cmd: のコマンドは ${String(CMD_LIMIT)} 文字までにしてください。`);
     const everyMs = every === null ? CMD_DEFAULT_EVERY_MS : duration(every[1]!);
     if (everyMs === undefined)
-      refuse(`cmd: every=${every![1]!} is not a duration (30s, 10m, 2h).`);
+      refuse(
+        `cmd: every=${every![1]!} は時間の長さではありません (30s、10m、2h)。`,
+      );
     if (everyMs < CMD_MIN_EVERY_MS)
       refuse(
-        `cmd: every= is at least ${String(CMD_MIN_EVERY_MS / 60_000)}m (a command is run on a machine: not a busy loop).`,
+        `cmd: every= は ${String(CMD_MIN_EVERY_MS / 60_000)}m 以上にしてください (コマンドはマシンで動くので、忙しいループにしません)。`,
       );
     return { kind: "cmd", command: unquoted, everyMs };
   }
   refuse(
-    `--until ${JSON.stringify(text)}: not a gate condition. It takes ${GATE_KINDS.map((one) => `${one}:`).join(", ")} (e.g. cmd:'curl -fsS https://…' every=10m, time:2026-11-20T09:00, external:'Bob の返事').`,
+    `--until ${JSON.stringify(text)} はゲートの条件ではありません。${GATE_KINDS.map((one) => `${one}:`).join("、")} のどれかを使ってください (例: cmd:'curl -fsS https://…' every=10m、time:2026-11-20T09:00、external:'Bob の返事')。`,
   );
 }
 
@@ -329,7 +338,7 @@ export function parseSatisfier(text: string): Satisfier {
   const trimmed = text.trim();
   if (trimmed === "")
     refuse(
-      "--by names who satisfies the gate: an agent (agent=<id>), a task (%7) or a party outside DevHub ('upstream maintainer', 'acme security team').",
+      "--by にはゲートを満たす者を付けてください: エージェント (agent=<id>)、タスク (%7)、DevHub の外の誰か ('upstream maintainer'、'acme security team')。",
     );
   const task = /^(?:task=|%|#|t)(\d{1,9})$/u.exec(trimmed);
   if (task !== null) return { kind: "task", task: Number(task[1]) };
@@ -337,7 +346,7 @@ export function parseSatisfier(text: string): Satisfier {
   if (agent !== null) return { kind: "agent", agentId: agent[1]! };
   if (trimmed === "clock") return { kind: "clock" };
   if ([...trimmed].length > PARTY_LIMIT)
-    refuse(`--by is at most ${String(PARTY_LIMIT)} characters.`);
+    refuse(`--by は ${String(PARTY_LIMIT)} 文字までにしてください。`);
   const party: Satisfier = { kind: "party", name: trimmed };
   if (isPerson(party)) refuse(PERSON_GATE_REFUSAL);
   return party;
@@ -351,7 +360,7 @@ export function parseSatisfier(text: string): Satisfier {
  * escalation (`--secret` for a credential, project-items#48).
  */
 export const PERSON_GATE_REFUSAL =
-  "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — have the member raise an escalation (a login, an API key or any secret only they have), which the leader's screening puts on their board.";
+  "ゲートでマスターを待つことはできません。あなたはマスターの代わりで、マスターが自分の作業を自分で止めることはありません。ゲートはマスターのボードに出ないので、待たれていることにも気づきません。自分で決めるか、マスターにしかできないこと (ログイン、シークレット、取り返しのつかない判断) なら、メンバーにエスカレーションを上げさせてください。スクリーナーが読み、マスターのものはマスターのボードに出ます。";
 
 /** `%7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
 export function satisfierWords(by: Satisfier): string {

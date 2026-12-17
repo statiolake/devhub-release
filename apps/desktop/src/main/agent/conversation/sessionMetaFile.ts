@@ -67,7 +67,7 @@ export class SessionMetaFile {
 			const aside = setAside(path);
 			return {
 				index: new SessionMetaFile(path, [], now),
-				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and the stopped sessions' metadata starts empty.`,
+				refused: `${path} を読めませんでした (${error.message})。${aside} に移し、止めたセッションのメタデータは空から始めます。`,
 			};
 		}
 	}

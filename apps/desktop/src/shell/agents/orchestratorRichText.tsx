@@ -295,7 +295,7 @@ function issuePlaceOf(
     rest.length > 0
       ? undefined
       : { owner, repository: name };
-  return { current, known: knownRepositories(rows), titles: new Map() };
+  return { current, known: knownRepositories(rows), items: new Map() };
 }
 
 const NO_ATTACHMENTS: readonly EscalationAttachment[] = [];

@@ -30,6 +30,7 @@ import type {
 import { usePublishedStore } from "../model/publishedValue";
 import { shellBridge } from "../window/bridge";
 import { documentModel, type Model, type Part } from "../model/documentModel";
+import { ItemKinds, ItemKindsProvider } from "../conversation/itemKinds";
 
 export interface AgentsValue {
   readonly appearance: AppAppearance | undefined;
@@ -124,11 +125,32 @@ function modelSource(): AgentsSource {
   return source;
 }
 
+const itemKinds = new WeakMap<object, ItemKinds>();
+
+/**
+ * The document's one reader of what GitHub references are
+ * (`conversation/itemKinds.ts`): a number is a pull request or an Issue for
+ * good, so every surface of the document shares what was read.
+ */
+function documentItemKinds(): ItemKinds {
+  const bridge = shellBridge();
+  const known = itemKinds.get(bridge);
+  if (known !== undefined) return known;
+  const made = new ItemKinds(
+    (items) => bridge.resolveItemKinds(items),
+    documentModel(bridge).raise,
+  );
+  itemKinds.set(bridge, made);
+  return made;
+}
+
 /** The Agents' value for everything under it, read from the document's Model. */
 export function AgentsProvider({ children }: { children: ReactNode }) {
   return (
     <AgentsContext.Provider value={modelSource()}>
-      {children}
+      <ItemKindsProvider value={documentItemKinds()}>
+        {children}
+      </ItemKindsProvider>
     </AgentsContext.Provider>
   );
 }

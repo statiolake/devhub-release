@@ -4,12 +4,7 @@ import {
   migrateTasksV4,
   migrateTasksV5,
 } from "./taskMigration.js";
-import {
-  answerEscalation,
-  createEscalation,
-  withdrawEscalation,
-  type Escalation,
-} from "./escalations.js";
+import { createEscalation } from "./escalations.js";
 import {
   bindAgent,
   completeTask,
@@ -25,8 +20,11 @@ import {
   observedAgent,
   withSessionGone,
   withFolderGone,
-  pickTaskAgent,
-  pickWords,
+  primaryOf,
+  choosePrimary,
+  succeedAgent,
+  withoutSuperseded,
+  TASK_AGENTS_MAX,
   checkEstimate,
   checkScopes,
   parseTaskId,
@@ -161,7 +159,7 @@ describe("the person's direct talk, on the agent", () => {
   });
   const file = (escalation: unknown) => ({
     version: TASKS_FILE_VERSION,
-    tasks: [bindAgent(made(), { agentId: "w1", name: "W" }, 10)],
+    tasks: [bindAgent(made(), { agentId: "w1", name: "W" }, 10, "primary")],
     escalations: [escalation],
   });
 
@@ -254,15 +252,15 @@ describe("the person's direct talk, on the agent", () => {
     void _r;
     expect(v6(file(report)).escalations[0]!.origin).toBe("member");
     // The leader's DevHub request was a devhub_bug escalation: version 8 to
-    // 9 makes it a bug report the leader raised, holding its task.
+    // 9 makes it a trouble the leader raised, holding its task.
     const request = v6(file({ ...report, class: "devhub_request" }));
     expect(request.escalations).toEqual([]);
-    expect(request.bugReports).toEqual([
+    expect(request.troubles).toEqual([
       expect.objectContaining({ origin: "agent", blocking: true }),
     ]);
     // One from before its class: its title says it.
     expect(
-      v6(file({ ...report, title: "DevHub への要望: 何か" })).bugReports,
+      v6(file({ ...report, title: "DevHub への要望: 何か" })).troubles,
     ).toEqual([
       expect.objectContaining({
         origin: "agent",
@@ -291,7 +289,9 @@ describe("a task's record", () => {
       ).rev,
     ).toBe(2);
     expect(completeTask(task, undefined, 2).rev).toBe(2);
-    expect(() => checkEstimate("XL")).toThrow(/S, M or L/u);
+    expect(() => checkEstimate("XL")).toThrow(
+      /--estimate には S、M、L を渡してください/u,
+    );
     expect(checkScopes(["./a//b/", "a/b", "c"])).toEqual(["a/b", "c"]);
   });
 });
@@ -304,10 +304,10 @@ describe("what a task holds", () => {
     });
     expect(made()).not.toHaveProperty("issue");
     expect(() => made({ issue: "https://github.com/acme/app/pull/1" })).toThrow(
-      /is a pull request, not an Issue: a task is made for an Issue/u,
+      /は pull request で、Issue ではありません。タスクは Issue のために作り/u,
     );
     expect(() => made({ issue: "https://example.com/x" })).toThrow(
-      /is not a GitHub Issue's URL/u,
+      /は GitHub の Issue の URL ではありません/u,
     );
     expect(checkIssueUrl(`${ISSUE}/`)).toBe(ISSUE);
   });
@@ -315,7 +315,7 @@ describe("what a task holds", () => {
   it("its pull requests only under its Issue, any number of them", () => {
     const PR1 = "https://github.com/acme/app/pull/1";
     const PR2 = "https://github.com/acme/app/pull/2";
-    expect(() => linkPull(made(), PR1, 110)).toThrow(/has no Issue/u);
+    expect(() => linkPull(made(), PR1, 110)).toThrow(/には Issue がない/u);
     const linked = linkPull(made({ issue: ISSUE }), PR1, 110);
     expect(linkPull(linked, PR2, 120).pulls).toEqual([PR1, PR2]);
     // The same one again changes nothing.
@@ -325,11 +325,18 @@ describe("what a task holds", () => {
   it("a title: edited", () => {
     const edited = editTask(made(), { title: "新題" }, 110);
     expect(edited).toMatchObject({ title: "新題" });
-    expect(() => editTask(made(), {}, 1)).toThrow(/task edit gives/u);
+    expect(() => editTask(made(), {}, 1)).toThrow(
+      /task edit には --title、--estimate、--scope のどれか/u,
+    );
   });
 
   it("binds agents, keeps a stopped one's sessions, and lets a resumed one take its place", () => {
-    const bound = bindAgent(made(), { agentId: "a1", name: "fix" }, 110);
+    const bound = bindAgent(
+      made(),
+      { agentId: "a1", name: "fix" },
+      110,
+      "primary",
+    );
     const live = {
       agentId: "a1",
       name: "fix",
@@ -387,13 +394,20 @@ describe("what a task holds", () => {
         .runs,
     ).toEqual({ model: "Sonnet 4.5" });
     expect(unbindAgent(bound, "a1", 160).agents).toEqual([]);
-    expect(() => unbindAgent(bound, "zz", 160)).toThrow(/not bound/u);
+    expect(() => unbindAgent(bound, "zz", 160)).toThrow(
+      /エージェント zz は %1 に付いていません/u,
+    );
   });
 
   it("round-trips through the file, an escalation about a task gone included (it is beside the tasks)", () => {
     const task = editTask(
       syncPulls(
-        bindAgent(made({ issue: ISSUE }), { agentId: "a1", name: "x" }, 1),
+        bindAgent(
+          made({ issue: ISSUE }),
+          { agentId: "a1", name: "x" },
+          1,
+          "primary",
+        ),
         ["https://github.com/acme/app/pull/3"],
         2,
       ),
@@ -496,7 +510,7 @@ describe("what a task holds", () => {
     ).toThrow(
       `version ${String(TASKS_FILE_VERSION + 1)}, and this DevHub reads ${String(TASKS_FILE_VERSION)}`,
     );
-    // A bug report whose handling does not read is refused, never read as
+    // A trouble whose handling does not read is refused, never read as
     // open (it would hold its task again) nor its words for the leader
     // kept (that way is gone: `readTasksFile` drops them, said).
     const report = {
@@ -511,15 +525,15 @@ describe("what a task holds", () => {
     expect(
       tasksFromJson({
         ...file,
-        bugReports: [{ ...report, handled: { at: 2, how: "retry" } }],
-      }).bugReports,
+        troubles: [{ ...report, handled: { at: 2, how: "retry" } }],
+      }).troubles,
     ).toMatchObject([{ handled: { how: "retry" } }]);
     for (const bad of [
       { ...report, handled: { at: 2, how: "words" } },
       { ...report, answer: { markdown: "x", at: 2 } },
     ])
-      expect(() => tasksFromJson({ ...file, bugReports: [bad] })).toThrow(
-        /bug report 1 of the tasks file does not read/u,
+      expect(() => tasksFromJson({ ...file, troubles: [bad] })).toThrow(
+        /trouble 1 of the tasks file does not read/u,
       );
   });
 
@@ -530,101 +544,147 @@ describe("what a task holds", () => {
   });
 });
 
-describe("the one agent a task names (pickTaskAgent)", () => {
-  /** Task 1 with agents a, b, c bound in that order; `worked` by id. */
+describe("the task's primary member (primaryOf)", () => {
+  /** Task 1 with agents a (primary), b and c (secondary) bound in that order. */
   function withAgents(worked: Record<string, number> = {}): Task {
     let task = made();
     for (const [index, id] of ["a", "b", "c"].entries())
-      task = bindAgent(task, { agentId: id, name: `agent ${id}` }, 110 + index);
+      task = bindAgent(
+        task,
+        { agentId: id, name: `agent ${id}` },
+        110 + index,
+        index === 0 ? "primary" : "secondary",
+      );
     for (const [id, at] of Object.entries(worked))
       task = markWorked(task, id, at);
     return task;
   }
 
-  /** Every order of the task's agents. */
-  function orders(task: Task): Task[] {
-    const out: Task[] = [];
-    const permute = (rest: Task["agents"], done: Task["agents"]) => {
-      if (rest.length === 0) out.push({ ...task, agents: done });
-      rest.forEach((one, index) =>
-        permute(
-          rest.filter((_, at) => at !== index),
-          [...done, one],
-        ),
-      );
-    };
-    permute(task.agents, []);
-    return out;
-  }
-
-  function asked(id: number, agentId: string, at: number): Escalation {
-    return createEscalation(
-      id,
-      {
-        taskId: 1,
-        title: `q${String(id)}`,
-        markdown: "b",
-        origin: "member",
-        kind: "question",
-        recommendation: { text: "r", reversible: true },
-        agentId,
-      },
-      at,
+  it("is the agent bound --primary, whoever worked last or was bound last", () => {
+    const task = withAgents({ a: 100, b: 900, c: 300 });
+    expect(task.primary).toBe("a");
+    const pick = primaryOf(task)!;
+    expect(pick.agent.agentId).toBe("a");
+    expect(pick.others.map((one) => one.agentId)).toEqual(["c", "b"]);
+    // Bound again as secondary: the primary is unchanged.
+    const again = bindAgent(
+      task,
+      { agentId: "b", name: "agent b" },
+      200,
+      "secondary",
     );
-  }
-
-  it("takes the one that worked most recently, whatever the order of the list", () => {
-    const task = withAgents({ a: 500, b: 900, c: 300 });
-    for (const one of orders(task)) {
-      const pick = pickTaskAgent(one, [])!;
-      expect(pick.agent.agentId).toBe("b");
-      expect(pick.why).toBe("worked");
-      expect(pick.others.map((other) => other.agentId).sort()).toEqual([
-        "a",
-        "c",
-      ]);
-    }
-    expect(pickWords(pickTaskAgent(task, [])!)).toBe("最後に作業した");
+    expect(primaryOf(again)!.agent.agentId).toBe("a");
   });
 
-  it("puts the contact of the task's latest question first, open or answered, never a withdrawn one's", () => {
-    const task = withAgents({ a: 500, b: 900, c: 300 });
-    const older = asked(1, "c", 200);
-    const latest = answerEscalation(asked(2, "a", 400), "はい", 450);
-    for (const one of orders(task)) {
-      const pick = pickTaskAgent(one, [latest, older])!;
-      expect(pick.agent.agentId).toBe("a");
-      expect(pick.why).toBe("contact");
-      expect(pick.escalationId).toBe(2);
-    }
-    expect(pickWords(pickTaskAgent(task, [older, latest])!)).toBe(
-      "直近のエスカレーション (!2) の連絡先",
+  it("is none when none is recorded, and none when `among` does not allow it", () => {
+    const task = bindAgent(
+      made(),
+      { agentId: "a", name: "agent a" },
+      110,
+      "secondary",
     );
-    // A withdrawn question no longer asks: the one before it does.
-    const gone = withdrawEscalation(asked(2, "a", 400), "要らない", 460);
-    expect(pickTaskAgent(task, [gone, older])!.agent.agentId).toBe("c");
-    // Another task's question is not this task's.
-    expect(pickTaskAgent(task, [{ ...older, taskId: 9 }])!.agent.agentId).toBe(
-      "b",
-    );
+    expect(task.primary).toBeUndefined();
+    expect(primaryOf(task)).toBeUndefined();
+    const primary = withAgents();
+    expect(primaryOf(primary, (one) => one.agentId !== "a")).toBeUndefined();
+    expect(primaryOf(made())).toBeUndefined();
   });
 
-  it("falls back to the one bound last, and narrows to the candidates asked for", () => {
+  it("moves with --primary: the one before stays, secondary", () => {
+    const task = bindAgent(
+      withAgents(),
+      { agentId: "d", name: "agent d" },
+      200,
+      "primary",
+    );
+    expect(task.primary).toBe("d");
+    expect(task.agents.map((one) => one.agentId)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("is chosen among the task's agents (task primary), refused for another", () => {
     const task = withAgents();
-    expect(pickTaskAgent(task, [])).toMatchObject({
-      agent: { agentId: "c" },
-      why: "bound",
-    });
-    // Bound again: to the end.
-    const again = bindAgent(task, { agentId: "a", name: "agent a" }, 200);
-    expect(pickTaskAgent(again, [])!.agent.agentId).toBe("a");
-    // Among the open ones only: the contact is passed over when stopped.
-    const worked = withAgents({ a: 500, b: 900 });
+    expect(choosePrimary(task, "c", 300).primary).toBe("c");
+    expect(choosePrimary(task, "a", 300)).toBe(task);
+    expect(() => choosePrimary(task, "zz", 300)).toThrow(
+      /エージェント zz は %1 に付いていません/u,
+    );
+  });
+
+  it("goes with its agent when it is unbound: the task has none, never another", () => {
+    const task = unbindAgent(withAgents(), "a", 300);
+    expect(task.primary).toBeUndefined();
+    expect(unbindAgent(withAgents(), "b", 300).primary).toBe("a");
+  });
+
+  it("is never the one dropped past TASK_AGENTS_MAX", () => {
+    let task = bindAgent(made(), { agentId: "p", name: "p" }, 100, "primary");
+    for (let at = 0; at < TASK_AGENTS_MAX + 2; at += 1)
+      task = bindAgent(
+        task,
+        { agentId: `s${String(at)}`, name: "s" },
+        101 + at,
+        "secondary",
+      );
+    expect(task.agents).toHaveLength(TASK_AGENTS_MAX);
+    expect(task.agents.some((one) => one.agentId === "p")).toBe(true);
+    expect(primaryOf(task)!.agent.agentId).toBe("p");
+  });
+
+  it("follows its conversation: a resume under a new id takes the entry's place (succeedAgent)", () => {
+    const task = withAgents();
+    const stopped = {
+      ...task,
+      agents: task.agents.map((one) =>
+        one.agentId === "a"
+          ? { ...one, sessions: ["s1"], stoppedAt: 150 }
+          : one,
+      ),
+    };
+    const next = succeedAgent(
+      stopped,
+      "a",
+      { agentId: "a2", name: "agent a" },
+      200,
+    );
+    expect(next.primary).toBe("a2");
+    expect(next.agents.map((one) => one.agentId)).toEqual(["b", "c", "a2"]);
+    const entry = next.agents.at(-1)!;
+    expect(entry.sessions).toEqual(["s1"]);
+    expect(entry.stoppedAt).toBeUndefined();
+    // A secondary keeps its role too.
     expect(
-      pickTaskAgent(worked, [asked(1, "c", 100)], (one) => one.agentId !== "c")!
-        .agent.agentId,
-    ).toBe("b");
-    expect(pickTaskAgent(made(), [])).toBeUndefined();
+      succeedAgent(stopped, "b", { agentId: "b2", name: "b" }, 200).primary,
+    ).toBe("a");
+  });
+
+  it("drops an entry provably superseded — stopped, its conversation gone on with by a later one — its role going along", () => {
+    const task = {
+      ...withAgents(),
+      agents: [
+        {
+          agentId: "a",
+          name: "a",
+          sessions: ["s1"],
+          boundAt: 100,
+          stoppedAt: 150,
+        },
+        {
+          agentId: "b",
+          name: "b",
+          sessions: ["s9"],
+          boundAt: 110,
+          stoppedAt: 150,
+        },
+        { agentId: "a2", name: "a", sessions: ["s1"], boundAt: 160 },
+      ],
+      primary: "a",
+    } as Task;
+    const next = withoutSuperseded(task);
+    expect(next.agents.map((one) => one.agentId)).toEqual(["b", "a2"]);
+    expect(next.primary).toBe("a2");
+    // Nothing provable: the same task.
+    const kept = { ...task, agents: task.agents.slice(0, 2) } as Task;
+    expect(withoutSuperseded(kept)).toBe(kept);
   });
 
   it("keeps workedAt through an observation, and reads it back", () => {
@@ -809,6 +869,8 @@ describe("the holder of a task (holderOf)", () => {
         sessions: one.sessions ?? [],
         ...(one.kind === undefined ? {} : { kind: one.kind }),
       })),
+      // The first is the primary (`Task.primary`).
+      ...(agents[0] === undefined ? {} : { primary: agents[0].agentId }),
     }) as Task;
   const gui = (id: string, more: object = {}) => ({
     id,
@@ -822,7 +884,7 @@ describe("the holder of a task (holderOf)", () => {
     task: Task,
     roster: readonly ReturnType<typeof gui>[],
     sessionsRead = true,
-  ) => holderOf(task, [], roster, undefined, sessionsRead).kind;
+  ) => holderOf(task, roster, undefined, sessionsRead).kind;
 
   it("is its member when open and followed, and none while it stops", () => {
     const task = bound([{ agentId: "a" }]);
@@ -860,7 +922,6 @@ describe("the holder of a task (holderOf)", () => {
   it("takes the agent going on with its member's session, under that agent's id", () => {
     const holder = holderOf(
       bound([{ agentId: "a", kind: "claude", sessions: ["s"] }]),
-      [],
       [gui("b", { session: "s" })],
       undefined,
       true,

@@ -802,7 +802,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "timer.elapsed":
 			return {
 				head: [event.name],
-				summary: `タイマー「${event.name}」の時刻です。その仕事をしてください。`,
+				summary: `タイマー「${event.name}」の時刻です。このタイマーで決めておいた仕事をしてください。`,
 			};
 		case "person.new_request":
 		case "person.instructed":
@@ -810,10 +810,17 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 				head: [taskToken(event.task)],
 				summary: excerpt(event.text, 200),
 			};
+		// DevHub's notices to the leader end with the one line on 困りごと.
 		case "task.notice":
-			return { head: [taskToken(event.task)], summary: event.text };
+			return {
+				head: [taskToken(event.task)],
+				summary: `${event.text}\n${injected("trouble_line", { WHAT: "通知" })}`,
+			};
 		case "devhub.gate_overdue":
-			return { head: [`gate=${String(event.gate)}`], summary: event.text };
+			return {
+				head: [`gate=${String(event.gate)}`],
+				summary: `${event.text}\n${injected("trouble_line", { WHAT: "通知" })}`,
+			};
 		case "person.changed_priority":
 			return { head: [], summary: priorityChangeWords(event) };
 		case "person.manage_agent":
@@ -949,10 +956,9 @@ export function leaderCopyText(
 /**
  * What the main leader does once it has the master's answer to escalation
  * `id` (`answered_next`, statiolake/project-items#321): apply it to the
- * other open escalations it settles, and write the one criterion behind
- * it, without this case's particulars, as a 「基準: …」 line — in its own
- * conversation, which every later leader turn starts from. The end of
- * the one message it gets the answer in, whichever it is: the copy
+ * other open escalations it settles. What the leader is to learn from it is
+ * the light step's to draw (`model/leaderMemory.ts`), not the leader's. The
+ * end of the one message it gets the answer in, whichever it is: the copy
  * (`leaderCopyText`) or the delivery it carries itself.
  */
 export function answeredNext(id: number): string {
@@ -1042,7 +1048,7 @@ export function personDeliveries(event: PersonInputEvent): WordsMessage[] {
 	if (event.type === "person.new_request")
 		return [
 			{
-				text: `%${String(event.task.id)} マスターからの依頼 (タスク %${String(event.task.id)} を作りました):\n${event.text}`,
+				text: `%${String(event.task.id)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
 				pictures: [],
 			},
 		];

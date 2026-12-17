@@ -114,11 +114,11 @@ export function checkCaption(caption: string | undefined): string | undefined {
 	if (trimmed === undefined || trimmed === "") return undefined;
 	if ([...trimmed].length > CAPTION_LIMIT)
 		throw new AttachmentError(
-			`a caption is at most ${String(CAPTION_LIMIT)} characters.`,
+			`キャプションは ${String(CAPTION_LIMIT)} 文字までにしてください。`,
 		);
 	// eslint-disable-next-line no-control-regex -- control characters are the point
 	if (/[\u0000-\u001f\u007f]/u.test(trimmed))
-		throw new AttachmentError("a caption is one line of text.");
+		throw new AttachmentError("キャプションは 1 行にしてください。");
 	return trimmed;
 }
 
@@ -134,21 +134,21 @@ export function checkAttachments(files: readonly AttachmentFile[]): void {
 		);
 		if (kind === undefined)
 			throw new AttachmentError(
-				`${file.name} is not a picture: an attachment is a PNG, JPEG, GIF, WebP or SVG (put a log or a diff in the body, as a code block).`,
+				`${file.name} は画像ではありません。添付は PNG、JPEG、GIF、WebP、SVG です (ログや差分は本文にコードブロックで書いてください)。`,
 			);
 		if (!kind.matches(file.bytes))
 			throw new AttachmentError(
-				`${file.name} is named ${extensionOf(file.name)}, and its bytes are not one.`,
+				`${file.name} は名前が ${extensionOf(file.name)} ですが、中身はそうではありません。`,
 			);
 		if (file.bytes.length > MAX_FILE)
 			throw new AttachmentError(
-				`${file.name} is ${megabytes(file.bytes.length)}; an attachment is at most ${megabytes(MAX_FILE)}.`,
+				`${file.name} は ${megabytes(file.bytes.length)} です。添付は 1 つ ${megabytes(MAX_FILE)} までです。`,
 			);
 		total += file.bytes.length;
 	}
 	if (total > MAX_TOTAL)
 		throw new AttachmentError(
-			`the attachments come to ${megabytes(total)}; one command carries at most ${megabytes(MAX_TOTAL)}.`,
+			`添付が合わせて ${megabytes(total)} あります。1 回のコマンドで送れるのは ${megabytes(MAX_TOTAL)} までです。`,
 		);
 }
 
@@ -209,7 +209,7 @@ export function placeEscalationAttachments(
 		if (same.length === 0) continue;
 		if (same.length > 1)
 			throw new AttachmentError(
-				`${target} names ${String(same.length)} attachments: give them different names to place one in the body.`,
+				`${target} は ${String(same.length)} 個の添付に当たります。本文に置くには別々の名前にしてください。`,
 			);
 		const one = same[0]!;
 		named.add(one.path);

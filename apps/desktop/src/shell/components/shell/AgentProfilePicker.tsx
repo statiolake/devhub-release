@@ -31,14 +31,9 @@
  * The row the person is on, when it is a session, is previewed beside the list
  * (`sessionRows`), as `/resume` previews it.
  *
- * # Command
- *
- * The Command modifier means the same thing to every row, so it is answered
- * here: the profile's presentation turned the other way for this one launch.
- * Each row says at its right end which one Return will launch — `TUI` or
- * `GUI` — and says the other while Command is held. A profile with only one
- * presentation says the same thing either way. What reaches the caller is the
- * presentation the row was showing, not the gesture.
+ * A row does not choose between a terminal and a GUI: DevHub launches every
+ * Agent as a GUI wherever its profile's kind has one
+ * (statiolake/project-items#337).
  */
 
 import {
@@ -49,7 +44,6 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  AgentPresentationWire,
   AgentProfileKindWire,
   AgentProfileWire,
 } from "../../../ipc/appShell";
@@ -68,10 +62,9 @@ import {
 } from "./sessionRows";
 import { searchText } from "../../../model/fuzzy";
 
-/** What was chosen: the profile, how it is shown, and the session it goes on with. */
+/** What was chosen: the profile and the session it goes on with. */
 export interface AgentChoice {
   readonly profileId: string;
-  readonly presentation: AgentPresentationWire;
   /** The earlier session the Agent resumes; absent starts afresh. */
   readonly resume?: string;
 }
@@ -172,7 +165,6 @@ export function AgentProfilePicker({
         // whose status will never be known.
         detail: kind === profile.displayName ? undefined : kind,
         searchText: searchText([profile.displayName, profile.kind]),
-        accessory: presentationAccessory(profile),
       };
     });
     if (onOpenEditor !== undefined) {
@@ -212,7 +204,6 @@ export function AgentProfilePicker({
               session.agentName ?? "",
               session.title,
             ]),
-            accessory: presentationAccessory(profile),
           },
         });
       }
@@ -334,14 +325,12 @@ export function AgentProfilePicker({
             ...(target.session.cwd === undefined
               ? {}
               : { cwd: target.session.cwd }),
-            presentation: launchPresentation(target.profile, choice.alternate),
           }).catch(reportFailure);
           onResumedElsewhere();
           return;
         }
         onChoose({
           profileId: target.profile.id,
-          presentation: launchPresentation(target.profile, choice.alternate),
           ...(target.session === undefined
             ? {}
             : { resume: target.session.id }),
@@ -420,39 +409,6 @@ function useListings(
       request.ids.map((id) => [id, settled?.get(id) ?? { kind: "reading" }]),
     );
   }, [request, answered]);
-}
-
-const PRESENTATION_LABEL: Record<AgentPresentationWire, string> = {
-  tui: "TUI",
-  gui: "GUI",
-};
-
-/**
- * A profile row's right end: `TUI` or `GUI`, whichever Return launches — the
- * other while Command is held. Every row that starts an Agent draws it, so a
- * row means the same thing wherever it is.
- */
-function presentationAccessory(
-  profile: AgentProfileWire,
-): (alternate: boolean) => string {
-  return (alternate) =>
-    PRESENTATION_LABEL[launchPresentation(profile, alternate)];
-}
-
-/**
- * What a launch of this profile is: its default, or with Command held, the
- * other presentation it has — and still its default when it has no other.
- */
-function launchPresentation(
-  profile: AgentProfileWire,
-  alternate: boolean,
-): AgentPresentationWire {
-  if (!alternate) return profile.presentation;
-  return (
-    profile.presentations.find(
-      (presentation) => presentation !== profile.presentation,
-    ) ?? profile.presentation
-  );
 }
 
 /**

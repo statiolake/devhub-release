@@ -21,13 +21,13 @@ export function privateDirectoryLines(path: string): string[] {
 		`devhub_dir=${path}`,
 		`mkdir -p -m 700 -- "$devhub_dir" || exit 1`,
 		`if [ -L "$devhub_dir" ] || [ ! -d "$devhub_dir" ]; then`,
-		`  printf '%s\\n' "DevHub keeps its files only in a directory of this login's own, and this is a link or a file in the folder's place: $(ls -ld -- "$devhub_dir"). Move it out of the way, and DevHub makes the folder" >&2`,
+		`  printf '%s\\n' "DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。フォルダの場所にあるのはリンクかファイルです: $(ls -ld -- "$devhub_dir")。これをほかへ移せば、DevHub がフォルダを作ります。" >&2`,
 		`  exit 1`,
 		`fi`,
 		`if [ -z "$(find "$devhub_dir" -prune -user "$(id -u)" \\( -perm 700 -o -perm 2700 \\))" ]; then`,
 		// The name in the command quoted as one shell word, a quote in it too.
 		`  devhub_quoted=$(printf '%s' "$devhub_dir" | sed "s/'/'\\\\\\\\''/g")`,
-		`  printf '%s\\n' "DevHub keeps its files only in a directory of this login's own that no one else can read or write (mode 0700), and this is not one: $(ls -ld -- "$devhub_dir"). Make it one with: chmod 700 '$devhub_quoted' (if it is this login's own directory)" >&2`,
+		`  printf '%s\\n' "DevHub は自分のファイルを、このログイン自身の、ほかの人が読み書きできないフォルダ (mode 0700) にだけ置きます。このフォルダはそうなっていません: $(ls -ld -- "$devhub_dir")。このログイン自身のフォルダなら、chmod 700 '$devhub_quoted' で権限を直してください。" >&2`,
 		`  exit 1`,
 		`fi`,
 	];

@@ -110,7 +110,6 @@ function asList(v: unknown): ListContent | undefined {
   return {
     title: v.title,
     text: v.text,
-    ...(isNumber(v.from) ? { from: v.from } : {}),
     ...(typeof v.output === "string" ? { output: v.output } : {}),
     ...(isNumber(v.about) ? { about: v.about } : {}),
   };

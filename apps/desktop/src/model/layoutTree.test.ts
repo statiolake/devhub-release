@@ -47,7 +47,7 @@ import {
   setBroadcast,
   type WorkspaceLayout,
   splitPlace,
-  sidePane,
+  edgeSplit,
 } from "./layoutTree.js";
 
 const AREA = { cols: 100, rows: 40 };
@@ -122,10 +122,10 @@ describe("the layout tree", () => {
     layout = zoom(layout, "b");
     expect(layout.tabs[0]!.zoomed).toBe("b");
     expect(layout.tabs[0]!.focused).toBe("b");
-    expect(() => go(layout, "left", AREA)).toThrow(/zoomed/u);
+    expect(() => go(layout, "left", AREA)).toThrow(/ズーム/u);
     layout = zoom(layout, "b");
     expect(layout.tabs[0]!.zoomed).toBeUndefined();
-    expect(() => zoom(single(t("a")), "a")).toThrow(/alone/u);
+    expect(() => zoom(single(t("a")), "a")).toThrow(/1 つだけ/u);
     // Focusing another pane ends the zoom.
     layout = focus(zoom(layout, "b"), "a");
     expect(layout.tabs[0]!.zoomed).toBeUndefined();
@@ -141,7 +141,7 @@ describe("the layout tree", () => {
       c: "0:70,30 30x10",
     });
     expect(() => resize(single(t("a")), "a", { width: 3 }, AREA)).toThrow(
-      /no neighbour/u,
+      /隣のペーンがありません/u,
     );
     expect(where(equalize(layout))["a"]).toBe("0:0,0 50x40");
   });
@@ -173,7 +173,7 @@ describe("the layout tree", () => {
     expect(panesIn(own)).toContainEqual({ id: "c", tab: 1 });
     const back = move(own, "c", { tab: 0 });
     expect(back.tabs.length).toBe(1);
-    expect(() => move(single(t("a")), "a", "left")).toThrow(/alone/u);
+    expect(() => move(single(t("a")), "a", "left")).toThrow(/1 つだけ/u);
   });
 
   it("moves a pane beside another, on the side named: that pane's place is split", () => {
@@ -192,7 +192,7 @@ describe("the layout tree", () => {
     expect(back.tabs.length).toBe(1);
     expect(where(back)["c"]?.split(" ")[0]).toBe("0:0,0");
     expect(() => move(layout, "a", { beside: "a", side: "left" })).toThrow(
-      /beside itself/u,
+      /自分自身の隣/u,
     );
   });
 
@@ -257,7 +257,7 @@ describe("the layout tree", () => {
     layout = moveTab(layout, 2);
     expect(panesIn(layout).map((r) => r.id)).toEqual(["b", "c", "a"]);
     expect(layout.active).toBe(2);
-    expect(() => selectTab(layout, 5)).toThrow(/no tab 6/u);
+    expect(() => selectTab(layout, 5)).toThrow(/タブ 6 はありません/u);
   });
 
   it("reads back what it wrote, and refuses what is not a layout", () => {
@@ -323,7 +323,7 @@ describe("a page's one live rendering", () => {
     expect(renderings(layout).get("a")).toEqual({ kind: "live" });
   });
 
-  it("a view shows another page of its kind and draws it; a pane that owns its page shows nothing else", () => {
+  it("a view shows another page of its kind and draws it; no other pane's page is ever replaced", () => {
     let layout = split(
       single(page("a", "tab1")),
       "a",
@@ -339,9 +339,12 @@ describe("a page's one live rendering", () => {
     expect(renderings(layout).get("a")).toEqual({ kind: "live" });
     expect(renderings(layout).get("b")).toEqual({ kind: "dimmed", at: "a" });
     expect(layout.tabs[0]!.focused).toBe("a");
-    expect(() => retarget(single(t("x")), "x", "y")).toThrow(
-      /shows nothing else/u,
-    );
+    expect(() => retarget(single(t("x")), "x", "y")).toThrow(/替えられません/u);
+    // A shared page that is not a view keeps its page too.
+    for (const of of ["page", "group", "board"] as const)
+      expect(() =>
+        retarget(single({ id: "s", of, page: "one" }), "s", "two"),
+      ).toThrow(/替えられません/u);
   });
 
   it("is one per kind's page: two kinds' pages of one name are two pages", () => {
@@ -370,9 +373,9 @@ describe("a page's one live rendering", () => {
           focus: true,
         },
       ),
-    ).toThrow(/never shown twice/u);
+    ).toThrow(/2 か所には表示しません/u);
     expect(() => newTab(layout, { id: "a", of: "terminal" }, true)).toThrow(
-      /there already/u,
+      /すでにあります/u,
     );
     // Nor read back shown twice from a state file.
     const twice = {
@@ -547,7 +550,7 @@ describe("a pane holds a stack and shows its top", () => {
     expect(covered(moved)).toEqual([{ ref: t("a"), top: "e" }]);
     expect(covered(remove(layout, "e")!)).toEqual([]);
     expect(() => split(layout, "b", "down", t("a"), { focus: false })).toThrow(
-      /under pane e already/u,
+      /すでにペーン e の下にあります/u,
     );
     expect(() =>
       split(layout, "b", "down", editor("x", "3"), { focus: false }),
@@ -560,7 +563,7 @@ describe("a pane holds a stack and shows its top", () => {
     expect(panesIn(apart).map((one) => one.id)).toEqual(["a", "e"]);
     expect(covered(apart)).toEqual([]);
     expect(apart.tabs[0]!.focused).toBe("e");
-    expect(() => detach(apart, "e")).toThrow(/not over anything/u);
+    expect(() => detach(apart, "e")).toThrow(/何にも重なっていない/u);
   });
 
   it("is kept through the state file, and a stack that names a page twice is not a layout", () => {
@@ -681,11 +684,14 @@ describe("a locked tab", () => {
       [{ of: "board" }, { of: "agent", page: "a-1" }],
       mint,
     );
+    // The pane for the leader is a new one in its place, with the keys:
+    // a pane's page is never replaced.
     expect(leaves(led)[1]).toMatchObject({
-      id: "m2",
+      id: "m3",
       of: "agent",
       page: "a-1",
     });
+    expect(led.tabs[0]!.focused).toBe("m3");
     expect(
       lockedPair(undefined, [{ of: "board" }, { of: "agent" }], mint).tabs,
     ).toHaveLength(1);
@@ -861,8 +867,12 @@ describe("broadcast: a tab's terminals take what is typed in any one of them", (
   it("is refused in a tab with no terminal, and for a tab that is not there", () => {
     const editors = single({ id: "e", of: "editor" });
     expect(() => setBroadcast(editors, 0, "on")).toThrow(LayoutRefusal);
-    expect(() => setBroadcast(editors, 0, "toggle")).toThrow(/no terminal/u);
-    expect(() => setBroadcast(editors, 3, "on")).toThrow(/no tab 4/u);
+    expect(() => setBroadcast(editors, 0, "toggle")).toThrow(
+      /ターミナルがありません/u,
+    );
+    expect(() => setBroadcast(editors, 3, "on")).toThrow(
+      /タブ 4 はありません/u,
+    );
     expect(setBroadcast(editors, 0, "off")).toBe(editors);
   });
 
@@ -1001,12 +1011,13 @@ describe("a split: as asked, a narrow one stacked", () => {
 
   it("a pane along the tab's edge is never a split's target: a split from it goes beside the pane with the most room", () => {
     // A 30-column tree at the left of a 90-column terminal.
-    const beside = sidePane(
-      split(single(term(0)), "rsplit0", "left", term(1), {
-        focus: true,
-        share: 0.25,
-      }),
-      "rsplit1",
+    const beside = edgeSplit(
+      single(term(0)),
+      "rsplit0",
+      "left",
+      term(1),
+      { cells: 30, focus: true },
+      area,
     );
     expect(splitPlace(beside, "rsplit1", "right", 0.5, area)).toEqual({
       of: "rsplit0",
@@ -1023,9 +1034,9 @@ describe("a split: as asked, a narrow one stacked", () => {
       direction: "down",
     });
     // Alone in its tab, it is the one there is.
-    const alone = sidePane(single(term(0)), "rsplit0");
-    expect(splitPlace(alone, "rsplit0", "right", 0.5, area)).toEqual({
-      of: "rsplit0",
+    const alone = remove(beside, "rsplit0")!;
+    expect(splitPlace(alone, "rsplit1", "right", 0.5, area)).toEqual({
+      of: "rsplit1",
       direction: "right",
     });
     // Read back from the state file, it is still the side pane.
@@ -1034,6 +1045,51 @@ describe("a split: as asked, a narrow one stacked", () => {
         (one) => one.id === "rsplit1",
       )?.side,
     ).toBe(true);
+  });
+
+  it("a pane along the edge takes its room from every pane in proportion and gives it back exactly", () => {
+    // [0 | 1] at 2 : 1, then [2 / 3] stacked: the tree comes and goes
+    // over and over, and the tab is what it was each time.
+    const two = split(single(term(0)), "rsplit0", "right", term(1), {
+      focus: true,
+      share: 1 / 3,
+    });
+    const before = split(two, "rsplit1", "down", term(2), { focus: true });
+    const tree = { id: "rtree0001", of: "editor" } as const;
+    let now = before;
+    for (let n = 0; n < 5; n += 1) {
+      const shown = edgeSplit(
+        now,
+        now.tabs[0]!.focused,
+        "left",
+        tree,
+        { cells: 30, focus: true },
+        area,
+      );
+      const cells = layOut(shown, area);
+      const at = (id: string) => cells.find((one) => one.id === id)!;
+      expect([at(tree.id).left, at(tree.id).width]).toEqual([0, 30]);
+      expect(at(tree.id).height).toBe(area.rows);
+      // The others keep their proportion: 2 : 1 of the 90 left.
+      expect([at("rsplit0").width, at("rsplit1").width]).toEqual([60, 30]);
+      expect(leaves(shown).find((one) => one.id === tree.id)?.side).toBe(true);
+      now = remove(shown, tree.id)!;
+      expect(now.tabs[0]!.root).toEqual(before.tabs[0]!.root);
+    }
+    // A tab that is a column of panes is wrapped, and unwrapped as it was.
+    const column = split(single(term(0)), "rsplit0", "down", term(1), {
+      focus: true,
+    });
+    const shown = edgeSplit(
+      column,
+      "rsplit1",
+      "left",
+      tree,
+      { cells: 30, focus: false },
+      area,
+    );
+    expect(shown.tabs[0]!.focused).toBe("rsplit1");
+    expect(remove(shown, tree.id)!.tabs[0]!.root).toEqual(column.tabs[0]!.root);
   });
 
   it("an area nobody measured has no minimum", () => {

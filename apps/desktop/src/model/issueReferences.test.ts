@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   issueMentions,
   issueReferenceUrl,
+  itemReferencesOf,
   knownRepositories,
   LOOK_BACK,
   readIssueMentions,
@@ -230,7 +231,7 @@ describe("the clones DevHub knows", () => {
 
 describe("the URL", () => {
   it("is github.com's, and none for an owner or a name GitHub would not spell", () => {
-    expect(issueReferenceUrl(DEVHUB, 12)).toBe(
+    expect(issueReferenceUrl(DEVHUB, 12, undefined)).toBe(
       "https://github.com/example/devhub/issues/12",
     );
     for (const [owner, repository] of [
@@ -242,8 +243,36 @@ describe("the URL", () => {
       ["-a", "c"],
       ["a", "c#1"],
     ] as const)
-      expect(issueReferenceUrl({ owner, repository }, 12)).toBeUndefined();
-    expect(issueReferenceUrl(DEVHUB, 0)).toBeUndefined();
-    expect(issueReferenceUrl(DEVHUB, 1.5)).toBeUndefined();
+      expect(
+        issueReferenceUrl({ owner, repository }, 12, undefined),
+      ).toBeUndefined();
+    expect(issueReferenceUrl(DEVHUB, 0, undefined)).toBeUndefined();
+    expect(issueReferenceUrl(DEVHUB, 1.5, undefined)).toBeUndefined();
+  });
+
+  it("is the pull request's page for a pull request, the Issue's for an Issue", () => {
+    expect(issueReferenceUrl(DEVHUB, 12, "pull")).toBe(
+      "https://github.com/example/devhub/pull/12",
+    );
+    expect(issueReferenceUrl(DEVHUB, 12, "issue")).toBe(
+      "https://github.com/example/devhub/issues/12",
+    );
+  });
+});
+
+describe("the references a page asks about", () => {
+  it("are taken as GitHub spells them, and refused otherwise", () => {
+    expect(
+      itemReferencesOf([{ owner: "acme", repository: "tracker", number: 7 }]),
+    ).toEqual([{ owner: "acme", repository: "tracker", number: 7 }]);
+    for (const bad of [
+      "acme/tracker#7",
+      [{ owner: "a/b", repository: "c", number: 1 }],
+      [{ owner: "a", repository: "..", number: 1 }],
+      [{ owner: "a", repository: "c", number: 0 }],
+      [{ owner: "a", repository: "c", number: "1" }],
+      [null],
+    ])
+      expect(() => itemReferencesOf(bad)).toThrow();
   });
 });

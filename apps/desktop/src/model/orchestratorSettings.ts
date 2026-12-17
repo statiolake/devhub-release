@@ -66,17 +66,6 @@ export interface OrchestratorConfig {
    */
   readonly worker_guide: string | undefined;
   /**
-   * The profiles whose members settle their plan with the leader before a
-   * large change (`plan_first = ["claude-haiku", "codex-luna-medium"]`):
-   * the person's own list of the models that, left to themselves, may go
-   * a long way in a wrong direction. A member started on one of them for a
-   * task is told so in its first message (`planFirstProfile`, the injected
-   * text `plan_first`): before a large change it raises its plan as a
-   * plain escalation and starts only on the leader's LGTM, which the leader gives
-   * itself. Every other profile works on by itself. Empty by default.
-   */
-  readonly plan_first: readonly string[];
-  /**
    * `[orchestrator.texts]`: DevHub's injected texts the person replaced, by
    * name (`model/injectedTexts.ts`); each takes only its own placeholders.
    */
@@ -150,9 +139,9 @@ export interface OrchestratorConfig {
  * the others:
  *
  * - `quick_text`: DevHub's short natural-language steps, each a fresh GUI
- *   session on a (typically bare) profile (`quickAsk.ts`): a decision's
- *   summary, the open escalations a worded answer touches, the wait audit's
- *   judgment;
+ *   session on a (typically bare) profile (`quickAsk.ts`): the open
+ *   escalations a worded answer touches, the wait audit's judgment, the
+ *   reading of a report DevHub raised by itself;
  * - `screener`: the screener (`model/screener.ts`), a `quick_text`-like step
  *   that reads a member's escalation before the leader; unset, it runs on
  *   `quick_text`'s profiles;
@@ -191,7 +180,7 @@ export function isPurpose(value: string): value is Purpose {
  * a new session of it picks from. The screener falls to `quick_text`'s
  * profiles; nothing else falls anywhere. When no purpose in the chain
  * names a profile: the quick steps are skipped (`relatedEscalations`, the
- * decision summary, the wait audit; the screener `failed`), and the gate
+ * wait audit; the screener `failed`), and the gate
  * checker runs on the orchestrator's own launch (`[orchestrator] model`).
  */
 export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
@@ -284,17 +273,6 @@ export function pickPurposeProfile(
     skipped,
     ...(untils.length === 0 ? {} : { until: Math.min(...untils) }),
   };
-}
-
-/**
- * Whether a member on `profile` settles its plan with the leader before a
- * large change: the one place that decides it, `[orchestrator] plan_first`.
- */
-export function planFirstProfile(
-  config: Pick<OrchestratorConfig, "plan_first">,
-  profile: string,
-): boolean {
-  return config.plan_first.includes(profile);
 }
 
 /**
@@ -445,7 +423,7 @@ export function autoOffProblem(
 }
 
 export const ORCHESTRATOR_AUTO_OFF_RULE =
-  "orchestrator.auto_off.from and until are clock times like 20:00 and 05:00, not the same (the window may wrap midnight); at every hour on the hour in it, the Orchestrator goes off. enabled = true turns it on (off by default).";
+  "orchestrator.auto_off.from と until は 20:00 や 05:00 のような時刻で、同じにはできません (日をまたいでもよい)。その間の毎正時に Orchestrator をオフにします。enabled = true で有効になります (既定はオフ)。";
 
 export const ORCHESTRATOR_AUTO_OFF_KEYS = ["enabled", "from", "until"] as const;
 
@@ -468,7 +446,31 @@ export const DEFAULT_ORCHESTRATOR_EVENTS: readonly string[] = ["*"];
 
 /** Why an agent taken back from the orchestrator is said no more. */
 const NO_TAKING_BACK =
-  "the person no longer takes an agent back from the orchestrator: a task freed is another agent's, and the person talks to a member directly (`direct_talk`)";
+  "マスターがエージェントを Orchestrator から取り戻すことはなくなりました: 空いたタスクは別のエージェントのもので、マスターはメンバーと直接話します (`direct_talk`)";
+
+/** What a renamed event type is called now. */
+const renamed = (now: string): string => `\`${now}\` に改名されました`;
+
+/** The task loop's notices, which replaced the old idle and stalled types. */
+const THE_LOOP =
+  "誰も動かしていないタスクはループが扱います: メンバーには動いていないこと (`no_progress`)、リーダーにはメンバーがいないこと (`start_member`) を伝え、どれも同じ段 (メンバー、リーダー、マスターへの困りごと) を上がります";
+const CLOSED_BY_DEVHUB =
+  "Issue と PR が閉じたかマージされたタスクは、DevHub の完了判定が後片付けとともに閉じます (何も知らせません)";
+const MANAGED_STOPS =
+  "管理下のエージェントが何も片付かないまま止まったときはループが扱います: タスクがあれば `no_progress` か `start_member`、なければ `agent.untasked`";
+const WAITING_IS_THE_PLAN =
+  "待つのは計画の役目になりました: 前にあるものが満たされて空いたタスクは `task.runnable` です";
+const PREMISE_AT_ANSWER =
+  "前提が変わった質問を DevHub が取り下げることはなくなりました: 前提は答えが届いたときに確かめ、変わったものへの答えは何が変わったかを添えた `person.answered` です";
+const UNTRACKED_GETS_A_TASK =
+  "あなたに割り当てられた、誰も担当していない開いた Issue には、DevHub が専用のタスクを作ります";
+const PR_IS_AN_ITEM =
+  "あなたに割り当てられた PR は Issue と同じ項目です: どのタスクにも入っていないものには DevHub が専用のタスクを作ります";
+const WORKSPACE_SHOW = "ワークスペースの状態は `workspace show` で読みます";
+const DEVHUB_LINE = (now: string): string =>
+  `${renamed(now)}: DevHub 自身の行は \`devhub.*\` で、\`events\` では絞れません (\`custom.*\` はスクリプトの \`orchestrator emit\` のもの)`;
+const STATUS_GIVES = (what: string): string =>
+  `項目の${what}はタスクのカードに出ます`;
 
 /**
  * Event types a past DevHub said and this one does not, with the families
@@ -477,129 +479,96 @@ const NO_TAKING_BACK =
  * `REFUSED_KEYS`).
  */
 export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
-  init: "renamed `devhub.init`",
-  escalation_answered: "renamed `person.answered`",
-  request: "renamed `person.new_request`",
-  agent_managed: "renamed `person.manage_agent`",
+  init: renamed("devhub.init"),
+  escalation_answered: renamed("person.answered"),
+  request: renamed("person.new_request"),
+  agent_managed: renamed("person.manage_agent"),
   agent_unmanaged: NO_TAKING_BACK,
   "human.unmanage_agent": NO_TAKING_BACK,
-  "human.answered": "renamed `person.answered`",
-  "human.new_request": "renamed `person.new_request`",
-  "human.manage_agent": "renamed `person.manage_agent`",
-  "human.*": "renamed `person.*`: the person's own words and acts",
-  "plan.review": "renamed `timer.review_plan`",
-  "task.idle":
-    "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
-  "task.maybe_done":
-    "a task whose Issue and pull requests are closed or merged is closed by DevHub's completion evaluator, with its cleanup: nothing is said",
+  "human.answered": renamed("person.answered"),
+  "human.new_request": renamed("person.new_request"),
+  "human.manage_agent": renamed("person.manage_agent"),
+  "human.*": `${renamed("person.*")}: マスター自身の言葉と操作です`,
+  "plan.review": renamed("timer.review_plan"),
+  "task.idle": THE_LOOP,
+  "task.maybe_done": CLOSED_BY_DEVHUB,
   "gate.stalled":
-    "a gate past its expected time is said to the leader once, by a turn of its own about the gate (`devhub.gate_overdue`), naming the tasks it holds",
+    "予定の時刻を過ぎたゲートは、そのゲートについての専用の番 (`devhub.gate_overdue`) で、止めているタスクを添えてリーダーに 1 度伝えます",
   "task.human_direct":
-    "the person talking to a task's member raises `direct_talk` on the task, a rule kind for the leader: catch up on the conversation, then answer it",
+    "マスターがタスクのメンバーと話すと、タスクにリーダー向けの規則の種類 `direct_talk` が立ちます: 会話に追いついてから答えます",
   "escalation.withdrawn":
-    "DevHub withdraws an agent's escalation when its member runs or when the person re-checks them all (「一括再確認」), telling its raiser to look again; the premise is checked when the answer arrives",
-  "task.unowned":
-    "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
-  "task.stalled":
-    "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
+    "DevHub は、メンバーが動き出したときやマスターが一括で確かめ直したとき (「一括再確認」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます。前提は答えが届いたときに確かめます",
+  "task.unowned": THE_LOOP,
+  "task.stalled": THE_LOOP,
   "task.runnable":
-    "a task freed in the plan goes through the loop: with nobody on it, the leader is asked for a member (`task.notice`)",
-  "task.obsolete":
-    "a task whose Issue and pull requests are closed or merged is closed by DevHub's completion evaluator, with its cleanup: nothing is said",
+    "計画で空いたタスクはループが扱います: 誰も担当していなければ、リーダーにメンバーを求めます (`task.notice`)",
+  "task.obsolete": CLOSED_BY_DEVHUB,
   "usage.threshold":
-    "the orchestrator is not woken over usage any more: saving switches by itself at `saving_threshold`, and `devhub --tell usage` reads the windows",
+    "使用量で Orchestrator を起こすことはなくなりました: `saving_threshold` で節約にひとりでに切り替わり",
   "plan.unplaced":
-    "there are no unplaced tasks any more: a deadline is optional, set only when one is explicitly given, and a task with none is neither refused nor flagged",
+    "未配置のタスクはなくなりました: 期限は任意で、はっきり与えられたときだけ設定し、期限のないタスクを断ることも印を付けることもありません",
   "plan.scope_conflict":
-    "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
-  "escalation.stale":
-    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `person.answered`, saying what moved",
+    "順序のない範囲の重なりは `task new` / `task edit --scope` が断ります: 辺で順序を付けてください",
+  "escalation.stale": PREMISE_AT_ANSWER,
   triage:
-    "each thing that needs action is said once, as its own line, on its onset; the plan review is `timer.review_plan`; a gate's check is `gate.check`",
+    "対応の要ることは、起きたときに 1 度、それぞれ 1 行で伝えます。計画の見直しは `timer.review_plan`、ゲートの確認は `gate.check` です",
   needs_action:
-    "split into one type per thing that needs action, each said once, on its onset: `agent.untasked`, `gate.check`; what the leader settles about a task is a rule kind of escalation",
-  escalation_withdrawn:
-    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `person.answered`, saying what moved",
+    "対応の要ることごとに 1 つの種類に分かれ、起きたときに 1 度伝えます: `agent.untasked`、`gate.check`。タスクについてリーダーが決めることは規則の種類のエスカレーションです",
+  escalation_withdrawn: PREMISE_AT_ANSWER,
   "task.integration":
-    "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
+    "統合はふつうのタスクになりました (`task new … --after A --before B`)。衝突を見つけた者が作ります: 知らせることはありません",
   unsettled:
-    "split into one type per change (`agent.untasked`, `gate.check`): each line names the subject and what to do; what the leader settles about a task is a rule kind of escalation",
-  "escalation.stalled":
-    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
-  "escalation.waiting_reminder":
-    "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
+    "変化ごとに 1 つの種類に分かれました (`agent.untasked`、`gate.check`): どの行も対象とすることを言います。タスクについてリーダーが決めることは規則の種類のエスカレーションです",
+  "escalation.stalled": MANAGED_STOPS,
+  "escalation.waiting_reminder": WAITING_IS_THE_PLAN,
   "escalation.wait_due":
-    "a time is a gate of the plan now: what it frees is `task.runnable`",
-  "waiting.changed":
-    "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
-  "task.changed":
-    "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
+    "時刻は計画のゲートになりました: それで空くものは `task.runnable` です",
+  "waiting.changed": WAITING_IS_THE_PLAN,
+  "task.changed": WAITING_IS_THE_PLAN,
   "escalation.human_direct":
-    "the person's words to an agent the orchestrator runs are `task.human_direct`",
-  "github.assigned":
-    "an open Issue assigned to you with nobody on it gets a task of its own, made by DevHub",
-  "github.unattended":
-    "an open Issue assigned to you with nobody on it gets a task of its own, made by DevHub",
-  "github.lane_changed": "`devhub --tell status` gives an item's lane",
-  "github.pr_opened": "`devhub --tell status` gives an item's pull request",
-  "github.pr_ready": "`devhub --tell status` gives an item's pull request",
-  "github.pr_approved":
-    "`devhub --tell status` gives an item's review decision",
-  "github.changes_requested":
-    "`devhub --tell status` gives an item's review decision",
-  "github.review_comment":
-    "`devhub --tell status` gives an item's unresolved conversations",
-  "github.checks": "`devhub --tell status` gives an item's checks",
-  "github.pr_merged": "`devhub --tell status` gives an item's pull request",
-  "github.pr_closed": "`devhub --tell status` gives an item's pull request",
-  "github.review_requested":
-    "a pull request assigned to you is an item like an Issue: one no task covers gets a task of its own, made by DevHub",
-  "github.reply":
-    "a pull request assigned to you is an item like an Issue: one no task covers gets a task of its own, made by DevHub",
+    "Orchestrator が動かすエージェントへのマスターの言葉は `task.human_direct` です",
+  "github.assigned": UNTRACKED_GETS_A_TASK,
+  "github.unattended": UNTRACKED_GETS_A_TASK,
+  "github.lane_changed": STATUS_GIVES("レーン"),
+  "github.pr_opened": STATUS_GIVES(" PR "),
+  "github.pr_ready": STATUS_GIVES(" PR "),
+  "github.pr_approved": STATUS_GIVES("レビュー判定"),
+  "github.changes_requested": STATUS_GIVES("レビュー判定"),
+  "github.review_comment": STATUS_GIVES("未解決の会話"),
+  "github.checks": STATUS_GIVES("チェック"),
+  "github.pr_merged": STATUS_GIVES(" PR "),
+  "github.pr_closed": STATUS_GIVES(" PR "),
+  "github.review_requested": PR_IS_AN_ITEM,
+  "github.reply": PR_IS_AN_ITEM,
   "github.*":
-    "nothing is said by GitHub itself: an item no task covers gets a task made by DevHub, its state is `devhub --tell status`",
+    "GitHub 自体からは何も知らせません: どのタスクにも入っていない項目には DevHub がタスクを作り、その状態はタスクのカードに出ます",
   "item.unowned":
-    "gone: an open item assigned to you on a registered Project that no task's cards cover gets a task of its own, made by DevHub (its title, the item linked)",
-  "workspace.*": "a Workspace's state is read with `workspace show`",
-  "workspace.opened": "a Workspace's state is read with `workspace show`",
-  "workspace.closed": "a Workspace's state is read with `workspace show`",
-  "workspace.issue_assigned":
-    "a Workspace's state is read with `workspace show`",
-  "workspace.branch_changed":
-    "a Workspace's state is read with `workspace show`",
-  "workspace.pr_linked": "a Workspace's state is read with `workspace show`",
-  "agent.turn_ended":
-    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
-  "agent.asked":
-    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
-  "agent.permission_requested":
-    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
-  "agent.started":
-    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
+    "なくなりました: 登録した Project にある、あなたに割り当てられた開いた項目で、どのタスクのカードにも入っていないものには、DevHub が専用のタスクを作ります (その題で、項目を結びつけて)",
+  "workspace.*": WORKSPACE_SHOW,
+  "workspace.opened": WORKSPACE_SHOW,
+  "workspace.closed": WORKSPACE_SHOW,
+  "workspace.issue_assigned": WORKSPACE_SHOW,
+  "workspace.branch_changed": WORKSPACE_SHOW,
+  "workspace.pr_linked": WORKSPACE_SHOW,
+  "agent.turn_ended": MANAGED_STOPS,
+  "agent.asked": MANAGED_STOPS,
+  "agent.permission_requested": MANAGED_STOPS,
+  "agent.started": MANAGED_STOPS,
   "agent.exited":
-    "a task left with no agent on it goes through the loop: the leader is asked for a member (`task.notice`)",
-  "agent.failed":
-    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
+    "エージェントのいなくなったタスクはループが扱います: リーダーにメンバーを求めます (`task.notice`)",
+  "agent.failed": MANAGED_STOPS,
   "task.needs_handling":
-    "gone: a task's facts are told one at a time on one ladder (`task.notice` to the leader: `wait_unrecorded`, `workflow_unmatched`, `no_progress` after its member, …), and a gate past its expected time is `devhub.gate_overdue`",
-  "task.start_member":
-    "renamed `task.notice`: the loop's notices to the leader (`start_member` among them), which `events` does not filter",
-  "custom.escalation_screening":
-    "renamed `devhub.screening`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
-  "custom.member_question":
-    "renamed `devhub.member_question`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
-  "custom.untracked_issues":
-    "renamed `devhub.untracked_issues`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
-  "custom.dependency_sync":
-    "renamed `devhub.dependency_sync`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
-  "custom.gate_removed":
-    "renamed `devhub.gate_removed`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
-  "custom.workflow_reset":
-    "renamed `devhub.workflow_reset`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
-  "custom.links_changed":
-    "renamed `devhub.links_changed`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+    "なくなりました: タスクの事実は 1 つずつ同じ段で伝えます (リーダーへの `task.notice`: `wait_unrecorded`、`workflow_unmatched`、メンバーのあとの `no_progress` …)。予定の時刻を過ぎたゲートは `devhub.gate_overdue` です",
+  "task.start_member": `${renamed("task.notice")}: リーダーへのループの知らせ (\`start_member\` もその 1 つ) で、\`events\` では絞れません`,
+  "custom.escalation_screening": DEVHUB_LINE("devhub.screening"),
+  "custom.member_question": DEVHUB_LINE("devhub.member_question"),
+  "custom.untracked_issues": DEVHUB_LINE("devhub.untracked_issues"),
+  "custom.dependency_sync": DEVHUB_LINE("devhub.dependency_sync"),
+  "custom.gate_removed": DEVHUB_LINE("devhub.gate_removed"),
+  "custom.workflow_reset": DEVHUB_LINE("devhub.workflow_reset"),
+  "custom.links_changed": DEVHUB_LINE("devhub.links_changed"),
   "custom.escalation_leader":
-    "gone: what was held for the leader is a notice (`task.notice`), and a member's escalation is screened by a leader turn (`devhub.screening`)",
+    "なくなりました: リーダーのために保っていたものは知らせ (`task.notice`) になり、メンバーのエスカレーションはスクリーナーが読み、リーダーの番 (`devhub.screening`) が代理回答します",
 };
 
 /** Whether an `events` pattern names a retired type (or an emptied family). */
@@ -670,7 +639,6 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   worker_guide: undefined,
-  plan_first: [],
   texts: {},
   events: DEFAULT_ORCHESTRATOR_EVENTS,
   permissions: DEFAULT_ORCHESTRATOR_PERMISSIONS,
@@ -695,7 +663,6 @@ export const ORCHESTRATOR_KEYS = [
   "event_prompt",
   "init_prompt",
   "worker_guide",
-  "plan_first",
   "texts",
   "events",
   "permissions",
@@ -739,7 +706,6 @@ export function orchestratorProblem(
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
   if (maxRunningProblem(config.max_running)) return "max_running";
-  if (config.plan_first.some((one) => !isSlug(one))) return "plan_first";
   for (const [purpose, profiles] of Object.entries(config.purposes))
     if (
       !isPurpose(purpose) ||
@@ -995,11 +961,11 @@ export function formatInterval(ms: number): string {
 }
 
 export const ORCHESTRATOR_EVENTS_RULE =
-  "orchestrator.events lists event types (gate.check), families (timer.*) or *, each optionally after ! to exclude it.";
+  "orchestrator.events には、イベントの種類 (gate.check)、ファミリー (timer.*)、または * を並べます。前に ! を付けるとそれを除きます。";
 
-export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s; a lane means something only through orchestrator.github.workflows.`;
+export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects には Projects のボードを OWNER/NUMBER (my-org/7) で並べます。orchestrator.github.interval は 90s や 2m のような間隔で、${String(MIN_GITHUB_INTERVAL_MS / 1000)}s 以上です。レーンは orchestrator.github.workflows を通してだけ意味を持ちます。`;
 
-export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
+export const ORCHESTRATOR_TIMER_RULE = `[[orchestrator.timers]] にはそれぞれ名前 (英数字、- と _。重複なし) と、5m や 1h のような ${String(MIN_TIMER_INTERVAL_MS / 1000)}s 以上の間隔を書きます。`;
 
 /** `max_running`: a whole number from 1 to 20. */
 export function maxRunningProblem(count: number): boolean {
@@ -1007,7 +973,7 @@ export function maxRunningProblem(count: number): boolean {
 }
 
 export const ORCHESTRATOR_MAX_RUNNING_RULE =
-  "orchestrator.max_running is a whole number from 1 to 20 (5): the most tasks running at once in full; saving and off: at most 2. A task awaiting an answer takes no slot.";
+  "orchestrator.max_running は 1 から 20 の整数 (既定 5) で、フルのときに同時に動かすタスクの上限です。節約とオフでは 2 まで。答えを待っているタスクは数えません。";
 
 /** `saving_threshold`: a whole percent from 1 to 100. */
 export function savingThresholdProblem(threshold: number): boolean {
@@ -1015,7 +981,7 @@ export function savingThresholdProblem(threshold: number): boolean {
 }
 
 export const ORCHESTRATOR_SAVING_THRESHOLD_RULE =
-  "orchestrator.saving_threshold is a whole percent from 1 to 100 (80): at or over it, in any account window (not a per-model week), a full Orchestrator switches to saving.";
+  "orchestrator.saving_threshold は 1 から 100 の整数のパーセント (既定 80) で、アカウントのどれかの枠 (モデルごとの週ではない) がそれ以上になると、フルの Orchestrator が節約に切り替わります。";
 
 /** `root` is an absolute path, `~`, or one starting with `~/`. */
 export function orchestratorRootProblem(root: string): boolean {
@@ -1031,10 +997,10 @@ export function promptProblem(prompt: string): boolean {
 }
 
 export const ORCHESTRATOR_ROOT_RULE =
-  "orchestrator.root is an absolute path, or one starting with ~/ (or ~ on its own): the folder the orchestrator agent runs in.";
+  "orchestrator.root は絶対パスか ~/ で始まるパス (または ~ だけ) で、Orchestrator のエージェントが動くフォルダーです。";
 
 export const ORCHESTRATOR_PROMPT_RULE =
-  "An orchestrator prompt has some text in it, and no null character. {EVENT} is replaced by the event, {EVENT_JSON} by the same as JSON.";
+  "Orchestrator のプロンプトは空でなく、ヌル文字を含みません。{EVENT} はイベントに、{EVENT_JSON} は同じものの JSON に置き換わります。";
 
 /**
  * `template` with every `{EVENT}` replaced by `event`, and every
@@ -1075,8 +1041,6 @@ export function orchestratorDocument(
     if (value !== undefined) document[key] = value;
   }
   if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
-  if (config.plan_first.length > 0)
-    document["plan_first"] = [...config.plan_first];
   if (Object.keys(config.texts).length > 0)
     document["texts"] = { ...config.texts };
   if (

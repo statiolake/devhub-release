@@ -46,7 +46,11 @@ import {
 	type SettingsResolvedRuntimeWire,
 } from "../../ipc/settings.js";
 import { shellQuote } from "../runtime/quote.js";
-import type { ToolchainRuntime } from "../runtime/runtime.js";
+import {
+	machineName,
+	machinePrefix,
+	type ToolchainRuntime,
+} from "../runtime/runtime.js";
 import { withoutLinks } from "../runtime/tailscaleCheck.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -108,11 +112,11 @@ export function golangBins(plan: GolangPlan): Record<string, GolangBin> {
 			path = posix.normalize(target);
 		else
 			throw new PackageRefused(
-				`${plan.package}'s bin ${name} is a ${kind ?? ""} program (${expression}), which a golang package does not have`,
+				`${plan.package} の実行ファイル ${name} は ${kind ?? ""} のプログラム (${expression}) で、golang のパッケージにはないものです`,
 			);
 		if (path.startsWith("../") || path.startsWith("/") || path === "..")
 			throw new PackageRefused(
-				`${plan.package}'s bin ${name} is outside the package (${path})`,
+				`${plan.package} の実行ファイル ${name} がパッケージの外にあります (${path})`,
 			);
 		bins[name] = { path, node: false };
 	}
@@ -141,9 +145,10 @@ export function goModules(said: string): LockedArtifact[] {
 		.sort((a, b) => a.url.localeCompare(b.url));
 }
 
-/** For a sentence: `on this machine`, `on build-box`. */
-function machineOf(place: Pick<GoPlace, "where">): string {
-	return place.where === "" ? "on this machine" : place.where.trim();
+/** For a sentence, with its particle: `このマシンで`, `build-box で`. */
+function machineOf(place: Pick<GoPlace, "where">, particle: string): string {
+	const name = machineName(place.where);
+	return name === "" ? `このマシン${particle}` : `${name} ${particle}`;
 }
 
 /** The place's `go`, by absolute path, or why there is none. */
@@ -158,9 +163,9 @@ export async function findGo(place: GoPlace): Promise<string> {
 	const why =
 		resolved.kind === "unavailable"
 			? ` (${runtimeUnavailableMessage(resolved).replace(/\.$/u, "")})`
-			: ` (it resolved to ${resolved.value}, not an absolute path)`;
+			: ` (${resolved.value} に解決され、絶対パスではありません)`;
 	throw new Error(
-		`this package is built with go, and go was not found ${machineOf(place)}${why}`,
+		`このパッケージは go でビルドしますが、${machineOf(place, "に")} go がありません${why}`,
 	);
 }
 
@@ -232,7 +237,7 @@ export async function builtManifest(
 	// over a working install.
 	if (asked.code !== 0)
 		throw new Error(
-			`DevHub could not ask whether ${directory} is installed${place.where}: ${failureOf(asked.stderr) || `exit ${String(asked.code)}`}`,
+			`DevHub は ${machinePrefix(place.where)}${directory} がインストール済みか確かめられませんでした: ${failureOf(asked.stderr) || `exit ${String(asked.code)}`}`,
 		);
 	const text = asked.stdout.toString("utf8").trim();
 	return text === "" ? undefined : text;
@@ -294,8 +299,8 @@ export async function goBuild(
 		const why = failureOf(result.stderr);
 		throw new Error(
 			why === ""
-				? `the build with ${go} ${machineOf(place)} failed (exit ${String(result.code)}${result.signal === null ? "" : `, ${result.signal}`})`
-				: `${why} (built with ${go} ${machineOf(place)})`,
+				? `${machineOf(place, "での")} ${go} によるビルドに失敗しました (exit ${String(result.code)}${result.signal === null ? "" : `, ${result.signal}`})`
+				: `${why} (${machineOf(place, "で")} ${go} によりビルド)`,
 		);
 	}
 	const said = result.stdout.toString("utf8");
@@ -346,7 +351,7 @@ export async function goFinish(
 	});
 	if (result.code !== 0)
 		throw new Error(
-			`the build could not be put at ${directory}${place.where}: ${failureOf(result.stderr) || `exit ${String(result.code)}`}`,
+			`ビルドしたものを ${machinePrefix(place.where)}${directory} に置けませんでした: ${failureOf(result.stderr) || `exit ${String(result.code)}`}`,
 		);
 }
 

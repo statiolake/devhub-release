@@ -219,6 +219,7 @@ export type ChordEffect =
 	| { readonly kind: "open-token-manager" }
 	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
 	| { readonly kind: "install-cli" }
+	| { readonly kind: "import-browser-cookies" }
 	| { readonly kind: "restart-terminals" }
 	| { readonly kind: "continue-agent"; readonly agentId: string }
 	| { readonly kind: "toggle-direct-talk"; readonly agentId: string }
@@ -231,6 +232,7 @@ export type ChordEffect =
 	| { readonly kind: "orchestrator-recheck" }
 	/** The Orchestrator screen, with its request composer open. */
 	| { readonly kind: "orchestrator-request" }
+	| { readonly kind: "orchestrator-memory" }
 	/** The Orchestrator's mode, as the person chooses it. */
 	| {
 			readonly kind: "orchestrator-mode";
@@ -691,6 +693,9 @@ export function resolveChord(
 		case "install_cli":
 			return { kind: "install-cli" };
 
+		case "import_browser_cookies":
+			return { kind: "import-browser-cookies" };
+
 		case "restart_terminals":
 			return { kind: "restart-terminals" };
 		case "toggle_keep_awake":
@@ -708,6 +713,8 @@ export function resolveChord(
 				: { kind: "orchestrator-recheck" };
 		case "orchestrator_request":
 			return { kind: "orchestrator-request" };
+		case "orchestrator_memory":
+			return { kind: "orchestrator-memory" };
 		case "orchestrator_full":
 			return { kind: "orchestrator-mode", mode: "full" };
 		case "orchestrator_saving":

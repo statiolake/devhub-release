@@ -6,6 +6,7 @@
  * socket file, a handler that throws — are all properties of the real one.
  */
 
+import { injected } from "../../model/injectedTexts.js";
 import { connect } from "node:net";
 import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -519,7 +520,11 @@ describe("the DevHub control socket", () => {
 				socketPath,
 				tell(["--json", "agent", "answer", "a", "r", "--option", "1"]),
 			),
-		).toEqual({ ok: false, message: "only questions", json: true });
+		).toEqual({
+			ok: false,
+			message: `only questions\n${injected("trouble_line", { WHAT: "断り" })}`,
+			json: true,
+		});
 	});
 
 	it("reports a tell the app refused, as a failure", async () => {
@@ -529,6 +534,8 @@ describe("the DevHub control socket", () => {
 		);
 		expect(answer.ok).toBe(false);
 		expect(answer.message).toContain("only questions");
+		// Every refusal ends with the one line on 困りごと.
+		expect(answer.message).toMatch(/trouble new .*困りごと/u);
 		expect(answer.usage).toBeUndefined();
 	});
 

@@ -39,7 +39,7 @@ export class AgentDrafts {
 			path,
 			{
 				key: "drafts",
-				lost: "the Agents' unsent drafts start empty",
+				lost: "エージェントの未送信の下書きは空から始めます",
 				decode: (text, agentId) => {
 					if (typeof text !== "string")
 						throw new RecordRefused(`the draft of ${agentId} is not text`);

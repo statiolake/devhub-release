@@ -783,3 +783,39 @@ export interface ToolchainRuntime
 	readonly id: ToolchainId;
 	reading(): ToolchainReading;
 }
+
+/**
+ * A machine's `where`, named for a Japanese sentence: `""` locally,
+ * `"<host>"` on a host, `"<host> のコンテナ <name>"` in a container.
+ */
+export function machineName(where: string): string {
+	const container = /^ in the container (.+?)(?: on (.+))?$/u.exec(where);
+	if (container !== null)
+		return `${container[2] === undefined ? "" : `${container[2]} の`}コンテナ ${container[1]!}`;
+	return /^ on (.+)$/u.exec(where)?.[1] ?? "";
+}
+
+/**
+ * A machine's `where`, for a Japanese sentence, put before what is there:
+ * `""` locally, else its name (`machineName`) and `の ` (`で ` for where
+ * something was done). So a sentence reads `test-host の ~/.devhub/secrets
+ * に置けませんでした`, never with the English `where` (`" on <host>"`) set
+ * into it.
+ */
+export function machinePrefix(
+	where: string,
+	particle: "の" | "で" = "の",
+): string {
+	const name = machineName(where);
+	return name === "" ? "" : `${name} ${particle} `;
+}
+
+/**
+ * A machine's `where`, as a note after words that are not DevHub's (a
+ * program's own last line) or a whole sentence: `""` locally, else
+ * ` (<its name>)`.
+ */
+export function machineNote(where: string): string {
+	const name = machineName(where);
+	return name === "" ? "" : ` (${name})`;
+}

@@ -314,7 +314,7 @@ describe("FolderTrust", () => {
 		).rejects.toThrow(FolderTrustRefused);
 		await expect(
 			load().check(runtime, "local", "/work/app", "x", CLAUDE),
-		).rejects.toThrow(/the repository \/work\/app is not trusted/);
+		).rejects.toThrow(/リポジトリ \/work\/app を信頼しなかった/);
 		expect(requests).toHaveLength(2);
 	});
 
@@ -400,7 +400,7 @@ describe("FolderTrust", () => {
 			answer = (item) => ({ trusted: item.kind === "unit" });
 			await expect(
 				load().check(cursor, "local", "/work/app", "x", CURSOR),
-			).rejects.toThrow(/the MCP server docs .* not trusted/);
+			).rejects.toThrow(/MCP サーバー docs .* を信頼しなかった/);
 			expect(
 				items().every((item) => (item.kind === "unit" ? true : item.required)),
 			).toBe(true);
@@ -708,7 +708,7 @@ describe("FolderTrust", () => {
 				}),
 			]);
 			await expect(trust.trustParent(runtime, "local", "/")).rejects.toThrow(
-				/below \//,
+				/\/ より下のフォルダ/,
 			);
 			await trust.check(runtime, "local", "/work/app", "x", CLAUDE);
 			expect(requests).toEqual([]);
@@ -876,7 +876,7 @@ describe("FolderTrust", () => {
 				workTree: unasked,
 				probe: () => probeOf(world),
 			});
-			expect(loaded.refused).toMatch(/moved to .*\.corrupt/);
+			expect(loaded.refused).toMatch(/\.corrupt[^ ]* に移し/);
 			expect(loaded.dropped).toEqual([]);
 		});
 	});

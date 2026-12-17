@@ -61,11 +61,11 @@ describe("what the devhub command sends", () => {
 		]);
 	});
 
-	it("puts bug's piped --body - where the '-' stood (#185)", () => {
-		const bugs = lines
+	it("puts trouble's piped --body - where the '-' stood (#185)", () => {
+		const troubles = lines
 			.map((line) => parseControlRequest(line))
 			.flatMap((request) =>
-				request.kind === "tell" && request.argv[0] === "bug"
+				request.kind === "tell" && request.argv[0] === "trouble"
 					? [
 							tellFromWords(
 								request.argv,
@@ -76,11 +76,11 @@ describe("what the devhub command sends", () => {
 						]
 					: [],
 			);
-		expect(bugs).toEqual([
+		expect(troubles).toEqual([
 			{
 				kind: "tell",
 				command: {
-					verb: "bug-new",
+					verb: "trouble-new",
 					title: "Wrong pane",
 					body: "what I saw",
 					blocking: false,

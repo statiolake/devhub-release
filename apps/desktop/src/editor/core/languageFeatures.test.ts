@@ -75,7 +75,7 @@ describe("ctx.language", () => {
     v.keys("<F2>:set editor.language python<CR><F2>:set editor.language<CR>");
     expect(seen.map((l) => l.lineComment)).toEqual([undefined, "#"]);
     expect(v.engine.message?.text).toBe(
-      'editor.language = "python" (this buffer)',
+      'editor.language = "python"（このバッファ）',
     );
     expect(v.option("editor.language")).toBe("python");
   });
@@ -115,7 +115,7 @@ describe("editor.language bound to the page (OptionStore.bind)", () => {
         run: { global: {}, languages: {} },
       }),
     ).toEqual([
-      "settings.toml: editor.language has no global value (it admits buffer)",
+      "settings.toml: editor.language は global の範囲に値を持ちません（持てる範囲: buffer）",
     ]);
   });
 

@@ -133,15 +133,15 @@ describe("what is offered", () => {
     expect(lines[0]).toBe(registry.option("editor.tab_width")?.description);
     expect(lines.slice(2)).toEqual([
       "```text",
-      expect.stringMatching(/^type: a whole number/u),
-      "default: 4",
-      "value: 2 (this buffer)",
+      expect.stringMatching(/^型: 1 以上の整数/u),
+      "デフォルト: 4",
+      "値: 2（このバッファ）",
       "```",
     ]);
     // Not known (no page to resolve it in): no value, the rest still said.
     const [bare] = candidatesAt(site, source);
     expect(bare?.detail).toBeUndefined();
-    expect(bare?.description).toContain("default: 4");
+    expect(bare?.description).toContain("デフォルト: 4");
   });
 
   it("settings that admit the command's scope (:setlanguage, :setwindow)", () => {

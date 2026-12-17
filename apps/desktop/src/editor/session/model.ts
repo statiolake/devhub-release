@@ -43,14 +43,13 @@ export interface Conflict {
 }
 
 /**
- * A list's own (`kind: "list"`, P2's result list): its name, its text, and
- * the window it was sent from (where `<CR>` on a line opens it). It is kept
+ * A list's own (`kind: "list"`, P2's result list): its name and its text
+ * (`<CR>` on a line opens it in the Editor window last used). It is kept
  * in the session, so a list survives `:restart` as it was made.
  */
 export interface ListContent {
   readonly title: string;
   readonly text: string;
-  readonly from?: WindowId;
   /** An extension's list buffer (`editor.listBuffer`): its text's language. */
   readonly language?: string;
   /** An extension's list buffer: a window on its last line stays there as text is appended. */

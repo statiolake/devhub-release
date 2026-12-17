@@ -234,7 +234,6 @@ describe("a list buffer with no window", () => {
     expect(w.sent).toEqual([
       ["tab", "new", "--kind", "editor", "--buffer", String(list), "--focus"],
     ]);
-    expect(w.session.buffers.get(list)?.list?.from).toBeUndefined();
   });
 });
 

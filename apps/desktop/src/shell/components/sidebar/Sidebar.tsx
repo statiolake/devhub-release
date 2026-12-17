@@ -64,7 +64,7 @@ import { useSettledArrangement } from "./orchestratorGroup";
 import { useGlide } from "../../glide";
 import { useSharedStructure } from "../../model/sharedStructure";
 import {
-  BUG_STOPPED_WORD,
+  TROUBLE_STOPPED_WORD,
   StatusMark,
   agentStatus,
   unreadShows,
@@ -111,10 +111,31 @@ export interface SidebarProps {
 }
 
 /**
- * Whether the keys are in the Sidebar. Its selected row is then the current
- * one (`data-current` on the row's tree item; the row primitive draws it).
+ * What a row reads of the column besides its props: the calls it makes and
+ * the board its marks are read off.
+ *
+ * Narrowed from `useSidebar()` by the column, so that what a row does not
+ * read cannot redraw it. The whole value carries the usage limits, the
+ * repository status and the appearance as well, and a row that read it was
+ * drawn again, every row of the list, each time one of those moved (#275).
+ * Whether the keys are in the Sidebar is not here either: only the row that
+ * holds the selection draws it, so it is that row's prop (`RowSelection`).
  */
-const SidebarKeyed = createContext(false);
+interface RowContextValue {
+  readonly selectRow: SelectRow;
+  readonly dispatch: (intent: AppIntent) => void;
+  readonly openLink: (url: string, workspaceId: string) => void;
+  /** The Orchestrator board (a Sidebar with no board: the empty one). */
+  readonly board: SidebarValue["board"];
+}
+
+const RowContext = createContext<RowContextValue | null>(null);
+
+function useRowContext(): RowContextValue {
+  const value = useContext(RowContext);
+  if (!value) throw new Error("a Sidebar row is drawn outside its column");
+  return value;
+}
 
 function treeContextButtons(tree: HTMLElement): HTMLButtonElement[] {
   return [
@@ -176,10 +197,12 @@ function setTreeTabStop(
  * walking the list from the keyboard is passing over rows and records only
  * what is then used (`NavigationReason`, `docs/window-and-pages.md`).
  */
-function useSelectRow(): (
+type SelectRow = (
   event: { readonly detail: number },
   intent: AppIntent,
-) => void {
+) => void;
+
+function useSelectRow(): SelectRow {
   const { dispatch } = useSidebar();
   return useCallback(
     (event: { readonly detail: number }, intent: AppIntent) => {
@@ -206,22 +229,33 @@ interface RowSelection {
   readonly selected: boolean;
   /** The selected Agent, when it is one of this Workspace's. */
   readonly selectedAgentId: string | undefined;
+  /**
+   * The keys are in the Sidebar and the selection is in this row: its
+   * selected row is then the current one (`data-current` on the row's tree
+   * item; the row primitive draws it). False for every other row, so the
+   * keys coming and going redraw the one row that shows it.
+   */
+  readonly keyed: boolean;
 }
 
-/** `workspace`'s part of the selection in `snapshot`. */
+/** `workspace`'s part of the selection in `snapshot`; `keyed`, the column's. */
 function rowSelection(
   snapshot: AppSnapshot,
   workspace: WorkspaceSnapshot,
+  keyed: boolean,
 ): RowSelection {
   const context = snapshot.selection.context;
+  const selected =
+    context.kind === "workspace" && context.workspaceId === workspace.id;
+  const selectedAgentId =
+    context.kind === "agent" &&
+    workspace.agents.some((agent) => agent.id === context.agentId)
+      ? context.agentId
+      : undefined;
   return {
-    selected:
-      context.kind === "workspace" && context.workspaceId === workspace.id,
-    selectedAgentId:
-      context.kind === "agent" &&
-      workspace.agents.some((agent) => agent.id === context.agentId)
-        ? context.agentId
-        : undefined,
+    selected,
+    selectedAgentId,
+    keyed: keyed && (selected || selectedAgentId !== undefined),
   };
 }
 
@@ -231,6 +265,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   repository,
   selected,
   selectedAgentId,
+  keyed,
   orchestratorAgentId,
   collapsed,
   agentProfiles,
@@ -268,6 +303,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   readonly repository: WorkspaceRepositoryWire | undefined;
   readonly selected: boolean;
   readonly selectedAgentId: string | undefined;
+  readonly keyed: boolean;
   /** The Orchestrator's own agent, drawn on its own row and not here. */
   readonly orchestratorAgentId: string | undefined;
   /** The rail: the row's words taken off. */
@@ -298,9 +334,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   /** What this row and its Agents need while something is being dragged. */
   readonly reorder: Reorder;
 }) {
-  const selectRow = useSelectRow();
-  const keyed = useContext(SidebarKeyed);
-  const { openLink } = useSidebar();
+  const { selectRow, openLink, board } = useRowContext();
 
   // A Workspace on its way out takes no instructions. This is the view half
   // of a fact the model already enforces — a close that is running refuses the
@@ -311,11 +345,16 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const closing = workspace.close.kind === "running";
   // The orchestrator agent is drawn on its own row, above Scratch, and not
   // here as well.
-  const rowAgents = workspace.agents.filter(
-    (agent) =>
-      agent.id !== orchestratorAgentId &&
-      (side === undefined ||
-        orchestratorsAgent(agent) === (side === "orchestrator")),
+  // The same list while the Agents are: a new one would draw them again.
+  const rowAgents = useMemo(
+    () =>
+      workspace.agents.filter(
+        (agent) =>
+          agent.id !== orchestratorAgentId &&
+          (side === undefined ||
+            orchestratorsAgent(agent) === (side === "orchestrator")),
+      ),
+    [workspace.agents, orchestratorAgentId, side],
   );
   // The row's id in the tree's walk: a Workspace drawn in both places has
   // two rows, and the person's is `own:` so that each is a row of its own to
@@ -340,15 +379,13 @@ const WorkspaceRow = memo(function WorkspaceRow({
   // A managed Workspace whose agent is stopped: the task its agent worked
   // on and the agent that can be brought back with its conversation — said
   // in the tooltip.
-  const resumeBoard =
-    (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
   const resumable =
     underOrchestrator && rowAgents.length === 0
-      ? resumableWorkAt(resumeBoard, workspace.id)
+      ? resumableWorkAt(board, workspace.id)
       : undefined;
   // Done, and not closed by DevHub because something would be lost: Needs tidying,
   // and why (`board.tidy`; the person closes it by hand).
-  const tidy = underOrchestrator ? resumeBoard.tidy?.[workspace.id] : undefined;
+  const tidy = underOrchestrator ? board.tidy?.[workspace.id] : undefined;
   const facts = [
     ...workspaceRowFacts(workspace, repository),
     ...(resumable === undefined ? [] : resumable.facts),
@@ -371,7 +408,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       draggable={!closing && !identity.fixed && !underOrchestrator}
       aria-level={level}
       aria-selected={selected}
-      data-current={selected && keyed ? "" : undefined}
+      data-current={keyed ? "" : undefined}
       aria-busy={closing || undefined}
       // A Workspace is always open, under the Orchestrator row too (the
       // person: 「ワークスペースまで畳まれるとは思わなんだ…そこはたためない
@@ -599,6 +636,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
         agents={rowAgents}
         identity={identity}
         selectedAgentId={selectedAgentId}
+        keyed={keyed}
         agentProfiles={agentProfiles}
         closing={closing}
         onAgentMenu={onAgentMenu}
@@ -621,6 +659,7 @@ function AgentTree({
   agents,
   identity,
   selectedAgentId,
+  keyed,
   agentProfiles,
   closing,
   onAgentMenu,
@@ -634,6 +673,8 @@ function AgentTree({
   readonly identity: RowIdentity;
   /** The selected Agent, when it is one of these. */
   readonly selectedAgentId: string | undefined;
+  /** The keys are in the Sidebar, and the selected Agent is one of these. */
+  readonly keyed: boolean;
   readonly agentProfiles: readonly AgentProfile[];
   readonly closing: boolean;
   readonly onAgentMenu: AgentMenu;
@@ -657,6 +698,7 @@ function AgentTree({
           workspace={workspace}
           identity={identity}
           selected={agent.id === selectedAgentId}
+          keyed={keyed && agent.id === selectedAgentId}
           agentProfiles={agentProfiles}
           closing={closing}
           onAgentMenu={onAgentMenu}
@@ -682,6 +724,7 @@ const AgentRowItem = memo(function AgentRowItem({
   workspace,
   identity,
   selected: agentSelected,
+  keyed,
   agentProfiles,
   closing,
   onAgentMenu,
@@ -695,6 +738,8 @@ const AgentRowItem = memo(function AgentRowItem({
   readonly identity: RowIdentity;
   /** This Agent is the selection. */
   readonly selected: boolean;
+  /** The keys are in the Sidebar, and this Agent is the selection. */
+  readonly keyed: boolean;
   readonly agentProfiles: readonly AgentProfile[];
   readonly closing: boolean;
   readonly onAgentMenu: AgentMenu;
@@ -703,14 +748,10 @@ const AgentRowItem = memo(function AgentRowItem({
   readonly underOrchestrator?: boolean;
   readonly draggable?: boolean;
 }) {
-  const dispatch = useSidebarDispatch();
-  const selectRow = useSelectRow();
-  const keyed = useContext(SidebarKeyed);
   // What the orchestration says of each Agent (a Sidebar with no board: none).
-  const sidebarBoard =
-    (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
+  const { dispatch, selectRow, board: sidebarBoard } = useRowContext();
   const agentStates = sidebarBoard.agentStates ?? {};
-  // Its one mark: its own status, or its task's stop on a bug report.
+  // Its one mark: its own status, or its task's stop on a trouble.
   const mark = agentMark(agent, sidebarBoard);
   const control = agent.controlState;
   const stopFailed = control.kind === "stop-failed";
@@ -791,7 +832,7 @@ const AgentRowItem = memo(function AgentRowItem({
       draggable={!closing && draggable}
       aria-level={level}
       aria-selected={agentSelected}
-      data-current={agentSelected && keyed ? "" : undefined}
+      data-current={keyed ? "" : undefined}
     >
       <div
         className={`mac-list-row sidebar-row agent-row${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}`}
@@ -819,7 +860,7 @@ const AgentRowItem = memo(function AgentRowItem({
               agent,
               agentStates[agent.id],
               model,
-              mark.word === BUG_STOPPED_WORD,
+              mark.word === TROUBLE_STOPPED_WORD,
             ),
           ),
         )}
@@ -1092,7 +1133,7 @@ function WorkspaceMarks({
 }: {
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
-  const { openLink } = useSidebar();
+  const { openLink } = useRowContext();
   const pullRequest = repository?.pullRequest;
   const ciBadge = pullRequest ? checksBadge(pullRequest) : undefined;
   return (
@@ -1272,6 +1313,7 @@ function SidebarResizeHandle({
  */
 function OrchestratorRow({
   snapshot,
+  keyed: keysInSidebar,
   collapsed,
   workspace,
   agentProfiles,
@@ -1282,6 +1324,8 @@ function OrchestratorRow({
   renderItem,
 }: {
   readonly snapshot: AppSnapshot;
+  /** The keys are in the Sidebar. */
+  readonly keyed: boolean;
   readonly collapsed: boolean;
   /** The Orchestrator row's Workspace, while one is open. */
   readonly workspace: WorkspaceSnapshot | undefined;
@@ -1295,13 +1339,8 @@ function OrchestratorRow({
   >["pointerHandlers"];
   readonly renderItem: (item: OrchestratorItem) => ReactElement;
 }) {
-  // A Sidebar mounted without a board (a test, a page between loads) has
-  // nothing on it: the empty board.
-  const sidebar = useSidebar() as Partial<SidebarValue>;
-  const board = sidebar.board ?? EMPTY_BOARD;
-  const reportFailure = sidebar.reportFailure;
-  const selectRow = useSelectRow();
-  const keyed = useContext(SidebarKeyed);
+  const { selectRow, board } = useRowContext();
+  const { reportFailure } = useSidebar() as Partial<SidebarValue>;
   const context = snapshot.selection.context;
   // The board, or its Workspace's editor: both are this row's.
   const selected =
@@ -1314,14 +1353,14 @@ function OrchestratorRow({
     .flatMap((workspace) => workspace.agents)
     .find((one) => one.id === snapshot.orchestratorAgentId);
   // What waits for the person's answer, each on its task: what stands on
-  // it for the master (`whatStands`): its one bug report, else its
+  // it for the master (`whatStands`): its one trouble, else its
   // escalations shown — never both.
   const waiting = board.answer.reduce((sum, task) => {
     const stands = whatStands(
       task.escalations.filter((one) => one.state === "open"),
-      task.bugReports ?? [],
+      task.troubles ?? [],
     );
-    return sum + stands.escalations.length + stands.bugs.length;
+    return sum + stands.escalations.length + stands.troubles.length;
   }, 0);
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
   // The rail draws the group as well, row for row, each item its mark, so
@@ -1356,7 +1395,7 @@ function OrchestratorRow({
       role="treeitem"
       aria-level={1}
       aria-selected={selected}
-      data-current={selected && keyed ? "" : undefined}
+      data-current={selected && keysInSidebar ? "" : undefined}
       aria-expanded={hasGroup ? true : undefined}
       data-orchestrator="true"
       data-open={hasGroup ? "true" : undefined}
@@ -1476,6 +1515,7 @@ const ManagedWorkspaceItem = memo(function ManagedWorkspaceItem({
   repository,
   selected,
   selectedAgentId,
+  keyed,
   orchestratorAgentId,
   collapsed,
   scratchWorkspaceId,
@@ -1491,6 +1531,7 @@ const ManagedWorkspaceItem = memo(function ManagedWorkspaceItem({
   readonly repository: WorkspaceRepositoryWire | undefined;
   readonly selected: boolean;
   readonly selectedAgentId: string | undefined;
+  readonly keyed: boolean;
   readonly orchestratorAgentId: string | undefined;
   readonly collapsed: boolean;
   readonly scratchWorkspaceId: string;
@@ -1513,6 +1554,7 @@ const ManagedWorkspaceItem = memo(function ManagedWorkspaceItem({
       repository={repository}
       selected={selected}
       selectedAgentId={selectedAgentId}
+      keyed={keyed}
       orchestratorAgentId={orchestratorAgentId}
       collapsed={collapsed}
       agentProfiles={agentProfiles}
@@ -1604,7 +1646,13 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   // (`orchestratorLanes.ts`). A change of lane, or a new item, is drawn when
   // the pointer is not in the middle of using the group
   // (`useSettledArrangement`); every row's own content is live.
-  const board = (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
+  const board = sidebar.board ?? EMPTY_BOARD;
+  const selectRow = useSelectRow();
+  const { openLink } = sidebar;
+  const rowContext = useMemo<RowContextValue>(
+    () => ({ selectRow, dispatch: dispatchIntent, openLink, board }),
+    [selectRow, dispatchIntent, openLink, board],
+  );
   const items = useMemo(
     () => orchestratorItems(snapshot, board),
     [snapshot, board],
@@ -1925,21 +1973,22 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
 
   // Rows that change place because the Orchestrator's group did — a lane
   // change, an item arriving — glide there (240 ms, the standard
-  // curve), and what arrives rises in (`glide.ts`, docs/motion.md). Every commit is measured, but only a change
-  // of the group's shape moves anything: the rail folding, a row renamed or
-  // a Workspace opened below are drawn where they land, as before.
+  // curve), and what arrives rises in (`glide.ts`, docs/motion.md). Only a
+  // change of the group's shape moves anything, and only such a commit is
+  // measured: the rail folding, a row renamed or a Workspace opened below
+  // are drawn where they land, and a snapshot forces no layout.
   useGlide(
     workspaceTreeRef,
     ".sidebar-row",
     sidebarRowKey,
-    [snapshot, groups, drawnCollapsed],
+    boardRead ? groupShape : undefined,
     // A row that changes lane passes over the rows between: it dips while
     // it does. Its neighbours, moved a row or two, only glide.
-    { cause: boardRead ? groupShape : "", dimBeyond: 64 },
+    { dimBeyond: 64 },
   );
 
   return (
-    <SidebarKeyed.Provider value={keyed}>
+    <RowContext.Provider value={rowContext}>
       <aside
         ref={paneRef}
         className="sidebar"
@@ -2119,6 +2168,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                 that coordinates the others. Walked like any row. */}
             <OrchestratorRow
               snapshot={drawn}
+              keyed={keyed}
               collapsed={drawnCollapsed}
               workspace={orchestrator}
               agentProfiles={agentProfiles.profiles}
@@ -2126,17 +2176,19 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
               onCreateAgent={openAgentPicker}
               groups={groups}
               pointerHandlers={settled.pointerHandlers}
-              renderItem={(item) =>
-                item.kind === "helper" ? (
+              renderItem={(item) => {
+                const selection = rowSelection(drawn, item.workspace, keyed);
+                const helperSelected =
+                  selection.selectedAgentId ===
+                  (item.kind === "helper" ? item.agent.id : undefined);
+                return item.kind === "helper" ? (
                   <AgentRowItem
                     key={item.key}
                     agent={item.agent}
                     workspace={item.workspace}
                     identity={ORCHESTRATOR_IDENTITY}
-                    selected={
-                      rowSelection(drawn, item.workspace).selectedAgentId ===
-                      item.agent.id
-                    }
+                    selected={helperSelected}
+                    keyed={selection.keyed && helperSelected}
                     agentProfiles={agentProfiles.profiles}
                     closing={item.workspace.close.kind === "running"}
                     onAgentMenu={openAgentMenu}
@@ -2150,7 +2202,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                     key={item.key}
                     workspace={item.workspace}
                     repository={repositories.get(item.workspace.id)}
-                    {...rowSelection(drawn, item.workspace)}
+                    {...selection}
                     orchestratorAgentId={drawn.orchestratorAgentId}
                     collapsed={drawn.sidebar.collapsed}
                     scratchWorkspaceId={drawn.scratchWorkspaceId}
@@ -2162,8 +2214,8 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                     onWorkspaceMenu={openWorkspaceMenu}
                     reorder={reorder}
                   />
-                )
-              }
+                );
+              }}
             />
             {/* Scratch first, as the tree's first row: it is a Workspace, so it
                 is walked, selected and focused the way every Workspace is. */}
@@ -2172,7 +2224,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
               workspace={scratch}
               identity={rowIdentity(scratch, snapshot.scratchWorkspaceId)}
               repository={repositories.get(scratch.id)}
-              {...rowSelection(drawn, scratch)}
+              {...rowSelection(drawn, scratch, keyed)}
               orchestratorAgentId={drawn.orchestratorAgentId}
               collapsed={drawn.sidebar.collapsed}
               agentProfiles={agentProfiles.profiles}
@@ -2240,7 +2292,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                       snapshot.scratchWorkspaceId,
                     )}
                     repository={repositories.get(entry.workspace.id)}
-                    {...rowSelection(drawn, entry.workspace)}
+                    {...rowSelection(drawn, entry.workspace, keyed)}
                     orchestratorAgentId={drawn.orchestratorAgentId}
                     collapsed={drawn.sidebar.collapsed}
                     agentProfiles={agentProfiles.profiles}
@@ -2290,7 +2342,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
           owner's and takes no argument from here: beside the row, always. */}
         <RowTooltip generation={overlay.generation} />
       </aside>
-    </SidebarKeyed.Provider>
+    </RowContext.Provider>
   );
 }
 
@@ -2315,7 +2367,7 @@ function resumableWorkAt(
   for (const task of [...board.answer, ...board.inProgress, ...board.waiting]) {
     // The agent `agent resume %N` names, as main picks it.
     const last =
-      task.agents.find((one) => one.agentId === task.pickedAgentId) ??
+      task.agents.find((one) => one.agentId === task.primaryAgentId) ??
       task.agents.at(-1);
     if (last?.workspaceId !== workspaceId || last.live) continue;
     return {

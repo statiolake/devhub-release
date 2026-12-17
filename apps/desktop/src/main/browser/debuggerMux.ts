@@ -41,6 +41,7 @@ import {
 	pageMethodAllowed,
 	PolicyRefusal,
 } from "./policy.js";
+import { PagePress, touchRefusal } from "./pagePress.js";
 import { PageWorlds } from "./worlds.js";
 
 export type DebuggerEventListener = (
@@ -155,6 +156,10 @@ export class DebuggerMux {
 	>();
 	/** Which worlds an Agent may reach (`worlds.ts`). */
 	private readonly worlds = new PageWorlds();
+	/** An Agent's presses, pressed in the page (`pagePress.ts`). */
+	private readonly press = new PagePress((method, params, sessionId) =>
+		this.command(method, params, sessionId),
+	);
 	/** The commands sent and not yet answered, by how each is refused. */
 	private readonly inFlight = new Set<(error: Error) => void>();
 	/** Clients open now: each is an Agent's road to the page. */
@@ -208,13 +213,14 @@ export class DebuggerMux {
 		this.clientsChanged();
 		return {
 			send: async (method, params = {}, sessionId) => {
-				if (!open) throw new Error("this connection to the page is closed");
+				if (!open) throw new Error("このページへの接続は閉じている。");
 				const shut = options.gate?.();
 				if (shut !== undefined) throw new GateClosed(shut);
 				if (!pageMethodAllowed(method)) throw new PolicyRefusal(method);
-				const refused = refuseOnParameters(method, params);
+				const refused =
+					refuseOnParameters(method, params) ?? touchRefusal(method);
 				if (refused !== undefined) throw new Error(refused);
-				if (this.target.isDestroyed()) throw new Error("the tab is closed");
+				if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
 				this.ensureAttached();
 				const key = sessionId ?? "";
 				if (method === "Runtime.disable") return {};
@@ -248,13 +254,17 @@ export class DebuggerMux {
 					// tab, while the cursor was on its way.
 					const shutNow = options.gate?.();
 					if (shutNow !== undefined) throw new GateClosed(shutNow);
-					if (this.target.isDestroyed()) throw new Error("the tab is closed");
+					if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
 				}
 				const input = method.startsWith("Input.");
 				if (input) this.inputInFlight += 1;
 				try {
 					if (GUEST_METHODS.has(method))
 						return await deliverToGuest(this.page, method, params);
+					// A press never reaches Chromium as one: it would take the
+					// keyboard from the person (`pagePress.ts`).
+					if (this.press.handles(method, params))
+						return await this.press.mouse(params, sessionId);
 					const answer = await this.command(method, params, sessionId);
 					if (method === "Runtime.enable") this.runtimeEnabled.add(key);
 					const refused = this.worlds.refuseAnswer(method, answer, key);
@@ -324,7 +334,7 @@ export class DebuggerMux {
 		params: Readonly<Record<string, unknown>> = {},
 		sessionId?: string,
 	): Promise<unknown> {
-		if (this.target.isDestroyed()) throw new Error("the tab is closed");
+		if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
 		this.ensureAttached();
 		return this.command(method, params, sessionId);
 	}
@@ -484,6 +494,7 @@ export class DebuggerMux {
 			this.runtimeEnabled.clear();
 			this.contexts.clear();
 			this.worlds.clear();
+			this.press.clear();
 		});
 	}
 
@@ -493,6 +504,7 @@ export class DebuggerMux {
 		params: Record<string, unknown>,
 		sessionId: string,
 	): void {
+		this.press.event(method, params);
 		if (method === "Runtime.executionContextCreated") {
 			const context = params["context"] as Record<string, unknown> | undefined;
 			if (context === undefined) return;
@@ -577,5 +589,26 @@ export class DebuggerMux {
 
 /** A command refused because its page went: why, by name. */
 function went(reason: string): Error {
-	return new Error(`the tab's page went (${reason}) before it answered`);
+	return new Error(`タブのページは、応答する前に${pageGoneWords(reason)}。`);
+}
+
+/** Electron's words for a renderer that went, and `closed`, as a phrase. */
+const PAGE_GONE: Readonly<Record<string, string>> = {
+	closed: "閉じた",
+	"clean-exit": "終了した",
+	"abnormal-exit": "異常終了した",
+	crashed: "クラッシュした",
+	killed: "強制終了された",
+	oom: "メモリ不足で終了した",
+	"launch-failed": "起動できなかった",
+	"integrity-failure": "コードの整合性チェックに失敗して終了した",
+	"memory-eviction": "メモリを空けるために終了された",
+};
+
+/**
+ * How a page went, for a sentence that ends with it: `閉じた`,
+ * `クラッシュした`; a reason DevHub has no words for is named as it came.
+ */
+export function pageGoneWords(reason: string): string {
+	return PAGE_GONE[reason] ?? `なくなった (${reason})`;
 }

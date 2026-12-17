@@ -333,7 +333,10 @@ describe("a Workspace's hosts", () => {
 
 	it("are a machine host and a toolchain host, each on its place, when a container is attached", async () => {
 		const machine = new FakePlace("ssh:box", " on box");
-		const container = new FakePlace("container:abc@ssh:box", " in abc on box");
+		const container = new FakePlace(
+			"container:abc@ssh:box",
+			" in the container abc on box",
+		);
 		const { hosts, uis } = setup(() =>
 			Promise.resolve({
 				machine: machine.runtime,
@@ -404,7 +407,7 @@ describe("a Workspace's hosts", () => {
 			.poll(() => page.last("machine+toolchain")?.state)
 			.toBe("disconnected");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			"the machine+toolchain host of w1 could not be started on old: glibc 2.17 is too old",
+			"old で w1 の machine+toolchain ホストを起動できませんでした: glibc 2.17 is too old",
 		);
 		expect(machine.spawned).toHaveLength(0);
 		machine.node = { kind: "resolved", path: "/n", environment: {} };
@@ -439,7 +442,7 @@ describe("the lifecycle", () => {
 		});
 		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("down");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			"the machine+toolchain host of w1 on box exited with code 7: first\nTypeError: no\n    at host.js:1 (it has been restarted as often as the rule allows: 5 times in 3 minutes)",
+			"box の w1 の machine+toolchain ホストがコード 7 で終了しました: first\nTypeError: no\n    at host.js:1 (再起動の上限に達しました: 3 分間に 5 回)",
 		);
 		expect(machine.spawned).toHaveLength(MAX_RESTARTS + 1);
 		// Each restart handed the page a new end, newer than the last.
@@ -468,7 +471,7 @@ describe("the lifecycle", () => {
 			.poll(() => page.last("machine+toolchain")?.state)
 			.toBe("disconnected");
 		expect(page.last("machine+toolchain")?.message).toContain(
-			"on box was disconnected: マシンを使用できません。ssh: connect to host box: Connection refused",
+			"box の w1 の machine+toolchain ホストとの接続が切れました: マシンを使用できません。ssh: connect to host box: Connection refused",
 		);
 		expect(machine.spawned).toHaveLength(1);
 		hosts.resumed();
@@ -544,7 +547,7 @@ describe("the lifecycle", () => {
 			roles: ["ui"],
 			state: "down",
 			message:
-				"the UI host exited with code 1, and has been restarted as often as the rule allows",
+				"UI ホストがコード 1 で終了しました (再起動の上限に達しました: 3 分間に 5 回)",
 		});
 		hosts.dispose();
 	});
@@ -578,7 +581,7 @@ describe("a host of another build", () => {
 		await expect(configuration).rejects.toThrow();
 		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("down");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			`the machine+toolchain host of w1 runs a host.js other than this DevHub's (sha256 ${OTHER.slice(0, 16)}…, this DevHub's ${HOST_DIGEST.slice(0, 16)}…), so it is stopped and not started again: on this Mac, reopen DevHub (its host.js changed while it ran); on a host or in a container, remove extension-host/${HOST_DIGEST.slice(0, 16)} from its data folder so the next start delivers it again`,
+			`w1 の machine+toolchain ホストはこの DevHub のものと違う host.js で動いているため (sha256 ${OTHER.slice(0, 16)}…、この DevHub のものは ${HOST_DIGEST.slice(0, 16)}…)、停止し、起動し直しません。この Mac なら DevHub を開き直してください (動いている間に host.js が変わりました)。ホストやコンテナなら、そのデータフォルダから extension-host/${HOST_DIGEST.slice(0, 16)} を消すと、次の起動で配り直します`,
 		);
 		// Its end is not a death to restart.
 		machine.spawned[0]!.exit({ code: 1 });
@@ -613,7 +616,7 @@ describe("a host of another build", () => {
 		expect(uis[0]?.killed).toBe(true);
 		expect(failures).toEqual([
 			expect.stringMatching(
-				/^-: the UI host runs a host\.js other than this DevHub's/u,
+				/^-: UI ホストはこの DevHub のものと違う host\.js で動いているため/u,
 			),
 		]);
 		uis[0]!.exit(1);
@@ -704,7 +707,7 @@ describe("activity (decision 16)", () => {
 			machine.spawned[death]!.exit({ code: 1 });
 		}
 		await expect.poll(() => failures.length).toBe(1);
-		expect(failures[0]).toContain("restarted as often as the rule allows");
+		expect(failures[0]).toContain("再起動の上限に達しました");
 		hosts.dispose();
 	});
 });
@@ -858,7 +861,7 @@ describe("the UI host's servers (LS14)", () => {
 		expect(second!.workspaceSettings).toEqual({ gopls: { staticcheck: true } });
 		expect(third!.workspaceSettings).toEqual({ gopls: { staticcheck: false } });
 		const line =
-			"the settings of the UI host could not be read, so its servers start with what they last were: the disk is gone";
+			"UI ホスト の設定を読めなかったため、言語サーバーは前回の設定で起動します: the disk is gone";
 		// A standing notice of its own, down once a read succeeds again.
 		expect(unread).toEqual([
 			["-", line],
@@ -974,7 +977,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 					return Promise.resolve(
 						targets.map((target) =>
 							!trusted && target.startsWith("/work/")
-								? "it is in the Workspace's folder /work, which is not trusted"
+								? "ワークスペースのフォルダ /work の中にあり、そのフォルダは信頼されていません"
 								: undefined,
 						),
 					);
@@ -1013,7 +1016,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		).toEqual([
 			[
 				"relative",
-				'the server relative runs "bin/server", and it is in the Workspace\'s folder /work, which is not trusted, so it is not started',
+				'言語サーバー relative は "bin/server" を実行しますが、ワークスペースのフォルダ /work の中にあり、そのフォルダは信頼されていません。そのため起動しません',
 				{},
 			],
 			["bare", undefined, {}],
@@ -1026,8 +1029,8 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			"w1",
 			"machine+toolchain host",
 			[
-				'[editor.language_servers.relative]: the server relative runs "bin/server", and it is in the Workspace\'s folder /work, which is not trusted, so it is not started',
-				`o/py's manifest: the server py's default "ruff.interpreter" names ".venv/bin/python", and it is in the Workspace's folder /work, which is not trusted, so a program a repository holds would run; it is left out`,
+				'[editor.language_servers.relative]: 言語サーバー relative は "bin/server" を実行しますが、ワークスペースのフォルダ /work の中にあり、そのフォルダは信頼されていません。そのため起動しません',
+				`o/py のマニフェスト: 言語サーバー py の既定値 "ruff.interpreter" は ".venv/bin/python" を指していますが、ワークスペースのフォルダ /work の中にあり、そのフォルダは信頼されていません。リポジトリにあるプログラムが実行されてしまうため、使いません`,
 			],
 		]);
 		// Trusted: built again and sent, each as it is now; nothing is said,
@@ -1057,7 +1060,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		await hosts.trustChanged();
 		await expect.poll(() => resent.length).toBe(2);
 		expect(resent[1]![0]!.unavailable).toMatch(
-			/not trusted, so it is not started$/u,
+			/信頼されていません。そのため起動しません$/u,
 		);
 		hosts.dispose();
 	});
@@ -1136,7 +1139,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 							cloned &&
 							(target.startsWith("/work/") ||
 								target.startsWith("/home/me/clone/"))
-								? "it is in an untrusted work tree"
+								? "信頼されていない作業ツリーの中にあります"
 								: undefined,
 						),
 					);
@@ -1176,7 +1179,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		// at the next spawn, the same path asked about again.
 		cloned = true;
 		expect(await program("bare", ["/home/me/clone/gopls"])).toBe(
-			'its program "/home/me/clone/gopls": it is in an untrusted work tree',
+			'プログラム "/home/me/clone/gopls": 信頼されていない作業ツリーの中にあります',
 		);
 		expect(asked).toEqual([["/home/me/clone/gopls"], ["/home/me/clone/gopls"]]);
 		asked.length = 0;
@@ -1208,7 +1211,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		expect(asked).toEqual([["/usr/bin/env", "/ext/o/x/bin/ls"]]);
 		expect(deliveredAsked).toEqual([[false, true]]);
 		expect(await program("pkg", ["/home/me/clone/ls"])).toMatch(
-			/untrusted work tree$/u,
+			/信頼されていない作業ツリーの中にあります$/u,
 		);
 		// A word that named `${root}`, by its text wherever a part's
 		// resolveLaunch put it, and every absolute word: judged.
@@ -1216,7 +1219,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		expect(
 			await program("rooted", ["/ext/ls", "--stdio", "--root=/work/sub"]),
 		).toBe(
-			'its argument "/work/--root=/work/sub": it is in an untrusted work tree',
+			'引数 "/work/--root=/work/sub": 信頼されていない作業ツリーの中にあります',
 		);
 		expect(
 			await program("rooted", ["/ext/ls", "--root=/elsewhere"]),
@@ -1228,7 +1231,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				"/home/me/clone/p.so",
 			]),
 		).toBe(
-			'its argument "/home/me/clone/p.so": it is in an untrusted work tree',
+			'引数 "/home/me/clone/p.so": 信頼されていない作業ツリーの中にあります',
 		);
 		expect(asked).toEqual([
 			["/ext/ls", "/work/--root=/work/sub"],
@@ -1240,7 +1243,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			"w1",
 			"machine+toolchain host spawn:bare",
 			[
-				'[editor.language_servers.bare]: the server bare is not run: its argument "/home/me/clone/p.so": it is in an untrusted work tree',
+				'[editor.language_servers.bare]: 言語サーバー bare は実行しません: 引数 "/home/me/clone/p.so": 信頼されていない作業ツリーの中にあります',
 			],
 		]);
 		expect(await program("bare", ["/usr/bin/gopls"])).toBeNull();
@@ -1260,7 +1263,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		).toHaveLength(2);
 		changeTrust = 3;
 		expect(await program("bare", ["/usr/bin/gopls"])).toBe(
-			"which folders are trusted changed each time it was judged (3 times), so it is not run",
+			"信頼するフォルダが判断のたびに変わったため (3 回)、実行しません",
 		);
 		// The programs its settings name, as the host gives them.
 		expect(
@@ -1270,7 +1273,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				[{ key: "ruff.interpreter", value: "/work/.venv/bin/python" }],
 			),
 		).toBe(
-			'the program its ruff.interpreter names "/work/.venv/bin/ruff": it is in an untrusted work tree',
+			'ruff.interpreter が指すプログラム "/work/.venv/bin/ruff": 信頼されていない作業ツリーの中にあります',
 		);
 		// A server no longer given has its refusal taken down; one sent
 		// `unavailable` (`rooted`, since the trust changes above built the
@@ -1287,7 +1290,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		await hosts.trustChanged();
 		await expect.poll(() => spawnSaid("pyroot")).toEqual([]);
 		expect(await program("rooted", ["/ext/ls", "--root=/work/sub"])).toMatch(
-			/^the server rooted runs "--root=\/work\/sub", and it is in an untrusted work tree, so it is not started$/u,
+			/^言語サーバー rooted は "--root=\/work\/sub" を実行しますが、信頼されていない作業ツリーの中にあります。そのため起動しません$/u,
 		);
 		expect(spawnSaid("rooted")).toEqual([]);
 		expect(
@@ -1295,23 +1298,23 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				.filter(([, source]) => source === "machine+toolchain host")
 				.at(-1)?.[2],
 		).toEqual([
-			'o/x\'s manifest: the server rooted runs "--root=/work/sub", and it is in an untrusted work tree, so it is not started',
+			'o/x のマニフェスト: 言語サーバー rooted は "--root=/work/sub" を実行しますが、信頼されていない作業ツリーの中にあります。そのため起動しません',
 		]);
 		// One it was not given, and a program not found as a path.
 		expect(await program("other", ["/usr/bin/x"])).toBe(
-			"DevHub did not give this host a server named other",
+			"DevHub はこのホストに other という言語サーバーを渡していません",
 		);
 		// Not given (or no longer, once judged): no problem said for it.
 		expect(spawnSaid("other")).toBeUndefined();
 		expect(await program("bare", ["./gopls"])).toBe(
-			'its program "./gopls" is not an absolute path',
+			'プログラム "./gopls" が絶対パスではありません',
 		);
 		hosts.dispose();
 	});
 
 	it("judges a container's programs as the container names them, through mounts that are not the same path", async () => {
 		const machine = new FakePlace("local", "");
-		const container = new FakePlace("container:abc", " in abc");
+		const container = new FakePlace("container:abc", " in the container abc");
 		const machinePlace = {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
@@ -1394,7 +1397,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		let trusted = false;
 		const asked: [string | undefined, readonly string[], string][] = [];
 		const machine = new FakePlace("local", "");
-		const container = new FakePlace("container:abc", " in abc");
+		const container = new FakePlace("container:abc", " in the container abc");
 		const machinePlace = {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
@@ -1431,7 +1434,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 					asked.push([workspace, targets, where]);
 					return Promise.resolve(
 						targets.map(() =>
-							trusted ? undefined : "the folder /work is not trusted",
+							trusted ? undefined : "フォルダ /work は信頼されていません",
 						),
 					);
 				},
@@ -1461,7 +1464,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				})
 			).refused;
 		expect(await program()).toBe(
-			`its program "/usr/bin/gopls": the Workspace's folder, /work, is not mounted in abc, so a program there counts as in it: the folder /work is not trusted`,
+			`プログラム "/usr/bin/gopls": ワークスペースのフォルダ /work が コンテナ abc にマウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います: フォルダ /work は信頼されていません`,
 		);
 		expect(asked.at(-1)).toEqual(["w1", ["/work"], "machine"]);
 		trusted = true;
@@ -1529,7 +1532,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 					return Promise.resolve(
 						targets.map((target) =>
 							target.startsWith("/home/me/clone/")
-								? "it is in an untrusted work tree"
+								? "信頼されていない作業ツリーの中にあります"
 								: undefined,
 						),
 					);
@@ -1571,7 +1574,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				[{ key: "ruff.path", value: "/home/me/clone/ruff" }],
 			),
 		).toBe(
-			'the program its ruff.path names "/home/me/clone/ruff": it is in an untrusted work tree',
+			'ruff.path が指すプログラム "/home/me/clone/ruff": 信頼されていない作業ツリーの中にあります',
 		);
 		expect(
 			await program(
@@ -1580,17 +1583,17 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				[{ key: "ruff.path", value: "${workspaceFolder}/ruff" }],
 			),
 		).toBe(
-			'ruff.path names "${workspaceFolder}/ruff", a Workspace\'s folder, and this host has none',
+			'ruff.path が指す "${workspaceFolder}/ruff" はワークスペースのフォルダの中ですが、このホストにはワークスペースのフォルダがありません',
 		);
 		expect(await program("other", ["/usr/bin/x"])).toBe(
-			"DevHub did not give this host a server named other",
+			"DevHub はこのホストに other という言語サーバーを渡していません",
 		);
 		hosts.dispose();
 	});
 
 	it("tells every host again when trust changes, one that fails said for its Workspace and the others still told", async () => {
 		const machine = new FakePlace("local", "");
-		const container = new FakePlace("container:abc", " in abc");
+		const container = new FakePlace("container:abc", " in the container abc");
 		const machinePlace = {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
@@ -1644,7 +1647,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			"w1",
 			"machine host",
 			[
-				"the trust: its servers could not be judged again after the trust changed, so each asks again as it runs: the machine went away",
+				"信頼: 信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: the machine went away",
 			],
 		]);
 		hosts.dispose();
@@ -1819,7 +1822,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		});
 		const { servers } = await rpc.request("host/configuration", null);
 		expect(servers[0]!.unavailable).toMatch(
-			/could not be told, so it counts as in an untrusted folder: no machine/u,
+			/場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: no machine/u,
 		);
 		hosts.dispose();
 	});

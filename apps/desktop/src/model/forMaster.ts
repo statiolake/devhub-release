@@ -1,14 +1,14 @@
 /**
  * What stands on a task for the master (`docs/orchestrator.md`, "What
  * stands on a task: one, the strongest"): **at most one thing, ever** —
- * one escalation (a CLI's permission prompt included) or one bug report,
+ * one escalation (a CLI's permission prompt included) or one trouble,
  * never two (the owner: 「(エスカレ(含む権限プロンプト)+不具合)<=1が常に成り
  * 立つはずです」), and the draft kept for what waits (「権限プロンプトがある
  * からエスカレの下書きの構造は維持してね」).
  *
  * **The order** (`PRECEDENCE`, `precedes`), the one place it is said:
  *
- * 1. **A bug report** (「不具合はエスカレより強いんでエスカレ踏み潰して出して
+ * 1. **A trouble** (「不具合はエスカレより強いんでエスカレ踏み潰して出して
  *    いい」): DevHub is wrong about the task, and nothing it would show
  *    there can be trusted until the person has handled it.
  * 2. **A member's live request** (`isLiveRequest`: what DevHub raised on a
@@ -26,7 +26,7 @@
  * - **What is shown and outranked is held** (`applyPrecedence`, every
  *   write of the store and on load): pending on the board or in the
  *   leader's screening, any kind and raiser, it goes back to the task's
- *   draft (`holdEscalation`), kept as it was, told to nobody — the way bugs
+ *   draft (`holdEscalation`), kept as it was, told to nobody — the way troubles
  *   displaced one when they were handled inside the escalations (the
  *   owner: 「今まで不具合についてエスカレの枠組みの中で扱ってたときは「下書き
  *   として…」みたいなこと言ってたじゃん。エスカレ外を明確化しつつこれと同じ
@@ -42,11 +42,11 @@
  *   stands for no condition it can read (an agent's words: not
  *   `standsForCondition`) is withdrawn, shown or held, its raiser told as
  *   ever; what stands for a condition goes when that reads false.
- * - **Under a bug report, what is on its way waits too**: an agent's raise
+ * - **Under a trouble, what is on its way waits too**: an agent's raise
  *   is the task's draft; DevHub's is not raised (its condition read again
  *   each pass).
  *
- * A report counts on the task it is on (`BugReport.taskId`): a blocking
+ * A report counts on the task it is on (`Trouble.taskId`): a blocking
  * one on the task with the problem; a separate one on its own task, never
  * on the task it came from (`about`).
  *
@@ -58,7 +58,7 @@
  * Pure.
  */
 
-import { bugOpen, type BugReport } from "./bugReports.js";
+import { troubleOpen, type Trouble } from "./troubles.js";
 import {
   heldUnderRef,
   holdEscalation,
@@ -71,19 +71,19 @@ import {
 } from "./escalations.js";
 import type { TasksFile } from "./tasks.js";
 
-/** What stands on a task for the master: one bug report, or else one escalation. */
+/** What stands on a task for the master: one trouble, or else one escalation. */
 export interface Stands<E, B> {
-  /** The bug report that stands, alone: at most one (the oldest open). */
-  readonly bugs: readonly B[];
-  /** The escalation shown (or in screening): at most one, none while a bug report stands. */
+  /** The trouble that stands, alone: at most one (the oldest open). */
+  readonly troubles: readonly B[];
+  /** The escalation shown (or in screening): at most one, none while a trouble stands. */
   readonly escalations: readonly E[];
 }
 
 /**
  * The ranks of what may stand on a task, the stronger first (see the
- * module): a bug report, a member's live request, any other escalation.
+ * module): a trouble, a member's live request, any other escalation.
  */
-export const PRECEDENCE = ["bug", "live", "ask"] as const;
+export const PRECEDENCE = ["trouble", "live", "ask"] as const;
 
 /** A rank of `PRECEDENCE`. */
 export type Rank = (typeof PRECEDENCE)[number];
@@ -117,37 +117,37 @@ export function precedes(
 
 /**
  * The precedence, on any shapes (the store's records, the wire's): of a
- * task's pending `escalations` (the stronger first) and open `bugs`
- * (oldest first), the first bug report alone when there is one, else the
+ * task's pending `escalations` (the stronger first) and open `troubles`
+ * (oldest first), the first trouble alone when there is one, else the
  * first escalation — never both, never two.
  */
 export function whatStands<E, B>(
   escalations: readonly E[],
-  bugs: readonly B[],
+  troubles: readonly B[],
 ): Stands<E, B> {
-  return bugs.length > 0
-    ? { bugs: bugs.slice(0, 1), escalations: [] }
-    : { bugs, escalations: escalations.slice(0, 1) };
+  return troubles.length > 0
+    ? { troubles: troubles.slice(0, 1), escalations: [] }
+    : { troubles, escalations: escalations.slice(0, 1) };
 }
 
 /**
  * What stands on task `taskId` for the master, of `escalations` and
- * `reports` (anyone's: those on the task are read): its oldest open bug
- * report (`bugOpen`), else the strongest of its pending escalations
+ * `reports` (anyone's: those on the task are read): its oldest open trouble
+ * report (`troubleOpen`), else the strongest of its pending escalations
  * (`isPending`: on the board, or in the leader's screening — never a
  * draft, never closed; `precedes`).
  */
 export function forMaster(
   taskId: number,
   escalations: readonly Escalation[],
-  reports: readonly BugReport[],
-): Stands<Escalation, BugReport> {
+  reports: readonly Trouble[],
+): Stands<Escalation, Trouble> {
   return whatStands(
     escalations
       .filter((one) => one.taskId === taskId && isPending(one))
       .sort(precedes),
     reports
-      .filter((one) => one.taskId === taskId && bugOpen(one))
+      .filter((one) => one.taskId === taskId && troubleOpen(one))
       .sort((a, b) => a.id - b.id),
   );
 }
@@ -155,16 +155,16 @@ export function forMaster(
 /**
  * Whether what stands waits on the master's answer now (回答待ち: the
  * task's state, the board's grouping, its header and the Sidebar's
- * count): a bug report, or an escalation on the board (one in the
+ * count): a trouble, or an escalation on the board (one in the
  * leader's screening is the leader's yet).
  */
-export function awaitsMaster(stands: Stands<Escalation, BugReport>): boolean {
-  return stands.bugs.length > 0 || stands.escalations.some(isOpen);
+export function awaitsMaster(stands: Stands<Escalation, Trouble>): boolean {
+  return stands.troubles.length > 0 || stands.escalations.some(isOpen);
 }
 
 /** Whether anything stands at all: the task's slot is taken (a draft waits). */
 export function standsAny(stands: Stands<unknown, unknown>): boolean {
-  return stands.bugs.length > 0 || stands.escalations.length > 0;
+  return stands.troubles.length > 0 || stands.escalations.length > 0;
 }
 
 /** What overrides an escalation on its task (the precedence rule, above). */
@@ -186,19 +186,19 @@ export const CONDITION_GONE_NOTE =
 
 /**
  * What stands on task `taskId` of `on` that outranks pending escalation
- * `one` there (`forMaster`): the bug report, or the stronger escalation;
+ * `one` there (`forMaster`): the trouble, or the stronger escalation;
  * undefined when `one` is what stands.
  */
 function outranking(
   one: Escalation,
   on: {
     readonly escalations: readonly Escalation[];
-    readonly bugs: readonly BugReport[];
+    readonly troubles: readonly Trouble[];
   },
 ): HeldUnder | undefined {
-  const stands = forMaster(one.taskId, on.escalations, on.bugs);
-  const bug = stands.bugs[0];
-  if (bug !== undefined) return { bug: bug.id };
+  const stands = forMaster(one.taskId, on.escalations, on.troubles);
+  const trouble = stands.troubles[0];
+  if (trouble !== undefined) return { trouble: trouble.id };
   const first = stands.escalations[0];
   return first === undefined || first.id === one.id
     ? undefined
@@ -216,7 +216,7 @@ export function overrideOf(
   one: Escalation,
   on: {
     readonly escalations: readonly Escalation[];
-    readonly bugs: readonly BugReport[];
+    readonly troubles: readonly Trouble[];
     readonly running: boolean;
   },
 ): Override | undefined {
@@ -228,15 +228,15 @@ export function overrideOf(
 }
 
 /**
- * The open bug report that stands on task `taskId` of `file` and keeps
+ * The open trouble that stands on task `taskId` of `file` and keeps
  * anything else from being shown there (DevHub's raise is not made; an
  * escalation is held, a draft not shown), if any.
  */
-export function overridingBug(
-  file: Pick<TasksFile, "bugReports">,
+export function overridingTrouble(
+  file: Pick<TasksFile, "troubles">,
   taskId: number,
-): BugReport | undefined {
-  return forMaster(taskId, [], file.bugReports ?? []).bugs[0];
+): Trouble | undefined {
+  return forMaster(taskId, [], file.troubles ?? []).troubles[0];
 }
 
 /**
@@ -252,7 +252,7 @@ export function applyPrecedence(
   now: number,
 ): { readonly file: TasksFile; readonly said: readonly string[] } {
   const said: string[] = [];
-  const on = { escalations: file.escalations, bugs: file.bugReports ?? [] };
+  const on = { escalations: file.escalations, troubles: file.troubles ?? [] };
   const escalations = file.escalations.map((one) => {
     if (!isPending(one)) return one;
     const under = outranking(one, on);

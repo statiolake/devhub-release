@@ -22,14 +22,14 @@ describe("the schema language", () => {
       checkValue(FONT, { family: "Iosevka", style: "italic", size: 13 }),
     ).toEqual({ value: { family: "Iosevka", style: "italic", size: 13 } });
     expect(checkValue(FONT, { family: "x", style: "bold" })).toEqual({
-      error: '"bold" is not "normal" | "italic"',
+      error: '"bold" は "normal"、"italic" のいずれかではありません',
       path: ".style",
     });
     expect(checkValue(FONT, { family: "x", style: "normal", size: 3 })).toEqual(
-      { error: "3 is not a number from 6: less than 6", path: ".size" },
+      { error: "3 は 6 以上の数値ではありません: 6 未満です", path: ".size" },
     );
     expect(checkValue(FONT, { style: "normal" })).toMatchObject({
-      error: expect.stringMatching(/"family" is missing$/u) as string,
+      error: expect.stringMatching(/"family" がありません$/u) as string,
     });
     expect(
       checkValue({ type: "list", of: { type: "boolean" } }, [true, 1]),
@@ -37,20 +37,20 @@ describe("the schema language", () => {
   });
 
   it("says what it expects", () => {
-    expect(describeSchema(FONT)).toBe("an object { family, size?, style }");
+    expect(describeSchema(FONT)).toBe("オブジェクト { family, size?, style }");
     expect(
       describeSchema({ type: "number", integer: true, minimum: 1, maximum: 8 }),
-    ).toBe("a whole number from 1 to 8");
+    ).toBe("1 から 8 までの整数");
   });
 
   it("reads an untyped word as the schema it meets, never a list or an object", () => {
     expect(coerceWord({ type: "number" }, "4")).toEqual({ value: 4 });
     expect(coerceWord({ type: "string" }, "4")).toEqual({ value: "4" });
     expect(coerceWord({ type: "boolean" }, "yes")).toMatchObject({
-      error: "yes is not true or false",
+      error: "yes は true か false ではありません",
     });
     expect(coerceWord(FONT, "x")).toMatchObject({
-      error: expect.stringMatching(/write it as JSON/u) as string,
+      error: expect.stringMatching(/JSON で書いてください/u) as string,
     });
   });
 

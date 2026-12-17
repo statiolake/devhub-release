@@ -72,7 +72,7 @@ func TestClipboardMovesSixteenMiBAndRefusesMore(t *testing.T) {
 	}
 	requests()
 	code, _, stderr := run(t, []string{"clipboard", "copy"}, hostEnv(socket), big+"x", false)
-	if code != 1 || !strings.Contains(stderr, "over 16 MiB") {
+	if code != 1 || !strings.Contains(stderr, "16 MiB を超えている") {
 		t.Fatalf("over: %d %q", code, stderr)
 	}
 	if seen := requests(); len(seen) != 0 {
@@ -94,7 +94,7 @@ func TestClipboardStartsNothing(t *testing.T) {
 	env := localEnv(socket)
 	env[LaunchCommandVariable] = `["/bin/sh","-c","touch ` + socket + `.launched"]`
 	code, _, stderr := run(t, []string{"clipboard", "paste"}, env, "", true)
-	if code != 1 || !strings.Contains(stderr, "not running") {
+	if code != 1 || !strings.Contains(stderr, "動いていません") {
 		t.Fatalf("%d %q", code, stderr)
 	}
 	if _, err := os.Stat(socket + ".launched"); err == nil {
@@ -108,7 +108,7 @@ func TestClipboardStartsNothing(t *testing.T) {
 
 func TestClipboardRefusesWordsItDoesNotKnow(t *testing.T) {
 	code, _, stderr := run(t, []string{"clipboard", "copy", "--fast"}, map[string]string{}, "", false)
-	if code != 2 || !strings.Contains(stderr, "does not know '--fast'") {
+	if code != 2 || !strings.Contains(stderr, "'--fast' は付けられません") {
 		t.Fatalf("%d %q", code, stderr)
 	}
 	// `devhub clipboard` alone is still a path to open.

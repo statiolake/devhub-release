@@ -57,8 +57,7 @@ export async function toggleFileTreePane(
 	await layout.split(workspaceId, from.id, "left", {
 		focus: true,
 		what,
-		edge: true,
-		size: { cells: FILE_TREE_COLUMNS },
+		edge: { cells: FILE_TREE_COLUMNS },
 	});
 	return "shown";
 }

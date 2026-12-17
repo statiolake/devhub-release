@@ -21,6 +21,7 @@ import type {
 import type { PageKind, WorkspaceLayout } from "../model/layoutTree.js";
 import type { ResumeObstacle } from "../model/resumeObstacle.js";
 import type { IssueContext } from "../model/issueReferences.js";
+import type { IssueReference } from "../model/github.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
 import type { GroupEntry } from "../model/group.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
@@ -40,10 +41,10 @@ import type {
 import type { VoiceApi, VoiceConsentWire } from "./voice.js";
 import type { ConversationEvent } from "../model/conversation.js";
 import type { TrustAnswerWire, TrustReviewWire } from "./trust.js";
+import type { CookieSiteRow } from "../model/cookieSites.js";
 import type {
 	AgentAccessChangeWire,
 	AgentLaunchWire,
-	AgentPresentationWire,
 	AgentProfiles,
 	AgentStatusWire,
 	AppAppearance,
@@ -263,8 +264,6 @@ export interface IssueAgentAssignment extends IssueAssignmentBase {
 	 * DevHub should start the agent and say nothing.
 	 */
 	readonly actionId?: string;
-	/** TUI or GUI, as the agent row said when it was taken (⌘ flips it). */
-	readonly presentation: "tui" | "gui";
 	/**
 	 * The name to give the agent as it starts, as Rename… would: kept with
 	 * its session and shown wherever a given name is. Absent keeps DevHub's
@@ -736,6 +735,8 @@ export interface EscalationWire {
 	readonly subject?: string;
 	/** An `approval`'s workflow step. */
 	readonly step?: string;
+	/** What DevHub noticed when it took it (`Escalation.checks`). */
+	readonly checks?: readonly string[];
 	/** A `suppress_event`'s event and the pull request it is about (its card key). */
 	readonly suppress?: { readonly event: string; readonly subject: string };
 	readonly createdAt: number;
@@ -944,8 +945,8 @@ export interface TaskPullWire {
 	readonly checks?: "passing" | "failing" | "pending";
 	/**
 	 * Its `ci_failing` is muted (`Task.suppressed`) until read false once:
-	 * by the person's 「通知を止めてよい」 (`!N`), or a mute stored by a bug
-	 * report's former 「既知: 通知しない」 (`bug N`), named.
+	 * by the person's 「通知を止めてよい」 (`!N`), or a mute stored by a trouble
+	 * report's former 「既知: 通知しない」 (`trouble N`), named.
 	 */
 	readonly ciMuted?: { readonly by: string };
 	readonly additions?: number;
@@ -1016,10 +1017,11 @@ export interface TaskWire {
 	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
 	/**
-	 * The one agent `%N` names (`agent resume %N`, `agent send
-	 * %N`): `pickTaskAgent` in `model/tasks.ts`.
+	 * Its primary member (主担当, `Task.primary`): the one agent `%N` names
+	 * (`agent resume %N`, `agent send %N`) and its events go to. Absent:
+	 * none, and the leader is told to choose or start one.
 	 */
-	readonly pickedAgentId?: string;
+	readonly primaryAgentId?: string;
 	/**
 	 * Its instruction waits with nobody to send it to: the task's agent is a
 	 * terminal (待機, 端末エージェント), which no instruction reaches.
@@ -1059,11 +1061,11 @@ export interface TaskWire {
 		readonly at: number;
 	}[];
 	/**
-	 * Its open bug reports (`docs/orchestrator.md`, "Bug reports"), oldest
+	 * Its open troubles (`docs/orchestrator.md`, "困りごと"), oldest
 	 * first: a blocking one is its error state, a separate one stands on
 	 * its own task. Drawn glowing red. Absent: none.
 	 */
-	readonly bugReports?: readonly BugReportWire[];
+	readonly troubles?: readonly TroubleWire[];
 	/**
 	 * Its close or drop held at work left in its worktrees
 	 * (`Task.cleanupHold`): what was decided, why, and what is left.
@@ -1134,8 +1136,8 @@ export interface TaskWire {
 	readonly trustWait?: string;
 }
 
-/** An open bug report, as the board shows it (`model/bugReports.ts`). */
-export interface BugReportWire {
+/** An open trouble, as the board shows it (`model/troubles.ts`). */
+export interface TroubleWire {
 	readonly id: number;
 	readonly blocking: boolean;
 	readonly origin: "rule" | "agent" | "devhub";
@@ -1145,8 +1147,8 @@ export interface BugReportWire {
 	readonly about?: number;
 	readonly at: number;
 	/**
-	 * Its words were revised (`bug edit`): by whom and when, the latest
-	 * last; the words it had are kept on the report (`BugReport.revisions`).
+	 * Its words were revised (`trouble edit`): by whom and when, the latest
+	 * last; the words it had are kept on the report (`Trouble.revisions`).
 	 */
 	readonly revised?: readonly { readonly at: number; readonly by: string }[];
 }
@@ -1265,6 +1267,11 @@ export interface OrchestratorBoardWire {
 	};
 	/** `mode` is off: only the person's words go until it is turned on. */
 	readonly paused: boolean;
+	/**
+	 * The leader's memory (`model/leaderMemory.ts`), as the person reads and
+	 * edits it: one lesson a line, and the list's digest an edit is made on.
+	 */
+	readonly memory: { readonly text: string; readonly digest: string };
 	/**
 	 * Full, saving or off (`main/orchestrator/mode.ts`). Off at every
 	 * launch; absent reads as off.
@@ -1415,6 +1422,7 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	start: {},
 	paused: true,
 	mode: "off",
+	memory: { text: "", digest: "" },
 	github: { state: "idle", boards: [] },
 	needsAction: [],
 	agentStates: {},
@@ -1508,11 +1516,11 @@ export interface OrchestratorActionsBridge {
 	 */
 	setEscalationDrafts(ids: readonly number[]): Promise<void>;
 	/**
-	 * The person's handling of a bug report (one of its two buttons,
+	 * The person's handling of a trouble (one of its two buttons,
 	 * 「再試行」 or 「閉じる」, done in main; their words go by the task's
-	 * bar): `OrchestratorService.handleBugReport`.
+	 * bar): `OrchestratorService.handleTrouble`.
 	 */
-	handleBugReport(id: number, how: "retry" | "close"): Promise<void>;
+	handleTrouble(id: number, how: "retry" | "close"): Promise<void>;
 	/**
 	 * A task's stopped agent clicked (再開できる): brought back on its
 	 * conversation, by the path `agent resume <id>` takes, and jumped to.
@@ -1597,6 +1605,15 @@ export interface OrchestratorActionsBridge {
 	): Promise<void>;
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
 	onOpenOrchestratorRequest(listener: () => void): () => void;
+	/**
+	 * The person's edit of the leader's memory (the board's `memory`): its
+	 * text, one lesson a line, made on the list whose digest was `digest`.
+	 * Refused, in their words, when the list changed meanwhile or the text
+	 * does not fit.
+	 */
+	saveOrchestratorMemory(text: string, digest: string): Promise<void>;
+	/** 「リーダーの記憶…」 from the command line: open the board's memory editor. */
+	onOpenOrchestratorMemory(listener: () => void): () => void;
 	/** `focus_status_bar`: the keys go on the window's status bar. */
 	onFocusStatusBar(listener: () => void): () => void;
 	/** `resume_picker`: the last picker closed opens as it was. */
@@ -2141,7 +2158,7 @@ export type WorkspacePickerEvent =
  * could never fire. `devhub:modals-changed` is sent to the `picker` view
  * directly rather than through `send()`, so `onModals` on any other page was a
  * listener on a channel nobody was ever going to write to — spellable, silent,
- * and indistinguishable from a bug in the modal layer. The same shape of trap
+ * and indistinguishable from a trouble in the modal layer. The same shape of trap
  * was available for every other member a page had no business with.
  *
  * So the contract is the preload. Each page is loaded with a preload of its
@@ -2636,6 +2653,27 @@ export interface DevhubLinksBridge {
 	): Promise<void>;
 }
 
+/**
+ * What a mention-form reference (`#12`, `owner/repo#12`) is on GitHub: a
+ * pull request, an Issue, no such number there (`none`), or not known now
+ * (`unknown`: DevHub is not signed in to GitHub).
+ */
+export type ItemKindWire = "issue" | "pull" | "none" | "unknown";
+
+/**
+ * Which of GitHub's numbered things references are, so a reference drawn as
+ * a link says, and opens, the one it is (`shell/conversation/itemKinds.ts`).
+ */
+export interface ItemKindsBridge {
+	/**
+	 * Each of `items`, in order (`readItemKinds`). Rejects, with GitHub's
+	 * reason, when GitHub refused other than with "no such number".
+	 */
+	resolveItemKinds(
+		items: readonly IssueReference[],
+	): Promise<readonly ItemKindWire[]>;
+}
+
 /** Every Agent, in one view — `agents.html`. */
 export interface AgentsBridge
 	extends PageBridge,
@@ -2647,7 +2685,8 @@ export interface AgentsBridge
 		OrchestratorBoardBridge,
 		OrchestratorActionsBridge,
 		OrchestratorTerminalBridge,
-		EscalationEmbedsBridge {
+		EscalationEmbedsBridge,
+		ItemKindsBridge {
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	/**
@@ -2970,6 +3009,11 @@ export interface PickerBridge
 		checked: readonly TrustAnswerWire[],
 	): Promise<void>;
 	/**
+	 * Answer the cookie import's sheet (`cookie-import`): the sites to
+	 * import. Main closes the sheet; a site it did not offer is refused.
+	 */
+	answerCookieImport(importId: string, sites: readonly string[]): Promise<void>;
+	/**
 	 * Stop the lookup a question is waiting for, and kill what it started.
 	 *
 	 * Any of them — which clones a repository has, which folders a clone could
@@ -3129,7 +3173,6 @@ export interface ResumeElsewhereWire {
 	readonly worktree: SessionWorktreeWire;
 	/** Where the CLI said it ran. */
 	readonly cwd?: string;
-	readonly presentation?: AgentPresentationWire;
 }
 
 /** The branches the workspace picker offers, and the repository they are of. */
@@ -3810,6 +3853,11 @@ export interface EditorOpenWire {
 	readonly wait: boolean;
 	/** An extension's `editor.open`: a new window as `:sp`, `:vs` or `:tabe` makes it. */
 	readonly split?: "horizontal" | "vertical" | "tab";
+	/**
+	 * `false`: an Agent's open (`devhub <file>` run in its pane), which never
+	 * takes the person's keyboard (#335). Absent: a person's, which does.
+	 */
+	readonly focus?: false;
 }
 
 /**
@@ -4266,7 +4314,7 @@ export const CHANNELS = {
 	getUsageLimits: "devhub:get-usage-limits",
 	getOrchestratorBoard: "devhub:get-orchestrator-board",
 	answerEscalation: "devhub:answer-escalation",
-	handleBugReport: "devhub:handle-bug-report",
+	handleTrouble: "devhub:handle-trouble",
 	setEscalationDrafts: "devhub:set-escalation-drafts",
 	resumeAgent: "devhub:resume-agent",
 	setAgentDirect: "devhub:set-agent-direct",
@@ -4284,6 +4332,8 @@ export const CHANNELS = {
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	sendOrchestratorInstruction: "devhub:send-orchestrator-instruction",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
+	saveOrchestratorMemory: "devhub:save-orchestrator-memory",
+	openOrchestratorMemory: "devhub:open-orchestrator-memory",
 	focusStatusBar: "devhub:focus-status-bar",
 	resumePicker: "devhub:resume-picker",
 	openOrchestratorFile: "devhub:open-orchestrator-file",
@@ -4294,6 +4344,7 @@ export const CHANNELS = {
 	resolveEscalationPaths: "devhub:resolve-escalation-paths",
 	readEscalationEmbed: "devhub:read-escalation-embed",
 	escalationEmbedSignature: "devhub:escalation-embed-signature",
+	resolveItemKinds: "devhub:resolve-item-kinds",
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
@@ -4306,6 +4357,7 @@ export const CHANNELS = {
 	fetchForAssignment: "devhub:fetch-for-assignment",
 	answerWorktreeClose: "devhub:answer-worktree-close",
 	answerTrust: "devhub:answer-trust",
+	answerCookieImport: "devhub:answer-cookie-import",
 	closeWorkspace: "devhub:close-workspace",
 	runAgentAction: "devhub:run-agent-action",
 	confirmInjection: "devhub:confirm-injection",
@@ -4826,6 +4878,19 @@ export type ModalRequest =
 	 * answers with `answerTrust`, and any other close is a no to all of it.
 	 */
 	| { readonly kind: "trust-review"; readonly review: TrustReviewWire }
+	/**
+	 * Which sites' cookies to import from the person's Chrome or Edge
+	 * (`main/browser/cookieImport.ts`): the store's sites and how many
+	 * cookies each has, never a value. The page answers with
+	 * `answerCookieImport`; any other close imports nothing.
+	 */
+	| {
+			readonly kind: "cookie-import";
+			readonly importId: string;
+			/** The browser and profile read: `Google Chrome（仕事）`. */
+			readonly source: string;
+			readonly sites: readonly CookieSiteRow[];
+	  }
 	| {
 			readonly kind: "close-confirmation";
 			readonly confirmationId: string;

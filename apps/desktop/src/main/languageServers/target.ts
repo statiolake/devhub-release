@@ -22,7 +22,7 @@ import {
 	type HostLibc,
 } from "../runtime/nodeBuild.js";
 import { architectureName } from "../runtime/remoteShellRuntime.js";
-import type { ToolchainRuntime } from "../runtime/runtime.js";
+import { machineName, type ToolchainRuntime } from "../runtime/runtime.js";
 
 /** A place, as a package's targets are matched against it. */
 export interface PlaceTarget {
@@ -142,7 +142,7 @@ export async function probeTarget(
 	if (result.code !== 0) {
 		const why = result.stderr.toString("utf8").trim();
 		throw new Error(
-			`DevHub could not ask${place.where} which system it is (uname): ${why || `exit ${String(result.code)}`}`,
+			`DevHub は${machineName(place.where) === "" ? "" : ` ${machineName(place.where)} で`}、どのシステムか (uname) を確かめられませんでした: ${why || `exit ${String(result.code)}`}`,
 		);
 	}
 	return readTarget(result.stdout.toString("utf8"));

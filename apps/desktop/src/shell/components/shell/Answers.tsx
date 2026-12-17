@@ -19,6 +19,7 @@
  */
 
 import {
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
@@ -103,7 +104,9 @@ export function Answers({
       }
       data-column={column ? "" : undefined}
     >
-      {(column ? ANSWER_COLUMN : ANSWER_ROW).map((role) => by[role] ?? null)}
+      {(column ? ANSWER_COLUMN : ANSWER_ROW).map((role) => (
+        <Fragment key={role}>{by[role] ?? null}</Fragment>
+      ))}
     </div>
   );
 }

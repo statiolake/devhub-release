@@ -42,7 +42,9 @@ The Go command does what the client half did, and nothing the app does:
   line it refused);
 - build the request, with `DEVHUB_ORIGIN`, `DEVHUB_MACHINE` and (for `--tell`) `DEVHUB_CONTEXT`
   (the session's role and subject, `docs/orchestrator.md`) carried as
-  they arrived and relative paths made absolute where they were typed;
+  they arrived and relative paths made absolute where they were typed.
+  Nothing fills an argument left out: every `--tell` verb is given what it
+  needs (`--task`, an id), and a missing one is refused, naming the form;
 - `devhub -`: spool stdin to a 0600 file and open that;
 - `--wait`: make the marker before the open, look at it every 250 ms, ping
   DevHub every two seconds and fail if it stops answering (a ping on a host
@@ -83,7 +85,7 @@ which `--tell`'s parser and the browser's words under it share):
 - `--` ends the options: every word after it is text (the agent's
   arguments, the toolchain command, a message), whatever it looks like.
 - Before it, **`--help` or `-h` is help wherever it stands**, never an
-  argument: `devhub --tell bug new --help` prints the usage, it files nothing.
+  argument: `devhub --tell trouble new --help` prints the usage, it files nothing.
 - Before it, a word shaped as an option (`--name`, `--name=value`, `-x`) is
   one: a verb takes the options it knows and **refuses any other, in a
   positional place too** — never as a title, a name or text. Text that
@@ -164,11 +166,11 @@ and a verb added without an entry does not compile). Today: `agent send`,
 `notify` and `orchestrator emit` their text, `agent answer` and
 `escalation screen` their `--text`; `agent new`, `issue assign`,
 `agent resume` and `orchestrator start` their `--prompt`; `escalation new`,
-`escalation edit`, `escalation reraise`, `task done`, `bug new` and `bug edit` their
-`--body`; `bug separate` and `escalation screen` their `--reason`;
+`escalation edit`, `escalation reraise`, `task done`, `trouble new` and `trouble edit` their
+`--body`; `trouble separate` and `escalation screen` their `--reason`;
 `agent forward`, `escalation withdraw` and `task gate new|pass|wait|edit`
 their `--note`. `browser` and `secrets set` read stdin on their own terms.
-So `devhub --tell bug new "…" --body - < report.md` and
+So `devhub --tell trouble new "…" --body - --task 12 < report.md` and
 `devhub --tell agent resume %12 --prompt - <<<'…'` need nothing new in the
 Go command: a verb that reads stdin is a line in that table. Two `-` in one
 command are refused (there is one stdin), and so is a pipe with nothing in

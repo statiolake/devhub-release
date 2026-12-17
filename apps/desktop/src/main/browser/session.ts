@@ -53,6 +53,12 @@ export function permissionWithoutAsking(
  * A profile's permissions: the fixed answers above, then what the person
  * said for good (`remembered`), then the person asked. The kept profile and
  * every incognito one are set up the same way.
+ *
+ * `openExternal` is Chromium launching another app by itself, for a
+ * navigation to its scheme that no guard of the tab's stopped. It is never
+ * Chromium's to do: refused, and the link handed to `outside`, the one road
+ * on which the person is asked and the app opened from their yes only
+ * (`WorkspaceBrowserImpl.handOut`).
  */
 export function handlePermissions(
 	session: Electron.Session,
@@ -62,9 +68,20 @@ export function handlePermissions(
 		origin: string,
 	) => Promise<boolean>,
 	remembered: (origin: string, permission: string) => boolean | undefined,
+	outside: (contents: Electron.WebContents, url: string) => void,
 ): void {
 	session.setPermissionRequestHandler(
 		(contents, permission, callback, details) => {
+			if (permission === "openExternal") {
+				callback(false);
+				const url = (details as { externalURL?: string }).externalURL;
+				if (url === undefined || url === "")
+					console.error(
+						"[devhub] browser: Chromium asked to open another app with no URL; refused",
+					);
+				else outside(contents, url);
+				return;
+			}
 			const fixed = permissionWithoutAsking(permission);
 			if (fixed !== undefined) return callback(fixed);
 			const origin = originOf(details.requestingUrl ?? contents.getURL());
@@ -95,6 +112,12 @@ export interface BrowserSessionHooks {
 	): Promise<boolean>;
 	/** What the person said for this site before, if they said it for good. */
 	rememberedPermission(origin: string, permission: string): boolean | undefined;
+	/**
+	 * A page of `contents` goes to another app by a road Chromium would have
+	 * launched it on: asked of the person as every such link is
+	 * (`handlePermissions`).
+	 */
+	outside(contents: Electron.WebContents, url: string): void;
 	/** Where downloads go and who follows them (`saveDownloads`). */
 	readonly downloads: DownloadHooks;
 }
@@ -161,6 +184,9 @@ export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
 		(contents, permission, origin) =>
 			hooks.askPermission(contents, permission, origin),
 		(origin, permission) => hooks.rememberedPermission(origin, permission),
+		(contents, url) => {
+			hooks.outside(contents, url);
+		},
 	);
 	saveDownloads(session, hooks.downloads);
 	return session;

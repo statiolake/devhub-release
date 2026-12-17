@@ -63,13 +63,13 @@ export type DevhubLinkParse =
 
 /** What is valid, one form a line: for a refusal to list. */
 export const DEVHUB_LINK_FORMS: readonly string[] = [
-  "devhub:agent/<agent id, or a unique prefix of 4+ characters>",
-  "devhub:workspace/<workspace id or name>",
-  "devhub:file/<absolute path, without its leading />[:line[:column]]",
+  "devhub:agent/<エージェントの id か、4 文字以上の一意な先頭>",
+  "devhub:workspace/<ワークスペースの id か名前>",
+  "devhub:file/<先頭の / を除いた絶対パス>[:行[:列]]",
   "devhub:task/<id>",
   "devhub:escalation/<id>",
   "devhub:orchestrator",
-  "devhub:session/<session id>",
+  "devhub:session/<セッション id>",
 ];
 
 const AGENT = /^[A-Za-z0-9-]{4,64}$/u;
@@ -86,7 +86,7 @@ function decode(segment: string, what: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
-    throw new LinkProblem(`${what} is not percent-encoded properly.`);
+    throw new LinkProblem(`${what}のパーセントエンコードが正しくありません。`);
   }
 }
 
@@ -103,27 +103,27 @@ function positive(
 ): number | undefined {
   if (digits === undefined) return undefined;
   const value = Number(digits);
-  if (value < 1) throw new LinkProblem(`${what} starts at 1.`);
+  if (value < 1) throw new LinkProblem(`${what}は 1 から数えます。`);
   return value;
 }
 
 function parseFile(rest: string): DevhubLink {
   const position = POSITION.exec(rest);
   const rawPath = position === null ? rest : position[1]!;
-  const line = positive(position?.[2], "a line");
-  const column = positive(position?.[3], "a column");
+  const line = positive(position?.[2], "行");
+  const column = positive(position?.[3], "列");
   if (rawPath.startsWith("/"))
     throw new LinkProblem(
-      "a file's path is written without its leading / (devhub:file/Users/…).",
+      "ファイルのパスは先頭の / を除いて書いてください (devhub:file/Users/…)。",
     );
-  const segments = rawPath.split("/").map((one) => decode(one, "the path"));
+  const segments = rawPath.split("/").map((one) => decode(one, "パス"));
   const path = `/${segments.join("/")}`;
   if (rawPath === "" || segments.some((one) => one === ""))
-    throw new LinkProblem("a file's path has an empty segment.");
+    throw new LinkProblem("ファイルのパスに空の区切りがあります。");
   if (segments.some((one) => one === "." || one === ".."))
-    throw new LinkProblem("a file's path has a . or .. segment.");
+    throw new LinkProblem("ファイルのパスに . か .. の区切りがあります。");
   if (segments.some((one) => one.includes("/") || hasControl(one)))
-    throw new LinkProblem("a file's path has a character it cannot have.");
+    throw new LinkProblem("ファイルのパスに使えない文字があります。");
   return {
     kind: "file",
     path,
@@ -134,21 +134,25 @@ function parseFile(rest: string): DevhubLink {
 
 function parseOrThrow(text: string): DevhubLink {
   if (!isDevhubLink(text))
-    throw new LinkProblem(`${JSON.stringify(text)} is not a devhub: link.`);
-  if (text.length > MAX_LINK) throw new LinkProblem("the link is too long.");
+    throw new LinkProblem(
+      `${JSON.stringify(text)} は devhub: リンクではありません。`,
+    );
+  if (text.length > MAX_LINK) throw new LinkProblem("リンクが長すぎます。");
   const body = text.slice(DEVHUB_SCHEME.length);
   if (body.startsWith("/"))
-    throw new LinkProblem("a devhub: link has no //: devhub:agent/<id>.");
+    throw new LinkProblem(
+      "devhub: リンクに // は付けません: devhub:agent/<id>。",
+    );
   if (/[?#\s]/u.test(body))
     throw new LinkProblem(
-      "a devhub: link has no query, fragment or space: percent-encode them.",
+      "devhub: リンクにはクエリ、フラグメント、空白を入れません。パーセントエンコードしてください。",
     );
   const slash = body.indexOf("/");
   const kind = (slash < 0 ? body : body.slice(0, slash)).toLowerCase();
   const rest = slash < 0 ? undefined : body.slice(slash + 1);
   if (kind === "orchestrator") {
     if (rest !== undefined && rest !== "")
-      throw new LinkProblem("devhub:orchestrator takes nothing after it.");
+      throw new LinkProblem("devhub:orchestrator の後には何も付けません。");
     return { kind: "orchestrator" };
   }
   if (rest === undefined || rest === "") {
@@ -157,26 +161,30 @@ function parseOrThrow(text: string): DevhubLink {
         kind,
       )
     )
-      throw new LinkProblem(`devhub:${kind}/ needs what it names after the /.`);
-    throw new LinkProblem(`devhub:${kind} is not a kind of devhub: link.`);
+      throw new LinkProblem(
+        `devhub:${kind}/ の / の後に指すものを付けてください。`,
+      );
+    throw new LinkProblem(
+      `devhub:${kind} という種類の devhub: リンクはありません。`,
+    );
   }
   switch (kind) {
     case "agent": {
-      const agent = decode(rest, "the agent");
+      const agent = decode(rest, "エージェント");
       if (!AGENT.test(agent))
         throw new LinkProblem(
-          "devhub:agent/ takes an agent id, or 4+ characters of one.",
+          "devhub:agent/ にはエージェントの id か、その 4 文字以上を付けてください。",
         );
       return { kind: "agent", agent: agent.toLowerCase() };
     }
     case "workspace": {
-      const workspace = decode(rest, "the workspace");
+      const workspace = decode(rest, "ワークスペース");
       if (workspace.trim() === "" || hasControl(workspace))
         throw new LinkProblem(
-          "devhub:workspace/ takes a workspace id or name.",
+          "devhub:workspace/ にはワークスペースの id か名前を付けてください。",
         );
       if (workspace.length > 256)
-        throw new LinkProblem("the workspace's name is too long.");
+        throw new LinkProblem("ワークスペースの名前が長すぎます。");
       return { kind: "workspace", workspace };
     }
     case "file":
@@ -184,7 +192,10 @@ function parseOrThrow(text: string): DevhubLink {
     case "task": {
       const match = /^(?:%23|#|%25|t|T)?(\d{1,9})$/u.exec(rest);
       const id = match === null ? 0 : Number(match[1]);
-      if (id < 1) throw new LinkProblem("devhub:task/ takes a task id (12).");
+      if (id < 1)
+        throw new LinkProblem(
+          "devhub:task/ にはタスクの id (12) を付けてください。",
+        );
       return { kind: "task", id };
     }
     case "escalation": {
@@ -192,18 +203,22 @@ function parseOrThrow(text: string): DevhubLink {
       const id = match === null ? 0 : Number(match[1]);
       if (id < 1)
         throw new LinkProblem(
-          "devhub:escalation/ takes an escalation id (12).",
+          "devhub:escalation/ にはエスカレーションの id (12) を付けてください。",
         );
       return { kind: "escalation", id };
     }
     case "session": {
-      const session = decode(rest, "the session");
+      const session = decode(rest, "セッション");
       if (!SESSION.test(session))
-        throw new LinkProblem("devhub:session/ takes a session id.");
+        throw new LinkProblem(
+          "devhub:session/ にはセッション id を付けてください。",
+        );
       return { kind: "session", session };
     }
     default:
-      throw new LinkProblem(`devhub:${kind} is not a kind of devhub: link.`);
+      throw new LinkProblem(
+        `devhub:${kind} という種類の devhub: リンクはありません。`,
+      );
   }
 }
 

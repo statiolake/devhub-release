@@ -22,7 +22,11 @@ import type { ExecResult, Runtime } from "../runtime/runtime.js";
 import { runGit, type GitCommand } from "../shell/git.js";
 import { readFolderIdentity, readWorkTree } from "./folderIdentity.js";
 import { FolderTrust } from "./folderTrust.js";
+import { settingsPath } from "../../model/menuPath.js";
 import type { McpProbe } from "./mcpIdentity.js";
+
+/** Settings ▸ Trust, as the reasons name it. */
+const TRUST = settingsPath("信頼");
 
 const command: GitCommand = {
 	runtime: localRuntime(),
@@ -134,14 +138,14 @@ describe("FolderTrust.programsCovered", () => {
 			join(plain, "missing", "ruff"),
 			"/usr/bin/env",
 		]);
-		const inFolder = `it is in the Workspace's folder ${work}, which is not trusted (Settings ▸ Trust)`;
+		const inFolder = `ワークスペースのフォルダ ${work} の中にあり、そのフォルダは信頼されていません (${TRUST})`;
 		expect(answers.slice(0, 6)).toEqual([
 			inFolder,
 			inFolder,
 			inFolder,
 			inFolder,
 			// Its directory as written is not the folder; git places it there.
-			`it is in the repository at ${work}, which is not trusted: trusting ${work} (Settings ▸ Trust, a parent folder) runs it`,
+			`リポジトリ ${work} の中にあり、そのリポジトリは信頼されていません。${work} を信頼すると (${TRUST}、親フォルダとして) 実行できます`,
 			inFolder,
 		]);
 		expect(answers.slice(6)).toEqual([undefined, undefined, undefined]);
@@ -152,13 +156,13 @@ describe("FolderTrust.programsCovered", () => {
 			"/usr/bin/env",
 		]);
 		expect(answers[0]).toMatch(
-			/^where it is could not be looked at.*is not a directory here/u,
+			/^場所を調べられなかったため.*はフォルダではありません/u,
 		);
 	});
 
 	it("counts a program whose links cannot be followed as untrusted, wherever it is", async () => {
 		expect(await covered(trust(), work, [join(plain, "loop")])).toEqual([
-			`the links of ${join(plain, "loop")} could not be followed, so it counts as in an untrusted folder`,
+			`${join(plain, "loop")} のリンクをたどれませんでした。信頼されていないフォルダにあるものとして扱います`,
 		]);
 	});
 
@@ -169,8 +173,8 @@ describe("FolderTrust.programsCovered", () => {
 			join(plain, "bin", "ruff"),
 		]);
 		expect(answers).toEqual([
-			`it is in the repository at ${mono}, which is not trusted: trusting ${mono} (Settings ▸ Trust, a parent folder) runs it`,
-			`it is in the repository at ${other}, which is not trusted: trusting ${other} (Settings ▸ Trust, a parent folder) runs it`,
+			`リポジトリ ${mono} の中にあり、そのリポジトリは信頼されていません。${mono} を信頼すると (${TRUST}、親フォルダとして) 実行できます`,
+			`リポジトリ ${other} の中にあり、そのリポジトリは信頼されていません。${other} を信頼すると (${TRUST}、親フォルダとして) 実行できます`,
 			undefined,
 		]);
 	});
@@ -186,8 +190,8 @@ describe("FolderTrust.programsCovered", () => {
 		);
 		expect(answers).toEqual([
 			undefined,
-			`it is in the Workspace's folder ${join(mono, "app")}, which is not trusted (Settings ▸ Trust)`,
-			`it is in the repository at ${other}, which is not trusted: trusting ${other} (Settings ▸ Trust, a parent folder) runs it`,
+			`ワークスペースのフォルダ ${join(mono, "app")} の中にあり、そのフォルダは信頼されていません (${TRUST})`,
+			`リポジトリ ${other} の中にあり、そのリポジトリは信頼されていません。${other} を信頼すると (${TRUST}、親フォルダとして) 実行できます`,
 		]);
 	});
 
@@ -208,8 +212,8 @@ describe("FolderTrust.programsCovered", () => {
 			undefined,
 			undefined,
 			undefined,
-			`it is in the repository at ${join(work, "vendor", "evil")}, which is not trusted (Settings ▸ Trust)`,
-			`it is in the repository at ${other}, which is not trusted: trusting ${other} (Settings ▸ Trust, a parent folder) runs it`,
+			`リポジトリ ${join(work, "vendor", "evil")} の中にあり、そのリポジトリは信頼されていません (${TRUST})`,
+			`リポジトリ ${other} の中にあり、そのリポジトリは信頼されていません。${other} を信頼すると (${TRUST}、親フォルダとして) 実行できます`,
 		]);
 	});
 
@@ -239,7 +243,7 @@ describe("FolderTrust.programsCovered", () => {
 		});
 		expect(await covered(folderTrust, work, [program])).toEqual([undefined]);
 		expect(await covered(elsewhere, work, [program])).toEqual([
-			`it is in the repository at ${work}, which is not trusted (Settings ▸ Trust)`,
+			`リポジトリ ${work} の中にあり、そのリポジトリは信頼されていません (${TRUST})`,
 		]);
 	});
 
@@ -259,7 +263,7 @@ describe("FolderTrust.programsCovered", () => {
 				join(plain, "bin", "ruff"),
 			]),
 		).toEqual([
-			`it is in the repository at ${work}, which is not trusted: trusting ${work} (Settings ▸ Trust, a parent folder) runs it`,
+			`リポジトリ ${work} の中にあり、そのリポジトリは信頼されていません。${work} を信頼すると (${TRUST}、親フォルダとして) 実行できます`,
 			undefined,
 		]);
 	});
@@ -293,7 +297,7 @@ describe("FolderTrust.programsCovered", () => {
 			expect(answers).toHaveLength(2);
 			for (const answer of answers)
 				expect(answer).toMatch(
-					/^where it is could not be looked at.*counts as in an untrusted folder/u,
+					/^場所を調べられなかったため、信頼されていないフォルダにあるものとして扱います/u,
 				);
 			expect(answers[0]).toMatch(why);
 		}
@@ -314,8 +318,8 @@ describe("FolderTrust.programsCovered", () => {
 			join(plain, "bin", "ruff"),
 			"/usr/bin/env",
 		]);
-		expect(answers[0]).toMatch(/could not be told.*git crashed/u);
-		expect(answers[1]).toMatch(/git is not there/u);
+		expect(answers[0]).toMatch(/判断できなかったため.*git crashed/u);
+		expect(answers[1]).toMatch(/git がないため/u);
 	});
 
 	it("looks in a container where its servers run, taking each path to the machine through its binds", async () => {
@@ -360,9 +364,9 @@ describe("FolderTrust.programsCovered", () => {
 		);
 		expect(answers).toEqual([
 			undefined,
-			`it is in the repository at ${join(work, "vendor", "evil")}, which is not trusted (Settings ▸ Trust)`,
+			`リポジトリ ${join(work, "vendor", "evil")} の中にあり、そのリポジトリは信頼されていません (${TRUST})`,
 			undefined,
-			"/ws/node_modules/.bin is under a mount of the container that is not a folder of the machine, so whose it is cannot be told",
+			"/ws/node_modules/.bin はコンテナのマウントの下にありますが、マシンのフォルダではないため、どこのものか判断できません",
 		]);
 		// Untrusted, the folder as the container sees it is the folder.
 		const untrusted = await trust().programsCovered(
@@ -378,6 +382,6 @@ describe("FolderTrust.programsCovered", () => {
 				]),
 			},
 		);
-		expect(untrusted[0]).toMatch(/in the Workspace's folder/u);
+		expect(untrusted[0]).toMatch(/ワークスペースのフォルダ .* の中にあり/u);
 	});
 });

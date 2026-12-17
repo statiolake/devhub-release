@@ -97,6 +97,18 @@ describe("ClaudeAccounts", () => {
 		expect(t.accounts.observe(t.agent({ profile: "other" }))).toBe(true);
 	});
 
+	it("starts an Agent switched to another profile on that profile's account, not on the one it was moved to before (statiolake/project-items#331)", () => {
+		const t = setup({ accounts: ["a", "b", "c"] });
+		// Moved off its own account a to b earlier.
+		t.records.set("agent-1", { account: "b", since: t.now() });
+		// Switched to profile c: the restart starts it on c.
+		t.accounts.forget("agent-1");
+		expect(t.accounts.launchEnv(t.agent({ profile: "c" }), undefined)).toEqual({
+			CLAUDE_CONFIG_DIR: "/cfg/c",
+		});
+		expect(t.records.has("agent-1")).toBe(false);
+	});
+
 	it("starts an Agent on its own account while it has room", () => {
 		const t = setup();
 		expect(t.accounts.launchEnv(t.agent(), undefined)).toEqual({

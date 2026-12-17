@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TASKS_FILE, TaskStore, type TaskStoreIo } from "./taskStore.js";
 import { gateRef, taskRef } from "../../model/plan.js";
-import { EMPTY_TASKS, tasksFromJson } from "../../model/tasks.js";
+import { EMPTY_TASKS, planOf, tasksFromJson } from "../../model/tasks.js";
 import { GUESSED_SATISFIER_NOTE } from "../../model/taskMigration.js";
 import { CLOSED_KEPT } from "../../model/escalationRules.js";
 import {
@@ -20,7 +20,7 @@ import {
 } from "../../model/escalations.js";
 import { makeTempDir } from "../../model/testTemp.js";
 import { ARCHIVE_FILE, readArchive } from "../../model/archive.js";
-import { HANDLED_BUG_REPORTS_KEPT } from "../../model/bugReports.js";
+import { HANDLED_TROUBLES_KEPT } from "../../model/troubles.js";
 
 function folder(files: Record<string, unknown> = {}): string {
 	const dir = makeTempDir("tasks-");
@@ -151,7 +151,7 @@ describe("the task store on disk", () => {
 		expect(loaded.migrated).toEqual([
 			"an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.",
 		]);
-		expect(readFileSync(`${path}.v9.migrated`, "utf8")).toBe(before);
+		expect(readFileSync(`${path}.v11.migrated`, "utf8")).toBe(before);
 		expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty(
 			"linkChecks",
 		);
@@ -223,7 +223,7 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("version 9");
+		expect(migrated?.join(" ")).toContain("version 11");
 		expect(migrated?.join(" ")).toContain(
 			'a stored row of the ledger does not read and was left out: {"subject":"task 1","text":"鍵がない"',
 		);
@@ -269,7 +269,7 @@ describe("the task store on disk", () => {
 	});
 
 	it("converts a version-3 file once: the member's report keeps the task, DevHub's others go on about no task (their conditions naming it), under their numbers; its closed ones go", () => {
-		const bug = (id: number, more: Record<string, unknown>) => ({
+		const trouble = (id: number, more: Record<string, unknown>) => ({
 			id,
 			taskId: 1,
 			title: "DevHub の不具合: カード",
@@ -297,21 +297,21 @@ describe("the task store on disk", () => {
 					},
 				],
 				escalations: [
-					bug(6, { subject: "notice stalled %1" }),
-					bug(7, { subject: "github-unread linked-cards" }),
-					bug(8, { subject: "card-read %1" }),
-					bug(9, { kind: "no_profile" }),
-					bug(10, { kind: "proceed", origin: "member" }),
-					bug(11, {
+					trouble(6, { subject: "notice stalled %1" }),
+					trouble(7, { subject: "github-unread linked-cards" }),
+					trouble(8, { subject: "card-read %1" }),
+					trouble(9, { kind: "no_profile" }),
+					trouble(10, { kind: "proceed", origin: "member" }),
+					trouble(11, {
 						kind: "permission",
 						title: "権限の確認: W",
 						prompt: { agentId: "w1", requestId: "r1" },
 					}),
-					bug(12, {
+					trouble(12, {
 						kind: "member_question",
 						prompt: { agentId: "w1", requestId: "q1" },
 					}),
-					bug(13, { subject: "x", withdrawn: { at: 3 } }),
+					trouble(13, { subject: "x", withdrawn: { at: 3 } }),
 				],
 				standings: [
 					{
@@ -347,7 +347,7 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("converted to version 9");
+		expect(migrated?.join(" ")).toContain("converted to version 11");
 		// Version 7: one store. The member's report keeps the task, under its
 		// number; what DevHub had on the board about the task (a notice
 		// turned to the person, a card it could not read, a CLI's permission
@@ -356,7 +356,7 @@ describe("the task store on disk", () => {
 		// task are an escalation of their own. No usable profile is the
 		// fork pool's to say again; the closed one goes. Version 8: each
 		// open one about no task is on a tracking task of its own.
-		// Version 9: DevHub's bugs (!6, !8) are bug reports, separate on
+		// Version 9: DevHub's bugs (!6, !8) are troubles, separate on
 		// their tracking tasks; the unread cards (!7) are DevHub's own
 		// failure on the アプリ内通知 now, read again: dropped (its tracking
 		// task, empty, closes on the first pass, `#closeTracking`).
@@ -397,7 +397,7 @@ describe("the task store on disk", () => {
 		]);
 		expect(
 			store
-				.bugReports()
+				.troubles()
 				.map((one) => [one.id, tracking(one.taskId), one.blocking, one.origin]),
 		).toEqual([
 			[1, 2, false, "devhub"],
@@ -471,8 +471,8 @@ describe("the task store on disk", () => {
 			}),
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 50);
-		expect(migrated?.join(" ")).toContain("converted to version 9");
-		expect(store.file.version).toBe(9);
+		expect(migrated?.join(" ")).toContain("converted to version 11");
+		expect(store.file.version).toBe(11);
 		expect(store.file).not.toHaveProperty("gateNotices");
 		expect(store.file).not.toHaveProperty("linkNotices");
 		// Version 9: stalled is no_progress, read again (dropped); a row
@@ -653,11 +653,11 @@ describe("the task store on disk", () => {
 			broken = true;
 			rmSync(aside, { force: true });
 			const { store, refused, migrated } = TaskStore.load(dir, failing(on));
-			expect(refused).toContain("the conversion could not be written (ENOSPC");
-			expect(refused).toContain("converted again at the next start");
+			expect(refused).toContain("変換したものを書けませんでした (ENOSPC");
+			expect(refused).toContain("次の起動でまた変換します");
 			// What the conversion did is said all the same; the copy aside
 			// is said as what precedes the write, not as done.
-			expect(migrated?.join(" ")).toContain("version 9");
+			expect(migrated?.join(" ")).toContain("version 11");
 			expect(migrated?.join(" ")).toContain(
 				"before the converted one is written",
 			);
@@ -677,21 +677,21 @@ describe("the task store on disk", () => {
 			store.setPinned(1, true);
 			store.flush();
 			expect(readFileSync(aside, "utf8")).toBe(before);
-			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(9);
+			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
 			writeFileSync(path, before);
 		}
 		rmSync(aside, { force: true });
 		const next = TaskStore.load(dir);
 		expect(next.refused).toBeUndefined();
-		expect(next.migrated?.join(" ")).toContain("version 9");
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(9);
+		expect(next.migrated?.join(" ")).toContain("version 11");
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
 		expect(readFileSync(aside, "utf8")).toBe(before);
 	});
 
 	it("moves a file that does not read aside, and says so", () => {
 		const dir = folder({ [TASKS_FILE]: "{ not json" });
 		const { store, refused } = TaskStore.load(dir);
-		expect(refused).toMatch(/could not be read/u);
+		expect(refused).toMatch(/を読めませんでした/u);
 		expect(store.tasks()).toEqual([]);
 		expect(readFileSync(join(dir, `${TASKS_FILE}.corrupt`), "utf8")).toBe(
 			"{ not json",
@@ -750,7 +750,7 @@ describe("the task store on disk", () => {
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 10);
 		expect(migrated?.join(" ")).toMatch(
-			/converted to the plan and the ledger \(version 9\): no stored status, 1 gates and 2 edges/u,
+			/converted to the plan and the ledger \(version 11\): no stored status, 1 gates and 2 edges/u,
 		);
 		expect(existsSync(`${path}.v1.migrated`)).toBe(true);
 		// Version 9: stalled is no_progress, read again (dropped, said once);
@@ -771,7 +771,7 @@ describe("the task store on disk", () => {
 		expect(migrated?.join(" ")).toContain(
 			"a stalled row (task 1 f) was dropped",
 		);
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(9);
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
 		expect(store.file.edges).toEqual([
 			{ from: "t1", to: "t2" },
 			{ from: "g1", to: "t2" },
@@ -791,7 +791,7 @@ describe("the task store on disk", () => {
 		expect(b.deadline).toMatchObject({ setAt: 2, weight0: 4 * 3_600_000 });
 		expect(() =>
 			store.createTask({ title: "C", after: ["t2"], before: ["t1"] }, 3),
-		).toThrow(/makes a cycle/u);
+		).toThrow(/循環になります/u);
 		expect(store.tasks()).toHaveLength(2);
 	});
 });
@@ -902,12 +902,12 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 	it("converts once: every shape under its number on one board, DevHub's beside the task's shown one about no task, the old file copied aside; strict thereafter", () => {
 		const dir = folder({ [TASKS_FILE]: v6() });
 		const { store, migrated } = TaskStore.load(dir);
-		expect(migrated?.join(" ")).toContain("converted to version 9");
+		expect(migrated?.join(" ")).toContain("converted to version 11");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v6.migrated`))).toBe(true);
 		const by = new Map(store.escalations().map((one) => [one.id, one]));
 		// Version 8: the closed one about no task (!3) goes, said. Version 9:
 		// no usable profile (!5) is an アプリ内通知, read again (dropped); the
-		// notice turned to the person (!7) is the master's rung, a bug report.
+		// notice turned to the person (!7) is the master's rung, a trouble.
 		expect([...by.keys()].sort((a, b) => a - b)).toEqual([1, 4]);
 		expect(migrated?.join(" ")).toContain(
 			"!3 「カードを読めない」 was closed and about no task: dropped",
@@ -939,9 +939,9 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		expect(migrated?.join(" ")).toContain(
 			"!5 「使えるプロファイルがない」 (no_profile) was dropped: no usable profile is an in-app notice now",
 		);
-		// The notice turned to the person: a bug report raised by rule,
+		// The notice turned to the person: a trouble raised by rule,
 		// blocking task 2; the notice stays the leader's row, its rung told.
-		expect(store.bugReports()).toEqual([
+		expect(store.troubles()).toEqual([
 			expect.objectContaining({
 				id: 1,
 				taskId: 2,
@@ -1188,11 +1188,11 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		const loaded = TaskStore.load(dir, undefined, 10);
 		expect(loaded.refused).toBeUndefined();
 		const now = loaded.store;
-		expect(now.file.version).toBe(9);
-		// Version 9: DevHub's bug (!2) is a bug report, separate on its
+		expect(now.file.version).toBe(11);
+		// Version 9: DevHub's bug (!2) is a trouble, separate on its
 		// tracking task.
 		expect(now.escalation(2)).toBeUndefined();
-		const [tracked] = now.bugReports();
+		const [tracked] = now.troubles();
 		expect(tracked).toMatchObject({
 			blocking: false,
 			origin: "devhub",
@@ -1228,7 +1228,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 
-	it("converts a version-8 file once: a row said is told on its first responder's rung, rows and escalations of what is gone are dropped, an open DevHub bug is a bug report, each said", () => {
+	it("converts a version-8 file once: a row said is told on its first responder's rung, rows and escalations of what is gone are dropped, an open DevHub bug is a trouble, each said", () => {
 		const dir = folder();
 		const { store } = TaskStore.load(dir);
 		const open = store.createTask({ title: "open" }, 1);
@@ -1301,7 +1301,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		const loaded = TaskStore.load(dir, undefined, 10);
 		expect(loaded.refused).toBeUndefined();
 		const now = loaded.store;
-		expect(now.file.version).toBe(9);
+		expect(now.file.version).toBe(11);
 		expect(now.standings()).toEqual([
 			{
 				subject,
@@ -1315,7 +1315,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		expect(now.escalation(1)?.kind).toBe("question");
 		expect(now.escalation(2)).toBeUndefined();
 		expect(now.escalation(3)).toBeUndefined();
-		expect(now.bugReports()).toEqual([
+		expect(now.troubles()).toEqual([
 			expect.objectContaining({
 				id: 1,
 				taskId: open.id,
@@ -1326,7 +1326,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		]);
 		expect(now.requireTask(open.id)).not.toHaveProperty("nag");
 		const said = loaded.migrated?.join(" ") ?? "";
-		expect(said).toContain("converted to version 9");
+		expect(said).toContain("converted to version 11");
 		expect(said).toContain(
 			`a ci_failing row (${subject}) said 1 time(s): its member's rung is told.`,
 		);
@@ -1374,7 +1374,7 @@ describe("the closed escalations kept: the last CLOSED_KEPT", () => {
 		// What left is in the archive (#207): asked for, it is what it was.
 		expect(() => store.requireEscalation(closed[0]!)).toThrow(
 			new RegExp(
-				`^!${String(closed[0])} 「不具合 1」 on %\\d+ closed: withdrawn at .+ What is closed is read only: nothing changed`,
+				`^!${String(closed[0])} 「不具合 1」 \\(%\\d+\\): .+ に withdrawn で閉じました。閉じたものは読むだけで、何も変えていません`,
 				"u",
 			),
 		);
@@ -1469,7 +1469,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 			{ gate: gate.id, words: "「Bob」", at: 3 },
 		]);
 		expect(() => store.requireGate(gate.id)).toThrow(
-			/gate=1 「「Bob」」 was deleted as empty: it held nothing/u,
+			/gate=1 「「Bob」」 は空になったので消しました。何も止めていませんでした/u,
 		);
 	});
 
@@ -1553,6 +1553,105 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 	});
 });
 
+// statiolake/project-items#340: a gate's conditions are edited whole
+// (`task gate edit G --until …`), and what is counted from its arming is
+// counted from the edit.
+describe("a gate's conditions, edited", () => {
+	const ITEM = "https://github.com/acme/app/issues/7";
+	const OTHER = "https://github.com/acme/app/issues/8";
+
+	it("replaces them whole and counts from the edit: the expectation, the last check, a new item's reading", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const gate = store.createGate(
+			{
+				conditions: [
+					{ kind: "external", what: "Bob" },
+					{ kind: "changed", item: ITEM },
+				],
+				by: { kind: "party", name: "upstream maintainer" },
+				before: [taskRef(task.id)],
+				expectMs: 3_600_000,
+			},
+			10,
+		);
+		const since = { at: 20, updatedAt: "2026-12-01T00:00:00Z" } as never;
+		store.setChangedSince(gate.id, ITEM, since);
+		store.gateChecked(gate.id, "Slack: まだ", 30);
+		expect(planOf(store.file).expectAt(gate.id)).toBe(10 + 3_600_000);
+		const edited = store.editGate(
+			gate.id,
+			{
+				until: [
+					{ kind: "changed", item: ITEM },
+					{ kind: "changed", item: OTHER },
+				],
+			},
+			1_000,
+		);
+		expect(edited.conditions).toEqual([
+			// The same item keeps what it is compared against.
+			{ kind: "changed", item: ITEM, since },
+			{ kind: "changed", item: OTHER },
+		]);
+		expect(edited.checked).toBeUndefined();
+		expect(edited.by).toEqual({ kind: "party", name: "upstream maintainer" });
+		// Armed again at the edit: --expect 1h counts from it.
+		expect(planOf(store.file).armedAt(gate.id)).toBe(1_000);
+		expect(planOf(store.file).expectAt(gate.id)).toBe(1_000 + 3_600_000);
+		// Kept across a restart.
+		const restarted = TaskStore.inMemory(
+			tasksFromJson(JSON.parse(JSON.stringify(store.file))),
+		);
+		expect(planOf(restarted.file).armedAt(gate.id)).toBe(1_000);
+	});
+
+	it("refuses a clock's gate given more than times without --by, and too many or none", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const gate = store.createGate(
+			{
+				conditions: [{ kind: "time", at: 5_000 }],
+				by: undefined,
+				before: [taskRef(task.id)],
+			},
+			2,
+		);
+		expect(gate.by).toEqual({ kind: "clock" });
+		expect(() =>
+			store.editGate(
+				gate.id,
+				{ until: [{ kind: "external", what: "Bob" }] },
+				3,
+			),
+		).toThrow(/--by clock は時刻だけのゲート用です.*--by/u);
+		const moved = store.editGate(
+			gate.id,
+			{
+				until: [{ kind: "external", what: "Bob" }],
+				by: { kind: "party", name: "Bob" },
+			},
+			3,
+		);
+		expect(moved.by).toEqual({ kind: "party", name: "Bob" });
+		expect(() => store.editGate(gate.id, { until: [] }, 4)).toThrow(
+			/--until <条件>/u,
+		);
+		expect(() =>
+			store.editGate(
+				gate.id,
+				{
+					until: Array.from({ length: 9 }, (_, n) => ({
+						kind: "external" as const,
+						what: String(n),
+					})),
+				},
+				4,
+			),
+		).toThrow(/8 個まで/u);
+	});
+});
+
 describe("one open task per item", () => {
 	const ISSUE = "https://github.com/acme/app/issues/94";
 
@@ -1561,7 +1660,7 @@ describe("one open task per item", () => {
 		const first = store.createTask({ title: "A", issue: ISSUE }, 1);
 		for (const link of [ISSUE, `${ISSUE}#issuecomment-1`, ISSUE.toUpperCase()])
 			expect(() => store.createTask({ title: "B", issue: link }, 2)).toThrow(
-				new RegExp(`is already %${String(first.id)} 「A」's`, "u"),
+				new RegExp(`はもう %${String(first.id)} 「A」 のものです`, "u"),
 			);
 		expect(store.tasks()).toHaveLength(1);
 		// Another Issue, or no Issue, is no duplicate.
@@ -1622,7 +1721,7 @@ describe("the graph edited as one change", () => {
 				},
 				3,
 			),
-		).toThrow(/cycle/u);
+		).toThrow(/循環になります/u);
 		expect(store.file).toBe(before);
 		// The same edge is fine once the one it would cycle with goes.
 		store.editEdges(
@@ -1937,23 +2036,23 @@ describe("the archive: what leaves the tasks file is kept apart, read only (stat
 		expect(again.createTask({ title: "次" }, 300).id).toBe(dropped.id + 1);
 	});
 
-	it("refuses a write that names a closed task with what it was: read only, nothing changed, where its record and log are", () => {
+	it("refuses a write that names a closed task with what it was: read only, nothing changed, where its record is", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "移行" }, 1);
 		store.complete(task.id, "済んだ", 100);
 		expect(() => store.edit(task.id, { title: "x" }, 200)).toThrow(
-			`%${String(task.id)} 「移行」 closed: 完了 at ${new Date(100).toISOString()} (済んだ). What is closed is read only: nothing changed (its record: 'devhub --tell task show ${String(task.id)}'; its log: 'devhub --tell decisions search %${String(task.id)}'). Work that goes on is a new task: 'devhub --tell task new'.`,
+			`%${String(task.id)} 「移行」: ${new Date(100).toISOString()} に 完了 で閉じました (済んだ)。閉じたものは読むだけで、何も変えていません (記録: 'task show ${String(task.id)}')。続きの作業は新しいタスクにしてください: 'task new'。`,
 		);
 		// One that never was is still none.
-		expect(() => store.requireTask(task.id + 1)).toThrow(/there is no %2/u);
+		expect(() => store.requireTask(task.id + 1)).toThrow(/%2 はありません/u);
 	});
 
-	it("keeps a handled bug report let go past the kept ones, and a write naming it is refused with what it was", () => {
+	it("keeps a handled trouble let go past the kept ones, and a write naming it is refused with what it was", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
 		const ids: number[] = [];
-		for (let n = 0; n <= HANDLED_BUG_REPORTS_KEPT; n += 1) {
-			const one = store.raiseBug(
+		for (let n = 0; n <= HANDLED_TROUBLES_KEPT; n += 1) {
+			const one = store.raiseTrouble(
 				{
 					taskId: task.id,
 					blocking: true,
@@ -1963,22 +2062,24 @@ describe("the archive: what leaves the tasks file is kept apart, read only (stat
 				},
 				10 + n,
 			);
-			store.setBug(one.id, (was) => ({
+			store.setTrouble(one.id, (was) => ({
 				...was,
 				handled: { at: 100 + n, how: "close" },
 			}));
 			ids.push(one.id);
 		}
-		expect(store.bugReport(ids[0]!)).toBeUndefined();
-		expect(store.closed("bug", ids[0]!)).toMatchObject({
+		expect(store.trouble(ids[0]!)).toBeUndefined();
+		expect(store.closed("trouble", ids[0]!)).toMatchObject({
 			title: "壊れた 0",
 			handled: "close",
 			at: 100,
 		});
-		expect(() => store.requireBug(ids[0]!)).toThrow(
-			/bug 1 「壊れた 0」 on %1 closed: close at/u,
+		expect(() => store.requireTrouble(ids[0]!)).toThrow(
+			/trouble 1 「壊れた 0」 \(%1\): .* に close で閉じました/u,
 		);
-		expect(() => store.requireBug(999)).toThrow("bug 999 does not exist.");
+		expect(() => store.requireTrouble(999)).toThrow(
+			"trouble 999 はありません。",
+		);
 	});
 
 	it("puts nothing in the archive for a transaction that threw: what left came back", () => {
@@ -1998,6 +2099,38 @@ describe("the archive: what leaves the tasks file is kept apart, read only (stat
 		expect(readArchive(archive.join("")).records.size).toBe(1);
 	});
 
+	it("names a closed bug report of the archive a trouble once, with the tasks file's conversion from version 10", () => {
+		const dir = folder();
+		const { store } = TaskStore.load(dir);
+		store.createTask({ title: "A" }, 1);
+		const raw = JSON.parse(JSON.stringify(store.file)) as Record<
+			string,
+			unknown
+		>;
+		writeFileSync(
+			join(dir, TASKS_FILE),
+			JSON.stringify({ ...raw, version: 10 }),
+		);
+		const bug = {
+			kind: "bug",
+			id: 4,
+			taskId: 1,
+			title: "CI が長い",
+			at: 3,
+			handled: "close",
+			record: {},
+		};
+		writeFileSync(join(dir, ARCHIVE_FILE), `${JSON.stringify(bug)}\n`);
+		const loaded = TaskStore.load(dir);
+		expect(loaded.migrated?.join(" ")).toContain("converted to version 11");
+		expect(
+			JSON.parse(readFileSync(join(dir, ARCHIVE_FILE), "utf8").trim()),
+		).toEqual({ ...bug, kind: "trouble" });
+		expect(loaded.store.closed("trouble", 4)).toMatchObject({
+			title: "CI が長い",
+		});
+	});
+
 	it("counts the lines that do not read, and says so where a lookup finds nothing", () => {
 		const dir = folder({ [ARCHIVE_FILE]: "not json\n" });
 		const { store } = TaskStore.load(dir);
@@ -2009,7 +2142,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only (stat
 		const again = TaskStore.load(dir).store;
 		expect(again.closed("task", task.id)).toBeUndefined();
 		expect(() => again.requireTask(task.id)).toThrow(
-			/is finished \(done, or dropped\) and not in the archive \(1 line\(s\) of the archive do not read\)/u,
+			/は終わっていて \(完了か破棄\)、アーカイブにありません \(アーカイブの 1 行が読めません\)/u,
 		);
 	});
 });

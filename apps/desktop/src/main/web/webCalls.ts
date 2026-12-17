@@ -58,8 +58,9 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	continueAgent: CHANNELS.continueAgent,
 	attachContainer: CHANNELS.attachContainer,
 	answerEscalation: CHANNELS.answerEscalation,
-	handleBugReport: CHANNELS.handleBugReport,
+	handleTrouble: CHANNELS.handleTrouble,
 	sendOrchestratorRequest: CHANNELS.sendOrchestratorRequest,
+	saveOrchestratorMemory: CHANNELS.saveOrchestratorMemory,
 	sendOrchestratorInstruction: CHANNELS.sendOrchestratorInstruction,
 	setAgentDirect: CHANNELS.setAgentDirect,
 	endDirectTalk: CHANNELS.endDirectTalk,
@@ -85,6 +86,7 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	resolveEscalationPaths: CHANNELS.resolveEscalationPaths,
 	readEscalationEmbed: CHANNELS.readEscalationEmbed,
 	escalationEmbedSignature: CHANNELS.escalationEmbedSignature,
+	resolveItemKinds: CHANNELS.resolveItemKinds,
 };
 
 /**

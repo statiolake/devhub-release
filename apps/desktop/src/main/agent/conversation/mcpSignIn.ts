@@ -210,8 +210,8 @@ export class McpSignInRun {
 		if (failures.length === 0 && exitCode !== 0) {
 			failures.push(
 				this.#cancelled
-					? "The sign-in was cancelled."
-					: `\`${plan.program} mcp login ${plan.server}\` ended ${exitCode === undefined ? "without an exit code" : `with exit code ${String(exitCode)}`}.`,
+					? "サインインは取り消されました。"
+					: `\`${plan.program} mcp login ${plan.server}\` が${exitCode === undefined ? "終了コードなしで" : `終了コード ${String(exitCode)} で`}終了しました。`,
 			);
 		}
 		if (failures.length > 0) {
@@ -223,7 +223,7 @@ export class McpSignInRun {
 		} catch (failure: unknown) {
 			this.#show({
 				phase: "succeeded",
-				failure: `Signed in, but the server could not be reconnected: ${failureText(failure)}`,
+				failure: `サインインしましたが、サーバーに再接続できませんでした: ${failureText(failure)}`,
 			});
 			return this.#state;
 		}

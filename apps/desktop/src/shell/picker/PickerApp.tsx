@@ -40,6 +40,7 @@ import { NotificationHistory } from "./NotificationHistory";
 import { ThemePicker } from "./ThemePicker";
 import { VoiceConsentPicker } from "../voice/VoiceConsent";
 import { TrustReview } from "./TrustReview";
+import { CookieImport } from "./CookieImport";
 
 /**
  * The pickers the resume key reopens, and how each is opened: the lists a
@@ -264,6 +265,20 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
           onTrust={(checked) => {
             // Main closes the sheet once it has the answer.
             void shellBridge().answerTrust(request.review.batchId, checked);
+          }}
+          onCancel={() => {
+            close(id);
+          }}
+        />
+      );
+    case "cookie-import":
+      return (
+        <CookieImport
+          source={request.source}
+          sites={request.sites}
+          onImport={(sites) => {
+            // Main closes the sheet once it has the answer.
+            void shellBridge().answerCookieImport(request.importId, sites);
           }}
           onCancel={() => {
             close(id);

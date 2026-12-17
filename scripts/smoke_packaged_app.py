@@ -809,9 +809,9 @@ def run_and_probe(
 		print(f"    devhub smoke opened it: {opened.stdout.strip()}")
 		# A file of that Workspace, which has no Agent: its Editor is one of
 		# the Workspace's panes — never refused for want of an Agent. The
-		# CLI says where it opened (`appController.ts`, "in its Editor").
+		# CLI says where it opened (`appController.ts`, 「…のワークスペースのエディタで開きました」).
 		edited = run_cli(cli, socket_path, ["smoke/smoke.txt"], state, max(started + timeout - time.monotonic(), 10.0))
-		if edited.returncode != 0 or "in its Editor" not in edited.stdout:
+		if edited.returncode != 0 or "のワークスペースのエディタで開きました" not in edited.stdout:
 			print(f"    devhub smoke/smoke.txt ({edited.returncode}): {edited.stdout.strip()} {edited.stderr.strip()}", file=sys.stderr)
 			print(log_tail(log_path), file=sys.stderr)
 			return 1

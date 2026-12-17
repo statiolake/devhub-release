@@ -161,7 +161,10 @@ describe("lexing", () => {
 
   it("refuses an unclosed quote or bracket where it starts", () => {
     expect(lex("a 'b")).toMatchObject({ at: 2 });
-    expect(lex('a {"b": 1')).toMatchObject({ error: "{ is not closed", at: 2 });
+    expect(lex('a {"b": 1')).toMatchObject({
+      error: "{ が閉じていません",
+      at: 2,
+    });
     expect(lex("a {b}")).toMatchObject({ at: 2 });
   });
 });
@@ -196,31 +199,31 @@ describe("resolution against the signatures", () => {
 
   it("never reads a quoted string as anything but a string", () => {
     expect(refused(`set editor.tabWidth "4"`).message).toBe(
-      'value: the string "4" is not a whole number from 1',
+      'value: 文字列 "4" は 1 以上の整数ではありません',
     );
   });
 
   it("refuses with the nearest signature's error, naming the argument, what it wanted, and where", () => {
     expect(refused("set editor.lineEnding cr")).toMatchObject({
-      message: 'value: "cr" is not "lf" | "crlf"',
+      message: 'value: "cr" は "lf"、"crlf" のいずれかではありません',
       at: 22,
     });
     expect(refused("set editor.tabWidth 0").message).toBe(
-      "value: 0 is not a whole number from 1",
+      "value: 0 は 1 以上の整数ではありません",
     );
     expect(refused('set editor.font {"family": 1}').message).toBe(
-      "value: family: 1 is not a string",
+      "value: family: 1 は文字列ではありません",
     );
     expect(refused('set editor.font {"famly": "x"}').message).toMatch(
-      /it has no key "famly"/u,
+      /キー "famly" はありません/u,
     );
     expect(refused("set editor.wrap 3").message).toBe(
-      "value: 3 is not true or false",
+      "value: 3 は true か false ではありません",
     );
     // Every signature failed at the same place: what each wanted, together.
     expect(refused("set nothing.here 1")).toMatchObject({
       message:
-        'key: nothing.here is not "editor.wrap", "editor.tabWidth", "editor.lineEnding", "editor.rulers" or 1 more',
+        'key: nothing.here は "editor.wrap"、"editor.tabWidth"、"editor.lineEnding"、"editor.rulers" ほか 1 個のいずれでもありません',
       at: 4,
     });
   });
@@ -228,11 +231,13 @@ describe("resolution against the signatures", () => {
   it("lets any argument discriminate, and refuses a line two signatures take", () => {
     expect(ran("go here x").arguments).toEqual({ where: "here", thing: "x" });
     // A word is a number and a string alike; a quoted one only a string.
-    expect(refused("go here 5").message).toMatch(/^ambiguous/u);
+    expect(refused("go here 5").message).toMatch(/^どの形か決まりません/u);
     expect(ran('go here "5"').arguments).toEqual({ where: "here", thing: "5" });
     const ambiguous = refused("go here top").message;
-    expect(ambiguous).toMatch(/^ambiguous: the line fits 2 forms of go/u);
-    expect(ambiguous).toMatch(/<mark: "top" \| "end">/u);
+    expect(ambiguous).toMatch(
+      /^どの形か決まりません: この行は go の 2 通りの形に当てはまります/u,
+    );
+    expect(ambiguous).toMatch(/<mark: "top"、"end" のいずれか>/u);
   });
 
   it("reads flags anywhere, --name=value and --name value alike; -- ends them", () => {
@@ -249,20 +254,22 @@ describe("resolution against the signatures", () => {
   });
 
   it("refuses an unknown command, an unknown flag, a missing or extra argument", () => {
-    expect(refused("teleport now").message).toBe("teleport is no command");
+    expect(refused("teleport now").message).toBe(
+      "teleport というコマンドはありません",
+    );
     expect(refused("workspace.open --fast a")).toMatchObject({
       message:
-        "workspace.open has no flag --fast here (it has --force, --mode, --depth)",
+        "workspace.open に --fast というフラグはありません (あるのは --force, --mode, --depth)",
       at: 15,
     });
     expect(refused("workspace.open --force=yes a").message).toBe(
-      "--force takes no value",
+      "--force は値を取りません",
     );
     expect(refused("workspace.open").message).toBe(
-      "workspace.open needs name (a string (workspace))",
+      "workspace.open の name（ワークスペース名）を指定してください",
     );
     expect(refused("show_page:statiolake/review-relay x").message).toMatch(
-      /one too many/u,
+      /x は多すぎます/u,
     );
     expect(ran("show_page:statiolake/review-relay").command).toBe(PAGE);
   });
@@ -285,7 +292,7 @@ describe("a command that interprets its own line", () => {
   });
 
   it("refuses a range on a command that takes none", () => {
-    expect(refused("%w").message).toBe("write takes no range");
+    expect(refused("%w").message).toBe("write は範囲を取りません");
   });
 
   it("reads a range by Vim's addresses", () => {
@@ -322,13 +329,13 @@ describe("help", () => {
     expect(helpText(OPEN)).toBe(
       [
         "Open a Workspace",
-        ':workspace.open <name: a string (workspace)> [<tags: a string>…] [--force] [--mode=<"full" | "saving">] [--depth=<a whole number>]',
+        ':workspace.open <name: ワークスペース名> [<tags: 文字列>…] [--force] [--mode=<"full"、"saving" のいずれか>] [--depth=<整数>]',
         "    --force, -f: Even if it is open",
         "    name: Which",
       ].join("\n"),
     );
     expect(helpText(SET).split("\n")).toContain(
-      ':set editor.lineEnding [<value: "lf" | "crlf">] [--persist]',
+      ':set editor.lineEnding [<value: "lf"、"crlf" のいずれか>] [--persist]',
     );
   });
 });

@@ -87,8 +87,9 @@ describe("installing the devhub launcher", () => {
 			candidates: [missingSystemDirectory, fallback],
 		});
 		expect(result.launcherPath).toBe(join(fallback, "devhub"));
-		expect(result.message).toContain("does not use sudo");
-		expect(result.message).not.toContain("sudo ");
+		expect(result.message).toContain("DevHub は sudo を使いません");
+		// No command run with sudo is suggested.
+		expect(result.message).not.toMatch(/sudo [a-z]/u);
 	});
 
 	it("names what to add to PATH when the directory it used is not on it", () => {
@@ -111,7 +112,7 @@ describe("installing the devhub launcher", () => {
 	it("refuses rather than reporting a success it did not achieve", () => {
 		expect(() =>
 			installLauncher({ ...request, candidates: ["/definitely-not-writable"] }),
-		).toThrow(/would take the launcher/);
+		).toThrow(/ランチャーを置けるディレクトリがありません/);
 	});
 
 	it("quotes every path it bakes in, so a space cannot split a word", () => {

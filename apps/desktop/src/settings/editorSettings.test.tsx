@@ -77,7 +77,7 @@ describe("the Editor's settings on the Settings window", () => {
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(harness.saves).toEqual([]);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "tab_width: 0 is not a whole number from 1",
+      "tab_width: 0 は 1 以上の整数ではありません",
     );
   });
 });

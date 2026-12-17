@@ -51,21 +51,21 @@ describe("the worlds an Agent may reach", () => {
 		).toBe("keep");
 		expect(
 			worlds.refuse("Runtime.evaluate", { expression: "1", contextId: 9 }, ""),
-		).toMatch(/not offered/u);
+		).toMatch(/には使えない/u);
 		expect(
 			worlds.refuse(
 				"Page.createIsolatedWorld",
 				{ frameId: FRAME, worldName: DEVHUB_WORLD },
 				"",
 			),
-		).toMatch(/not offered/u);
+		).toMatch(/には使えない/u);
 		expect(
 			worlds.refuse(
 				"Page.addScriptToEvaluateOnNewDocument",
 				{ source: "1", worldName: DEVHUB_WORLD },
 				"",
 			),
-		).toMatch(/not offered/u);
+		).toMatch(/には使えない/u);
 	});
 
 	it("tells the page's main world and a worker's, and keeps Electron's isolated world", () => {
@@ -151,7 +151,9 @@ describe("the worlds an Agent may reach", () => {
 			["Runtime.getProperties", { objectId: "not-a-v8-id" }],
 		];
 		for (const [method, params] of refused) {
-			expect(worlds.refuse(method, params, ""), method).toMatch(/not offered/u);
+			expect(worlds.refuse(method, params, ""), method).toMatch(
+				/には使えない/u,
+			);
 		}
 	});
 
@@ -231,7 +233,9 @@ describe("the worlds an Agent may reach", () => {
 				{ url: "electron/js2c/sandbox_bundle", lineNumber: 1 },
 			],
 		] as const) {
-			expect(worlds.refuse(method, params, ""), method).toMatch(/not offered/u);
+			expect(worlds.refuse(method, params, ""), method).toMatch(
+				/には使えない/u,
+			);
 		}
 		expect(
 			worlds.event(

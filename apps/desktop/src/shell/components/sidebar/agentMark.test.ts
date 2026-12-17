@@ -1,13 +1,13 @@
 /**
  * An Agent's mark in the Sidebar: its own status, or, from the same fact
- * the Orchestrator's node reads (`bugStopped`), its task's stop on a bug
+ * the Orchestrator's node reads (`troubleStopped`), its task's stop on a trouble
  * report.
  */
 
 import { describe, expect, it } from "vitest";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../../ipc/contract";
 import { taskWire } from "../../agents/taskFixture";
-import { BUG_STOPPED_WORD } from "../StatusMark";
+import { TROUBLE_STOPPED_WORD } from "../StatusMark";
 import { agentTooltipFacts } from "./rowDescription";
 import { agentMark } from "./status";
 
@@ -29,7 +29,7 @@ function board(
     [list]: [
       taskWire({
         id: 7,
-        ...(blocking === undefined ? {} : { bugReports: [report(blocking)] }),
+        ...(blocking === undefined ? {} : { troubles: [report(blocking)] }),
       }),
     ],
     agentStates: {
@@ -43,11 +43,11 @@ const agent = (id: string) =>
   ({ id, status: "working", unread: undefined }) as const;
 
 describe("an Agent's mark in the Sidebar", () => {
-  it("is its task's stop when an open blocking bug report stands on its task, in whatever list the board has it", () => {
+  it("is its task's stop when an open blocking trouble stands on its task, in whatever list the board has it", () => {
     for (const list of ["inProgress", "waiting", "answer"] as const)
       expect(agentMark(agent("a"), board(true, list))).toEqual({
         status: "failed",
-        word: BUG_STOPPED_WORD,
+        word: TROUBLE_STOPPED_WORD,
       });
   });
 
@@ -67,9 +67,9 @@ describe("an Agent's mark in the Sidebar", () => {
     } as unknown as Parameters<typeof agentTooltipFacts>[0];
     expect(
       agentTooltipFacts(row, undefined, undefined, true).map((one) => one.text),
-    ).toContain(BUG_STOPPED_WORD);
+    ).toContain(TROUBLE_STOPPED_WORD);
     expect(agentTooltipFacts(row).map((one) => one.text)).not.toContain(
-      BUG_STOPPED_WORD,
+      TROUBLE_STOPPED_WORD,
     );
   });
 });

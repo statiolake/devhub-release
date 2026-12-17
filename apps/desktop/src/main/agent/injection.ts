@@ -204,7 +204,7 @@ export interface InjectionRecord {
 
 export const INJECTION_RECORDS: AgentRecordsKind<readonly InjectionRecord[]> = {
 	key: "injections",
-	lost: "what DevHub had queued to say to Agents is gone (its words are in the moved file)",
+	lost: "DevHub がエージェントに伝えるために並べていた内容は消えました (本文は移したファイルにあります)",
 	decode: (value, agentId) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the queue of ${agentId} is not a list`);

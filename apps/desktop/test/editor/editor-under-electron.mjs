@@ -2339,7 +2339,7 @@ async function main() {
     await until("bare.txt", async () => (await value()) === "a\nb");
     assert.equal(await probe(`ex("set editor.end_of_line")`), undefined);
     await until("noeol", async () =>
-      /^editor\.end_of_line = false \(this buffer\)$/u.test(
+      /^editor\.end_of_line = false（このバッファ）$/u.test(
         (await message()) ?? "",
       ),
     );
@@ -3197,7 +3197,7 @@ async function main() {
       const [path, lineNumber] = list[1].split(":");
       await key("Enter");
       await until(
-        "the match opened in the window it was sent from",
+        "the match opened in the Editor window last used",
         async () => {
           const w = await probe("where()");
           return (
@@ -3205,10 +3205,12 @@ async function main() {
           );
         },
       );
+      // In the Editor window last used, as Vim's quickfix: it switches its
+      // buffer; the list is never replaced, and no window is made.
       assert.equal((await probe("session()")).windows, windows + 1);
       assert.notEqual(origin, undefined);
-      // Again, the window showing the file already: its cursor goes to the
-      // match all the same, and the open is a jump (CTRL-O comes back).
+      // Again, the same window: its cursor goes to the match all the same,
+      // and the open is a jump (CTRL-O comes back).
       await key("g");
       await key("g");
       assert.deepEqual((await probe("where()")).cursor, [1, 1]);
@@ -3242,6 +3244,11 @@ async function main() {
     const focusedEditor = () => probe("currentFocused()");
     await probe(`treeRoot(${JSON.stringify(root)})`);
     assert.equal((await tree()).open, false);
+    // The windows earlier tests left (a page in a pane is never replaced,
+    // so they leave more than one): the tree's place comes and goes beside them.
+    const placesBefore = await page(
+      `document.querySelectorAll(".editor-test-place").length`,
+    );
     await workspaceTree.toggleFileTree();
     await until(
       "the tree listed",
@@ -3261,7 +3268,8 @@ async function main() {
     assert.ok(t.width >= 120, "the tree is as wide as its place");
     assert.ok(Math.abs(files.width - t.width) <= 1);
     assert.ok(text.x >= files.x + files.width);
-    // l opens the folder, j l on the file opens it in the current window.
+    // l opens the folder, j l on the file opens it in the Editor window last
+    // used, which shows it (its own buffer switch, as :e: no new window).
     await key("l");
     await until("src listed", async () => (await tree()).rows.length === 4);
     assert.deepEqual((await tree()).rows, [
@@ -3342,12 +3350,13 @@ async function main() {
     );
     assert.equal(existsSync(join(root, "README.md")), false);
     assert.equal((await tree()).cursor, join(root, ".env"));
-    // q closes its window, its place with it; the keys are the window's again.
+    // q closes its window, its place with it; the keys are the window's again,
+    // and the file opened made no place of its own.
     await key("q");
     await until("the tree closed", async () => !(await tree()).open);
     assert.equal(
       await page(`document.querySelectorAll(".editor-test-place").length`),
-      1,
+      placesBefore,
     );
     assert.equal(await focusedEditor(), true);
     assert.equal(await probe("outsideChanges()"), 0);
@@ -3510,12 +3519,12 @@ async function main() {
     await probe(`ex("set editor.line_ending")`);
     assert.equal(
       await probe("message()"),
-      'editor.line_ending = "unix" (this buffer)',
+      'editor.line_ending = "unix"（このバッファ）',
     );
     await probe(`ex("set editor.line_ending dos")`);
     assert.equal(
       await probe("message()"),
-      "E: editor.line_ending is the file's own, kept as it was read: it is shown, not set",
+      "E: editor.line_ending はファイルから読んだままの値で、表示するだけです。設定はできません",
     );
     while ((await probe("session()")).tabs > before.tabs)
       await probe(`ex("q!")`);
@@ -3530,25 +3539,25 @@ async function main() {
       return (await probe("message()")) === expected;
     };
     await probe("tabNew()");
-    assert.ok(await said("editor.tab_width = 4 (the default)"));
+    assert.ok(await said("editor.tab_width = 4（デフォルト）"));
     // The run's value goes through main and comes back to every Editor.
     await probe(`ex("setglobal editor.tab_width 6")`);
     await until("the run's value", () =>
-      said("editor.tab_width = 6 (set for this run)"),
+      said("editor.tab_width = 6（この実行のあいだ）"),
     );
     await probe(`ex("setbuffer editor.tab_width 3")`);
-    assert.ok(await said("editor.tab_width = 3 (this buffer)"));
+    assert.ok(await said("editor.tab_width = 3（このバッファ）"));
     // Another buffer has the run's.
     await probe(`ex("vnew")`);
-    assert.ok(await said("editor.tab_width = 6 (set for this run)"));
+    assert.ok(await said("editor.tab_width = 6（この実行のあいだ）"));
     await probe(`ex("q!")`);
-    assert.ok(await said("editor.tab_width = 3 (this buffer)"));
+    assert.ok(await said("editor.tab_width = 3（このバッファ）"));
     // --unset drops the buffer's: the run's shows through.
     await probe(`ex("setbuffer editor.tab_width --unset")`);
-    assert.ok(await said("editor.tab_width = 6 (set for this run)"));
+    assert.ok(await said("editor.tab_width = 6（この実行のあいだ）"));
     await probe(`ex("setglobal editor.tab_width --unset")`);
     await until("the default again", () =>
-      said("editor.tab_width = 4 (the default)"),
+      said("editor.tab_width = 4（デフォルト）"),
     );
     while ((await probe("session()")).tabs > before.tabs)
       await probe(`ex("q!")`);
@@ -4503,10 +4512,10 @@ async function main() {
     assert.match(lines[4], /^untrusted-ls +.* +failed .*is not trusted/u);
     assert.match(
       lines[5],
-      /^pyright +.* +none .*it is not for go \(it takes python\)/u,
+      /^pyright +.* +none .*go 用ではありません \(対応: python\)/u,
     );
     assert.deepEqual(lines.slice(-2), [
-      "Problems:",
+      "問題:",
       `  machine+toolchain: ${refusal}`,
     ]);
     // Live: the host says gopls runs now, and the file is accepted again.
@@ -4541,7 +4550,7 @@ async function main() {
       ),
     );
     lines = (await info()).value.split("\n");
-    assert.ok(!lines.includes("Problems:"));
+    assert.ok(!lines.includes("問題:"));
     assert.deepEqual(await here(), before.where);
     // The item: gopls serving now, still one item whose icon is the
     // worst state's (missing-ls failed).
@@ -4621,12 +4630,12 @@ async function main() {
       ),
     );
     await probe(`ex("set fake.enabled")`);
-    assert.equal(await probe("message()"), "fake.enabled = true (the default)");
+    assert.equal(await probe("message()"), "fake.enabled = true（デフォルト）");
     // Off for Rust, this run: the host is told, the status bar says it.
     await probe(`ex("setlanguage fake.enabled false")`);
     assert.equal(
       await probe("message()"),
-      "fake.enabled = false (rust, set for this run)",
+      "fake.enabled = false（rust、この実行のあいだ）",
     );
     // Main is told by a message, which comes when it comes.
     await until(
@@ -4658,7 +4667,7 @@ async function main() {
     await probe(`ex("set fake.enabled")`);
     assert.equal(
       await probe("message()"),
-      "fake.enabled = false (rust, set for this run)",
+      "fake.enabled = false（rust、この実行のあいだ）",
     );
     await probe(`ex("setlanguage fake.enabled --unset")`);
     await until(
@@ -4677,7 +4686,7 @@ async function main() {
     await probe(`ex("set fake.enabled")`);
     assert.equal(
       await probe("message()"),
-      "fake.enabled = false (rust, editor-settings.toml)",
+      "fake.enabled = false（rust、editor-settings.toml）",
     );
     assert.equal(
       fakeHost.log.filter((line) => line === `open ${file} rust`).length,
@@ -5350,9 +5359,15 @@ async function main() {
     await caretsLookRight("pane focus next");
     await pane("focus", "back");
     await caretsLookRight("pane focus back");
-    await assert.rejects(pane("go", "down"), /no pane is down/u);
+    await assert.rejects(
+      pane("go", "down"),
+      /フォーカスのあるペーンの下にペーンはありません/u,
+    );
     await caretsLookRight("pane go down (no pane below)");
-    await assert.rejects(pane("go", "up"), /no pane is up/u);
+    await assert.rejects(
+      pane("go", "up"),
+      /フォーカスのあるペーンの上にペーンはありません/u,
+    );
     await caretsLookRight("pane go up (no pane above)");
     // a click into the other window
     const other = (await probe("windows()")).find((w) => !w.current);
@@ -6095,13 +6110,13 @@ async function main() {
           };
         })()`);
       await until("the details panel shows the description", async () =>
-        /severity/iu.test((await drawn())?.details ?? ""),
+        /重大度/u.test((await drawn())?.details ?? ""),
       );
       const shown = await drawn();
       // The rows are code: the Editor's font (this page's is monospace).
       assert.match(shown.rowFont, /monospace/u, JSON.stringify(shown));
       // The long description is the panel's, not the row's.
-      assert.doesNotMatch(shown.rowText, /severity/iu, JSON.stringify(shown));
+      assert.doesNotMatch(shown.rowText, /重大度/u, JSON.stringify(shown));
       // Beside the menu: on its right where the panel fits there (Monaco's
       // panel is 330 wide), else on its left, and only where neither side
       // has room, above or below it.
@@ -6124,8 +6139,8 @@ async function main() {
       assertDetailsFit(fit);
       assert.equal(fit.signature, "editor.diagnostics.signs", fit.text);
       assert.match(fit.signatureFont, /monospace/u);
-      assert.match(fit.text, /type: /u);
-      assert.match(fit.text, /default: /u);
+      assert.match(fit.text, /型: /u);
+      assert.match(fit.text, /デフォルト: /u);
       await key("c", ["control"]);
       await until(
         "the line closed",
@@ -6305,7 +6320,7 @@ async function main() {
       })()`);
     try {
       // The first item selected as the menu opens (editor.completion.preselect),
-      // so <C-y> takes it; editor.completion.documentation (the default): the
+      // so <C-y> takes it; editor.completion.documentation（デフォルト）: the
       // focused item's docs, resolved.
       await probe(`ex("set editor.completion.preselect true")`);
       await key("i");
@@ -7184,15 +7199,24 @@ async function main() {
       },
       outline,
     );
-    // Let go over the right window: it takes the first file and the keys;
-    // the left window shows what it showed.
+    // Let go over the right window: it shows the first file (an Editor
+    // window switches its buffer, as `:e`) and takes the keys; the left one
+    // shows what it showed, and no window is made.
     await drag("drop", centreOf(right), files);
     await showing(
       "c.ts in the right window",
       async () => {
-        const [l, r] = byX(await probe("windows()"));
+        const all = byX(await probe("windows()"));
+        const [l, r] = all;
         // The final line end is the file's 'eol', not the model's text.
-        return r.current && r.value === "const c = 1;" && !l.current;
+        return (
+          all.length === 2 &&
+          r.current &&
+          r.value === "const c = 1;" &&
+          !l.current &&
+          l.window === left.window &&
+          r.window === right.window
+        );
       },
       async () => ({
         windows: await probe("windows()"),

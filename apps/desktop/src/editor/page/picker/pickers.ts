@@ -25,8 +25,8 @@
  * the old rows stay until the new search answers. `<CR>` opens at the
  * match. `<D-l>` sends the query as a whole grep to a result list: a
  * read-only buffer of `rg --vimgrep` lines in a split below, in which
- * `<CR>` opens the line's match in the window the list was sent from
- * (`resultKey`). The quickfix list itself is later.
+ * `<CR>` opens the line's match in the Editor window last used, as Vim's
+ * quickfix (`resultKey`). The quickfix list itself is later.
  */
 
 import { pickerClosed } from "../../../shell/picker/resume";
@@ -41,7 +41,6 @@ import type { Key } from "../../core/types";
 import { symbolItems } from "./symbols";
 import { addList, editBuffer } from "../../session/buffers";
 import {
-  andThen,
   bufferName,
   currentBuffer,
   currentWindow,
@@ -53,7 +52,8 @@ import {
   type WindowId,
 } from "../../session/model";
 import { openPath } from "../../session/open";
-import { goToWindow, splitWindow, type Side } from "../../session/windows";
+import { openOutside } from "../openOutside";
+import { splitWindow, type Side } from "../../session/windows";
 import type { EditorController } from "../controller";
 import {
   itemKey,
@@ -474,7 +474,6 @@ export class Pickers {
     const added = addList(s, {
       title: `Grep: ${query.pattern}${glob}`,
       text: resultListText(matches),
-      from,
     });
     const step = splitWindow(added.session, {
       side: "below",
@@ -495,8 +494,12 @@ export class Pickers {
 
   /**
    * A key in a window: `<CR>` in normal mode on a line of a result list
-   * opens its match in the window the list was sent from (or, when that
-   * one went, in a split above the list). True when it was taken.
+   * shows its match as Vim's quickfix does, in the Editor window last used
+   * (`openOutside`), which switches its buffer — a jump there, `CTRL-O`
+   * comes back — even when another window shows that file (`switchbuf`'s
+   * `uselast`); the list itself is never replaced. With no Editor window
+   * in the tab, the window that shows the file, else a new one above the
+   * list. True when it was taken.
    */
   resultKey(key: Key): boolean {
     if (key !== "<CR>" || !this.editorIdle()) return false;
@@ -504,23 +507,17 @@ export class Pickers {
     const win = currentWindow(s);
     const list = s.buffers.get(win.buffer)?.list;
     if (list === undefined) return false;
-    const from = list.from;
     const m = this.controller.current();
     const cursors = m.engine.cursors;
     const head = cursors.cursors[cursors.primary].head;
     const target = resultLine(m.model.getLineContent(head.lineNumber));
     if (target === undefined) return false;
-    const at = { lineNumber: target.line, column: target.column };
-    const into = from !== undefined && s.windows.has(from) ? from : undefined;
-    const step =
-      into !== undefined
-        ? andThen(
-            openPath(s, { path: target.path, window: into, at }),
-            (next) => goToWindow(next, into),
-          )
-        : openPath(s, { path: target.path, split: "below", at });
-    // The jump is the window's the match opens in: `CTRL-O` there comes back.
-    if (!isFailed(step)) this.controller.markJump(into ?? win.id);
+    const step = openOutside(this.controller, {
+      path: target.path,
+      at: { lineNumber: target.line, column: target.column },
+      beside: win.id,
+      side: "above",
+    });
     this.controller.apply(step);
     if (step.error !== undefined) this.controller.stepFailed(step.error);
     return true;

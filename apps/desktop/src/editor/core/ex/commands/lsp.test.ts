@@ -141,7 +141,7 @@ describe(":lsp", () => {
       "gopls    machine+toolchain  settings  none   -     -    -          -         root_required: none of go.work, go.mod is in /w/x or a folder above it",
       "pyright  machine+toolchain  settings  none   -     -    -          -         it is not for go (it takes python)",
       "",
-      "Problems:",
+      "問題:",
       "  machine+toolchain: settings.toml: refused",
     ]);
     // Nothing but what keeps servers away is still said, never "none configured".

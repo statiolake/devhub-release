@@ -59,8 +59,7 @@ export function writeSettings(paths, mode) {
       'id = "fake"\n' +
       'display_name = "Fake"\n' +
       'kind = "claude"\n' +
-      `command = ${JSON.stringify(join(here, "fake-claude.mjs"))}\n` +
-      'presentation = "gui"\n',
+      `command = ${JSON.stringify(join(here, "fake-claude.mjs"))}\n`,
   );
 }
 

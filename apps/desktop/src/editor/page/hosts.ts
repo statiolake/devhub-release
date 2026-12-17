@@ -654,7 +654,7 @@ export class PageHosts {
         (connection.servers ?? []).some((one) => one.name === server),
     );
     if (server !== null && hosts.length === 0)
-      throw new Error(`no language server is named ${server} here`);
+      throw new Error(`ここに ${server} という言語サーバーはありません`);
     return hosts;
   }
 
@@ -783,7 +783,7 @@ export class PageHosts {
     for (const connection of this.#ordered()) {
       const host = connection.key;
       if (connection.servers === undefined) {
-        problems.push(`${host}: it has not said its servers yet`);
+        problems.push(`${host}: 言語サーバーをまだ知らせていません`);
         continue;
       }
       for (const one of connection.problems) problems.push(`${host}: ${one}`);
@@ -798,7 +798,7 @@ export class PageHosts {
           rows.push({
             ...row,
             state: "none",
-            reason: `it is not for ${language} (it takes ${server.languages.join(", ")})`,
+            reason: `${language} 用ではありません (対応: ${server.languages.join(", ")})`,
             forLanguage: false,
           });
           continue;
@@ -831,25 +831,25 @@ export class PageHosts {
     if (tracked === undefined)
       return {
         state: "none",
-        reason: "this buffer is not given to the language servers",
+        reason: "このバッファは言語サーバーに渡していません",
       };
     if (!this.#wants(connection, tracked.doc))
       return {
         state: "none",
-        reason: `the file is in the container: only the toolchain host's servers can read it`,
+        reason: `ファイルがコンテナの中にあるため、読めるのはツールチェーンのホストの言語サーバーだけです`,
       };
     // Where its gate is set off, which the host does not know.
     const off = offOf(tracked.doc, server);
     if (off !== undefined)
       return {
         state: "off",
-        reason: `${server.enabledBy ?? "its setting"} is false (${off})`,
+        reason: `${server.enabledBy ?? "その設定"} が false です（${off}）`,
       };
     const standing = connection.standings.get(doc)?.get(server.name);
     if (standing === undefined)
       return {
         state: "none",
-        reason: "being sent to its host",
+        reason: "ホストに送っているところです",
       };
     const work = [...(connection.progress.get(server.name)?.values() ?? [])].at(
       -1,
@@ -1206,10 +1206,10 @@ const SERVER_STATE_WORDS: Readonly<Record<LspServerRow["state"], string>> = {
 const HOST_STATE_WORDS: Readonly<
   Record<ExtensionHostStateWire["state"], string>
 > = {
-  starting: "the host is starting: its servers are not known yet",
-  running: "the host is running, but not connected to this page yet",
-  disconnected: "the host is disconnected: the next request starts it again",
-  down: "the host is down",
+  starting: "ホストを起動しています。言語サーバーはまだわかりません",
+  running: "ホストは動いていますが、このページにはまだつながっていません",
+  disconnected: "ホストとの接続が切れています。次の要求で起動し直します",
+  down: "ホストは止まっています",
 };
 
 /** Where a server's gate is off for the document; `undefined`: it is on. */

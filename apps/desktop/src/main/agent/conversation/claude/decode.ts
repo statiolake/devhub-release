@@ -1701,7 +1701,7 @@ function decodeAdvisorResult(
 		case "advisor_redacted_result":
 			return answered({
 				kind: "text",
-				text: "The advisor reviewed the conversation. Its advice is encrypted, for the model only.",
+				text: "アドバイザーが会話を確認しました。助言は暗号化されていて、モデルだけが読めます。",
 			});
 		case "advisor_tool_result_error":
 			return answered(

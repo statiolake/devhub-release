@@ -34,7 +34,7 @@ describe("devhub --tell's words, as the app reads them", () => {
 		).toEqual({
 			kind: "invalid",
 			message:
-				"--allow and --deny are not options: a permission prompt is answered by its choice's number (--option <n>, as agent requests numbers them), and only by the leader passing on the person's answer.",
+				"--allow と --deny はオプションではありません。許可の確認には選択肢の番号 (--option <n>、agent requests の番号) で答え、答えるのはマスターの答えを渡すリーダーだけです。",
 		});
 	});
 
@@ -268,8 +268,8 @@ describe("agent resume text from stdin", () => {
 describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 	// One case per verb and text flag: the words, and where the text lands.
 	const cases: readonly (readonly [readonly string[], string])[] = [
-		[["bug", "new", "Wrong pane", "--body", "-"], "body"],
-		[["bug", "separate", "3", "--reason", "-"], "reason"],
+		[["trouble", "new", "Wrong pane", "--body", "-", "--no-task"], "body"],
+		[["trouble", "separate", "3", "--reason", "-"], "reason"],
 		[["escalation", "edit", "4", "--body", "-"], "body"],
 		[["escalation", "reraise", "4", "--body", "-"], "body"],
 		[["escalation", "withdraw", "4", "--note", "-"], "note"],
@@ -303,7 +303,7 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 	it("refuses an empty pipe loudly rather than sending an empty text", () => {
 		for (const stdin of ["", "\n", "  \n\t"]) {
 			const told = tellFromWords(
-				["bug", "new", "Wrong pane", "--body", "-"],
+				["trouble", "new", "Wrong pane", "--body", "-", "--no-task"],
 				"/w",
 				"/h",
 				stdin,

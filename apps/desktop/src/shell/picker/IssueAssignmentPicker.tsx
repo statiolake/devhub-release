@@ -842,7 +842,6 @@ function agentStep(
         place: folder,
         profileId: agent.profileId,
         actionId: work.actionId,
-        presentation: agent.presentation,
         ...(agent.resume === undefined ? {} : { resume: agent.resume }),
       }),
     );

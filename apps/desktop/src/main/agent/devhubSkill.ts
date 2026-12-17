@@ -43,7 +43,7 @@ import { NUMBER_NOTATION } from "../../model/numberNotation.js";
 import { CONFIG_SKILL_NAME, configSkillText } from "./configSkill.js";
 import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
 import {
-	BUG_REPORT_IS,
+	TROUBLE_IS,
 	ESCALATION_IS,
 	askHow,
 	memberSkillKinds,
@@ -78,19 +78,19 @@ export const DEVHUB_SKILLS: Readonly<
 > = {
 	devhub: {
 		text: (cli) => devhubSkillText(cli),
-		when: "the user's message starts with /devhub or $devhub, or asks you to drive DevHub (open a workspace, start or hand work to another agent, check on or answer other agents)",
+		when: "マスターのメッセージが /devhub か $devhub で始まるとき、または DevHub の操作 (ワークスペースを開く、ほかのエージェントを始める・作業を渡す、ほかのエージェントの様子を見る・答える) を頼まれたとき",
 	},
 	"devhub-member": {
 		text: (cli) => memberSkillText(cli),
-		when: "you are a member on a DevHub task (DEVHUB_CONTEXT role=worker), before raising an escalation",
+		when: "DevHub のタスクのメンバー (DEVHUB_CONTEXT role=worker) で、エスカレーションを上げる前",
 	},
 	"devhub-terminal": {
 		text: (cli) => terminalSkillText(cli),
-		when: 'you are asked to prepare, open, use or close your terminal, or to read, type into or run something in a pane beside you ("open a terminal", "the terminal on the right", "the terminal below", "右のターミナル", "下のターミナル", "隣のペーン")',
+		when: "自分の端末の用意・オープン・使用・クローズを頼まれたとき、または隣のペーンを読む・入力する・そこで実行するとき (「ターミナルを開いて」「右のターミナル」「下のターミナル」「隣のペーン」)",
 	},
 	"devhub-browser": {
 		text: (cli) => browserSkillText(cli),
-		when: "you need to look at, test or screenshot a web page or a local dev server (DevHub's browser is the one to use: never install Playwright or puppeteer, nor write a script that starts a browser of its own)",
+		when: "Web ページやローカルの開発サーバーを見る・試す・スクリーンショットを撮るとき (使うのは DevHub のブラウザ。Playwright や puppeteer を入れたり、自前のブラウザを起動するスクリプトを書いたりしない)",
 	},
 };
 
@@ -188,14 +188,13 @@ export function codexDevhubInstructions(skill: DevhubSkill): string {
 	return [
 		...Object.entries(DEVHUB_SKILLS).map(
 			([name, one]) =>
-				`DevHub skill /${name}: when ${one.when}, read ${name === "devhub" ? skill.skillFile : skillFileIn(skill.root, name)} and follow it.`,
+				`DevHub のスキル /${name}: ${one.when}は、${name === "devhub" ? skill.skillFile : skillFileIn(skill.root, name)} を読んで従う。`,
 		),
-		`They explain the \`${skill.cli} --tell\` command.`,
+		`どれも \`${skill.cli} --tell\` コマンドの使い方を書いている。`,
 		...(skill.configSkillFile === undefined
 			? []
 			: [
-					`DevHub config skill: when the user's message starts with /devhub-config or $devhub-config, or asks to change, explain or check a DevHub setting (settings.toml),`,
-					`read ${skill.configSkillFile} and follow it.`,
+					`DevHub の設定のスキル: マスターのメッセージが /devhub-config か $devhub-config で始まるとき、または DevHub の設定 (settings.toml) を変える・説明する・確かめるよう頼まれたときは、${skill.configSkillFile} を読んで従う。`,
 				]),
 	].join(" ");
 }
@@ -220,625 +219,293 @@ export function codexGuiInstructions(
 export function devhubSkillText(cli: string): string {
 	return `---
 name: devhub
-description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session). The leader's skill, and any agent's the master asks to drive DevHub. Use when the user says /devhub or explicitly asks for another agent or workspace in DevHub. A member's own work is /devhub-member; the terminal and the panes beside you (右のターミナル, 下のターミナル) /devhub-terminal; the browser /devhub-browser (to look at or screenshot a web page or a local dev server - never Playwright or puppeteer of your own). Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
+description: DevHub (このエージェントが動いているアプリ) を操作する - ワークスペースを開く、エージェントを始める、GitHub の Issue を良いブランチ名で新しいエージェントに渡す、ほかのエージェントを見守る・メッセージを送る・質問に答える・止める・再起動する・再開する (1 つのセッションから複数を指揮する)。リーダーのスキルで、マスターに DevHub の操作を頼まれたエージェントも使う。マスターが /devhub と言ったとき、または DevHub に別のエージェントやワークスペースをはっきり求めたときに使う。メンバー自身の作業は /devhub-member、端末と隣のペーン (右のターミナル、下のターミナル) は /devhub-terminal、ブラウザは /devhub-browser (Web ページやローカルの開発サーバーを見る・スクリーンショットを撮る。自前の Playwright や puppeteer は使わない)。サブエージェントには使わない: 「サブエージェントで」「use a subagent」や並列の助っ人は自分の CLI のサブエージェントで、DevHub のエージェントではない。
 ---
 
-# /devhub - drive DevHub from here
+# /devhub - ここから DevHub を操作する
 
-You are running inside DevHub. This command talks to the running DevHub app:
+あなたは DevHub の中で動いている。動いている DevHub にはこのコマンドで話す:
 
     "${cli}"
 
-It is called \`devhub\` below; always run it by that full path, in double
-quotes (the path may contain spaces), e.g. \`"${cli}" --tell agent list\`. Everything it
-does is something the master could do in DevHub's window; you are doing it for
-them.
+以下では \`devhub\` と書く。いつもこのフルパスを二重引用符で囲んで実行する (パスに空白があり得る)。例: \`"${cli}" --tell agent list\`。どれもマスターが DevHub の画面でできることで、それをマスターのために行う。
 
-**If DevHub did not start you** (Claude Desktop, another tool running shell
-commands - you read this through \`devhub --tell skill\`): everything below
-works the same, with three differences. Name yourself with \`--as NAME\` right
-after \`--tell\` (\`devhub --tell --as claude-desktop agents\`): it is who
-answered a question, and what you have read for \`agent wait --any\`; without
-it every outside caller is one reader, "external". You have no workspace of
-your own, so pass \`--workspace\` wherever it is taken, \`pane\` and \`term\`
-(/devhub-terminal) included; in the master's panes they ask the master as
-they ask an agent.
+**DevHub が始めたのでないとき** (Claude Desktop など、シェルコマンドを実行するほかのツール。\`devhub --tell skill\` でこれを読んでいる): 以下はすべて同じように動き、違いは 3 つ。\`--tell\` の直後に \`--as NAME\` で名乗る (\`devhub --tell --as claude-desktop agents\`): 質問に答えた者の名になり、\`agent wait --any\` の既読もこの名で数える。名乗らなければ外からの呼び手はすべて同じ "external" になる。自分のワークスペースがないので、\`--workspace\` を取るところでは必ず渡す (\`pane\` と \`term\` も。/devhub-terminal)。マスターのペーンでは、エージェントと同じくマスターに確認が行く。
 
-**When asked via /devhub, delegate - do not do the work yourself.** "/devhub
-handle this Issue" means: start another agent on it and report back. Do not
-start editing the Issue's code in your own session.
+**/devhub で頼まれたら任せる。自分では作業しない。** 「/devhub この Issue をやって」は、ほかのエージェントにそれを始めさせて報告すること。自分のセッションでその Issue のコードを編集し始めない。
 
-**A subagent is not a DevHub agent.** When the master asks you to use a
-subagent, sub-agents, a helper or parallel workers ("サブエージェントで",
-"use a subagent", "in parallel"), use your own CLI's subagent mechanism (in
-Claude Code the Agent / Task tool; in Codex its own sub-agents) and keep the
-work in this session. Start a DevHub agent with \`devhub --tell agent new\`
-only when the master says /devhub or explicitly asks for another agent,
-pane or workspace in DevHub (a new agent they will see and talk to), or to
-hand an Issue on.
+**サブエージェントは DevHub のエージェントではない。** マスターがサブエージェントや助っ人、並列の作業者を使うよう言ったら (「サブエージェントで」「use a subagent」「並列で」)、自分の CLI の仕組み (Claude Code なら Agent / Task ツール、Codex なら自身のサブエージェント) を使い、作業はこのセッションに置く。\`devhub --tell agent new\` で DevHub のエージェントを始めるのは、マスターが /devhub と言ったとき、DevHub に別のエージェント・ペーン・ワークスペース (マスターが見て話せる新しいエージェント) をはっきり求めたとき、Issue を渡すときだけ。
 
-Add \`--json\` right after \`--tell\` for machine-readable output (recommended
-when you parse results): \`devhub --tell --json agent list\`.
-Full reference: \`devhub --tell help\`.
+結果を解析するなら \`--tell\` の直後に \`--json\`: \`devhub --tell --json agent list\`。全リファレンスは \`devhub --tell help\`。
 
-**Pass every choice explicitly.** Commands that start something have no
-defaults: \`agent new\` needs \`--workspace\`, \`--profile\`, \`--gui\` or
-\`--tui\` and \`--managed\` or \`--unmanaged\`; \`issue assign\` needs
-\`--branch\` or \`--root\`, \`--profile\`, \`--gui\` or
-\`--tui\`, \`--action\` and \`--managed\` or \`--unmanaged\`
-(\`--managed\`: the leader manages the agent; anyone else starting one
-for the master passes \`--unmanaged\`, and so no \`--task\`: an agent on a
-task is the leader's). Run \`profile list\`
-and \`issue actions\` first to see the values (and \`workspaces\` for W).
-Nothing picks a profile for you: choose it each time by what each one is
-good and bad at (its description) and what its plan has left, and only one
-marked \`member: yes\` for an agent on a task or the leader's (one that is
-bare, has no GUI or is at its limit is refused, with the ones that can run
-listed). A
-call missing one does nothing and says which flags, and their values. No \`--tell\` command opens a picker in the window
-or takes the master's screen: what you start appears in the Sidebar,
-unselected, and only \`focus\` (when the master asked to be shown something)
-goes there.
+**選択はすべて明示する。** 何かを始めるコマンドに既定はない: \`agent new\` には \`--workspace\`、\`--profile\`、\`--managed\` か \`--unmanaged\` が要る。\`issue assign\` には \`--branch\` か \`--root\`、\`--profile\`、\`--action\`、\`--managed\` か \`--unmanaged\` が要る (\`--managed\` はリーダーが管理するエージェント。マスターのためにほかの者が始めるなら \`--unmanaged\` で、\`--task\` も付けない: タスクのエージェントはリーダーのもの)。\`--task\` を付けたら \`--primary\` か \`--secondary\` で、タスクの主メンバー (イベントとマスターの言葉が届く者) になるか横で働くかを言う。値は先に \`profile list\` と \`issue actions\` で見る (W は \`workspaces\`)。プロファイルは自分で選ぶ: 毎回、それぞれの得手不得手 (説明) とプランの残りで。タスクやリーダーのエージェントには \`member: yes\` のものだけ (素のもの、GUI がないもの、上限に達したものは断られ、使えるものが示される)。どれかが欠けた呼び出しは何もせず、足りないフラグとその値を言う。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI。どちらかを選ぶフラグはない)。画面でピッカーを開いたりマスターの画面を奪ったりする \`--tell\` コマンドはない: 始めたものはサイドバーに選ばれずに出て、そこへ移るのは \`focus\` (マスターが見せてと言ったとき) だけ。
 
-## Look around
+## 見回す
 
-    devhub --tell workspace list            # id, name, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
-    devhub --tell --json workspace show W   # one workspace: Issue (lanes), PR (draft, review decision), unresolved conversations, CI counts, fetchedAt (null: unknown)
-    devhub --tell agent list [--workspace W] # id, name, kind, status, unread, open requests, meta
-    devhub --tell profile list              # agent profiles: id, kind, --gui/--tui, available, plan left, member: yes/no, strengths
-    devhub --tell issue actions             # Issue actions: id, label, wording (and none)
+    devhub --tell workspace list            # id、名前、フォルダー、ブランチ、ワークツリー、Issue、PR、未解決の会話、CI、エージェント
+    devhub --tell --json workspace show W   # 1 つのワークスペース: Issue (レーン)、PR (ドラフト、レビュー判定)、未解決の会話、CI の件数、fetchedAt (null: 不明)
+    devhub --tell agent list [--workspace W] # id、名前、種類、状態、未読、開いている依頼、meta
+    devhub --tell profile list              # プロファイル: id、種類、GUI か TUI か、使えるか、プランの残り、member: yes/no、得意なこと
+    devhub --tell issue actions             # Issue のアクション: id、ラベル、文言 (と none)
+    devhub --tell board                     # 開いているタスクの一覧
 
-W is a workspace id, its folder path, its name, or \`scratch\`. Folder paths
-are paths on the machine you run on (on an SSH host, the host's). A path
-no workspace has open is still that folder for \`agent new\`, \`sessions\`
-and \`agent resume\`: \`agent new\` opens it (unselected, unfocused) and
-starts there, or, for a clone's main checkout with \`--branch\` and
-\`--worktree-name\`, makes and opens that worktree without opening the
-clone. Other commands need it open first (\`workspace open PATH\`). Agents are
-named by id (a unique prefix of 4+ characters works) or by their name.
-Status is one of working, background, waiting (needs somebody), idle, error.
+W はワークスペースの id、フォルダーのパス、名前、または \`scratch\`。パスはあなたが動いているマシンのもの (SSH ホストならホストの)。どのワークスペースも開いていないパスも、\`agent new\`、\`sessions\`、\`agent resume\` にはそのフォルダーとして通る: \`agent new\` はそれを (選ばずフォーカスもせず) 開いてそこで始める。クローンの本体に \`--branch\` と \`--worktree-name\` を付ければ、クローンは開かずにそのワークツリーを作って開く。ほかのコマンドには先に開いておく (\`workspace open PATH\`)。エージェントは id (4 文字以上の一意な先頭でよい) か名前で指す。状態は working、background、waiting (誰かを待っている)、idle、error のどれか。
 
-## Open a workspace and start an agent there
+## ワークスペースを開いてエージェントを始める
 
     devhub --tell workspace open ~/src/app
-    devhub --tell agent new --workspace ~/src/app --profile claude --gui --unmanaged --name "API fix" --prompt "Fix the failing test in api/"
+    devhub --tell agent new --workspace ~/src/app --profile claude --unmanaged --name "API 修正" --prompt "api/ の落ちているテストを直してください"
 
-\`workspace open\` answers the workspace id. Profiles are the master's
-configured agent profiles (\`profiles\`); use GUI (\`--gui\`) for agents you
-will read and answer, as only a GUI agent's transcript can be read.
-\`--prompt\` is typed into the new agent once it is ready (without it the
-agent waits idle). For long prompts use \`--prompt -\` and pipe the text in
-on stdin. \`agent rename A NAME\` (\`agent rename A --clear\` drops it)
-names an agent, yourself included.
+\`workspace open\` はワークスペースの id を返す。プロファイルはマスターが設定したもの (\`profiles\`)。GUI のある種類のプロファイル (custom 以外) は GUI で始まり、そのトランスクリプトを読める。\`--prompt\` は新しいエージェントの準備ができたら入力される (なければ idle で待つ)。長いものは \`--prompt -\` で標準入力から渡す。\`agent rename A NAME\` (\`agent rename A --clear\` で外す) はエージェントに名前を付ける (自分にも)。
 
-## Hand a GitHub Issue (or PR) to a new agent
+## GitHub の Issue (や PR) を新しいエージェントに渡す
 
     devhub --tell issue actions
-    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --branch feature/123-fix-login-timeout --profile claude --gui --action issue_assignment --unmanaged --name "123 login fix"
+    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --branch feature/123-fix-login-timeout --profile claude --action issue_assignment --unmanaged --name "123 ログイン修正"
 
-- Read the Issue first (title/body, e.g. with \`gh issue view\`) and choose a
-  short descriptive branch name: \`feature/<number>-<a-few-words>\`,
-  lowercase, words joined by \`-\`, e.g. \`feature/123-fix-login-timeout\`.
-  Keep the Issue number first after the \`/\`; DevHub links a workspace to
-  its Issue by it. An Issue of another repository than the code's (a
-  tracker's, with \`--repo\`) is named in full, as GitHub writes it:
-  \`feature/OWNER/TRACKER#123-fix-login-timeout\` (a bare number would be
-  the code repository's own #123; a branch without it is refused), and its
-  worktree folder carries the tracker too
-  (\`<repo>_OWNER-TRACKER-123\`). For a pull request pass its own
-  branch (\`gh pr view N --json headRefName\`). Either way the new agent is
-  linked to the item (meta \`issue=<its URL>\`, written by DevHub): an Issue
-  and a pull request are the same kind of item to the leader. An agent
-  started another way is linked with \`agent meta A set issue <URL>\`.
-- The code repository is the Issue's own unless \`--repo
-  https://github.com/OWNER/NAME\` names another (a tracker's Issue whose
-  code is elsewhere; a task's Workspace supplies it for \`--task\`). DevHub
-  finds its clone: the one already open as a Workspace (this machine or an
-  SSH host alike), else, with none open, the one on this machine, else one
-  on an SSH host. When there are several, or none, the call is refused
-  with each clone and the Workspace open on it: pick one with
-  \`--workspace W\` (any machine; it must be in that repository), opening it
-  first with \`workspace open <path>\` if no Workspace is. \`--branch\` makes (or opens) a worktree of the branch,
-  in the folder \`--worktree-name <folder>\` beside the clone;
-  \`--root\` works in the clone itself instead (with \`--branch\`: switched
-  to it; alone: as it is).
-- \`--action\` is one of \`issue actions\` (or \`none\`: the agent is told
-  nothing); its wording is sent as the new agent's first message.
-- \`--prompt "..."\` adds your own instructions for the new agent (scope,
-  constraints, what the master said). \`--editor-only\` (with \`--branch\`/\`--root\`,
-  \`--repo\` and \`--workspace\` only) opens the editor without an agent.
-- \`--name "..."\` names the new agent from the start, as \`agent new
-  --name\` (left out: DevHub's own label).
-- From the orchestrator's side (a managed agent, the leader) DevHub names
-  nothing: \`--branch\`, \`--worktree-name\` (not with \`--root\`) and
-  \`--name\` are required, and \`agent new\` in a clone's main checkout
-  needs \`--branch\` and \`--worktree-name\` too. You choose every name.
-- With \`--branch\`, \`origin\` is fetched once, first. If that fetch fails
-  the call stops with git's reason; add \`--offline\` only when the master
-  agreed to work from the copy on this machine.
+- まず Issue (題と本文。例: \`gh issue view\`) を読み、短く中身の分かるブランチ名を選ぶ: \`feature/<番号>-<数語>\`、小文字、語は \`-\` でつなぐ (例: \`feature/123-fix-login-timeout\`)。\`/\` の直後は Issue 番号: DevHub はそれでワークスペースを Issue に結びつける。コードとは別のリポジトリ (トラッカー、\`--repo\` 付き) の Issue は GitHub の書き方どおり完全に書く: \`feature/OWNER/TRACKER#123-fix-login-timeout\` (番号だけだとコードのリポジトリの #123 になり、それのないブランチは断られる)。ワークツリーのフォルダーにもトラッカーが入る (\`<repo>_OWNER-TRACKER-123\`)。PR ならその PR のブランチ (\`gh pr view N --json headRefName\`)。どちらでも新しいエージェントはその項目に結びつく (meta \`issue=<URL>\`。DevHub が書く): リーダーにとって Issue と PR は同じ種類の項目。ほかの方法で始めたエージェントは \`agent meta A set issue <URL>\` で結びつける。
+- コードのリポジトリは、\`--repo https://github.com/OWNER/NAME\` で別のもの (コードが別にあるトラッカーの Issue。\`--task\` ならタスクのワークスペースが決める) を指さない限り Issue のもの。DevHub はそのクローンを探す: ワークスペースとして開いているもの (このマシンでも SSH ホストでも)、なければこのマシンのもの、なければ SSH ホストのもの。複数ある、または 1 つもないときは、各クローンとそこに開いているワークスペースを添えて断られる: \`--workspace W\` (どのマシンでもよい。そのリポジトリのもの) で選ぶ。ワークスペースがなければ先に \`workspace open <path>\` で開く。\`--branch\` はそのブランチのワークツリーを、クローンの隣の \`--worktree-name <folder>\` に作る (あれば開く)。\`--root\` はクローンそのもので作業する (\`--branch\` 付きならそのブランチに切り替え、なしなら今のまま)。
+- \`--action\` は \`issue actions\` のどれか (\`none\` なら何も伝えない)。その文言が新しいエージェントの最初のメッセージになる。
+- \`--prompt "..."\` で新しいエージェントへの指示 (範囲、制約、マスターの言ったこと) を足す。\`--editor-only\` (\`--branch\`/\`--root\`、\`--repo\`、\`--workspace\` とだけ使う) はエージェントなしでエディターを開く。
+- \`--name "..."\` は \`agent new --name\` と同じく最初から名前を付ける (なければ DevHub のラベル)。
+- 管理下のエージェントやリーダーが呼ぶときは DevHub は何も名付けない: \`--branch\`、\`--worktree-name\` (\`--root\` では不要)、\`--name\` が必須で、クローンの本体での \`agent new\` にも \`--branch\` と \`--worktree-name\` が要る。名前はすべて自分で決める。
+- \`--branch\` があると、まず \`origin\` を 1 度 fetch する。失敗すると git の理由を添えて止まる。\`--offline\` は、このマシンの写しで作業してよいとマスターが言ったときだけ付ける。
 
-Then tell the master which agent took it (id, workspace, branch).
+済んだら、どのエージェントが引き受けたか (id、ワークスペース、ブランチ) をマスターに伝える。
 
-## Work with no Issue yet (e.g. investigating logs to write one)
+## Issue がまだない作業 (例: ログを調べて Issue を書く)
 
     devhub --tell workspace open ~/src/REPO --worktree investigate-api-500s --worktree-name REPO_investigate-api-500s
-    devhub --tell task new --title "API 500 エラーの調査" --scope src/api/     # prints its id, 12 here
-    devhub --tell agent new --workspace ~/src/REPO_investigate-api-500s --profile claude --gui --managed --task 12 --name "API 500s" --prompt "..."
+    devhub --tell task new --title "API 500 エラーの調査" --scope src/api/     # id を出す (ここでは 12)
+    devhub --tell agent new --workspace ~/src/REPO_investigate-api-500s --profile claude --managed --task 12 --primary --name "API 500" --prompt "..."
 
-\`--worktree\` makes the branch (from origin's default) and its worktree,
-in the folder \`--worktree-name\` names beside the clone (required from the
-orchestrator's side; the person's own default is \`<repo>_<branch>\`), when
-they are not there yet. Name it for the work, with no Issue number in it:
-\`investigate-<a-few-words>\`. Once the Issue
-is filed, tell the leader its URL: the work goes on in a task made for that
-Issue (a task's Issue is given when it is made, never linked later).
+\`--worktree\` は、まだなければブランチ (origin の既定から) とそのワークツリーを、クローンの隣の \`--worktree-name\` のフォルダーに作る (リーダー側では必須。マスター自身の既定は \`<repo>_<branch>\`)。名前は作業から付け、Issue 番号は入れない: \`investigate-<数語>\`。Issue を出したら URL をリーダーに伝える: 作業はその Issue のために作るタスクで続く (タスクの Issue は作るときに渡すもので、あとから結びつけない)。
 
-## Monitor other agents
+## ほかのエージェントを見守る
 
-    devhub --tell agent wait A --until any --timeout 300   # returns when A is idle or waiting
-    devhub --tell agent read A --last 20                   # transcript tail (GUI agents)
-    devhub --tell agent read A --since CURSOR              # only what is new since the last read
-    devhub --tell agent read A --entry ID                  # one clipped entry in full (--full: all of them)
+    devhub --tell agent wait A --until any --timeout 300   # A が idle か waiting になったら返る
+    devhub --tell agent read A --last 20                   # トランスクリプトの末尾 (GUI エージェント)
+    devhub --tell agent read A --since CURSOR              # 前回読んだあとの分だけ
+    devhub --tell agent read A --entry ID                  # 切り詰めた 1 件を全文で (--full: すべて)
 
-\`agent read\` prints a cursor on its last line (\`cursor ...\`; \`cursor\` in
-JSON); pass it to \`--since\` next time. \`agent wait\` is the way to wait: do
-not poll in a tight loop.
+\`agent read\` は最終行にカーソルを出す (\`cursor ...\`。JSON では \`cursor\`)。次はそれを \`--since\` に渡す。待つのは \`agent wait\` で。短い間隔でポーリングしない。
 
-## Talk to them
+## 話しかける
 
-    devhub --tell agent send A "Please also add a test for the empty case."
+    devhub --tell agent send A "空の場合のテストも足してください。"
     devhub --tell agent interrupt A
 
-A message to a busy agent is held and delivered when its turn ends, just like
-the master's composer does. Terminal agents get it typed in once they are
-idle; reading, interrupting and answering need a GUI agent.
+作業中のエージェントへのメッセージは、マスターの入力欄と同じく番が終わってから届く。端末のエージェントには idle になってから入力される。読む・割り込む・答えるには GUI のエージェントが要る。
 
-## The group chat (when you are a member of one)
+## グループチャット (そのメンバーのとき)
 
-The master can put a Workspace's GUI agents into one group chat (its
-グループ tab). A message that starts with \`[グループ #N–#M]\` is your group
-turn: it carries, oldest first and whole, everything said in the group since
-your last turn (the master's messages and each member's final text; never
-tool calls or their output).
+マスターはワークスペースの GUI エージェントを 1 つのグループチャット (グループ タブ) に入れられる。\`[グループ #N–#M]\` で始まるメッセージがあなたのグループの番: 前の番からグループで言われたことすべて (マスターのメッセージと各メンバーの最終テキスト。ツール呼び出しやその出力は入らない) を、古い順に全文で運ぶ。
 
-- **Your reply's final text is your 発言**: everyone in the group gets it,
-  whole, at the head of their next group turn. Nothing else you do in the
-  turn reaches them.
-- **Hand the floor over only when you need another member's view**, during
-  your group turn: \`devhub --tell group ask <handle> [<handle>...]\`. It takes
-  no text (your final text is what they read) and answers at once: queued
-  (with the round's budget left), already due, or held (the budget is used:
-  the master decides). If you hand over nothing, the floor goes back to the
-  master. If you have nothing to add, say so in a line.
-- **Turns are one at a time**, so no two members work at once because of
-  the group; the master decides who does hands-on work.
-- **\`agent send\` to another member is refused**: the group is the channel.
-  \`agent read\` and \`agent wait\` stay allowed.
-- \`devhub --tell group show\` prints your group: members, who is due, the log.
+- **返答の最終テキストがあなたの発言**: グループの全員に、次のグループの番の先頭で全文が届く。番の中でしたほかのことは届かない。
+- **ほかのメンバーの意見が要るときだけ発言権を渡す** (グループの番の中で): \`devhub --tell group ask <handle> [<handle>...]\`。本文は取らず (読まれるのはあなたの最終テキスト)、すぐに答える: 予約した (ラウンドの残り予算付き)、もう番が来る、保留 (予算切れ。マスターが決める)。何も渡さなければ発言権はマスターに戻る。足すことがなければ一行でそう言う。
+- **番は 1 人ずつ**: グループのせいで 2 人が同時に作業することはない。手を動かす作業を誰がするかはマスターが決める。
+- **ほかのメンバーへの \`agent send\` は断られる**: グループが通り道。\`agent read\` と \`agent wait\` は使える。
+- \`devhub --tell group show\` でグループ (メンバー、次の番、ログ) を出す。
 
-## Answer their questions
+## 質問に答える
 
     devhub --tell agent requests A
     devhub --tell agent answer A REQUEST_ID --option 2
-    devhub --tell agent answer A REQUEST_ID --text "Use PostgreSQL"
-    devhub --tell agent answer A REQUEST_ID --q 1 --option 2 --q 2 --option 1 --option 3 --q 3 --text "Use PostgreSQL"
-    devhub --tell agent forward A REQUEST_ID --note "only the master can decide"   # the leader: a managed member's question onto the master's board
+    devhub --tell agent answer A REQUEST_ID --text "PostgreSQL を使う"
+    devhub --tell agent answer A REQUEST_ID --q 1 --option 2 --q 2 --option 1 --option 3 --q 3 --text "PostgreSQL を使う"
+    devhub --tell agent forward A REQUEST_ID --note "マスターにしか決められない"   # リーダー: 管理下のメンバーの質問をマスターのボードへ
 
-As the orchestrator's leader you get each managed member's question as a
-\`[member.question]\` line: answer it with \`agent answer\`, or forward it
-when only the master can decide (the master's answer goes to the question).
-Never leave it: a turn that ends without either brings it back.
+リーダーには管理下のメンバーの質問が \`[member.question]\` 行で届く: \`agent answer\` で答えるか、マスターにしか決められなければ forward する (マスターの答えはその質問に届く)。放っておかない: どちらもせずに番を終えると戻ってくる。
 
-One request can carry several questions (Claude asks up to four at once):
-\`agent requests\` lists each as \`--q N\` with its options numbered within it
-and whether it takes several (\`multiSelect\`) or words of its own
-(\`--text\`). Answer them all in one call, \`--q\` then that question's
-\`--option\`s and/or \`--text\`; a question left out is refused and nothing
-is sent.
+1 つの依頼に複数の質問があり得る (Claude は一度に 4 つまで): \`agent requests\` は各質問を \`--q N\` として、その中で番号を振った選択肢と、複数選べるか (\`multiSelect\`)、自分の言葉を取るか (\`--text\`) を示す。1 回の呼び出しで全部に答える: \`--q\` のあとにその質問の \`--option\` と \`--text\`。抜けた質問があると断られ、何も送られない。
 
-Only questions (AskUserQuestion-style) can be answered here. Permission
-prompts (may a tool run) are listed as "answer in DevHub": they are the
-person's decision - tell the master, never try to get around it. When unsure
-what the master would want, ask the master instead of answering. Your answer
-is recorded in that agent's transcript as answered via devhub CLI by you
-(except the leader's, which reads as the master's own).
+ここで答えられるのは質問 (AskUserQuestion 形式) だけ。権限の確認 (ツールを実行してよいか) は「DevHub で答えるもの」と出る: マスターが決めること。マスターに伝え、回避しようとしない。マスターの意向が分からなければ、答えずにマスターに聞く。あなたの答えは、そのエージェントのトランスクリプトに、あなたが devhub CLI で答えたものとして残る (リーダーの答えはマスター自身のものとして残る)。
 
-## Orchestrating other agents
+## ほかのエージェントを指揮する
 
-When the master asks you to run or coordinate several DevHub agents, loop:
+マスターに複数の DevHub エージェントを動かす・まとめるよう頼まれたら、これを繰り返す:
 
-    devhub --tell --json agent list                # or: agent show A (one agent in detail)
+    devhub --tell --json agent list                # または agent show A (1 つを詳しく)
     devhub --tell --json agent wait --any [A B ...] [--workspace W] --timeout 600
-    devhub --tell --json agent read A --since SINCE # the wait's since (null: --last 20)
-    devhub --tell agent answer A REQ --option 1     # questions only
-    devhub --tell agent send A "next step ..."
-    # ... and wait --any again
+    devhub --tell --json agent read A --since SINCE # wait の since (null なら --last 20)
+    devhub --tell agent answer A REQ --option 1     # 質問だけ
+    devhub --tell agent send A "次の手順 ..."
+    # ... そしてまた wait --any
 
-\`wait --any\` returns as soon as one of them (default: every GUI agent but
-you) has something you have not read: its turn is over with new output, or a
-request you have not seen. It names which, why, and the \`--since\` to read
-from. What you have not read stays reported until you \`agent read\` it (a
-request: until you read or list it with \`agent requests\`), so nothing that
-happens between two calls is missed - always read before waiting again.
-\`agent wait --all ...\` waits until every one is idle (or waiting).
+\`wait --any\` は、対象 (既定: 自分以外の GUI エージェントすべて) のどれかにあなたの未読ができたらすぐ返る: 新しい出力のある番の終わり、またはまだ見ていない依頼。どれが、なぜかと、読み始める \`--since\` を言う。未読は \`agent read\` するまで (依頼は読むか \`agent requests\` で並べるまで) 報告され続けるので、2 回の呼び出しの間に起きたことも漏れない: 待ち直す前に必ず読む。\`agent wait --all ...\` は全員が idle (か waiting) になるまで待つ。
 
-- **Permission prompts are the master's.** When a wait reports one, DevHub
-  raises it to the master as an escalation by itself; go on with the
-  others. Never try to approve it. Once the master has answered it, the
-  answer reaches the leader, which passes it on (\`agent answer\`).
-- \`agent stop A\` stops an agent that is done or going wrong;
-  \`agent restart A\` starts its CLI again on the same session (stuck, or
-  after a configuration change); \`agent restart A --profile P\` does it from
-  another profile of the same CLI (\`profile list\`), the conversation and
-  pane kept - another CLI's profile is a new agent. Either one stops a
-  running turn; you cannot stop or restart yourself. Prefer \`agent interrupt A\` to stop just a turn.
-- Close a workspace (as the window's Close Workspace; never your own):
+- **権限の確認はマスターのもの。** wait が報告したら、DevHub がエスカレーションとしてマスターに上げる。ほかを進める。承認しようとしない。マスターが答えると答えはリーダーに届き、リーダーが \`agent answer\` で渡す。
+- \`agent stop A\` は終わった・おかしくなったエージェントを止める。\`agent restart A\` は同じセッションで CLI を始め直す (固まったとき、設定を変えたあと)。\`agent restart A --profile P\` は同じ CLI の別のプロファイル (\`profile list\`) で、会話とペーンを保って始め直す (P の環境変数・アカウントと P のモデルで動く。前に --model で選んだモデルは引き継がない。会話を引き継げない CLI では答えがそう言う。別の CLI のプロファイルなら新しいエージェントになる)。どちらも走っている番を止める。自分は止めることも再起動することもできない。番だけを止めるなら \`agent interrupt A\`。
+- ワークスペースを閉じる (画面の「ワークスペースを閉じる」と同じ。自分のものは閉じない):
 
       devhub --tell workspace close W --worktree keep --agents stop --terminals close --discard-unsaved
 
-  Each flag answers one question the window would ask and is required when
-  it applies (\`--worktree remove\` deletes a worktree's folder). Run it
-  without them first: it closes nothing and lists the open questions; ask
-  the master before stopping their agents or discarding unsaved work.
-- \`session list [--workspace W] [--meta K=V]...\` lists earlier sessions (with the
-  meta their stopped agents had); \`agent resume ID [--name N]\` goes on with one
-  in a new GUI agent, its name and meta given back; \`session meta ID [set K V
-  | unset K]\` tags a stopped one. \`session list --workspace PATH\` (a folder that is not open, by its path) / \`--all\` look beyond
-  your workspace; \`agent resume\` opens a closed folder unfocused.
-- The leader keeps its work as tasks (\`task list\`, \`task show T\`).
-  Say where you stopped in your own reply.
-- **The leader's housekeeping.** As the leader (the main leader, its CLI's
-  subagents, or a fork) you may drop (\`task drop\`) any task with nothing
-  running — DevHub stops its agents
-  and removes its worktrees — after moving its links and agents to the task
-  that keeps the work. Use it only for changes that keep the work the same:
-  consolidating duplicate tasks or Issues, splitting or merging tasks,
-  retitling, reordering (\`task priority\`), fixing dependencies (\`task
-  deps set\`). Work is declared done with \`task done T --body -\` where its
-  workflow allows it (a state with \`done\`, or no workflow): the
-  master's 「完了」 closes it (a state with \`done = "self"\` or
-  \`"auto"\`: closed at once, unconfirmed).
-- **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
-  on \`agent new\` and \`issue assign\`, then find them again with
-  \`agent list --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
-  KEY]\` reads or changes an agent's pairs; they show in its row's tooltip.
-  Your own id is in \`DEVHUB_ORIGIN\` (its last field).
+  各フラグは画面が聞く問い 1 つに答え、その問いがあるときは必須 (\`--worktree remove\` はワークツリーのフォルダーを消す)。まずフラグなしで実行する: 何も閉じず、残っている問いを並べる。マスターのエージェントを止めたり保存していない作業を捨てたりする前にはマスターに聞く。
+- \`session list [--workspace W] [--meta K=V]...\` は過去のセッションを (止まったエージェントが持っていた meta 付きで) 並べる。\`agent resume ID [--name N]\` はその 1 つを新しい GUI エージェントで続ける (名前と meta も戻る)。\`session meta ID [set K V | unset K]\` は止まったものに印を付ける。\`session list --workspace PATH\` (開いていないフォルダーをパスで) や \`--all\` で自分のワークスペースの外も見る。\`agent resume\` は閉じたフォルダーをフォーカスせずに開く。
+- リーダーは作業をタスクとして持つ (\`task list\`、\`task show T\`)。どこで止めたかは自分の返答で言う。
+- **リーダーの片付け。** リーダー (メインのリーダー、その CLI のサブエージェント、fork) は、何も走っていないタスクを \`task drop\` で落とせる (DevHub がそのエージェントを止め、ワークツリーを消す)。先にリンクとエージェントを、作業を引き継ぐタスクへ移す。使うのは作業を変えない整理だけ: 重複するタスクや Issue をまとめる、タスクを分ける・合わせる、題を直す、並べ直す (\`task priority\`)、依存を直す (\`task deps set\`)。完了は、ワークフローが許すところ (\`done\` のある状態、またはワークフローなし) で \`task done T --body -\` で言う: マスターの「完了」で閉じる (\`done = "self"\` か \`"auto"\` の状態なら確かめずにすぐ閉じる)。
+- **始めたエージェントに印を付ける**: \`--meta\` を付けられるのは \`agent new\` と \`issue assign\` (印を付ける) と \`agent list\`、\`session list\` (印で絞る) だけ (\`task new\` などには付けない)。\`agent new\` と \`issue assign\` に \`--meta role=reviewer\` のように付け、あとで \`agent list --meta role=reviewer\` で探す。リーダーの側 (リーダーと fork) が始めたエージェントには、DevHub がメインリーダーの id を \`parent\` として付ける。\`--meta parent=\` は要らないので、どの id でも断られる (\`agent list --meta parent=<メインリーダーの id>\` で探せる)。リーダーの側でないエージェントが自分の始めたものに印を付けるなら \`--meta parent=YOUR_ID\` でよい。\`agent meta A [set KEY VALUE | unset KEY]\` はエージェントの組を読む・変える (行のツールチップに出る)。自分の id は \`DEVHUB_ORIGIN\` の最後の欄。
 
-## Numbers
+## 数
 
 ${NUMBER_NOTATION}
 
-## Other
+## そのほか
 
-    devhub --tell command list        # DevHub's command line, by id
-    devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
-    devhub --tell focus A             # select an agent (or a workspace W) in DevHub
-    devhub --tell notify "Agent X finished the migration"
-    devhub --tell usage               # each CLI's plan limits (5-hour, 7-day %, resets), as the Sidebar shows them
-    devhub --tell usage --by agent    # who used how many tokens in the current 5-hour window (--since today|week|7d|12h, --cache weighted)
+    devhub --tell command list        # DevHub のコマンド (id 付き)
+    devhub --tell run next_agent      # id で 1 つ実行 (ピッカーを開くものは断られる)
+    devhub --tell focus A             # DevHub でエージェント (かワークスペース W) を選ぶ
+    devhub --tell notify "エージェント X が移行を終えました"
+    devhub --tell usage               # 各 CLI のプラン上限 (5 時間・7 日の %、リセット)。サイドバーと同じ
+    devhub --tell usage --by agent    # 今の 5 時間枠で誰がどれだけトークンを使ったか (--since today|week|7d|12h、--cache weighted)
 
-If a command fails, its message says why; fix the arguments rather than
-retrying the same thing. Anyone may tell the master what DevHub lacks or
-gets wrong: \`devhub --tell bug new "<title>" --body -\`, a bug report — no
-draft, no screening, it reaches the master at once; never change DevHub
-yourself. It goes on a task of its own (naming yours), so your work goes
-on; \`--blocking\` puts it on your task instead and stops the task until
-the master handles it — only when you cannot go on. A bug report is
-stronger than an escalation: an escalation shown on that task goes back
-to being the task's draft (nobody is told, nothing to raise again) and is
-shown again once the report is handled; one raised meanwhile waits as a
-draft too. Found a way around a
-blocking one: \`bug separate N --reason …\`. A report stays until the
-master handles it (「再試行」 or 「閉じる」, every report's two buttons).
-Anyone may revise a standing report's words into a better one (\`bug edit
-N --title … --body -\`): it stays as it was, the words it had kept.
+コマンドが失敗したら、メッセージが理由を言う: 同じことを繰り返さず引数を直す。行き詰まった、うまくいかない、断られた、通知や断りが不適当で何もできない (例: CI がとても長く、待っていたら不当な待ちと判定された) ときは、誰でも困りごとを上げてよい: \`devhub --tell trouble new "<題>" --body - --task T\` (どのタスクの話でもなければ \`--no-task\`)。下書きもスクリーナーもなく、すぐマスターに届く。DevHub を自分で変えない。困りごとは (あなたのタスクを名指しした) 別のタスクに置かれ、作業は続く。続けられないときだけ \`--blocking\`: あなたのタスクに置かれ、マスターが扱うまでタスクが止まる。困りごとはエスカレーションより強い: そのタスクに出ていたエスカレーションはタスクの下書きに戻り (誰にも知らされず、上げ直しも要らない)、困りごとが片付くとまた出る。その間に上げたものも下書きで待つ。止めている困りごとを回避する道が見つかったら \`trouble separate N --reason …\`。困りごとはマスターが扱う (どれにもある 2 つのボタン「再試行」か「閉じる」) まで残る。出ている困りごとの文言は誰でも \`trouble edit N --title … --body -\` で良いものに直せる (元の文言も残る)。
 
-Two nouns, not to be mixed up: ${ESCALATION_IS}; ${BUG_REPORT_IS}.
-Both are written the same way — \`<noun> new\` raises one, \`<noun> show N\`
-reads one. The open bug reports are \`bug list\` (\`bug show N\` reads one);
-no escalation is in that list, and no bug report is in the escalations'.
+取り違えない 2 つの名詞: ${ESCALATION_IS}。${TROUBLE_IS}。
+書き方は同じで、\`<noun> new\` で上げ、\`<noun> show N\` で 1 つ読む。開いている困りごとは \`trouble list\` (\`trouble show N\` で 1 つ読む)。その一覧にエスカレーションは出ず、エスカレーションの一覧に困りごとは出ない。
 `;
 }
 
 export function memberSkillText(cli: string): string {
 	return `---
 name: devhub-member
-description: For a DevHub member (メンバー, an agent the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (a plain question, or with --step a step's approval - written ready for the master), never waiting, linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or declaring it done.
+description: DevHub のメンバー (リーダーがタスクに付けたエージェント。DEVHUB_CONTEXT に role=worker) のためのスキル - 誰が誰か、エスカレーションをいつどう上げるか (ただの問い、--step で工程の承認。マスターにそのまま見せられる文で)、待たないこと、PR や Issue をタスクに付けること。DevHub のタスクで作業するとき、エスカレーションを上げる前や完了を報告する前に使う。
 ---
 
-# /devhub-member - a member's work in DevHub
+# /devhub-member - DevHub でのメンバーの仕事
 
-The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
+コマンドは \`"${cli}"\` (以下 \`devhub\`。いつもこのフルパスを二重引用符で)。
 
-**The team**: マスター is the person using DevHub; リーダー is the
-Orchestrator row's session and its forks, which plan the tasks and screen
-escalations; メンバー (you) does a task's work. Each message DevHub
-delivers starts with who speaks (\`マスターより: \`, \`リーダーより: \`,
-\`システム通知: \`); the master's word wins. Call everyone by these names.
+**チーム**: マスターは DevHub を使う本人。リーダーは Orchestrator 行のセッションとその fork で、タスクを計画し、エスカレーションにマスターの代わりに答える。メンバー (あなた) はタスクの作業をする。誰かの言葉は話し手から始まる (\`マスターより: \`、\`リーダーより: \`、DevHub が規則で出す通知は \`システム: \`)。マスターの言葉が優先する。誰のこともこの呼び名で書く。
 
-**Raise an escalation only for what you cannot settle yourself.** An
-escalation is one question to the master; nothing names its kind: ${askHow("en")}.
+## エスカレーション
+
+**自分で決められないことだけを上げる。** エスカレーションはマスターへの 1 つの問いで、種類を名前で選ぶことはない: ${askHow()}。
 
 ${memberSkillKinds()}
 
-A choice that can be undone is yours: make it and say so in your report.
+取り消せる選択はあなたのもの: 決めて、報告で言う。
 
-**Write it ready for the master**: a released escalation is shown to the
-master **as you wrote it, without edits**.
-
-${memberSkillScreener()}
-
-The screener's verdict and its reason are shown with the escalation. Sent
-back, its reason reaches you: complete it and raise it again, or go on
-by yourself. Handed to the leader, it comes with the screener's reason;
-the leader judges from what you wrote alone (it cannot read your
-transcript) and decides it for the master wherever it can, sends it back
-with what is missing, or releases it to the board when only the master
-can decide it.
-Say what you were doing and why; what happened, with evidence (\`--attach
-FILE=CAPTION\` placed with \`![画面](FILE)\`, the PR's full URL); what is
-needed now; and what you will do once answered. No 前回 / 先ほど / 上記タスク,
-no PR or Issue by number alone; the title says the matter in words.
+**マスターにそのまま見せられる文で書く** (マスターに出るものは書き直されない): 何をしていて、なぜか。何が起きたか、その証拠 (\`--attach FILE=CAPTION\` を \`![画面](FILE)\` で置く、PR の完全な URL)。いま何が要るか。答えのあと何をするか。「前回」「先ほど」「上記タスク」や番号だけの PR・Issue は書かない。題は事柄を言葉で言う。
+答えが選べる質問には \`--option\` で選択肢を付けてください。マスターはボタンで答えられます。
 ${NUMBER_NOTATION}
 
-**The master's answer comes to you through the leader**, never straight to
-you: the leader reads it and tells you what to do next (\`リーダーより: …\`),
-or resumes or replaces the work. A CLI prompt of yours (a permission, a
-question tool) is answered in the prompt itself, the leader passing on the
-master's answer.
+${memberSkillScreener()}
+差し戻されたら理由が届く: 足して上げ直すか、自分で進める。リーダーに回ったものは、リーダーが文面だけで (あなたのトランスクリプトは読めない) 決めるか、足りないものを書いて差し戻すか、マスターにしか決められなければボードに出す。
 
-**Your escalation is first your task's draft, shown once your turn ends.**
-What you raise (\`escalation new\`, \`task done\`, \`escalation reraise\`)
-is not seen until your turn ends: keep working, and amend it meanwhile
-(\`escalation edit 12 --title T --body - < escalation.md\`). A second raise
-is refused while the draft is there. Once your turn ends it goes to the
-screener, then the leader's screening or the board — one per task: it waits while the
-task shows another. Something stronger raised on the task — a bug
-report, or a live request of a member's (a CLI prompt, its plan's limit
-reached, a browser ask) — puts a shown one back to being the task's draft: not
-withdrawn, nothing to raise again; it is shown again once that is over.
+**マスターの答えはリーダーを通して届く** (\`リーダーより: …\`)。CLI の確認 (権限、質問ツール) には、その場に答えが入る。
 
-**A shown escalation lasts only while you are stopped.** As soon as you work
-again — DevHub delivers you something (CI, a review, a comment, an
-instruction), the master writes to you, anything — DevHub withdraws it and
-tells you. It is also withdrawn when the master, back at work, re-checks
-the board at once (「一括再確認」), and DevHub tells you: the person has
-most often settled it outside DevHub by then, so look again. It is never
-withdrawn for its age. When the task closes, it goes with it.
-If it still needs the person, raise it again: it is the same question
-asked again, so everything it carried is kept (its step or event, title,
-body, buttons, recommendation, links, attachments); \`--add\` appends to
-its body, \`--body\` and \`--title\` replace that field whole (\`--body\`
-is the full new text, never only what changed), and it is your draft
-again:
+**上げたもの (\`escalation new\`、\`task done\`、\`escalation reraise\`) はまずタスクの下書きで、あなたの番が終わると出る。** それまでは作業を続け、\`escalation edit 12 --title T --body - < escalation.md\` で直せる。もう 1 つ上げても断られない。タスクに出るのは 1 つずつで、強いもの (困りごと、メンバーの生きた依頼: CLI の確認・使用上限・ブラウザの依頼) が出ると下書きに戻って待つ (取り下げではない。上げ直さなくてよい)。
+
+**出ているエスカレーションは、あなたが止まっている間だけ続く。** あなたが動き出すと (CI・レビュー・コメント・指示が届いた、マスターが書いた、何でも) DevHub が取り下げて伝える。マスターが作業を再開して一括で再確認したときも取り下げられる (DevHub の外で済んでいることが多いので、確かめ直す)。古くなったから取り下げられることはなく、タスクが閉じれば一緒に閉じる。
+まだマスターが要るなら上げ直す。同じ問いなので中身 (工程やイベント、題、本文、ボタン、推奨、リンク、添付) はすべて引き継がれる。\`--add\` は本文に足し、\`--body\` と \`--title\` はまるごと置き換える:
 
     devhub --tell escalation reraise 12 [--add - < what-changed.md]
 
-The same when the leader sends it back: add what is missing, and reraise
-it:
+スクリーナーに差し戻されたときも同じく、足りないものを \`--add -\` で足して上げ直す。\`--to-master\` はない: どれもスクリーナーが読み、マスターのものはマスターに届く。
 
-    devhub --tell escalation reraise 12 --add - < missing.md
+## 完了
 
-**Finishing your task.** When the work is finished and nothing is left,
-declare it done where the workflow allows it (a state with \`done\`,
-\`task show\` says; with no workflow, any time):
-\`task done 12 --body -\` with a report like an escalation's — what was
-done, its evidence, that nothing is left. It is your draft until your turn
-ends, then goes to the master's board as is; their 「完了」 closes the task at once, stopping its agents and
-removing its worktrees (leave nothing uncommitted or unpushed: work left
-in a worktree stops the cleanup, and the leader then decides whether it
-is kept or discarded, asking you to commit what is kept). Where the
-state has \`done = "self"\` (\`task show\` says), nothing goes to
-the master: \`task done\` closes the task then and there, your turn with it
-— commit and push first. Done means
-no follow-up: work that remains is not done (\`--follow-up\` is answered with
-this). Elsewhere \`task done\` is refused: go on with the workflow's
-steps; DevHub closes the task itself once it is in a state with
-\`done = "auto"\`.
+作業が終わり残りがなければ、ワークフローが許すところで (\`done\` のある状態。\`task show\` が示す。ワークフローがなければいつでも) \`task done 12 --body -\` で報告する: したこと、その証拠、残りがないこと。番が終わるまで下書きで、そのあとマスターのボードに出る。マスターの「完了」でタスクはすぐ閉じ、エージェントが止まりワークツリーが消える (コミット・push していないものを残さない。残っていると後片付けが止まり、リーダーが残すか捨てるかを決める)。\`done = "self"\` の状態ならマスターを通らずにその場で閉じる (先に push する)。残作業があれば完了ではない (\`--follow-up\` にはこう答える)。ほかの状態でも \`task done\` は上がる (いまの状態が報告の先頭に書かれる) が、ワークフローに工程が残っていればそちらを進める (\`done = "auto"\` の状態に入れば DevHub が閉じる)。
 
-**A gate only stops the reminders.** When your task waits behind another
-(待機), DevHub still delivers you what happens (CI, reviews, comments),
-saying it is not your task's turn yet: if you only wait for the task
-before, no escalation is needed.
+**ゲートは催促を止めるだけ。** タスクがほかのタスクを待っている (待機) 間も、起きたこと (CI、レビュー、コメント) は「まだ番ではありません」と添えて届く。前のタスクを待つだけならエスカレーションは要らない。
 
-\`--to-master\` does not exist: every escalation is screened, and what is
-the master's goes to the master — just raise it.
+## 通知と困りごと
 
-**システム通知は DevHub が見ている事実を述べる。** その事実を成り立たなくする
-(GitHub を自分で編集することも含む) か、マスターに上げる (エスカレーション) /
-不具合として報告する。事実が変わらないまま番を終えるのは違反で、リーダーに伝わる。
-何をするかは通知に書かれない: 事実を読んで決める。通知は一度だけ届き、同じものが
-繰り返し届くことはない。
+**DevHub の通知は事実と次の一手を述べる。** その一手で事実を成り立たなくする (GitHub を自分で編集することも含む) か、マスターに上げる (エスカレーション) / 困りごととして上げる。事実が変わらないまま番を終えると、リーダーが確かめに来る。通知は一度だけ届く。
 
-**DevHub の不具合・足りない機能は不具合報告で上げる** (エスカレーションではない):
-\`devhub --tell bug new "…" --body -\`。下書きも審査もなく、すぐマスターに届く。
-既定では別タスクに置かれ、作業は止まらないので続ける。DevHub が見ている事実が
-誤っている (通知の事実が実際と違う) ときは、通知の内容と実際に確かめた状態を添える。
-不具合のせいで作業を進められないときだけ \`--blocking\`: タスクはマスターが扱うまで止まる
-(不具合報告はエスカレーションより強い: タスクに出ているエスカレーションは下書きに戻り
-(取り下げではない。上げ直さなくてよい)、報告が扱われたらまた出る。その間に上げたものも下書きのまま待つ)。
-回避の道が見つかったら \`devhub --tell bug separate N --reason …\` で別タスクに移す。
+**困ったとき・うまくいかないとき・断られたとき・通知や断りが不適当で何もできないと感じるとき (例: CI がとても長く、待っていたら不当な待ちと判定された) は困りごとで上げる** (エスカレーションではない): \`devhub --tell trouble new "<題>" --body - --task 12\`。下書きもスクリーナーもない。まずリーダーが確かめ、誤解ならやり方を伝えて閉じ、本当の問題ならマスターに上げる。既定では別タスクに置かれ、作業は止まらないので続ける。通知の事実が実際と違うときは、通知の内容と確かめた状態を添える。そのせいで進められないときだけ \`--blocking\` (タスクはマスターが扱うまで止まる。出ていたエスカレーションは下書きに戻る)。回避の道が見つかったら \`trouble separate N --reason …\`。開いている困りごとは \`trouble list\`、文言は誰でも \`trouble edit N\` で直せる (元の文言は残る)。
+エスカレーション (!N) はマスターにしか決められない問い、困りごと (trouble N) は困った・うまくいかないという報告で、別の名詞。互いの list には出ない。
 
-**A move on GitHub is never approval.** When your task's Issue was
-moved into (or out of) a state that needs approval without the master's
-「すすめてよい」, move it back on GitHub to the state it names (reopen a closed Issue first), or ask for the
-step with \`escalation new --step S\`; once approved, the
-move stands.
+**GitHub での移動は承認ではない。** タスクの Issue が承認の要る状態に、マスターの「すすめてよい」なしで入った (出た) ら、GitHub で示された状態に戻す (閉じた Issue は先に開き直す) か、\`escalation new --step S\` で承認を求める。承認されればその移動は通る。
 
-**Plan first (plan_first)**: when your first message tells you to raise
-the plan first (\`方針: …\`), before a large change (several files, design
-or structure) raise the plan as \`escalation new --title "方針: …"
---body -\` — what changes and how, the files, the options you did
-not take and why, how you will verify it — and end your turn without
-implementing (reading on is fine). The leader screens it and answers; it
-does not go to the master. On 「LGTM」 implement it; when it returns points,
-revise the plan and raise it again. A small, plain change (one file, a
-mechanical fix) goes ahead without a plan.
+**方針を先に**: 方針を先に上げるよう言われたら (リーダーの指示やチームのスキルで)、大きな変更 (複数ファイル、設計や構造) の前に \`escalation new --task 12 --title "方針: …" --body -\` で方針 (何をどう変えるか、ファイル、採らなかった案とその理由、確かめ方) を上げ、実装せずに番を終える (読み進めるのはよい)。リーダーが答える (マスターには行かない)。「LGTM」なら実装し、指摘が返れば方針を直して上げ直す。1 ファイルの機械的な修正のような小さな変更は方針なしで進める。
 
-**Never wait** — neither by ending a turn with background tasks running
-(a dev server, a watcher, a long build, CI) nor by sitting in a sleep or a
-poll. DevHub looks at a turn that has lasted ten minutes, and at background
-work still running ten minutes after your turn ended: found waiting, it
-interrupts you, stops what you waited on, and tells you to escalate
-instead. Keep working in the foreground on
-something else, or raise an escalation saying what you are waiting for and
-why; DevHub tells you when something changes (CI, reviews, comments,
-conflicts, mentions, a pull request closed). When nobody moves your task,
-nothing of yours runs, no escalation is pending and no gate holds it,
-DevHub tells you so once
-(止まっています): a システム通知 like any other.
+**待たない**: バックグラウンドの作業 (開発サーバー、watch、長いビルド、CI) を残したまま番を終えることも、sleep やポーリングで居座ることもしない。DevHub は 10 分続いた番と、番が終わって 10 分たっても動いているバックグラウンドの作業を見て、待っているだけなら番を中断し (作業は止めない) 代わりにすることを伝える。同じ待ち方を繰り返すと DevHub が困りごとにする。本当に待つ必要があるなら \`trouble new\` でそう伝える。前景でほかの作業を進めるか、何をなぜ待つかをエスカレーションで上げる。変化 (CI、レビュー、コメント、競合、メンション、PR が閉じた) は DevHub が伝える。誰もタスクを動かしておらず、あなたの作業もエスカレーションもゲートもなければ、DevHub が一度そう伝える (作業が止まっています)。
 
-    devhub --tell escalation new --title T --body - [--option O]... [--attach FILE=CAPTION]... [--link URL=LABEL]...   # a plain question
-    devhub --tell escalation new --step S --title T --body - [--attach …]   # the approval of your workflow's step S
-    devhub --tell escalation new --event KIND [--pr URL] --title T --body -   # muting an event of your task
-    devhub --tell escalation edit 12 --title T --body -   # 12: your draft; amend it before your turn ends
-    devhub --tell task done 12 --body -        # the work is done (where the workflow allows it)
-    devhub --tell bug new "…" --body - [--blocking] # DevHub is wrong: a bug report (separate unless --blocking)
-    devhub --tell bug edit 3 --body -          # revise bug 3's words (anyone may; the old words are kept)
-    devhub --tell bug list                     # the open bug reports (no escalation is in it)
-    devhub --tell bug show 3                   # bug 3, all of it
-    devhub --tell task link 12 <PR URL>        # attach your PR to your task (12: your task)
-    devhub --tell task show 12                 # your task, read-only: its workflow state, what it needs
+## コマンド
 
-Your task has one Issue, given when it was made, and its pull requests are
-the ones attached to the task. Attach every PR you create for it with
-\`task link 12 <PR URL>\` before reporting work on it: that link is what
-makes it the task's, whatever GitHub shows under the Issue (DevHub also
-attaches a PR GitHub relates to the Issue, such as one whose body says
-\`Fixes owner/repo#n\`). \`task unlink 12 <PR URL>\` takes one off.
-Anything else is refused: no other Issue, no other URL.
+    devhub --tell escalation new --task 12 --title T --body - [--option O]... [--attach FILE=CAPTION]... [--link URL=LABEL]...   # ただの問い (12: 自分のタスク)
+    devhub --tell escalation new --task 12 --step S --title T --body - [--attach …]   # ワークフローの工程 S の承認
+    devhub --tell escalation new --task 12 --event KIND [--pr URL] --title T --body -   # タスクのイベントを止める
+    devhub --tell escalation edit 12 --title T --body -   # 12: 自分の下書き。番が終わる前に直す
+    devhub --tell escalation show 12           # エスカレーション 12 を読む
+    devhub --tell task done 12 --body -        # 作業が終わった (ワークフローが許すところで)
+    devhub --tell trouble new "<題>" --body - --task 12 [--blocking]   # 困った・断られた・規則が合わない
+    devhub --tell trouble edit 3 --body -      # 困りごと 3 の文言を直す
+    devhub --tell trouble list                 # 開いている困りごと
+    devhub --tell trouble show 3               # 困りごと 3 のすべて
+    devhub --tell task link 12 <PR URL>        # PR を自分のタスクに付ける
+    devhub --tell task show 12                 # 自分のタスク (ワークフローの状態、要るもの)
+    devhub --tell board                        # 開いているタスクの一覧 (データ)
 
-A member DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
-[item=<Issue URL>]\`. \`--task\` for \`agent new\` and \`escalation new\`, and
-the report's contact (you), default from it, and you act on your own task only:
-anything on another task, a task's edits and workflow entry (task edit,
-task workflow enter: the leader's, yours too), the plan order,
-escalation edit of another's draft, withdraw / screen and the leader's controls are refused. Managed \`issue assign\` takes the URL,
-\`--task\`, and \`--name\` explicitly. A task with no Issue is work with no Issue
-yet and is not tracked: once you file it (\`gh issue create\`), tell the leader,
-which makes a task for it and binds you to it — a PR comes only after that; rename
-the branch yourself (\`git branch -m\`) before you push if the team names
-branches by Issue. Your terminal is /devhub-terminal; the browser is
-/devhub-browser: look at and screenshot web pages and local dev servers
-there (\`devhub --tell browser navigate http://localhost:3000/\`, \`wait-for
---load\`, \`take-screenshot\`, then read the file it names), never with
-Playwright, puppeteer or a browser script of your own.
+## タスクと PR
+
+タスクの Issue は作成時の 1 つで、PR はタスクに付けたもの。作った PR はすべて、作業を報告する前に \`task link 12 <PR URL>\` で付ける (GitHub の表示によらず、それがタスクの PR になる。GitHub が Issue に関係づけた PR は DevHub も付ける)。外すのは \`task unlink 12 <PR URL>\`。ほかの Issue や URL は断られる。
+
+タスクのために始まったメンバーには \`DEVHUB_CONTEXT=role=worker task=T [item=<Issue URL>]\` がある。自動では何も埋まらない: \`escalation new\`、\`trouble new\`、\`agent new\` など \`--task\` を取るコマンドには自分のタスクを渡す。あなたの仕事は自分のタスク: ほかのタスクへの操作、\`task edit\` や \`task workflow enter\`、計画の順などリーダーの操作は実行され、DevHub がリーダーに伝える (戻されることがある)。タスクを外す・後片付けは実行されず、リーダーへの依頼になる。断られるのはマスター自身の操作 (秘密、拡張など) と、リーダーだけがすること (エスカレーションへの代理判断と、マスターの判断基準の記録) だけで、断りは代わりにすることを言う。断りが誤っていると思えば \`trouble new\`。管理下の \`issue assign\` には URL、\`--task\`、\`--name\` を明示する。Issue のないタスクは追跡されない: Issue を作ったら (\`gh issue create\`) リーダーに伝える。リーダーがそのタスクを作ってあなたを付ける (PR はそのあと)。チームがブランチを Issue で名付けるなら、push の前に \`git branch -m\` で直す。
+
+端末は /devhub-terminal、ブラウザは /devhub-browser: Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るのはそこで (\`devhub --tell browser navigate http://localhost:3000/\`、\`wait-for --load\`、\`take-screenshot\` のあと、示されたファイルを読む)。Playwright や puppeteer、自分で書いたブラウザのスクリプトでは見ない。
 `;
 }
 
 export function terminalSkillText(cli: string): string {
 	return `---
 name: devhub-terminal
-description: Your workspace's terminal in DevHub and the panes beside you (the ターミナル on the right of your pane or below it, with its tabs and panes) - find the pane the master names, read it, type and press keys in it, run a command there and get its output and exit status, start a server and wait for it, show the terminal, split it, signal what runs - all through devhub --tell pane and devhub --tell term. Use when asked to prepare / open / use a terminal or a pane next to you ("open a terminal", "the terminal on the right", "the one below", "右のターミナル", "下のターミナル", "左の", "隣の"), or to run a server, tests or a REPL there.
+description: DevHub のワークスペースの端末と、隣のペーン (あなたのペーンの右や下のターミナル、そのタブとペーン) - マスターが指すペーンを見つける、読む、文字やキーを入れる、コマンドを実行して出力と終了状態を得る、サーバーを始めて待つ、端末を見せる、分割する、動いているものにシグナルを送る。すべて devhub --tell pane と devhub --tell term で。端末の用意・オープン・使用を頼まれたとき、隣のペーン (「ターミナルを開いて」「右のターミナル」「下のターミナル」「左の」「隣の」) を指されたとき、そこでサーバー・テスト・REPL を動かすときに使う。
 ---
 
-# /devhub-terminal - your terminal
+# /devhub-terminal - あなたの端末
 
-The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
+コマンドは \`"${cli}"\` (以下 \`devhub\`。いつもこのフルパスを二重引用符で)。
 
-Your workspace has one layout: tabs, each split into panes, and you are in
-one of them. A pane holds a terminal (on your workspace's machine, in its
-folder), an agent, an editor window, a browser view or another page. It is
-the same layout for every agent of the workspace, and the master's too — a
-file you open with \`devhub <file>\` opens in an editor pane, beside you.
-**"The terminal on the right", "右のターミナル", "the terminal", "your
-terminal", "下のターミナル", "隣の" all mean a terminal pane of this layout.** You reach it only through \`pane\` (its
-tabs and panes) and \`term\` (what runs in a pane), never by other means.
+ワークスペースのレイアウトは 1 つ: タブがあり、それぞれがペーンに分かれていて、あなたはその 1 つにいる。ペーンには端末 (ワークスペースのマシンで、そのフォルダーで動く)、エージェント、エディター、ブラウザ、ほかのページが入る。ワークスペースのどのエージェントにもマスターにも同じレイアウトで、\`devhub <file>\` で開いたファイルはあなたの隣のエディターのペーンに開く。**「右のターミナル」「下のターミナル」「隣の」「ターミナル」「あなたの端末」は、どれもこのレイアウトの端末のペーンのこと。** そこには \`pane\` (タブとペーン) と \`term\` (ペーンで動くもの) でだけ触れ、ほかの手段は使わない。
 
-## The pane the master names, in four steps
+## マスターが指すペーンを 4 手で
 
-"Run the tests in the terminal below", "右のターミナルを見て":
+「下のターミナルでテストを実行して」「右のターミナルを見て」:
 
-    devhub --tell pane list                       # 1. find it: id, where in its tab, what runs, whose
-    devhub --tell term capture bottom --lines 40  # 2. read it (by its id, or by where: bottom, right, t2/left)
-    devhub --tell term type bottom npm test       # 3. type a line: text only, no Return
-    devhub --tell term keys bottom '<CR>'         # 4. press Return: this runs it, and asks the master
-    devhub --tell term wait bottom --idle 3 --timeout 120   # then capture again
+    devhub --tell pane list                       # 1. 見つける: id、タブの中の位置、動いているもの、誰のものか
+    devhub --tell term capture bottom --lines 40  # 2. 読む (id か位置で: bottom、right、t2/left)
+    devhub --tell term type bottom npm test       # 3. 1 行入力する: 文字だけで Return は押さない
+    devhub --tell term keys bottom '<CR>'         # 4. Return を押す: これが実行で、マスターに確認が行く
+    devhub --tell term wait bottom --idle 3 --timeout 120   # そのあともう一度 capture
 
-**What asks the master.** Looking (\`pane list\`, \`term capture\`, \`term
-wait\`), typing text and pressing keys that only edit or move (characters,
-arrows, Backspace, Delete, Tab, Esc, Home, End, PageUp, PageDown) never ask.
-Running something in a terminal asks the master first, in DevHub's window:
-Return or any other key (a Ctrl or Alt key, a function key), \`term type\`
-or \`term paste\` with a newline or a control character, and a new
-terminal given a command (\`term run\`, \`pane split\` or \`pane tab new\`
-with \`-- CMD\`). It asks in every pane, the ones you opened included,
-unless the master let you have that pane ("this pane" to the question, or
-\`pane share\`; \`pane list\` then says it is shared with you). In a pane
-that is neither yours nor let to you, sending a signal, closing, moving or
-sizing it asks too; in your own they do not. Your command waits for the
-answer (up to 90 s), and no answer is no: it fails saying the master did not
-allow it. Then do not try again in a loop: ask the master in your
-conversation.
+**マスターに確認が行くもの。** 見る (\`pane list\`、\`term capture\`、\`term wait\`)、文字の入力、編集や移動だけのキー (文字、矢印、Backspace、Delete、Tab、Esc、Home、End、PageUp、PageDown) は確認なし。端末で何かを実行するときは先に DevHub の画面でマスターに確認が行く: Return やほかのキー (Ctrl・Alt の組み合わせ、ファンクションキー)、改行や制御文字を含む \`term type\` と \`term paste\`、コマンド付きの新しい端末 (\`term run\`、\`-- CMD\` 付きの \`pane split\` や \`pane tab new\`)。自分で開いたペーンも含めて、どのペーンでも確認が行く。ただしマスターがそのペーンを任せた (確認に「このペーン」と答えた、または \`pane share\`。\`pane list\` に共有と出る) ときは行かない。自分のものでも任されたものでもないペーンでは、シグナル・閉じる・動かす・大きさを変えるも確認が行く (自分のペーンでは行かない)。コマンドは答えを最大 90 秒待ち、答えがなければ不許可として、マスターが許さなかったと言って失敗する。そうなったら繰り返さず、会話でマスターに聞く。
 
-This is the workspace's terminal access at Text only, where every
-workspace starts unless the master set otherwise. The master sets it per
-workspace (\`pane list\` says it): at Full access running asks nothing; at
-Off you may not write to its terminals at all (no text, no key, no
-command) and every such command is refused at once, asking nobody. Only
-the master changes it.
+これはワークスペースの端末アクセスが Text only のとき (マスターが変えない限りどのワークスペースもこれで始まる)。マスターがワークスペースごとに決める (\`pane list\` に出る): Full access なら実行に確認は要らない。Off なら端末には何も書けず (文字もキーもコマンドも)、そのコマンドは誰にも聞かずにすぐ断られる。変えられるのはマスターだけ。
 
-## Builds, tests and tools: \`toolchain\`
+## ビルド・テスト・ツール: \`toolchain\`
 
-You and your files are on the workspace's machine. Its compilers and test runners may be in a container
-(a dev container the master attached to the workspace); the toolchain is
-what the workspace's builds run in, and \`toolchain\` reaches it from here:
+あなたとファイルはワークスペースのマシンにある。コンパイラーやテストランナーはコンテナ (マスターがワークスペースに付けた dev container) にあることがある。ツールチェーンはワークスペースのビルドが動く場所で、\`toolchain\` でここから届く:
 
     "${cli}" toolchain -- cargo test -p api
 
-It runs the command in the toolchain, in your current directory as the
-toolchain names it (the container's when one is attached, else this machine
-itself), and acts like the command itself: your stdin goes in, its stdout and
-stderr come out on yours, and its exit status is the one \`toolchain\`
-returns. The words after \`--\` are the command's own arguments, not a shell
-line: for a pipe or a chain, make the shell the command yourself, with the whole line as one quoted word after it.
-It runs in no shell of yours, so your environment variables do not go with
-it. Use it for the project's build, test and lint commands whenever the
-project says they run in the container; it is refused outside a workspace, or
-in a directory the container does not see. Interrupting it stops the command.
+コマンドをツールチェーンで、今のディレクトリ (をツールチェーン側の名前で。コンテナが付いていればコンテナの、なければこのマシンのもの) で実行し、コマンドそのもののように振る舞う: 標準入力はそこへ入り、標準出力と標準エラーはあなたのものに出て、終了状態は \`toolchain\` の終了状態になる。\`--\` のあとはコマンド自身の引数で、シェルの行ではない: パイプや連結は、シェルをコマンドにして行全体を引用符で 1 語にして渡す。あなたのシェルで動くのではないので、環境変数は引き継がれない。プロジェクトがビルド・テスト・lint をコンテナで動かすと言うなら、いつもこれを使う。ワークスペースの外や、コンテナから見えないディレクトリでは断られる。割り込むとコマンドが止まる。
 
-## Running something the master should see
+## マスターに見せたいものを動かす
 
-When the master asks you to "prepare a terminal" / "open a terminal" (to run
-a server, tests, a REPL...), run it there rather than as a long-lived process
-in your own shell. A command that ends:
+マスターに「端末を用意して」「ターミナルを開いて」と頼まれたら (サーバー、テスト、REPL などのため)、自分のシェルで長く動かすのではなくそこで動かす。終わるコマンドなら:
 
     devhub --tell term run -- npm test
     devhub --tell --json term run --timeout 600 -- make check
 
-Like every command run in a terminal, it asks the master first (above).
+端末で実行するものはどれも、先にマスターに確認が行く (上のとおり)。
 
-\`term run\` opens a tab of your own, runs the command in your current folder
-(\`--cwd DIR\` for another), waits for it (60 s unless \`--timeout\`), and
-prints its output, ending with \`[exit N]\` (JSON: \`output\`, \`exitStatus\`,
-\`exitSignal\`); the tab closes then unless \`--keep\`. The words after \`--\` are
-the command and its arguments; one word is a shell line (\`-- 'make lint && make
-test'\`). A server, which does not end:
+\`term run\` は自分のタブを開き、今のフォルダー (別のフォルダーなら \`--cwd DIR\`) でコマンドを実行し、終わるのを待って (\`--timeout\` がなければ 60 秒) 出力を \`[exit N]\` で終えて出す (JSON: \`output\`、\`exitStatus\`、\`exitSignal\`)。\`--keep\` がなければタブはそこで閉じる。\`--\` のあとはコマンドと引数。1 語ならシェルの行 (\`-- 'make lint && make test'\`)。終わらないサーバーなら:
 
     devhub --tell term run --detach -- npm run dev
     devhub --tell term wait r1a2b3c4d --text 'ready on' --timeout 120
     devhub --tell term capture r1a2b3c4d --lines 50
     devhub --tell pane close r1a2b3c4d
 
-\`--detach\` answers at once with the pane's id (\`r\` and eight letters or
-digits). \`term wait\` waits for one of \`--text REGEX\` (on the screen),
-\`--exit\` (the program ended; with its status) or \`--idle SECONDS\` (nothing
-changed that long), and fails after \`--timeout\` — never poll with sleep.
-To put it on screen beside you: \`devhub --tell pane show terminal\`
-(\`--focus\` also gives it the master's keyboard, which you normally leave
-alone); closing its pane (\`pane close\`) ends it.
+\`--detach\` はペーンの id (\`r\` と英数字 8 文字) をすぐ返す。\`term wait\` は \`--text REGEX\` (画面に出た)、\`--exit\` (プログラムが終わった。終了状態付き)、\`--idle SECONDS\` (その間何も変わらない) のどれかを待ち、\`--timeout\` を過ぎると失敗する。sleep でポーリングしない。隣に出すには \`devhub --tell pane show terminal\` (\`--focus\` を付けるとマスターのキーボードも移る。ふつうは触らない)。ペーンを閉じる (\`pane close\`) と止まる。
 
-## Panes
+## ペーン
 
     devhub --tell pane list
 
-lists every pane of every tab: its id, \`where\` it is in its tab
-(\`whole\`, \`left\`, \`right\`, \`top\`, \`bottom\`, \`top-left\`,
-\`bottom-right\`, \`middle\`...), what runs in it, its folder, whose it is
-(\`yours\`, the person's, another agent's) and whether the tab is on screen.
-Every \`pane\` and \`term\` line names a pane by its id, by \`focused\` (the one
-with the keyboard), or by where it is in the tab on screen (\`bottom-right\`;
-\`t2/right\` for tab 2). Panes of your own:
+すべてのタブのすべてのペーンを並べる: id、タブの中の位置 \`where\` (\`whole\`、\`left\`、\`right\`、\`top\`、\`bottom\`、\`top-left\`、\`bottom-right\`、\`middle\`…)、動いているもの、フォルダー、誰のものか (\`yours\`、マスターの、ほかのエージェントの)、そのタブが画面に出ているか。\`pane\` と \`term\` はペーンを id、\`focused\` (キーボードのあるもの)、または画面に出ているタブの中の位置 (\`bottom-right\`。タブ 2 なら \`t2/right\`) で指す。自分のペーンを作る:
 
     devhub --tell pane split right --size 40% -- npm run watch
     devhub --tell pane tab new
@@ -847,157 +514,81 @@ with the keyboard), or by where it is in the tab on screen (\`bottom-right\`;
     devhub --tell term capture r1a2b3c4d --screen
     devhub --tell term signal r1a2b3c4d INT
 
-\`term type\` types its words as text, literally, without Return; \`term keys\`
-presses keys in Vim's notation (\`<CR>\` Return, \`<C-c>\`, \`<Esc>\`, \`<Tab>\`,
-\`<Up>\`, \`x\`); \`term paste <pane> -\` pastes what you pipe in; \`term signal\`
-sends INT, TERM, HUP or KILL to what runs in front. \`pane move\`, \`pane swap\`,
-\`pane rotate\`, \`pane resize\`, \`pane zoom\` and \`pane close\` (\`--scope tab|kind\`
-for several at once, all or none) rearrange; panes are also named \`next\`, \`prev\`, \`first\`,
-\`last\` and \`back\` from the focused one; \`pane broadcast on|off|toggle\` makes what the
-master types in one terminal of a tab go to all of its terminals (your \`term type\` never
-fans out); \`devhub --tell pane --help\` has every form.
+\`term type\` は語をそのまま文字として入力し、Return は押さない。\`term keys\` は Vim の書き方でキーを押す (\`<CR>\` は Return、\`<C-c>\`、\`<Esc>\`、\`<Tab>\`、\`<Up>\`、\`x\`)。\`term paste <pane> -\` はパイプで渡したものを貼る。\`term signal\` は前面で動くものに INT、TERM、HUP、KILL を送る。\`pane move\`、\`pane swap\`、\`pane rotate\`、\`pane resize\`、\`pane zoom\`、\`pane close\` (\`--scope tab|kind\` で複数をまとめて。全部か何もしないか) で並べ替える。フォーカスのあるペーンから \`next\`、\`prev\`、\`first\`、\`last\`、\`back\` でも指せる。\`pane broadcast on|off|toggle\` は、マスターがタブの 1 つの端末に打ったものをそのタブの全端末に送る (あなたの \`term type\` は広がらない)。すべての形は \`devhub --tell pane --help\`。
 
-**When the master split it.** The master may have split it into panes or
-opened tabs, and then say "the bottom-right pane", "右下のペーン", "the left
-one", "上の". Do not guess and do not type into the focused pane by default:
-\`pane list\` and pick by \`where\` in the tab on screen, or name the place itself
-(\`devhub --tell term capture bottom-right\`). When two panes fit what the master
-said, ask which one instead of picking.
+**マスターが分割したとき。** マスターはペーンを分割したりタブを開いたりして、「右下のペーン」「左の」「上の」と言うことがある。推測せず、フォーカスのあるペーンに決め打ちで入力しない: \`pane list\` で画面のタブの \`where\` から選ぶか、位置そのものを指す (\`devhub --tell term capture bottom-right\`)。言われたことに合うペーンが 2 つあれば、選ばずにどちらかをマスターに聞く。
 
-Never type into a pane that is waiting for a password.
+パスワードを待っているペーンには入力しない。
 `;
 }
 
 export function browserSkillText(cli: string): string {
 	return `---
 name: devhub-browser
-description: DevHub's built-in browser (the ブラウザ tab on the right of your pane, signed in as the master) - navigate, snapshot, click, type, wait, take a screenshot (a PNG file you read), ask the master for a code, or run a Playwright script in it. Use it to look at, test or screenshot any web page or a local dev server (http://localhost:…). Never install Playwright or puppeteer, nor write a script that starts a browser of its own, instead.
+description: DevHub の内蔵ブラウザ (あなたのペーンの右のブラウザ タブ。マスターとしてサインイン済み) - 移動、スナップショット、クリック、入力、待機、スクリーンショット (読む PNG ファイル)、マスターへのコードの依頼、Playwright スクリプトの実行。Web ページやローカルの開発サーバー (http://localhost:…) を見る・試す・スクリーンショットを撮るときに使う。代わりに Playwright や puppeteer を入れたり、自前のブラウザを起動するスクリプトを書いたりしない。
 ---
 
-# /devhub-browser - DevHub's browser
+# /devhub-browser - DevHub のブラウザ
 
-The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
+コマンドは \`"${cli}"\` (以下 \`devhub\`。いつもこのフルパスを二重引用符で)。
 
-Your workspace has a browser: DevHub's own, shown in a browser pane of
-your workspace's layout, signed in wherever the master signed in (one profile for all of
-DevHub). **To look at or screenshot a web page or a local dev server, use
-it.** Do not install Playwright or puppeteer, nor write a script (\`.mjs\`,
-Python) that starts a browser of its own, and do not use Playwright MCP,
-Chrome (Claude in Chrome) or a headless browser instead; nor curl for pages
-behind the master's sign-in (staging consoles, dashboards, GitHub pages that
-need a session). The master sees it beside you and can take over.
+ワークスペースにはブラウザがある: DevHub 自身のもので、ワークスペースのレイアウトのブラウザのペーンに出て、マスターがサインインしたところにはサインイン済み (DevHub 全体で 1 つのプロファイル)。**Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るには、これを使う。** Playwright や puppeteer を入れない。自前のブラウザを起動するスクリプト (\`.mjs\`、Python) を書かない。Playwright MCP、Chrome (Claude in Chrome)、ヘッドレスブラウザも使わない。マスターのサインインが要るページ (ステージングのコンソール、ダッシュボード、セッションの要る GitHub のページ) を curl で取らない。マスターは隣でそれを見ていて、操作を引き取れる。
 
     devhub --tell browser navigate http://localhost:5173/
     devhub --tell browser wait-for --load
-    devhub --tell browser take-screenshot --full-page   # "saved it as /…/page-….png": Read that file
+    devhub --tell browser take-screenshot --full-page   # 保存先のファイルが出るので、それを Read する
 
-The screenshot is the viewport unless you say \`--full-page\`, or
-\`--ref e6\` for one element (a ref from \`snapshot\`); \`--filename F\` writes
-it where you say. The answer names the file: read it to see the page. A
-local HTML file is not opened as \`file:\` — serve its folder
-(\`python3 -m http.server 8000 --directory <folder>\`, in the background)
-and open \`http://localhost:8000/<file>\`.
+スクリーンショットは \`--full-page\` がなければ見えている範囲、\`--ref e6\` なら 1 つの要素 (ref は \`snapshot\` から)。\`--filename F\` で保存先を決める。答えがファイルを示すので、それを読んでページを見る。ローカルの HTML ファイルは \`file:\` では開かない: フォルダーを配信して (\`python3 -m http.server 8000 --directory <folder>\`、バックグラウンドで) \`http://localhost:8000/<file>\` を開く。
 
-**It is off for agents until the master switches it on** for your workspace
-(its mode, Full or Secret Only, chosen in the status bar while a browser pane
-has the keys). Each workspace has its own mode, Off whenever DevHub starts
-unless the master's \`[browser] mode\` says otherwise: on in another
-workspace gives you nothing. While off, every command is refused with words
-to ask the master in — ask them, do not retry, and do not fall back to a
-browser of your own. From your first command on a page until your turn ends, the page is
-yours: the master's clicks, scrolls and keys there do nothing. They take it
-over only with its take-over button (or its key), and then your commands are
-refused until they hand it back.
+**マスターがあなたのワークスペースで有効にするまで、エージェントには使えない** (モードは Full か Secret Only。ブラウザのペーンにキーがあるときのステータスバーで選ぶ)。モードはワークスペースごとで、マスターの \`[browser] mode\` がなければ DevHub が起動するたびに Off: 別のワークスペースで有効でも、あなたには使えない。Off の間はどのコマンドも、マスターへの頼み方を添えて断られる: マスターに頼み、繰り返さず、自前のブラウザに逃げない。ページに最初のコマンドを送ってから番が終わるまで、そのページはあなたのもの: マスターのクリック・スクロール・キーは効かない。マスターは引き取りボタン (かそのキー) でだけ引き取り、返すまであなたのコマンドは断られる。
 
-The commands are Playwright MCP's tools, as \`devhub --tell browser <verb>\`,
-with the same arguments and the same snapshot (\`[ref=eN]\` on each element):
+コマンドは Playwright MCP のツールを \`devhub --tell browser <verb>\` にしたもので、引数もスナップショット (各要素に \`[ref=eN]\`) も同じ:
 
     devhub --tell browser navigate https://console.example.test/billing
     devhub --tell browser snapshot
     devhub --tell browser click --ref e6 --element "Sign in"
-    devhub --tell browser type --ref e5 --text - --submit   # the text on stdin
-    devhub --tell browser wait-for --text "Plans"     # or --load: until the page has loaded
-    devhub --tell browser tabs                # and: tabs new URL --incognito, tabs select N, tabs close N
+    devhub --tell browser type --ref e5 --text - --submit   # 文字は標準入力から
+    devhub --tell browser wait-for --text "Plans"     # --load ならページの読み込みが終わるまで
+    devhub --tell browser tabs                # ほかに tabs new URL --incognito、tabs select N、tabs close N
     devhub --tell browser take-screenshot [--full-page] [--filename shot.png]
 
-**Nothing waits by itself.** Each verb does exactly what it says when you run
-it and answers with the page as it is at that moment — a click right after a
-navigation may find the old page. Wait explicitly with \`wait-for\` (\`--text\`,
-\`--text-gone\`, \`--load\`, \`--time\`) before reading what a step changed. Refs are the
-element's own and stay the same across snapshots while it is in the page; a
-ref whose element went is refused with "take a new snapshot".
+**ひとりでには待たない。** どの verb も実行した時点で言われたことだけをし、その時点のページで答える: 移動の直後のクリックは古いページに当たることがある。ある手順が変えたものを読む前に \`wait-for\` (\`--text\`、\`--text-gone\`、\`--load\`、\`--time\`) で明示的に待つ。ref は要素自身のもので、ページにある間はスナップショットをまたいで同じ。要素が消えた ref は「スナップショットを取り直す」と断られる。
 
-**When you need the master** — a 2FA code, a captcha, a sign-in only they can
-do:
+**マスターが要るとき** — 2 要素認証のコード、captcha、マスターにしかできないサインイン:
 
-    devhub --tell browser ask "Enter the 6-digit code from your authenticator, then hand back"
+    devhub --tell browser ask "認証アプリの 6 桁のコードを入れて、返してください"
 
-It shows them the question in the browser and waits until they hand it back
-(exit 0) or say they cannot (exit 1, with their words). Never type a password
-you were not given.
+ブラウザでマスターに問いを見せ、マスターが返す (終了コード 0) か、できないと言う (終了コード 1、その言葉付き) まで待つ。渡されていないパスワードは入力しない。
 
-An incognito tab (\`tabs new URL --incognito\`) keeps nothing: use one to test
-a sign-in flow from scratch. To be several accounts at once, name containers
-of your own: \`tabs new URL --container admin\`, \`--container guest\` (the
-same name is the same sign-in). You see and drive your own containers' tabs
-only, and they close when you end. Every verb takes \`--tab N\`; your own current
-tab is the default, not the one the master has in front. \`devhub --tell help\`
-lists every verb. From a host, the same verbs work over the same socket.
+シークレットタブ (\`tabs new URL --incognito\`) は何も残さない: サインインの流れを最初から試すのに使う。複数のアカウントを同時に使うなら、自分のコンテナに名前を付ける: \`tabs new URL --container admin\`、\`--container guest\` (同じ名前は同じサインイン)。見て操作できるのは自分のコンテナのタブだけで、あなたが終わると閉じる。どの verb も \`--tab N\` を取る。既定は自分の今のタブで、マスターが前に出しているタブではない。すべての verb は \`devhub --tell help\` にある。ホストからも同じソケットで同じ verb が使える。
 
-**Files.** No dialog is ever shown for you, and none can stop you:
+**ファイル。** あなたのためにダイアログが出ることはなく、ダイアログで止まることもない:
 
-- **Downloads** you cause (a click that starts a download) are saved, without
-  asking, in your workspace's \`.devhub/downloads/\` (never over a file).
-  The next answer says each one under \`### Downloads\` — saved where, still
-  downloading, or failed and why — and \`devhub --tell browser downloads\`
-  lists them all.
-- **Uploads**: pressing a page's upload control opens no dialog; the answer's
-  \`### Modal state\` says a file chooser waits. Name the file:
+- **ダウンロード** (クリックでダウンロードが始まったもの) は聞かずにワークスペースの \`.devhub/downloads/\` に保存される (既存のファイルは上書きしない)。次の答えの \`### Downloads\` に、保存先、ダウンロード中、失敗とその理由が出る。\`devhub --tell browser downloads\` で全部を並べる。
+- **アップロード**: ページのアップロードの操作を押してもダイアログは出ず、答えの \`### Modal state\` にファイル選択が待っていると出る。ファイルを指す:
 
-      devhub --tell browser file-upload --path ./report.pdf     # --path once per file; --ref eN for an input instead
+      devhub --tell browser file-upload --path ./report.pdf     # ファイルごとに --path。input 要素なら --ref eN
 
-  By default the master approves each file in DevHub (or chooses another,
-  or declines: exit 1 with why — then do not retry, ask them). If they left
-  sending to agents (\`browser status\` says which), files inside your
-  workspace's folder go at once and any other is refused: copy it into the
-  folder first. Files are this Mac's: from a host, ask the master.
+  既定ではマスターが DevHub でファイルごとに承認する (別のものを選ぶ、断るもある。断られたら終了コード 1 で理由が出る: 繰り返さずマスターに聞く)。マスターが送信をエージェントに任せていれば (\`browser status\` に出る)、ワークスペースのフォルダーの中のファイルはすぐ送られ、それ以外は断られる: 先にフォルダーへコピーする。ファイルはこの Mac のもの: ホストからならマスターに頼む。
 
-On this Mac you can also drive it with Playwright itself, through an endpoint
-of your own (also refused while the browser is off for agents):
+この Mac では、自分用のエンドポイントで Playwright そのもので操作することもできる (エージェントに Off の間は同じく断られる):
 
     devhub --tell --json browser cdp-endpoint     # ws://127.0.0.1:…/devtools/browser/…
 
-and \`chromium.connectOverCDP(url)\` (or Playwright MCP's \`--cdp-endpoint\`).
-Playwright then waits as Playwright does; the endpoint offers only this
-workspace's tabs.
+と \`chromium.connectOverCDP(url)\` (か Playwright MCP の \`--cdp-endpoint\`)。そのときの待ちは Playwright のとおりで、エンドポイントに見えるのはこのワークスペースのタブだけ。
 
-**A whole flow in one go:** a script against Playwright's API, run in DevHub —
-here and from a host alike (the file is read where you run the command):
+**流れ全体を一度に:** Playwright の API に対するスクリプトを DevHub で実行する。ここからでもホストからでも同じ (ファイルはコマンドを実行した場所で読む):
 
-    devhub --tell browser run sign-in.js          # or: browser run - < sign-in.js; --timeout <ms> (default 60000)
+    devhub --tell browser run sign-in.js          # または browser run - < sign-in.js。--timeout <ms> (既定 60000)
 
-    // sign-in.js — page, browser, context are globals; await at the top
+    // sign-in.js — page、browser、context はグローバル。トップレベルで await できる
     await page.goto("https://console.example.test/login");
     await page.getByLabel("Email").fill("me@example.test");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.waitForURL("**/dashboard");          // waits are yours to write
+    await page.waitForURL("**/dashboard");          // 待ちは自分で書く
     console.log(await page.title());
-    return await page.locator("h1").textContent();  // comes back as the result
+    return await page.locator("h1").textContent();  // これが結果として返る
 
-It is a subset of Playwright's \`page\`/\`locator\` (goto, locator, getByRole,
-getByText, getByLabel, click, fill, press, type, check, selectOption,
-textContent, getAttribute, isVisible, count, nth, first, waitFor, waitForURL,
-waitForLoadState, waitForTimeout, evaluate, screenshot, title, url, content,
-ariaSnapshot, \`page.on('popup')\`, \`browser.tabs()\`, \`browser.newTab({ incognito })\`,
-\`context.cookies()\`); anything else throws "not supported in DevHub's
-browser". **No implicit waits here either:** an action finds its element now
-or fails ("no element matches … now") — \`await locator.waitFor()\` first
-where the page is still getting there. Only \`goto\` waits, for its
-\`waitUntil\` (\`load\` unless you say \`domcontentloaded\` or \`commit\`). No
-Node in a script (no require, fs, fetch, timers). A failure exits non-zero
-with the error, its line and what was logged. Off, a take-over and the master's
-switch apply as to every command: a take-over pauses the script at its next
-action, switching off stops it at once.
-
+使えるのは Playwright の \`page\`/\`locator\` の一部 (goto、locator、getByRole、getByText、getByLabel、click、fill、press、type、check、selectOption、textContent、getAttribute、isVisible、count、nth、first、waitFor、waitForURL、waitForLoadState、waitForTimeout、evaluate、screenshot、title、url、content、ariaSnapshot、\`page.on('popup')\`、\`browser.tabs()\`、\`browser.newTab({ incognito })\`、\`context.cookies()\`)。それ以外は「DevHub のブラウザでは使えない」と例外になる。**ここでもひとりでには待たない:** 操作はその時点で要素を見つけるか失敗する (「いま一致する要素がない」)。ページがまだ途中なら先に \`await locator.waitFor()\`。待つのは \`goto\` だけで、その \`waitUntil\` (\`domcontentloaded\` か \`commit\` と言わなければ \`load\`) まで。スクリプトに Node はない (require、fs、fetch、タイマーなし)。失敗するとエラーとその行、ログに出したものを添えて 0 以外で終わる。Off、引き取り、マスターの切り替えはほかのコマンドと同じく効く: 引き取るとスクリプトは次の操作で止まって待ち、Off にするとすぐ止まる。
 `;
 }

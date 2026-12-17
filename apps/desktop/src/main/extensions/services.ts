@@ -376,7 +376,9 @@ export class ExtensionServices {
 					);
 				const parsed = parseExternalDevhubUrl(url);
 				if (!parsed.ok)
-					throw new Error(`${url} is not a devhub: link: ${parsed.problem}`);
+					throw new Error(
+						`${url} は devhub: リンクとして読めません: ${parsed.problem}`,
+					);
 				await ports.openDevhubLink(url);
 				return null;
 			}

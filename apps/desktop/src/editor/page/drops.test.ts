@@ -2,13 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { openPath } from "../session/open";
-import {
-  bufferOf,
-  currentWindow,
-  currentWindowId,
-  type Session,
-  type Step,
-} from "../session/model";
+import { bufferOf, windowOf, type Session, type Step } from "../session/model";
 import { openWindow } from "../session/windows";
 import { oneWindow } from "../core/testing/tree";
 import {
@@ -36,13 +30,21 @@ class FakeTarget implements DropTarget {
   said: string[] = [];
   notices: EditorNotice[] = [];
   focused = 0;
+  jumps: number[] = [];
   constructor(public session: Session) {}
+  textWindow() {
+    return undefined;
+  }
+  markJump(window: number) {
+    this.jumps.push(window);
+  }
   dropWindows() {
     return DRAWN;
   }
   runStep(step: Step) {
     expect(step.error).toBeUndefined();
     this.session = step.session;
+    return Promise.resolve();
   }
   focus() {
     this.focused += 1;
@@ -76,7 +78,7 @@ describe("where a drop lands", () => {
 });
 
 describe("carrying out a drop", () => {
-  it("opens the files in the window dropped on, focuses the page, and says a folder is not opened", async () => {
+  it("opens the first file in the Editor window dropped on (a jump there), the rest as buffers, focuses the page, and says a folder is not opened", async () => {
     const target = new FakeTarget(world());
     const left = 2;
     carryOutDrop(
@@ -90,15 +92,17 @@ describe("carrying out a drop", () => {
       undefined,
     );
     const s = target.session;
-    expect(currentWindowId(s)).toBe(left);
-    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/c.ts");
+    // An Editor window shows its buffers in turn: the drop switches it.
+    expect(bufferOf(s, windowOf(s, left).buffer).path).toBe("/work/c.ts");
+    expect(bufferOf(s, windowOf(s, 1).buffer).path).toBe("/work/a.ts");
+    expect(target.jumps).toEqual([left]);
     expect(
       [...s.buffers.values()].some((one) => one.path === "/work/d.ts"),
     ).toBe(true);
     expect(
       [...s.buffers.values()].some((one) => one.path === "/work/lib"),
     ).toBe(false);
-    await Promise.resolve();
+    await new Promise((settle) => setTimeout(settle, 0));
     expect(target.said).toEqual(["フォルダは開けません: lib"]);
     expect(target.focused).toBe(1);
     expect(target.notices).toEqual([]);

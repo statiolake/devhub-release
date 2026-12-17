@@ -60,7 +60,7 @@ type Response struct {
 }
 
 // ErrNotRunning is a socket with nobody behind it.
-var ErrNotRunning = errors.New("DevHub is not running.")
+var ErrNotRunning = errors.New("DevHub が動いていません。")
 
 // encodeLine is JSON.stringify's spelling: no HTML escaping, one line.
 func encodeLine(value any) ([]byte, error) {
@@ -138,7 +138,7 @@ func (s *Session) Ask(request Request) (Response, error) {
 		if err != nil && !errors.Is(err, net.ErrClosed) && err.Error() != "EOF" {
 			return Response{}, err
 		}
-		return Response{}, errors.New("DevHub closed the connection without answering.")
+		return Response{}, errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
 	}
 	var response Response
 	if err := json.Unmarshal(answer, &response); err != nil {
@@ -153,7 +153,7 @@ func (s *Session) Ask(request Request) (Response, error) {
 // it before the answer was lost, and `agent send` twice is two messages.
 func (s *Session) AskAgain(request Request) (Response, error) {
 	if s.connection == nil {
-		return Response{}, errors.New("DevHub closed the connection without answering.")
+		return Response{}, errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
 	}
 	traceAsk()
 	return s.Ask(request)

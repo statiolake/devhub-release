@@ -750,9 +750,9 @@ function TreeView({
               ),
             );
           }}
-          // The prefix's `C`: the picker on what opens in the new tab.
+          // The prefix's `c`: the picker on what opens in the new tab.
           onNew={() => {
-            act(paneKeyWords("C"));
+            act(paneKeyWords("c"));
           }}
           onOverflow={() => {
             act(["focus", "--choose"]);

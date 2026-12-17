@@ -683,12 +683,10 @@ kind = "codex"
         `id = "${ORCHESTRATOR_LAUNCH_ID}"`,
         'display_name = "Mine"',
         'kind = "claude"',
-        'presentation = "gui"',
         "[[agent_profiles]]",
         'id = "claude-b"',
         'display_name = "B"',
         'kind = "claude"',
-        'presentation = "gui"',
         "",
       ].join("\n"),
     );
@@ -1896,10 +1894,11 @@ describe("round trip", () => {
     expect(parsed.agentProfiles[0]?.command).toBe("cursor-agent");
   });
 
+  // statiolake/project-items#337: nothing chooses a terminal or a GUI.
   describe("a profile's presentation", () => {
-    const profile = (kind: string, presentation?: string) =>
+    const profile = (kind: string) =>
       [
-        "version = 1",
+        `version = ${String(CONFIG_SCHEMA_VERSION)}`,
         "",
         "[[agent_profiles]]",
         'id = "agent"',
@@ -1908,46 +1907,20 @@ describe("round trip", () => {
         ...(kind === "custom" || kind === "acp"
           ? ['command = "my-agent"']
           : []),
-        ...(presentation === undefined
-          ? []
-          : [`presentation = "${presentation}"`]),
-        "",
-        "[agent_profiles.env]",
         "",
       ].join("\n");
+    const effective = (source: string) =>
+      profilePresentation(parseConfig(source).agentProfiles[0]!);
 
-    const current = (source: string) =>
-      source.replace("version = 1", "version = 3");
-    const effective = (source: string) => {
-      const config = parseConfig(source);
-      return profilePresentation(config.agentProfiles[0]!, config.agents);
-    };
+    it.each(["claude", "codex", "cursor", "opencode", "acp"])(
+      "is a GUI for a %s profile, with nothing in the file",
+      (kind) => {
+        expect(effective(profile(kind))).toBe("gui");
+      },
+    );
 
-    it("follows the app-wide default when the file does not say", () => {
-      expect(
-        parseConfig(current(profile("claude"))).agentProfiles[0]?.presentation,
-      ).toBeUndefined();
-      expect(effective(current(profile("claude")))).toBe("tui");
-      const gui = current(profile("claude")).replace(
-        "version = 3",
-        'version = 3\n[agents]\ndefault_presentation = "gui"',
-      );
-      expect(effective(gui)).toBe("gui");
-    });
-
-    it("is a terminal for a kind without a GUI even when the default is GUI", () => {
-      const source = current(profile("custom")).replace(
-        "version = 3",
-        'version = 3\n[agents]\ndefault_presentation = "gui"',
-      );
-      expect(effective(source)).toBe("tui");
-    });
-
-    it("is a GUI for an ACP agent even when the default is a terminal", () => {
-      expect(effective(current(profile("acp")))).toBe("gui");
-      expect(
-        parseConfig(profile("acp", "gui")).agentProfiles[0]?.presentation,
-      ).toBe("gui");
+    it("is a terminal for a custom profile, whose command DevHub cannot read", () => {
+      expect(effective(profile("custom"))).toBe("tui");
     });
 
     it("reads the Antigravity declaration docs/agent-gui.md gives, as written", () => {
@@ -1971,9 +1944,7 @@ describe("round trip", () => {
         command: "agy",
         args: ["acp"],
       });
-      expect(profilePresentation(config.agentProfiles[0]!, config.agents)).toBe(
-        "gui",
-      );
+      expect(profilePresentation(config.agentProfiles[0]!)).toBe("gui");
     });
 
     it("refuses an ACP agent's profile with no command: there is no default one", () => {
@@ -1983,123 +1954,35 @@ describe("round trip", () => {
       );
     });
 
-    it("refuses a terminal on an ACP agent's profile, naming the key", () => {
-      const source = profile("acp", "tui");
-      expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+    it("refuses a profile's presentation as a retired key, saying to delete it", () => {
+      const source = profile("claude").replace(
+        'kind = "claude"',
+        'kind = "claude"\npresentation = "gui"',
+      );
+      expect(codeOf(() => parseConfig(source))).toBe("retired_key");
       expect(pathOf(() => parseConfig(source))).toBe(
-        "agent_profiles[0].presentation",
+        "agent_profiles.0.presentation",
+      );
+      expect(refusalOf(source)?.hint).toBe(
+        "agent_profiles.0.presentation は使われなくなりました。エージェントは、種類が GUI を持つかぎり GUI で起動します (`custom` だけがターミナルです)。プロファイルごとに表示を選ぶ設定はありません。このキーは削除してください。",
       );
     });
 
-    it("overrides the app-wide default when the profile says", () => {
-      const source = current(profile("codex", "tui")).replace(
-        "version = 3",
-        'version = 3\n[agents]\ndefault_presentation = "gui"',
-      );
-      expect(effective(source)).toBe("tui");
-    });
-
-    it("refuses an app-wide default that is neither, naming the key", () => {
-      const source =
-        'version = 3\n[agents]\ndefault_presentation = "sideways"\n';
-      expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+    it("refuses [agents] default_presentation as a retired key, saying to delete it", () => {
+      const source = `version = ${String(CONFIG_SCHEMA_VERSION)}\n[agents]\ndefault_presentation = "gui"\n`;
+      expect(codeOf(() => parseConfig(source))).toBe("retired_key");
       expect(pathOf(() => parseConfig(source))).toBe(
         "agents.default_presentation",
       );
-    });
-
-    it("reads an older version's `tui` as the override it says, and writes the current version", () => {
-      // No re-reading by version: `presentation = "tui"` in a version-2 file
-      // is an override like any other.
-      const old = profile("claude", "tui").replace(
-        "version = 1",
-        'version = 2\n[agents]\ndefault_presentation = "gui"',
-      );
-      expect(parseConfig(old).agentProfiles[0]?.presentation).toBe("tui");
-      expect(effective(old)).toBe("tui");
-      const saved = configOntoDocument(old, parseConfig(old));
-      expect(saved).toContain(`version = ${String(CONFIG_SCHEMA_VERSION)}`);
-    });
-
-    it("writes the app-wide default, and no presentation for a profile that follows it", () => {
-      const source = current(profile("codex"));
-      const config = parseConfig(source);
-      const saved = configOntoDocument(source, {
-        ...config,
-        agents: { ...config.agents, default_presentation: "gui" },
-      });
-      expect(saved).toContain('default_presentation = "gui"');
-      expect(saved).not.toMatch(/^presentation = /m);
-      expect(effective(saved)).toBe("gui");
-    });
-
-    it("is GUI when a Claude or Codex profile asks for it", () => {
-      expect(
-        parseConfig(profile("claude", "gui")).agentProfiles[0]?.presentation,
-      ).toBe("gui");
-      expect(
-        parseConfig(profile("codex", "gui")).agentProfiles[0]?.presentation,
-      ).toBe("gui");
-    });
-
-    it.each(["custom"])(
-      "refuses GUI on a %s profile, naming the key",
-      (kind) => {
-        const source = profile(kind, "gui");
-        expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
-        expect(pathOf(() => parseConfig(source))).toBe(
-          "agent_profiles[0].presentation",
-        );
-      },
-    );
-
-    it("refuses a presentation that is neither", () => {
-      const source = profile("claude", "sideways");
-      expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
-      expect(pathOf(() => parseConfig(source))).toBe(
-        "agent_profiles[0].presentation",
+      expect(refusalOf(source)?.hint).toBe(
+        "agents.default_presentation は使われなくなりました。エージェントは、種類が GUI を持つかぎり GUI で起動します (`custom` だけがターミナルです)。既定の表示を選ぶ設定はありません。このキーは削除してください。",
       );
     });
 
-    it("refuses one that is not a string", () => {
-      const source = profile("claude").replace(
-        'kind = "claude"',
-        'kind = "claude"\npresentation = true',
-      );
-      expect(codeOf(() => parseConfig(source))).toBe("invalid_type");
-      expect(pathOf(() => parseConfig(source))).toBe(
-        "agent_profiles[0].presentation",
-      );
-    });
-
-    it("is written back, and read back the same", () => {
+    it("writes no presentation back", () => {
       const source = profile("codex");
-      const config = parseConfig(source);
-      const saved = configOntoDocument(source, {
-        ...config,
-        agentProfiles: config.agentProfiles.map((one) => ({
-          ...one,
-          presentation: "gui" as const,
-        })),
-      });
-      expect(saved).toContain('presentation = "gui"');
-      expect(parseConfig(saved).agentProfiles[0]?.presentation).toBe("gui");
-    });
-
-    it("is not written as GUI for a kind that has none", () => {
-      const source = profile("custom");
-      const config = parseConfig(source);
-      expect(
-        codeOf(() =>
-          configOntoDocument(source, {
-            ...config,
-            agentProfiles: config.agentProfiles.map((one) => ({
-              ...one,
-              presentation: "gui" as const,
-            })),
-          }),
-        ),
-      ).toBe("invalid_profile");
+      const saved = configOntoDocument(source, parseConfig(source));
+      expect(saved).not.toMatch(/presentation/u);
     });
   });
 
@@ -2180,7 +2063,6 @@ describe("round trip", () => {
         command: "/opt/example/claude",
         args: ["--verbose", "--model", "example"],
         env: { EXAMPLE_VALUE: "dummy", OTHER: "2" },
-        presentation: "gui" as const,
       },
       {
         id: "claude",
@@ -2189,7 +2071,6 @@ describe("round trip", () => {
         command: "my-agent",
         args: [],
         env: { ONLY_THE_SECOND: "yes" },
-        presentation: "tui" as const,
       },
     ];
     const saved = configOntoDocument(source, {
@@ -3035,7 +2916,7 @@ command = "next_tab"
         path: `orchestrator.texts.${name}`,
         hint: expect.stringMatching(
           new RegExp(
-            `^${name} is the Review extension's setting now \\(statiolake/review-relay\\): write it as \\[review\\] ${name}`,
+            `^${name} は Review 拡張機能の設定になりました \\(statiolake/review-relay\\): editor-settings.toml に \\[review\\] ${name}`,
             "u",
           ),
         ) as unknown,
@@ -3377,7 +3258,7 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
   });
 });
 
-describe("the model and effort new sessions start on, as [agents.claude] and [agents.codex] say", () => {
+describe("the model, effort and mode new sessions start on, as [agents.claude] and [agents.codex] say", () => {
   const source = (lines: string) =>
     `version = ${String(CONFIG_SCHEMA_VERSION)}\n${lines}\n`;
 
@@ -3386,6 +3267,8 @@ describe("the model and effort new sessions start on, as [agents.claude] and [ag
     for (const cli of ["claude", "codex"] as const) {
       expect(agents[cli].model).not.toBe("");
       expect(agents[cli].effort).not.toBe("");
+      // Both CLIs start in their Auto mode unless told otherwise.
+      expect(agents[cli].mode).toBe("auto");
     }
   });
 
@@ -3397,16 +3280,23 @@ describe("the model and effort new sessions start on, as [agents.claude] and [ag
     expect(config.agents.claude).toEqual({
       model: defaultConfig().agents.claude.model,
       effort: "max",
+      mode: "auto",
     });
     expect(config.agents.codex.model).toBe("gpt-x");
     const saved = configOntoDocument(text, {
       ...config,
-      agents: { ...config.agents, claude: { model: "haiku", effort: "low" } },
+      agents: {
+        ...config.agents,
+        claude: { model: "haiku", effort: "low", mode: "acceptEdits" },
+        codex: { ...config.agents.codex, mode: "read-only" },
+      },
     });
     expect(parseConfig(saved).agents.claude).toEqual({
       model: "haiku",
       effort: "low",
+      mode: "acceptEdits",
     });
+    expect(parseConfig(saved).agents.codex.mode).toBe("read-only");
     expect(parseConfig(saved).agents.codex.model).toBe("gpt-x");
   });
 
@@ -3417,6 +3307,15 @@ describe("the model and effort new sessions start on, as [agents.claude] and [ag
     const model = source('[agents.codex]\nmodel = "two words"');
     expect(codeOf(() => parseConfig(model))).toBe("invalid_cli_default");
     expect(pathOf(() => parseConfig(model))).toBe("agents.codex.model");
+  });
+
+  it("refuses a mode the CLI does not have, naming the key", () => {
+    // Codex's modes are its own: Claude's names are not among them.
+    const codex = source('[agents.codex]\nmode = "acceptEdits"');
+    expect(codeOf(() => parseConfig(codex))).toBe("invalid_cli_default");
+    expect(pathOf(() => parseConfig(codex))).toBe("agents.codex.mode");
+    const claude = source('[agents.claude]\nmode = "full-access"');
+    expect(pathOf(() => parseConfig(claude))).toBe("agents.claude.mode");
   });
 
   it("refuses a key it does not know", () => {

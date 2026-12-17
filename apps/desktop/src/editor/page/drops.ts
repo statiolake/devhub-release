@@ -1,11 +1,14 @@
 /**
  * Files dropped onto the Editor from the OS (`docs/editor.md`, "Files
- * dropped from the OS"; the owner: 「特定のウィンドウ（ペーン）にドロップされた
- * ならそこで開けば良さそう。」).
+ * dropped from the OS"; the owner: 「ペーンの中にマウントされたページは不変で
+ * あって、そのページが変わることはない」).
  *
- * - **Where.** The window under the pointer takes the drop: the files open
- *   there (`openDropped`, as `:e`, the rest as listed buffers). Anywhere
- *   else takes nothing.
+ * - **Where.** The window under the pointer takes the drop: an Editor
+ *   window shows the first file, switching its buffer as `:e` does (a
+ *   jump there), and takes the keys (`openOutside`); a result list, a
+ *   preview or the LSP trace is a page never replaced, so the file goes to
+ *   the window that shows it, else a new window right of it. The rest
+ *   become listed buffers (`listDropped`). Anywhere else takes nothing.
  * - **While dragging**, the window that would take it is outlined in the
  *   accent, quietly (`.devhub-editor-drop`).
  * - **The paths** are this Mac's (`EditorBridge.pathForFile`, Electron's
@@ -22,9 +25,10 @@
  */
 
 import type { LayoutRect as Rect } from "../../model/windowLayout";
-import { openDropped } from "../session/drop";
+import { listDropped } from "../session/drop";
 import {
   currentWindow,
+  ok,
   type BufferNumber,
   type Session,
   type Step,
@@ -32,6 +36,7 @@ import {
 } from "../session/model";
 import type { EditorNotice } from "./notices";
 import { overTree } from "./fileTree/tree";
+import { openOutside, type OutsideOpener } from "./openOutside";
 
 /** A window drawn at its place, where a drop can land: its frame in the page's pixels. */
 export interface DropWindow {
@@ -68,12 +73,15 @@ function baseName(path: string): string {
 }
 
 /** What the page needs to carry out a drop. */
-export interface DropTarget {
+export interface DropTarget extends OutsideOpener {
   readonly session: Session;
   /** The windows drawn at their places, in the page's pixels. */
   dropWindows(): readonly DropWindow[];
-  /** Applied as a step from outside the keys (`EditorController.runStep`). */
-  runStep(step: Step): void;
+  /**
+   * Applied as a step from outside the keys (`EditorController.runStep`):
+   * settled once the tree has answered the pane it asked for, if any.
+   */
+  runStep(step: Step): Promise<void>;
   focus(): void;
   /** Said at the current window's cursor (`EditorController.sayCannot`). */
   sayCannot(text: string): void;
@@ -83,8 +91,8 @@ export interface DropTarget {
 }
 
 /**
- * Carry out a drop of `entries` on `place` (the page's decisions; the
- * session's are `openDropped`). `remote`: the Workspace's machine when it
+ * Carry out a drop of `entries` on `window` (where the first file opens
+ * is `openOutside`'s). `remote`: the Workspace's machine when it
  * is not this Mac.
  */
 export function carryOutDrop(
@@ -104,15 +112,26 @@ export function carryOutDrop(
   }
   const files = named.filter((one) => !one.folder).map((one) => one.path);
   const folders = named.filter((one) => one.folder).map((one) => one.path);
-  target.runStep(openDropped(target.session, window, files));
+  const [first, ...rest] = files;
+  const opened = target.runStep(
+    listDropped(
+      first === undefined
+        ? ok(target.session)
+        : openOutside(target, { path: first, into: window, beside: window }),
+      rest,
+    ),
+  );
   target.focus();
   if (folders.length === 0) return;
-  // Said once the window's file is read: its text arriving would close
-  // the float.
+  // Said once the window that shows the file is there (a new one is a pane
+  // the tree answers for) and its file is read: its text arriving would
+  // close the float.
   const said = `フォルダは開けません: ${folders.map(baseName).join(", ")}`;
-  void target.whenRead(currentWindow(target.session).buffer).then(() => {
-    target.sayCannot(said);
-  });
+  void opened
+    .then(() => target.whenRead(currentWindow(target.session).buffer))
+    .then(() => {
+      target.sayCannot(said);
+    });
 }
 
 /** Whether a drag carries files from the OS. */

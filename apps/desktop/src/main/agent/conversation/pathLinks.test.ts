@@ -99,7 +99,7 @@ describe("resolvePathCandidates", () => {
 		});
 		await expect(
 			resolvePathCandidates(host, root, ["src/a.ts"]),
-		).rejects.toThrow(/on test-host.*sh: not found/u);
+		).rejects.toThrow(/test-host で、.*sh: not found/u);
 	});
 });
 

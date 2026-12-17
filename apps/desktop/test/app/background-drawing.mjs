@@ -35,7 +35,7 @@ const port = 9400 + Math.floor(Math.random() * 400);
 appendFileSync(
   paths.settings,
   '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
-    `command = ${JSON.stringify(join(here, "..", "perf", "fake-claude-stream.mjs"))}\npresentation = "gui"\n`,
+    `command = ${JSON.stringify(join(here, "..", "perf", "fake-claude-stream.mjs"))}\n`,
 );
 
 // What DevHub runs as `claude` besides the Agent: the harness's fake.
@@ -207,7 +207,6 @@ try {
       paths.workspaceA,
       "--profile",
       "fakestream",
-      "--gui",
       "--unmanaged",
       "--name",
       "streamer",

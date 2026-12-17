@@ -193,7 +193,7 @@ describe("the Orchestrator row", () => {
     ).toBeVisible();
   });
 
-  it("counts an open bug report among those waiting for an answer, as the board does", () => {
+  it("counts an open trouble among those waiting for an answer, as the board does", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
@@ -202,7 +202,7 @@ describe("the Orchestrator row", () => {
         taskWire({
           id: 2,
           state: "answer",
-          bugReports: [
+          troubles: [
             {
               id: 1,
               blocking: true,

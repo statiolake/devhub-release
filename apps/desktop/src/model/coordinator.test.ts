@@ -2891,12 +2891,10 @@ describe("a launch that resumes a session", () => {
         type: "request_create_agent",
         workspaceId: WS_A,
         profileId: "codex",
-        presentation: "tui",
         resume,
       } as never);
     expect(request("0199a1b2-thread")).toMatchObject({
       type: "create_agent",
-      agentPresentation: "tui",
       resume: "0199a1b2-thread",
     });
     // It goes onto a command line as one argument of its own, so nothing that

@@ -106,7 +106,7 @@ const FIXTURE = readFileSync(
 /** A journal and an `in.log`, with the host's contract and none of its processes. */
 /** What a lost link's reading says after its reason, while the round follows it again. */
 const TRIES_AGAIN =
-	" DevHub tries again each round, and goes on from where it stopped once it can.";
+	" DevHub は毎回試し直し、できるようになれば止まったところから続けます。";
 
 /** No compaction and no sleep: nothing of the cache keeper's in the way. */
 const CACHE_KEEP_NONE: CacheKeepSettings = {
@@ -825,7 +825,7 @@ describe("a line the adapter cannot read", () => {
 		).toMatchObject({
 			code: "conversation_stopped",
 			detail: expect.stringMatching(
-				/stopped taking input: assistant.message.content/,
+				/もう入力を受け付けません: assistant.message.content/,
 			) as string,
 		});
 		await conversation.stop();
@@ -904,7 +904,7 @@ describe("a host that could not be opened", () => {
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(conversation.facts().observation.failure).toEqual({
 			code: "conversation_host_lost",
-			detail: `DevHub could not open this Agent's host: マシンが時間内に応答しませんでした。terminal runtime timed out${TRIES_AGAIN}`,
+			detail: `DevHub はこのエージェントのホストを開けませんでした: マシンが時間内に応答しませんでした。terminal runtime timed out${TRIES_AGAIN}`,
 		});
 		conversation.reattach();
 		host.print(JSON.stringify({ type: "hologram" }));
@@ -1070,7 +1070,7 @@ describe("following again after the machine failed it", () => {
 			detail: "a bug of DevHub's own",
 		});
 		await expect(conversation.followAgain()).rejects.toThrow(
-			/a failure of its own/,
+			/DevHub 自身の失敗でこの会話を追うのをやめました/u,
 		);
 		expect(conversation.reading().crashed?.message).toBe(
 			"a bug of DevHub's own",
@@ -1098,7 +1098,7 @@ describe("following again after the machine failed it", () => {
 		await settle();
 		await conversation.stop();
 		await expect(conversation.followAgain()).rejects.toThrow(
-			/no longer follows/,
+			/DevHub はもうこの会話を追っていません/u,
 		);
 		conversation.reattach();
 		host.print(JSON.stringify({ type: "hologram" }));
@@ -1394,7 +1394,7 @@ describe("a command the machine did not answer", () => {
 	const TIMED_OUT =
 		"マシンが時間内に応答しませんでした。terminal runtime timed out";
 	const STATE = "/state/a";
-	const SENT_LOG_LOST = `DevHub could not read the input log of the Agent host in ${STATE} on the fake: ${TIMED_OUT}`;
+	const SENT_LOG_LOST = `エージェントホスト (the fake の ${STATE}) で入力ログの読み取りができませんでした: ${TIMED_OUT}`;
 
 	function conversationOn(
 		machine: FakeMachine,
@@ -1479,18 +1479,18 @@ describe("a command the machine did not answer", () => {
 			expect(read).toBeInstanceOf(HostLinkFailure);
 			expect(read).toMatchObject({ code: "read_failed" });
 			expect((read as Error).message).toContain(
-				`DevHub could not read the input log of the Agent host in ${STATE} on the fake: `,
+				`エージェントホスト (the fake の ${STATE}) で入力ログの読み取りができませんでした: `,
 			);
 		}
 		timesOut(machine, "mark-idle");
 		expect(await failureOf(link.markIdle(0, 0))).toMatchObject({
 			code: "write_failed",
-			message: `DevHub could not record when the Agent became idle for the Agent host in ${STATE} on the fake: ${TIMED_OUT}`,
+			message: `エージェントホスト (the fake の ${STATE}) でエージェントが待機に入った時刻の記録ができませんでした: ${TIMED_OUT}`,
 		});
 		timesOut(machine, "write");
 		expect(await failureOf(link.write("x", 0))).toMatchObject({
 			code: "write_failed",
-			message: `the Agent host in ${STATE} on the fake did not take a line: ${TIMED_OUT}`,
+			message: `エージェントホスト (the fake の ${STATE}) は行を受け取りませんでした: ${TIMED_OUT}`,
 		});
 		// Not the machine's: DevHub's own, handed on as it is.
 		for (const own of [
@@ -1546,7 +1546,7 @@ describe("a command the machine did not answer", () => {
 		conversation.start();
 		await settle();
 		const unread =
-			/has not read this conversation from its host yet, so nothing can be sent to it\. It reads it again each round: DevHub could not read the input log/;
+			/DevHub はこの会話をまだホストから読めていないため、何も送れません。読み直しは毎回続けます: .*入力ログの読み取りができませんでした/u;
 		await expect(conversation.command({ kind: "interrupt" })).rejects.toThrow(
 			unread,
 		);
@@ -1568,7 +1568,7 @@ describe("a command the machine did not answer", () => {
 
 	it("says host files gone in their own words, and not that it tries again", async () => {
 		const machine = new FakeMachine();
-		const gone = "この Agent のホストの状態が見つかりません。";
+		const gone = "このエージェントのホストの状態が見つかりません。";
 		machine.refuse = (asked) =>
 			asked === "sent-log"
 				? Promise.reject(new HostLinkFailure("state_missing", gone, undefined))
@@ -1684,7 +1684,7 @@ describe("a command the machine did not answer", () => {
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(conversation.facts().observation.failure).toEqual({
 			code: "conversation_host_lost",
-			detail: `DevHub could not read the end of the journal of the Agent host in ${STATE} on the fake: ${TIMED_OUT}${TRIES_AGAIN}`,
+			detail: `エージェントホスト (the fake の ${STATE}) でジャーナルの末尾の読み取りができませんでした: ${TIMED_OUT}${TRIES_AGAIN}`,
 		});
 		conversation.reattach();
 		await settle();
@@ -1722,7 +1722,7 @@ describe("a command the machine did not answer", () => {
 			retryable: true,
 		});
 		expect(failure?.detail).toContain(
-			"DevHub stopped following this conversation again after 60 attempts",
+			"60 回、同じ失敗で追い直せなかったため、DevHub はこの会話を追うのをやめました",
 		);
 		expect(failure?.detail).toContain("spawn EMFILE");
 		// Retry starts the count again.
@@ -1759,7 +1759,7 @@ describe("a command the machine did not answer", () => {
 			retryable: true,
 		});
 		expect(conversation.facts().observation.failure?.detail).toContain(
-			"after 5 attempts",
+			"5 回、同じ失敗で追い直せなかった",
 		);
 		await conversation.stop();
 	});
@@ -1803,9 +1803,9 @@ describe("a command the machine did not answer", () => {
 			const failure = conversation.facts().observation.failure;
 			expect(failure?.code).toBe("conversation_host_lost");
 			expect(failure?.detail).toContain(
-				"DevHub could not read the end of the journal of the Agent host in /state/a on the fake: tailnet-box への接続を中止しました: Tailscale のサインインが完了しませんでした（tailscale: failed to fetch next SSH action）。お知らせから再サインインしてください。 DevHub goes on from where it stopped once the machine is signed in again.",
+				"エージェントホスト (the fake の /state/a) でジャーナルの末尾の読み取りができませんでした: tailnet-box への接続を中止しました: Tailscale のサインインが完了しませんでした（tailscale: failed to fetch next SSH action）。お知らせから再サインインしてください。 マシンに再びサインインすれば、DevHub は止まったところから続けます。",
 			);
-			expect(failure?.detail).toContain("once the machine is signed in again");
+			expect(failure?.detail).toContain("マシンに再びサインインすれば");
 			clock.advance(20_000);
 			conversation.reattach();
 			await settle();
@@ -1849,7 +1849,7 @@ describe("a command the machine did not answer", () => {
 			retryable: true,
 		});
 		expect(conversation.facts().observation.failure?.detail).toContain(
-			"DevHub stopped following this conversation again after 60 attempts in 0 seconds failed the same way: DevHub could not read the end of the journal of the Agent host in /state/a on the fake: build-box に到達できません: ssh: connect to host build-box port 22: Connection refused。",
+			"0 秒のあいだに 60 回、同じ失敗で追い直せなかったため、DevHub はこの会話を追うのをやめました: エージェントホスト (the fake の /state/a) でジャーナルの末尾の読み取りができませんでした: build-box に到達できません: ssh: connect to host build-box port 22: Connection refused。",
 		);
 		await conversation.stop();
 	});
@@ -1902,7 +1902,7 @@ describe("a command the machine did not answer", () => {
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(conversation.reading().lost).toBeUndefined();
 		expect(console_.warned.join("\n")).toContain(
-			`idle time will count from its journal's last change after a restart of DevHub: DevHub could not record when the Agent became idle for the Agent host in ${STATE} on the fake: ${TIMED_OUT}`,
+			`idle time will count from its journal's last change after a restart of DevHub: エージェントホスト (the fake の ${STATE}) でエージェントが待機に入った時刻の記録ができませんでした: ${TIMED_OUT}`,
 		);
 		await conversation.stop();
 	});
@@ -2218,7 +2218,9 @@ describe("rewinding", () => {
 			await drawnAs(conversation.rewind(entryId("user:u1"))),
 		).toMatchObject({
 			code: "conversation_refused",
-			detail: expect.stringContaining("Stop it before rewinding.") as string,
+			detail: expect.stringContaining(
+				"止めてから巻き戻してください。",
+			) as string,
 		});
 		expect(host.inLog).toHaveLength(writes);
 		expect(host.restarts).toEqual([]);
@@ -2232,7 +2234,7 @@ describe("rewinding", () => {
 		).toMatchObject({
 			code: "conversation_refused",
 			detail: expect.stringContaining(
-				"This Agent's CLI cannot take turns back",
+				"このエージェントの CLI はターンを取り消せない",
 			) as string,
 		});
 		expect(host.restarts).toEqual([]);
@@ -2255,7 +2257,7 @@ describe("rewinding", () => {
 		).toMatchObject({
 			code: "conversation_refused",
 			detail: expect.stringContaining(
-				"Send or remove them before rewinding.",
+				"送るか取り除いてから巻き戻してください。",
 			) as string,
 		});
 		await conversation.stop();
@@ -2285,9 +2287,7 @@ describe("rewinding", () => {
 			await drawnAs(conversation.command({ kind: "interrupt" })),
 		).toMatchObject({
 			code: "conversation_refused",
-			detail: expect.stringContaining(
-				"The conversation is being taken back.",
-			) as string,
+			detail: expect.stringContaining("会話を巻き戻しています。") as string,
 		});
 		await conversation.submit("meanwhile", []);
 		expect(
@@ -2319,8 +2319,7 @@ describe("rewinding", () => {
 		await conversation.stop();
 		expect(await drawnAs(rewind)).toMatchObject({
 			code: "conversation_stopped",
-			detail:
-				"The conversation stopped before the CLI had taken the turns back.",
+			detail: "CLI がターンを取り消す前に会話が止まりました。",
 		});
 	});
 });
@@ -2512,7 +2511,7 @@ describe("restarting a conversation its CLI stopped", () => {
 		expect(await drawnAs(conversation.restart())).toMatchObject({
 			code: "conversation_stopped",
 			detail: expect.stringMatching(
-				/cannot follow a CLI started again: assistant.message.content/,
+				/再び始めた CLI を追えません: assistant.message.content/,
 			) as string,
 		});
 		expect(host.restarts).toEqual([]);
@@ -2531,7 +2530,7 @@ describe("going on with another session", () => {
 		).toMatchObject({
 			code: "conversation_refused",
 			detail: expect.stringContaining(
-				"Stop it before going on with another session.",
+				"止めてから別のセッションに移ってください。",
 			) as string,
 		});
 		expect(host.restarts).toEqual([]);
@@ -2547,7 +2546,7 @@ describe("going on with another session", () => {
 		expect(await drawnAs(resumed)).toMatchObject({
 			code: "conversation_stopped",
 			detail: expect.stringContaining(
-				"The conversation stopped before it went on with session s-other",
+				"セッション s-other に移る前に会話が止まりました",
 			) as string,
 		});
 	});
@@ -2943,7 +2942,7 @@ describe("the person's messages, held", () => {
 		expect(await drawnAs(conversation.sendPendingNow(third!.id))).toMatchObject(
 			{
 				code: "conversation_refused",
-				detail: expect.stringContaining("being edited") as string,
+				detail: expect.stringContaining("編集中です") as string,
 			},
 		);
 
@@ -2994,7 +2993,7 @@ describe("the person's messages, held", () => {
 		).toMatchObject({
 			code: "conversation_refused",
 			detail: expect.stringContaining(
-				"That message is no longer waiting",
+				"そのメッセージはもう待っていません",
 			) as string,
 		});
 		await conversation.stop();
@@ -3702,7 +3701,7 @@ describe("asleep after sitting idle for the limit", () => {
 		expect(observeConversation(conversation.reading()).failure).toEqual({
 			code: "conversation_release_failed",
 			detail:
-				"DevHub could not stop this idle Agent's CLI to free its memory, so it is still running: the fake host did not stop its CLI",
+				"待機中のこのエージェントの CLI を止めてメモリを空けられなかったため、CLI はまだ動いています: the fake host did not stop its CLI",
 		});
 		// Not tried again and again while it sits.
 		await later(clock, 3 * HOUR);
@@ -3723,7 +3722,7 @@ describe("asleep after sitting idle for the limit", () => {
 		expect(observeConversation(conversation.reading()).failure).toEqual({
 			code: "conversation_release_failed",
 			detail:
-				"DevHub stopped this Agent's CLI, but not everything it started: these processes it started are still running after SIGKILL: 4242",
+				"DevHub はこのエージェントの CLI を止めましたが、CLI が始めたものの一部はまだ動いています: these processes it started are still running after SIGKILL: 4242",
 		});
 		await conversation.stop();
 	});

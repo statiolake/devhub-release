@@ -7,66 +7,68 @@ import (
 )
 
 // Usage is what `devhub --help` prints.
-const Usage = `devhub — drive the running DevHub from a terminal.
+const Usage = `devhub — 動いている DevHub をターミナルから操作します。
 
-usage:
-  devhub                           in one of DevHub's terminals, open an empty
-                                   editor over it (closing it shows the
-                                   terminal again); elsewhere, bring DevHub
-                                   to the front
-  devhub <folder>                  make the folder a workspace, show it, and
-                                   bring DevHub to the front
-  devhub <file>                    open the file in the workspace whose root
-                                   contains it, or in the Scratch editor when
-                                   no open workspace does
-  devhub -                         open what is piped in as an editor, the way
-                                   'code -' does; it lands in Scratch, like any
-                                   other file no open workspace contains
-  devhub -w|--wait <file>          open the file and do not return until its
-                                   editor is closed again, so that this can be
-                                   your EDITOR; closing it puts DevHub back
-                                   where it was; combines with - and --goto
+使い方:
+  devhub                           DevHub のターミナルの中なら、その上に空の
+                                   エディタを開きます (閉じるとターミナルに
+                                   戻ります)。それ以外では DevHub を前面に
+                                   出します
+  devhub <folder>                  フォルダをワークスペースにして表示し、
+                                   DevHub を前面に出します
+  devhub <file>                    ファイルを、それを含むワークスペースで
+                                   開きます。どの開いているワークスペースにも
+                                   入っていなければ Scratch エディタで開きます
+  devhub -                         パイプで渡されたものを 'code -' と同じように
+                                   エディタで開きます。開いているワークスペース
+                                   に入っていないファイルと同じく Scratch に
+                                   入ります
+  devhub -w|--wait <file>          ファイルを開き、そのエディタが閉じられる
+                                   まで戻りません。EDITOR に使えます。閉じると
+                                   DevHub は元の表示に戻ります。- と --goto と
+                                   一緒に使えます
   devhub -g|--goto <file:line[:col]>
-                                   open the file the same way and put the
-                                   cursor on that line and column
+                                   同じようにファイルを開き、カーソルをその
+                                   行と列に置きます
   devhub --agent <profile> [-- <args>...]
-                                   add an agent with that profile to the
-                                   workspace containing the current directory
-                                   and select it; <args> are appended to the
-                                   profile's own arguments
+                                   今いるディレクトリを含むワークスペースに
+                                   そのプロファイルのエージェントを追加して
+                                   選びます。<args> はプロファイル自身の引数の
+                                   あとに付きます
 
-  devhub -v|--version              print DevHub's version and the commit it
-                                   was built from
-  devhub --metrics                 print, as JSON, what the running DevHub is
-                                   costing: every process's CPU and memory,
-                                   and how often DevHub polls. Take two
-                                   readings a known time apart to get a rate.
-  devhub --tell <subcommand> ...   ask DevHub to do what its window does:
-                                   list workspaces and agents, open a
-                                   workspace, start an agent, hand it an
-                                   Issue, read, message and answer agents.
-                                   'devhub --tell help' lists them all
+  devhub -v|--version              DevHub のバージョンとビルド元のコミットを
+                                   出力します
+  devhub --metrics                 動いている DevHub の負荷 (各プロセスの CPU
+                                   とメモリ、DevHub がポーリングする頻度) を
+                                   JSON で出力します。率を出すには、間隔が
+                                   分かっている 2 回の読み取りを比べてください
+  devhub --tell <subcommand> ...   ウィンドウでできることを DevHub に頼みます:
+                                   ワークスペースとエージェントの一覧、
+                                   ワークスペースを開く、エージェントの起動、
+                                   Issue を渡す、エージェントを読む・送る・
+                                   答える。全部は 'devhub --tell help' で
+                                   見られます
   devhub toolchain -- <cmd> [args...]
-                                   run the command in the toolchain of the
-                                   workspace containing the current directory:
-                                   its container when one is attached, else
-                                   this machine. stdin, stdout, stderr and the
-                                   exit status pass through; the words are the
-                                   command's argv, not a shell string
-  devhub clipboard copy            put what is piped in on DevHub's Mac's
-                                   clipboard, from a host's pane as from one
-                                   on the Mac
-  devhub clipboard paste           print the Mac's clipboard
+                                   今いるディレクトリを含むワークスペースの
+                                   ツールチェーンでコマンドを実行します:
+                                   コンテナが付いていればその中、なければ
+                                   このマシン。stdin・stdout・stderr と終了
+                                   ステータスはそのまま通ります。語はシェル
+                                   文字列ではなくコマンドの argv です
+  devhub clipboard copy            パイプで渡されたものを DevHub の Mac の
+                                   クリップボードに入れます。ホストのペイン
+                                   からでも Mac のペインからと同じです
+  devhub clipboard paste           Mac のクリップボードを出力します
   devhub clipboard --as <tool> [--] <args>
-                                   the same, with the options of pbcopy,
-                                   pbpaste, xclip, xsel, wl-copy or wl-paste
-  devhub -h|--help                 show this text
+                                   同じことを pbcopy・pbpaste・xclip・xsel・
+                                   wl-copy・wl-paste のオプションで行います
+  devhub -h|--help                 この説明を表示します
 
-The command talks to DevHub over its control socket. If DevHub is not running
-it is started first, and the command then does what it was asked.`
+このコマンドは制御ソケットで DevHub と話します。DevHub が動いていなければ
+先に起動し、そのあと頼まれたことをします。`
 
 // Hint follows every refusal, so nobody has to guess where the list is.
-const Hint = "Run 'devhub --help' to see what devhub takes."
+const Hint = "devhub に渡せるものは 'devhub --help' で見られます。"
 
 // Kind is what the arguments asked for.
 type Kind int
@@ -161,14 +163,14 @@ func splitAssignments(argv []string) []string {
 
 func parseAgent(rest []string) Command {
 	if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
-		return invalid("--agent needs the name of an agent profile.")
+		return invalid("--agent のあとにはエージェントのプロファイル名を付けてください。")
 	}
 	profile, args := rest[0], rest[1:]
 	if len(args) == 0 {
 		return Command{Kind: KindAddAgent, Profile: profile, Args: []string{}}
 	}
 	if args[0] != "--" {
-		return invalid("arguments for the agent go after `--`, as in: devhub --agent claude -- --model opus.")
+		return invalid("エージェントへの引数は `--` のあとに付けてください。例: devhub --agent claude -- --model opus")
 	}
 	return Command{Kind: KindAddAgent, Profile: profile, Args: append([]string{}, args[1:]...)}
 }
@@ -183,7 +185,7 @@ func parseOptions(args []string) Command {
 		case "-g", "--goto":
 			index++
 			if index >= len(args) || args[index] == "" {
-				return invalid(arg + " needs a file, optionally with :line:column.")
+				return invalid(arg + " のあとにはファイルを付けてください (:行:列 も付けられます)。")
 			}
 			value := args[index]
 			gotoSpec = &value
@@ -199,7 +201,7 @@ func parseOptions(args []string) Command {
 			stdin = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return invalid(fmt.Sprintf("devhub does not know the option '%s'.", arg))
+				return invalid(fmt.Sprintf("'%s' というオプションはありません。", arg))
 			}
 			paths = append(paths, arg)
 		}
@@ -212,12 +214,12 @@ func parseOptions(args []string) Command {
 	}
 	if modes == 0 {
 		if wait {
-			return invalid("--wait waits for a file to be closed, so it needs a file to open.")
+			return invalid("--wait はファイルが閉じられるのを待つので、開くファイルを付けてください。")
 		}
-		return invalid("devhub was not asked to do anything.")
+		return invalid("何をするかを付けてください。")
 	}
 	if modes > 1 {
-		return invalid("devhub does one of these things at a time.")
+		return invalid("一度にできるのはこのうちひとつです。どれかひとつにしてください。")
 	}
 	switch {
 	case metrics:
@@ -233,12 +235,12 @@ func parseOptions(args []string) Command {
 		}
 		return Command{Kind: KindOpen, Path: path, Position: position, Wait: wait}
 	case len(paths) > 1:
-		return invalid("devhub opens one path at a time.")
+		return invalid("一度に開けるパスはひとつです。ひとつにしてください。")
 	}
 	return Command{Kind: KindOpen, Path: paths[0], Wait: wait}
 }
 
-const gotoFormat = "the format for --goto is FILE:LINE(:COLUMN), for example src/main.ts:42:7."
+const gotoFormat = "--goto には FILE:LINE(:COLUMN) の形で付けてください。例: src/main.ts:42:7"
 
 // ParseFileAndPosition splits FILE:LINE(:COLUMN). Segments that are not
 // numbers belong to the path, so a path with colons in it survives; a

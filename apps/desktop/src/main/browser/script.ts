@@ -153,7 +153,7 @@ export function startScript(
 	const timer = setTimeout(
 		() =>
 			stop(
-				`the script ran past its ${String(timeoutMs)} ms ('--timeout <ms>' gives it longer, up to ${String(SCRIPT_MAX_TIMEOUT_MS)}) and was stopped.`,
+				`スクリプトが ${String(timeoutMs)} ms を超えたので止めた ('--timeout <ms>' で ${String(SCRIPT_MAX_TIMEOUT_MS)} まで延ばせる)。`,
 			),
 		timeoutMs,
 	);
@@ -204,7 +204,7 @@ export function startScript(
 		settle({ ok: false, logs, message: error.message, stack: error.stack }),
 	);
 	worker.on("exit", () =>
-		settle({ ok: false, logs, message: "the script's worker ended." }),
+		settle({ ok: false, logs, message: "スクリプトのワーカーが終了した。" }),
 	);
 	return {
 		done,
@@ -426,7 +426,7 @@ class ScriptHost implements ScriptPort {
 		const tab = this.browser.tabs().find((one) => one.id === id);
 		if (tab === undefined)
 			throw new Error(
-				"that page is closed: browser.tabs() lists the open ones.",
+				"そのページは閉じている。開いているページは browser.tabs() で見る。",
 			);
 		return tab;
 	}
@@ -555,7 +555,7 @@ class ScriptHost implements ScriptPort {
 					throw new Error(`browser.newTab: ${notNavigableMessage(url)}`);
 				const shut = this.gate();
 				if (shut !== undefined) throw new NotTheAgentsTurn(shut);
-				await this.browser.control.held("opening a tab", async () => {
+				await this.browser.control.held("タブを開いている", async () => {
 					if (this.stopped !== undefined) throw new Error(this.stopped);
 					return null;
 				});
@@ -638,7 +638,7 @@ class ScriptHost implements ScriptPort {
 					const until = String(args["waitUntil"] ?? "load");
 					if (!["load", "domcontentloaded", "commit"].includes(until))
 						throw new Error(
-							`page.${op}: waitUntil ${JSON.stringify(until)} is not supported in DevHub's browser: 'load', 'domcontentloaded' or 'commit'.`,
+							`page.${op}: waitUntil ${JSON.stringify(until)} は DevHub のブラウザでは使えない。使えるのは 'load'・'domcontentloaded'・'commit'。`,
 						);
 					// Heard from before the command, since its document may load
 					// before the command answers; and only that document's load
@@ -680,7 +680,7 @@ class ScriptHost implements ScriptPort {
 				const state = String(args["state"] ?? "load");
 				if (state !== "load" && state !== "domcontentloaded")
 					throw new Error(
-						`page.waitForLoadState(${JSON.stringify(state)}) is not supported in DevHub's browser: 'load' and 'domcontentloaded' are.`,
+						`page.waitForLoadState(${JSON.stringify(state)}) は DevHub のブラウザでは使えない。使えるのは 'load' と 'domcontentloaded'。`,
 					);
 				const deadline = Date.now() + timeout;
 				for (;;) {
@@ -719,7 +719,7 @@ class ScriptHost implements ScriptPort {
 					})) as EvaluateResult;
 					if (result.exceptionDetails !== undefined)
 						throw new Error(
-							`page.evaluate: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "an exception"}`,
+							`page.evaluate: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "例外"}`,
 						);
 					return result.result.value ?? null;
 				});
@@ -737,7 +737,7 @@ class ScriptHost implements ScriptPort {
 					if (typeof path === "string") {
 						if (!this.caller.local)
 							throw new Error(
-								"page.screenshot({ path }) writes on this Mac, and you run on a host: leave out path and take the base64 it returns.",
+								"page.screenshot({ path }) はこの Mac に書くが、あなたはホストで動いている。path を省き、返る base64 を使う。",
 							);
 						const file = isAbsolute(path)
 							? path
@@ -771,7 +771,7 @@ class ScriptHost implements ScriptPort {
 					(args["args"] as Record<string, unknown>) ?? {},
 				);
 			default:
-				throw new Error(`${op} is not supported in DevHub's browser.`);
+				throw new Error(`${op} は DevHub のブラウザでは使えない。`);
 		}
 	}
 
@@ -791,7 +791,7 @@ class ScriptHost implements ScriptPort {
 		for (const step of steps)
 			if (step.kind === "css" && ENGINE.test(step.selector ?? ""))
 				throw new Error(
-					`${JSON.stringify(step.selector)}: DevHub's browser's locator() takes CSS only; getByRole, getByText and getByLabel are the other engines.`,
+					`${JSON.stringify(step.selector)}: DevHub のブラウザの locator() は CSS だけを取る。ほかの探し方は getByRole・getByText・getByLabel。`,
 				);
 		const result = (await client.send("Runtime.evaluate", {
 			expression: `(${RESOLVE})(${JSON.stringify(steps)})`,
@@ -802,7 +802,7 @@ class ScriptHost implements ScriptPort {
 			result.result.objectId === undefined
 		)
 			throw new Error(
-				`the locator could not be resolved: ${result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text ?? "no answer"}`,
+				`locator を解決できなかった: ${result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text ?? "答えなし"}`,
 			);
 		const arrayId = result.result.objectId;
 		const count = await this.on(
@@ -830,7 +830,7 @@ class ScriptHost implements ScriptPort {
 			throw new Error(
 				result.exceptionDetails.exception?.description ??
 					result.exceptionDetails.text ??
-					"an exception",
+					"例外",
 			);
 		return result.result.value;
 	}
@@ -845,11 +845,11 @@ class ScriptHost implements ScriptPort {
 		const { arrayId, count } = await this.resolve(client, steps);
 		if (count === 0)
 			throw new Error(
-				`locator.${action}: no element matches ${description} now. DevHub's browser does not wait for one to appear: await ${description}.waitFor() first if the page is still getting there.`,
+				`locator.${action}: いま ${description} に一致する要素がない。DevHub のブラウザは要素が現れるのを待たない。ページがまだ準備中なら、先に await ${description}.waitFor() する。`,
 			);
 		if (count > 1)
 			throw new Error(
-				`locator.${action}: strict mode violation: ${description} resolved to ${String(count)} elements. Narrow it (a name, .first(), .nth(i)).`,
+				`locator.${action}: strict mode violation: ${description} resolved to ${String(count)} elements. 絞り込む (名前、.first()、.nth(i))。`,
 			);
 		const element = (await client.send("Runtime.callFunctionOn", {
 			objectId: arrayId,
@@ -905,10 +905,10 @@ class ScriptHost implements ScriptPort {
 						: action === "innerText"
 							? "return el.innerText;"
 							: action === "inputValue"
-								? "if (!('value' in el)) throw new Error('not an <input>, <textarea> or <select> element'); return el.value;"
+								? "if (!('value' in el)) throw new Error('<input>・<textarea>・<select> 要素ではない'); return el.value;"
 								: action === "getAttribute"
 									? "return el.getAttribute(a[0]);"
-									: "if (el.type === 'checkbox' || el.type === 'radio') return el.checked; const v = el.getAttribute('aria-checked'); if (v === null) throw new Error('not a checkbox or radio'); return v === 'true';";
+									: "if (el.type === 'checkbox' || el.type === 'radio') return el.checked; const v = el.getAttribute('aria-checked'); if (v === null) throw new Error('チェックボックスでもラジオボタンでもない'); return v === 'true';";
 				return first(
 					arrayId,
 					body,
@@ -919,7 +919,7 @@ class ScriptHost implements ScriptPort {
 				const state = String(args["state"] ?? "visible");
 				if (!["visible", "hidden", "attached", "detached"].includes(state))
 					throw new Error(
-						`locator.waitFor: state ${JSON.stringify(state)} is not one of visible, hidden, attached, detached.`,
+						`locator.waitFor: state ${JSON.stringify(state)} は visible・hidden・attached・detached のどれでもない。`,
 					);
 				const timeout = Math.max(0, Number(args["timeout"] ?? 30_000));
 				const deadline = Date.now() + timeout;
@@ -1019,7 +1019,7 @@ class ScriptHost implements ScriptPort {
 							);
 							if (editable !== true)
 								throw new Error(
-									`locator.fill: ${description} is not an <input>, <textarea> or [contenteditable] element.`,
+									`locator.fill: ${description} は <input>・<textarea>・[contenteditable] 要素ではない。`,
 								);
 						}
 						await client.send("DOM.focus", { backendNodeId: node });
@@ -1060,7 +1060,7 @@ class ScriptHost implements ScriptPort {
 						const before = await state();
 						if (before === null)
 							throw new Error(
-								`locator.check: ${description} is not a checkbox or radio.`,
+								`locator.check: ${description} はチェックボックスでもラジオボタンでもない。`,
 							);
 						if (before === want) return null;
 						const point = await this.driver.center(client, node);
@@ -1074,7 +1074,7 @@ class ScriptHost implements ScriptPort {
 							});
 						if ((await state()) !== want)
 							throw new Error(
-								`locator.check: clicking ${description} did not change its state.`,
+								`locator.check: ${description} をクリックしても状態が変わらなかった。`,
 							);
 						return null;
 					},
@@ -1094,7 +1094,7 @@ class ScriptHost implements ScriptPort {
 						);
 						const result = (await first(
 							arrayId,
-							"const wanted = a[0]; if (!(el instanceof HTMLSelectElement)) return { error: 'not a <select> element' }; const options = [...el.options]; const found = wanted.map((w) => options.find((o) => (w.value !== undefined && o.value === w.value) || (w.label !== undefined && o.label === w.label) || (w.index !== undefined && o.index === w.index) || (w.value !== undefined && w.label === undefined && o.label === w.value))); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return { error: 'it has no option ' + lost.map((w) => JSON.stringify(w)).join(', ') }; for (const o of options) o.selected = found.includes(o); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { values: found.map((o) => o.value) };",
+							"const wanted = a[0]; if (!(el instanceof HTMLSelectElement)) return { error: '<select> 要素ではない' }; const options = [...el.options]; const found = wanted.map((w) => options.find((o) => (w.value !== undefined && o.value === w.value) || (w.label !== undefined && o.label === w.label) || (w.index !== undefined && o.index === w.index) || (w.value !== undefined && w.label === undefined && o.label === w.value))); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return { error: 'it has no option ' + lost.map((w) => JSON.stringify(w)).join(', ') }; for (const o of options) o.selected = found.includes(o); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { values: found.map((o) => o.value) };",
 							[args["values"]],
 						)) as { error?: string; values?: string[] };
 						if (result.error !== undefined)
@@ -1105,9 +1105,7 @@ class ScriptHost implements ScriptPort {
 					},
 				);
 			default:
-				throw new Error(
-					`locator.${action} is not supported in DevHub's browser.`,
-				);
+				throw new Error(`locator.${action} は DevHub のブラウザでは使えない。`);
 		}
 	}
 }
@@ -1147,7 +1145,7 @@ export async function runBrowserScript(
 ): Promise<DriverAnswer> {
 	if (command.source === undefined)
 		throw new Error(
-			`${command.filename} was not read: there is no script to run.`,
+			`${command.filename} を読めなかったため、動かすスクリプトがない。`,
 		);
 	const gate = () =>
 		browser.control.isOff() ? offMessage(browser) : undefined;
@@ -1160,7 +1158,7 @@ export async function runBrowserScript(
 	);
 	const stopOff = browser.control.onSwitchedOff(() => {
 		host.stopped = offMessage(browser);
-		run.stop(`stopped: ${host.stopped}`);
+		run.stop(`止めた: ${host.stopped}`);
 	});
 	const stopPopups = browser.onTabAdded((tab) => {
 		if (tab.openerId !== undefined) run.popup(tab.id, tab.openerId);
@@ -1169,7 +1167,7 @@ export async function runBrowserScript(
 	try {
 		outcome = await run.done;
 	} finally {
-		host.stopped ??= "the script ended.";
+		host.stopped ??= "スクリプトは終了した。";
 		stopOff();
 		stopPopups();
 		host.dispose();
@@ -1180,7 +1178,7 @@ export async function runBrowserScript(
 			: `\n\n### Console\n${outcome.logs.join("\n")}`;
 	if (!outcome.ok) {
 		throw new ScriptFailed(
-			`${outcome.message ?? "the script failed"}${
+			`${outcome.message ?? "スクリプトが失敗した"}${
 				outcome.stack === undefined ? "" : `\n${scriptStack(outcome.stack)}`
 			}${consoleText}`,
 		);
@@ -1209,5 +1207,8 @@ function scriptStack(stack: string): string {
 }
 
 function offMessage(browser: WorkspaceBrowser): string {
-	return browser.control.refusal() ?? "the browser is switched off for agents.";
+	return (
+		browser.control.refusal() ??
+		"ブラウザはエージェントに使わせない設定になっている。"
+	);
 }

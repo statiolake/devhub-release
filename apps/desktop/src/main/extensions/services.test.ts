@@ -247,7 +247,7 @@ describe("main's services (XT10)", () => {
 			call("links.open", [`devhub:file/${"a".repeat(MAX_LINK_LENGTH)}`]),
 		).rejects.toThrow(/at most 8192 characters/u);
 		await expect(call("links.open", ["devhub:nowhere/1"])).rejects.toThrow(
-			/is not a devhub: link: devhub:nowhere is not a kind/u,
+			/は devhub: リンクとして読めません: devhub:nowhere という種類の devhub: リンクはありません/u,
 		);
 		await expect(call("links.open", [3])).rejects.toThrow(/must be text/u);
 		expect(followed).toHaveLength(2);

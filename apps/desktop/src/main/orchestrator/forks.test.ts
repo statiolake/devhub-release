@@ -37,6 +37,10 @@ import {
 } from "./orchestratorService.js";
 import { isDraft, type Escalation } from "../../model/escalations.js";
 
+/** A message to the main leader without the leader's memory DevHub puts after it (#329). */
+const withoutMemory = (text: string): string =>
+	text.split("\n\n---\n\n■ リーダーの記憶")[0]!;
+
 /**
  * An escalation raised and shown: a draft first, shown at the next pass
  * (no raiser named: none to wait for; the task's member not running).
@@ -1567,8 +1571,10 @@ describe("the service with forks", () => {
 			),
 		);
 		// Last, what the main leader does with the answer (#321).
-		expect(run.sent[0]!.endsWith(answeredNext(one.id))).toBe(true);
-		expect(run.sent[0]).toContain("要約がないため");
+		expect(withoutMemory(run.sent[0]!).endsWith(answeredNext(one.id))).toBe(
+			true,
+		);
+		expect(run.sent[0]).toContain("■ エスカレーションの題と本文\n");
 		expect(run.sent[0]).toContain("「本番DB」");
 		expect(run.started).toHaveLength(1);
 		expect(run.started[0]!.label).toBe(`!${String(one.id)} の対応`);
@@ -1600,7 +1606,7 @@ describe("the service with forks", () => {
 			presentation: "gui",
 		});
 		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
+		run.service.bindTask(task.id, [WORKER], "primary");
 		const one = raiseShown(run.service, {
 			origin: "leader",
 			kind: "question",
@@ -1615,7 +1621,9 @@ describe("the service with forks", () => {
 		expect(run.service.isFork("fork-1")).toBe(true);
 		const other = run.service.newTask({ title: "別件" });
 		for (const leader of [ORCH, "fork-1"]) {
-			expect(() => run.service.bindTask(other.id, [leader])).toThrow(/leader/u);
+			expect(() => run.service.bindTask(other.id, [leader], "primary")).toThrow(
+				/はリーダー \(リーダーかその fork\) で、タスクのエージェントにはなりません/u,
+			);
 			expect(run.service.task(other.id)?.agents).toEqual([]);
 		}
 	});
@@ -1634,7 +1642,7 @@ describe("the service with forks", () => {
 			presentation: "gui",
 		});
 		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
+		run.service.bindTask(task.id, [WORKER], "primary");
 		const one = raiseShown(run.service, {
 			origin: "leader",
 			kind: "question",
@@ -1645,7 +1653,7 @@ describe("the service with forks", () => {
 			agentId: WORKER,
 		});
 		const nagged = () =>
-			run.sent.some((text) => text.includes(": 止まっています"));
+			run.sent.some((text) => text.includes("作業が止まっています"));
 		const state = () => run.service.taskStates().get(task.id)?.kind;
 		await run.service.answer(one.id, "承認する");
 		await tick();
@@ -1686,7 +1694,7 @@ describe("the service with forks", () => {
 			presentation: "gui",
 		});
 		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
+		run.service.bindTask(task.id, [WORKER], "primary");
 		run.service.observe();
 		// The nag at its bind taken: shown while the member is stopped and
 		// nothing is on its way to it (none is shown while it runs).
@@ -1753,7 +1761,7 @@ describe("the service with forks", () => {
 		// The main leader carries the answer: it gets it there, once — no
 		// copy besides (statiolake/project-items#314); after the words, as
 		// DevHub's, what it does with them (#321).
-		expect(run.sent).toEqual([
+		expect(run.sent.map(withoutMemory)).toEqual([
 			`!${String(one.id)} 「承認する」\n${answerAbout({ id: task.id, title: "移行" }, one.id, "本番DB")}`,
 			answeredNext(one.id),
 		]);
@@ -2212,7 +2220,7 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			expect.stringMatching(/^\/make-progress \[devhub\.init\]/u),
 		]);
 		// The copy ends with what the main leader does with the answer (#321).
-		expect(sent[0]!.endsWith(answeredNext(one.id))).toBe(true);
+		expect(withoutMemory(sent[0]!).endsWith(answeredNext(one.id))).toBe(true);
 		expect(service.forkList().map((fork) => fork.state)).toEqual([
 			"queued",
 			"working",

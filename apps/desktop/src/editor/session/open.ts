@@ -1,8 +1,10 @@
 /**
  * Opening a file where it is asked for: in a window, in a new place beside
  * it or in a new tab (the layout tree's: `pane` effects). Wave P's pickers
- * (`<CR>`, `<C-v>`, `<C-x>`), the file tree, and `:e` `:sp {file}` `:tabe
- * {file}` come here.
+ * (`<CR>`, `<C-v>`, `<C-x>`) and `:e` `:sp {file}` `:tabe {file}` come
+ * here (`openPath`); every open from outside a window's own commands (the
+ * file tree, a result list, a preview's link, a language server, a drop,
+ * main's opens) comes to `openChosen`.
  */
 
 import type { CursorPlaces, Pos } from "../core/types";
@@ -16,12 +18,13 @@ import {
   windowsShowing,
   withBuffer,
   withWindow,
+  type BufferEntry,
   type Effect,
   type Session,
   type Step,
   type WindowId,
 } from "./model";
-import { splitWindow, tabWindow, type Side } from "./windows";
+import { goToWindow, splitWindow, tabWindow, type Side } from "./windows";
 
 /**
  * Open the file `path` (Wave P's pickers, `:e`, `:sp {file}`, `:tabe
@@ -44,6 +47,8 @@ export function openPath(
     readonly split?: Side;
     /** The new place's extent along the split, in the tree's cells (`:{N}sp {file}`). */
     readonly size?: number;
+    /** A new place takes the keyboard (default); false: they stay. */
+    readonly focus?: boolean;
     readonly tab?: boolean;
     readonly at?: Pos;
   },
@@ -98,7 +103,10 @@ export function openPath(
         ? added.session
         : startAt(added.session, window, added.buffer, at);
     if (args.tab === true) {
-      step = tabWindow(s, { buffer: added.buffer });
+      step = tabWindow(s, {
+        buffer: added.buffer,
+        ...(args.focus === false ? { focus: false } : {}),
+      });
     } else if (window === undefined) {
       throw new Error("openPath: no window to open it in");
     } else if (args.split !== undefined) {
@@ -107,28 +115,147 @@ export function openPath(
         side: args.split,
         buffer: added.buffer,
         ...(args.size === undefined ? {} : { size: args.size }),
+        ...(args.focus === false ? { focus: false } : {}),
       });
     } else {
       step = editBuffer(s, { window, buffer: added.buffer });
     }
   }
   if (at === undefined || elsewhere || window === undefined) return step;
-  return andThen(step, (s) => {
-    const win = windowOf(s, window);
-    const cursors: CursorPlaces = {
-      cursors: [{ head: at, anchor: at }],
-      primary: 0,
-    };
-    const cursorsByBuffer = new Map(win.cursorsByBuffer);
-    cursorsByBuffer.set(win.buffer, cursors);
-    return ok(
-      withBuffer(withWindow(s, { ...win, cursorsByBuffer }), {
-        ...bufferOf(s, win.buffer),
-        lastCursor: at,
-      }),
-      [{ type: "placeCursor", window: win.id, at }],
-    );
-  });
+  return andThen(step, (s) => placedAt(s, window, at));
+}
+
+/** `window`'s cursor at `at` in the buffer it shows. */
+function placedAt(session: Session, window: WindowId, at: Pos): Step {
+  const win = windowOf(session, window);
+  const cursors: CursorPlaces = {
+    cursors: [{ head: at, anchor: at }],
+    primary: 0,
+  };
+  const cursorsByBuffer = new Map(win.cursorsByBuffer);
+  cursorsByBuffer.set(win.buffer, cursors);
+  return ok(
+    withBuffer(withWindow(session, { ...win, cursorsByBuffer }), {
+      ...bufferOf(session, win.buffer),
+      lastCursor: at,
+    }),
+    [{ type: "placeCursor", window: win.id, at }],
+  );
+}
+
+/** The window that shows the file `path` already, the current one first. */
+export function windowShowingPath(
+  session: Session,
+  path: string,
+  on?: "toolchain",
+): WindowId | undefined {
+  const buffer = bufferForPath(session, path, on);
+  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
+}
+
+/** The buffers an Editor window edits (not the tree, a list, a preview or the LSP trace). */
+const EDITING: ReadonlySet<BufferEntry["kind"]> = new Set(["file", "untitled"]);
+
+/**
+ * `window`, when it is an Editor window: one there that shows a file or an
+ * untitled buffer — not the file tree's, a result list's, a preview's or
+ * the LSP trace's, which are pages of their own.
+ */
+export function editorWindowOf(
+  session: Session,
+  window: WindowId | undefined,
+): WindowId | undefined {
+  return window !== undefined &&
+    session.windows.has(window) &&
+    EDITING.has(bufferOf(session, windowOf(session, window).buffer).kind)
+    ? window
+    : undefined;
+}
+
+/**
+ * How a file opened from outside a window's own commands is shown, as
+ * nvim-tree's `api.node.open` has it: `edit` in the Editor window, which
+ * switches the buffer it shows; `vsplit` in a new window right of it,
+ * `split` below it (the master's `splitright` and `splitbelow`).
+ */
+export type OpenWay = "edit" | "vsplit" | "split";
+
+/**
+ * Open the file `path` from outside a window's own commands — the file
+ * tree, a result list's `<CR>`, a preview's link, a language server's
+ * `showDocument`, a file dropped on a window, main's opens — the one place
+ * that decides where (`page/openOutside.ts` names the window). A page
+ * mounted in a pane is never replaced by another (`docs/decisions/layout.md`,
+ * "A pane's page is never replaced"); an Editor window is one page that
+ * shows one buffer at a time, so showing another there is that page's own
+ * doing, as `:e` and `gd` are:
+ *
+ * - `window` an Editor window (`editorWindowOf`; the one last used, or the
+ *   one a file was dropped on): `edit` shows the file there (`openPath`; an
+ *   empty untitled buffer is taken in place), even when another window
+ *   shows it already — Vim's `switchbuf` default, `uselast`;
+ *   `vsplit` / `split` a new window right of / below it;
+ * - with none: the window that shows the file already (the one an open
+ *   just made, before the tab's panes say so), else a new window on `side`
+ *   (right) of `beside` — never in its place, whatever it shows — else a
+ *   new tab.
+ *
+ * `at` puts the cursor there. `focus` false: the keys stay where they are
+ * (a click in the tree, an Agent's open, a server that does not ask for
+ * them).
+ */
+export function openChosen(
+  session: Session,
+  args: {
+    readonly path: string;
+    readonly on?: "toolchain";
+    readonly at?: Pos;
+    readonly way?: OpenWay;
+    readonly window: WindowId | undefined;
+    readonly beside?: WindowId;
+    readonly side?: Side;
+    readonly focus?: boolean;
+  },
+): Step {
+  const file = {
+    path: args.path,
+    ...(args.on === undefined ? {} : { on: args.on }),
+    ...(args.at === undefined ? {} : { at: args.at }),
+  };
+  const focus = args.focus !== false;
+  const window = editorWindowOf(session, args.window);
+  if (window === undefined) {
+    const shown = windowShowingPath(session, args.path, args.on);
+    if (shown !== undefined) {
+      const there = focus ? goToWindow(session, shown) : ok(session, []);
+      const at = args.at;
+      return at === undefined
+        ? there
+        : andThen(there, (s) => placedAt(s, shown, at));
+    }
+    const beside =
+      args.beside !== undefined && session.windows.has(args.beside)
+        ? args.beside
+        : undefined;
+    return beside === undefined
+      ? openPath(session, { ...file, tab: true, focus })
+      : openPath(session, {
+          ...file,
+          window: beside,
+          split: args.side ?? "right",
+          focus,
+        });
+  }
+  const way = args.way ?? "edit";
+  if (way !== "edit")
+    return openPath(session, {
+      ...file,
+      window,
+      split: way === "vsplit" ? "right" : "below",
+      focus,
+    });
+  const shown = openPath(session, { ...file, window });
+  return focus ? andThen(shown, (s) => goToWindow(s, window)) : shown;
 }
 
 /**

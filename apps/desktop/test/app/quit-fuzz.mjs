@@ -176,7 +176,6 @@ async function startWork(scenario, app, paths, next) {
             paths.workspaceA,
             "--profile",
             "fake",
-            "--gui",
             "--unmanaged",
             "--name",
             `quit${i}`,
@@ -193,7 +192,6 @@ async function startWork(scenario, app, paths, next) {
         "start",
         "--root",
         paths.workspaceA,
-        "--gui",
       );
       inFlight.push(Promise.resolve(started));
       if (scenario === "github" && started.code === 0) {

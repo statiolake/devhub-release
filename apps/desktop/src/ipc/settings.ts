@@ -15,6 +15,7 @@
 
 export const SETTINGS_SCHEMA_VERSION = 1 as const;
 
+import type { CliStart } from "../model/cliDefaults.js";
 import type { KeybindingSpec } from "../model/keybindings.js";
 import type { ExtensionsSettingsApi } from "./extensions.js";
 import type { TrustSettingsApi } from "./trust.js";
@@ -41,11 +42,6 @@ export interface SettingsAgentProfileWire {
 	readonly env: Record<string, string>;
 	/** `secrets`: variable → the secret store's name for its value; edited in the TOML. */
 	readonly secrets: Record<string, string>;
-	/**
-	 * How its Agents are shown unless a launch says otherwise; `default` is
-	 * `[agents] default_presentation`, and is what a profile says by not saying.
-	 */
-	readonly presentation: "default" | "tui" | "gui";
 	/** `hidden`: kept out of the person's agent-start pickers and menus. */
 	readonly hidden: boolean;
 	/** `description`: what it is good and bad at ("" for none), for the orchestrator. */
@@ -300,8 +296,6 @@ export interface SettingsConfigWire {
 		readonly initPrompt: string | undefined;
 		/** `worker_guide`: the person's policy for choosing members, in words. */
 		readonly workerGuide: string | undefined;
-		/** `plan_first`: the profiles whose members settle their plan with the leader first. */
-		readonly planFirst: readonly string[];
 		/** `[orchestrator.texts]`: injected texts replaced by name. */
 		readonly texts: Readonly<Record<string, string>>;
 		/** Event type patterns (`github.*`, `!agent.started`). */
@@ -331,12 +325,10 @@ export interface SettingsConfigWire {
 		}[];
 	};
 	/**
-	 * `[agents]`: how an Agent is shown when neither its launch nor its
-	 * profile says, and whether (and with what words) a GUI Agent a usage
-	 * limit stopped is gone on with once it resets.
+	 * `[agents]`: whether (and with what words) a GUI Agent a usage limit
+	 * stopped is gone on with once it resets, and how GUI Agents are kept.
 	 */
 	readonly agents: {
-		readonly defaultPresentation: "tui" | "gui";
 		readonly resumeAfterLimit: boolean;
 		readonly resumeAfterLimitMessage: string;
 		/** `auto_compact_before_cache_expiry`, with its config-only tuning carried through. */
@@ -348,8 +340,8 @@ export interface SettingsConfigWire {
 		/** `group_budget`: a group chat's budget of turns by 指名 a round starts with. */
 		readonly groupBudget: number;
 		/** `[agents.claude]` / `[agents.codex]` (`model/cliDefaults.ts`). */
-		readonly claude: { readonly model: string; readonly effort: string };
-		readonly codex: { readonly model: string; readonly effort: string };
+		readonly claude: CliStart;
+		readonly codex: CliStart;
 	};
 	readonly agentProfiles: readonly SettingsAgentProfileWire[];
 	readonly agentActions: readonly SettingsAgentActionWire[];

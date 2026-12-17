@@ -72,7 +72,7 @@ describe("the board's titles", () => {
   it("finds DevHub's escalation on its tracking task by its number", () => {
     const tracking = taskWire({
       id: 30,
-      title: "DevHub の不具合: カードを読めていない を追跡",
+      title: "困りごと: カードを読めていない を追跡",
       state: "answer",
       escalations: [
         questionWire({
@@ -89,9 +89,7 @@ describe("the board's titles", () => {
       answer: [...board.answer, tracking],
     });
     expect(titles.escalation(40)).toBe("カードを読めていない");
-    expect(titles.task(30)).toBe(
-      "DevHub の不具合: カードを読めていない を追跡",
-    );
+    expect(titles.task(30)).toBe("困りごと: カードを読めていない を追跡");
   });
 
   it("titles !N and %N in words, and leaves an unknown one as it is", () => {

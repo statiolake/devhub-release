@@ -15,7 +15,7 @@
  *   Stop Agent on it and a new one started as the window's Start does
  *   (`startOrchestrator`: `devhub.init` delivered, as on a first start). What
  *   waited for a leader turn is kept across the gap (`carryAcrossRestart`). The
- *   plan, tasks, escalations, gates and decision log are DevHub's, not the
+ *   plan, tasks, escalations and gates are DevHub's, not the
  *   session's, and are not touched.
  */
 

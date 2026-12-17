@@ -530,8 +530,8 @@ const api: ShellBridge = {
 			choice,
 			pictures,
 		) as Promise<void>,
-	handleBugReport: (id, how) =>
-		ipcRenderer.invoke(CHANNELS.handleBugReport, id, how) as Promise<void>,
+	handleTrouble: (id, how) =>
+		ipcRenderer.invoke(CHANNELS.handleTrouble, id, how) as Promise<void>,
 	setEscalationDrafts: (ids) =>
 		ipcRenderer.invoke(CHANNELS.setEscalationDrafts, ids) as Promise<void>,
 	setAgentDirect: (agentId, direct) =>
@@ -608,6 +608,16 @@ const api: ShellBridge = {
 		on<void>(CHANNELS.openOrchestratorRequest, () => {
 			listener();
 		}),
+	saveOrchestratorMemory: (text, digest) =>
+		ipcRenderer.invoke(
+			CHANNELS.saveOrchestratorMemory,
+			text,
+			digest,
+		) as Promise<void>,
+	onOpenOrchestratorMemory: (listener) =>
+		on<void>(CHANNELS.openOrchestratorMemory, () => {
+			listener();
+		}),
 	openOrchestratorFile: (path, range) =>
 		ipcRenderer.invoke(
 			CHANNELS.openOrchestratorFile,
@@ -641,6 +651,10 @@ const api: ShellBridge = {
 	resolveEscalationPaths: (cwd, paths) =>
 		ipcRenderer.invoke(CHANNELS.resolveEscalationPaths, cwd, paths) as Promise<
 			readonly (string | null)[]
+		>,
+	resolveItemKinds: (items) =>
+		ipcRenderer.invoke(CHANNELS.resolveItemKinds, items) as ReturnType<
+			AgentsBridge["resolveItemKinds"]
 		>,
 	readEscalationEmbed: (path) =>
 		ipcRenderer.invoke(CHANNELS.readEscalationEmbed, path) as ReturnType<
@@ -694,6 +708,12 @@ const api: ShellBridge = {
 		) as Promise<AppOutcome>,
 	answerTrust: (batchId: string, checked: readonly TrustAnswerWire[]) =>
 		ipcRenderer.invoke(CHANNELS.answerTrust, batchId, checked) as Promise<void>,
+	answerCookieImport: (importId: string, sites: readonly string[]) =>
+		ipcRenderer.invoke(
+			CHANNELS.answerCookieImport,
+			importId,
+			sites,
+		) as Promise<void>,
 	cancelPickerLookup: () =>
 		ipcRenderer.invoke(CHANNELS.cancelPickerLookup) as Promise<void>,
 	previewColorTheme: (name: string) =>

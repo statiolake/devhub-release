@@ -473,7 +473,7 @@ try {
       "the line again",
       (now) => now.note.length > 0,
     );
-    assert.deepEqual(again.note, ["frob is no command"]);
+    assert.deepEqual(again.note, ["frob というコマンドはありません"]);
     assert.equal(again.text, "frob");
     assert.equal(again.focused, true);
   });
@@ -719,6 +719,13 @@ try {
           `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")?.dataset.of === "${of}"`,
         ),
       );
+    // The window the file opened in (beside what the tab showed, never in
+    // its place): the one with the keys.
+    await focusedIs("editor");
+    const window = await inDocument(
+      `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")?.dataset.pane`,
+    );
+    const windows = (await paneOf("editor")).length;
     // A terminal beside the window, with the keys: gone to at the end.
     await act(["split", "right", "--focus"]);
     await focusedIs("terminal");
@@ -755,7 +762,6 @@ try {
     );
     await noLine();
     // The window again, by the tree: its Editor's line, its buffer.
-    const [window] = await paneOf("editor");
     assert.ok(window, "the Editor window's place");
     await act(["focus", window]);
     await focusedIs("editor");
@@ -778,17 +784,17 @@ try {
     type("vs");
     key("Return");
     await until(
-      "two windows",
-      async () => (await paneOf("editor"))?.length === 2,
+      "a window more",
+      async () => (await paneOf("editor"))?.length === windows + 1,
     );
     await noLine();
-    // One window again, for what follows.
+    // That window closed again, for what follows.
     await open();
     type("close");
     key("Return");
     await until(
-      "one window",
-      async () => (await paneOf("editor"))?.length === 1,
+      "the windows as they were",
+      async () => (await paneOf("editor"))?.length === windows,
     );
     // A move in the tree typed on the Sidebar takes the keys along.
     await onSidebar();
@@ -807,7 +813,7 @@ try {
     );
   });
 
-  await test("<D-q>v, s and c open the same as the pane with the keys: from an Editor window a window on its buffer, from a terminal a terminal in its folder", async () => {
+  await test("<D-q>V, S and C open the same as the pane with the keys: from an Editor window a window on its buffer, from a terminal a terminal in its folder", async () => {
     /** The panes the tree on screen draws: id, kind, box, the mark. */
     const panes = () =>
       inDocument(
@@ -860,7 +866,7 @@ try {
       const length = Math.min(mine.length, theirs.length);
       return length > 0 && mine.slice(0, length) === theirs.slice(0, length);
     };
-    // `v` follows the tree's one rule for a split (`splitPlace`,
+    // `V` follows the tree's one rule for a split (`splitPlace`,
     // `docs/design-language.md`): to the right while both halves keep
     // 240, stacked under the pane once they would not. Both are met here:
     // this window, one of several in its tab, is too narrow to halve; the
@@ -869,7 +875,7 @@ try {
     // A pane's cells round its half: within a cell or two of the line
     // either answer is the rule's.
     const NEAR = 24;
-    /** Where `v` put the pane it made: "right" or "under", as the rule says for the width it was asked from. */
+    /** Where `V` put the pane it made: "right" or "under", as the rule says for the width it was asked from. */
     const placedByRule = async (split) => {
       const half = (split.from.right - split.from.left) / 2;
       const from = await origin(split.from.id);
@@ -891,7 +897,7 @@ try {
       );
       return "under";
     };
-    const narrow = await opens("v", "a window beside or under");
+    const narrow = await opens("V", "a window beside or under");
     assert.equal(narrow.made.of, "editor");
     assert.equal(
       await placedByRule(narrow),
@@ -901,7 +907,7 @@ try {
     await until("the new window with the keys, on the same buffer", () =>
       sameAs(narrow.from.id),
     );
-    const below = await opens("s", "a window below");
+    const below = await opens("S", "a window below");
     assert.equal(below.made.of, "editor");
     const above = await origin(below.from.id);
     assert.ok(
@@ -912,7 +918,7 @@ try {
       sameAs(below.from.id),
     );
     // A tab of its own: nothing of the old tab is drawn; `:tabnew`'s empty buffer.
-    const tab = await opens("c", "an Editor window in a new tab");
+    const tab = await opens("C", "an Editor window in a new tab");
     assert.equal(tab.made.of, "editor");
     assert.deepEqual(
       tab.after.map((one) => one.id),
@@ -956,7 +962,7 @@ try {
       );
     };
     assert.equal(await pwd("origin", "the terminal's folder"), folder);
-    const beside = await opens("v", "a terminal to the right");
+    const beside = await opens("V", "a terminal to the right");
     assert.equal(beside.made.of, "terminal");
     // Right of it or under it, as its width says (this tab is crowded).
     await placedByRule(beside);
@@ -966,13 +972,13 @@ try {
       ),
     );
     assert.equal(await pwd("right", "the new terminal's folder"), folder);
-    const under = await opens("s", "a terminal below");
+    const under = await opens("S", "a terminal below");
     assert.equal(under.made.of, "terminal");
     assert.ok(
       under.made.top >= (await origin(beside.made.id)).bottom - 2,
       "below the terminal",
     );
-    const tabbed = await opens("c", "a terminal in a new tab");
+    const tabbed = await opens("C", "a terminal in a new tab");
     assert.equal(tabbed.made.of, "terminal");
     assert.deepEqual(
       tabbed.after.map((one) => one.id),
@@ -985,7 +991,7 @@ try {
     );
     assert.equal(await pwd("tab", "the tab's terminal's folder"), folder);
     // Alone in its tab the terminal is wide enough to halve: to the right.
-    const wide = await opens("v", "a terminal to the right of the tab's");
+    const wide = await opens("V", "a terminal to the right of the tab's");
     assert.equal(wide.made.of, "terminal");
     assert.equal(
       await placedByRule(wide),
@@ -1001,7 +1007,7 @@ try {
     await closes("the terminal to the right closed");
   });
 
-  await test("<D-q>V asks what opens to the right in the one picker: a row for each thing that can be made, an Agent of each profile among them, answered from the CLI too", async () => {
+  await test("<D-q>v asks what opens to the right in the one picker: a row for each thing that can be made, an Agent of each profile among them, answered from the CLI too", async () => {
     /** `devhub --tell pane …` as the person, from a terminal of DevHub's. */
     const tell = (...words) =>
       execFileSync(app.cliPath, ["--tell", "pane", ...words], {
@@ -1016,7 +1022,7 @@ try {
     await inEditor();
     const before = await terminals();
     key("super+q");
-    key("V");
+    key("v");
     const asked = await until("the question", () => {
       const said = tell("asks");
       return /pane answer (q\d+) (\S+)/u.exec(said) ?? undefined;
@@ -1067,7 +1073,7 @@ try {
       ),
     );
     key("super+q");
-    key("c");
+    key("C");
     const alone = await until("a tab of one terminal", async () => {
       const now = await panes();
       return now?.length === 1 && now[0].of === "terminal" && now[0].focused
@@ -1179,7 +1185,7 @@ try {
       );
     });
     key("super+q");
-    key("c");
+    key("C");
     const alone = await until("a tab of one terminal", async () => {
       const now = await panes();
       return now?.length === 1 && now[0].of === "terminal" && now[0].focused

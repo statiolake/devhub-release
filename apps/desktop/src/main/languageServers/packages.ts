@@ -42,7 +42,11 @@ import { join, posix } from "node:path";
 import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { LanguageServerConfig } from "../../model/config.js";
 import { deliverArchive, type ArchiveKind } from "../extensions/deliver.js";
-import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
+import {
+	machinePrefix,
+	type NodeProgram,
+	type ToolchainRuntime,
+} from "../runtime/runtime.js";
 import {
 	gzip,
 	makeExecutable,
@@ -229,7 +233,7 @@ export class LanguageServerPackages {
 			return { ...base, ...resolved };
 		} catch (failure: unknown) {
 			const why = failure instanceof Error ? failure.message : String(failure);
-			const line = `the language server package ${server.package}${place.where}: ${why}`;
+			const line = `${machinePrefix(place.where, "で").trimEnd()}言語サーバーのパッケージ ${server.package} を用意できませんでした: ${why}`;
 			this.#options.log(line);
 			return { ...base, unavailable: line };
 		}
@@ -256,7 +260,7 @@ export class LanguageServerPackages {
 		const bin = installed.bins[program];
 		if (bin === undefined) {
 			throw new PackageRefused(
-				`${installed.package} ${installed.version} has no bin named ${program}; its bins are ${Object.keys(installed.bins).join(", ") || "none"}`,
+				`${installed.package} ${installed.version} に ${program} という実行ファイルはありません。あるのは ${Object.keys(installed.bins).join(", ") || "なし"} です`,
 			);
 		}
 		const directory =
@@ -275,7 +279,7 @@ export class LanguageServerPackages {
 		const node: NodeProgram = await place.nodeProgram();
 		if (node.kind === "unavailable") {
 			throw new Error(
-				`its bin ${program} is JavaScript, and DevHub's Node is not there: ${node.reason}`,
+				`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${node.reason}`,
 			);
 		}
 		return {
@@ -563,7 +567,7 @@ function onlyBin(installed: InstalledPackage): string[] {
 	const names = Object.keys(installed.bins);
 	if (names.length === 1) return [names[0] ?? ""];
 	throw new PackageRefused(
-		`${installed.package} has ${names.length === 0 ? "no bins" : `the bins ${names.join(", ")}`}; set \`command\` to the one to run, with its arguments`,
+		`${installed.package} には${names.length === 0 ? "実行ファイルがありません" : `実行ファイルが ${names.join(", ")} とあります`}。command に、実行するものを引数と一緒に設定してください`,
 	);
 }
 
@@ -586,7 +590,7 @@ export function resolveBins(
 		if (kind === "pypi" || kind === "pyvenv") {
 			if (plan.kind !== "pypi")
 				throw new PackageRefused(
-					`${plan.package}'s bin ${name} is a ${kind} program (${expression}), and the package is not a pypi one`,
+					`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) ですが、パッケージが pypi のものではありません`,
 				);
 			const made = pythonBin(directory, plan.package, name, kind, target);
 			bin = made.python
@@ -600,23 +604,23 @@ export function resolveBins(
 			bin = { path: npmBin(directory, target), node: true };
 		} else {
 			throw new PackageRefused(
-				`${plan.package}'s bin ${name} is a ${kind ?? ""} program (${expression}), which DevHub does not run`,
+				`${plan.package} の実行ファイル ${name} は ${kind ?? ""} のプログラム (${expression}) で、DevHub は実行しません`,
 			);
 		}
 		if (bin.path.startsWith("../") || bin.path.startsWith("/"))
 			throw new PackageRefused(
-				`${plan.package}'s bin ${name} is outside the package (${bin.path})`,
+				`${plan.package} の実行ファイル ${name} がパッケージの外にあります (${bin.path})`,
 			);
 		const file = join(directory, bin.path);
 		if (!existsSync(file))
 			throw new PackageRefused(
-				`${plan.package}'s bin ${name} is ${bin.path}, which the package does not have`,
+				`${plan.package} の実行ファイル ${name} は ${bin.path} ですが、パッケージにありません`,
 			);
 		const real = realpathSync(file);
 		const root = realpathSync(directory);
 		if (real !== root && !real.startsWith(`${root}/`))
 			throw new PackageRefused(
-				`${plan.package}'s bin ${name} is ${bin.path}, which leads out of the package`,
+				`${plan.package} の実行ファイル ${name} は ${bin.path} で、パッケージの外につながっています`,
 			);
 		if (!bin.node && bin.python !== true) makeExecutable(real);
 		bins[name] = bin;

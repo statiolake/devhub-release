@@ -147,7 +147,10 @@ export function plainIssueAt(
     first + index
   ]?.repository;
   if (mention === undefined || repository === undefined) return undefined;
-  const uri = issueReferenceUrl(repository, mention.number);
+  // A terminal's text is not drawn as a link before it is pointed at, so
+  // nothing says which it is: `/issues/12`, which GitHub sends on to the
+  // pull request when 12 is one.
+  const uri = issueReferenceUrl(repository, mention.number, undefined);
   const cells = cellsOf(rows, here, mention.start, mention.end, at);
   if (uri === undefined || cells === undefined) return undefined;
   return { uri, names: issueName(repository, mention.number), ...cells };

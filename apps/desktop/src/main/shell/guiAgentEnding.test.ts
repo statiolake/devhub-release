@@ -466,7 +466,9 @@ describe("an Agent DevHub has ended", () => {
 
 		// A page that attaches while the row is still there is told it ended,
 		// rather than given a new conversation on files that are gone.
-		await expect(wiring.conversations.of(AGENT)).rejects.toThrow(/ended/u);
+		await expect(wiring.conversations.of(AGENT)).rejects.toThrow(
+			/は終了したため、表示する会話はありません/u,
+		);
 		expect(wiring.conversations.registry.get(AGENT)).toBeUndefined();
 	});
 });

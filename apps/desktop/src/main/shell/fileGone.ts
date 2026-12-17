@@ -10,7 +10,7 @@
 import { posix } from "node:path";
 import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
 import type { PathMachine as CanonicalMachine } from "../cli/canonical.js";
-import type { FileKind } from "../runtime/runtime.js";
+import { machinePrefix, type FileKind } from "../runtime/runtime.js";
 import { NamedFailure, fileUncheckable } from "../../model/wire.js";
 
 /** As much of a machine as the answer needs. */
@@ -44,12 +44,12 @@ export async function notThereDetail(
 		above = posix.dirname(above);
 	}
 	const lines = [
-		`Looked for ${path}${machine.where}${options.base === undefined ? "" : `, from ${options.base}`}.`,
+		`${options.base === undefined ? "" : `${options.base} を起点に、`}${machinePrefix(machine.where)}${path} を探しました。`,
 	];
 	let suffix: string | undefined;
 	if (missing === path) {
 		lines.push(
-			`Its folder ${above} is there; the file is not (renamed or deleted since the link was drawn?).`,
+			`フォルダ ${above} はありますが、ファイルがありません。リンクができた後に、名前が変わったか削除されたと考えられます。`,
 		);
 		const holder = roots
 			.filter((root) => path.startsWith(`${root}/`))
@@ -57,7 +57,7 @@ export async function notThereDetail(
 		if (holder !== undefined) suffix = path.slice(holder.length + 1);
 	} else {
 		lines.push(
-			`The folder ${missing} is not there any more — a worktree or checkout removed since the link was drawn?`,
+			`フォルダ ${missing} がもうありません。リンクができた後に、ワークツリーかチェックアウトが削除されたと考えられます。`,
 		);
 		if (path.length > missing.length + 1)
 			suffix = path.slice(missing.length + 1);
@@ -72,10 +72,10 @@ export async function notThereDetail(
 		}
 		if (elsewhere.length > 0)
 			lines.push(
-				`The same file is at ${elsewhere.join(", ")} (another open Workspace: its main checkout or another worktree) — open it from there.`,
+				`同じファイルが ${elsewhere.join(", ")} にあります (開いている別のワークスペースの、メインのチェックアウトか別のワークツリー)。そちらから開いてください。`,
 			);
 	}
-	return lines.join(" ");
+	return lines.join("");
 }
 
 /** A failure's words, for a message: its own detail or message. */

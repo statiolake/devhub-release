@@ -46,7 +46,7 @@ export function findWorkspace<W extends NamedWorkspace>(
   if (exact.length === 1) return exact[0]!;
   if (exact.length > 1)
     throw new Error(
-      `${JSON.stringify(name)} names ${String(exact.length)} workspaces; use an id: ${exact.map((workspace) => workspace.id).join(", ")}.`,
+      `${JSON.stringify(name)} は ${String(exact.length)} 個のワークスペースに当たります。id で指定してください: ${exact.map((workspace) => workspace.id).join(", ")}。`,
     );
   const prefixed = all.filter(
     (workspace) => name.length >= 4 && workspace.id.startsWith(name),
@@ -57,9 +57,9 @@ export function findWorkspace<W extends NamedWorkspace>(
   // is and never get here; this is a command that acts on an open one.)
   if (trimmed.startsWith("/"))
     throw new Error(
-      `no workspace has ${trimmed} open${machine === undefined ? "" : ` on ${machine}`}, and this acts on an open one. Open it first (devhub --tell workspace open ${trimmed}), or run 'devhub --tell workspace list' to see the open ones.`,
+      `${machine === undefined ? "" : `${machine} で `}${trimmed} を開いているワークスペースはありません。これは開いているものに対して働くので、先に開くか (devhub --tell workspace open ${trimmed})、'devhub --tell workspace list' で開いているものを確かめてください。`,
     );
   throw new Error(
-    `no open workspace is called ${JSON.stringify(name)}: it is no workspace's id (or the first four or more characters of one) or name, and not scratch or orchestrator. Run 'devhub --tell workspace list' to see them. A folder's path is accepted too (absolute, ./x, ../x or ~/x): ${JSON.stringify(name)} is not spelled as one.`,
+    `${JSON.stringify(name)} という開いたワークスペースはありません。ワークスペースの id (か、その先頭 4 文字以上) でも名前でもなく、scratch でも orchestrator でもありません。'devhub --tell workspace list' で確かめてください。フォルダのパス (絶対パス、./x、../x、~/x) も使えますが、${JSON.stringify(name)} はその書き方になっていません。`,
   );
 }

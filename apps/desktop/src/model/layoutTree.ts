@@ -50,6 +50,22 @@ export const PAGE_KINDS = [
 ] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
 
+/** A kind of page, as a refusal names it. */
+const KIND_WORDS: Readonly<Record<PageKind, string>> = {
+  terminal: "ターミナル",
+  agent: "エージェント",
+  editor: "エディタ",
+  browser: "ブラウザ",
+  page: "ページ",
+  group: "グループ",
+  board: "ボード",
+};
+
+/** A kind of page in words (`ターミナル`); one DevHub does not know, as it came. */
+export function pageKindWords(of: string): string {
+  return (KIND_WORDS as Readonly<Record<string, string>>)[of] ?? of;
+}
+
 /**
  * Whether a kind's page is owned by its pane: closing the pane ends
  * it, and it is never shown twice. Shared: it lives in its Workspace,
@@ -61,6 +77,27 @@ export const OWNED: Readonly<Record<PageKind, boolean>> = {
   agent: true,
   editor: true,
   browser: false,
+  page: false,
+  group: false,
+  board: false,
+};
+
+/**
+ * Whether a kind's pane is a view: a page of its own that holds the
+ * Workspace's shared pages of its kind in a strip inside it and shows one
+ * of them (a browser view and its web tabs), the leaf's `page` saying
+ * which. Which one it shows is the view's own content, as a browser's tab
+ * is: a view shows another (`retarget`) — the strip pressed, a page
+ * brought forward in it, the one it showed closed — and stays the same
+ * pane. No other pane ever shows another page: a page mounted in a pane
+ * is never replaced (`docs/decisions/layout.md`, "A pane's page is never
+ * replaced"); what is shown anew gets a pane of its own.
+ */
+export const VIEWS: Readonly<Record<PageKind, boolean>> = {
+  terminal: false,
+  agent: false,
+  editor: false,
+  browser: true,
   page: false,
   group: false,
   board: false,
@@ -79,6 +116,14 @@ export interface PageRef {
 
 /** Which way a pane is from another, or which edge a pane goes to. */
 export type LayoutDirection = "left" | "right" | "up" | "down";
+
+/** A direction, as a refusal says it. */
+const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
+  left: "左",
+  right: "右",
+  up: "上",
+  down: "下",
+};
 
 export type LayoutNode =
   | {
@@ -322,9 +367,9 @@ export function lockedPair(
     if (want === undefined) return;
     const base = pane.under?.[0] ?? pane;
     if (base.of === want.of && base.page === want.page) return;
-    next = replaced(next, pane.id, leaf({ id: base.id, ...want }));
-    if (tab.focused === pane.id && base.id !== pane.id)
-      next = withTab(next, index, { ...next.tabs[index]!, focused: base.id });
+    // A pane's page is never replaced: the page it is for now is a new
+    // pane in its place (`replaced` hands it the keys, if it had them).
+    next = replaced(next, pane.id, leaf({ id: mint(), ...want }));
   });
   return next;
 }
@@ -459,7 +504,7 @@ export function panesShowing(
  */
 function newLeaf(layout: WorkspaceLayout, page: PageRef): PaneNode {
   if (tabOf(layout, page.id) !== undefined)
-    refuse(`a pane ${page.id} is there already`);
+    refuse(`ペーン ${page.id} はすでにあります。`);
   const beneath = covered(layout).find(
     (one) =>
       one.ref.id === page.id ||
@@ -468,12 +513,14 @@ function newLeaf(layout: WorkspaceLayout, page: PageRef): PaneNode {
         pageOf(one.ref) === pageOf(page)),
   );
   if (beneath !== undefined)
-    refuse(`${page.of} ${pageOf(page)} is under pane ${beneath.top} already`);
+    refuse(
+      `${KIND_WORDS[page.of]} ${pageOf(page)} はすでにペーン ${beneath.top} の下にあります。`,
+    );
   const elsewhere = panesShowing(layout, page.of, pageOf(page));
   if (elsewhere.length === 0) return leaf(page);
   if (OWNED[page.of])
     refuse(
-      `${page.of} ${pageOf(page)} is shown in pane ${elsewhere[0]!} already, and is never shown twice`,
+      `${KIND_WORDS[page.of]} ${pageOf(page)} はすでにペーン ${elsewhere[0]!} に表示されています。同じものを 2 か所には表示しません。`,
     );
   return { ...leaf(page), given: highestGiven(layout) + 1 };
 }
@@ -500,7 +547,7 @@ function nodeOf(layout: WorkspaceLayout, id: string): PaneNode {
     const found = find(tab.root);
     if (found !== undefined) return found;
   }
-  return refuse(`there is no pane ${id}`);
+  return refuse(`ペーン ${id} はありません。`);
 }
 
 /** Everything a pane covers, with the pane that covers it, every tab's. */
@@ -616,9 +663,7 @@ export function detach(layout: WorkspaceLayout, id: string): WorkspaceLayout {
   const node = nodeOf(layout, id);
   const back = node.under?.at(-1);
   if (back === undefined)
-    refuse(
-      `pane ${id} is not over anything: there is nothing to detach it from`,
-    );
+    refuse(`ペーン ${id} は何にも重なっていないため、切り離せません。`);
   const beneath = pop(layout, id)!;
   const { under: _under, ...alone } = node;
   return splitWith(beneath, back.id, "right", alone, alone.id, { focus: true });
@@ -663,7 +708,7 @@ export function tabOf(layout: WorkspaceLayout, id: string): number | undefined {
 
 function mustTab(layout: WorkspaceLayout, id: string): number {
   const tab = tabOf(layout, id);
-  if (tab === undefined) refuse(`there is no pane ${id}`);
+  if (tab === undefined) refuse(`ペーン ${id} はありません。`);
   return tab;
 }
 
@@ -754,9 +799,53 @@ function before(direction: LayoutDirection): boolean {
   return direction === "left" || direction === "up";
 }
 
-/** Pane `id` is one placed along its tab's edge (`side`). */
-export function sidePane(layout: WorkspaceLayout, id: string): WorkspaceLayout {
-  return replaced(layout, id, { ...nodeOf(layout, id), side: true });
+/**
+ * A new page along the whole `side` of the tab of `of` (the file tree),
+ * `cells` of `area` across, marked `side` (`splitPlace`); a pane asked
+ * for in a locked tab lands as `split`'s does (`landing`).
+ *
+ * It comes as any new pane does and goes leaving the tab exactly as it
+ * was: it is given a weight beside the tab's own and no other weight is
+ * touched, so its room is taken from the tab's panes in proportion, and
+ * `remove` gives every one of them its own share back. (Made beside a
+ * pane and then moved to the edge, it took its room from that pane alone
+ * and gave it back to all: each show and hide shrank that pane.)
+ */
+export function edgeSplit(
+  layout: WorkspaceLayout,
+  of: string,
+  side: LayoutDirection,
+  page: PageRef,
+  options: { readonly cells: number; readonly focus: boolean },
+  area: LayoutArea,
+): WorkspaceLayout {
+  const at = landing(layout, of);
+  if (at === undefined) return newTab(layout, page, options.focus);
+  const index = mustTab(layout, at);
+  const tab = layout.tabs[index]!;
+  const added: PaneNode = { ...newLeaf(layout, page), side: true };
+  const axis = axisOf(side);
+  const extent = axis === "row" ? area.cols : area.rows;
+  const cells = Math.min(Math.max(1, options.cells), Math.max(1, extent - 1));
+  const root = tab.root;
+  const others: readonly LayoutChild[] =
+    root.kind === "split" && root.axis === axis && root.bound !== true
+      ? root.children
+      : [{ node: root, weight: 1 }];
+  // Its share, weight over the sum, is `cells` of `extent`.
+  const edge: LayoutChild = {
+    node: added,
+    weight: (sum(others) * cells) / Math.max(1, extent - cells),
+  };
+  return withTab(layout, index, {
+    ...ownOf(tab),
+    root: {
+      kind: "split",
+      axis,
+      children: before(side) ? [edge, ...others] : [...others, edge],
+    },
+    focused: options.focus ? added.id : tab.focused,
+  });
 }
 
 /**
@@ -988,7 +1077,7 @@ export function selectTab(
         ? (layout.active + count - 1) % count
         : tab;
   if (active < 0 || active >= count)
-    refuse(`there is no tab ${String(active + 1)}`);
+    refuse(`タブ ${String(active + 1)} はありません。`);
   return { ...layout, active };
 }
 
@@ -1001,7 +1090,7 @@ export function moveTab(layout: WorkspaceLayout, to: number): WorkspaceLayout {
     throw new LockedRefusal(LOCKED["tab-move"]);
   if (to < 0 || to >= layout.tabs.length)
     refuse(
-      `there is no pane ${String(to + 1)}: there are ${String(layout.tabs.length)} tabs`,
+      `タブ ${String(to + 1)} はありません。タブは ${String(layout.tabs.length)} 個です。`,
     );
   const tabs = [...layout.tabs];
   const [moved] = tabs.splice(layout.active, 1);
@@ -1036,7 +1125,7 @@ export function zoom(layout: WorkspaceLayout, id: string): WorkspaceLayout {
   const tab = layout.tabs[index]!;
   if (tab.zoomed === id) return withTab(layout, index, withoutZoom(tab));
   if (tab.root.kind === "pane")
-    refuse("the pane is alone in its tab: it fills it already");
+    refuse("このペーンはタブに 1 つだけで、すでにタブ全体を占めています。");
   return withTab(layout, index, { ...tab, focused: id, zoomed: id });
 }
 
@@ -1068,16 +1157,16 @@ export function divide(
   weights: readonly number[],
 ): WorkspaceLayout {
   const at = layout.tabs[tab];
-  if (at === undefined) refuse(`there is no tab ${String(tab + 1)}`);
+  if (at === undefined) refuse(`タブ ${String(tab + 1)} はありません。`);
   const weigh = (node: LayoutNode, rest: readonly number[]): LayoutNode => {
     if (node.kind === "pane")
-      refuse("the layout changed while the border was dragged");
+      refuse("境界をドラッグしている間にレイアウトが変わりました。");
     if (rest.length === 0) {
       if (
         weights.length !== node.children.length ||
         !weights.every((w) => Number.isFinite(w) && w > 0)
       )
-        refuse("the layout changed while the border was dragged");
+        refuse("境界をドラッグしている間にレイアウトが変わりました。");
       return {
         ...node,
         children: node.children.map((child, i) => ({
@@ -1089,7 +1178,7 @@ export function divide(
     const [first, ...more] = rest;
     const child = node.children[first!];
     if (child === undefined)
-      refuse("the layout changed while the border was dragged");
+      refuse("境界をドラッグしている間にレイアウトが変わりました。");
     return {
       ...node,
       children: node.children.map((one, i) =>
@@ -1197,9 +1286,14 @@ export function go(
 ): WorkspaceLayout {
   const tab = layout.tabs[layout.active]!;
   if (tab.zoomed !== undefined)
-    refuse("the tab is zoomed: no pane is beside the one on screen");
+    refuse(
+      "タブがズームされているため、画面のペーンの隣にペーンはありません。",
+    );
   const next = neighbour(layout, direction, area);
-  if (next === undefined) refuse(`no pane is ${direction} of the focused one`);
+  if (next === undefined)
+    refuse(
+      `フォーカスのあるペーンの${DIRECTION_WORDS[direction]}にペーンはありません。`,
+    );
   return withTab(layout, layout.active, { ...tab, focused: next });
 }
 
@@ -1250,13 +1344,13 @@ export function joinTab(
     | { readonly beside: string; readonly side: LayoutDirection },
 ): WorkspaceLayout {
   const tab = layout.tabs[from];
-  if (tab === undefined) refuse(`there is no tab ${String(from + 1)}`);
+  if (tab === undefined) refuse(`タブ ${String(from + 1)} はありません。`);
   const ids = paneIdsOf(tab.root);
   allowed(layout, "arrange", ids);
   const target = "beside" in to ? mustTab(layout, to.beside) : to.tab;
   const into = layout.tabs[target];
-  if (into === undefined) refuse(`there is no tab ${String(target + 1)}`);
-  if (target === from) refuse("a tab does not go into itself");
+  if (into === undefined) refuse(`タブ ${String(target + 1)} はありません。`);
+  if (target === from) refuse("タブを自分自身の中には移せません。");
   const anchor = "beside" in to ? to.beside : into.focused;
   allowed(layout, "add", [anchor]);
   const without: WorkspaceLayout = {
@@ -1290,22 +1384,23 @@ export function move(
       layout,
     )!;
   if (to === "new-tab") {
-    if (alone) refuse("the pane is alone in its tab already");
+    if (alone) refuse("このペーンはすでにタブに 1 つだけです。");
     return tabWith(taken(), node, id, false);
   }
   if (typeof to === "object" && "beside" in to) {
     // Beside another pane, on that side of it: the other pane's place is
     // split, as a new pane's would be (a drag's drop on its half).
-    if (ids.includes(to.beside)) refuse("a pane does not go beside itself");
+    if (ids.includes(to.beside)) refuse("ペーンを自分自身の隣には移せません。");
     mustTab(layout, to.beside);
     allowed(layout, "add", [to.beside]);
     return splitWith(taken(), to.beside, to.side, node, id, { focus: false });
   }
   if (typeof to === "object") {
     if (to.tab === index)
-      refuse(`the pane is in tab ${String(to.tab + 1)} already`);
+      refuse(`このペーンはすでにタブ ${String(to.tab + 1)} にあります。`);
     const target = layout.tabs[to.tab];
-    if (target === undefined) refuse(`there is no tab ${String(to.tab + 1)}`);
+    if (target === undefined)
+      refuse(`タブ ${String(to.tab + 1)} はありません。`);
     const anchor = target.focused;
     allowed(layout, "add", [anchor]);
     if (to.side !== undefined) {
@@ -1315,7 +1410,8 @@ export function move(
     }
     return splitWith(taken(), anchor, "right", node, id, { focus: false });
   }
-  if (alone) refuse("the pane is alone in its tab: it has no edge to go to");
+  if (alone)
+    refuse("このペーンはタブに 1 つだけのため、移る先の端がありません。");
   // Not alone: its tab stays, at the same index.
   const placed = atEdge(taken(), index, to, node);
   return withTab(placed, index, {
@@ -1355,7 +1451,7 @@ export function swap(
   id: string,
   other: string,
 ): WorkspaceLayout {
-  if (id === other) refuse("a pane cannot be swapped with itself");
+  if (id === other) refuse("ペーンを自分自身と入れ替えることはできません。");
   allowed(layout, "arrange", [id, other]);
   // Each side is its unit: a bound pair changes places as one.
   const a = unitNode(layout.tabs[mustTab(layout, id)]!.root, id)!;
@@ -1420,7 +1516,7 @@ export function rotate(
   const tab = layout.tabs[index]!;
   const parent = parentOf(tab.root, unitNode(tab.root, id)!);
   if (parent === undefined)
-    refuse("the pane is alone in its tab: there is nothing to rotate");
+    refuse("このペーンはタブに 1 つだけのため、回転できません。");
   const nodes = parent.children.map((c) => c.node);
   const turned = reverse
     ? [...nodes.slice(1), nodes[0]!]
@@ -1464,7 +1560,7 @@ export function resize(
     const sized = sizeIn(root, id, axis, cells, total);
     if (sized === undefined)
       refuse(
-        `the pane has no neighbour ${axis === "row" ? "left or right" : "above or below"} to give or take its ${axis === "row" ? "width" : "height"}`,
+        `このペーンには、${axis === "row" ? "幅" : "高さ"}をやり取りする${axis === "row" ? "左右" : "上下"}の隣のペーンがありません。`,
       );
     root = sized;
   }
@@ -1683,14 +1779,14 @@ export function setBroadcast(
   to: "on" | "off" | "toggle",
 ): WorkspaceLayout {
   const tab = layout.tabs[index];
-  if (tab === undefined) refuse(`there is no tab ${String(index + 1)}`);
+  if (tab === undefined) refuse(`タブ ${String(index + 1)} はありません。`);
   const on = to === "toggle" ? tab.broadcast !== true : to === "on";
   if (on === (tab.broadcast === true)) return layout;
   const { broadcast: _was, ...rest } = tab;
   if (!on) return withTab(layout, index, rest);
   if (terminalsOf(tab).length === 0)
     refuse(
-      "this tab has no terminal: broadcast sends what is typed in one terminal to the tab's others",
+      "このタブにはターミナルがありません。ブロードキャストは、1 つのターミナルに入力した内容をタブのほかのターミナルにも送ります。",
     );
   return withTab(layout, index, { ...rest, broadcast: true });
 }
@@ -1777,9 +1873,9 @@ export function renderings(
 }
 
 /**
- * A pane shows another page of its kind (a browser view, another of
- * the Workspace's web tabs), and draws it: it is given it last. Refused
- * for a kind whose page its pane owns.
+ * A view shows another page of its kind (a browser view, another of the
+ * Workspace's web tabs), and draws it: it is given it last. Refused for
+ * every pane that is not a view (`VIEWS`): its page is never replaced.
  */
 export function retarget(
   layout: WorkspaceLayout,
@@ -1788,8 +1884,10 @@ export function retarget(
 ): WorkspaceLayout {
   allowed(layout, "switch", [id]);
   const node = nodeOf(layout, id);
-  if (OWNED[node.of])
-    refuse(`a ${node.of} is its pane's own: it shows nothing else`);
+  if (!VIEWS[node.of])
+    refuse(
+      `${KIND_WORDS[node.of]}のペーンは自分のページだけを表示します。別のものには替えられません。`,
+    );
   return replaced(layout, id, {
     ...node,
     page,

@@ -245,7 +245,7 @@ export interface ConversationHost {
 
 /** What a stop of the CLI that left something running says on the Agent. */
 function leftRunning(failure: HostLinkFailure): string {
-	return `DevHub stopped this Agent's CLI, but not everything it started: ${failure.message}`;
+	return `DevHub はこのエージェントの CLI を止めましたが、CLI が始めたものの一部はまだ動いています: ${failure.message}`;
 }
 
 /**
@@ -272,6 +272,13 @@ export const SLEEP_MARK = JSON.stringify({ type: "devhub_sleep" });
  * may not.
  */
 const IDLE_RECHECK_MS = 60_000;
+
+/**
+ * Why a host is started in the place of one that could start its CLI again
+ * itself: the CLI is another profile's, whose environment it does not have.
+ */
+export const FRESH_HOST_WHY =
+	"the Agent was switched to another profile, whose environment the running host does not have";
 
 /** What the host runs while the CLI sleeps: reads nothing, waits to be stopped. */
 const SLEEPER: RestartedCli = { file: "sleep", args: ["2147483647"] };
@@ -345,6 +352,12 @@ export function hostOn(
 		write: (line, afterOffset) => link.write(line, afterOffset),
 		restart: async (session, mark) => {
 			const cli = await cliOn(session);
+			// Another profile's environment: never in place, where the host
+			// keeps the one it was started with (`RestartedCli.freshHost`).
+			if (cli.freshHost === true) {
+				await replace(cli, mark, FRESH_HOST_WHY);
+				return;
+			}
 			await startAgain(cli, mark, () => cli);
 		},
 		// The sleeper under the CLI's own variables: the host it is started
@@ -759,14 +772,14 @@ export class AgentConversation {
 		const crashed = this.#crashed;
 		if (this.#stopped) {
 			return Promise.reject(
-				new ConversationStopped("DevHub no longer follows this conversation."),
+				new ConversationStopped("DevHub はもうこの会話を追っていません。"),
 			);
 		}
 		if (crashed === undefined) return Promise.resolve();
 		if (!followsAgain(crashed)) {
 			return Promise.reject(
 				new ConversationRefused(
-					`DevHub stopped following this conversation on a failure of its own, which following it again would meet again: ${failureText(crashed)}`,
+					`DevHub 自身の失敗でこの会話を追うのをやめました。追い直しても同じ失敗になります: ${failureText(crashed)}`,
 				),
 			);
 		}
@@ -862,7 +875,7 @@ export class AgentConversation {
 			this.#refuseRewind(message);
 			return this.#carryOut(
 				this.#adapter.rewind(message),
-				"the CLI had taken the turns back",
+				"CLI がターンを取り消す",
 			);
 		});
 		await rewound.over;
@@ -1107,7 +1120,7 @@ export class AgentConversation {
 				this.#sleepFailure =
 					error.code === "not_replaced"
 						? error.message
-						: `DevHub could not stop this idle Agent's CLI to free its memory, so it is still running: ${error.message}`;
+						: `待機中のこのエージェントの CLI を止めてメモリを空けられなかったため、CLI はまだ動いています: ${error.message}`;
 				this.#releaseChanged();
 			}
 		}).catch((error: unknown) => this.#crash(error));
@@ -1272,7 +1285,7 @@ export class AgentConversation {
 		if (this.#sleep === "asleep" && this.#waking === undefined) {
 			const { over } = await this.#carryOut(
 				this.#adapter.restart(),
-				"the CLI had started again",
+				"CLI が再び始まる",
 			);
 			this.#waking = over.finally(() => {
 				this.#waking = undefined;
@@ -1305,13 +1318,13 @@ export class AgentConversation {
 			this.#refuseIfBusy();
 			if (this.#held(id).editing) {
 				throw new ConversationRefused(
-					"That message is being edited. Save or cancel the change first.",
+					"そのメッセージは編集中です。先に保存するか取り消してください。",
 				);
 			}
 			const { state } = this.#transcript;
 			if (state.phase !== "ready" || state.turn === "rewinding") {
 				throw new ConversationRefused(
-					"The Agent cannot take a message yet. It is sent when the Agent is ready.",
+					"エージェントはまだメッセージを受け取れません。準備ができたら送られます。",
 				);
 			}
 			await this.#writeHeld(id);
@@ -1322,7 +1335,7 @@ export class AgentConversation {
 		const found = this.#transcript.pending.find((each) => each.id === id);
 		if (found === undefined) {
 			throw new ConversationRefused(
-				"That message is no longer waiting: it was sent or taken back.",
+				"そのメッセージはもう待っていません。送られたか、取り下げられました。",
 			);
 		}
 		return found;
@@ -1473,7 +1486,7 @@ export class AgentConversation {
 				requests.length > 0
 			) {
 				throw new ConversationRefused(
-					"The Agent is in the middle of a turn. Stop it before going on with another session.",
+					"エージェントはターンの途中です。止めてから別のセッションに移ってください。",
 				);
 			}
 			this.#resuming = true;
@@ -1481,7 +1494,7 @@ export class AgentConversation {
 			try {
 				return await this.#carryOut(
 					this.#adapter.resumeSession(session, history),
-					`it went on with session ${session}`,
+					`セッション ${session} に移る`,
 				);
 			} catch (error: unknown) {
 				this.#resumed();
@@ -1533,18 +1546,15 @@ export class AgentConversation {
 				const { state } = this.#transcript;
 				throw new ConversationStopped(
 					state.phase === "broken"
-						? `DevHub stopped reading this conversation, so it cannot follow a CLI started again: ${state.failure.detail}`
-						: "DevHub stopped following this conversation, so it cannot follow a CLI started again.",
+						? `DevHub がこの会話を読むのをやめたため、再び始めた CLI を追えません: ${state.failure.detail}`
+						: "DevHub がこの会話を追うのをやめたため、再び始めた CLI を追えません。",
 				);
 			}
 			if (this.#sleep === "asleep" || this.#waking !== undefined)
 				return this.#wakeNow();
 			this.#refuseIfUnread();
 			this.#refuseIfRewinding();
-			return this.#carryOut(
-				this.#adapter.restart(),
-				"the CLI had started again",
-			);
+			return this.#carryOut(this.#adapter.restart(), "CLI が再び始まる");
 		});
 		await restarted.over;
 		if (stopped !== undefined) await this.#continueAfterStop(stopped);
@@ -1597,7 +1607,7 @@ export class AgentConversation {
 				stopped: (why) =>
 					failed(
 						new ConversationStopped(
-							`The conversation stopped before ${awaited}${why === undefined ? "." : `: ${why}`}`,
+							`${awaited}前に会話が止まりました${why === undefined ? "。" : `: ${why}`}`,
 						),
 					),
 			};
@@ -1624,7 +1634,7 @@ export class AgentConversation {
 		const { state, session, requests, pending } = this.#transcript;
 		if (!session.canRewind) {
 			throw new ConversationRefused(
-				"This Agent's CLI cannot take turns back, so the conversation cannot be rewound.",
+				"このエージェントの CLI はターンを取り消せないため、会話を巻き戻せません。",
 			);
 		}
 		if (
@@ -1632,17 +1642,15 @@ export class AgentConversation {
 			(state.phase === "ready" && state.turn !== "none")
 		) {
 			throw new ConversationRefused(
-				"The Agent is in the middle of a turn. Stop it before rewinding.",
+				"エージェントはターンの途中です。止めてから巻き戻してください。",
 			);
 		}
 		if (pending.length > 0) {
 			throw new ConversationRefused(
-				"Messages of yours are waiting to be sent. Send or remove them before rewinding.",
+				"送信待ちのメッセージがあります。送るか取り除いてから巻き戻してください。",
 			);
 		}
-		throw new ConversationRefused(
-			"The conversation cannot be rewound to before that message.",
-		);
+		throw new ConversationRefused("そのメッセージより前には巻き戻せません。");
 	}
 
 	#refuseIfBusy(): void {
@@ -1651,7 +1659,7 @@ export class AgentConversation {
 		this.#refuseIfRewinding();
 		if (this.#sleep !== undefined) {
 			throw new ConversationRefused(
-				"The Agent's CLI was stopped while it sat idle. Try again in a moment.",
+				"待機中だったエージェントの CLI を止めています。少ししてからもう一度試してください。",
 			);
 		}
 	}
@@ -1669,14 +1677,14 @@ export class AgentConversation {
 		if (lost !== undefined && !followedAgainByItself(lost))
 			throw new ConversationRefused(lost.message);
 		throw new ConversationRefused(
-			`DevHub has not read this conversation from its host yet, so nothing can be sent to it. It reads it again each round${lost === undefined ? "." : `: ${lost.message}`}`,
+			`DevHub はこの会話をまだホストから読めていないため、何も送れません。読み直しは毎回続けます${lost === undefined ? "。" : `: ${lost.message}`}`,
 		);
 	}
 
 	#refuseIfRewinding(): void {
 		if (this.#rewind !== undefined) {
 			throw new ConversationRefused(
-				"The conversation is being taken back. Wait until that is done.",
+				"会話を巻き戻しています。終わるまで待ってください。",
 			);
 		}
 	}
@@ -1686,7 +1694,7 @@ export class AgentConversation {
 		const { state } = this.#transcript;
 		if (state.phase === "broken") {
 			throw new ConversationStopped(
-				`This conversation has stopped taking input: ${state.failure.detail}`,
+				`この会話はもう入力を受け付けません: ${state.failure.detail}`,
 			);
 		}
 	}

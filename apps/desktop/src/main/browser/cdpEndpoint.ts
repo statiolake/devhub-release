@@ -310,7 +310,7 @@ class CdpSession {
 					!files.every((one): one is string => typeof one === "string")
 				)
 					throw new Error(
-						"DOM.setFileInputFiles takes files, a list of paths.",
+						"DOM.setFileInputFiles には files (パスのリスト) を渡す。",
 					);
 				await this.browser.sendFiles(session.tab, {
 					paths: files,
@@ -449,11 +449,11 @@ class CdpSession {
 				return {};
 			case "Target.createBrowserContext":
 				throw new Error(
-					"DevHub's browser has one profile, the person's: a new context is not offered.",
+					"DevHub のブラウザのプロファイルはマスターのもの 1 つだけで、新しいコンテキストは作れない。",
 				);
 			case "Browser.close":
 				throw new Error(
-					"The person's browser is not an Agent's to close: close your tabs with Target.closeTarget.",
+					"マスターのブラウザはエージェントが閉じるものではない。自分のタブは Target.closeTarget で閉じる。",
 				);
 			default:
 				throw new PolicyRefusal(method);

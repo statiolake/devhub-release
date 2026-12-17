@@ -37,7 +37,7 @@ describe("a small JSON file of DevHub's own", () => {
 		expect(read.value).toBeUndefined();
 		expect(read.refused).toMatch(
 			new RegExp(
-				`^${path.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} could not be read \\(.+\\); it was moved to .+\\.corrupt, and the periods start empty\\.$`,
+				`^${path.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} を読めませんでした \\(.+\\)。.+\\.corrupt に移し、the periods start empty。$`,
 				"u",
 			),
 		);
@@ -51,7 +51,7 @@ describe("a small JSON file of DevHub's own", () => {
 		expect(shaped.refused).toContain("it is not a list");
 		// Never over the one an earlier read set aside: that is the only copy
 		// of what the file held then.
-		expect(shaped.refused).toContain(`it was moved to ${path}.corrupt.1,`);
+		expect(shaped.refused).toContain(`。${path}.corrupt.1 に移し、`);
 		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe("{ half");
 		expect(readFileSync(`${path}.corrupt.1`, "utf8")).toBe('{"a":1}');
 	});

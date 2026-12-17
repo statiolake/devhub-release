@@ -241,17 +241,17 @@ devhub --tell workspace list                          # open workspaces: id, fol
 devhub --tell workspace show W                        # one workspace's Issue (lanes), PR (draft, review decision), unresolved conversations, CI counts, as of when (--json: under "github", null when unknown)
 devhub --tell workspace open ~/src/app [--worktree BRANCH]   # Cmd+Q f; --worktree: BRANCH's worktree, made from origin's default if need be (no Issue needed: docs/orchestrator.md, "Work with no Issue yet")
 devhub --tell workspace close W [--worktree keep|remove] [--agents stop] [--terminals close] [--discard-unsaved]   # Close Workspace; each question the window would ask is a required flag when it applies
-devhub --tell profile list                            # agent profiles: id, name, kind, --gui/--tui, the window's default, available (and why not)
+devhub --tell profile list                            # agent profiles: id, name, kind, GUI or TUI (by kind), available (and why not)
 devhub --tell agent list [--workspace W] [--meta K=V]... # id, name, kind, status and for how long, open requests, unread, context, meta
 devhub --tell agent show A                            # one agent in detail (--json: a stable schema)
-devhub --tell agent new --workspace W --profile P --gui|--tui --managed|--unmanaged [--name N] [--prompt TEXT|-] [--meta K=V]... [--task T]   # Cmd+Q c
+devhub --tell agent new --workspace W --profile P --managed|--unmanaged [--name N] [--prompt TEXT|-] [--meta K=V]... [--task T]   # Cmd+Q c
 devhub --tell agent manage A                          # under the orchestrator's management, for good
 devhub --tell status %T|ITEM|A                    # one subject's whole state: a task, an item (owner/repo#N, URL) or an agent (--json)
 devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
 devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
 devhub --tell issue actions                           # Issue actions: id, label, wording (and none)
 devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch feature/123-fix-login-timeout|--root
-              --profile P --gui|--tui --action ID|none --managed|--unmanaged
+              --profile P --action ID|none --managed|--unmanaged
               [--name N] [--prompt TEXT|-] [--meta K=V]... [--offline]   # Cmd+Q i
 devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch NAME|--root --editor-only [--offline]
 devhub --tell agent read A [--last N] [--since CURSOR] [--full]   # a GUI agent's transcript, with a cursor; long entries clipped and marked
@@ -314,9 +314,9 @@ machine, and the command line takes it only with `--offline`.
 
 **No defaults on the command line.** A `--tell` command that starts or
 creates something takes every choice as a required argument — `agent new`:
-`--workspace`, `--profile`, `--gui|--tui`, `--managed|--unmanaged`; `issue
-assign`: `--branch|--root`, `--profile`, `--gui|--tui`,
-`--action`, `--managed|--unmanaged` — because it is
+`--workspace`, `--profile`, `--managed|--unmanaged`; `issue
+assign`: `--branch|--root`, `--profile`, `--action`,
+`--managed|--unmanaged` — because it is
 called by agents, and what an agent gets must not move with the person's
 settings or with which item is listed first. A call missing one does
 nothing and names each missing flag with its values, from the same data
@@ -355,10 +355,16 @@ only the commands of the command line that move nothing (`refresh_repositories`,
 **No `--tell` command puts a picker or a sheet up in the window.** Where the
 window would ask, the command takes the answer as an argument; a command of the command
 line that would open a picker or ask (`run add_agent`,
-`run close_workspace`) is refused naming the `--tell` command to use. In the
-window GUI or TUI has one default: the profile's `presentation`, else
-`[agents] default_presentation` — what the agent picker's row shows for New
-Agent and Assign Issue alike.
+`run close_workspace`) is refused naming the `--tell` command to use.
+
+**Every agent is a GUI where it can be.** Nothing chooses between a terminal
+and DevHub's conversation view: a new agent is a GUI wherever its profile's
+kind has one, and a `custom` profile, whose command DevHub has no protocol
+to read, is a terminal — in the window, on the command line and from the
+orchestrator alike (statiolake/project-items#337). `--gui` and `--tui` are
+refused, saying so; `[agents] default_presentation` and a profile's
+`presentation` are refused as retired keys. A GUI Agent can still be carried
+on in a terminal ("Continue in terminal", and the sign-in a GUI cannot do).
 
 **Managed agents.** An agent is under the orchestrator's management when
 it was started with `--managed` (or `agent manage A` said so later; nothing
@@ -595,21 +601,13 @@ directory = "~/dev/new"     # where New Project starts and the first folder Clon
                             # folder source's path (or ~), and Clone offers the parents
                             # of what the sources find
 
-[agents]
-default_presentation = "tui" # how an Agent is shown when its profile does not say:
-                            # "tui", the CLI in a terminal, or "gui", DevHub's
-                            # conversation view. A kind without a GUI (cursor, custom)
-                            # is a terminal either way. Settings > General.
-
 [[agent_profiles]]
 id = "claude"
 display_name = "Claude"
-kind = "claude"             # codex | claude | cursor | custom
-presentation = "gui"        # optional override of [agents] default_presentation
-                            # (gui for claude, codex, opencode, cursor and acp;
-                            # acp is gui only). Unset, the default.
-                            # ⌘Return in New Agent, or in Assign Issue, opens one the
-                            # other way. Both list "New Claude Session" first, then
+kind = "claude"             # codex | claude | cursor | opencode | acp | custom
+                            # Every kind but custom starts as a GUI Agent; custom
+                            # is a terminal. Nothing chooses it.
+                            # New Agent and Assign Issue list "New Claude Session" first, then
                             # the earlier Claude and Codex sessions that ran in the
                             # folder, to go on with (--resume / thread resume).
                             # Assign Issue creates the Issue's worktree (or takes the

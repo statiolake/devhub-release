@@ -74,7 +74,7 @@ func isClipboardCommand(argv []string) bool {
 func ParseClipboard(args []string, stdinTerminal bool) (ClipboardOp, error) {
 	if len(args) > 0 && args[0] == "--as" {
 		if len(args) < 2 {
-			return ClipboardOp{}, errors.New("--as needs the name of a clipboard tool: " + strings.Join(ClipboardTools, ", "))
+			return ClipboardOp{}, errors.New("--as のあとにはクリップボードのツール名を付けてください: " + strings.Join(ClipboardTools, ", "))
 		}
 		rest := args[2:]
 		if len(rest) > 0 && rest[0] == "--" {
@@ -89,11 +89,11 @@ func ParseClipboard(args []string, stdinTerminal bool) (ClipboardOp, error) {
 			// Any register or selection is the Mac's one clipboard.
 			index++
 			if index >= len(args) {
-				return ClipboardOp{}, fmt.Errorf("%s needs a name", arg)
+				return ClipboardOp{}, fmt.Errorf("%s のあとには名前を付けてください", arg)
 			}
 		case strings.HasPrefix(arg, "--register=") || strings.HasPrefix(arg, "--selection="):
 		default:
-			return ClipboardOp{}, fmt.Errorf("devhub clipboard %s does not know '%s'", op, arg)
+			return ClipboardOp{}, fmt.Errorf("devhub clipboard %s に '%s' は付けられません", op, arg)
 		}
 	}
 	return ClipboardOp{Op: op}, nil
@@ -115,7 +115,7 @@ func parseTool(tool string, args []string, stdinTerminal bool) (ClipboardOp, err
 	case "wl-paste":
 		return parseWlPaste(args)
 	}
-	return ClipboardOp{}, fmt.Errorf("--as does not know %q: it is one of %s", tool, strings.Join(ClipboardTools, ", "))
+	return ClipboardOp{}, fmt.Errorf("--as に %q は使えません。%s のどれかにしてください", tool, strings.Join(ClipboardTools, ", "))
 }
 
 // textTarget says whether an X target or a MIME type names text.
@@ -157,7 +157,7 @@ func parseXclip(args []string) (ClipboardOp, error) {
 		case xclipOption(arg, "selection", "target", "display", "loops"):
 			index++
 			if index >= len(args) {
-				return op, fmt.Errorf("xclip: %s needs a value", arg)
+				return op, fmt.Errorf("xclip: %s のあとには値を付けてください", arg)
 			}
 			if xclipOption(arg, "target") {
 				target = args[index]
@@ -169,13 +169,13 @@ func parseXclip(args []string) (ClipboardOp, error) {
 		case xclipOption(arg, "version"):
 			return ClipboardOp{Print: "xclip version 0.13 (DevHub: this Mac's clipboard)\n"}, nil
 		case xclipOption(arg, "help"):
-			return ClipboardOp{Print: "DevHub's xclip: -i (default) copies stdin or the files named, -o pastes; every selection is this Mac's clipboard.\n"}, nil
+			return ClipboardOp{Print: "DevHub の xclip: -i (既定) で標準入力か指定したファイルをコピー、-o で貼り付け。どの selection もこの Mac のクリップボードです。\n"}, nil
 		case xclipOption(arg, "quiet", "silent", "verbose", "noutf8", "sensitive", "alt-text", "wait"):
 			if xclipOption(arg, "alt-text", "wait") {
 				index++
 			}
 		case strings.HasPrefix(arg, "-") && arg != "-":
-			return op, fmt.Errorf("xclip: DevHub's xclip does not know %s", arg)
+			return op, fmt.Errorf("xclip: DevHub の xclip に %s はありません", arg)
 		default:
 			files = append(files, arg)
 		}
@@ -189,7 +189,7 @@ func parseXclip(args []string) (ClipboardOp, error) {
 		}
 	}
 	if op.Op == "copy" && target != "" && !textTarget(target) {
-		return op, fmt.Errorf("xclip: DevHub copies text only, not %s", target)
+		return op, fmt.Errorf("xclip: DevHub がコピーするのはテキストだけです (%s は扱えません)", target)
 	}
 	if op.Op == "copy" && len(files) > 0 {
 		var text bytes.Buffer
@@ -226,9 +226,9 @@ func parseXsel(args []string, stdinTerminal bool) (ClipboardOp, error) {
 		case "--version":
 			return ClipboardOp{Print: "xsel version 1.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case "-h", "--help":
-			return ClipboardOp{Print: "DevHub's xsel: -i copies stdin, -a appends it, -o pastes, -c clears; every selection is this Mac's clipboard.\n"}, nil
+			return ClipboardOp{Print: "DevHub の xsel: -i で標準入力をコピー、-a で追記、-o で貼り付け、-c で消去。どの selection もこの Mac のクリップボードです。\n"}, nil
 		default:
-			return ClipboardOp{}, fmt.Errorf("xsel: DevHub's xsel does not know %s", arg)
+			return ClipboardOp{}, fmt.Errorf("xsel: DevHub の xsel に %s はありません", arg)
 		}
 	}
 	switch {
@@ -239,7 +239,7 @@ func parseXsel(args []string, stdinTerminal bool) (ClipboardOp, error) {
 	case output && !input:
 		return ClipboardOp{Op: "paste"}, nil
 	case input && output:
-		return ClipboardOp{}, errors.New("xsel: DevHub's xsel does one of -i and -o at a time")
+		return ClipboardOp{}, errors.New("xsel: -i と -o は一緒に使えません。どちらかにしてください")
 	}
 	// xsel's own rule: input when stdin is not a terminal, else output.
 	if !stdinTerminal {
@@ -279,23 +279,23 @@ func parseWlCopy(args []string) (ClipboardOp, error) {
 		case arg == "-t" || arg == "--type" || arg == "-s" || arg == "--seat":
 			index++
 			if index >= len(args) {
-				return op, fmt.Errorf("wl-copy: %s needs a value", arg)
+				return op, fmt.Errorf("wl-copy: %s のあとには値を付けてください", arg)
 			}
 			if (arg == "-t" || arg == "--type") && !textTarget(args[index]) {
-				return op, fmt.Errorf("wl-copy: DevHub copies text only, not %s", args[index])
+				return op, fmt.Errorf("wl-copy: DevHub がコピーするのはテキストだけです (%s は扱えません)", args[index])
 			}
 		case strings.HasPrefix(arg, "--type="):
 			if !textTarget(strings.TrimPrefix(arg, "--type=")) {
-				return op, fmt.Errorf("wl-copy: DevHub copies text only, not %s", strings.TrimPrefix(arg, "--type="))
+				return op, fmt.Errorf("wl-copy: DevHub がコピーするのはテキストだけです (%s は扱えません)", strings.TrimPrefix(arg, "--type="))
 			}
 		case arg == "-p" || arg == "--primary" || arg == "-o" || arg == "--paste-once" ||
 			arg == "-f" || arg == "--foreground" || arg == "--regular" || arg == "--sensitive":
 		case arg == "-v" || arg == "--version":
 			return ClipboardOp{Print: "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case arg == "-h" || arg == "--help":
-			return ClipboardOp{Print: "DevHub's wl-copy: copies stdin, or its words; every selection is this Mac's clipboard.\n"}, nil
+			return ClipboardOp{Print: "DevHub の wl-copy: 標準入力か引数の語をコピーします。どの selection もこの Mac のクリップボードです。\n"}, nil
 		case strings.HasPrefix(arg, "-") && arg != "-":
-			return op, fmt.Errorf("wl-copy: DevHub's wl-copy does not know %s", arg)
+			return op, fmt.Errorf("wl-copy: DevHub の wl-copy に %s はありません", arg)
 		default:
 			words = append(words, arg)
 		}
@@ -318,20 +318,20 @@ func parseWlPaste(args []string) (ClipboardOp, error) {
 		case arg == "-t" || arg == "--type" || arg == "-s" || arg == "--seat":
 			index++
 			if index >= len(args) {
-				return op, fmt.Errorf("wl-paste: %s needs a value", arg)
+				return op, fmt.Errorf("wl-paste: %s のあとには値を付けてください", arg)
 			}
 			if (arg == "-t" || arg == "--type") && !textTarget(args[index]) {
 				return op, errors.New("No suitable type of content copied")
 			}
 		case arg == "-p" || arg == "--primary":
 		case arg == "-w" || arg == "--watch":
-			return op, errors.New("wl-paste: DevHub's wl-paste cannot --watch")
+			return op, errors.New("wl-paste: DevHub の wl-paste に --watch はありません")
 		case arg == "-v" || arg == "--version":
 			return ClipboardOp{Print: "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case arg == "-h" || arg == "--help":
-			return ClipboardOp{Print: "DevHub's wl-paste: prints this Mac's clipboard; -n without a newline after it.\n"}, nil
+			return ClipboardOp{Print: "DevHub の wl-paste: この Mac のクリップボードを出力します。-n で末尾の改行なし。\n"}, nil
 		default:
-			return op, fmt.Errorf("wl-paste: DevHub's wl-paste does not know %s", arg)
+			return op, fmt.Errorf("wl-paste: DevHub の wl-paste に %s はありません", arg)
 		}
 	}
 	return op, nil
@@ -355,7 +355,7 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 	}
 	socketPath := env["DEVHUB_CONTROL_SOCKET"]
 	if socketPath == "" {
-		fmt.Fprintf(io_.Stderr, "devhub: clipboard: DEVHUB_CONTROL_SOCKET is not set, so there is no DevHub to reach from here. Run %s to write a launcher that sets it.\n", InstallCommandHint)
+		fmt.Fprintf(io_.Stderr, "devhub: clipboard: DEVHUB_CONTROL_SOCKET が設定されていないので、ここから届く DevHub がありません。%s を実行して、これを設定するランチャーを書いてください。\n", InstallCommandHint)
 		return 1
 	}
 	request := Request{Kind: "clipboard", Op: op.Op, Machine: env["DEVHUB_MACHINE"]}
@@ -368,7 +368,7 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 				return 1
 			}
 			if len(read) > MaxClipboardBytes {
-				fmt.Fprintf(io_.Stderr, "devhub: clipboard: the text is over %d MiB, so nothing was copied\n", MaxClipboardBytes>>20)
+				fmt.Fprintf(io_.Stderr, "devhub: clipboard: テキストが %d MiB を超えているので、何もコピーしませんでした\n", MaxClipboardBytes>>20)
 				return 1
 			}
 			text = string(read)

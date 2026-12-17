@@ -299,7 +299,7 @@ describe("a line read against the entries", () => {
   it("refuses a name that is no command", () => {
     expect(readLine(table, "frob")).toMatchObject({
       kind: "refused",
-      message: "frob is no command",
+      message: "frob というコマンドはありません",
     });
   });
 
@@ -492,7 +492,7 @@ describe("one table: DevHub's commands and the Editor's", () => {
     });
     expect(whoRuns(inSheet, "frob", false)).toEqual({
       kind: "refused",
-      message: "frob is no command",
+      message: "frob というコマンドはありません",
     });
   });
 });

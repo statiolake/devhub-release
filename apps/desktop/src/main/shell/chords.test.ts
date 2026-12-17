@@ -843,6 +843,9 @@ describe("the commands that need nothing at all", () => {
 			kind: "open-token-manager",
 		});
 		expect(run("install_cli", nothing)).toEqual({ kind: "install-cli" });
+		expect(run("import_browser_cookies", nothing)).toEqual({
+			kind: "import-browser-cookies",
+		});
 		expect(run("restart_terminals", nothing)).toEqual({
 			kind: "restart-terminals",
 		});
@@ -971,12 +974,12 @@ describe("the default table", () => {
 		};
 		expect(bound("k")).toBe("pane go up");
 		expect(bound("L")).toBe("pane move focused right");
-		expect(bound("v")).toBe("pane split right --same --focus");
-		expect(bound("s")).toBe("pane split down --same --focus");
-		expect(bound("V")).toBe("pane split right --choose --focus");
-		expect(bound("S")).toBe("pane split down --choose --focus");
-		expect(bound("c")).toBe("pane tab new --same --focus");
-		expect(bound("C")).toBe("pane tab new --choose --focus");
+		expect(bound("v")).toBe("pane split right --choose --focus");
+		expect(bound("s")).toBe("pane split down --choose --focus");
+		expect(bound("V")).toBe("pane split right --same --focus");
+		expect(bound("S")).toBe("pane split down --same --focus");
+		expect(bound("c")).toBe("pane tab new --choose --focus");
+		expect(bound("C")).toBe("pane tab new --same --focus");
 		expect(bound("<Left>")).toBe("pane resize focused --width -5");
 		expect(bound("z")).toBe("pane zoom");
 		expect(bound("w")).toBe("pane focus --choose");

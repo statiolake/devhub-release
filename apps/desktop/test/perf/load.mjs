@@ -42,9 +42,9 @@ const paths = makeProfile(root);
 appendFileSync(
   paths.settings,
   '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
-    `command = ${JSON.stringify(join(here, "fake-claude-stream.mjs"))}\npresentation = "gui"\n` +
+    `command = ${JSON.stringify(join(here, "fake-claude-stream.mjs"))}\n` +
     '\n[[agent_profiles]]\nid = "fakecodex"\ndisplay_name = "FakeCodex"\nkind = "codex"\n' +
-    `command = ${JSON.stringify(join(here, "fake-codex-stream.mjs"))}\npresentation = "gui"\n`,
+    `command = ${JSON.stringify(join(here, "fake-codex-stream.mjs"))}\n`,
 );
 // The orchestrator, its forks and handlers run `claude`: the harness's fake, which answers each message with one streamed paragraph.
 const bin = join(root, "bin");
@@ -169,7 +169,7 @@ try {
   await sleep(5000);
   result.startIdle = await busy(app.child.pid, 10);
   try {
-    tell("orchestrator", "start", "--root", paths.workspaceA, "--gui");
+    tell("orchestrator", "start", "--root", paths.workspaceA);
   } catch (e) {
     result.errors.push(`orchestrator start: ${failure(e).slice(0, 300)}`);
   }
@@ -233,7 +233,6 @@ try {
         paths.workspaceA,
         "--profile",
         profile,
-        "--gui",
         "--managed",
         "--task",
         ref,

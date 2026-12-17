@@ -386,7 +386,7 @@ export async function convertReviewFile(
 		const aside = `${path}.unreadable-${String(Date.now())}`;
 		await fs.rename(path, aside);
 		say(
-			`${path} could not be read (${failureText(failure)}); it was moved to ${aside}, and the Review extension starts with no comments or marks from it`,
+			`${path} を読めませんでした (${failureText(failure)})。${aside} に移し、Review 拡張はそこからのコメントや印なしで始めます`,
 		);
 		ports.said(said.join("\n"));
 		return;

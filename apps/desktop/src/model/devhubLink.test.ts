@@ -92,23 +92,33 @@ describe("parsing a devhub: link", () => {
   });
 
   it("refuses what is not a link, saying why", () => {
-    expect(problem("https://x.test")).toMatch(/not a devhub: link/u);
-    expect(problem("devhub://agent/abcd")).toMatch(/no \/\//u);
-    expect(problem("devhub:robot/abcd")).toMatch(/not a kind/u);
-    expect(problem("devhub:agent/")).toMatch(/needs what it names/u);
-    expect(problem("devhub:agent/abc")).toMatch(/4\+ characters/u);
-    expect(problem("devhub:agent/a%2Fbcd")).toMatch(/agent id/u);
-    expect(problem("devhub:escalation/0")).toMatch(/escalation id/u);
-    expect(problem("devhub:escalation/x")).toMatch(/escalation id/u);
-    expect(problem("devhub:orchestrator/1")).toMatch(/nothing after/u);
-    expect(problem("devhub:file//etc/passwd")).toMatch(/leading \//u);
-    expect(problem("devhub:file/a/../etc")).toMatch(/\.\. segment/u);
-    expect(problem("devhub:file/a%2F..%2Fb")).toMatch(/cannot have/u);
-    expect(problem("devhub:file/a.ts:0")).toMatch(/starts at 1/u);
-    expect(problem("devhub:file/a%ZZ.ts")).toMatch(/percent-encoded/u);
-    expect(problem("devhub:file/a b.ts")).toMatch(/percent-encode/u);
-    expect(problem("devhub:file/a.ts?x=1")).toMatch(/query/u);
-    expect(problem("devhub:workspace/%0A")).toMatch(/workspace id or name/u);
+    expect(problem("https://x.test")).toMatch(
+      /は devhub: リンクではありません/u,
+    );
+    expect(problem("devhub://agent/abcd")).toMatch(/\/\/ は付けません/u);
+    expect(problem("devhub:robot/abcd")).toMatch(
+      /という種類の devhub: リンクはありません/u,
+    );
+    expect(problem("devhub:agent/")).toMatch(/の後に指すものを付けてください/u);
+    expect(problem("devhub:agent/abc")).toMatch(/4 文字以上/u);
+    expect(problem("devhub:agent/a%2Fbcd")).toMatch(/エージェントの id/u);
+    expect(problem("devhub:escalation/0")).toMatch(/エスカレーションの id/u);
+    expect(problem("devhub:escalation/x")).toMatch(/エスカレーションの id/u);
+    expect(problem("devhub:orchestrator/1")).toMatch(/の後には何も付けません/u);
+    expect(problem("devhub:file//etc/passwd")).toMatch(/先頭の \/ を除いて/u);
+    expect(problem("devhub:file/a/../etc")).toMatch(/\.\. の区切り/u);
+    expect(problem("devhub:file/a%2F..%2Fb")).toMatch(/使えない文字/u);
+    expect(problem("devhub:file/a.ts:0")).toMatch(/は 1 から数えます/u);
+    expect(problem("devhub:file/a%ZZ.ts")).toMatch(
+      /パーセントエンコードが正しくありません/u,
+    );
+    expect(problem("devhub:file/a b.ts")).toMatch(
+      /パーセントエンコードしてください/u,
+    );
+    expect(problem("devhub:file/a.ts?x=1")).toMatch(/クエリ/u);
+    expect(problem("devhub:workspace/%0A")).toMatch(
+      /ワークスペースの id か名前/u,
+    );
   });
 
   it("writes each canonically, and reads it back", () => {

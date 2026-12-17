@@ -75,14 +75,14 @@ describe("the plan is a DAG", () => {
     expect(() => {
       checkEdge(p, "t3", "t1");
     }).toThrow(
-      "%1 after %3 makes a cycle: %1 → %2 → %3 → %1 (each would wait on the next for ever).",
+      "%3 の後に %1 を置くと循環になります: %1 → %2 → %3 → %1 (互いにいつまでも待ちます)。",
     );
     expect(() => {
       checkEdge(p, "t1", "t1");
     }).toThrow(PlanError);
     expect(() => {
       checkEdge(p, "t1", "t9");
-    }).toThrow(/there is no %9/u);
+    }).toThrow(/%9 は計画にありません/u);
     expect(() => {
       checkEdge(p, "t1", "t3");
     }).not.toThrow();
@@ -473,7 +473,7 @@ describe("scopes and conflicts", () => {
     expect(scopesOverlap("docs/orchestrator.md", "docs/orchestrator.md")).toBe(
       true,
     );
-    expect(() => normalizeScope(" ")).toThrow(/not empty/u);
+    expect(() => normalizeScope(" ")).toThrow(/空にはできません/u);
   });
 
   it("flags two open tasks that may run at once on the same paths, until an edge orders them — directly or through a task between", () => {

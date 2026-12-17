@@ -64,7 +64,9 @@ describe("window settings", () => {
     const v = vim("|a").keys(
       ":set editor.wrap false | set editor.line_numbers false | set editor.relative_line_numbers true | set editor.show_whitespace true | set editor.cursor_line true | set editor.scroll_off 3<CR>",
     );
-    expect(v.engine.message?.text).toBe("editor.scroll_off = 3 (this window)");
+    expect(v.engine.message?.text).toBe(
+      "editor.scroll_off = 3（このウインドウ）",
+    );
     expect(
       [
         "editor.wrap",
@@ -90,7 +92,7 @@ describe("the file's own facts: editor.line_ending and editor.bom", () => {
     const v = vim("|a\r\nb").keys(":set editor.line_ending<CR>");
     expect(v.option("editor.line_ending")).toBe("dos");
     expect(v.engine.message?.text).toBe(
-      'editor.line_ending = "dos" (this buffer)',
+      'editor.line_ending = "dos"（このバッファ）',
     );
   });
 

@@ -35,6 +35,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                                                                                             | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
 | Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                                                                                            | A TCP port on a shared host is anyone's on it                                                                                                     |
 | Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                                                                                                | "Make this button's padding tighter", with what finds the button, said once                                                                       |
+| Cookies from Chrome | **Imported by the person only**, once in a while: the command line's **Import Cookies from Chrome or Edge…** reads one profile of Google Chrome or Microsoft Edge on this Mac or Linux machine, and the person picks the sites (banking, mail and sign-in sites start unchecked) to set into the full session                                                                                                                                                             | "Sign in once" without signing in again; Agents never bring the person's own browser in                                                           |
 | Who acts            | **The person takes over explicitly**: an operated page takes none of their input; only the take-over (the button, `Cmd+Q Cmd+T`) hands it to them                                                                                                                                                                                                                                                                                                                         | A stray click or scroll never interrupts an Agent                                                                                                 |
 
 ## Where it lives: a browser view in a pane
@@ -149,15 +150,21 @@ held by `test/browser`:
 
 The document says when a guest is there; main takes it as the tab only if
 it is a webview of the window's document in the tab's partition. A new
-tab is handed to no one — the strip, an Agent's list, the CDP endpoint, the
-CLI — until its first page has committed (`attachGuest`, the one place):
-its element's own `about:blank` commits and stops, then the page it is made
-for is loaded, and once that commits it is a tab. Measured: sent elsewhere
-while that first `about:blank` still loads, the guest's renderer crashed;
-sent before it commits, the load was aborted; a debugger attached while
-the first page loads (Playwright's `newPage`, a client's `createTarget`)
-crashed it (SIGSEGV) every few tabs. A first page that does not commit in
-15 s is stopped, and the tab is there with that as its problem.
+tab is in two steps (`attachGuest`, the one place). Its element's own
+`about:blank` commits and stops; until then it is in no list at all. Then
+it is the person's tab — in the strip, in front when it was opened so, its
+address the page it is loading — and that page is loaded in it: a link
+clicked is on screen at once, never after its server's first byte (#330,
+measured: a server taking 2 s left the old tab on screen for 2 s; now the
+new one is in front within about 100 ms). It is handed to Agents — their
+lists, the CDP endpoint, the CLI — only once that page has committed, or
+its load ended without (`loadFirst`). Measured: sent elsewhere while that
+first `about:blank` still loads, the guest's renderer crashed; sent before
+it commits, the load was aborted; a debugger attached while the first page
+loads (Playwright's `newPage`, a client's `createTarget`) crashed it
+(SIGSEGV) every few tabs, so no debugger of DevHub's own (the comments'
+picker) touches it either. A first page that does not commit in 15 s is
+stopped, and the tab is there with that as its problem.
 Menus, sheets, toasts and the Agent's cursor are drawn by the document over
 a page as over anything else: a click on them is theirs, every other click
 reaches the page.
@@ -227,8 +234,9 @@ Shared on purpose: the full session — one profile, for "sign in once" —
 with its cookies, storage, cache and kept permissions. The full-session tabs of each Workspace, in order,
 and which was in front, are kept in `<profile>/browser.json` and opened
 again in that Workspace's browser, by the ids they had, when it is next
-made (a pane showing one, a link, an Agent); a secret container's tab is
-never kept, and a
+made (a pane showing one, a link, an Agent); a tab still loading its first
+page is kept by the address it loads, as its strip says it; a secret
+container's tab is never kept, and a
 closed Workspace's are dropped.
 
 **Links in DevHub open here.** A web link clicked anywhere in DevHub — the
@@ -418,11 +426,20 @@ so no page can bind `Cmd+Q`.
   file: an Agent's in its Workspace's folder, the person's in the
   Downloads folder (**Files: downloads and uploads**, below).
 - **Other schemes** (`mailto:`, `zoommtg:`): asked of the person, refused
-  while an Agent drives. The app opens only from the yes. One link is one
+  while an Agent drives. The app opens only from the yes, by DevHub
+  (`shell.openExternal`), never before it and never after a no. Every road
+  a page has to another app is that one question: a link, a script's
+  `location`, a `<meta refresh>`, a redirect, a `window.open`, a frame
+  (a launcher page — "Slack にリダイレクトしています…" — sends a hidden one),
+  and Chromium's own launch for a load none of those heard (the profile's
+  `openExternal` permission: refused, and its link asked the same way,
+  `handlePermissions`). One link is one
   question: asked again while it waits, from anywhere, it is the question
   already shown; and a page asking by itself about what the person already
-  answered is not asked again until the person does something in a page
-  (`main/browser/outsideQuestions.ts`). A tab made for a page whose only
+  answered is not asked again until the person does something in a page,
+  or opens a link in DevHub (`main/browser/outsideQuestions.ts`). The
+  question names the whole link however long, wrapped and, past a few
+  lines, scrolled to. A tab made for a page whose only
   navigation went to another app (a `target=_blank` link redirected to
   `slack:`) closes, whatever the answer: it has no page of its own to show
   (`WorkspaceBrowserImpl.handOut`). The question is a float over the
@@ -651,7 +668,7 @@ to have changed, it calls `wait-for`:
 
 **Refs are stable**: `e<backendNodeId>`, Chromium's own id for the DOM node,
 the same in every snapshot while the node is in the page. A ref whose node
-has gone is refused with "take a new snapshot", never resolved to whatever is
+has gone is refused with 「スナップショットを取り直す」, never resolved to whatever is
 there now.
 
 **Errors are said**: a ref not in the page, an element with no box, a key
@@ -699,7 +716,7 @@ minutes) ends the run wherever it is.
     await fresh.goto("https://console.example.test/");
 
 **What there is.** Anything else is not undefined but an error that says so:
-`page.keyboard is not supported in DevHub's browser`.
+`page.keyboard は DevHub のブラウザでは使えない`.
 
 | Object    | Members                                                                                                                                                                                                                     | DevHub's notes                                                                                                                                                   |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -719,7 +736,7 @@ minutes) ends the run wherever it is.
 
 **No implicit waits**, as on the CLI. Playwright waits before an action for
 its element to be attached, visible, stable, enabled and to receive events;
-here an action finds its element now — `no element matches getByRole(…) now`
+here an action finds its element now — `いま getByRole(…) に一致する要素がない`
 when it is not there yet, `strict mode violation … resolved to 3 elements`
 when it is not one — and presses it where it is. Where the page is still
 getting there, the script says so: `await locator.waitFor()`,
@@ -866,6 +883,57 @@ and on a page's own session the endpoint answers it as `Target.activateTarget`
 is answered: the tab is put in front of DevHub's browser, and nothing is
 focused. Playwright's `page.bringToFront()` and a script's do the same.
 
+## Importing cookies from Chrome or Edge
+
+The person can bring sign-ins they already have in their own browser into
+the full session (`persist:devhub-browser`), so the sites they use are
+signed in in DevHub's browser too. It is the command line's **Import
+Cookies from Chrome or Edge…** (`import_browser_cookies`), and nothing
+else: no first-run prompt and no reminder. It is the person's alone: the
+`devhub` CLI refuses it (`run import_browser_cookies`), and no Agent route
+names it.
+
+- **What it reads.** Google Chrome and Microsoft Edge (their stable
+  channels) on macOS and Linux; no other browser, and not on Windows. The
+  person picks **one profile** (from each browser's `Local State`, named as
+  the browser names it); only that profile's store is read
+  (`<profile>/Network/Cookies`, else `<profile>/Cookies`).
+- **Which sites.** A sheet lists the store's sites — each registrable
+  domain once (`model/cookieSites.ts`), with how many cookies it has — as
+  checkboxes, with a filter and select all / none. **Banking and finance,
+  mail, and sign-in (identity provider) sites start unchecked** and say
+  which they are (a list by name, and `bank` in a bank's name; Google's and
+  Microsoft's sign-in are their parent domains, so Gmail is unchecked with
+  them); every other site starts checked, since the import is for the
+  dashboards, consoles and code hosts the person signs in to, and a list of
+  hundreds the person ticked one by one would be ticked wholesale anyway.
+  The sheet says, before anything is imported, that Agents with the
+  Workspace's browser at **Full** use these cookies; the notice after it
+  says it again.
+- **How it is read.** The store is copied (the browser may hold it) into a
+  directory of its own under the system's temporary folder, read with
+  `node:sqlite`, and the copy deleted before anything else is done
+  (`main/browser/chromiumStore.ts`). The values stay encrypted until the
+  person has chosen; then the key is fetched and the chosen sites' values
+  are decrypted **in main** and set with `cookies.set` into the kept
+  profile (`main/browser/cookieImport.ts`). A decrypted value goes to no
+  page, no file, no log and no argument; the window sees site names and
+  counts only.
+- **The key** (`main/browser/cookieKeys.ts`, `cookieCrypto.ts`). On macOS,
+  the Keychain's `Chrome Safe Storage` / `Microsoft Edge Safe Storage`
+  password, through `/usr/bin/security` (macOS asks the person first). On
+  Linux, `v10` values use Chromium's fixed `peanuts`, and `v11` values the
+  keyring's `Chrome Safe Storage` (Edge's is `Chromium Safe Storage`): the
+  Secret Service through `secret-tool`, else KWallet through
+  `kwallet-query`. AES-128-CBC with PBKDF2-SHA1 keys, as Chromium's
+  `os_crypt`; from the store's version 24 the host's SHA-256 before each
+  value is checked and taken off.
+- **What is said.** One notice: how many cookies of how many sites came in;
+  expired and partitioned (CHIPS, which Electron cannot set) cookies left
+  out, counted; and, as a failure, how many could not be decrypted and why
+  (which keyring tool gave nothing), or were refused by the profile. A key
+  that could not be had (a Keychain refusal) is a failure said as one.
+
 ## Never in the person's way
 
 **An Agent never brings DevHub to the front.** The person is in another app
@@ -890,6 +958,28 @@ act could do it, and what stops it:
 - **The page's own `window.focus()`** reaches Electron as "activate
   contents", which on this Electron only hides an auto-hidden menu bar
   (measured on Linux: the other window keeps the focus).
+
+**An Agent never takes the keyboard inside DevHub's window either** (#335).
+The person types in a terminal or a composer, an IME composition open,
+while an Agent drives a tab on screen or off it:
+
+- **A press.** Chromium answers a trusted press on a guest — CDP's
+  `Input.dispatchMouseEvent`, `sendInputEvent`, a touch, left or right, on a
+  field or on nothing focusable, the page's `mousedown` prevented, the
+  webview `inert` — by focusing the guest: the document's field loses the
+  focus and its composition ends mid-word (measured, `test/browser`). So
+  `DebuggerMux` never sends a press to Chromium, by any road: the press, its
+  release and a move while it is held are done in the page
+  (`pagePress.ts`), at the node at the point, with the events, the focus
+  and the click the page would have had, as a user gesture. Their cost:
+  `isTrusted` is false, and a dragged text selection or a native drag and
+  drop does not start. Touches and taps are refused, said. A move with no
+  button held, a wheel, a scroll or pinch gesture, a drag event, keys and
+  text (`guestCommands.ts`), `DOM.focus` and the page's own `focus()` take
+  nothing (measured, on screen and off it), and go as they are.
+- **A popup's window.** A window shown is a window focused; one an Agent's
+  act opened (its input in flight, or its tab operated) is made hidden and
+  shown with `showInactive` (`popupWindowOptions`).
 
 **The page still behaves as the focused one.** While an Agent's client is
 open on a tab, focus emulation (`Emulation.setFocusEmulationEnabled`) is on
@@ -947,6 +1037,10 @@ CDP client that turns no emulation on of its own.
   page, and which tab, for as long as it does (**Operated pages**).
 - **The kill switch** is the off switch: it stops every Agent at once — a
   script mid-statement — and leaves the person's tabs alone.
+- **Cookies from the person's browser come in only by their hand**
+  (**Importing cookies from Chrome or Edge**, above): one profile, the
+  sites they check, decrypted in main and set straight into the profile;
+  the store's copy is deleted as soon as it is read.
 - **Scripts** (`browser run`) have no road of their own to Chromium: each
   call is one the CLI could make, through the same allowlist, and the script
   runs with no Node in reach, in a worker DevHub can end at any moment.
@@ -1251,7 +1345,8 @@ Workspace's comments go with it.
 
 ## Out of scope
 
-Importing Chrome's cookies; extensions; a password manager or autofill;
+Importing from a browser other than Chrome or Edge, or on Windows;
+extensions; a password manager or autofill;
 DevTools on a site; a person-only browser with no Workspace; downloads and
 uploads for host Agents; "proceed anyway" past a certificate error.
 

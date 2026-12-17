@@ -173,7 +173,7 @@ describe("which toolchain, and where", () => {
 			toolchainTargetFor("/home/u/other", ["/home/u/app"], () =>
 				Promise.resolve(machine),
 			),
-		).rejects.toThrow(/not inside any open DevHub workspace/u);
+		).rejects.toThrow(/開いているどのワークスペースにも入っていない/u);
 	});
 
 	it("refuses a directory the container cannot see", async () => {
@@ -186,6 +186,6 @@ describe("which toolchain, and where", () => {
 			toolchainTargetFor("/home/u/app/docs", ["/home/u/app"], () =>
 				Promise.resolve(hidden),
 			),
-		).rejects.toThrow(/not in the container/u);
+		).rejects.toThrow(/コンテナの中にありません/u);
 	});
 });

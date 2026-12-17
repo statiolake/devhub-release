@@ -368,7 +368,7 @@ describe("the handshake", () => {
 			{
 				trigger: "/",
 				name: "resume",
-				description: "Go on with an earlier session in this Workspace",
+				description: "このワークスペースの以前のセッションを続ける",
 				argumentHint: undefined,
 				route: "resume",
 			},
@@ -376,7 +376,7 @@ describe("the handshake", () => {
 				trigger: "/",
 				name: "restart",
 				description:
-					"Restart the session: start the CLI again, reconnecting its MCP servers",
+					"セッションを再起動する: CLI を始め直し、MCP サーバーにつなぎ直す",
 				argumentHint: undefined,
 				route: "restart",
 			},
@@ -384,7 +384,7 @@ describe("the handshake", () => {
 				trigger: "/",
 				name: "mcp",
 				description:
-					"MCP servers: how each stands, reconnect, enable or disable, sign in",
+					"MCP サーバー: 状態の確認、再接続、有効化・無効化、サインイン",
 				argumentHint: undefined,
 				route: "mcp",
 			},
@@ -509,7 +509,7 @@ describe("the permission fixture", () => {
 			{
 				trigger: "/",
 				name: "resume",
-				description: "Go on with an earlier session in this Workspace",
+				description: "このワークスペースの以前のセッションを続ける",
 				argumentHint: undefined,
 				route: "resume",
 			},
@@ -517,7 +517,7 @@ describe("the permission fixture", () => {
 				trigger: "/",
 				name: "restart",
 				description:
-					"Restart the session: start the CLI again, reconnecting its MCP servers",
+					"セッションを再起動する: CLI を始め直し、MCP サーバーにつなぎ直す",
 				argumentHint: undefined,
 				route: "restart",
 			},
@@ -525,7 +525,7 @@ describe("the permission fixture", () => {
 				trigger: "/",
 				name: "mcp",
 				description:
-					"MCP servers: how each stands, reconnect, enable or disable, sign in",
+					"MCP サーバー: 状態の確認、再接続、有効化・無効化、サインイン",
 				argumentHint: undefined,
 				route: "mcp",
 			},
@@ -636,7 +636,7 @@ describe("the permission fixture", () => {
 					},
 					{
 						id: "suggestion:0",
-						label: "Always allow Bash(pwd)",
+						label: "Bash(pwd) を常に許可",
 						tone: "allow",
 						takesText: false,
 					},
@@ -1156,8 +1156,8 @@ describe("permission requests", () => {
 		});
 		expect(request!.choices.map((each) => each.label)).toEqual([
 			"今回だけ許可",
-			"Always allow Bash(rm -rf build)",
-			"Switch to acceptEdits",
+			"Bash(rm -rf build) を常に許可",
+			"acceptEdits に切り替える",
 			"拒否",
 		]);
 	});
@@ -1213,7 +1213,9 @@ describe("permission requests", () => {
 			request: requestId("perm"),
 			answer: { kind: "choice", choiceId: "deny", text: undefined },
 		});
-		expect(JSON.parse(line!).response.response.message).toMatch(/denied/);
+		expect(JSON.parse(line!).response.response.message).toMatch(
+			/拒否されました/u,
+		);
 	});
 
 	it("never deny with an empty message, which the API refuses for the rest of the session", () => {
@@ -1234,7 +1236,7 @@ describe("permission requests", () => {
 					request_id: "perm",
 					response: {
 						behavior: "deny",
-						message: "The person denied this in DevHub.",
+						message: "DevHub で拒否されました。",
 					},
 				},
 			});
@@ -1761,7 +1763,7 @@ describe("a CLI that cannot work", () => {
 			failure: {
 				code: "not_signed_in",
 				detail:
-					"claude said: “Invalid API key · Please run /login”. Sign in with `claude auth login` (or `/login` in claude) in a terminal on this Agent's machine, then try again.",
+					"claude の応答: “Invalid API key · Please run /login”。このエージェントのマシンのターミナルで `claude auth login` (claude の中なら `/login`) を実行してサインインし、もう一度試してください。",
 			},
 		});
 		// The turn still ends, and the conversation stays broken past it.
@@ -2005,7 +2007,7 @@ describe("the advisor's call", () => {
 		[
 			{ type: "advisor_redacted_result", encrypted_content: "EpQE" },
 			"succeeded",
-			"encrypted",
+			"暗号化されていて",
 		],
 		[
 			{ type: "advisor_tool_result_error", error_code: "overloaded" },
@@ -3904,6 +3906,39 @@ describe("restarting the session", () => {
 			phase: "ready",
 			turn: "running",
 		});
+	});
+
+	it("shows the mode the new CLI says it is on, not one chosen of the CLI before it", () => {
+		const adapter = inTurn();
+		adapter.received(
+			json({
+				type: "system",
+				subtype: "status",
+				status: null,
+				permissionMode: "plan",
+			}),
+		);
+		expect(adapter.transcript.session.mode.current).toBe("plan");
+		const step = adapter.received(RESTART_MARK);
+		for (const line of step.replies) adapter.sent(line);
+		const initialize = step.replies
+			.map((line) => JSON.parse(line) as { request_id: string })
+			.at(-1)!;
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: initialize.request_id,
+					response: {
+						commands: [],
+						models: [],
+						current_permission_mode: "auto",
+					},
+				},
+			}),
+		);
+		expect(adapter.transcript.session.mode.current).toBe("auto");
 	});
 
 	it("starts a CLI that has named no session yet on a new one", () => {
@@ -6814,7 +6849,7 @@ describe("what works in the background", () => {
 				title: "research",
 				call: entryId("tool:toolu_tm"),
 				// `stop_task` is documented for the CLI's own tasks, not teammates.
-				stoppable: { reason: "A teammate can't be stopped from here." },
+				stoppable: { reason: "チームメイトはここからは止められません。" },
 			},
 		]);
 		expect(() =>
@@ -7494,7 +7529,7 @@ describe("the person's answer to AskUserQuestion", () => {
 					request_id: "q",
 					response: {
 						behavior: "deny",
-						message: "The person declined to answer these questions in DevHub.",
+						message: "DevHub でこれらの質問への回答を断られました。",
 					},
 				},
 			});
@@ -7662,7 +7697,7 @@ describe("a call the CLI's own permission check refused", () => {
 		expect(entry(adapter, "tool:toolu_1")).toMatchObject({
 			status: "denied",
 			denial: {
-				summary: "Denied by auto mode: Modify Shared Resources",
+				summary: "自動モードが拒否: Modify Shared Resources",
 				detail:
 					"The classifier judged that this command changes a shared resource.",
 			},
@@ -7687,7 +7722,7 @@ describe("a call the CLI's own permission check refused", () => {
 		);
 		expect(entry(adapter, "tool:toolu_inner")).toMatchObject({
 			parent: "tool:toolu_agent",
-			denial: { summary: "Denied by auto mode: Modify Shared Resources" },
+			denial: { summary: "自動モードが拒否: Modify Shared Resources" },
 		});
 		expect(
 			adapter.transcript.entries.filter((each) => each.kind === "notice"),
@@ -7708,7 +7743,7 @@ describe("a call the CLI's own permission check refused", () => {
 				text: NOTICE_WORDS.toolDenied("Bash", "").text,
 				quoted: "[Modify Shared Resources]",
 				detail: expect.stringContaining(
-					"Denied by auto mode: Modify Shared Resources",
+					"自動モードが拒否: Modify Shared Resources",
 				),
 			},
 		]);
@@ -7731,9 +7766,7 @@ describe("a call the CLI's own permission check refused", () => {
 				parent: null,
 				level: "info",
 				text: NOTICE_WORDS.toolDenied("Bash", "").text,
-				detail: expect.stringContaining(
-					"Denied by a permission rule: Bash(git push:*)",
-				),
+				detail: expect.stringContaining("権限ルールが拒否: Bash(git push:*)"),
 			},
 		]);
 	});
@@ -8123,7 +8156,7 @@ describe("the MCP servers", () => {
 		const first = request(adapter, { action: "reconnect", server: "db" });
 		adapter.received(refused(first.request_id, "Server not found: db"));
 		expect(adapter.transcript.mcp.failure).toBe(
-			"Reconnecting db failed: Server not found: db",
+			"再接続 (db)に失敗しました: Server not found: db",
 		);
 		expect(adapter.transcript.mcp.working).toEqual([]);
 		expect(adapter.transcript.entries).toEqual([]);
@@ -8136,7 +8169,7 @@ describe("the MCP servers", () => {
 		handshake(adapter);
 		adapter.received(refused("boot:2", "unknown subtype"));
 		expect(adapter.transcript.mcp.failure).toBe(
-			"Listing the MCP servers failed: unknown subtype",
+			"MCP サーバーの一覧に失敗しました: unknown subtype",
 		);
 		expect(adapter.transcript.entries).toEqual([]);
 	});
@@ -8244,10 +8277,10 @@ describe("a subagent whose Agent call this transcript never drew", () => {
 		expect(earlier).toMatchObject({
 			parent: null,
 			tool: "Agent",
-			title: "Agent: A subagent started earlier in this session",
+			title: "Agent: このセッションで以前に始めたサブエージェント",
 			status: "succeeded",
 			spawns: {
-				label: "A subagent started earlier in this session",
+				label: "このセッションで以前に始めたサブエージェント",
 				state: "unknown",
 			},
 		});

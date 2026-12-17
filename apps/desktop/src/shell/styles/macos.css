@@ -1876,6 +1876,29 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 /* The buttons' ring sits against their edge here, with no gap. */
+/* The cookie import's sheet (`picker/CookieImport.tsx`): the trust
+   review's checkbox rows under a filter, the list scrolling in the sheet. */
+.cookie-import-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.cookie-import-filter {
+  flex: 1;
+  min-width: 0;
+}
+
+.cookie-import-list {
+  max-height: 50vh;
+}
+
+.cookie-import-empty {
+  padding: var(--space-2) var(--space-3);
+  color: var(--secondary);
+}
+
 /* The footer's note: each wording in the same cell, so the cell is the
    tallest one's height whichever is said (`TrustReview`). */
 .trust-review-note {

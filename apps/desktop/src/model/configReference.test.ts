@@ -100,9 +100,6 @@ function documentWith(key: string, example: string): Record<string, unknown> {
   const { path, base } = contextFor(key);
   // Every file says its shape; DevHub refuses one that does not.
   const document: Record<string, unknown> = { version: 4 };
-  // It must name a profile shown as a GUI.
-  if (key.startsWith("orchestrator.purposes."))
-    document["agents"] = { default_presentation: "gui" };
   let cursor: Record<string, unknown> | unknown[] = document;
   const parentDepth = path.length - 1;
   for (let at = 0; at < parentDepth; at++) {
@@ -246,7 +243,7 @@ describe("the /devhub-config reference", () => {
         ).problem,
       ).toMatch(
         new RegExp(
-          `retired_key at ${place.replace(".", "\\.")}\\.${key}: ${place.replace(".", "\\.")}\\.${key} の内容は別の場所に移りました。Project のワークフローに置き換わりました。.*work = "${work}"`,
+          `retired_key \\(${place.replace(".", "\\.")}\\.${key}\\): ${place.replace(".", "\\.")}\\.${key} の内容は別の場所に移りました。Project のワークフローに置き換わりました。.*work = "${work}"`,
           "u",
         ),
       );
@@ -255,14 +252,14 @@ describe("the /devhub-config reference", () => {
         'version = 4\n[orchestrator]\nin_progress_lane = "Doing"\n',
       ).problem,
     ).toMatch(
-      /retired_key at orchestrator\.in_progress_lane: .*DevHub はもうカードを動かしません/u,
+      /retired_key \(orchestrator\.in_progress_lane\): .*DevHub はもうカードを動かしません/u,
     );
     expect(
       checkSettingsText(
         'version = 4\n[orchestrator.github]\nin_progress_lanes = [{ project = "my-org/7", status = "In Progress" }]\n',
       ).problem,
     ).toMatch(
-      /retired_key at orchestrator\.github\.in_progress_lanes: .*DevHub はもうカードを動かさない/u,
+      /retired_key \(orchestrator\.github\.in_progress_lanes\): .*DevHub はもうカードを動かさない/u,
     );
   });
 
@@ -270,9 +267,11 @@ describe("the /devhub-config reference", () => {
     const text = configSkillText("/x/bin/devhub");
     const section = text.slice(text.indexOf("### [orchestrator] "));
     const note = section.split("\n")[1]!;
-    expect(note).toContain("DevHub owns how the orchestrator works");
-    expect(note).toContain("only adds domain knowledge");
-    expect(note).toContain("lanes");
+    expect(note).toContain(
+      "Orchestrator の動き方 (その charter) は DevHub のもの",
+    );
+    expect(note).toContain("足すのはチームの知識だけ");
+    expect(note).toContain("レーン");
     expect(note).toContain("/devhub-orchestrator");
   });
 });
@@ -280,17 +279,15 @@ describe("the /devhub-config reference", () => {
 describe("settings check", () => {
   it("passes the defaults, refuses a bad value and a retired key", () => {
     expect(checkSettingsText("version = 4\n")).toEqual({ ok: true });
-    expect(checkSettingsText("").problem).toBe(
-      "unsupported_version at version",
-    );
+    expect(checkSettingsText("").problem).toBe("unsupported_version (version)");
     expect(
       checkSettingsText('version = 4\n[appearance]\nmode = "dim"\n').problem,
-    ).toMatch(/^invalid_appearance at appearance/u);
+    ).toMatch(/^invalid_appearance \(appearance/u);
     // A retired key is refused by name, saying why it went and what to do.
     expect(
       checkSettingsText('version = 4\n[general]\neditor = "code"\n').problem,
     ).toMatch(
-      /^retired_key at general\.editor: general\.editor は使われなくなりました。.*このキーは削除してください。$/u,
+      /^retired_key \(general\.editor\): general\.editor は使われなくなりました。.*このキーは削除してください。$/u,
     );
     expect(checkSettingsText("[general\n").ok).toBe(false);
   });

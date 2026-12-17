@@ -30,14 +30,14 @@ export function secretFileRefusal(
 	uid: number | undefined = process.getuid?.(),
 ): string | undefined {
 	if (stat.isSymbolicLink())
-		return `${path} is a symlink; DevHub reads a secret only from a file of its own`;
+		return `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`;
 	if (!stat.isFile())
-		return `${path} is not a file; DevHub reads a secret only from a file`;
+		return `${path} はファイルではありません。DevHub はシークレットをファイルからだけ読みます`;
 	if (uid !== undefined && stat.uid !== uid)
-		return `${path} belongs to another login (uid ${String(stat.uid)}); DevHub reads a secret only from a file of this login's own`;
+		return `${path} は別のログイン (uid ${String(stat.uid)}) のものです。DevHub はシークレットをこのログインのファイルからだけ読みます`;
 	const mode = stat.mode & 0o7777;
 	if (mode !== 0o600 && mode !== 0o400)
-		return `${path} can be read or written by others (mode ${mode.toString(8).padStart(4, "0")}); DevHub reads a secret only from a 0600 file`;
+		return `${path} はほかの人も読み書きできます (mode ${mode.toString(8).padStart(4, "0")})。DevHub はシークレットを 0600 のファイルからだけ読みます`;
 	return undefined;
 }
 
@@ -77,11 +77,11 @@ export async function readSecretFile(
 		if (code === "ELOOP")
 			return {
 				kind: "refused",
-				why: `${path} is a symlink; DevHub reads a secret only from a file of its own`,
+				why: `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
 			};
 		return {
 			kind: "refused",
-			why: `${path} could not be opened (${failure instanceof Error ? failure.message : String(failure)})`,
+			why: `${path} を開けませんでした (${failure instanceof Error ? failure.message : String(failure)})`,
 		};
 	}
 	try {
@@ -105,7 +105,7 @@ export async function readSecretFile(
 		if (length > SECRET_FILE_BYTES)
 			return {
 				kind: "refused",
-				why: `${path} is over the ${String(SECRET_FILE_BYTES)} bytes DevHub reads a secret from`,
+				why: `${path} は DevHub がシークレットを読む上限 ${String(SECRET_FILE_BYTES)} バイトを超えています`,
 			};
 		return { kind: "read", text: buffer.toString("utf8", 0, length) };
 	} catch (failure: unknown) {

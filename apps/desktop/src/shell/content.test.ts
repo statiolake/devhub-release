@@ -72,8 +72,12 @@ const TOLERATED: Readonly<Record<string, number>> = {
 
 /** Written for an Agent to read, though it lies beside what the UI says. */
 const FOR_AGENTS = [
+  // The settings' key reference: the /devhub-config skill's (configSkill.ts).
+  "model/configReference.ts",
   "model/injectedTexts.ts",
   "model/orchestratorPermissions.ts",
+  // `devhub --tell`'s refusals for a Workspace not found.
+  "model/workspaceNames.ts",
   "model/ruleCards.ts",
 ];
 

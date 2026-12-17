@@ -1,4 +1,4 @@
-/** Opening files where Wave P's pickers, the file tree and `:e` `:sp` `:tabe` ask. */
+/** Opening files where Wave P's pickers, `:e` `:sp` `:tabe` and the opens from outside the windows ask. */
 
 import { describe, expect, it } from "vitest";
 import { setModified } from "./buffers";
@@ -11,7 +11,7 @@ import {
   type Session,
   type Step,
 } from "./model";
-import { openPath } from "./open";
+import { openChosen, openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
 
 const start = (): Session => oneWindow();
@@ -115,5 +115,176 @@ describe("openPath's at", () => {
     const at = { lineNumber: 4, column: 2 };
     const step = openPath(s, { path: "a", at });
     expect(step.effects).toEqual([{ type: "placeCursor", window: 1, at }]);
+  });
+});
+
+describe("openChosen: an open from outside a window's commands", () => {
+  /** Window 1 on `a`, window 2 on `b`, current. */
+  function two(): Session {
+    let s = must(openPath(start(), { path: "a" }));
+    const made = openWindow(s, { from: 1 });
+    s = must(goToWindow(must(made.step), made.window, { place: false }));
+    return must(openPath(s, { path: "b" }));
+  }
+
+  it("a file another window shows: the Editor window named shows it too (`switchbuf` uselast), at `at`", () => {
+    const at = { lineNumber: 3, column: 2 };
+    const step = openChosen(two(), { path: "a", window: 2, at });
+    expect(step.session.windows.get(2)?.buffer).toBe(1);
+    expect(step.session.windows.get(1)?.buffer).toBe(1);
+    expect(currentWindow(step.session).id).toBe(2);
+    expect(cursorsFor(step.session, 2)?.cursors[0].head).toEqual(at);
+    expect(
+      step.effects.some(
+        (one) => one.type === "pane" && one.words[0] === "split",
+      ),
+    ).toBe(false);
+  });
+
+  it("no Editor window: beside the window named, on the side named, and the keys stay with focus false", () => {
+    const step = openChosen(two(), {
+      path: "c",
+      window: undefined,
+      beside: 1,
+      side: "below",
+      focus: false,
+    });
+    expect(step.session.windows.get(1)?.buffer).toBe(1);
+    expect(step.effects.at(-1)).toEqual({
+      type: "pane",
+      words: [
+        "split",
+        "down",
+        "--of",
+        "editor:1",
+        "--kind",
+        "editor",
+        "--buffer",
+        "3",
+      ],
+    });
+  });
+
+  it("no Editor window, a file a window shows already: that window, the cursor at `at`, nothing split", () => {
+    const at = { lineNumber: 3, column: 2 };
+    const step = openChosen(two(), {
+      path: "a",
+      window: undefined,
+      beside: 2,
+      at,
+    });
+    expect(step.effects).toEqual([
+      { type: "pane", words: ["focus", "editor:1"] },
+      { type: "placeCursor", window: 1, at },
+    ]);
+    expect(currentWindow(step.session).id).toBe(1);
+    expect(cursorsFor(step.session, 1)?.cursors[0].head).toEqual(at);
+  });
+
+  it("an empty untitled window takes the file in place; with no window, a new tab", () => {
+    const step = openChosen(start(), { path: "src/a.ts", window: 1 });
+    expect(bufferOf(step.session, 1)).toMatchObject({
+      kind: "file",
+      path: "/work/src/a.ts",
+    });
+    expect(
+      step.effects.some(
+        (one) => one.type === "pane" && one.words[0] === "split",
+      ),
+    ).toBe(false);
+    const none = openChosen(emptySession("/work").session, {
+      path: "a",
+      window: undefined,
+    });
+    expect(none.effects.at(-1)).toMatchObject({
+      type: "pane",
+      words: ["tab", "new", "--kind", "editor", "--buffer", "1", "--focus"],
+    });
+    // An Agent's open (focus false): the new tab does not take the keys (#335).
+    const quiet = openChosen(emptySession("/work").session, {
+      path: "a",
+      window: undefined,
+      focus: false,
+    });
+    expect(quiet.effects.at(-1)).toMatchObject({
+      type: "pane",
+      words: ["tab", "new", "--kind", "editor", "--buffer", "1"],
+    });
+  });
+});
+
+describe("openChosen: the file tree's keys, as nvim-tree's", () => {
+  /** Window 1 on `a`, window 2 on `b`, current. */
+  function two(): Session {
+    let s = must(openPath(start(), { path: "a" }));
+    const made = openWindow(s, { from: 1 });
+    s = must(goToWindow(must(made.step), made.window, { place: false }));
+    return must(openPath(s, { path: "b" }));
+  }
+
+  /** The first four words of the last pane command (`split right --of editor:1`). */
+  const lastPane = (step: Step) => {
+    const last = step.effects.at(-1);
+    return last?.type === "pane" ? last.words.slice(0, 4) : undefined;
+  };
+
+  it("edit: the Editor window last used shows the file (its page's own doing), no window made", () => {
+    const step = openChosen(two(), { path: "c", way: "edit", window: 1 });
+    expect(step.session.windows.get(1)?.buffer).toBe(3);
+    expect(step.session.windows.get(1)?.alternate).toBe(1);
+    expect(step.session.windows.size).toBe(2);
+    expect(currentWindow(step.session).id).toBe(1);
+    expect(
+      step.effects.some(
+        (one) => one.type === "pane" && one.words[0] === "split",
+      ),
+    ).toBe(false);
+  });
+
+  it("edit with focus false: the window shows the file, the keys stay", () => {
+    const step = openChosen(two(), {
+      path: "c",
+      way: "edit",
+      window: 1,
+      focus: false,
+    });
+    expect(step.session.windows.get(1)?.buffer).toBe(3);
+    expect(currentWindow(step.session).id).toBe(2);
+  });
+
+  it("vsplit right of the window, split below it", () => {
+    const right = openChosen(two(), { path: "c", way: "vsplit", window: 1 });
+    expect(right.session.windows.get(1)?.buffer).toBe(1);
+    expect(lastPane(right)).toEqual(["split", "right", "--of", "editor:1"]);
+    const below = openChosen(two(), { path: "c", way: "split", window: 1 });
+    expect(lastPane(below)).toEqual(["split", "down", "--of", "editor:1"]);
+  });
+
+  it("no Editor window: a new window right of `beside`; with none, a new tab", () => {
+    const step = openChosen(two(), {
+      path: "c",
+      way: "edit",
+      window: undefined,
+      beside: 2,
+    });
+    expect(step.session.windows.get(2)?.buffer).toBe(2);
+    expect(lastPane(step)).toEqual(["split", "right", "--of", "editor:2"]);
+    // A window shows it already (a double click's second open, before
+    // the tab says so): that one, nothing split.
+    const again = openChosen(two(), {
+      path: "a",
+      way: "edit",
+      window: undefined,
+      beside: 2,
+    });
+    expect(again.effects).toEqual([
+      { type: "pane", words: ["focus", "editor:1"] },
+    ]);
+    const none = openChosen(emptySession("/work").session, {
+      path: "a",
+      way: "split",
+      window: undefined,
+    });
+    expect(lastPane(none)).toEqual(["tab", "new", "--kind", "editor"]);
   });
 });

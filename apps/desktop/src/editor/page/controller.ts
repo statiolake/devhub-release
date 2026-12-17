@@ -60,7 +60,7 @@
 
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { FileValues } from "../../model/settingLayers";
-import { sourceWords } from "../../model/settingCommands";
+import { sourceLabel, sourceWords } from "../../model/settingCommands";
 import type { TextBuffer } from "../core/buffer";
 import { builtinRegistry } from "../core/builtins";
 import {
@@ -201,7 +201,6 @@ import {
   type Step,
   type WindowId,
   withBuffer,
-  windowOf,
   ensureLoaded,
 } from "../session/model";
 import { parseSession, serializeSession } from "../session/persist";
@@ -284,7 +283,7 @@ import {
 } from "./hosts";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
 import { filesBuffer, withFilesBuffer } from "../session/fileTree";
-import { fileBufferAt } from "../session/open";
+import { editorWindowOf, fileBufferAt } from "../session/open";
 import { movedBuffers } from "./fileTree/model";
 import {
   lspHost,
@@ -2122,13 +2121,24 @@ export class EditorController {
       .map((m) => ({ window: m.window, rect: this.rectIn(m.frame) }));
   }
 
-  /** The last window current that was not the file tree's: where the tree opens a file. */
+  /**
+   * The last window current that showed a file or an untitled buffer:
+   * where a file opened from outside a window's commands goes
+   * (`openOutside`). `session.current` is the one fact of
+   * which window has the keys (none while a pane that is not an Editor
+   * window has them); this keeps only the one before, which the session
+   * forgets when the tree, a list or a preview becomes current.
+   */
   private textCurrent: WindowId | undefined;
 
   /**
-   * The window that was current before the file tree's, in the tab on
-   * screen (`TreeEditor.textWindow`): a file chosen in the tree never opens
-   * in a tab the person is not looking at.
+   * The Editor window last used, in the tab on screen
+   * (`TreeEditor.textWindow`): the one current last that shows a file or an
+   * untitled buffer — back past the tree, a list, a preview and any pane
+   * that is not an Editor window (a browser, a terminal) — else the tab's
+   * first such window. A file opened from outside a window's commands (the
+   * tree, a result list, a preview's link, a server, main's opens:
+   * `openOutside`) never opens in a tab the person is not looking at.
    */
   textWindow(): WindowId | undefined {
     const s = this.store.state;
@@ -2139,9 +2149,7 @@ export class EditorController {
         .map((one) => Number(one.page)),
     );
     const text = (window: WindowId | undefined) =>
-      window !== undefined &&
-      s.windows.has(window) &&
-      bufferOf(s, windowOf(s, window).buffer).kind !== "files";
+      editorWindowOf(s, window) !== undefined;
     if (text(s.current)) this.textCurrent = s.current;
     const before = this.textCurrent;
     if (before !== undefined && text(before) && here.has(before)) return before;
@@ -3055,6 +3063,10 @@ export class EditorController {
       },
       apply: (step) => {
         this.apply(step);
+      },
+      textWindow: () => this.textWindow(),
+      markJump: (window) => {
+        this.markJump(window);
       },
       say: (text) => {
         this.say(text);
@@ -4445,19 +4457,20 @@ export class EditorController {
 
   /**
    * Every extension's setting in effect in buffer `buffer` (shown in
-   * `window`), with where it comes from in `:set`'s words: each extension
-   * reads its own (`ui.active`).
+   * `window`), with where it comes from in the API's English words
+   * (`sourceWords`, not the person's `sourceLabel`): each extension reads
+   * its own (`ui.active`).
    */
   /**
    * A server's gate (`enabledBy`) in buffer `buffer`: `undefined` while it
    * is `true` (or not declared yet: no extension's settings have come),
-   * else where it is set `false`, in the `:set` family's words.
+   * else where it is set `false`, in the words `:set` shows the person.
    */
   private gateOff(key: string, buffer: BufferNumber): string | undefined {
     if (this.shared.options.find(key) === undefined) return undefined;
     const resolved = this.shared.options.resolveIn(key, buffer);
     if (resolved === undefined || resolved.value !== false) return undefined;
-    return sourceWords(resolved.source, key, resolved.language);
+    return sourceLabel(resolved.source, key, resolved.language);
   }
 
   private extensionSettingsIn(
@@ -4491,12 +4504,12 @@ export class EditorController {
   private unsent(number: BufferNumber): string | undefined {
     const entry = this.store.state.buffers.get(number);
     if (entry === undefined || fileRefOf(entry) === undefined)
-      return "this buffer is not a file: no language server can read it";
+      return "このバッファはファイルではないため、言語サーバーは読めません";
     const loaded = this.models.get(number);
     if (loaded === undefined || loaded.file?.status !== "ready")
-      return "its file has not been read yet";
+      return "ファイルをまだ読み込んでいません";
     if (isLargeModel(loaded.model))
-      return "the file is large (Monaco's large-file mode): it is not given to language servers";
+      return "ファイルが大きいため (Monaco の大きなファイルのモード)、言語サーバーに渡していません";
     return undefined;
   }
 

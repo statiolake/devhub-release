@@ -61,6 +61,7 @@
  * | (command line only)         | `toggle_terminal_agents`  |
  * | (command line only)         | `terminal_access_full` / `_text` / `_off` |
  * | (command line only)         | `browser_pick_element`    |
+ * | (command line only)         | `import_browser_cookies`  |
  * | `Cmd+Q E`                   | `focus_editor`            |
  * | (command line only)         | `focus_sidebar`           |
  * | (command line only)         | `focus_status_bar`        |
@@ -434,6 +435,7 @@ export type CommandId =
   | "terminal_access_text"
   | "terminal_access_off"
   | "browser_pick_element"
+  | "import_browser_cookies"
   | "refresh_repositories"
   | "dismiss_alert"
   | "open_notification_history"
@@ -449,6 +451,7 @@ export type CommandId =
   | "open_help"
   | "quit"
   | "orchestrator_request"
+  | "orchestrator_memory"
   | "orchestrator_full"
   | "orchestrator_saving"
   | "orchestrator_off"
@@ -841,6 +844,18 @@ export const COMMANDS: readonly CommandDefinition[] = [
     english: "Comment on a Page Element (Pick Element)",
     needs: "workspace",
     category: "Terminal",
+    defaultKeys: [],
+  },
+  {
+    // The person's Chrome or Edge cookies into DevHub's kept profile, for
+    // the sites they pick (`main/browser/cookieImport.ts`). Command line
+    // only, run once in a while; the `devhub` CLI refuses it, so no Agent
+    // runs it.
+    id: "import_browser_cookies",
+    label: "Chrome / Edge から Cookie を取り込む…",
+    english: "Import Cookies from Chrome or Edge…",
+    needs: "nothing",
+    category: "DevHub",
     defaultKeys: [],
   },
   {
@@ -1311,6 +1326,18 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["<D-q>+"],
   },
   {
+    // The leader's memory (`model/leaderMemory.ts`), as Claude Code's
+    // `/memory` shows it: plain text on the Orchestrator screen, one lesson
+    // a line, edited and saved there. Command line only: see
+    // `LINE_ONLY_COMMANDS`.
+    id: "orchestrator_memory",
+    label: "リーダーの記憶…",
+    english: "Leader Memory…",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
     // The Orchestrator's mode (`main/orchestrator/mode.ts`), the board
     // header's three-way control by name. Command line only: see
     // `LINE_ONLY_COMMANDS`.
@@ -1506,6 +1533,7 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "terminal_access_text",
   "terminal_access_off",
   "browser_pick_element",
+  "import_browser_cookies",
   "attach_container",
   "detach_container",
   "reopen_in_container",
@@ -1523,6 +1551,7 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "open_help",
   "quit",
   "orchestrator_recheck",
+  "orchestrator_memory",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(

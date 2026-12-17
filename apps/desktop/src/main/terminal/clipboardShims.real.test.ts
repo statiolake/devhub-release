@@ -197,7 +197,7 @@ describe.skipIf(DEVHUB === undefined)(
 			mac.asked = [];
 			const over = await run(hostTools, "pbcopy", `${big}x`);
 			expect(over.code).toBe(1);
-			expect(over.stderr).toContain("over 16 MiB");
+			expect(over.stderr).toContain("16 MiB を超えている");
 			expect(mac.asked).toEqual([]);
 		});
 

@@ -189,6 +189,12 @@ export type Effect =
       readonly kind: "restart_agent";
       readonly token: OperationToken;
       readonly agentId: AgentId;
+      /**
+       * A switch of profile (`restart_agent` with one): the Agent's profile
+       * in the model is the new one already, and what it was on besides its
+       * profile (an account it was moved to) is the old one's.
+       */
+      readonly switchesProfile?: true;
     }
   | {
       readonly kind: "reconcile_agents";
@@ -1389,7 +1395,12 @@ export class AppCoordinator {
       this.reprofiled.add(id);
       this.emit({ kind: "snapshot", snapshot: this.snapshot() });
     }
-    this.emitEffect({ kind: "restart_agent", token, agentId: agent });
+    this.emitEffect({
+      kind: "restart_agent",
+      token,
+      agentId: agent,
+      ...(profile === undefined ? {} : { switchesProfile: true }),
+    });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
   }
 

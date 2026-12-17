@@ -1,7 +1,7 @@
 /**
- * Bug reports (`docs/orchestrator.md`, "Bug reports"): **a report that
+ * Troubles (`docs/orchestrator.md`, "困りごと"): **a report that
  * DevHub is wrong** — not an escalation. Their own store
- * (`TasksFile.bugReports`), their own numbers (`bug N`, `devhub:bug/N`),
+ * (`TasksFile.troubles`), their own numbers (`trouble N`, `devhub:trouble/N`),
  * no draft, no screening, no hour. A task may hold several, but one
  * stands at a time (the oldest; `model/forMaster.ts`). **Stronger than an
  * escalation**: never beside one — raised on a task, what is shown there
@@ -30,7 +30,7 @@
  *   that a ladder ran out (`ladder`), which happened: it stands until
  *   handled. A separate report's task closes when the report is handled,
  *   never before (#172).
- * - **Anyone may revise its words** (`bug edit`, `reviseBug`): the words
+ * - **Anyone may revise its words** (`trouble edit`, `reviseTrouble`): the words
  *   it had are kept (`revisions`).
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
@@ -38,16 +38,16 @@
 
 import { taskSubject } from "./subject.js";
 
-/** Who raised it: the ladder's master rung, an agent (`devhub --tell bug new`), or DevHub on a failure it saw. */
-export type BugReportOrigin = "rule" | "agent" | "devhub";
+/** Who raised it: the ladder's master rung, an agent (`devhub --tell trouble new`), or DevHub on a failure it saw. */
+export type TroubleOrigin = "rule" | "agent" | "devhub";
 
 /**
  * How the person handled it: one of the two buttons every report has
- * (`BUG_ACTIONS`), each carried out in main by rule. The master's words
+ * (`TROUBLE_ACTIONS`), each carried out in main by rule. The master's words
  * about a report are neither: they go by its task's own bar, to whoever
  * receives the master's words for that task, as any instruction does.
  * - `retry` 「再試行」: the report closes and what it says failed is done
- *   again (`bugRetry`): its event read again and, still holding, told
+ *   again (`troubleRetry`): its event read again and, still holding, told
  *   again from its first responder; DevHub's failed operation run again (a
  *   wait check, a stopped member got going on its session, a held
  *   cleanup run again, discarding nothing); an agent's
@@ -59,13 +59,44 @@ export type BugReportOrigin = "rule" | "agent" | "devhub";
  *   run runs), and what DevHub reads each pass and still holds is
  *   reported again.
  * - `over` (DevHub's, not a button): the condition it stands for
- *   (`BugReport.condition`) read false — a member's stop that no longer
+ *   (`Trouble.condition`) read false — a member's stop that no longer
  *   reads, a cleanup no longer held — or its task closed.
+ * - `resolved` (the leader's, `trouble resolve`): its review found it a
+ *   misunderstanding or settled it; the raiser is told how.
  */
-export type BugReportHandling = "retry" | "close" | "over";
+export type TroubleHandling = "retry" | "close" | "over" | "resolved";
 
-/** A report's text as it stood before a revision (`bug edit`), and who revised it, when. */
-export interface BugRevision {
+/**
+ * An agent's report under the leader's review (`Trouble.review`): raised
+ * and standing as any (a blocking one holds its task), but the master is
+ * not alerted until the leader passes it (`trouble pass`) or resolves it
+ * (`trouble resolve`). A review not done in `TROUBLE_REVIEW_MS`, or with no
+ * leader to do it, passes by itself: no report waits on the leader.
+ */
+export interface TroubleReview {
+  readonly at: number;
+  /** Passed to the master: by whom (`leader`, `devhub`), why. */
+  readonly passed?: {
+    readonly at: number;
+    readonly by: string;
+    readonly reason: string;
+  };
+}
+
+/** How long a report waits for the leader's review before it passes by itself. */
+export const TROUBLE_REVIEW_MS = 10 * 60_000;
+
+/** Whether report `one` waits for the leader's review: the master not alerted yet. */
+export function underReview(one: Trouble): boolean {
+  return (
+    one.handled === undefined &&
+    one.review !== undefined &&
+    one.review.passed === undefined
+  );
+}
+
+/** A report's text as it stood before a revision (`trouble edit`), and who revised it, when. */
+export interface TroubleRevision {
   readonly at: number;
   /** Who revised it: an agent's id, `leader`, or `person`. */
   readonly by: string;
@@ -74,15 +105,15 @@ export interface BugRevision {
   readonly markdown: string;
 }
 
-export interface BugReport {
-  /** Its number (`bug N`): a count of its own, apart from the escalations. */
+export interface Trouble {
+  /** Its number (`trouble N`): a count of its own, apart from the escalations. */
   readonly id: number;
   /** The task it is on: the task with the problem (blocking), or its own (separate). */
   readonly taskId: number;
   /** A separate report's task of origin, when it came from one. */
   readonly about?: number;
   readonly blocking: boolean;
-  readonly origin: BugReportOrigin;
+  readonly origin: TroubleOrigin;
   /** The agent that raised it (`origin: "agent"`). */
   readonly agentId?: string;
   readonly title: string;
@@ -111,7 +142,7 @@ export interface BugReport {
    */
   readonly key?: string;
   readonly at: number;
-  /** Moved to a separate task (`bug separate`, by anyone): by whom, why. */
+  /** Moved to a separate task (`trouble separate`, by anyone): by whom, why. */
   readonly moved?: {
     readonly at: number;
     readonly by: string;
@@ -119,22 +150,26 @@ export interface BugReport {
   };
   readonly handled?: {
     readonly at: number;
-    readonly how: BugReportHandling;
+    readonly how: TroubleHandling;
+    /** Why, when the leader resolved it (`trouble resolve`). */
+    readonly reason?: string;
   };
+  /** The leader's review of an agent's report (`TroubleReview`). */
+  readonly review?: TroubleReview;
   /**
-   * Its revisions, oldest first (`bug edit`): anyone may revise a report's
+   * Its revisions, oldest first (`trouble edit`): anyone may revise a report's
    * words into a better one, and the words it had are kept here, with who
    * and when, so the raiser's are never replaced without trace.
    */
-  readonly revisions?: readonly BugRevision[];
+  readonly revisions?: readonly TroubleRevision[];
 }
 
 /** Whether `one` still stands: not handled. */
-export function bugOpen(one: BugReport): boolean {
+export function troubleOpen(one: Trouble): boolean {
   return one.handled === undefined;
 }
 
-/** What a report stands for (`BugReport.condition`): subject, kind and marks, as the ledger keys a row. */
+/** What a report stands for (`Trouble.condition`): subject, kind and marks, as the ledger keys a row. */
 export interface ReportCondition {
   readonly subject: string;
   readonly kind: string;
@@ -179,7 +214,7 @@ export function stopKey(agentId: string): string {
  * interrupt that failed) are read again by the next pass by themselves:
  * nothing to run here.
  */
-export function bugKeyRetry(
+export function troubleKeyRetry(
   key: string | undefined,
 ):
   | { readonly kind: "wait_check" | "member_stopped"; readonly agentId: string }
@@ -191,33 +226,35 @@ export function bugKeyRetry(
   return undefined;
 }
 
-/** The most revisions a report keeps (`BugReport.revisions`), the oldest going first. */
+/** The most revisions a report keeps (`Trouble.revisions`), the oldest going first. */
 export const REVISIONS_KEPT = 20;
 
 /**
- * Report `one` revised by `by` (`bug edit`): its title and body replaced
+ * Report `one` revised by `by` (`trouble edit`): its title and body replaced
  * where given, the words it had kept as a revision. Anyone may: a report
  * is revised into a better one (the owner, #195). It stays as it was
  * otherwise — open, its number, its place in the order.
  */
-export function reviseBug(
-  one: BugReport,
+export function reviseTrouble(
+  one: Trouble,
   change: { readonly title?: string; readonly markdown?: string },
   by: string,
   now: number,
-): BugReport {
+): Trouble {
   const title = change.title?.trim();
   const markdown = change.markdown?.replace(/\s+$/u, "");
   if (title === undefined && markdown === undefined)
-    throw new Error("bug edit needs --title or --body.");
-  if (title === "") throw new Error("a bug report's title is empty.");
+    throw new Error("trouble edit needs --title or --body.");
+  if (title === "") throw new Error("a trouble's title is empty.");
   if (markdown !== undefined && markdown.trim() === "")
-    throw new Error("a bug report's body is empty.");
+    throw new Error("a trouble's body is empty.");
   if (
     (title ?? one.title) === one.title &&
     (markdown ?? one.markdown) === one.markdown
   )
-    throw new Error(`${bugRef(one.id)} says that already: nothing to revise.`);
+    throw new Error(
+      `${troubleRef(one.id)} says that already: nothing to revise.`,
+    );
   return {
     ...one,
     title: title ?? one.title,
@@ -230,30 +267,33 @@ export function reviseBug(
 }
 
 /** The handled reports the store keeps, newest last (the open ones are all kept). */
-export const HANDLED_BUG_REPORTS_KEPT = 50;
+export const HANDLED_TROUBLES_KEPT = 50;
 
-/** `reports` with the handled ones past the newest `HANDLED_BUG_REPORTS_KEPT` let go. */
-export function keptBugReports(
-  reports: readonly BugReport[],
-): readonly BugReport[] {
+/** `reports` with the handled ones past the newest `HANDLED_TROUBLES_KEPT` let go. */
+export function keptTroubles(reports: readonly Trouble[]): readonly Trouble[] {
   const handled = reports
-    .filter((one) => !bugOpen(one))
+    .filter((one) => !troubleOpen(one))
     .sort((a, b) => (a.handled?.at ?? 0) - (b.handled?.at ?? 0));
   const gone = new Set(
     handled
-      .slice(0, Math.max(0, handled.length - HANDLED_BUG_REPORTS_KEPT))
+      .slice(0, Math.max(0, handled.length - HANDLED_TROUBLES_KEPT))
       .map((one) => one.id),
   );
   return reports.filter((one) => !gone.has(one.id));
 }
 
-/** `bug N`, as said in the CLI, the texts and the board. */
-export function bugRef(id: number): string {
-  return `bug ${String(id)}`;
+/** `trouble N`, as said in the CLI and the agents' texts. */
+export function troubleRef(id: number): string {
+  return `trouble ${String(id)}`;
 }
 
-/** The person's buttons on a report: what each does is `BugReportHandling`'s. */
-export const BUG_BUTTONS = {
+/** 「困りごと N」, as the person reads it: the board, a desktop notification. */
+export function troubleMark(id: number): string {
+  return `困りごと ${String(id)}`;
+}
+
+/** The person's buttons on a report: what each does is `TroubleHandling`'s. */
+export const TROUBLE_BUTTONS = {
   retry: "再試行",
   close: "閉じる",
 } as const;
@@ -263,18 +303,18 @@ export const BUG_BUTTONS = {
  * 「全ての不具合報告はリトライと閉じるを用意しておけばいいよ」): the board's
  * quick replies and `task show`'s `actions:` line.
  */
-export const BUG_ACTIONS: readonly (keyof typeof BUG_BUTTONS)[] = [
+export const TROUBLE_ACTIONS: readonly (keyof typeof TROUBLE_BUTTONS)[] = [
   "retry",
   "close",
 ];
 
 /** The title of a separate report's own task. */
-export function bugTaskTitle(report: Pick<BugReport, "title">): string {
-  return `DevHub の不具合: ${report.title}`.slice(0, 200);
+export function troubleTaskTitle(report: Pick<Trouble, "title">): string {
+  return `困りごと: ${report.title}`.slice(0, 200);
 }
 
 /** A stored report read back; undefined when it does not read. */
-export function bugReportFrom(value: unknown): BugReport | undefined {
+export function troubleFrom(value: unknown): Trouble | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const one = value as Record<string, unknown>;
   const { id, taskId, about, blocking, origin, agentId, title, markdown } = one;
@@ -315,11 +355,14 @@ export function bugReportFrom(value: unknown): BugReport | undefined {
     (one["handled"] !== undefined &&
       (handled === undefined ||
         typeof handled["at"] !== "number" ||
-        (how !== "retry" && how !== "close" && how !== "over")))
+        (how !== "retry" &&
+          how !== "close" &&
+          how !== "over" &&
+          how !== "resolved")))
   )
     return undefined;
   const revisions = Array.isArray(one["revisions"])
-    ? one["revisions"].flatMap((each: unknown): BugRevision[] => {
+    ? one["revisions"].flatMap((each: unknown): TroubleRevision[] => {
         if (typeof each !== "object" || each === null) return [];
         const r = each as Record<string, unknown>;
         return typeof r["at"] === "number" &&
@@ -360,9 +403,12 @@ export function bugReportFrom(value: unknown): BugReport | undefined {
       : // A stop's report stored before it carried its condition: the
         // same stop, read as it is now.
         typeof one["key"] === "string" &&
-          bugKeyRetry(one["key"])?.kind === "member_stopped"
+          troubleKeyRetry(one["key"])?.kind === "member_stopped"
         ? {
-            condition: stopCondition(taskId, bugKeyRetry(one["key"])!.agentId),
+            condition: stopCondition(
+              taskId,
+              troubleKeyRetry(one["key"])!.agentId,
+            ),
           }
         : {}),
     ...(ladder !== undefined &&
@@ -397,9 +443,36 @@ export function bugReportFrom(value: unknown): BugReport | undefined {
       : {
           handled: {
             at: handled["at"] as number,
-            how: how as BugReportHandling,
+            how: how as TroubleHandling,
+            ...(typeof handled["reason"] === "string"
+              ? { reason: handled["reason"] }
+              : {}),
           },
         }),
+    ...reviewFrom(record("review")),
     ...(revisions.length === 0 ? {} : { revisions }),
+  };
+}
+
+/** A stored review read back (`Trouble.review`); nothing when it does not read. */
+function reviewFrom(review: Record<string, unknown> | undefined): {
+  readonly review?: TroubleReview;
+} {
+  if (review === undefined || typeof review["at"] !== "number") return {};
+  const passed = review["passed"];
+  const p =
+    typeof passed === "object" && passed !== null
+      ? (passed as Record<string, unknown>)
+      : undefined;
+  return {
+    review: {
+      at: review["at"],
+      ...(p !== undefined &&
+      typeof p["at"] === "number" &&
+      typeof p["by"] === "string" &&
+      typeof p["reason"] === "string"
+        ? { passed: { at: p["at"], by: p["by"], reason: p["reason"] } }
+        : {}),
+    },
   };
 }

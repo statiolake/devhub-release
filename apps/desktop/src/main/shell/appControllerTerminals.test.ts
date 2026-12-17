@@ -96,7 +96,7 @@ function world(
 function storeBinding(agent: AgentId): TaskStore {
 	const store = TaskStore.inMemory();
 	const task = store.createTask({ title: "移行" }, 1);
-	store.bind(task.id, [{ agentId: agent, name: "w" }], 1);
+	store.bind(task.id, [{ agentId: agent, name: "w" }], 1, "primary");
 	return store;
 }
 
@@ -139,7 +139,12 @@ describe("AppController and terminal agents", () => {
 			{ id: gui, presentation: "gui" },
 		]);
 		const store = storeBinding(terminal);
-		store.bind(store.tasks()[0]!.id, [{ agentId: gui, name: "g" }], 2);
+		store.bind(
+			store.tasks()[0]!.id,
+			[{ agentId: gui, name: "g" }],
+			2,
+			"primary",
+		);
 		call("adoptTaskAgents", store);
 		call("adoptTaskAgents", store);
 		await Promise.resolve();
@@ -159,7 +164,7 @@ describe("AppController and terminal agents", () => {
 		await expect(
 			call<Promise<unknown>>("handAgentOver", terminal, true),
 		).rejects.toThrow(
-			/.* の管理はできません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません/u,
+			/.* は管理できません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません/u,
 		);
 		expect(dispatched).toEqual([]);
 		await call<Promise<unknown>>("handAgentOver", gui, true);

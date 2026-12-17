@@ -1,11 +1,15 @@
 /**
  * DevHub's `quick_text` steps: one short natural-language question to the
- * `quick_text` purpose's profile. Three uses: summarising a decision for
- * the log (`decisionPrompt`), picking which of many open escalations a
- * person's worded answer touches (`relatedPrompt`), and the wait audit's
- * judgment of a member's long turn (`waitPrompt`, `waitWatch.ts`). Only the
+ * `quick_text` purpose's profile. Its uses: picking which of many open
+ * escalations a person's worded answer touches (`relatedPrompt`), the
+ * workflow state a task is in, and the wait audit's judgment of a member's
+ * long turn (`waitPrompt`, `waitWatch.ts`), and the reading of a report
+ * DevHub raised by itself before the person is alerted
+ * (`model/troubleReading.ts`, `OrchestratorService.#readThenAlert`). The
  * first two are optimisations, skipped without a usable profile; the audit
- * makes no check without one, and a check that fails is a bug report.
+ * makes no check without one, and a check that fails is a trouble; a
+ * reading that fails is logged and the report alerted as raised (never a
+ * report of its own).
  *
  * Each question is a GUI session of its own, run as every Agent is — the
  * same adapters, host, accounting and visibility (`docs/orchestrator.md`,

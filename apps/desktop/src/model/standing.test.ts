@@ -28,7 +28,7 @@ const noMember: Condition = {
   subject: "task 1",
   kind: "start_member",
   marks: "",
-  text: "担当がいません。",
+  text: "%1 に動ける主担当がいません。",
 };
 const notMoving: Condition = {
   subject: "task 1",
@@ -89,6 +89,9 @@ describe("the ladder (nextRung)", () => {
       "comment",
       "mention",
       "pr_closed",
+      "issue_closed",
+      "review_approved",
+      "changes_requested",
       "cards_closed",
     ] as const) {
       const one: Condition = { ...failing, kind, marks: "c1" };

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CAUSE_WORDS_LIMIT,
   EscalationError,
+  OK_REPLY,
   YES_REPLY,
   approveAnswer,
   escalationAnswers,
@@ -61,10 +62,34 @@ describe("an escalation: one question, one answer", () => {
     ).toBeUndefined();
   });
 
+  it("takes 「OK」 as the quick reply of a question with no options, and refuses it where there are options", () => {
+    const plain = createEscalation(
+      5,
+      {
+        taskId: 7,
+        title: "鍵を置いたか",
+        markdown: "置いたら教えてください",
+        origin: "member",
+        kind: "question",
+        links: [],
+      },
+      100,
+    );
+    expect(answerEscalation(plain, "OK", 200, "OK").answer).toEqual({
+      markdown: "OK",
+      at: 200,
+      option: "OK",
+      quickReply: true,
+    });
+    expect(() => answerEscalation(asked(), "OK", 200, "OK")).toThrow(
+      /クイック返信にありません/u,
+    );
+  });
+
   it("is never reopened: a second answer, or one to a withdrawn one, is refused", () => {
     const answered = answerEscalation(asked(), "はい", 200);
     expect(() => answerEscalation(answered, "もう一度", 300)).toThrow(
-      /follow-up is a new escalation/u,
+      /続きは新しいエスカレーションに/u,
     );
     const withdrawn = withdrawEscalation(asked(), "要らなくなった", 150);
     expect(withdrawn.withdrawn).toEqual({ at: 150, note: "要らなくなった" });
@@ -100,18 +125,20 @@ describe("an escalation: one question, one answer", () => {
         },
         0,
       );
-    expect(() => make({ title: " " })).toThrow(/needs a title/u);
-    expect(() => make({ markdown: "  " })).toThrow(/empty/u);
-    expect(() => make({ options: ["a", "a"] })).toThrow(/twice/u);
-    expect(() => make({ links: ["ftp://x"] })).toThrow(/http\(s\) URL/u);
+    expect(() => make({ title: " " })).toThrow(/には題を付けてください/u);
+    expect(() => make({ markdown: "  " })).toThrow(/本文が空です/u);
+    expect(() => make({ options: ["a", "a"] })).toThrow(
+      /同じ選択肢が 2 回あります/u,
+    );
+    expect(() => make({ links: ["ftp://x"] })).toThrow(/http\(s\) の URL/u);
     // A member's carries none: its kind's buttons are the board's.
     expect(make({ recommendation: undefined }).recommendation).toBeUndefined();
     expect(() =>
       make({ recommendation: { text: "r", option: "z", reversible: true } }),
-    ).toThrow(/is not one of the --option/u);
+    ).toThrow(/は渡した --option のどれでもありません/u);
     expect(() =>
       make({ links: [], linkLabels: { "https://x.test/": "x" } }),
-    ).toThrow(/not one of its links/u);
+    ).toThrow(/リンクにありません/u);
   });
 
   it("is always on a task: constructing one on none is a DevHub bug, thrown loudly", () => {
@@ -226,11 +253,26 @@ describe("an escalation's answers, by role (statiolake/project-items#244)", () =
     for (const kind of ["question", "usage_limit", "browser_handover"] as const)
       expect(approveAnswer(kind)).toBeUndefined();
     // The quick replies are the escalation's options, as it was shown.
-    expect(escalationQuickReplies(asked("approval", undefined))).toEqual([]);
     expect(escalationQuickReplies(asked("question", ["A", "B"]))).toEqual([
       "A",
       "B",
     ]);
+  });
+
+  it("gives a question with no options and no recommendation one quick reply, 「OK」 (statiolake/project-items#306)", () => {
+    expect(OK_REPLY).toBe("OK");
+    expect(escalationQuickReplies(asked("question", undefined))).toEqual([
+      OK_REPLY,
+    ]);
+    expect(escalationQuickReplies(asked("question", []))).toEqual([OK_REPLY]);
+    // A recommendation with no option of its own is 「はい」: no 「OK」 beside it.
+    expect(escalationQuickReplies(asked("question", undefined, {}))).toEqual([
+      YES_REPLY,
+    ]);
+    expect(escalationAnswers(asked("question", undefined))).toEqual({
+      default: undefined,
+      alternatives: [OK_REPLY],
+    });
   });
 
   it("goes on with the recommended answer, else the approving one; the rest are alternatives in their order", () => {

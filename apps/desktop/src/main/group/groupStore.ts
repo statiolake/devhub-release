@@ -103,7 +103,7 @@ export function groupsOnDisk(
 							throw error;
 						renameSync(path, `${path}.corrupt`);
 						refused.push(
-							`${path} could not be read (${error.message}); it was moved to ${path}.corrupt, and the group of ${workspaceId} starts again with no log.`,
+							`${path} を読めませんでした (${error.message})。${path}.corrupt に移し、${workspaceId} のグループはログなしで始め直します。`,
 						);
 						records.set(workspaceId, undefined);
 						continue;
@@ -143,7 +143,7 @@ export function groupsOnDisk(
 
 const GROUP_RECORDS: AgentRecordsKind<GroupRecord> = {
 	key: "groups",
-	lost: "the Workspaces' group chats start empty (their logs stay in groups/)",
+	lost: "ワークスペースのグループチャットは空から始めます (ログは groups/ に残っています)",
 	decode: (value, workspaceId) => decodeRecord(value, workspaceId),
 };
 

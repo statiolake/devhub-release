@@ -130,45 +130,45 @@ export function unreadShows(
   return agentStatus(status, unread) === "unread";
 }
 
-/** What a task stopped on a bug report it raised is called. */
-export const BUG_STOPPED_WORD = "不具合報告で停止中";
+/** What a task stopped on a trouble it raised is called. */
+export const TROUBLE_STOPPED_WORD = "困りごとで停止中";
 
 /**
- * Whether a task is stopped on a bug report raised on it: an open blocking
- * report stands on it (`TaskWire.bugReports`, its error state). The one
+ * Whether a task is stopped on a trouble raised on it: an open blocking
+ * report stands on it (`TaskWire.troubles`, its error state). The one
  * fact the Orchestrator's node, the Sidebar's Agent row and the status
  * bar's count say it from.
  */
-export function bugStopped(
-  task: Pick<TaskWire, "done" | "bugReports"> | undefined,
+export function troubleStopped(
+  task: Pick<TaskWire, "done" | "troubles"> | undefined,
 ): boolean {
   return (
     task !== undefined &&
     task.done === undefined &&
-    (task.bugReports ?? []).some((report) => report.blocking)
+    (task.troubles ?? []).some((report) => report.blocking)
   );
 }
 
-/** The open tasks a board holds that are stopped on a bug report. */
-export function bugStoppedTasks(
+/** The open tasks a board holds that are stopped on a trouble. */
+export function troubleStoppedTasks(
   board: Pick<OrchestratorBoardWire, "answer" | "inProgress" | "waiting">,
 ): readonly TaskWire[] {
   return [...board.answer, ...board.inProgress, ...board.waiting].filter(
-    bugStopped,
+    troubleStopped,
   );
 }
 
 /**
  * A task's state in the plan, or a gate, as the vocabulary says it. One
- * stopped on a bug report raised on it (`bugStopped`: an open blocking
+ * stopped on a trouble raised on it (`troubleStopped`: an open blocking
  * report, its error state) has failed until the report is answered,
- * whatever the loop calls its waiting; its word is `BUG_STOPPED_WORD`.
+ * whatever the loop calls its waiting; its word is `TROUBLE_STOPPED_WORD`.
  */
 export function taskStatus(
   state: TaskStateKind | "gate",
-  bugStopped = false,
+  troubleStopped = false,
 ): Status {
-  if (bugStopped && state !== "done" && state !== "gate") return "failed";
+  if (troubleStopped && state !== "done" && state !== "gate") return "failed";
   switch (state) {
     case "processing":
       return "working";

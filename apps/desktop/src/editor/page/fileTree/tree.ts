@@ -16,9 +16,14 @@
  *   directory when it is first expanded. The shown directories are
  *   followed (`watchEditorDirectories`, F10's watcher), and a change
  *   lists them again; `R` lists every one again.
- * - **Opening a file** is the session's `openPath` in the window that was
- *   current before the tree (a new place right of it, with none), which
- *   then has the keys (nvim-tree's `edit`).
+ * - **Opening a file** is nvim-tree's (`TreeOpenWay`, `openOutside`):
+ *   `<CR>` `o` `l` and a click show it in the Editor window last used (the
+ *   one current before the tree, back past a browser or any pane that is
+ *   not an Editor window: `TreeEditor.textWindow`), which switches the
+ *   buffer it shows, as `:e` does; `<C-v>` opens it in a new window right
+ *   of that one, `<C-x>` below. With no Editor window in the tab, a new
+ *   window right of the tree's. The keys go to that window, but for a
+ *   click, which leaves them to the tree.
  * - **Create, rename, delete** ask in DevHub's quick pick (`askEditor`): a
  *   line to type (a trailing `/` makes a folder; `a/b/c.txt` makes the
  *   folders on the way), or a confirmation whose first row, the one Return
@@ -47,14 +52,12 @@ import type { LineContext } from "../CommandLine";
 import type { LineNote } from "../controller";
 import { searchNote } from "../lineSearch";
 import {
-  andThen,
   normalisePath,
   ok,
   type Session,
   type Step,
-  type WindowId,
 } from "../../session/model";
-import { openPath } from "../../session/open";
+import { openOutside, type OutsideOpener } from "../openOutside";
 import { closeWindow, goToWindow } from "../../session/windows";
 import { filesWindow } from "../../session/fileTree";
 import {
@@ -77,6 +80,7 @@ import {
   withListing,
   type DropWay,
   type TreeEffect,
+  type TreeOpenWay,
   type TreeRow,
   type TreeSearch,
   type TreeState,
@@ -110,21 +114,17 @@ export interface TreePorts {
 }
 
 /** What the tree needs of the editor (`EditorController`). */
-export interface TreeEditor {
+export interface TreeEditor extends OutsideOpener {
   readonly session: Session;
   apply(step: Step): void;
   /** Give the keys to the current window. */
   focus(): void;
   /** Whether the page has the keys (the tree's window is current: it has them then). */
   hasKeys(): boolean;
-  /** The window that was current before the tree's: a file opens there. */
-  textWindow(): WindowId | undefined;
   /** Hear the session change. */
   subscribe(listener: () => void): () => void;
   /** An error: DevHub's notice (`notices.ts`). */
   report(notice: EditorNotice): void;
-  /** An open is a jump of `window`'s (`CTRL-O` comes back). */
-  markJump(window: WindowId): void;
   /** A question (`:s///c`) or a shell command waits for the editor's key: the tree takes none. */
   waitsForKey(): boolean;
   /** What the search line is given: the Editor's registers and settings (its case options too). */
@@ -385,16 +385,18 @@ export class FileTree {
     this.focus();
     if (row === undefined) return;
     if (row.directory) this.handleKey("<CR>");
-    else this.openFile(path, false);
+    else this.openFile(path, "edit", false);
   }
 
-  /** A row was double-clicked: a file opens and its window has the keys. */
+  /**
+   * A row was double-clicked: a file opens (the click before opened it
+   * already: the same window) and its window has the keys.
+   */
   openRow(path: string): void {
     if (this.editor.waitsForKey()) return;
     const row = treeRows(this.state).find((one) => one.path === path);
-    const window = this.editor.textWindow();
-    if (row === undefined || row.directory || window === undefined) return;
-    this.editor.apply(goToWindow(this.editor.session, window));
+    if (row === undefined || row.directory) return;
+    this.openFile(path, "edit");
     this.editor.focus();
   }
 
@@ -495,7 +497,7 @@ export class FileTree {
         this.followDirectories();
         break;
       case "open":
-        this.openFile(effect.path);
+        this.openFile(effect.path, effect.way);
         break;
       case "create":
         void this.create(effect.directory);
@@ -565,29 +567,23 @@ export class FileTree {
   }
 
   /**
-   * Open `path` in the window that was current before the tree's; that
-   * window has the keys after, unless `focus` is false. With none, in a
-   * new place right of the tree's, which has them.
+   * Open `path` the way the key asks (`openOutside`): in the Editor window
+   * last used, or a new window right of or below it; with none, a new
+   * window right of the tree's. That window has the keys after, unless
+   * `focus` is false.
    */
-  private openFile(path: string, focus = true): void {
-    const s = this.editor.session;
-    const window = this.editor.textWindow();
-    const files = filesWindow(s);
-    const step =
-      window !== undefined
-        ? andThen(openPath(s, { path, window }), (t) =>
-            focus ? goToWindow(t, window) : ok(t),
-          )
-        : openPath(s, {
-            path,
-            ...(files === undefined ? {} : { window: files }),
-            split: "right",
-          });
+  private openFile(path: string, way: TreeOpenWay, focus = true): void {
+    const beside = filesWindow(this.editor.session);
+    const step = openOutside(this.editor, {
+      path,
+      way,
+      ...(beside === undefined ? {} : { beside }),
+      focus,
+    });
     if (step.error !== undefined) {
       this.editor.report(errorNotice(step.error));
       return;
     }
-    if (window !== undefined) this.editor.markJump(window);
     this.editor.apply(step);
   }
 

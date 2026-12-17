@@ -7,7 +7,11 @@ import { DEFAULT_TERMINAL_MARGIN } from "./config.js";
 import { FILE_SETTINGS, LANGUAGE_FILE_SETTINGS } from "./editorSettings.js";
 import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "./orchestratorPermissions.js";
 import { describeSchema } from "./schema.js";
-import { LANGUAGE_SECTION, type SettingDeclaration } from "./settingLayers.js";
+import {
+  LANGUAGE_SECTION,
+  type SettingDeclaration,
+  type SettingScope,
+} from "./settingLayers.js";
 import { settingsFilesWhere } from "./workspaceSettings.js";
 
 /**
@@ -51,6 +55,18 @@ export interface ConfigSectionReference {
   readonly keys: readonly ConfigKeyReference[];
 }
 
+/**
+ * A scope of an Editor setting, as the reference names it. Declared before
+ * `CONFIG_REFERENCE`, whose `[editor]` entries are built from it as the
+ * module loads (`editorSettingReference`).
+ */
+const SCOPE_WORDS: Readonly<Record<SettingScope, string>> = {
+  global: "全体",
+  language: "言語",
+  window: "ウインドウ",
+  buffer: "バッファ",
+};
+
 export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: "(top level)",
@@ -60,7 +76,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "int 1-4 (required)",
         default: "4",
         means:
-          "The file's shape. DevHub reads a file of version 1 to 4 as the current shape (nothing is re-read the way an older DevHub read it) and writes 4; leave it as it is.",
+          "ファイルの形。DevHub は version 1 から 4 のファイルを今の形として読み (古い DevHub の読み方で読み直すことはない)、4 で書く。そのままにしておく。",
         example: "4",
       },
     ],
@@ -74,7 +90,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "Start terminals and Agents with a login shell's environment (PATH and the rest), not the bare one a GUI app gets.",
+          "端末とエージェントを、GUI アプリが受け取る素の環境ではなく、ログインシェルの環境 (PATH など) で始める。",
         example: "false",
       },
       {
@@ -82,14 +98,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "A desktop notification when an Agent of yours you are not looking at finishes its turn or needs you, and each time an escalation reaches you. The orchestrator's own agents (it, its forks, the agents it manages) are not notified turn by turn.",
+          "見ていない自分のエージェントが番を終えたか助けを求めたとき、またエスカレーションが届くたびにデスクトップ通知を出す。Orchestrator 自身のエージェント (本体、その fork、管理下のエージェント) は番ごとには通知しない。",
         example: "false",
       },
       {
         key: "general.notify_sound",
         type: "bool",
         default: "true",
-        means: "Play a sound with those notifications.",
+        means: "その通知で音を鳴らす。",
         example: "false",
       },
       {
@@ -97,7 +113,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number >= 0 (seconds)",
         default: "8",
         means:
-          "DevHub's own notices hide into Notifications after this long; 0: they stay.",
+          "DevHub 自身の通知はこの時間がたつと通知の一覧にしまわれる。0: 残し続ける。",
         example: "15",
       },
       {
@@ -105,7 +121,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number >= 0 (seconds)",
         default: "5",
         means:
-          "A Workspace row shows working while a command in its terminal's panes prints, and unread once it exits or is quiet this long; 0: only exiting counts.",
+          "ワークスペースの行は、その端末のペーンのコマンドが出力している間は作業中、終わるかこの時間静かになると未読を示す。0: 終わったときだけ。",
         example: "10",
       },
     ],
@@ -115,17 +131,17 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     keys: [
       {
         key: "runtimes.shell",
-        type: "string: absolute, ~/..., or a bare name on PATH",
+        type: "string: 絶対パス、~/...、または PATH 上の名前",
         default: '"/bin/zsh"',
-        means: "The shell terminals and Agents run in.",
+        means: "端末とエージェントが動くシェル。",
         example: '"/opt/homebrew/bin/fish"',
         machine: true,
       },
       {
         key: "runtimes.git",
-        type: "string: absolute, ~/..., or a bare name on PATH",
+        type: "string: 絶対パス、~/...、または PATH 上の名前",
         default: '"git"',
-        means: "The git DevHub runs.",
+        means: "DevHub が使う git。",
         example: '"/usr/bin/git"',
         machine: true,
       },
@@ -134,14 +150,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "string: [A-Za-z0-9_.-]",
         default: '"devhub"',
         means:
-          "The tmux socket DevHub's sessions live on. A non-default DevHub profile always uses its own.",
+          "DevHub のセッションがある tmux のソケット。既定でない DevHub プロファイルは常に自分のものを使う。",
         example: '"devhub-work"',
       },
       {
         key: "runtimes.tmux_args",
-        type: "string array (no -S/-L/-f)",
+        type: "string array (-S/-L/-f は不可)",
         default: "[]",
-        means: "Extra arguments for every tmux DevHub runs.",
+        means: "DevHub が動かすすべての tmux に足す引数。",
         example: '["-2"]',
       },
     ],
@@ -154,7 +170,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "appearance.mode",
         type: '"auto" | "light" | "dark"',
         default: '"auto"',
-        means: "Light or dark; auto follows the OS.",
+        means: "ライトかダーク。auto は OS に従う。",
         example: '"dark"',
       },
       {
@@ -162,22 +178,21 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: 'string: "<name>" or "light:<name>,dark:<name>"',
         default: '"light:DevHub Light,dark:DevHub Dark"',
         means:
-          "The colour theme of the window, terminals and the Editor: a built-in theme or a [themes.<name>] table.",
+          "ウインドウ、端末、エディターの配色テーマ: 組み込みのテーマか [themes.<name>] の表。",
         example: '"light:Catppuccin Latte,dark:Catppuccin Mocha"',
       },
       {
         key: "appearance.title_bar",
         type: '"shown" | "hidden"',
         default: '"shown"',
-        means: "Whether the window draws its title bar.",
+        means: "ウインドウにタイトルバーを描くか。",
         example: '"hidden"',
       },
       {
         key: "appearance.terminal_font_family",
-        type: "string (CSS font family list)",
+        type: "string (CSS のフォントファミリーの並び)",
         default: '"ui-monospace"',
-        means:
-          "The terminals' and the Editor's font, and DevHub's monospace text.",
+        means: "端末とエディターのフォント、DevHub の等幅テキストのフォント。",
         example: '"JetBrains Mono, ui-monospace"',
         machine: true,
       },
@@ -185,7 +200,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "appearance.terminal_font_size",
         type: "number 9-24",
         default: "13",
-        means: "The terminals' and the Editor's font size in px.",
+        means: "端末とエディターのフォントサイズ (px)。",
         example: "14",
       },
       {
@@ -193,35 +208,35 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number 1-2",
         default: "1",
         means:
-          "The line height of DevHub's monospace text — the terminals, the Editor, and code, file previews, diffs and command output in a conversation — as a multiple of the font's own line box.",
+          "DevHub の等幅テキスト (端末、エディター、会話のコード・ファイルのプレビュー・差分・コマンド出力) の行の高さ。フォント自身の行の高さの倍数。",
         example: "1.2",
       },
       {
         key: "appearance.terminal_font_thicken",
         type: "bool",
         default: "false",
-        means: "Draw terminal text slightly bolder.",
+        means: "端末の文字を少し太く描く。",
         example: "true",
       },
       {
         key: "appearance.terminal_scroll_sensitivity",
         type: "number 0.1-20",
         default: "3",
-        means: "How far one wheel step scrolls a terminal.",
+        means: "ホイール 1 段で端末がスクロールする量。",
         example: "1.5",
       },
       {
         key: "appearance.sidebar_density",
         type: '"compact" | "comfortable"',
         default: '"compact"',
-        means: "The Sidebar's row spacing.",
+        means: "サイドバーの行の間隔。",
         example: '"comfortable"',
       },
       {
         key: "appearance.terminal_margin",
         type: "number 0-64 (px)",
         default: String(DEFAULT_TERMINAL_MARGIN),
-        means: "Space around a terminal's text.",
+        means: "端末の文字のまわりの余白。",
         example: "12",
       },
     ],
@@ -233,44 +248,44 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       {
         key: "themes.*.background",
         type: 'string "#rrggbb" (required)',
-        means: "The theme's background.",
+        means: "テーマの背景。",
         example: '"#1e1e2e"',
       },
       {
         key: "themes.*.foreground",
         type: 'string "#rrggbb" (required)',
-        means: "The theme's text colour.",
+        means: "テーマの文字色。",
         example: '"#cdd6f4"',
       },
       {
         key: "themes.*.palette",
-        type: "array of 16 hex strings (required)",
-        means: "ANSI colours 0-15.",
+        type: "array of 16 hex strings (必須)",
+        means: "ANSI の 0-15 番の色。",
         example:
           '["#45475a","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#f5c2e7","#94e2d5","#bac2de","#585b70","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#f5c2e7","#94e2d5","#a6adc8"]',
       },
       {
         key: "themes.*.cursor",
         type: "hex string",
-        means: "Cursor colour; unset: the foreground.",
+        means: "カーソルの色。なし: 文字色。",
         example: '"#f5e0dc"',
       },
       {
         key: "themes.*.cursor_text",
         type: "hex string",
-        means: "Text under the cursor; unset: the background.",
+        means: "カーソルの下の文字の色。なし: 背景色。",
         example: '"#1e1e2e"',
       },
       {
         key: "themes.*.selection_background",
         type: "hex string",
-        means: "Selection colour; unset: derived from the two above.",
+        means: "選択範囲の色。なし: 上の 2 つから作る。",
         example: '"#585b70"',
       },
       {
         key: "themes.*.selection_foreground",
         type: "hex string",
-        means: "Selected text colour; unset: unchanged.",
+        means: "選択した文字の色。なし: 変えない。",
         example: '"#cdd6f4"',
       },
     ],
@@ -284,7 +299,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: 'false | true | "left"',
         default: "false",
         means:
-          'macOS Option in terminals: false types the layout\'s characters, true sends ESC+key, "left" only the left Option.',
+          '端末での macOS の Option: false は配列どおりの文字を入力し、true は ESC+キーを送り、"left" は左の Option だけ。',
         example: '"left"',
       },
       {
@@ -292,7 +307,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "Programs on SSH hosts may read this Mac's clipboard (docs/clipboard.md).",
+          "SSH ホストのプログラムがこの Mac のクリップボードを読める (docs/clipboard.md)。",
         example: "false",
       },
       {
@@ -300,7 +315,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "string",
         default: '"text"',
         means:
-          'What Agents may do with a Workspace\'s terminals, as each Workspace starts — a new one, and every one whenever DevHub starts: "full" (type and run without asking), "text" (type text; anything that runs — Return, a control key, a command — asks you first, except in a pane you left to that Agent) or "off" (write nothing). You always type and run anything yourself. Each Workspace may change its own (Full access · Text only · Off in the status bar of its terminals and Agents), for this run (docs/terminal-permission.md).',
+          '各ワークスペースが始まるとき (新しいもの、DevHub が起動するたびにすべて) にエージェントが端末でしてよいこと: "full" (聞かずに入力・実行)、"text" (文字は入力できる。実行するもの — Return、制御キー、コマンド — はまずマスターに聞く。そのエージェントに任せたペーンでは聞かない)、"off" (何も書かない)。マスター自身はいつでも入力・実行できる。ワークスペースごとに、この起動の間だけ変えられる (端末とエージェントのステータスバーの Full access · Text only · Off。docs/terminal-permission.md)。',
         example: '"full"',
       },
     ],
@@ -312,66 +327,66 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       ...FILE_SETTINGS.map(editorSettingReference),
       {
         key: "editor.language_servers.*.command",
-        type: "array of strings (required without `package`)",
+        type: "array of strings (`package` がなければ必須)",
         means:
-          "A language server's argv, one `[editor.language_servers.<name>]` table per server; the program is resolved in the toolchain, as the person's own programs are. There are no built-in servers. A change reaches every running host at once: a server whose definition changed is restarted, and `:lsp info` shows each one's state.",
+          "言語サーバーの argv。サーバーごとに `[editor.language_servers.<name>]` の表を 1 つ。プログラムはマスター自身のプログラムと同じくツールチェーンで解決する。組み込みのサーバーはない。変更は動いているすべてのホストにすぐ届き、定義が変わったサーバーは再起動する。各サーバーの状態は `:lsp info` で見る。",
         example: '["rust-analyzer"]',
         machine: true,
       },
       {
         key: "editor.language_servers.*.package",
-        type: "string (a mason-registry package name)",
+        type: "string (mason-registry のパッケージ名)",
         means:
-          "A package of mason-registry (Neovim Mason's registry) that provides the server. DevHub downloads it on this Mac, locks each file by sha256, and delivers it to the server's place (an SSH host, a container), which needs no internet. `command` may then be left out when the package has one bin; when given, its first word names one of the package's bins. github, generic and npm packages are installed; pypi, cargo, golang and the others are refused with a sentence.",
+          "サーバーを提供する mason-registry (Neovim の Mason のレジストリ) のパッケージ。DevHub がこの Mac でダウンロードし、各ファイルを sha256 で固定して、サーバーの場所 (SSH ホスト、コンテナ) に届ける。そこにインターネットは要らない。パッケージの bin が 1 つなら `command` は省ける。書くなら最初の語がパッケージの bin のどれかを指す。github、generic、npm のパッケージは入れられ、pypi、cargo、golang などは理由を添えて断る。",
         example: '"lua-language-server"',
       },
       {
         key: "editor.language_servers.*.version",
         type: "string",
         means:
-          "The package's version. Absent: the version DevHub locked at the first install, else the pinned registry's. Writing it is how a package is updated.",
+          "パッケージのバージョン。なし: 最初に入れたときに DevHub が固定したもの、なければ固定したレジストリのもの。書き換えるとパッケージを更新する。",
         example: '"3.19.2"',
       },
       {
         key: "editor.language_servers.*.languages",
-        type: "array of language ids (required)",
+        type: "array of language ids (必須)",
         means:
-          "The languages the server serves, by the Editor's language ids (the `editor.language` of a buffer): every language Monaco ships (`c`, `cpp`, `csharp`, `java`, `kotlin`, `lua`, `python`, `ruby`, `shell`, …) and DevHub's own `json`, `jsonc`, `toml`, `nim`, `terraform` (`.tf`), `terraform-vars` (`.tfvars`) and `hcl`. The id is also the `languageId` the server is told.",
+          "サーバーが受け持つ言語。エディターの言語 id (バッファーの `editor.language`) で: Monaco にあるすべての言語 (`c`、`cpp`、`csharp`、`java`、`kotlin`、`lua`、`python`、`ruby`、`shell` …) と DevHub 自身の `json`、`jsonc`、`toml`、`nim`、`terraform` (`.tf`)、`terraform-vars` (`.tfvars`)、`hcl`。この id はサーバーに伝える `languageId` にもなる。",
         example: '["rust"]',
       },
       {
         key: "editor.language_servers.*.root_markers",
         type: "array of file names or globs",
         means:
-          "The nearest ancestor of a file holding one is the server's root; none given or found: the Workspace's folder. A marker with `*`, `?`, `[` or `{` is a glob of one name (no `/`), matched against each directory's entries.",
+          "これを持つ最も近い祖先がサーバーのルート。書かないか見つからなければワークスペースのフォルダー。`*`、`?`、`[`、`{` を含むものは 1 つの名前のグロブ (`/` なし) で、各ディレクトリーの中身と照らし合わせる。",
         example: '["*.csproj", "*.sln", ".git"]',
       },
       {
         key: "editor.language_servers.*.root_required",
         type: "bool",
         means:
-          "Start the server only for a file under one of its `root_markers` (lspconfig's `workspace_required`): no marker found, no server, rather than one at the Workspace's folder. Needs `root_markers`. Absent: false.",
+          "`root_markers` のどれかの下にあるファイルのときだけサーバーを始める (lspconfig の `workspace_required`): 見つからなければ、ワークスペースのフォルダーで始めず、サーバーなし。`root_markers` が要る。なし: false。",
         example: "true",
       },
       {
         key: "editor.language_servers.*.disable",
         type: "array of LSP feature names",
         means:
-          "Features never asked of this server: left out of the capabilities it is told DevHub has, never requested and never taken from its registrations. The names are LSP's `textDocument` client capabilities: `semanticTokens`, `inlayHint`, `codeLens`, `documentHighlight`, `hover`, `completion`, `signatureHelp`, `definition`, `declaration`, `typeDefinition`, `implementation`, `references`, `documentSymbol`, `codeAction`, `formatting`, `rangeFormatting`, `rename`, `inlineCompletion`, and the ones DevHub asks of no server yet (`callHierarchy`, `colorProvider`, `documentLink`, `foldingRange`, `inlineValue`, `linkedEditingRange`, `moniker`, `onTypeFormatting`, `selectionRange`, `typeHierarchy`).",
+          "このサーバーには決して求めない機能: DevHub が持つと伝える capabilities から外し、要求せず、登録からも受け取らない。名前は LSP の `textDocument` のクライアント capabilities: `semanticTokens`、`inlayHint`、`codeLens`、`documentHighlight`、`hover`、`completion`、`signatureHelp`、`definition`、`declaration`、`typeDefinition`、`implementation`、`references`、`documentSymbol`、`codeAction`、`formatting`、`rangeFormatting`、`rename`、`inlineCompletion`、それにまだどのサーバーにも求めていないもの (`callHierarchy`、`colorProvider`、`documentLink`、`foldingRange`、`inlineValue`、`linkedEditingRange`、`moniker`、`onTypeFormatting`、`selectionRange`、`typeHierarchy`)。",
         example:
           '["semanticTokens", "inlayHint", "codeLens", "documentHighlight"]',
       },
       {
         key: "editor.language_servers.*.init_options_section",
         type: "string",
-        means: `The section of the settings tree the server takes as its \`initializationOptions\`; empty: all of them. Absent: none. The tree (${settingsFilesWhere()}) is where a server's options are written, by VS Code's setting ids as TOML keys (\`rust-analyzer.check.command = "clippy"\`), and what its \`workspace/configuration\` requests are answered from; an \`init_options\` or \`settings\` key here is refused.`,
+        means: `サーバーが \`initializationOptions\` として受け取る設定ツリーのセクション。空: すべて。なし: 渡さない。サーバーのオプションは設定ツリー (${settingsFilesWhere()}) に VS Code の設定 id を TOML のキーにして書き (\`rust-analyzer.check.command = "clippy"\`)、\`workspace/configuration\` の要求にもそこから答える。ここに \`init_options\` や \`settings\` のキーを書くと断る。`,
         example: '"rust-analyzer"',
       },
       {
         key: "editor.language_servers.*.person_only",
         type: "array of settings keys",
         means:
-          "Keys of the settings tree (dotted) with which this server runs another program or connects elsewhere: set only in editor-settings.toml, or in a Workspace's own files when its folder is trusted (Settings ▸ Trust); a repository's file setting one, or anything under it, has it left out and said. As an extension's `servers[].personOnly`. It limits what a repository's settings choose; a server that builds the project (cargo, go) still runs the repository's own code. docs/editor-extensions.md lists the keys of the common servers.",
+          "このサーバーがほかのプログラムを動かしたりほかへ接続したりする、設定ツリーのキー (ドット区切り): editor-settings.toml か、信頼したフォルダー (設定 ▸ 信頼) のワークスペース自身のファイルでだけ設定できる。リポジトリのファイルがそれ (やその下) を設定しても外し、そう伝える。拡張機能の `servers[].personOnly` と同じ。制限するのはリポジトリの設定が選べることで、プロジェクトをビルドするサーバー (cargo、go) はやはりリポジトリ自身のコードを動かす。よく使うサーバーのキーは docs/editor-extensions.md にある。",
         example:
           '["rust-analyzer.check.overrideCommand", "rust-analyzer.cargo.extraEnv"]',
       },
@@ -380,43 +395,42 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: "[language.<id>.editor]",
     docs: "docs/editor.md",
-    note: "One table per language, by the Editor's language id (`editor.language`: `go`, `markdown`, `gitcommit`): the values for that language's buffers of the [editor] settings that admit the language scope, before [editor]'s (`:setlanguage --persist` writes here). An extension's settings take the same shape in the settings tree: `[language.markdown.copilot] enabled = false`.",
+    note: "言語ごとに表を 1 つ、エディターの言語 id (`editor.language`: `go`、`markdown`、`gitcommit`) で: language のスコープを取る [editor] の設定について、その言語のバッファーでの値。[editor] より優先する (`:setlanguage --persist` がここに書く)。拡張機能の設定も設定ツリーで同じ形を取る: `[language.markdown.copilot] enabled = false`。",
     keys: LANGUAGE_FILE_SETTINGS.map((setting) => ({
       ...editorSettingReference(setting),
       key: `${LANGUAGE_SECTION}.*.${setting.key}`,
-      means: `${setting.description} For this language's buffers; absent: [editor]'s.`,
+      means: `${setting.description} この言語のバッファーでの値。なし: [editor] のもの。`,
     })),
   },
   {
     header: '[extensions."owner/repo"]',
     docs: "docs/editor-extensions.md",
-    note: `One table per extension, named for its GitHub repository. DevHub fetches it with the person's \`gh\` and locks its sha256; this table only says which release and how it is set. Its settings are in the settings tree (${settingsFilesWhere()}) under the name in its manifest (\`[docker] interval = 3000\`), each \`person\` one only in the person's file or a trusted folder's; a \`settings\` key here is refused.`,
+    note: `拡張機能ごとに表を 1 つ、GitHub のリポジトリの名前で。DevHub はマスターの \`gh\` で取得して sha256 で固定する。この表が言うのはどのリリースか、どう設定するかだけ。拡張機能の設定は設定ツリー (${settingsFilesWhere()}) のマニフェストの名前の下に書き (\`[docker] interval = 3000\`)、\`person\` のものはマスターのファイルか信頼したフォルダーのファイルでだけ。ここに \`settings\` のキーを書くと断る。`,
     keys: [
       {
         key: "extensions.*.version",
         type: "string (required)",
-        means: 'The release tag to run. There is no "latest".',
+        means: '動かすリリースのタグ。"latest" はない。',
         example: '"v1.2.0"',
       },
       {
         key: "extensions.*.enabled",
         type: "bool",
-        means:
-          "False keeps it installed and loads none of its parts. Absent: true.",
+        means: "false は入れたまま、どの部品も読み込まない。なし: true。",
         example: "false",
       },
       {
         key: "extensions.*.secrets",
         type: "table of slot = secret name",
         means:
-          "Which secret in DevHub's store (`devhub --tell secrets set <name>`) fills each slot the extension declares. The value is never in the file.",
+          "拡張機能が宣言する各スロットを、DevHub のシークレットストア (`devhub --tell secrets set <name>`) のどのシークレットで埋めるか。値はファイルには書かない。",
         example: '{ token = "docker-hub-token" }',
       },
       {
         key: "extensions.*.hosts",
         type: "table of host = array of capabilities",
         means:
-          "Host-sensitive capabilities granted to the extension's parts on a remote host (`local` or an SSH host's name, plus `/toolchain` for its containers); none by default.",
+          "リモートのホスト (`local` か SSH ホストの名前。コンテナには `/toolchain` を付ける) で拡張機能の部品に与える、ホストによって危うい capabilities。既定ではなし。",
         example: '{ "build-box" = ["clipboard.read"] }',
       },
     ],
@@ -429,14 +443,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "false",
         means:
-          "Voice input. Turning it on downloads the model after the person agrees.",
+          "音声入力。オンにすると、マスターが同意してからモデルをダウンロードする。",
         example: "true",
       },
       {
         key: "voice.model",
         type: '"small" | "large-v3-turbo"',
         default: '"small"',
-        means: "The speech recognition model.",
+        means: "音声認識のモデル。",
         example: '"large-v3-turbo"',
       },
     ],
@@ -449,7 +463,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "string",
         default: '"off"',
         means:
-          'What Agents may do with the built-in browser, as each Workspace starts — a new one, and every one whenever DevHub starts: "full" (every tab, the full-session container, DevHub\'s kept profile, included), "secret" (secret containers 1, 2, 3 … only — the incognito tabs) or "off". You can always open any container yourself. Each Workspace may change its own (Full · Secret Only · Off in the status bar of its browser panes and Agents), for this run.',
+          '各ワークスペースが始まるとき (新しいもの、DevHub が起動するたびにすべて) にエージェントが内蔵ブラウザでしてよいこと: "full" (フルセッションのコンテナ、DevHub が保つプロファイルを含むすべてのタブ)、"secret" (シークレットのコンテナ 1、2、3 … だけ — シークレットタブ)、"off"。マスター自身はいつでもどのコンテナも開ける。ワークスペースごとに、この起動の間だけ変えられる (ブラウザのペーンとエージェントのステータスバーの Full · Secret Only · Off)。',
         example: '"secret"',
       },
     ],
@@ -462,7 +476,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "false",
         means:
-          "Serve DevHub's page for a phone (docs/web-ui.md). A phone signs in by reading the QR code Settings → Phone shows.",
+          "スマートフォン向けの DevHub のページを配信する (docs/web-ui.md)。スマートフォンは 設定 → スマートフォン の QR コードを読んでサインインする。",
         example: "true",
       },
       {
@@ -470,21 +484,21 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "string",
         default: '"127.0.0.1"',
         means:
-          "The address it listens on. The loopback keeps it on this machine (put it on the tailnet with `tailscale serve`); a Tailscale address (100.x) listens on the tailnet directly. Anything wider is the person's own risk.",
+          "待ち受けるアドレス。ループバックならこのマシンの中だけ (`tailscale serve` で tailnet に出す)。Tailscale のアドレス (100.x) なら tailnet で直接待ち受ける。それより広いものはマスター自身の責任で。",
         example: '"127.0.0.1"',
       },
       {
         key: "web.port",
         type: "number",
         default: "8787",
-        means: "The port it listens on, 1 to 65535.",
+        means: "待ち受けるポート。1 から 65535。",
         example: "8787",
       },
       {
         key: "web.url",
         type: "string",
         means:
-          "The address the sign-in QR code opens on the phone, e.g. the `https://<machine>.<tailnet>.ts.net` of `tailscale serve`. None: `http://<host>:<port>`.",
+          "サインインの QR コードがスマートフォンで開くアドレス。例: `tailscale serve` の `https://<machine>.<tailnet>.ts.net`。なし: `http://<host>:<port>`。",
         example: '"https://devbox.example.ts.net"',
       },
     ],
@@ -495,30 +509,30 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     keys: [
       {
         key: "keybindings[].keys",
-        type: "string: a key sequence in Vim notation",
+        type: "string: Vim の書き方のキーの並び",
         means:
-          "The keys: `<D-q>N` (⌘Q then N), `<D-b>`, `gd`, `<C-w>n`. One binding per sequence per place: none is a prefix of another.",
+          "キー: `<D-q>N` (⌘Q のあと N)、`<D-b>`、`gd`、`<C-w>n`。場所ごとに 1 つの並びに 1 つの割り当て。どれもほかの並びの先頭であってはならない。",
         example: '"<D-q><D-j>"',
       },
       {
         key: "keybindings[].in",
-        type: "string or list: global, a region (shell sidebar agents conversations terminal side editor modal), an Editor mode (normal visual operator insert replace)",
+        type: "string or list: global、領域 (shell sidebar agents conversations terminal side editor modal)、エディターのモード (normal visual operator insert replace)",
         means:
-          "Where the keys are taken. Main's layer takes global and the focused region's first; the Editor's engine its modes'.",
+          "キーを受け取る場所。メインの層は global とフォーカスのある領域を先に、エディターのエンジンはそのモードのものを取る。",
         example: '["normal", "visual"]',
       },
       {
         key: "keybindings[].command",
-        type: 'string: a command id, or "" to remove the default on these keys there',
+        type: 'string: コマンドの id、またはこのキーのその場所の既定を外す ""',
         means:
-          "DevHub's (`devhub --tell command list`), `ext:<owner/repo>:<id>`, `user:<id>` (your `commands.ts`), the Editor's `<kind>:<id>`, or `keys`.",
+          "DevHub のもの (`devhub --tell command list`)、`ext:<owner/repo>:<id>`、`user:<id>` (自分の `commands.ts`)、エディターの `<kind>:<id>`、または `keys`。",
         example: '"show_terminal"',
       },
       {
         key: "keybindings[].args",
         type: "list of strings",
         means:
-          "The command's arguments (none when absent): an extension's or yours get them as words; `keys` takes one, the keys to type (`<Cmd>cmd args<CR>` runs a command among them).",
+          "コマンドの引数 (なければなし): 拡張機能や自分のコマンドは語として受け取る。`keys` は 1 つ、入力するキーを取る (`<Cmd>cmd args<CR>` で途中でコマンドを実行する)。",
         example: '[">gv"]',
       },
     ],
@@ -529,9 +543,9 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     keys: [
       {
         key: "scratch.daily",
-        type: "string path with date tokens (YYYY MM DD)",
+        type: "string path (日付の印 YYYY MM DD 入り)",
         default: '"~/junk/YYYYMMDD"',
-        means: "Today's Scratch folder.",
+        means: "今日の Scratch のフォルダー。",
         example: '"~/scratch/YYYY-MM-DD"',
         machine: true,
       },
@@ -542,9 +556,9 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     keys: [
       {
         key: "projects.directory",
-        type: "string: absolute or ~/ path",
+        type: "string: 絶対パスか ~/ のパス",
         means:
-          "Where New Project starts and the first folder Clone offers; unset: the first filesystem source's path (or ~).",
+          "新しいプロジェクトが始まる場所、クローンが最初に示すフォルダー。なし: 最初の filesystem ソースのパス (か ~)。",
         example: '"~/dev/new"',
         machine: true,
       },
@@ -555,26 +569,18 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     docs: "docs/agent-gui.md",
     keys: [
       {
-        key: "agents.default_presentation",
-        type: '"tui" | "gui"',
-        default: '"tui"',
-        means:
-          "How an Agent is shown when its profile does not say: the CLI in a terminal, or DevHub's conversation view.",
-        example: '"gui"',
-      },
-      {
         key: "agents.resume_after_limit",
         type: "bool",
         default: "true",
         means:
-          "When a GUI Agent stops on a plan limit, send it a message once the limit resets.",
+          "GUI エージェントがプランの上限で止まったら、上限がリセットされたときにメッセージを送る。",
         example: "false",
       },
       {
         key: "agents.resume_after_limit_message",
         type: "string",
         default: '"続けて"',
-        means: "That message.",
+        means: "そのメッセージ。",
         example: '"continue"',
       },
       {
@@ -582,21 +588,21 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "Compact an idle GUI Agent's context shortly before its prompt cache expires.",
+          "idle の GUI エージェントの文脈を、プロンプトキャッシュが切れる少し前に圧縮する。",
         example: "false",
       },
       {
         key: "agents.auto_compact_lead_seconds",
         type: "number > 0 (seconds)",
         default: "60",
-        means: "How long before the expiry.",
+        means: "切れるどれだけ前か。",
         example: "120",
       },
       {
         key: "agents.auto_compact_min_tokens",
         type: "int > 0",
         default: "100000",
-        means: "Only contexts at least this large are compacted.",
+        means: "これ以上の大きさの文脈だけを圧縮する。",
         example: "150000",
       },
       {
@@ -604,7 +610,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number >= 0 (seconds)",
         default: "3600",
         means:
-          "Stop a GUI Agent's CLI, and what it started, after it sat this long with nothing going on; the next message starts it again. 0: never.",
+          "GUI エージェントの CLI (とそれが始めたもの) を、何も起きないままこの時間たったら止める。次のメッセージでまた始まる。0: 止めない。",
         example: "1800",
       },
       {
@@ -612,15 +618,15 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "int >= 0",
         default: "2",
         means:
-          "How many turns a Workspace's group chat members may start by group ask in one round, before the person decides; the group's control starts here and keeps the last value chosen.",
+          "ワークスペースのグループチャットのメンバーが、マスターが決める前に 1 ラウンドで group ask によって始められる番の数。グループの操作はこの値から始まり、最後に選んだ値を保つ。",
         example: "4",
       },
       {
         key: "agents.claude.model",
-        type: "string (an alias or a full model id)",
+        type: "string (別名か完全なモデル id)",
         default: '"opus"',
         means:
-          "The --model every new Claude Code session starts on; DevHub always names one, so nothing is left to Claude's own default. A profile whose args give --model (or an Agent started with one) keeps its own. A composer model picker's Make default writes it.",
+          "新しい Claude Code のセッションが始まる --model。DevHub は必ず 1 つ指定するので、Claude 自身の既定には任せない。args に --model があるプロファイル (やそれで始めたエージェント) は自分のものを使う。入力欄のモデル選択の「既定にする」がここに書く。",
         example: '"sonnet"',
       },
       {
@@ -628,38 +634,54 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: '"low" | "medium" | "high" | "xhigh" | "max"',
         default: '"medium"',
         means:
-          "The --effort every new Claude Code session starts on, unless its profile's args give one. A resumed session keeps its own model and starts on this effort.",
+          "新しい Claude Code のセッションが始まる --effort (プロファイルの args になければ)。再開したセッションは自分のモデルのまま、この effort で始まる。",
         example: '"high"',
+      },
+      {
+        key: "agents.claude.mode",
+        type: '"default" | "acceptEdits" | "plan" | "auto" | "dontAsk" | "bypassPermissions"',
+        default: '"auto"',
+        means:
+          "新しい Claude Code のセッションが始まる権限モード --permission-mode (プロファイルの args に --permission-mode も --dangerously-skip-permissions もなければ)。再開したセッションもこのモードで始まる。auto は Claude 自身の判定に任せ、判定で決まらないものだけが権限の確認で止まる。オーケストレータの管理下のエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「既定にする」がここに書く。",
+        example: '"acceptEdits"',
       },
       {
         key: "agents.codex.model",
         type: "string",
         default: '"gpt-6.2-sol"',
         means:
-          "The model every new Codex session starts on (passed as -c model=…), unless its profile's args give -c model=.",
+          "新しい Codex のセッションが始まるモデル (-c model=… で渡す。プロファイルの args に -c model= がなければ)。",
         example: '"gpt-6.1-sol"',
       },
       {
         key: "agents.codex.effort",
-        type: "string (a reasoning effort Codex takes)",
+        type: "string (Codex が取る reasoning effort)",
         default: '"medium"',
         means:
-          "Its reasoning effort (-c model_reasoning_effort=…), unless its profile's args give one.",
+          "その reasoning effort (-c model_reasoning_effort=…。プロファイルの args になければ)。",
         example: '"high"',
+      },
+      {
+        key: "agents.codex.mode",
+        type: '"read-only" | "auto" | "full-access"',
+        default: '"auto"',
+        means:
+          "その権限モード: 承認の方針とサンドボックスの組 (-c approval_policy=… と -c sandbox_mode=…。プロファイルの args にどちらの -c も、承認やサンドボックスのフラグもなければ)。auto は workspace-write のサンドボックスで、承認の要求を Codex の自動レビューに回す。read-only は読み取り専用で要求は人に、full-access はサンドボックスも承認もなし。再開したセッションもこのモードで始まる。",
+        example: '"read-only"',
       },
     ],
   },
   {
     header: "[claude]",
     docs: "docs/claude-billing.md",
-    note: "Never a key here: these name where the keys are (DevHub's secret store — the Keychain on macOS, a 0600 file elsewhere — filled with `devhub --tell secrets set <name>`, or an environment variable DevHub is started with). The order is the subscription first, then the API key (the Agent SDK backend, which the plan's monthly API credits cover) while DevHub's tracked spend is below the monthly limit, then the plan's extra usage, then the API key again. Getting the keys: there is no OAuth or CLI path that hands a third-party app an API key (Claude Code's own Console login is internal to Claude Code and not for reuse), so the person makes them in the Claude Console. First link a Console organization to the plan on claude.ai (Settings > Billing > API credits) so the monthly credits land there. API key (api_key_secret): Console > Settings > API keys (platform.claude.com/settings/keys), in that linked organization. Then `pbpaste | devhub --tell secrets set anthropic-api-key`; the value is read from stdin and never echoed.",
+    note: "ここにキーは書かない: ここに書くのはキーのある場所 (DevHub のシークレットストア — macOS ではキーチェーン、ほかでは 0600 のファイル — に `devhub --tell secrets set <name>` で入れたもの、または DevHub を起動するときの環境変数)。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー (Agent SDK のバックエンド。プランの月の API クレジットで払える)、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない (Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない) ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ (Settings > Billing > API credits)、月のクレジットがそこに入るようにする。API キー (api_key_secret): その組織で Console > Settings > API keys (platform.claude.com/settings/keys)。それから `pbpaste | devhub --tell secrets set anthropic-api-key`。値は標準入力から読み、表示しない。",
     keys: [
       {
         key: "claude.api_switch",
         type: "bool",
         default: "false",
         means:
-          "While Claude's 5-hour or weekly window is full (or an Agent stopped at the limit), run Claude GUI Agents on this Mac on their Agent SDK backend with the API key, between turns, on the same session; back on the CLI and the subscription once the window resets, while idle. New Claude sessions start on the SDK meanwhile. The Agent shows an API tag. Needs api_key_secret or api_key_env.",
+          "Claude の 5 時間か週の枠がいっぱいの間 (やエージェントが上限で止まったとき)、この Mac の Claude GUI エージェントを、番と番の間に同じセッションのまま、API キーで Agent SDK のバックエンドで動かす。枠がリセットされたら idle のときに CLI とサブスクリプションに戻る。その間に始まる新しい Claude のセッションは SDK で始まる。エージェントには API の印が出る。api_key_secret か api_key_env が要る。",
         example: "true",
       },
       {
@@ -667,7 +689,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: '"ask" | "auto" | "never"',
         default: '"ask"',
         means:
-          "What a stop at Claude's 5-hour limit does, with api_switch on and a key named. ask: the Agents stopped at it carry 「API で続ける」 (switch them all to the API key now and go on) and 「待つ」 (wait for the reset), with one notice for all of them; unanswered, it goes away at the reset and the subscription's own resume goes on as before. auto: switch at once. never: always wait. The weekly window switches by itself at api_switch_weekly_percent whatever this says.",
+          "api_switch がオンでキーが指定されているときに、Claude の 5 時間の上限で止まったらどうするか。ask: 止まったエージェントに「API で続ける」(すべてをすぐ API キーに切り替えて続ける) と「待つ」(リセットを待つ) を出し、通知はまとめて 1 つ。答えがなければリセットで消え、サブスクリプションでの再開はいつもどおり続く。auto: すぐ切り替える。never: いつも待つ。週の枠は、これによらず api_switch_weekly_percent でひとりでに切り替わる。",
         example: '"auto"',
       },
       {
@@ -675,7 +697,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "integer 1–100",
         default: "100",
         means:
-          "The weekly window's usage at which a Claude Agent switches to the API key (with api_switch on); the 5-hour window switches only when it is exhausted (100). Lower it to keep some of the weekly quota for your own interactive work. It switches back, while idle, once the weekly reading falls below this again (and the 5-hour below 100). 100: only when the week is exhausted.",
+          "api_switch がオンのとき、Claude のエージェントが API キーに切り替わる週の枠の使用量。5 時間の枠は使い切ったとき (100) だけ切り替わる。下げると、週の枠の一部を自分の対話の作業に残せる。週の値がこれを下回り (5 時間が 100 未満) になったら、idle のときに戻る。100: 週を使い切ったときだけ。",
         example: "80",
       },
       {
@@ -683,22 +705,22 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "While DevHub's tracked API spend this month is below api_monthly_limit_usd, use the API key before the plan's extra usage. false: extra usage first, the API key once it is off or used up, still only below the limit.",
+          "今月 DevHub が数えた API の支出が api_monthly_limit_usd より下なら、プランの追加の使用量より先に API キーを使う。false: 追加の使用量が先で、それがオフか使い切ったら API キー (やはり上限より下のときだけ)。",
         example: "true",
       },
       {
         key: "claude.api_key_secret",
         type: "string",
         means:
-          "The name of the Console API key in DevHub's secret store (the key piped in: `devhub --tell secrets set <name> < key.txt`). Read by the Agent SDK backend into the SDK's env option only (ANTHROPIC_API_KEY). Preferred over api_key_env. Billed as Agent SDK usage, which the plan's monthly API credits of the linked Console organization cover.",
+          "DevHub のシークレットストアにある Console の API キーの名前 (キーはパイプで入れる: `devhub --tell secrets set <name> < key.txt`)。Agent SDK のバックエンドが SDK の env オプション (ANTHROPIC_API_KEY) にだけ読み込む。api_key_env より優先する。Agent SDK の使用量として請求され、結びつけた Console の組織のプランの月の API クレジットで払える。",
         example: '"anthropic-api-key"',
         machine: true,
       },
       {
         key: "claude.api_key_env",
-        type: "string (a variable name, not ANTHROPIC_API_KEY)",
+        type: "string (変数名。ANTHROPIC_API_KEY は不可)",
         means:
-          "The environment variable holding the API key, when no secret is named; it must be in the environment DevHub (and so each Agent's host) starts with.",
+          "シークレットが指定されていないとき、API キーを持つ環境変数。DevHub (つまり各エージェントのホスト) が起動するときの環境に入っている必要がある。",
         example: '"DEVHUB_ANTHROPIC_API_KEY"',
         machine: true,
       },
@@ -707,7 +729,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number >= 0 (USD)",
         default: "0",
         means:
-          "A hard monthly limit on DevHub's tracked API spend: the requests DevHub's own Agents ran on the API backend this calendar month (UTC), at list price. It counts only DevHub's own use of the key; use elsewhere is not counted. 0: DevHub never runs Claude on the API, even with api_switch on and a key registered. Above 0: the API key is chosen (weekly switch, 5-hour auto and ask, new sessions) only while the tracked spend is below it, and not while the API reports the credit balance too low. At the limit Agents on the API go back to the subscription when idle, with one notice. Set it to what your plan's credits or your budget allow; nothing is assumed.",
+          "DevHub が数えた API の支出の月の上限: DevHub 自身のエージェントがこの暦月 (UTC) に API バックエンドで行った要求を定価で数える。数えるのは DevHub 自身のキーの使用だけで、ほかでの使用は数えない。0: api_switch がオンでキーがあっても、DevHub は Claude を API で動かさない。0 より大きければ、数えた支出がそれより下で、API がクレジットの残高不足を返していない間だけ API キーを選ぶ (週の切り替え、5 時間の auto と ask、新しいセッション)。上限に達すると、API のエージェントは idle のときにサブスクリプションに戻り、通知は 1 つ。プランのクレジットか予算の許す値にする。何も仮定しない。",
         example: "50",
       },
       {
@@ -715,15 +737,15 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "array of agent profile ids (kind claude)",
         default: "[]",
         means:
-          'Several Claude subscriptions, one profile each (its own CLAUDE_CONFIG_DIR, signed in), in the order to use them. When the account a GUI Agent on this Mac is on runs out (a window at its switch point, or a turn stopped at the limit), the Agent goes on on the next account with room, between turns, on the same conversation: its session file is copied to that account\'s config directory and the CLI resumes it. Only when every account is out does api_switch (the API key) or waiting for the reset take over. Each switch is one notice and one log line. Empty, or one account: no switching between accounts. Each id must be an agent profile of kind claude, e.g. ["claude", "claude-b"] with a second profile whose env sets CLAUDE_CONFIG_DIR to its own directory (an absolute path). See docs/multi-account.md.',
+          '複数の Claude のサブスクリプション。1 つにつき 1 プロファイル (それぞれの CLAUDE_CONFIG_DIR でサインイン済み) を、使う順に。この Mac の GUI エージェントのアカウントが尽きたら (枠が切り替えの点に達したか、番が上限で止まった)、エージェントは番と番の間に同じ会話のまま、余裕のある次のアカウントで続ける: セッションファイルをそのアカウントの設定ディレクトリーに写し、CLI が再開する。すべてのアカウントが尽きてはじめて api_switch (API キー) かリセット待ちになる。切り替えのたびに通知 1 つとログ 1 行。空か 1 アカウント: アカウント間で切り替えない。各 id は kind claude のエージェントプロファイル。例: ["claude", "claude-b"] と、env で CLAUDE_CONFIG_DIR を自分のディレクトリー (絶対パス) にした 2 つ目のプロファイル。docs/multi-account.md を参照。',
         example: '["claude"]',
       },
       {
         key: "claude.api_keys",
-        type: "array of labels (lower case letters, digits, _ -)",
+        type: "array of labels (小文字、数字、_ -)",
         default: "[]",
         means:
-          "A pool of API keys for the API backend, in the order to use them. Label work is the secret anthropic-api-key.work (devhub --tell secrets set anthropic-api-key.work; on macOS the Keychain item devhub.anthropic-api-key.work). When the API refuses the key in use for want of credit, Agents on the API go on with the next key; only when every key is refused is the API out. Independent of claude.accounts: credit belongs to a key's Console organization, not to a subscription. Empty: api_key_secret / api_key_env alone.",
+          "API バックエンドの API キーの組を、使う順に。ラベル work はシークレット anthropic-api-key.work (devhub --tell secrets set anthropic-api-key.work。macOS ではキーチェーンの項目 devhub.anthropic-api-key.work)。使っているキーを API がクレジット不足で断ったら、API のエージェントは次のキーで続ける。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: api_key_secret / api_key_env だけ。",
         example: '["work", "personal"]',
       },
     ],
@@ -734,28 +756,28 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     keys: [
       {
         key: "agent_profiles[].id",
-        type: "string slug, unique (required)",
-        means: `The profile's id (\`--profile\`). ${reservedProfileIdRule()} A file that has such a profile still loads; that profile is not used, and a notice says so.`,
+        type: "string slug, 重複なし (必須)",
+        means: `プロファイルの id (\`--profile\`)。${reservedProfileIdRule()} そうしたプロファイルのあるファイルも読み込むが、そのプロファイルは使わず、通知で伝える。`,
         example: '"claude-work"',
       },
       {
         key: "agent_profiles[].display_name",
         type: "string (required)",
-        means: "Its name in pickers.",
+        means: "選択肢での名前。",
         example: '"Claude (work)"',
       },
       {
         key: "agent_profiles[].kind",
         type: '"codex" | "claude" | "cursor" | "opencode" | "acp" | "custom" (required)',
         means:
-          "Which CLI it is. acp: any agent that speaks the Agent Client Protocol on stdio, started by command and args alone (GUI only).",
+          "どの CLI か。エージェントは GUI で始まる (custom だけはターミナル: DevHub が読めるプロトコルがない)。表示を選ぶ設定はない。acp: 標準入出力で Agent Client Protocol を話す任意のエージェント。command と args だけで始める。",
         example: '"claude"',
       },
       {
         key: "agent_profiles[].command",
         type: "string",
         means:
-          "The program; unset: the kind's (claude, codex, cursor-agent, opencode). Required for acp and custom.",
+          "プログラム。なし: その kind のもの (claude、codex、cursor-agent、opencode)。acp と custom では必須。",
         example: '"~/.local/bin/claude"',
         machine: true,
       },
@@ -763,54 +785,48 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].args",
         type: "string array",
         means:
-          "Arguments added to every start. Never a key: a profile with --api-key or --token is not started (a file that has one still loads, with a notice); name the key in secrets.",
+          "毎回の起動に足す引数。キーは書かない: --api-key や --token のあるプロファイルは始めない (そのファイルも通知付きで読み込む)。キーは secrets で指定する。",
         example: '["--model", "opus"]',
       },
       {
         key: "agent_profiles[].env",
         type: "table NAME = string",
-        means: `Environment for the CLI. Never a key: ${secretRuleSentence()} One with a value is not saved, and a profile the file gives one is not started, with a notice saying so, while the rest of the settings work. Settings shows such a value as "${PLAINTEXT_KEPT}" and never sends it to its window; left as it is, the save keeps the file's value, and anything typed in its place is refused. An empty value is fine: it takes away a key the CLI would inherit.`,
+        means: `CLI の環境。キーは書かない: ${secretRuleSentence()} 値のあるものは保存せず、ファイルにそれがあるプロファイルは始めず、そう通知する。ほかの設定は動く。設定ウインドウはその値を "${PLAINTEXT_KEPT}" と見せ、ウインドウには送らない。そのままなら保存はファイルの値を保ち、代わりに入力したものは断る。空の値はよい: CLI が受け継ぐキーを取り除く。`,
         example: '{ CLAUDE_CONFIG_DIR = "~/.claude-work" }',
       },
       {
         key: "agent_profiles[].secrets",
         type: "table NAME = secret name",
         means:
-          "Variables whose values are in DevHub's secret store (`devhub --tell secrets set <name>`), each by its name there. The launch reads each just before the CLI starts (a GUI Agent's host before each start of its CLI, so a restart takes a key put in the store since); the value is never in the settings, an argv or a log. On a host, DevHub first writes a copy over the connection's stdin into ~/.devhub/secrets/<name> there (0600, in a 0700 directory of that login's own), and the launch reads that; it writes it again at each launch, restart and session listing there. DevHub never removes that copy: it stays on the host, in a container's writable layer (and in an image committed from it) until you remove it (rm ~/.devhub/secrets/<name> there). A variable is in env or here, not both.",
+          "値が DevHub のシークレットストア (`devhub --tell secrets set <name>`) にある変数を、そこでの名前で。起動は CLI が始まる直前にそれぞれを読む (GUI エージェントのホストは CLI を始めるたびに読むので、再起動すればその後ストアに入れたキーも使う)。値は設定にも argv にもログにも出ない。ホストでは、DevHub がまず接続の標準入力でそこの ~/.devhub/secrets/<name> (0600、そのログインの 0700 のディレクトリー) に写しを書き、起動はそれを読む。そこでの起動、再起動、セッションの一覧のたびに書き直す。DevHub はその写しを消さない: マスターが消す (そこで rm ~/.devhub/secrets/<name>) まで、ホストに、コンテナの書き込み層に (そこからコミットしたイメージにも) 残る。変数は env かここのどちらか一方に書く。",
         example: '{ CURSOR_API_KEY = "cursor-api-key" }',
       },
       {
-        key: "agent_profiles[].presentation",
-        type: '"tui" | "gui" (gui: claude, codex, opencode, cursor and acp; acp: gui only)',
-        means: "Overrides [agents] default_presentation.",
-        example: '"gui"',
-      },
-      {
         key: "agent_profiles[].hidden",
-        type: "boolean (default false)",
+        type: "boolean (既定 false)",
         means:
-          "Kept out of the New Agent pickers and menus; [orchestrator.purposes] and the orchestrator can still use it (profile list shows it to the leader choosing a member's profile).",
+          "新しいエージェントの選択肢やメニューに出さない。[orchestrator.purposes] と Orchestrator は使える (メンバーのプロファイルを選ぶリーダーには profile list が見せる)。",
         example: "true",
       },
       {
         key: "agent_profiles[].description",
-        type: "string (at most 300)",
+        type: "string (300 文字まで)",
         means:
-          "What it is good and bad at: what the leader chooses each member's profile by, at every start, beside what its plan has left (devhub --tell profile list, and the refusal of a start that names none, which lists the profiles a member may run on now). Write it for that choice: the work it suits, the work it does poorly.",
+          "得手不得手: リーダーが起動のたびに、プランの残りとあわせて各メンバーのプロファイルを選ぶ材料 (devhub --tell profile list と、プロファイルのない起動の断り。いまメンバーが動けるプロファイルを並べる)。その選択のために書く: 向いている作業、苦手な作業。",
         example: '"cheap and fast: mechanical edits, lookups"',
       },
       {
         key: "agent_profiles[].advisor",
-        type: "string (kind claude only)",
+        type: "string (kind claude のみ)",
         means:
-          "The model Claude's advisor tool consults, as --advisor <model> after the profile's args (an --advisor in args wins). For a Sonnet agent that asks Opus.",
+          "Claude の advisor ツールが相談するモデル。プロファイルの args のあとに --advisor <model> として渡す (args の --advisor が優先)。Opus に聞く Sonnet のエージェント向け。",
         example: '"opus"',
       },
       {
         key: "agent_profiles[].bare",
-        type: 'boolean (kind claude or codex; not with presentation = "tui")',
+        type: "boolean (kind claude か codex)",
         means:
-          "Start its sessions bare: GUI only, no tools, a one-line system prompt in place of the CLI's, no settings, CLAUDE.md / AGENTS.md, MCP servers, skills, plugins or hooks, and none of DevHub's own instructions or skills. Model and effort stay the profile's (its args, [agents.<cli>]). For questions that need only words, fastest and cheapest — the quick_text purpose's profile for DevHub's quick questions. Never an agent that works: with no tools it has no devhub CLI and could never report, so the gate checker skips it (as if its list did not name it), profile list marks it member: no, and --profile naming it for a task or from the orchestrator's side is refused. The person's own GUI Agent may start on one. Absent: false.",
+          "セッションを素で始める: GUI のみ、ツールなし、CLI のものの代わりに 1 行のシステムプロンプト。設定、CLAUDE.md / AGENTS.md、MCP サーバー、スキル、プラグイン、フック、DevHub 自身の指示やスキルもなし。モデルと effort はプロファイルのまま (args、[agents.<cli>])。言葉だけで済む問いに最も速く安い — DevHub の短い問いのための quick_text の用途のプロファイル。作業するエージェントには使えない: ツールがないので devhub CLI もなく報告できないため、ゲートの確認役は飛ばし (並びにないものとして)、profile list は member: no とし、タスクや Orchestrator の側からこれを指す --profile は断る。マスター自身の GUI エージェントは始められる。なし: false。",
         example: "true",
       },
     ],
@@ -823,38 +839,38 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_actions.*.*.display_name",
         type: "string",
         means:
-          "The action's label. Triggers: issue, commit, push, pull_request, draft_pull_request, unresolved_review_comments, ci_failing, always; a built-in id changes it, a new id adds one.",
+          "アクションのラベル。トリガー: issue、commit、push、pull_request、draft_pull_request、unresolved_review_comments、ci_failing、always。組み込みの id なら変更し、新しい id なら足す。",
         example: '"Answer the reviewers"',
       },
       {
         key: "agent_actions.*.*.template",
-        type: "string with {{VARS}}",
-        means: "The wording sent to the Agent.",
+        type: "string ({{VARS}} 入り)",
+        means: "エージェントに送る文言。",
         example: '"{{PR_URL}} のレビューに対応して"',
       },
       {
         key: "agent_actions.*.*.confirm_before_send",
         type: "bool",
         means:
-          "Show the wording for review first (default false for Smart Buttons, true for issue and your own).",
+          "先に文言を見せて確かめる (既定は Smart Button で false、issue と自分のもので true)。",
         example: "true",
       },
       {
         key: "agent_actions.*.*.button",
-        type: "bool (not for issue)",
-        means: "Drawn as a Smart Button (default true).",
+        type: "bool (issue には使えない)",
+        means: "Smart Button として描く (既定 true)。",
         example: "false",
       },
       {
         key: "agent_actions.*.*.enabled",
         type: "bool",
-        means: "false hides a built-in without deleting it.",
+        means: "false は組み込みのものを消さずに隠す。",
         example: "false",
       },
       {
         key: "agent_actions.*.*.order",
         type: "int",
-        means: "Its place among the trigger's actions.",
+        means: "トリガーのアクションの中での位置。",
         example: "1",
       },
     ],
@@ -866,70 +882,69 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       {
         key: "workspace_sources[].type",
         type: '"filesystem" | "command" | "date" (required)',
-        means: "Where the Workspace picker's folders come from.",
+        means: "ワークスペースの選択肢のフォルダーをどこから取るか。",
         example: '"filesystem"',
       },
       {
         key: "workspace_sources[].id",
-        type: "string slug, unique (required)",
-        means: "The source's id.",
+        type: "string slug, 重複なし (必須)",
+        means: "ソースの id。",
         example: '"src"',
       },
       {
         key: "workspace_sources[].path",
-        type: "string path (filesystem, date)",
-        means:
-          "filesystem: the folder searched; date: a path with date tokens.",
+        type: "string path (filesystem、date)",
+        means: "filesystem: 探すフォルダー。date: 日付の印入りのパス。",
         example: '"~/src"',
         machine: true,
       },
       {
         key: "workspace_sources[].min_depth",
         type: "int (filesystem)",
-        means: "Shallowest level listed.",
+        means: "並べる最も浅い階層。",
         example: "1",
       },
       {
         key: "workspace_sources[].max_depth",
         type: "int (filesystem)",
-        means: "Deepest level searched.",
+        means: "探す最も深い階層。",
         example: "3",
       },
       {
         key: "workspace_sources[].kinds",
         type: 'array of "directory" | "git_repository" | "git_worktree" (filesystem)',
-        means: "What is listed; default directory.",
+        means: "並べるもの。既定は directory。",
         example: '["git_repository", "git_worktree"]',
       },
       {
         key: "workspace_sources[].include_hidden",
         type: "bool (filesystem)",
-        means: "Descend into dot-folders.",
+        means: "ドットで始まるフォルダーにも入る。",
         example: "true",
       },
       {
         key: "workspace_sources[].exclude_names",
         type: "string array (filesystem)",
-        means: "Folder names never descended into.",
+        means: "入らないフォルダーの名前。",
         example: '["node_modules", "target"]',
       },
       {
         key: "workspace_sources[].create_if_missing",
         type: "bool (date)",
-        means: "Make today's folder when it is not there (default true).",
+        means: "今日のフォルダーがなければ作る (既定 true)。",
         example: "false",
       },
       {
         key: "workspace_sources[].command",
         type: "string array (command)",
-        means: "A program printing one folder per line.",
+        means: "1 行に 1 つフォルダーを出すプログラム。",
         example: '["ghq", "list", "-p"]',
         machine: true,
       },
       {
         key: "workspace_sources[].timeout_ms",
         type: "int (command)",
-        means: "How long it may run (default 2000).",
+        means: "動いてよい時間 (既定 2000)。",
         example: "5000",
       },
     ],
@@ -937,14 +952,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: "[orchestrator]",
     docs: "docs/orchestrator.md#settings-orchestrator",
-    note: "DevHub owns how the orchestrator works (its charter). The root's own skill (make-progress, or whatever it is called) only adds domain knowledge, such as how the team's lanes and columns are handled; it never restates event handling, escalation, gates or delivery. To write it, see the /devhub-orchestrator skill.",
+    note: "Orchestrator の動き方 (その charter) は DevHub のもの。ルート自身のスキル (make-progress など) が足すのはチームの知識だけ (チームのレーンや列の扱いなど) で、イベントの扱い、エスカレーション、ゲート、配送を言い直さない。書き方は /devhub-orchestrator スキルを見る。",
     keys: [
       {
         key: "orchestrator.root",
-        type: "string: absolute or ~/ path",
+        type: "string: 絶対パスか ~/ のパス",
         default: '"~/orchestrator"',
         means:
-          "The folder the orchestrator runs in; its skills are this folder's.",
+          "Orchestrator が動くフォルダー。そのスキルはこのフォルダーのもの。",
         example: '"~/work/orchestrator"',
         machine: true,
       },
@@ -952,7 +967,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.model",
         type: "string",
         means:
-          "The orchestrator session's --model; unset: agents.claude.model.",
+          "Orchestrator のセッションの --model。なし: agents.claude.model。",
         example: '"opus"',
       },
       {
@@ -965,7 +980,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.env",
         type: "table NAME = string",
         default: "{}",
-        means: `Environment of every orchestrator session. Never a key, by the profiles' rule: ${secretRuleSentence()} One with a value is not saved, and while the file gives one no orchestrator session starts, with a standing notice saying so.`,
+        means: `すべての Orchestrator のセッションの環境。プロファイルと同じ規則でキーは書かない: ${secretRuleSentence()} 値のあるものは保存せず、ファイルにそれがある間は Orchestrator のセッションを始めず、そう通知し続ける。`,
         example: '{ CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000" }',
       },
       {
@@ -973,51 +988,43 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number 1–100",
         default: "90",
         means:
-          "A provider whose usage window is at or over this percent is skipped by [orchestrator.purposes], and a member's start on one of its profiles is refused (profile list: member: no), until it resets.",
+          "使用量の枠がこのパーセント以上のプロバイダーは、リセットされるまで [orchestrator.purposes] で飛ばし、そのプロファイルでのメンバーの起動を断る (profile list: member: no)。",
         example: "85",
       },
       {
         key: "orchestrator.event_prompt",
-        type: "string containing {EVENT} (or {EVENT_JSON})",
+        type: "string ({EVENT} (か {EVENT_JSON}) 入り)",
         means:
-          "What each delivery of events says; unset: DevHub's default. May invoke a skill.",
+          "イベントを届けるたびの文言。なし: DevHub の既定。スキルを呼んでもよい。",
         example: '"/make-progress {EVENT}"',
       },
       {
         key: "orchestrator.init_prompt",
-        type: "string containing {EVENT}",
-        means: "The first delivery's wording; unset: event_prompt.",
+        type: "string ({EVENT} 入り)",
+        means: "最初の配送の文言。なし: event_prompt。",
         example: '"/start-orchestrating {EVENT}"',
       },
       {
         key: "orchestrator.worker_guide",
         type: "string (multi-line)",
         means:
-          "Your policy, in natural language, for choosing each member's profile: put into the leader's charter, which has the leader choose --profile at every start from each profile's description and what its plan has left (profile list). Unset: a short built-in default.",
+          "各メンバーのプロファイルを選ぶ方針を自然な言葉で。リーダーの charter に入り、リーダーは起動のたびに各プロファイルの説明とプランの残り (profile list) から --profile を選ぶ。なし: 短い組み込みの既定。",
         example:
           '"""\n残りが同じくらいなら Claude を優先。設計の判断が要る仕事は説明に「設計」とあるものから。\n"""',
-      },
-      {
-        key: "orchestrator.plan_first",
-        type: "array of profile ids",
-        default: "[]",
-        means:
-          'The profiles whose members settle their plan with the leader before a large change (several files, the design): a member started on one for a task is told, in its first message, to raise its plan as an escalation and start only on the leader\'s LGTM; the leader answers it itself, never the person. List the weaker models you would not leave to themselves, e.g. ["claude-haiku", "claude-sonnet", "codex-luna-low", "codex-luna-medium", "codex-terra"]; every other profile works on by itself. Each id is an [[agent_profiles]] id.',
-        example: '["claude"]',
       },
       {
         key: "orchestrator.texts",
         type: "table NAME = string",
         default: "{}",
         means:
-          "DevHub's injected texts (what members and the leader are told: speaker prefixes, answers, nudges, a fork's framing), replaced by name. Each takes only its own {PLACEHOLDER}s; an unknown name or placeholder is refused. Names and defaults: \"Injected texts\" below.",
+          "DevHub の差し込み文面 (メンバーとリーダーに伝えること: 話し手の頭、答え、促し、fork の枠) を名前で置き換える。それぞれ自分の {PLACEHOLDER} だけを取り、知らない名前やプレースホルダーは断る。名前と既定は下の「差し込み文面」。",
         example: '{ leader_prefix = "リーダー: " }',
       },
       {
         key: "orchestrator.events",
         type: 'string array of type patterns ("*", "task.*", "!timer.*")',
         default: '["*"]',
-        means: "Which event types reach it.",
+        means: "どのイベントの種類が届くか。",
         example: '["*", "!timer.*"]',
       },
       {
@@ -1025,7 +1032,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: 'string array of devhub --tell command prefixes ("agent stop", "task")',
         default: JSON.stringify(DEFAULT_ORCHESTRATOR_PERMISSIONS),
         means:
-          "What the orchestrator may run without asking you: DevHub says this permission in your place in the first message of every orchestrator session, for auto mode's classifier to take as your words (not as --allowedTools rules, so each call is still judged). Irreversible operations (delete, force, push, merge, release, deploy, publish) are never granted.",
+          "Orchestrator が聞かずに実行してよいもの: DevHub が Orchestrator のすべてのセッションの最初のメッセージでマスターに代わってこの許可を言い、auto モードの分類器がマスターの言葉として受け取る (--allowedTools の規則ではないので、呼び出しごとに判断される)。取り消せない操作 (delete、force、push、merge、release、deploy、publish) は決して許さない。",
         example: '["agent new", "agent stop", "escalation screen", "task"]',
       },
       {
@@ -1033,15 +1040,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number 1-100 (percent)",
         default: "80",
         means:
-          "Full switches to saving at this percent of any account window (a per-model week such as 7-day Opus does not count), back after it resets. Saving is full with lower concurrency (at most 2 leader turns and 2 running tasks); nothing else differs.",
+          "アカウントのどれかの枠 (7 日の Opus のようなモデルごとの週は数えない) がこのパーセントになるとフルから節約に切り替わり、リセットされると戻る。節約は同時に動く数が少ないフル (リーダーの番 2 つ、動くタスク 2 つまで) で、ほかは変わらない。",
         example: "70",
       },
       {
         key: "orchestrator.max_running",
         type: "int 1-20",
         default: "5",
-        means:
-          "Tasks running at once in full mode (saving and off: at most 2).",
+        means: "フルのときに同時に動かすタスク (節約とオフでは 2 まで)。",
         example: "3",
       },
       {
@@ -1049,7 +1055,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "DevHub forks the orchestrator's session for each delivery; false: it forks itself.",
+          "DevHub が配送ごとに Orchestrator のセッションを fork する。false: Orchestrator が自分で fork する。",
         example: "false",
       },
     ],
@@ -1057,62 +1063,62 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: '[orchestrator.purposes] <purpose> = ["<profile id>", …]',
     docs: "docs/orchestrator.md#purposes-orchestratorpurposes",
-    note: 'The profiles of DevHub\'s own launches, where no leader is there to choose: its quick text steps, the screener and the gate checker. Each purpose is an ordered list of profile ids (one id is fine too); a new session takes the first usable profile of the list (the screener\'s, then quick_text\'s), on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). A member\'s profile is no purpose\'s: the leader chooses it at every start from each profile\'s description and what its plan has left (devhub --tell profile list) and names it with --profile; one that is bare, has no GUI or is at its limit now is refused. The leader and its forks run on [orchestrator] model / effort. A purpose only picks the profile: its model, tools and bare are the profile\'s own. The old `[orchestrator.tiers]`, `purposes.handler` and the members\' purposes (`chore`, `research`, `solver`, `review_light`, `review_deep`) are refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["quick-bare"]  # the quick questions\nscreener = ["quick-bare"]  # the screener; unset: quick_text\'s\ngate_checker = ["claude-haiku", "codex-mini"]\n\n[[agent_profiles]]\nid = "quick-bare"\ndisplay_name = "Quick (bare)"\nkind = "claude"\nargs = ["--model", "haiku", "--effort", "low"]  # a small model, low effort\nbare = true\nhidden = true\n```',
+    note: 'リーダーが選ぶ場のない、DevHub 自身の起動のプロファイル: 短い文の手順、スクリーナー、ゲートの確認役。用途ごとにプロファイル id の並び (1 つでもよい) を優先順に書く。新しいセッションは並びの最初の使えるプロファイル (スクリーナーなら次に quick_text のもの) をそのプランで使い、どのプランも使えないときだけ有料の道 (Claude の API キーか追加の使用量) を取る。メンバーのプロファイルはどの用途のものでもない: リーダーが起動のたびに各プロファイルの説明とプランの残り (devhub --tell profile list) から選んで --profile で指す。素のもの、GUI がないもの、いま上限のものは断る。リーダーとその fork は [orchestrator] の model / effort で動く。用途が選ぶのはプロファイルだけで、モデル、ツール、bare はプロファイルのもの。古い `[orchestrator.tiers]`、`purposes.handler`、メンバーの用途 (`chore`、`research`、`solver`、`review_light`、`review_deep`) は断る。\n\n```toml\n[orchestrator.purposes]\nquick_text = ["quick-bare"]  # 短い問い\nscreener = ["quick-bare"]  # スクリーナー。なし: quick_text のもの\ngate_checker = ["claude-haiku", "codex-mini"]\n\n[[agent_profiles]]\nid = "quick-bare"\ndisplay_name = "Quick (bare)"\nkind = "claude"\nargs = ["--model", "haiku", "--effort", "low"]  # 小さいモデル、低い effort\nbare = true\nhidden = true\n```',
     keys: [
       {
         key: "orchestrator.purposes.quick_text",
-        type: "a GUI profile's id, or a list of them by priority",
+        type: "GUI プロファイルの id、または優先順のその並び",
         means:
-          "DevHub's short text steps, each a fresh GUI session on this profile (mark it bare = true): picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and judging a member's long turn for the 10-minute wait audit (unset: no check). They take this list's first usable profile, bare or not, and nothing else. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "DevHub の短い文の手順。どれもこのプロファイルの新しい GUI セッション (bare = true にする): 開いているエスカレーションが 5 つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ (なし: すべて並べる)。10 分の待ちの確かめのために、メンバーの長い番を判断する (なし: 確かめない)。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す (なし: 足さずに知らせる)。この並びの最初の使えるプロファイルを、bare でもそうでなくても使い、ほかは使わない。新しいセッションは最初の使えるプロファイル (サブスクリプションが先、次に有料の道。上限に近くなく、入っているもの) で始まる。",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.screener",
-        type: "a GUI profile's id, or a list of them by priority",
+        type: "GUI プロファイルの id、または優先順のその並び",
         means:
-          "The screener: a fresh GUI session that reads each member's escalation first, from its text alone, and sends it back, to the person or to the leader. It takes this list's first usable profile, bare or not (a one-shot text answer, no devhub CLI), and runs it as the profile is (its own model and args). Unset or none usable: quick_text's list; none there either: the leader screens it alone.",
+          "スクリーナー: 各メンバーのエスカレーションを、その文だけから最初に読み、差し戻すか、マスターかリーダーに回す新しい GUI セッション。この並びの最初の使えるプロファイルを、bare でもそうでなくても (1 回の文の答えで devhub CLI なし) 使い、プロファイルのまま (自分のモデルと args) 動かす。なしか使えるものがない: quick_text の並び。そこにもなければリーダーだけで審査する。",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.gate_checker",
-        type: "a GUI profile's id, or a list of them by priority",
+        type: "GUI プロファイルの id、または優先順のその並び",
         means:
-          "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind, never a bare profile (it answers with the devhub CLI). Unset: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "各ゲートの条件が満たされたかだけを確かめる軽いモデル (gate.check のイベントの配送): fork ではない短い新しいセッション。kind は問わないが、bare のプロファイルは使えない (devhub CLI で答えるため)。なし: Orchestrator 自身のプロファイル。新しいセッションは最初の使えるプロファイル (サブスクリプションが先、次に有料の道。上限に近くなく、入っているもの) で始まる。",
         example: '["claude"]',
       },
     ],
   },
   {
     header: "[orchestrator.github]",
-    note: 'A lane or an assignee means something only through a Project workflow: DevHub has no rule of its own about either (an open Issue someone else is assigned to is worked on unless a state says otherwise; the facts issue.assigned_to_me, issue.assigned and issue.assignees say it). blocked_lanes and quiet_lanes are gone (refused, naming this). A lane where work waits on its gates is a state with work = "waiting"; one where the person parks cards, work = "paused". States must not overlap (several full matches are a choice, not first-wins):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked" },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Parked" },\n]\n\n# What an assignment means is the workflow\'s to say (nothing built in reads it):\n# here an open Issue not assigned to me waits, nobody nudged, as 待機 (担当が他の人).\n[[orchestrator.github.workflows."my-org/7"]]\nname = "担当が他の人"\nwork = "paused"\nmute = ["ci_failing", "review_comments"]  # its failing CI and unresolved review threads are not said while it is someone else\'s\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.assigned_to_me", equals = false }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\ndone = "auto"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "closed, pull request open"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = false }]\n```\n\nA state the task may enter only with the person\'s permission says so with approval = "<step>" (e.g. a "merge" state with approval = "merge"): it is entered only once the member\'s proceed escalation for that step was answered 「すすめてよい」 on the task\'s premise then (an escalation that names the step, --step); staying there is never gated, and leaving it consumes the permission. A state the task may leave only with the person\'s permission says so with exit_approval = "<step>" (asked and recorded as approval is). A move on GitHub across either guard without its step — by an agent or by the person, whom DevHub cannot tell apart — is never written back: it is told, once per move, to the member (move it back, or ask for the step), the leader and the person, and meanwhile it counts as no state. Another state says the step is not proceeded yet with { fact = "approved", contains = "<step>", not = true } — two states in one lane, before and after; the step must be some state\'s approval. done on a state says how the task is done there: done = "confirm" lets task done declare the work done for the master to confirm (the done escalation); done = "self" lets task done close the task at once, unconfirmed; done = "auto" has DevHub close the task by rule as soon as it is in the state (no agent turn; nobody works there, so it takes no work, no entry, no drop and needs conditions of its own; task done there closes it at once too). Without done, task done is refused in the state. The fact cards.all_closed is true once the task\'s Issue and every pull request of it are read closed or merged. work = "complete", done_allowed and done_confirm are gone (refused, naming done). A task whose Issue is on no workflow (and with no default_workflow) has no workflow: its work is free and task done is allowed. requires_review and the fact report.accepted are gone (refused, naming approval).',
+    note: 'レーンや担当者は Project のワークフローを通してだけ意味を持つ: DevHub はどちらにも自前の規則を持たない (ほかの人が担当する開いた Issue も、状態がそう言わない限り作業する。事実 issue.assigned_to_me、issue.assigned、issue.assignees がそれを言う)。blocked_lanes と quiet_lanes はなくなった (これを名指して断る)。作業がゲートを待つレーンは work = "waiting" の状態、マスターがカードを置いておくレーンは work = "paused"。状態は重なってはならない (完全に当てはまるものが複数あれば選択であって、先勝ちではない):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked" },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Parked" },\n]\n\n# 割り当ての意味はワークフローが言う (組み込みで読むものはない):\n# ここでは自分に割り当てられていない開いた Issue は、誰も促さずに 待機 (担当が他の人) として待つ。\n[[orchestrator.github.workflows."my-org/7"]]\nname = "担当が他の人"\nwork = "paused"\nmute = ["ci_failing", "review_comments"]  # ほかの人のものの間は、失敗した CI と未解決のレビュースレッドを知らせない\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.assigned_to_me", equals = false }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\ndone = "auto"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "closed, pull request open"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = false }]\n```\n\nマスターの許しがなければ入れない状態は approval = "<step>" でそう言う (例: approval = "merge" の "merge" の状態): その工程についてのメンバーのエスカレーション (工程を名指す --step) に、そのときのタスクの前提で「すすめてよい」と答えられてはじめて入る。留まるのは止めず、出ると許しを使い切る。マスターの許しがなければ出られない状態は exit_approval = "<step>" でそう言う (approval と同じく求めて記録する)。どちらかの守りを工程なしで越える GitHub での移動 — エージェントによるものかマスターによるものか DevHub には見分けられない — は書き戻さない: 移動ごとに 1 度、メンバー (戻すか工程を求める)、リーダー、マスターに伝え、その間はどの状態でもないものとして数える。ほかの状態は { fact = "approved", contains = "<step>", not = true } で工程がまだ進んでいないことを言う — 1 つのレーンに前とあとの 2 つの状態。工程はどれかの状態の approval でなければならない。状態の done はそこでタスクをどう完了するかを言う: done = "confirm" は task done で作業の完了を宣言し、マスターが確かめる (done のエスカレーション)。done = "self" は task done で確かめずにすぐ閉じる。done = "auto" はタスクがその状態に入るとすぐ DevHub が規則で閉じる (エージェントの番なし。そこで作業する者はいないので work、entry、drop を取らず、自分の条件が要る。そこでの task done もすぐ閉じる)。done がなければ、その状態では task done を断る。事実 cards.all_closed は、タスクの Issue とそのすべての PR が閉じたかマージ済みと読めたら true。work = "complete"、done_allowed、done_confirm はなくなった (done を名指して断る)。Issue がどのワークフローにもない (default_workflow もない) タスクにワークフローはない: 作業は自由で task done もできる。requires_review と事実 report.accepted はなくなった (approval を名指して断る)。',
     keys: [
       {
         key: "orchestrator.github.projects",
         type: 'string array "OWNER/NUMBER"',
         default: "[]",
         means:
-          "Projects (v2) boards whose open items assigned to the person are the population. Optional: with none the population is empty, and the items the tasks link (and their pull requests' details) are read all the same.",
+          "開いていてマスターに割り当てられた項目が対象になる Projects (v2) のボード。任意: なければ対象は空で、タスクが結びつけた項目 (とその PR の詳細) はそれでも読む。",
         example: '["my-org/7"]',
       },
       {
         key: "orchestrator.github.interval",
-        type: "duration string >= 30s",
+        type: "duration string (30s 以上)",
         default: '"90s"',
-        means: "The base interval between GitHub passes; it only backs off.",
+        means: "GitHub を読む基本の間隔。延びることはあっても縮まない。",
         example: '"3m"',
       },
       {
         key: "orchestrator.github.default_workflow",
-        type: 'string "OWNER/NUMBER", one of workflows',
+        type: 'string "OWNER/NUMBER" (workflows のどれか)',
         means:
-          "The workflow of a task whose controlling Issue is on no Project with a workflow. Absent: such a task has none, and its work is free.",
+          "制御する Issue がワークフローのあるどの Project にもないタスクのワークフロー。なし: そうしたタスクにワークフローはなく、作業は自由。",
         example: '"my-org/7"',
       },
       {
         key: "orchestrator.github.workflows",
         type: "table of Project references to arrays of workflow states",
         means:
-          'Classifies a task from its linked Issue and the observed facts of the registered Project. Each state declares its conditions, work mode and optional entry placement. Exactly one state per Project is primary_entry_point = true, with an entry: at DevHub\'s start every task whose Issue matches no state is entered there (logged, and the leader told). A state with approval = "<step>" is entered only with the person\'s 「すすめてよい」 on the member\'s escalation for that step (--step) (staying is never gated; leaving consumes it); one with exit_approval = "<step>" is left only with it; a move on GitHub across either without the step is said (once per move) to the member, the leader and the person, never written back; the fact approved (contains = "<step>", with not = true) matches a state only while that step is not proceeded, for two states in one lane. done says how the task is done in the state: "confirm" (task done raises done; the master\'s 完了 closes it), "self" (task done closes it at once, unconfirmed, as 完了 would: the decision log and the main leader have it) or "auto" (DevHub closes it by rule as soon as it is in the state — its own when says when, e.g. { fact = "cards.all_closed", equals = true }: its agents stopped, its worktrees removed; such a state has no work and no entry); without done, task done is refused there. A state marked drop = true (never with an entry or as the primary entry point) has its tasks dropped by rule: DevHub stops tracking them and tells the leader; GitHub is not touched. mute = ["ci_failing", "review_comments", …] on a state lists the events observed on the task\'s cards (ci_failing, review_comments, conflict, comment, mention, pr_closed, pr_under_closed_issue) that are not said while the task is in it. See Project workflows in docs/orchestrator.md.',
+          '結びつけた Issue と、登録した Project で見た事実からタスクを分類する。各状態は条件、作業のモード、任意の entry の置き場所を宣言する。Project ごとにちょうど 1 つの状態が primary_entry_point = true で entry を持つ: DevHub の起動時、Issue がどの状態にも当てはまらないタスクはすべてそこへ入れる (ログに残し、リーダーに伝える)。approval = "<step>" の状態には、その工程についてのメンバーのエスカレーション (--step) にマスターの答えが「すすめてよい」のときだけ入る (留まるのは止めず、出ると使い切る)。exit_approval = "<step>" の状態はそれがあるときだけ出られる。どちらかを工程なしで越える GitHub での移動は、移動ごとに 1 度メンバー、リーダー、マスターに伝え、書き戻さない。事実 approved (contains = "<step>"、not = true) は、その工程がまだ進んでいない間だけ状態に当てはまる (1 つのレーンの 2 つの状態のため)。done はその状態でのタスクの完了の仕方: "confirm" (task done が done を上げ、マスターの 完了 で閉じる)、"self" (task done で確かめずにすぐ閉じる。完了 と同じ)、"auto" (タスクがその状態に入るとすぐ DevHub が規則で閉じる — いつかは自分の when が言う。例: { fact = "cards.all_closed", equals = true }。エージェントを止め、ワークツリーを消す。そうした状態は work も entry も持たない)。done がなければ、そこでは task done を断る。drop = true の状態 (entry や primary_entry_point とは使えない) のタスクは規則で外す: DevHub は追跡をやめてリーダーに伝える。GitHub には触れない。状態の mute = ["ci_failing", "review_comments", …] は、タスクがその状態にある間は知らせない、タスクのカードで見るイベント (ci_failing、review_comments、review_approved、changes_requested、conflict、comment、mention、pr_closed、issue_closed、pr_under_closed_issue、cards_closed) を並べる。docs/orchestrator.md の Project workflows を参照。',
         example:
           '{ "my-org/7" = [{ name = "open", work = "active", primary_entry_point = true, entry = { assign_to_me = true }, when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.assigned_to_me", equals = true }] }, { name = "担当が他の人", work = "paused", when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.assigned_to_me", equals = false }] }, { name = "closed", done = "auto", when = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }] }] }',
       },
@@ -1126,21 +1132,21 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "false",
         means:
-          "Switch the orchestrator off by itself at every hour in the window (never on).",
+          "時間帯の中の毎正時に、Orchestrator をひとりでにオフにする (オンにはしない)。",
         example: "true",
       },
       {
         key: "orchestrator.auto_off.from",
         type: '"HH:MM" local',
         default: '"20:00"',
-        means: "The window's start.",
+        means: "時間帯の始まり。",
         example: '"22:00"',
       },
       {
         key: "orchestrator.auto_off.until",
-        type: '"HH:MM" local, may wrap midnight',
+        type: '"HH:MM" (ローカル。日をまたいでよい)',
         default: '"05:00"',
-        means: "Its end, not included.",
+        means: "終わり (含まない)。",
         example: '"06:00"',
       },
     ],
@@ -1152,19 +1158,19 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.timers",
         type: "array of tables",
         default: "[]",
-        means: "Timers that wake the orchestrator with timer.elapsed.",
+        means: "timer.elapsed で Orchestrator を起こすタイマー。",
         example: '[{ name = "sweep", interval = "30m" }]',
       },
       {
         key: "orchestrator.timers[].name",
         type: "string (required)",
-        means: "What timer.elapsed carries.",
+        means: "timer.elapsed が運ぶもの。",
         example: '"sweep"',
       },
       {
         key: "orchestrator.timers[].interval",
-        type: "duration string >= 10s (required)",
-        means: "How often.",
+        type: "duration string (10s 以上、必須)",
+        means: "間隔。",
         example: '"30m"',
       },
     ],
@@ -1194,9 +1200,9 @@ function editorSettingReference(
   return {
     key: setting.key,
     type: describeSchema(setting.schema),
-    means: `${setting.description} Default ${toml(setting.default)}.${
+    means: `${setting.description}デフォルトは ${toml(setting.default)}。${
       scopes.length > 0
-        ? ` A ${scopes.join(" or ")} value set by \`:set\` in the Editor goes before it.`
+        ? `エディタの \`:set\` で設定した${scopes.map((s) => SCOPE_WORDS[s]).join("・")}の値が優先される。`
         : ""
     }`,
     example: toml(

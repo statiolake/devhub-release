@@ -13,7 +13,7 @@ describe("a browser tab's container, by name", () => {
       number: 2,
     });
     expect(containerLabel({ container: 2 }).short).toBe("シークレット 2");
-    expect(containerWords({ container: 2 })).toBe("secret container 2");
+    expect(containerWords({ container: 2 })).toBe("シークレットコンテナ 2");
   });
 
   it("is a folder's local files when its container serves one, never a secret container", () => {
@@ -28,8 +28,8 @@ describe("a browser tab's container, by name", () => {
     expect(label.full).toContain("/Users/me/work/alpha のローカルファイル");
     expect(label.full).not.toMatch(/Secret|シークレット/u);
     expect(containerWords(tab)).toContain(
-      "the local files of /Users/me/work/alpha",
+      "/Users/me/work/alpha のローカルファイル",
     );
-    expect(containerWords(tab)).not.toMatch(/secret/u);
+    expect(containerWords(tab)).not.toMatch(/secret|シークレット/u);
   });
 });

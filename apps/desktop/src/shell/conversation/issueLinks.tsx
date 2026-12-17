@@ -10,11 +10,16 @@
  * a conversation, `issueHistory.ts`; the document around it in Markdown,
  * `IssueDocument`).
  *
- * The link is `https://github.com/owner/repo/issues/12`, which GitHub sends on
- * to the pull request when 12 is one, opened in the default browser through
- * the page's `openLink`. Its tooltip names what it resolved to
- * (`owner/repo#12`), so a guess is read before it is followed. Nothing is
- * asked of GitHub to draw it: a title is shown only for the numbers DevHub
+ * Which of the two it is — a pull request or an Issue, numbered alike — is
+ * what DevHub already knows of the Workspace's own Issue and pull request
+ * (`IssuePlace.items`), and for every other number what main read of GitHub
+ * (`itemKinds.ts`), asked after the link is drawn: the link takes the pull
+ * request's mark and opens `https://github.com/owner/repo/pull/12`, or the
+ * Issue's and `/issues/12`. Until that is known it has no mark and opens
+ * `/issues/12`, which GitHub sends on to the pull request when 12 is one.
+ * It opens in the default browser through the page's `openLink`. Its
+ * tooltip names what it resolved to (`owner/repo#12`), so a guess is read
+ * before it is followed. A title is shown only for the numbers DevHub
  * already knows the title of — the Workspace's own Issue and pull request.
  */
 
@@ -28,6 +33,7 @@ import {
 import type { WorkspaceRepositoryWire } from "../../ipc/contract";
 import {
   sameRepositoryName,
+  type GitHubItemKind,
   type RepositoryReference,
 } from "../../model/github";
 import {
@@ -41,20 +47,27 @@ import {
   type IssueMention,
 } from "../../model/issueReferences";
 import { useConversationActions } from "./ConversationContext";
+import { useItemKind } from "./itemKinds";
 import { ItemLink } from "../agents/ItemRow";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
 
-/** What a reference here is resolved against, and the titles already known. */
+/** What DevHub already knows of a number: its title, and which of the two it is. */
+export interface KnownItem {
+  readonly title: string;
+  readonly kind: GitHubItemKind;
+}
+
+/** What a reference here is resolved against, and the items already known. */
 export interface IssuePlace extends IssueContext {
   /** By number, in `current`: the Workspace's Issue and pull request, as last read. */
-  readonly titles: ReadonlyMap<number, string>;
+  readonly items: ReadonlyMap<number, KnownItem>;
 }
 
 /** A place with no repository and no clone known: only `owner/repo#12` is a link. */
 export const NO_ISSUE_PLACE: IssuePlace = {
   current: undefined,
   known: [],
-  titles: new Map(),
+  items: new Map(),
 };
 
 /**
@@ -65,16 +78,20 @@ export function issuePlaceOf(
   row: WorkspaceRepositoryWire | undefined,
   rows: readonly WorkspaceRepositoryWire[],
 ): IssuePlace {
-  const titles = new Map<number, string>();
+  const items = new Map<number, KnownItem>();
   if (row?.issueRepository !== undefined) {
-    if (row.issue) titles.set(row.issue.number, row.issue.title);
+    if (row.issue)
+      items.set(row.issue.number, { title: row.issue.title, kind: "issue" });
     if (row.pullRequest)
-      titles.set(row.pullRequest.number, row.pullRequest.title);
+      items.set(row.pullRequest.number, {
+        title: row.pullRequest.title,
+        kind: "pull",
+      });
   }
   return {
     current: row?.issueRepository,
     known: knownRepositories(rows),
-    titles,
+    items,
   };
 }
 
@@ -182,30 +199,50 @@ export function IssueLink({
   const place = useContext(IssuePlaceContext);
   const { openLink, reportFailure, showContextMenu, copyText } =
     useConversationActions();
+  const known =
+    target !== undefined &&
+    place.current !== undefined &&
+    sameRepositoryName(place.current, target.repository)
+      ? place.items.get(target.number)
+      : undefined;
+  // Asked of main only for a number the page does not know already.
+  const read = useItemKind(
+    target === undefined || known !== undefined
+      ? undefined
+      : {
+          owner: target.repository.owner,
+          repository: target.repository.repository,
+          number: target.number,
+        },
+  );
+  const kind =
+    known?.kind ?? (read === "issue" || read === "pull" ? read : undefined);
   const url =
     target === undefined
       ? undefined
-      : issueReferenceUrl(target.repository, target.number);
+      : issueReferenceUrl(target.repository, target.number, kind);
   if (target === undefined || url === undefined) return <>{children}</>;
   const menu = linkMenuHandlers(
     () => urlMenu(url, { openLink, copyText }),
     showContextMenu,
     reportFailure,
   );
-  const title =
-    place.current !== undefined &&
-    sameRepositoryName(place.current, target.repository)
-      ? place.titles.get(target.number)
-      : undefined;
   // The one item link. Its state is not known here (nothing is asked of
-  // GitHub for a reference in a line), so its glyph is the quiet one.
+  // GitHub but which of the two it is), so its glyph is the quiet one; none
+  // while that is not known either.
   return (
     <ItemLink
       url={url}
-      glyph="issueOpen"
+      glyph={
+        kind === "pull"
+          ? "pullRequest"
+          : kind === "issue"
+            ? "issueOpen"
+            : undefined
+      }
       state={undefined}
       number={children}
-      title={title}
+      title={known?.title}
       names={issueName(target.repository, target.number)}
       menu={{
         // The view is the Agents page, and a tool call's row stays as it

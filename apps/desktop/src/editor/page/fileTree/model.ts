@@ -20,7 +20,9 @@
  * - **Keys** are nvim-tree's as the master's Neovim has them: `j k` move,
  *   `l` (a closed folder opens, an open one is gone into, a file opens),
  *   `h` (an open folder closes, else the parent is gone to and closed),
- *   `<CR>` / `o` open, `;` `+` `<D-CR>` make the node the root, `-` the
+ *   `<CR>` / `o` open (in the Editor window last used: it shows that file
+ *   then), `<C-v>` in a new window right of it, `<C-x>` below it (a
+ *   folder: as `<CR>`), `;` `+` `<D-CR>` make the node the root, `-` the
  *   root up, `q` closes, `a r d` create, rename, delete, `R` refresh, `/` `?`
  *   search, `n` `N` again. `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
  *   page down and up (the view scrolls with the cursor, as Vim's). `:` is the window's, as
@@ -32,6 +34,7 @@
 import type { Key } from "../../core/types";
 import { findMatch, regexError } from "../../core/search";
 import { withBuffer, type Session } from "../../session/model";
+import type { OpenWay } from "../../session/open";
 
 export interface TreeEntry {
   readonly name: string;
@@ -80,11 +83,21 @@ export interface TreeRow {
   readonly status?: "loading" | "failed";
 }
 
+/**
+ * Where a file chosen in the tree opens, as nvim-tree's `api.node.open`
+ * has it: `edit` (`<CR>` `o` `l`, a click) in the Editor window last
+ * used, which switches the buffer it shows, as `:e` does; `vsplit`
+ * (`<C-v>`) in a new window right of it, `split` (`<C-x>`) below it (the
+ * master's `splitright` and `splitbelow`).
+ */
+export type TreeOpenWay = OpenWay;
+
 /** What a key asks the page to do. */
 export type TreeEffect =
   /** List these directories (again). */
   | { readonly type: "list"; readonly directories: readonly string[] }
-  | { readonly type: "open"; readonly path: string }
+  /** Open the file `path` the way the key asks (`TreeOpenWay`). */
+  | { readonly type: "open"; readonly path: string; readonly way: TreeOpenWay }
   | { readonly type: "create"; readonly directory: string }
   | { readonly type: "rename"; readonly path: string }
   | { readonly type: "delete"; readonly path: string }
@@ -410,6 +423,16 @@ const beep = (state: TreeState): TreeStep => ({
   beep: true,
 });
 
+/** The keys that open in a new window, and the way each does. */
+const OPEN_WAYS: Readonly<Partial<Record<Key, TreeOpenWay>>> = {
+  "<C-v>": "vsplit",
+  "<C-x>": "split",
+};
+
+function open(s: TreeState, path: string, way: TreeOpenWay): TreeStep {
+  return step(s, [{ type: "open", path, way }]);
+}
+
 /** Expand `directory`, listing it when it never was. */
 function expand(state: TreeState, directory: string): TreeStep {
   const expanded = new Set(state.expanded);
@@ -478,7 +501,7 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
     case "l":
     case "<Right>":
       if (row === undefined) return beep(s);
-      if (!row.directory) return step(s, [{ type: "open", path: row.path }]);
+      if (!row.directory) return open(s, row.path, "edit");
       if (!row.expanded) return expand({ ...s, cursor: row.path }, row.path);
       return rows[index + 1]?.depth === row.depth + 1 ? at(index + 1) : beep(s);
     case "h":
@@ -491,8 +514,10 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
     }
     case "<CR>":
     case "o":
+    case "<C-v>":
+    case "<C-x>":
       if (row === undefined) return beep(s);
-      if (!row.directory) return step(s, [{ type: "open", path: row.path }]);
+      if (!row.directory) return open(s, row.path, OPEN_WAYS[key] ?? "edit");
       return row.expanded
         ? step(collapse({ ...s, cursor: row.path }, row.path))
         : expand({ ...s, cursor: row.path }, row.path);

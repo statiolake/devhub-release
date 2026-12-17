@@ -1,13 +1,14 @@
 /**
- * The release checks (`docs/orchestrator.md`, "Screening: the screener,
- * then the leader"): what keeps a member's escalation from going to the board as it
- * was written. Nothing is checked when one is raised but an empty body;
- * here, when the leader's screening turn releases it, every kind needs a
- * report that stands on its own — no pointer outside itself (前回, 先ほど,
- * 上記のタスク, as discussed), every `#12`, `PR 1234` or `Issue 56`
- * resolvable to a URL in it, a title that says the matter in words — and a
- * step's approval its evidence (a picture, a code block, real output, or an
- * attachment).
+ * The pre-checks of a member's escalation (`docs/orchestrator.md`,
+ * "Screening: the screener, then the leader"): what DevHub finds
+ * suspicious in it, each as a concrete question put to whoever screens it
+ * — the screener, then the leader's screening turn — under one heading
+ * (`concernsBlock`). A report should stand on its own (no pointer outside
+ * itself — 前回, 先ほど, 上記のタスク, as discussed —, every `#12`, `PR
+ * 1234` or `Issue 56` resolvable to a URL in it, a title that says the
+ * matter in words), and a step's approval show its evidence. **Never a
+ * rule that sends one back or refuses its release** (the owner: never
+ * send back by rule): the screener still decides, these in mind.
  *
  * Pure: no DOM, no Node.
  */
@@ -164,47 +165,63 @@ function outsideReferences(request: {
   ];
 }
 
-export interface ReleaseRequest {
+export interface ScreenedReport {
   readonly kind: EscalationKind;
   readonly title: string;
   readonly body: string;
   readonly links: readonly string[];
   /** The files in its folder (`--attach`): evidence too. */
   readonly attachments: number;
+  /** The numbers of its task's own pull requests (`123`), as the task links them. */
+  readonly ownPulls: readonly string[];
+}
+
+/** The heading the pre-checks are put to a screener under (the owner's words). */
+export const CONCERNS_HEAD =
+  "事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。";
+
+/** `lines` under `CONCERNS_HEAD`, one `- ` each; "" when there are none. */
+export function concernsBlock(lines: readonly string[]): string {
+  return lines.length === 0
+    ? ""
+    : [CONCERNS_HEAD, ...lines.map((line) => `- ${line}`)].join("\n");
 }
 
 /**
- * The release checks (see the module): what keeps escalation `request`
- * from the board, each with how to fix it; empty when nothing does. Every
- * kind: it stands on its own (no pointer outside it, every number
- * resolvable to a URL in it, a title in words). An `approval`: evidence (a
- * picture, a code block, real output, or an attachment). The step a
- * `approval` is for is the service's to check (it knows the task's
- * workflow).
+ * The pre-checks of `report` (see the module): one concrete question per
+ * finding, in Japanese, for the screener to weigh with everything else;
+ * empty when nothing looks wrong. A number that is one of its task's own
+ * pull requests is asked about as such: a member naming its own pull
+ * request by number alone is the commonest slip.
  */
-export function releaseProblems(request: ReleaseRequest): readonly string[] {
-  const problems: string[] = [];
-  const numbered = numberReferences(request.title);
-  if (numbered.length > 0)
-    problems.push(
-      `the title refers to ${numbered.map((one) => one.text).join(", ")} by number: the person reads the title first, and it must say the matter in words. Send it back for a title that does.`,
+export function screeningConcerns(report: ScreenedReport): readonly string[] {
+  const own = new Set(report.ownPulls);
+  const lines: string[] = [];
+  for (const one of numberReferences(report.title))
+    lines.push(
+      own.has(one.number)
+        ? `題に「${one.text}」とかいてありますが、これは自分自身の PR ${one.number} をさしていませんか？マスターは題を最初に読むので、何の件かが言葉で書かれているか確かめてください。`
+        : `題に「${one.text}」と番号がありますが、マスターは題を最初に読みます。何の件かが言葉でわかりますか？`,
     );
-  const outside = outsideReferences(request);
-  if (outside.length > 0)
-    problems.push(
-      `${outside.map((one) => `「${one}」`).join(", ")} points outside the report: the person reads it alone. Send it back for the member to say here what it was.`,
+  for (const word of outsideReferences(report))
+    lines.push(
+      `「${word}」とありますが、マスターはこの報告だけを読みます。何を指すかがこの中に書かれていますか？`,
     );
-  const bare = bareReferences(request.body, [
-    ...request.links,
-    ...urlsIn(request.body),
-  ]);
-  if (bare.length > 0)
-    problems.push(
-      `the body refers to ${bare.join(", ")} by number alone: send it back for the full URLs.`,
+  const urls = [...report.links, ...urlsIn(report.body)];
+  const bare = new Set(bareReferences(report.body, urls));
+  const seen = new Set<string>();
+  for (const one of numberReferences(report.body)) {
+    if (!bare.has(one.text) || seen.has(one.text)) continue;
+    seen.add(one.text);
+    lines.push(
+      own.has(one.number)
+        ? `本文に「${one.text}」とかいてありますが、これは自分自身の PR ${one.number} をさしていませんか？URL がなくてもマスターがたどれますか？`
+        : `本文の「${one.text}」には URL がありません。マスターがどれのことかたどれますか？`,
     );
-  if (request.kind === "approval" && !hasEvidence(request))
-    problems.push(
-      "a step's approval needs evidence: a picture, a code block, real output (a '## 実行結果' section) or an attachment. Send it back for the member to add it.",
+  }
+  if (report.kind === "approval" && !hasEvidence(report))
+    lines.push(
+      "工程の承認ですが、証拠 (画像・コードブロック・「## 実行結果」の節・添付) が見当たりません。承認してよいとわかる根拠が書かれていますか？",
     );
-  return problems;
+  return lines;
 }

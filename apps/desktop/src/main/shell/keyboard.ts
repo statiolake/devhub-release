@@ -262,6 +262,8 @@ export interface ChordHost {
 	openTokenManager(): void;
 	/** Put the `devhub` launcher on the PATH, and say where it went. */
 	installCli(): void;
+	/** The person's Chrome or Edge cookies into DevHub's browser, for the sites they pick. */
+	importBrowserCookies(): void;
 	/** Start the pty host afresh; every terminal attaches again. */
 	restartTerminals(): void;
 	/** The Agent's session in its other presentation (the row menu's Continue in …). */
@@ -284,6 +286,8 @@ export interface ChordHost {
 	recheckOrchestrator(): void;
 	/** The Orchestrator screen, its request composer open. */
 	openOrchestratorRequest(): void;
+	/** 「リーダーの記憶…」: the Orchestrator screen, its memory editor open. */
+	openOrchestratorMemory(): void;
 	/** The Orchestrator's mode: the person's choice. */
 	setOrchestratorMode(mode: "full" | "saving" | "off"): void;
 	/** Put the keys on the window's status bar. */
@@ -546,6 +550,9 @@ function performEffect(
 		case "install-cli":
 			host.installCli();
 			return;
+		case "import-browser-cookies":
+			host.importBrowserCookies();
+			return;
 		case "restart-terminals":
 			host.restartTerminals();
 			return;
@@ -578,6 +585,9 @@ function performEffect(
 			return;
 		case "orchestrator-request":
 			host.openOrchestratorRequest();
+			return;
+		case "orchestrator-memory":
+			host.openOrchestratorMemory();
 			return;
 		case "orchestrator-mode":
 			host.setOrchestratorMode(effect.mode);

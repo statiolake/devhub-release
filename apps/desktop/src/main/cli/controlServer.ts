@@ -17,6 +17,7 @@ import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { failureText } from "../../model/wire.js";
+import { injected } from "../../model/injectedTexts.js";
 import {
 	parseControlRequest,
 	parseToolchainInput,
@@ -99,16 +100,6 @@ export interface ControlHandlers {
 		context?: string | undefined,
 		gone?: AbortSignal,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
-	/**
-	 * The words with what the asking session's context names put where they
-	 * were left out (`withContextDefaults`), its live context first. Absent:
-	 * the words as typed.
-	 */
-	tellDefaults?(
-		argv: readonly string[],
-		origin: string | undefined,
-		context: string | undefined,
-	): readonly string[];
 }
 
 export interface ControlServer {
@@ -459,9 +450,10 @@ async function answerTell(
 	handlers: ControlHandlers,
 	gone: AbortSignal,
 ): Promise<ControlResponse> {
+	// The words as typed: nothing left out is filled from the session's
+	// context (the CLI is strict, docs/devhub-cli.md).
 	const words = tellFromWords(
-		handlers.tellDefaults?.(request.argv, request.origin, request.context) ??
-			request.argv,
+		request.argv,
 		request.cwd,
 		request.home,
 		request.stdin,
@@ -470,7 +462,7 @@ async function answerTell(
 	);
 	switch (words.kind) {
 		case "invalid":
-			return { ok: false, message: words.message, usage: true };
+			return { ok: false, message: refusalWords(words.message), usage: true };
 		case "help":
 			return { ok: true, message: words.usage };
 		case "needs-stdin":
@@ -503,7 +495,20 @@ async function answerTell(
 					json: words.json,
 				};
 			} catch (error) {
-				return { ok: false, message: failureText(error), json: words.json };
+				return {
+					ok: false,
+					message: refusalWords(failureText(error)),
+					json: words.json,
+				};
 			}
 	}
+}
+
+/**
+ * A refusal of `devhub --tell`, as it is printed: its words, then the one
+ * line on 困りごと (`trouble_line`) — a refusal that leaves the agent
+ * nothing it can do is a 困りごと.
+ */
+export function refusalWords(message: string): string {
+	return `${message}\n${injected("trouble_line", { WHAT: "断り" })}`;
 }

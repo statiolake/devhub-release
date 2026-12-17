@@ -282,7 +282,7 @@ describe("a server's program, on this machine", () => {
 				programsCovered: (_workspace, targets) => {
 					asked.push(targets);
 					return Promise.resolve(
-						targets.map(() => "it is in an untrusted work tree"),
+						targets.map(() => "信頼されていない作業ツリーの中にあります"),
 					);
 				},
 			},
@@ -308,7 +308,7 @@ describe("a server's program, on this machine", () => {
 				{ timeout: STARTS_MS },
 			)
 			.toMatch(
-				/^bare is not started: its program "\/[^"]*\/node": it is in an untrusted work tree \(starting it again, :lsp restart, asks again\)$/u,
+				/^bare を起動しません: プログラム "\/[^"]*\/node": 信頼されていない作業ツリーの中にあります \(:lsp restart で起動し直すと、もう一度確かめます\)$/u,
 			);
 		expect(asked).toHaveLength(1);
 		expect(asked[0]?.[0]).toMatch(/^\/.*\/node$/u);

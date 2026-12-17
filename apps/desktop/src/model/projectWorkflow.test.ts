@@ -320,7 +320,7 @@ describe("a state's mute: the observed events not said while the task is in it",
   it("takes only events observed on the cards, each once, and at least one: anything else is refused naming them", () => {
     for (const bad of [[], "ci_failing", ["ci"], ["no_progress"], [1]])
       expect(() => parse(theirs(bad))).toThrow(
-        /acme\/7\[0\]\.mute: mute takes a list of the events observed .*ci_failing, review_comments/u,
+        /acme\/7\[0\]\.mute: mute には、タスクのカードで見るイベントを.*ci_failing, review_comments/u,
       );
     expect(() => parse(theirs(["ci_failing", "ci_failing"]))).toThrow(/mute/u);
   });
@@ -399,7 +399,7 @@ describe("the primary entry point", () => {
         },
       }),
     ).toThrow(
-      /orchestrator\.github\.workflows\.acme\/7\.primary_entry_point: each Project workflow marks exactly one state primary_entry_point = true/u,
+      /orchestrator\.github\.workflows\.acme\/7\.primary_entry_point: Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け/u,
     );
   });
 });
@@ -496,7 +496,7 @@ describe('approval = "<step>" on a state', () => {
         "acme/7": [{ ...closed, requires_review: true }, author, reader],
       }),
     ).toThrow(
-      /acme\/7\[0\]\.requires_review: requires_review is gone.*approval = "<step>"/u,
+      /acme\/7\[0\]\.requires_review: requires_review はなくなりました.*approval = "<step>"/u,
     );
     expect(() =>
       parse({
@@ -510,7 +510,7 @@ describe('approval = "<step>" on a state', () => {
         ],
       }),
     ).toThrow(
-      /acme\/7\[2\]\.when\[4\]\.fact: report\.accepted is gone.*approval = "<step>"/u,
+      /acme\/7\[2\]\.when\[4\]\.fact: report\.accepted はなくなりました.*approval = "<step>"/u,
     );
     // The settings say it too, as the key's hint.
     expect(() =>
@@ -649,7 +649,7 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
     expect(() =>
       parse({ "acme/7": [closed, reader, unknown, publish] }),
     ).toThrow(
-      /acme\/7\[2\]\.when\[2\]\.contains: "deliverable" is not a step of this workflow/u,
+      /acme\/7\[2\]\.when\[2\]\.contains: "deliverable" はこのワークフローの工程ではありません/u,
     );
     for (const condition of [
       { fact: "approved", equals: "publish" },
@@ -726,16 +726,16 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
 
   it('on a done = "auto" state, refuses a work, an entry, a drop and a catch-all when, each naming the state', () => {
     expect(refusal([{ ...closed, work: "paused" }, author, reader])).toMatch(
-      /acme\/7\[0\]\.work[\s\S]*「closed」[\s\S]*delete its work/u,
+      /acme\/7\[0\]\.work[\s\S]*「closed」[\s\S]*work を消してください/u,
     );
     expect(
       refusal([{ ...closed, entry: { lane: "Done" } }, author, reader]),
-    ).toMatch(/acme\/7\[0\]\.entry[\s\S]*「closed」[\s\S]*would close it/u);
+    ).toMatch(/acme\/7\[0\]\.entry[\s\S]*「closed」[\s\S]*閉じてしまいます/u);
     expect(refusal([{ ...closed, drop: true }, author, reader])).toMatch(
       /acme\/7\[0\]\.done[\s\S]*「closed」[\s\S]*drop = true/u,
     );
     expect(refusal([author, reader, { ...closed, when: [] }])).toMatch(
-      /acme\/7\[2\]\.done[\s\S]*「closed」[\s\S]*no conditions/u,
+      /acme\/7\[2\]\.done[\s\S]*「closed」[\s\S]*条件がありません/u,
     );
     // Every other state still needs its work.
     const { work: _work, ...idle } = author;
@@ -751,12 +751,12 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
         reader,
       ]),
     ).toMatch(
-      /acme\/7\[0\]\.work[\s\S]*work = "complete" is gone[\s\S]*done = "auto"[\s\S]*cards\.all_closed/u,
+      /acme\/7\[0\]\.work[\s\S]*work = "complete" はなくなりました[\s\S]*done = "auto"[\s\S]*cards\.all_closed/u,
     );
     expect(
       refusal([closed, { ...author, done_allowed: true }, reader]),
     ).toMatch(
-      /acme\/7\[1\]\.done_allowed[\s\S]*done_allowed is gone[\s\S]*done = "confirm"[\s\S]*done = "self"/u,
+      /acme\/7\[1\]\.done_allowed[\s\S]*done_allowed はなくなりました[\s\S]*done = "confirm"[\s\S]*done = "self"/u,
     );
     expect(
       refusal([
@@ -764,11 +764,11 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
         { ...author, done_allowed: true, done_confirm: false },
         reader,
       ]),
-    ).toMatch(/done_allowed is gone|done_confirm is gone/u);
+    ).toMatch(/done_allowed はなくなりました|done_confirm はなくなりました/u);
     expect(
       refusal([closed, { ...author, done_confirm: false }, reader]),
     ).toMatch(
-      /acme\/7\[1\]\.done_confirm[\s\S]*done_confirm is gone[\s\S]*done = "self"/u,
+      /acme\/7\[1\]\.done_confirm[\s\S]*done_confirm はなくなりました[\s\S]*done = "self"/u,
     );
   });
 });

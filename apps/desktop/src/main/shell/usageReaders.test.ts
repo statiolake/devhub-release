@@ -198,7 +198,6 @@ function profile(
 		command: kind,
 		args: ["--model", "something", "--resume", "abc"],
 		env: { PROFILE_VAR: "1" },
-		presentation: undefined,
 	};
 }
 

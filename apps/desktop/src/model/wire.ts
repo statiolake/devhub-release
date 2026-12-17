@@ -7,7 +7,7 @@
  * contract has exactly one place to be wrong.
  */
 
-import { terminalRefusalInUi } from "./turns.js";
+import { terminalRefusal } from "./turns.js";
 import { describeFailure, scrubSecrets } from "./describeFailure.js";
 import { Refusal } from "./refusal.js";
 import { metaKeyProblem, metaValueProblem } from "./agentMeta.js";
@@ -23,7 +23,6 @@ import {
   abbreviateHome,
   containerAttachment,
   agentPresentation as parseAgentPresentation,
-  presentationsFor,
   type AgentFailureCode,
   type AgentProfile,
   type AgentControlState,
@@ -237,7 +236,6 @@ export function agentProfilesWire(
     displayName: profile.displayName,
     kind: profile.kind,
     presentation: profile.presentation,
-    presentations: presentationsFor(profile.kind),
     ...claudeModel(profile),
   }));
   return {
@@ -1028,9 +1026,7 @@ export function domainRefusal(
 function domainRefusalWords(code: DomainErrorCode): string | undefined {
   switch (code) {
     case DomainErrorCode.TerminalAgentUnmanageable:
-      return terminalRefusalInUi(
-        "ターミナルのエージェントを Orchestrator の管理下に置くこと",
-      );
+      return terminalRefusal("Orchestrator の管理下に置くことはできません");
     default:
       return undefined;
   }
@@ -1271,8 +1267,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ),
       };
     case "request_create_agent": {
-      // Absent is the profile's own default.
-      const requested = wire.presentation;
       const resume = wire.resume;
       return {
         type: "create_agent",
@@ -1281,13 +1275,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ...(resume === undefined
           ? {}
           : { resume: tryParse(() => parseSessionId(resume)) }),
-        ...(requested === undefined
-          ? {}
-          : {
-              agentPresentation: tryParse(() =>
-                parseAgentPresentation(requested),
-              ),
-            }),
       };
     }
     case "rename_agent": {

@@ -262,3 +262,34 @@ describe("a page an Agent operates", () => {
     expect(acts).toContainEqual({ kind: "take-over" });
   });
 });
+
+describe("a question about a link to another app", () => {
+  it("names the link whole in a block of its own that wraps and scrolls, under the question and beside its answers, however long the link", async () => {
+    const url = `slack://channel?team=T0123&id=C0456&message=${"x".repeat(2000)}`;
+    const first = pageHostWith([1], 1);
+    const { bridge, acts } = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: { id: 7, kind: "external", url },
+      } as BrowserChromeWire,
+    });
+    const drawn = render(draw(bridge, 1, true));
+    await act(() => Promise.resolve());
+    const question = drawn.getByRole("alert");
+    const link = question.querySelector(".browser-question-url");
+    // All of it, never cut: its own block (`pageHost.css` wraps it
+    // anywhere and scrolls past a few lines), the full link its tooltip.
+    expect(link?.textContent).toBe(url);
+    expect(link?.getAttribute("title")).toBe(url);
+    expect(question.textContent).toContain(
+      "このリンクを DevHub の外で開きますか？",
+    );
+    act(() => drawn.getByRole("button", { name: "キャンセル" }).click());
+    act(() => drawn.getByRole("button", { name: "開く" }).click());
+    expect(acts.filter((one) => one.kind === "answer-prompt")).toEqual([
+      { kind: "answer-prompt", id: 7, allow: false, remember: false },
+      { kind: "answer-prompt", id: 7, allow: true, remember: false },
+    ]);
+  });
+});

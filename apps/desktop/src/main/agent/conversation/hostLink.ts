@@ -25,11 +25,13 @@ import { Buffer } from "node:buffer";
 import { posix } from "node:path";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import type {
-	ExecLimits,
-	ExecRequest,
-	ExecResult,
-	Runtime,
+import {
+	machineNote,
+	machinePrefix,
+	type ExecLimits,
+	type ExecRequest,
+	type ExecResult,
+	type Runtime,
 } from "../../runtime/runtime.js";
 import {
 	argvWords,
@@ -154,6 +156,15 @@ export interface RestartedCli {
 	 * (`hostOn`).
 	 */
 	readonly env?: Readonly<Record<string, string>>;
+	/**
+	 * The host's own environment is not this CLI's: its Agent was switched
+	 * to another profile since the host started (`restart_agent` with a
+	 * profile), whose variables and secrets (a `CLAUDE_CONFIG_DIR`, a key)
+	 * the host does not have. Such a start is never made in place, where
+	 * the old profile's environment would stay: a host is started in its
+	 * place under this one's (`hostOn`, `ReplaceHost`).
+	 */
+	readonly freshHost?: true;
 }
 
 export class HostLinkFailure extends Error {
@@ -225,7 +236,7 @@ function limits(what: string, path: string): ExecLimits {
 			failure: () =>
 				new HostLinkFailure(
 					"unreadable",
-					`${what} ${path} is larger than the ${String(HOST_FILE_BYTES)} bytes DevHub reads at once`,
+					`${what} (${path}) が、DevHub が一度に読める ${String(HOST_FILE_BYTES)} バイトを超えています`,
 					undefined,
 				),
 		},
@@ -280,7 +291,7 @@ function stateMissing(directory: string, where: string, said: string): string {
 			`[devhub] the host files of a GUI Agent are gone: ${said}${where}`,
 		);
 	}
-	return `この Agent のホストの状態 ${directory}${where} が見つかりません。DevHub が消したのではなく、Agent の実行中にホスト側で削除されたか (ホームの掃除など)、DevHub のプロファイルかホームの場所が変わったためです。この会話はもう読むことも送ることもできません。「Continue in terminal」でセッションを端末で続けるか、Agent を停止して、そのセッションを新しい Agent で再開してください。`;
+	return `このエージェントのホストの状態 ${machinePrefix(where)}${directory} が見つかりません。DevHub が消したのではなく、エージェントの実行中にホスト側で削除されたか (ホームの掃除など)、DevHub のプロファイルかホームの場所が変わったためです。この会話はもう読むことも送ることもできません。「ターミナルで続ける」でセッションを続けるか、エージェントを停止して、そのセッションを新しいエージェントで再開してください。`;
 }
 
 function describe(failure: unknown): string {
@@ -355,7 +366,7 @@ export function openingFailure(failure: unknown): unknown {
 	return linkFailure(
 		failure,
 		"read_failed",
-		"DevHub could not open this Agent's host",
+		"DevHub はこのエージェントのホストを開けませんでした",
 	);
 }
 
@@ -478,7 +489,7 @@ export class HostLink {
 			stream.ended.catch(() => undefined);
 			throw new HostLinkFailure(
 				"journal_truncated",
-				`the journal of the Agent host in ${this.#directory}${this.#runtime.where} does not end a line at byte ${String(fromOffset)}, where DevHub had read to: it was truncated or replaced`,
+				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) のジャーナルが、DevHub が読み終えた ${String(fromOffset)} バイト目で行を終えていません。切り詰められたか置き換えられました`,
 				fromOffset,
 			);
 		}
@@ -543,7 +554,7 @@ export class HostLink {
 				WRITE_SCRIPT,
 				"devhub-agent-write",
 				`${String(afterOffset)} ${line}\n`,
-				"did not take a line",
+				"行を受け取りませんでした",
 			);
 		});
 		// Only the order is kept here; the failure itself is `next`'s, and it
@@ -579,7 +590,7 @@ export class HostLink {
 				RESTART_SCRIPT,
 				"devhub-agent-restart",
 				`${String(argv.length)}\n${words}${mark.map((line) => `${line}\n`).join("")}`,
-				"did not start its CLI again",
+				"CLI を再び始めませんでした",
 			);
 		});
 		this.#writes = next.then(
@@ -611,7 +622,7 @@ export class HostLink {
 					REPLACE_SCRIPT,
 					"devhub-agent-replace",
 					mark.map((line) => `${line}\n`).join(""),
-					"could not be made ready for a host in its place",
+					"代わりのホストを迎える準備ができませんでした",
 				)
 			)
 				.toString("utf8")
@@ -620,7 +631,7 @@ export class HostLink {
 				return said;
 			throw new HostLinkFailure(
 				"unreadable",
-				`the Agent host in ${this.#directory}${this.#runtime.where} did not say whose process its recorded pid is: ${JSON.stringify(said)}`,
+				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) は、記録した pid が誰のプロセスかを答えませんでした: ${JSON.stringify(said)}`,
 				undefined,
 			);
 		});
@@ -637,7 +648,7 @@ export class HostLink {
 			UNREPLACE_SCRIPT,
 			"devhub-agent-unreplace",
 			"",
-			"could not be left as it was",
+			"元の状態に戻せませんでした",
 		);
 	}
 
@@ -654,17 +665,17 @@ export class HostLink {
 				stdin: Buffer.from(stdin, "utf8"),
 				deadline: OperationDeadline.in(this.#writeTimeoutMs),
 				cancel: new CancellationToken(),
-				limits: limits("the write to", this.#directory),
+				limits: limits("書き込み", this.#directory),
 			},
 			"write_failed",
-			`the Agent host in ${this.#directory}${this.#runtime.where} ${refused}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) は${refused}`,
 		);
 		if (result.code === 0) return result.stdout;
-		const said = `${lastLine(result.stderr)}${this.#runtime.where}`;
+		const said = `${lastLine(result.stderr)}${machineNote(this.#runtime.where)}`;
 		if (result.code === REAP_EXIT.leftRunning) {
 			throw new HostLinkFailure(
 				"left_running",
-				`${result.stderr.toString("utf8").trim().split("\n").join("; ")}${this.#runtime.where}`,
+				`${result.stderr.toString("utf8").trim().split("\n").join("; ")}${machineNote(this.#runtime.where)}`,
 				undefined,
 			);
 		}
@@ -687,7 +698,7 @@ export class HostLink {
 		}
 		throw new HostLinkFailure(
 			"write_failed",
-			`the Agent host in ${this.#directory}${this.#runtime.where} ${refused} (exit ${String(result.code ?? result.signal)}): ${lastLine(result.stderr)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) は${refused} (exit ${String(result.code ?? result.signal)}): ${lastLine(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -700,10 +711,10 @@ export class HostLink {
 		const result = await this.#read(
 			'[ -f "$1/out" ] || { echo 0; exit 0; }; exec wc -c < "$1/out"',
 			[],
-			limits("the journal's size in", this.#directory),
-			"read the journal's size of",
+			limits("ジャーナルの大きさ", this.#directory),
+			"ジャーナルの大きさの読み取り",
 		);
-		this.#answered(result, "the journal's size");
+		this.#answered(result, "ジャーナルの大きさ");
 		const size = Number(result.stdout.toString("utf8").trim());
 		return Number.isSafeInteger(size) && size >= 0 ? size : 0;
 	}
@@ -717,17 +728,17 @@ export class HostLink {
 		const result = await this.#read(
 			LAST_ACTIVITY_SCRIPT,
 			[],
-			limits("the journal's age in", this.#directory),
-			"read the journal's age of",
+			limits("ジャーナルの経過時間", this.#directory),
+			"ジャーナルの経過時間の読み取り",
 		);
-		this.#answered(result, "the journal's age");
+		this.#answered(result, "ジャーナルの経過時間");
 		const text = result.stdout.toString("utf8").trim();
 		if (text === "") return undefined;
 		const [journal, idle, ...rest] = text.split("\n");
 		const unreadable = () =>
 			new HostLinkFailure(
 				"unreadable",
-				`the journal's age in ${this.#directory}${this.#runtime.where} is not what DevHub wrote: ${JSON.stringify(text)}`,
+				`ジャーナルの経過時間 (${machinePrefix(this.#runtime.where)}${this.#directory}) が DevHub の書いた形ではありません: ${JSON.stringify(text)}`,
 				undefined,
 			);
 		const journalAge = Number(journal);
@@ -756,14 +767,14 @@ export class HostLink {
 		const result = await this.#read(
 			MARK_IDLE_SCRIPT,
 			[String(offset), String(Math.max(0, Math.round(agoSeconds)))],
-			limits("the idle record in", this.#directory),
-			"record when the Agent became idle for",
+			limits("待機の記録", this.#directory),
+			"エージェントが待機に入った時刻の記録",
 			"write_failed",
 		);
 		if (result.code === 0) return;
 		throw new HostLinkFailure(
 			"write_failed",
-			`DevHub could not record when the Agent became idle for the Agent host in ${this.#directory}${this.#runtime.where}: ${lastLine(result.stderr)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) に、エージェントが待機に入った時刻を記録できませんでした: ${lastLine(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -773,8 +784,8 @@ export class HostLink {
 		const result = await this.#read(
 			SENT_LOG_SCRIPT,
 			[],
-			limits("the input log in", this.#directory),
-			"read the input log of",
+			limits("入力ログ", this.#directory),
+			"入力ログの読み取り",
 		);
 		if (result.code === WRITE_EXIT.stateMissing) {
 			throw new HostLinkFailure(
@@ -787,13 +798,13 @@ export class HostLink {
 				undefined,
 			);
 		}
-		this.#answered(result, "the input log");
+		this.#answered(result, "入力ログ");
 		const text = result.stdout.toString("utf8");
 		if (text.length === 0) return [];
 		if (!text.endsWith("\n")) {
 			throw new HostLinkFailure(
 				"unreadable",
-				`the input log of the Agent host in ${this.#directory}${this.#runtime.where} ends in the middle of a line`,
+				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) の入力ログが行の途中で終わっています`,
 				undefined,
 			);
 		}
@@ -805,7 +816,7 @@ export class HostLink {
 				if (match === null) {
 					throw new HostLinkFailure(
 						"unreadable",
-						`line ${String(index + 1)} of the input log of the Agent host in ${this.#directory}${this.#runtime.where} carries no journal offset`,
+						`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
 						undefined,
 					);
 				}
@@ -827,10 +838,10 @@ export class HostLink {
 		const result = await this.#read(
 			ENDING_SCRIPT,
 			[],
-			limits("the ending of", this.#directory),
-			"read the ending of",
+			limits("終わり方", this.#directory),
+			"終わり方の読み取り",
 		);
-		this.#answered(result, "the ending");
+		this.#answered(result, "終わり方");
 		const text = result.stdout.toString("utf8");
 		const newline = text.indexOf("\n");
 		const verdict = newline === -1 ? text : text.slice(0, newline);
@@ -838,14 +849,14 @@ export class HostLink {
 		if (verdict === "missing") {
 			throw new HostLinkFailure(
 				"state_missing",
-				`there is no host state at ${this.#directory}${this.#runtime.where}`,
+				`ホストの状態 (${machinePrefix(this.#runtime.where)}${this.#directory}) がありません`,
 				undefined,
 			);
 		}
 		if (verdict === "running") {
 			throw new HostLinkFailure(
 				"host_running",
-				`the Agent host in ${this.#directory}${this.#runtime.where} is still running, so it has no ending yet`,
+				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) はまだ動いているため、終わり方はまだありません`,
 				undefined,
 			);
 		}
@@ -857,7 +868,7 @@ export class HostLink {
 		}
 		throw new HostLinkFailure(
 			"unreadable",
-			`the Agent host in ${this.#directory}${this.#runtime.where} wrote an ending DevHub cannot read: ${JSON.stringify(verdict)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) が DevHub の読めない終わり方を書きました: ${JSON.stringify(verdict)}`,
 			undefined,
 		);
 	}
@@ -867,17 +878,17 @@ export class HostLink {
 		const result = await this.#read(
 			'exec tail -c "+$2" -- "$1/out"',
 			[String(offset + 1)],
-			limits("the journal", posix.join(this.#directory, "out")),
-			"read the end of the journal of",
+			limits("ジャーナル", posix.join(this.#directory, "out")),
+			"ジャーナルの末尾の読み取り",
 		);
-		this.#answered(result, "the journal");
+		this.#answered(result, "ジャーナル");
 		return result.stdout;
 	}
 
 	/**
 	 * Run one of the host's small scripts outside the input pipe: a read of its
 	 * files, or DevHub's own record (`markIdle`, a write, `code`). `doing` is
-	 * what for, as a failure says it ("read the input log of").
+	 * what for, as a failure says it ("入力ログの読み取り").
 	 */
 	#read(
 		script: string,
@@ -901,7 +912,7 @@ export class HostLink {
 				limits: bounds,
 			},
 			code,
-			`DevHub could not ${doing} the Agent host in ${this.#directory}${this.#runtime.where}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) で${doing}ができませんでした`,
 		);
 	}
 
@@ -923,7 +934,7 @@ export class HostLink {
 		if (result.code === 0) return;
 		throw new HostLinkFailure(
 			"unreadable",
-			`DevHub could not read ${what} of the Agent host in ${this.#directory}${this.#runtime.where}: ${lastLine(result.stderr)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) の${what}を読めませんでした: ${lastLine(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -935,7 +946,7 @@ export class HostLink {
 	#streamLost(failure: unknown, offset: number): HostLinkFailure {
 		return new HostLinkFailure(
 			machineFailure(failure) === "sign_in" ? "sign_in_failed" : "stream_lost",
-			`DevHub lost the journal of the Agent host in ${this.#directory}${this.#runtime.where}: ${describe(failure)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) のジャーナルを見失いました: ${describe(failure)}`,
 			offset,
 			{ cause: failure },
 		);
@@ -954,13 +965,13 @@ export class HostLink {
 			case STREAM_EXIT.truncated:
 				return new HostLinkFailure(
 					"journal_truncated",
-					`${said}${this.#runtime.where}`,
+					`${said}${machineNote(this.#runtime.where)}`,
 					offset,
 				);
 			case STREAM_EXIT.notStarted:
 				return new HostLinkFailure(
 					"host_not_started",
-					`${said}${this.#runtime.where}`,
+					`${said}${machineNote(this.#runtime.where)}`,
 					offset,
 				);
 			case STREAM_EXIT.stateMissing:
@@ -973,7 +984,7 @@ export class HostLink {
 				const last = lastLine(stderr);
 				return new HostLinkFailure(
 					"stream_lost",
-					`the journal of the Agent host in ${this.#directory}${this.#runtime.where} stopped (${code === null ? `signal ${String(signal)}` : `exit ${String(code)}`})${last.length === 0 ? "" : `: ${last}`}`,
+					`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) のジャーナルが止まりました (${code === null ? `signal ${String(signal)}` : `exit ${String(code)}`})${last.length === 0 ? "" : `: ${last}`}`,
 					offset,
 				);
 			}

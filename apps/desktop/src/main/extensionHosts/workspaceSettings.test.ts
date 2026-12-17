@@ -31,6 +31,7 @@ import {
 	settingsProblemText,
 	type SettingsProblem,
 } from "../../model/settingsProblems.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { settingsProgram } from "../../extensionHost/lsp/interpreters.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { localRuntime } from "../runtime/registry.js";
@@ -97,7 +98,7 @@ describe("the settings tree", () => {
 			b: [1, 2],
 		});
 		expect(() => parseJsonc('{\n"a": 1\n"b": 2}')).toThrow(
-			/not JSON with comments \(line 3\)/u,
+			/コメント付きの JSON として読めません \(3 行目\)/u,
 		);
 	});
 
@@ -130,14 +131,16 @@ describe("the settings tree", () => {
 		);
 		expect(settingsSection(tree, "nope.x")).toBeNull();
 		expect(problems.map(settingsProblemText)).toEqual([
-			".vscode/settings.json: [python] is a language override, which DevHub does not read",
+			".vscode/settings.json: [python] は言語ごとの上書きです。DevHub は読み込みません",
 		]);
 		expect(problems[0]?.kind).toBe("unhonoured");
 		expect(mergeSettings({ a: [1, 2] }, { a: [3] })).toEqual({ a: [3] });
 		expect(settingsTree({ "a.b": 1, a: { c: 2 } }, [], VSCODE_LAYER)).toEqual({
 			a: { b: 1, c: 2 },
 		});
-		expect(() => parseJsonc("{ nope")).toThrow(/not JSON with comments/u);
+		expect(() => parseJsonc("{ nope")).toThrow(
+			/コメント付きの JSON として読めません/u,
+		);
 	});
 
 	it("layers editor-settings.toml under .vscode under .devhub", () => {
@@ -164,7 +167,7 @@ describe("the settings tree", () => {
 			python: { analysis: { typeCheckingMode: "strict" } },
 		});
 		expect(problems.map(settingsProblemText)).toEqual([
-			".devhub/editor-settings.toml: [go] is a language override, which DevHub does not read",
+			".devhub/editor-settings.toml: [go] は言語ごとの上書きです。DevHub は読み込みません",
 		]);
 	});
 
@@ -210,9 +213,9 @@ describe("the settings tree", () => {
 			},
 		});
 		expect(problems.map(settingsProblemText)).toEqual([
-			"editor-settings.toml: language.go.gopls.staticcheck names no setting that takes a language (an extension's setting declaring the language scope); it is left out",
-			'editor-settings.toml: language.markdown.copilot.enabled: "no" is not true or false; it is left out',
-			".devhub/editor-settings.toml: \"language.go.copilot.proxy\" is set only in editor-settings.toml, or in a Workspace's own files when its folder is trusted (Settings ▸ Trust), since with it a repository chooses what runs or where it connects; this Workspace's folder is not trusted, so it is left out",
+			"editor-settings.toml: language.go.gopls.staticcheck は、言語ごとに設定できる設定 (拡張機能が言語スコープを宣言した設定) ではありません。使いません",
+			'editor-settings.toml: language.markdown.copilot.enabled: "no" は true か false ではありません (使いません)',
+			`.devhub/editor-settings.toml: "language.go.copilot.proxy" を使うと、リポジトリが何を実行するか、どこに接続するかを決められます。そのため editor-settings.toml か、フォルダを信頼したワークスペースのファイル（${settingsPath("信頼")}）でだけ設定できます。このワークスペースのフォルダは信頼されていません。そのため使いません`,
 		]);
 	});
 
@@ -252,8 +255,8 @@ describe("the settings tree", () => {
 			deno: { suggest: { imports: { hosts: { "https://deno.land": true } } } },
 		});
 		expect(problems.map(settingsProblemText)).toEqual([
-			'editor-settings.toml: "rust-analyzer.check.command" is one TOML key with a dot in it, which names no setting; it is left out (as a path it is rust-analyzer.check.command = …, or a table)',
-			'editor-settings.toml: "https://x.y" is one TOML key with a dot in it, which names no setting; it is left out (as a path it is "https://x"."y" = …, or a table)',
+			'editor-settings.toml: "rust-analyzer.check.command" はドットを含む 1 つの TOML キーで、どの設定も指しません。使いません (階層として書くなら rust-analyzer.check.command = … か、テーブルにしてください)',
+			'editor-settings.toml: "https://x.y" はドットを含む 1 つの TOML キーで、どの設定も指しません。使いません (階層として書くなら "https://x"."y" = … か、テーブルにしてください)',
 		]);
 	});
 
@@ -273,7 +276,7 @@ describe("the settings tree", () => {
 		expect(() =>
 			settingsFileKind("/w/.devhub/settings.toml", undefined, "settings.toml"),
 		).toThrow(
-			"/w/.devhub/settings.toml: not read: it is the old name of .devhub/editor-settings.toml; rename it to that",
+			"/w/.devhub/settings.toml: 読み込みません。.devhub/editor-settings.toml の古い名前です。その名前に変えてください",
 		);
 		expect(kind("/tmp/draft.toml", ".devhub/editor-settings.toml")).toBe(
 			".devhub/editor-settings.toml",
@@ -285,7 +288,7 @@ describe("the settings tree", () => {
 			"/tmp/draft.toml",
 		])
 			expect(() => settingsFileKind(path, undefined, "settings.toml")).toThrow(
-				/say which it is with --as/u,
+				/どれにあたるかを --as で指定してください/u,
 			);
 		expect(() =>
 			settingsFileKind(
@@ -293,9 +296,9 @@ describe("the settings tree", () => {
 				undefined,
 				"settings.toml",
 			),
-		).toThrow(/not an absolute path/u);
+		).toThrow(/絶対パスではありません/u);
 		expect(() => settingsFileKind("/tmp/x", "y.toml", "settings.toml")).toThrow(
-			/--as takes/u,
+			/--as に指定できるのは/u,
 		);
 		expect(
 			layerFileProblems(fileLayer(".vscode/settings.json"), "[1]", {
@@ -307,7 +310,7 @@ describe("the settings tree", () => {
 			{
 				file: ".vscode/settings.json",
 				kind: "unread",
-				message: "not read: it is not an object",
+				message: "読み込みません: 中身がテーブルではありません",
 			},
 		]);
 	});
@@ -328,18 +331,15 @@ describe("the settings tree", () => {
 			),
 		).toEqual({ c: { d: 4, e: 5 } });
 		expect(problems.map((one) => [one.kind, one.message])).toEqual([
+			["key", '"a..b" には空の部分があり、どの設定も指しません。使いません'],
+			["key", '"" には空の部分があり、どの設定も指しません。使いません'],
 			[
 				"key",
-				'"a..b" has an empty part, so it names no setting; it is left out',
-			],
-			["key", '"" has an empty part, so it names no setting; it is left out'],
-			[
-				"key",
-				'"__proto__.y" has a part __proto__, which DevHub does not take as a setting\'s name; it is left out',
+				'"__proto__.y" は __proto__ という部分を含みます。DevHub はこれを設定の名前として扱わないため、使いません',
 			],
 			[
 				"key",
-				"c.d is given more than once (a dotted key and a table both reach it); the later one is taken",
+				"c.d が 2 回以上指定されています (ドット付きのキーとテーブルの両方)。後のほうを使います",
 			],
 		]);
 		const toml: SettingsProblem[] = [];
@@ -349,8 +349,8 @@ describe("the settings tree", () => {
 			fileLayer(".devhub/editor-settings.toml"),
 		);
 		expect(toml.map((one) => [one.kind, one.message])).toEqual([
-			["key", "[go] is a language override, which DevHub does not read"],
-			["key", '"" has an empty part, so it names no setting; it is left out'],
+			["key", "[go] は言語ごとの上書きです。DevHub は読み込みません"],
+			["key", '"" には空の部分があり、どの設定も指しません。使いません'],
 		]);
 		// Objects reaching one path are not given twice: they merge.
 		const merged: SettingsProblem[] = [];
@@ -426,10 +426,10 @@ describe("a Workspace's settings on its machine", () => {
 		expect(asked).toEqual([trustedFolder, otherFolder]);
 		expect(problems.map(settingsProblemText)).toEqual([
 			expect.stringMatching(
-				/^\.devhub\/editor-settings\.toml: .*counts as empty until it reads$/u,
+				/^\.devhub\/editor-settings\.toml: .*読めるまでは空として扱います$/u,
 			),
 			expect.stringMatching(
-				/^\.vscode\/settings\.json: "ruff\.path" is set only in .*not trusted/u,
+				/^\.vscode\/settings\.json: "ruff\.path" を使うと.*信頼されていません/u,
 			),
 		]);
 		expect(log).toContainEqual(
@@ -437,7 +437,7 @@ describe("a Workspace's settings on its machine", () => {
 		);
 		// A write is held to the folder written to.
 		await expect(store.set("w1", "ruff.path", ["./x"])).rejects.toThrow(
-			/ruff\.path was not written/u,
+			/ruff\.path を .* に書き込みませんでした/u,
 		);
 	});
 
@@ -488,16 +488,16 @@ describe("a Workspace's settings on its machine", () => {
 		for (const [line, where] of [
 			[
 				'python.defaultInterpreterPath = ".venv/bin/python"',
-				"the Workspace's folder",
+				"ワークスペースのフォルダ ",
 			],
 			[
 				'ruff.interpreter = ["${workspaceFolder}/.venv/bin/python"]',
-				"the Workspace's folder",
+				"ワークスペースのフォルダ ",
 			],
-			[`ruff.path = ["${join(outside, "into")}"]`, "the Workspace's folder"],
-			['ruff.path = ["sub/../main.py"]', "the Workspace's folder"],
+			[`ruff.path = ["${join(outside, "into")}"]`, "ワークスペースのフォルダ "],
+			['ruff.path = ["sub/../main.py"]', "ワークスペースのフォルダ "],
 			// Beside the Workspace, in its repository: not trusted either.
-			['ruff.path = ["../tools/ruff"]', `the repository at ${mono}`],
+			['ruff.path = ["../tools/ruff"]', `リポジトリ ${mono} の中に`],
 		] as const) {
 			const { settings, problems } = await taken(line);
 			expect(settings, line).toEqual({});
@@ -505,7 +505,7 @@ describe("a Workspace's settings on its machine", () => {
 				{
 					file: "editor-settings.toml",
 					kind: "program",
-					message: expect.stringContaining(`it is in ${where}`) as string,
+					message: expect.stringContaining(where) as string,
 				},
 			]);
 			// Said for this Workspace, not as the person's file's.
@@ -513,7 +513,7 @@ describe("a Workspace's settings on its machine", () => {
 				"w1",
 				[
 					expect.stringContaining(
-						"a program a repository holds would run",
+						"リポジトリにあるプログラムが実行されてしまうため",
 					) as string,
 				],
 			]);
@@ -541,7 +541,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said.filter(([scope]) => scope === undefined)).toEqual([]);
 		expect(log).toContainEqual(
 			expect.stringMatching(
-				/^the settings: editor-settings\.toml: "ruff\.path" names "bin\/ruff", and the servers of every Workspace have no folder/u,
+				/^the settings: editor-settings\.toml: "ruff\.path" は "bin\/ruff" を指していますが、すべてのワークスペースに共通のサーバーには、そのプログラムを置くフォルダがありません/u,
 			),
 		);
 		await rm(base, { recursive: true, force: true });
@@ -595,7 +595,7 @@ describe("a Workspace's settings on its machine", () => {
 				Promise.resolve(
 					targets.map((target) =>
 						!trusted && target.startsWith(`${folder}/`)
-							? `it is in the Workspace's folder ${folder}, which is not trusted`
+							? `ワークスペースのフォルダ ${folder} の中にあり、そのフォルダは信頼されていません`
 							: undefined,
 					),
 				),
@@ -702,7 +702,7 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		expect(asked).toBe(3);
 		expect(said[0]?.[1]).toContain(
-			"the trust: which folders are trusted changed each time they were read (3 times), so the settings are read as untrusted, with no program named",
+			"信頼: 読むたびに、信頼するフォルダが変わりました (3 回)。そのため設定は信頼されていないものとして読み、プログラムは指定しません",
 		);
 		// The reads that follow the last change tell what it is.
 		await expect
@@ -739,9 +739,9 @@ describe("a Workspace's settings on its machine", () => {
 		const { settings, problems } = await store.state("w1");
 		expect(settings).toEqual({ gopls: { staticcheck: true } });
 		expect(problems.map(settingsProblemText)).toEqual([
-			"the installed extensions: what the installed extensions declare of the settings could not be read, so what was last read stands: lock.json is not JSON",
+			"インストールされた拡張機能: 宣言する設定を読めませんでした。前回読んだ内容を使います: lock.json is not JSON",
 			expect.stringMatching(
-				/^\.vscode\/settings\.json: "gopls\.env" is set only in/u,
+				/^\.vscode\/settings\.json: "gopls\.env" を使うと/u,
 			),
 		]);
 		// Said once, as the person's; a read again says nothing new.
@@ -750,7 +750,7 @@ describe("a Workspace's settings on its machine", () => {
 			[
 				undefined,
 				[
-					"the installed extensions: what the installed extensions declare of the settings could not be read, so what was last read stands: lock.json is not JSON",
+					"インストールされた拡張機能: 宣言する設定を読めませんでした。前回読んだ内容を使います: lock.json is not JSON",
 				],
 			],
 		]);
@@ -785,11 +785,11 @@ describe("a Workspace's settings on its machine", () => {
 
 	it("writes no part __proto__, and says so", () => {
 		expect(() => withSetting({}, "a.__proto__", 1)).toThrow(
-			/a\.__proto__ has a part __proto__/u,
+			/a\.__proto__ は __proto__ という部分を含みます/u,
 		);
 		expect(() =>
 			tomlValue(JSON.parse('{"__proto__": {"x": 1}}') as never, "a"),
-		).toThrow(/a\.__proto__ is not a setting's name/u);
+		).toThrow(/a\.__proto__ は設定の名前ではない/u);
 	});
 
 	it("reads both files, writes .devhub/editor-settings.toml in place, and tells the listeners", async () => {
@@ -813,7 +813,7 @@ describe("a Workspace's settings on its machine", () => {
 			"basic",
 		);
 		expect(log).toEqual([
-			`the settings of w1 (${folder}): .vscode/settings.json: [python] is a language override, which DevHub does not read`,
+			`the settings of w1 (${folder}): .vscode/settings.json: [python] は言語ごとの上書きです。DevHub は読み込みません`,
 		]);
 		// The first write makes the directory and the file.
 		const after = await store.set(
@@ -843,7 +843,9 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		await store.set("w1", "ruff.lint.select", undefined);
 		expect(await store.get("w1", "ruff.lint")).toBeNull();
-		await expect(store.set("w1", "x", null)).rejects.toThrow(/TOML has none/u);
+		await expect(store.set("w1", "x", null)).rejects.toThrow(
+			/TOML には null がありません/u,
+		);
 		// .vscode/settings.json is never written.
 		expect(
 			await readFile(join(folder, ".vscode", "settings.json"), "utf8"),
@@ -904,17 +906,19 @@ describe("a Workspace's settings on its machine", () => {
 		await store.checkUser();
 		expect(told).toHaveLength(1);
 		expect(log.at(-1)).toMatch(
-			/the settings of w1 \(.*\): editor-settings\.toml: not read: .*; what it last gave stays in effect until it reads$/u,
+			/the settings of w1 \(.*\): editor-settings\.toml: 読み込みません: .*。読めるまでは、前回読んだ内容を使います$/u,
 		);
 		expect(said).toHaveLength(1);
 		expect(said[0]?.[0]).toBeNull();
-		expect(said[0]?.[1][0]).toMatch(/^editor-settings\.toml: not read: /u);
+		expect(said[0]?.[1][0]).toMatch(
+			/^editor-settings\.toml: 読み込みません: /u,
+		);
 		const state = await store.state("w1");
 		expect(state.settings).toEqual({
 			gopls: { usePlaceholders: false, staticcheck: false },
 		});
 		expect(settingsProblemText(state.problems[0]!)).toMatch(
-			/^editor-settings\.toml: not read: /u,
+			/^editor-settings\.toml: 読み込みません: /u,
 		);
 		// Read again, still broken: not said again.
 		expect(said).toHaveLength(1);
@@ -958,7 +962,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said[0]?.[0]).toBe("w1");
 		expect(said[0]?.[1]).toHaveLength(1);
 		expect(said[0]?.[1][0]).toMatch(
-			/^\.devhub\/editor-settings\.toml: not read: .*; what it last gave stays in effect until it reads$/u,
+			/^\.devhub\/editor-settings\.toml: 読み込みません: .*。読めるまでは、前回読んだ内容を使います$/u,
 		);
 		// Mended: taken down; broken again: said again.
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = 3\n");
@@ -972,13 +976,13 @@ describe("a Workspace's settings on its machine", () => {
 		expect(await store.read("w1")).toEqual({ a: 3, b: 2 });
 		expect(said.at(-1)?.[1]).toContainEqual(
 			expect.stringMatching(
-				/^\.vscode\/settings\.json: not read: it is not JSON with comments.*; what it last gave stays in effect until it reads$/u,
+				/^\.vscode\/settings\.json: 読み込みません: コメント付きの JSON として読めません.*。読めるまでは、前回読んだ内容を使います$/u,
 			),
 		);
 		await writeFile(join(folder, ".vscode", "settings.json"), "[1]");
 		expect(await store.read("w1")).toEqual({ a: 3, b: 2 });
 		expect(said.at(-1)?.[1]).toContainEqual(
-			".vscode/settings.json: not read: it is not an object; what it last gave stays in effect until it reads",
+			".vscode/settings.json: 読み込みません: 中身がテーブルではありません。読めるまでは、前回読んだ内容を使います",
 		);
 		// Gone: nothing stands for it.
 		await rm(join(folder, ".vscode", "settings.json"));
@@ -1027,13 +1031,13 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said.at(-1)).toEqual([
 			"w1",
 			[
-				".devhub/editor-settings.toml: could not be read on m1: connection reset; what it last gave stays in effect until it reads",
+				".devhub/editor-settings.toml: 読めませんでした (m1): connection reset。読めるまでは、前回読んだ内容を使います",
 			],
 		]);
 		failing = "place";
 		expect(await store.read("w1")).toEqual({ a: 1 });
 		expect(said.at(-1)?.[1]).toContain(
-			".devhub/editor-settings.toml: could not be read: its folder could not be found: the machine is not answering; what it last gave stays in effect until it reads",
+			".devhub/editor-settings.toml: 読めませんでした: フォルダが見つかりませんでした: the machine is not answering。読めるまでは、前回読んだ内容を使います",
 		);
 		failing = undefined;
 		expect(await store.read("w1")).toEqual({ a: 1 });
@@ -1105,8 +1109,8 @@ describe("a Workspace's settings on its machine", () => {
 		store.keepOnly([]);
 		expect(said.at(-1)).toEqual(["w1", []]);
 		open = false;
-		await expect(store.read("w1")).rejects.toThrow(/no longer open/u);
-		await expect(store.set("w1", "a", 2)).rejects.toThrow(/no longer open/u);
+		await expect(store.read("w1")).rejects.toThrow(/もう開いてい/u);
+		await expect(store.set("w1", "a", 2)).rejects.toThrow(/もう開いてい/u);
 	});
 
 	it("says a file left at a layer's old name, and does not read it", async () => {
@@ -1132,7 +1136,7 @@ describe("a Workspace's settings on its machine", () => {
 			[
 				"w1",
 				[
-					".devhub/settings.toml: not read: it is the old name of .devhub/editor-settings.toml; rename it to that",
+					".devhub/settings.toml: 読み込みません。.devhub/editor-settings.toml の古い名前です。その名前に変えてください",
 				],
 			],
 		]);
@@ -1159,7 +1163,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(
 			await store.programsCovered("w1", ["/workspaces/w/ruff"], "toolchain"),
 		).toEqual([
-			"where it is cannot be told: w1's servers run in a container, and no container is known for it",
+			"場所を判断できません（w1 のサーバーはコンテナで動きますが、そのコンテナがわかりません）",
 		]);
 		expect(asked).toEqual([]);
 	});
@@ -1183,7 +1187,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(settings).toEqual({});
 		expect(problems.map(settingsProblemText)).toEqual([
 			expect.stringMatching(
-				/^\.vscode\/settings\.json: "ruff\.path" .*whether this Workspace's folder is trusted could not be told \(git did not answer\), so it is left out$/u,
+				/^\.vscode\/settings\.json: "ruff\.path" .*このワークスペースのフォルダを信頼しているか判断できませんでした（git did not answer）。そのため使いません$/u,
 			),
 		]);
 		await expect(store.set("w1", "ruff.path", ["./x"])).rejects.toThrow(
@@ -1211,7 +1215,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said).toHaveLength(1);
 		expect(said[0]?.[0]).toBeNull();
 		expect(said[0]?.[1][0]).toMatch(
-			/^editor-settings\.toml: not read: .*; it counts as empty until it reads$/u,
+			/^editor-settings\.toml: 読み込みません: .*。読めるまでは空として扱います$/u,
 		);
 		await store.checkUser();
 		expect(said).toHaveLength(1);
@@ -1285,17 +1289,17 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said[0]?.[0]).toBe("w1");
 		expect(said[0]?.[1]).toEqual([
 			expect.stringMatching(
-				/^\.vscode\/settings\.json: "ruff\.path" is set only in editor-settings\.toml, .*not trusted, so it is left out$/u,
+				/^\.vscode\/settings\.json: "ruff\.path" を使うと.*editor-settings\.toml か.*信頼されていません。そのため使いません$/u,
 			),
 			expect.stringMatching(
-				/^\.devhub\/editor-settings\.toml: "python\.defaultInterpreterPath" is set only in editor-settings\.toml, /u,
+				/^\.devhub\/editor-settings\.toml: "python\.defaultInterpreterPath" を使うと.*editor-settings\.toml か/u,
 			),
 		]);
 		await expect(store.set("w1", "ruff", { path: ["./x"] })).rejects.toThrow(
-			/^ruff was not written to \.devhub\/editor-settings\.toml: "ruff\.path" is set only in editor-settings\.toml/u,
+			/^ruff を \.devhub\/editor-settings\.toml に書き込みませんでした: "ruff\.path" を使うと/u,
 		);
 		await expect(store.set("w1", "ruff.path", ["./x"])).rejects.toThrow(
-			/not trusted/u,
+			/信頼されていません/u,
 		);
 		// Removing one is not setting it.
 		await store.set("w1", "python.defaultInterpreterPath", undefined);
@@ -1372,10 +1376,10 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		expect(said.at(-1)).toEqual([
 			expect.stringMatching(
-				/^\.devhub\/editor-settings\.toml: "copilot\.proxy" is set only in editor-settings\.toml, /u,
+				/^\.devhub\/editor-settings\.toml: "copilot\.proxy" を使うと.*editor-settings\.toml か/u,
 			),
 			expect.stringMatching(
-				/^\.devhub\/editor-settings\.toml: docker\.interval: 1\.5 is not a whole number; it is left out$/u,
+				/^\.devhub\/editor-settings\.toml: docker\.interval: 1\.5 は整数ではありません \(使いません\)$/u,
 			),
 		]);
 		// What the extensions declare unreadable now: what was last read
@@ -1388,7 +1392,7 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		expect(logged).toContainEqual(
 			expect.stringMatching(
-				/the installed extensions: what the installed extensions declare of the settings could not be read, so what was last read stands: .*the lock is not JSON/u,
+				/インストールされた拡張機能: 宣言する設定を読めませんでした。前回読んだ内容を使います: .*the lock is not JSON/u,
 			),
 		);
 	});

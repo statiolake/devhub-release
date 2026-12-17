@@ -993,7 +993,12 @@ function Question({
           </>
         ) : (
           <>
-            <b>{prompt.url}</b> を DevHub の外で開きますか？
+            このリンクを DevHub の外で開きますか？
+            {/* However long the link: wrapped anywhere, a few lines at most
+                and the rest scrolled to, never wider than the question. */}
+            <span className="browser-question-url" title={prompt.url}>
+              {prompt.url}
+            </span>
           </>
         )}
       </div>

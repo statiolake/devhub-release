@@ -46,14 +46,12 @@ export function turnReadable(agent: {
   return agent.presentation === "gui";
 }
 
-/** Why a terminal agent is refused the orchestrator, for `what` (a sentence's subject). */
+/**
+ * Why a terminal agent is refused the orchestrator, for `what` (what was
+ * refused, a noun phrase): said the same by the CLI and DevHub's own UI.
+ */
 export function terminalRefusal(what: string): string {
-  return `${what}: a terminal (TUI) agent is never the orchestrator's — DevHub cannot read what its turns did, so it could neither tell when it works nor what became of the words it is given. Start it, or continue its session, as a GUI agent (--gui) instead; a new GUI agent does not carry over the terminal's conversation.`;
-}
-
-/** `terminalRefusal`'s words for DevHub's own UI (in Japanese, as the UI is). */
-export function terminalRefusalInUi(what: string): string {
-  return `${what}はできません: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに GUI エージェント (--gui) として開始するか、セッションを続けてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、このセッションを GUI で続けるか、GUI のあるプロファイル (custom 以外) で新しいエージェントを始めてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
 }
 
 /**
@@ -144,12 +142,12 @@ export function wordsAfterTold(
   return undefined;
 }
 
-/** What words told an agent are found by (`wordsAfterTold`): their first line, not DevHub's prefix. */
+/** What words told an agent are found by (`wordsAfterTold`): their first line. */
 export function toldLine(told: string): string {
   return (
     told
       .split("\n")
-      .map((one) => one.replace(/^システム通知: /u, "").trim())
+      .map((one) => one.trim())
       .find((one) => one !== "") ?? ""
   );
 }

@@ -130,6 +130,7 @@ import {
 	noticeDetail,
 	type NoticeWords,
 } from "../../../../model/noticeWords.js";
+import { CODEX_MODES } from "../../../../model/cliDefaults.js";
 
 /** The agent, as the transcript's sentences name it. */
 const AGENT = "Codex";
@@ -251,35 +252,29 @@ interface Mode {
 	readonly sandboxPolicy: SandboxPolicy;
 }
 
-const MODES: readonly Mode[] = [
-	{
-		id: "read-only",
-		label: "読み取り専用",
-		approvalPolicy: "on-request",
-		approvalsReviewer: "user",
-		sandboxPolicy: { type: "readOnly", networkAccess: false },
+/** The sandbox policy of each of Codex's sandbox modes, as `turn/start` takes it. */
+const SANDBOX_POLICIES: Readonly<
+	Record<(typeof CODEX_MODES)[number]["sandbox"], SandboxPolicy>
+> = {
+	"read-only": { type: "readOnly", networkAccess: false },
+	"workspace-write": {
+		type: "workspaceWrite",
+		writableRoots: [],
+		networkAccess: false,
+		excludeTmpdirEnvVar: false,
+		excludeSlashTmp: false,
 	},
-	{
-		id: "auto",
-		label: "自動",
-		approvalPolicy: "on-request",
-		approvalsReviewer: "auto_review",
-		sandboxPolicy: {
-			type: "workspaceWrite",
-			writableRoots: [],
-			networkAccess: false,
-			excludeTmpdirEnvVar: false,
-			excludeSlashTmp: false,
-		},
-	},
-	{
-		id: "full-access",
-		label: "Full Access",
-		approvalPolicy: "never",
-		approvalsReviewer: "user",
-		sandboxPolicy: { type: "dangerFullAccess" },
-	},
-];
+	"danger-full-access": { type: "dangerFullAccess" },
+};
+
+/** `CODEX_MODES`, as `turn/start` sets them: Auto's approvals go to the reviewer. */
+const MODES: readonly Mode[] = CODEX_MODES.map((mode) => ({
+	id: mode.id,
+	label: mode.label,
+	approvalPolicy: mode.approvalPolicy,
+	approvalsReviewer: mode.id === "auto" ? "auto_review" : "user",
+	sandboxPolicy: SANDBOX_POLICIES[mode.sandbox],
+}));
 
 /** The preset a thread's policy pair is, if it is one; a hand-written config may be none. */
 function modeOf(
@@ -396,7 +391,7 @@ const CLIENT_METHODS: readonly ClientMethod[] = [
 const HELD_LIMIT = 1000;
 
 const SUBAGENT_TURN_UNKNOWN =
-	"Codex has not yet said which turn this subagent is running, so there is nothing to interrupt.";
+	"このサブエージェントがどのターンを実行中か Codex がまだ伝えていないため、中断する対象がありません。";
 
 /** JSON-RPC's own "method not found". */
 const METHOD_NOT_FOUND = -32601;
@@ -474,15 +469,15 @@ interface Tokens {
 }
 
 const COLLAB_TITLES: Readonly<Record<string, string>> = {
-	spawnAgent: "Start a subagent",
-	sendInput: "Message a subagent",
-	resumeAgent: "Resume a subagent",
-	wait: "Wait for subagents",
-	closeAgent: "Close a subagent",
-	sendMessage: "Message a subagent",
-	followupTask: "Give a subagent a follow-up task",
-	interruptAgent: "Interrupt a subagent",
-	listAgents: "List subagents",
+	spawnAgent: "サブエージェントを始める",
+	sendInput: "サブエージェントにメッセージを送る",
+	resumeAgent: "サブエージェントを再開する",
+	wait: "サブエージェントを待つ",
+	closeAgent: "サブエージェントを閉じる",
+	sendMessage: "サブエージェントにメッセージを送る",
+	followupTask: "サブエージェントに続きのタスクを渡す",
+	interruptAgent: "サブエージェントを中断する",
+	listAgents: "サブエージェントの一覧",
 };
 
 function rpcKey(id: RpcId): string {
@@ -496,7 +491,7 @@ function firstLine(text: string): string {
 
 /** How to sign Codex in again, in its documented command. */
 const CODEX_SIGN_IN =
-	"Sign in with `codex login` in a terminal on this Agent's machine, then try again.";
+	"このエージェントのマシンのターミナルで `codex login` を実行してサインインし、もう一度試してください。";
 
 /**
  * The line the host puts in the journal between the server a `/resume`
@@ -1572,7 +1567,7 @@ export class CodexAdapter implements ProtocolAdapter {
 						phase: "broken",
 						failure: {
 							code: "not_signed_in",
-							detail: `${this.codexName} is not signed in. ${CODEX_SIGN_IN}`,
+							detail: `${this.codexName} はサインインしていません。${CODEX_SIGN_IN}`,
 						},
 					});
 				}
@@ -1732,11 +1727,11 @@ export class CodexAdapter implements ProtocolAdapter {
 			// Said in the MCP panel, where the request was made.
 			case "mcpServerStatus/list":
 				this.server.mcpPages = [];
-				this.mcpFailure = `Listing the MCP servers failed: ${message}`;
+				this.mcpFailure = `MCP サーバーの一覧に失敗しました: ${message}`;
 				return;
 			case "config/mcpServer/reload":
 				this.server.reloads.delete(rpcKey(id!));
-				this.mcpFailure = `Reconnecting the MCP servers failed: ${message}`;
+				this.mcpFailure = `MCP サーバーの再接続に失敗しました: ${message}`;
 				return;
 			case "thread/revert":
 				this.server.reverts.delete(rpcKey(id!));
@@ -1955,10 +1950,10 @@ export class CodexAdapter implements ProtocolAdapter {
 				: undefined;
 		const unchangeable =
 			listing.state === "failed"
-				? `${this.codexName} could not list its models: ${listing.why}`
+				? `${this.codexName} はモデルを一覧できませんでした: ${listing.why}`
 				: own === undefined
 					? undefined
-					: `${this.codexName}'s model list does not name ${own}, so its reasoning efforts are not known here`;
+					: `${this.codexName} のモデル一覧に ${own} がないため、その推論の強さはここでは分かりません`;
 		const efforts = listed?.efforts ?? [];
 		return {
 			...EMPTY_SESSION,
@@ -2015,28 +2010,28 @@ export class CodexAdapter implements ProtocolAdapter {
 				{
 					trigger: "/",
 					name: "model",
-					description: "Choose the model",
+					description: "モデルを選ぶ",
 					argumentHint: undefined,
 					route: "model",
 				},
 				{
 					trigger: "/",
 					name: "effort",
-					description: "Choose the reasoning effort",
+					description: "推論の強さを選ぶ",
 					argumentHint: undefined,
 					route: "effort",
 				},
 				{
 					trigger: "/",
 					name: "approvals",
-					description: "Choose what Codex may do without asking",
+					description: "Codex が確認なしでできることを選ぶ",
 					argumentHint: undefined,
 					route: "mode",
 				},
 				{
 					trigger: "/",
 					name: "resume",
-					description: "Go on with an earlier thread in this Workspace",
+					description: "このワークスペースの以前のスレッドを続ける",
 					argumentHint: undefined,
 					route: "resume",
 				},
@@ -2044,14 +2039,14 @@ export class CodexAdapter implements ProtocolAdapter {
 					trigger: "/",
 					name: "restart",
 					description:
-						"Restart the session: start Codex again, reconnecting its MCP servers",
+						"セッションを再起動する: Codex を始め直し、MCP サーバーにつなぎ直す",
 					argumentHint: undefined,
 					route: "restart",
 				},
 				{
 					trigger: "/",
 					name: "mcp",
-					description: "MCP servers: how each stands, reconnect, sign in",
+					description: "MCP サーバー: 状態の確認、再接続、サインイン",
 					argumentHint: undefined,
 					route: "mcp",
 				},
@@ -2301,7 +2296,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				phase: "broken",
 				failure: {
 					code: "not_signed_in",
-					detail: `${turn.error === null ? "" : `${this.codexName} said: “${turn.error}”. `}${CODEX_SIGN_IN}`,
+					detail: `${turn.error === null ? "" : `${this.codexName} の応答: “${turn.error}”。`}${CODEX_SIGN_IN}`,
 				},
 			});
 		}
@@ -2681,7 +2676,7 @@ export class CodexAdapter implements ProtocolAdapter {
 						id,
 						parent,
 						"imageView",
-						`View image: ${item.path}`,
+						`画像を見る: ${item.path}`,
 						{ path: item.path },
 						streaming ? "running" : "succeeded",
 						// A file on the Agent's machine, which the page names
@@ -2706,8 +2701,8 @@ export class CodexAdapter implements ProtocolAdapter {
 						parent,
 						"imageGeneration",
 						item.revisedPrompt === null
-							? "Generate an image"
-							: `Generate an image: ${firstLine(item.revisedPrompt)}`,
+							? "画像を生成"
+							: `画像を生成: ${firstLine(item.revisedPrompt)}`,
 						{ revisedPrompt: item.revisedPrompt },
 						imageGenerationStatus(item, streaming),
 						imageGenerationOutput(item),
@@ -3304,7 +3299,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		request.networkAmendments.forEach((amendment, index) => {
 			choices.push({
 				id: `network:${index}`,
-				label: `Always ${amendment.action} network access to ${amendment.host}`,
+				label: `${amendment.host} へのネットワークアクセスを常に${amendment.action === "allow" ? "許可" : "拒否"}`,
 				tone: amendment.action === "allow" ? "allow" : "deny",
 				takesText: false,
 				result: decide({
@@ -4142,8 +4137,8 @@ function imageGenerationOutput(
 				kind: "text",
 				text:
 					item.failure === "usageLimitExceeded"
-						? "Image generation reached its usage limit."
-						: `Image generation failed (${item.failure}).`,
+						? "画像生成が使用上限に達しました。"
+						: `画像生成に失敗しました (${item.failure})。`,
 			},
 		];
 	}

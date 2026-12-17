@@ -58,8 +58,14 @@ import {
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
 import { isStandingKind, readStandings, type Standing } from "./standing.js";
-import { bugReportFrom, type BugReport } from "./bugReports.js";
+import { troubleFrom, type Trouble } from "./troubles.js";
 import { taskSubject } from "./subject.js";
+import {
+  lessonFrom,
+  memoryGivenFrom,
+  type MemoryLesson,
+  type MemoryGiven,
+} from "./leaderMemory.js";
 import { FOLLOWED_KINDS } from "./sessionNames.js";
 import type { SessionRuns } from "./conversation.js";
 import type { FolderObstacle } from "./resumeObstacle.js";
@@ -131,8 +137,8 @@ export interface TaskAgent {
    */
   readonly folderGone?: FolderObstacle;
   /**
-   * When it last started or ended a turn of work (not upkeep): what
-   * `pickTaskAgent` reads as who did the work most recently.
+   * When it last started or ended a turn of work (not upkeep): what the
+   * leader is shown of each agent when it chooses the primary.
    */
   readonly workedAt?: number;
   /**
@@ -201,8 +207,20 @@ export interface Task {
    * Development connection: `#syncPulls`); taken off by `task unlink`.
    */
   readonly pulls: readonly string[];
-  /** Oldest first; the last is the one `agent resume <task>` brings back. */
+  /** Oldest first: every agent bound to it, the primary among them. */
   readonly agents: readonly TaskAgent[];
+  /**
+   * Its primary member (主担当, `docs/orchestrator.md`, "The primary
+   * member"): the `agentId` of one of `agents`, the one fact for "this
+   * task's member". Its card and GitHub events, the master's words, the
+   * leader's `agent send %T` and an extension's message to the task's agent
+   * go to it; the others are secondary (副担当: a parallel verifier, say).
+   * Set by the bind that names it (`--primary`) or `task primary`; it
+   * follows its conversation (a resume takes the entry's place,
+   * `succeedAgent`). Absent: none — the leader is told to choose or start
+   * one (`start_member`), and what is for the member waits.
+   */
+  readonly primary?: string;
   /** Made from the person's request (the board's +): their words. */
   readonly request?: {
     readonly text: string;
@@ -363,24 +381,24 @@ export interface WaitVerdictRecord {
   readonly verdict: "background" | "foreground" | "progress" | "unclear";
   readonly agentId: string;
   readonly at: number;
-  /** What DevHub stopped (a BACKGROUND or FOREGROUND verdict), in words. */
-  readonly stopped?: readonly string[];
+  /**
+   * A BACKGROUND or FOREGROUND verdict on a running turn: DevHub
+   * interrupted it (its background work is never stopped).
+   */
+  readonly interrupted?: true;
 }
 
 /**
  * The watch's last verdict in words, as `task show`, the popover and the
- * task's page say it: 「待機判定: BACKGROUND 10:12 — dev server を停止」.
+ * task's page say it: 「待機判定: BACKGROUND 10:12 — 番を中断」.
  * `clock`: the time as the reader writes it.
  */
 export function waitVerdictWords(
-  verdict: Pick<WaitVerdictRecord, "verdict" | "at" | "stopped">,
+  verdict: Pick<WaitVerdictRecord, "verdict" | "at" | "interrupted">,
   clock: (at: number) => string,
 ): string {
-  const stopped =
-    verdict.stopped === undefined || verdict.stopped.length === 0
-      ? ""
-      : ` — ${verdict.stopped.join("、")} を停止`;
-  return `待機判定: ${verdict.verdict.toUpperCase()} ${clock(verdict.at)}${stopped}`;
+  const interrupted = verdict.interrupted === true ? " — 番を中断" : "";
+  return `待機判定: ${verdict.verdict.toUpperCase()} ${clock(verdict.at)}${interrupted}`;
 }
 
 /** Words for a task's member (`Task.instruction`). */
@@ -565,15 +583,12 @@ function waitVerdictFrom(value: unknown): Pick<Task, "waitVerdict"> {
     )
   )
     return {};
-  const stopped = Array.isArray(value["stopped"])
-    ? value["stopped"].filter((one): one is string => typeof one === "string")
-    : [];
   return {
     waitVerdict: {
       verdict: value["verdict"] as WaitVerdictRecord["verdict"],
       agentId: value["agentId"],
       at: value["at"],
-      ...(stopped.length === 0 ? {} : { stopped }),
+      ...(value["interrupted"] === true ? { interrupted: true as const } : {}),
     },
   };
 }
@@ -763,7 +778,7 @@ export function checkEstimate(text: string): Estimate {
   const upper = text.trim().toUpperCase();
   if (!(ESTIMATES as readonly string[]).includes(upper))
     refuse(
-      `--estimate is S, M or L (half a unit, one, two: a unit is about two hours of an agent's work), not ${JSON.stringify(text)}.`,
+      `--estimate には S、M、L を渡してください (0.5、1、2 単位。1 単位はエージェントで約 2 時間)。${JSON.stringify(text)} は使えません。`,
     );
   return upper as Estimate;
 }
@@ -774,13 +789,15 @@ export function checkScopes(scopes: readonly string[]): readonly string[] {
   for (const one of scopes.map(normalizeScope))
     if (!kept.includes(one)) kept.push(one);
   if (kept.length > SCOPES_MAX)
-    refuse(`a task takes at most ${String(SCOPES_MAX)} --scope.`);
+    refuse(`--scope はタスクに ${String(SCOPES_MAX)} 個までです。`);
   return kept;
 }
 
 function openOnly(task: Task): void {
   if (task.done !== undefined)
-    refuse(`%${String(task.id)} is done: make a new task for new work.`);
+    refuse(
+      `%${String(task.id)} は完了しています。新しい作業は新しいタスクにしてください。`,
+    );
 }
 
 /** What a decision rests on moved: counted (`rev`). */
@@ -815,11 +832,11 @@ export function checkIssueUrl(url: string): string {
   const item = parseGitHubItemUrl(url);
   if (item === undefined)
     refuse(
-      `${JSON.stringify(url)} is not a GitHub Issue's URL: a task's Issue is https://github.com/<owner>/<repo>/issues/<n>. A task links nothing but its Issue and that Issue's pull requests.`,
+      `${JSON.stringify(url)} は GitHub の Issue の URL ではありません。タスクの Issue は https://github.com/<owner>/<repo>/issues/<n> です。タスクがリンクするのは、その Issue とその Issue の pull request だけです。`,
     );
   if (item.kind === "pull")
     refuse(
-      `${url} is a pull request, not an Issue: a task is made for an Issue (task new --issue <Issue>), and its pull requests are attached to it with task link (DevHub also attaches the ones GitHub relates to the Issue). A pull request with no Issue: file the Issue first (gh issue create), and have the pull request close it (Fixes #n).`,
+      `${url} は pull request で、Issue ではありません。タスクは Issue のために作り (task new --issue <Issue>)、pull request は task link で付けます (GitHub が Issue に関連付けたものは DevHub も付けます)。Issue のない pull request なら、先に Issue を作り (gh issue create)、pull request でそれを閉じてください (Fixes #n)。`,
     );
   return gitHubItemUrl(item);
 }
@@ -829,7 +846,7 @@ export function checkPullUrl(url: string): string {
   const item = parseGitHubItemUrl(url);
   if (item === undefined || item.kind !== "pull")
     refuse(
-      `${JSON.stringify(url)} is not a GitHub pull request's URL: a task's pull request is https://github.com/<owner>/<repo>/pull/<n>.`,
+      `${JSON.stringify(url)} は GitHub の pull request の URL ではありません。タスクの pull request は https://github.com/<owner>/<repo>/pull/<n> です。`,
     );
   return gitHubItemUrl(item);
 }
@@ -856,7 +873,7 @@ export function createTask(id: number, request: NewTask, now: number): Task {
   const scope = checkScopes(request.scope ?? []);
   return {
     id,
-    title: checkTitle(request.title, "a task"),
+    title: checkTitle(request.title, "タスク"),
     rev: 1,
     premiseRev: 1,
     ...(request.estimate === undefined ? {} : { estimate: request.estimate }),
@@ -874,7 +891,7 @@ export function createTask(id: number, request: NewTask, now: number): Task {
       ? {}
       : {
           request: {
-            text: checkMarkdown(request.request, "the request").slice(
+            text: checkMarkdown(request.request, "依頼").slice(
               0,
               REQUEST_LIMIT,
             ),
@@ -898,14 +915,14 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
     edit.scope === undefined
   )
     refuse(
-      "task edit gives --title, --estimate or --scope (a deadline is task deadline; edges are task after / task before).",
+      "task edit には --title、--estimate、--scope のどれかを付けてください (期限は task deadline、辺は task after / task before)。",
     );
   let next: Task = task;
   let moved = false;
   // The title and the scope are its substance; the estimate is the plan's.
   let substance = false;
   if (edit.title !== undefined) {
-    const title = checkTitle(edit.title, "a task");
+    const title = checkTitle(edit.title, "タスク");
     substance ||= title !== task.title;
     next = { ...next, title };
   }
@@ -949,7 +966,7 @@ export function syncPulls(
 ): Task {
   if (task.issue === undefined && pulls.length > 0)
     refuse(
-      `%${String(task.id)} has no Issue, and a task's pull requests are its Issue's.`,
+      `%${String(task.id)} には Issue がありません。タスクの pull request はその Issue のものです。`,
     );
   const next: string[] = [];
   for (const one of pulls.map(checkPullUrl))
@@ -971,7 +988,7 @@ export function linkPull(task: Task, pull: string, now: number): Task {
   const url = checkPullUrl(pull);
   if (task.issue === undefined)
     refuse(
-      `%${String(task.id)} has no Issue, so it has no pull requests: a task's pull requests are the ones of its Issue's work, and the Issue is given when the task is made (task new --issue <Issue>). Make a task for the Issue this pull request works on, or file one first (gh issue create).`,
+      `%${String(task.id)} には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (task new --issue <Issue>)。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。`,
     );
   if (task.pulls.some((one) => sameCard(one, url))) return task;
   return syncPulls(task, [...task.pulls, url], now);
@@ -983,7 +1000,7 @@ export function unlinkPull(task: Task, pull: string, now: number): Task {
   const url = checkPullUrl(pull);
   if (!task.pulls.some((one) => sameCard(one, url)))
     refuse(
-      `${url} is not one of %${String(task.id)}'s pull requests. Nothing was changed.`,
+      `${url} は %${String(task.id)} の pull request ではありません。何も変えていません。`,
     );
   return syncPulls(
     task,
@@ -992,11 +1009,37 @@ export function unlinkPull(task: Task, pull: string, now: number): Task {
   );
 }
 
-/** An agent bound (or bound again: its entry is brought to the end). */
+/**
+ * A task's agents, at most `TASK_AGENTS_MAX`, the oldest dropped first —
+ * never its primary (`primary`), which stays while it is the primary.
+ */
+function keptAgents(
+  agents: readonly TaskAgent[],
+  primary: string | undefined,
+): readonly TaskAgent[] {
+  let over = agents.length - TASK_AGENTS_MAX;
+  if (over <= 0) return agents;
+  return agents.filter((one) => {
+    if (over <= 0 || one.agentId === primary) return true;
+    over -= 1;
+    return false;
+  });
+}
+
+/** How an agent is bound to a task: its primary member, or a secondary one. */
+export type TaskRole = "primary" | "secondary";
+
+/**
+ * An agent bound (or bound again: its entry is brought to the end) as
+ * `role`: `primary` makes it the task's primary (`Task.primary`; the one
+ * before stays, secondary), `secondary` leaves the primary as it is —
+ * none included. Never chosen for the caller (the CLI requires the role).
+ */
 export function bindAgent(
   task: Task,
   agent: { readonly agentId: string; readonly name: string },
   now: number,
+  role: TaskRole,
 ): Task {
   openOnly(task);
   const earlier = task.agents.find((one) => one.agentId === agent.agentId);
@@ -1013,97 +1056,136 @@ export function bindAgent(
     ...live
   } = entry;
   // An agent on the task: the start that failed is answered.
-  const { startFailure: _failure, ...open } = task;
+  const { startFailure: _failure, primary: was, ...open } = task;
+  const primary = role === "primary" ? agent.agentId : was;
   return {
     ...open,
-    agents: [
-      ...task.agents.filter((one) => one.agentId !== agent.agentId),
-      live,
-    ].slice(-TASK_AGENTS_MAX),
+    agents: keptAgents(
+      [...task.agents.filter((one) => one.agentId !== agent.agentId), live],
+      primary,
+    ),
+    ...(primary === undefined ? {} : { primary }),
     updatedAt: now,
   };
 }
 
 /**
- * Why `pickTaskAgent` chose an agent: the contact of the task's latest
- * question; the one that worked most recently; the one bound last.
+ * The agent `agentId` going on with the conversation of the task's entry
+ * `was` (`agent resume`, a switch of model or profile): the same agent
+ * under a new id — the entry takes the new id in its place, its sessions,
+ * its history and its role kept (the primary stays the primary), never
+ * an entry beside the old one. The same as `bindAgent` (secondary) when
+ * `was` is no entry of the task.
  */
-export type TaskAgentPickReason = "contact" | "worked" | "bound";
+export function succeedAgent(
+  task: Task,
+  was: string,
+  agent: { readonly agentId: string; readonly name: string },
+  now: number,
+): Task {
+  openOnly(task);
+  const old = task.agents.find((one) => one.agentId === was);
+  if (old === undefined) return bindAgent(task, agent, now, "secondary");
+  const {
+    stoppedAt: _stopped,
+    sessionGone: _gone,
+    folderGone: _folder,
+    ...kept
+  } = old;
+  const entry: TaskAgent = { ...kept, agentId: agent.agentId };
+  const { startFailure: _failure, ...open } = task;
+  return {
+    ...open,
+    agents: [
+      ...task.agents.filter(
+        (one) => one.agentId !== was && one.agentId !== agent.agentId,
+      ),
+      entry,
+    ],
+    ...(task.primary === was ? { primary: agent.agentId } : {}),
+    updatedAt: now,
+  };
+}
 
+/**
+ * `task primary T <agent>`: `agentId`, one of its agents, made its primary
+ * (the one before stays, secondary). Refused for one not bound to it,
+ * saying which are.
+ */
+export function choosePrimary(task: Task, agentId: string, now: number): Task {
+  openOnly(task);
+  if (!task.agents.some((one) => one.agentId === agentId))
+    refuse(
+      `エージェント ${agentId} は %${String(task.id)} に付いていません。タスクのエージェント: ${
+        task.agents.length === 0
+          ? "なし (agent new --task " +
+            String(task.id) +
+            " --primary … で始めてください)"
+          : task.agents
+              .map((one) => `${one.agentId.slice(0, 8)} (${one.name})`)
+              .join(", ")
+      }。`,
+    );
+  if (task.primary === agentId) return task;
+  return { ...task, primary: agentId, updatedAt: now };
+}
+
+/**
+ * `task`'s entries that are provably an earlier copy of another: stopped,
+ * and its conversation (its last session) one a later entry went on with
+ * (that entry's sessions hold it) — the same agent superseded by a resume
+ * under a new id that was bound beside it instead of in its place. Dropped,
+ * its role going to the entry that took its conversation. Anything else
+ * is the leader's to close (`task unbind`). The same task when none is.
+ */
+export function withoutSuperseded(task: Task): Task {
+  let primary = task.primary;
+  const agents = task.agents.filter((one, at) => {
+    const last = one.sessions.at(-1);
+    if (one.stoppedAt === undefined || last === undefined) return true;
+    const later = task.agents
+      .slice(at + 1)
+      .find(
+        (other) =>
+          other.agentId !== one.agentId && other.sessions.includes(last),
+      );
+    if (later === undefined) return true;
+    if (primary === one.agentId) primary = later.agentId;
+    return false;
+  });
+  if (agents.length === task.agents.length) return task;
+  const { primary: _was, ...rest } = task;
+  return {
+    ...rest,
+    agents,
+    ...(primary === undefined ? {} : { primary }),
+  };
+}
+
+/** The task's primary member and the others bound to it (`primaryOf`). */
 export interface TaskAgentPick {
   readonly agent: TaskAgent;
-  readonly why: TaskAgentPickReason;
-  /** The question whose contact it is (`why` contact). */
-  readonly escalationId?: number;
   /** The task's other agents among those it chose from, latest first. */
   readonly others: readonly TaskAgent[];
 }
 
 /**
- * The one agent a task names when an agent is wanted for it (`agent resume
- * %T`, `agent send %T`, a stall's nudge): in this order, never by
- * the order of the list —
- *
- * 1. the contact agent (`escalation new --agent`) of the task's most
- *    recent question that names one, open or answered (a withdrawn one
- *    is no longer asked);
- * 2. else the one that worked most recently (`workedAt`, its last turn);
- * 3. else the one bound most recently (the list's last: binding again
- *    brings an entry to the end).
- *
- * `among` narrows the candidates (the ones open now, for a message).
- * Undefined: no candidate.
+ * The one agent a task names when its member is wanted (`agent resume %T`,
+ * `agent send %T`, its events, the master's words, a stall's nudge): its
+ * primary (`Task.primary`), never another — none recorded is none.
+ * `among` narrows it (the ones open now, for a message): a primary it
+ * does not allow is none. Undefined: no primary, or not allowed.
  */
-export function pickTaskAgent(
+export function primaryOf(
   task: Task,
-  escalations: readonly Escalation[],
   among: (agent: TaskAgent) => boolean = () => true,
 ): TaskAgentPick | undefined {
-  const candidates = task.agents.filter(among);
-  if (candidates.length === 0) return undefined;
-  const others = (chosen: TaskAgent) =>
-    [...candidates].reverse().filter((one) => one !== chosen);
-  const latest = escalations
-    .filter(
-      (one) =>
-        one.taskId === task.id &&
-        one.agentId !== undefined &&
-        one.withdrawn === undefined,
-    )
-    .reduce<
-      Escalation | undefined
-    >((best, one) => (best === undefined || one.createdAt > best.createdAt || (one.createdAt === best.createdAt && one.id > best.id) ? one : best), undefined);
-  const contact = candidates.find((one) => one.agentId === latest?.agentId);
-  if (contact !== undefined && latest !== undefined)
-    return {
-      agent: contact,
-      why: "contact",
-      escalationId: latest.id,
-      others: others(contact),
-    };
-  let worked: TaskAgent | undefined;
-  for (const one of candidates)
-    if (
-      one.workedAt !== undefined &&
-      (worked === undefined || one.workedAt >= worked.workedAt!)
-    )
-      worked = one;
-  if (worked !== undefined)
-    return { agent: worked, why: "worked", others: others(worked) };
-  const bound = candidates.at(-1)!;
-  return { agent: bound, why: "bound", others: others(bound) };
-}
-
-/** Why it was chosen, as a reply says it. */
-export function pickWords(pick: TaskAgentPick): string {
-  switch (pick.why) {
-    case "contact":
-      return `直近のエスカレーション (!${String(pick.escalationId)}) の連絡先`;
-    case "worked":
-      return "最後に作業した";
-    case "bound":
-      return "最後に紐づけた (作業の記録がない)";
-  }
+  const agent = task.agents.find((one) => one.agentId === task.primary);
+  if (agent === undefined || !among(agent)) return undefined;
+  return {
+    agent,
+    others: [...task.agents].reverse().filter((one) => one !== agent),
+  };
 }
 
 /**
@@ -1140,12 +1222,18 @@ export function markWorked(task: Task, agentId: string, now: number): Task {
   };
 }
 
+/**
+ * The agent taken off the task; the primary taken off leaves none (never
+ * another chosen for the leader: `start_member` asks it).
+ */
 export function unbindAgent(task: Task, agentId: string, now: number): Task {
   if (!task.agents.some((one) => one.agentId === agentId))
-    refuse(`agent ${agentId} is not bound to %${String(task.id)}.`);
+    refuse(`エージェント ${agentId} は %${String(task.id)} に付いていません。`);
+  const { primary, ...rest } = task;
   return {
-    ...task,
+    ...rest,
     agents: task.agents.filter((one) => one.agentId !== agentId),
+    ...(primary === undefined || primary === agentId ? {} : { primary }),
     updatedAt: now,
   };
 }
@@ -1404,7 +1492,7 @@ export function agentsTaken<
  * Who holds a task now, by the presence of its records (`presenceOf`):
  * `terminal`, a terminal is one of its agents (any record, not only the
  * member: nothing of it is read, so nothing else is true of the task);
- * else its member's record (`pickTaskAgent`) — `live`, open, followed and
+ * else its primary's record (`primaryOf`) — `live`, open, followed and
  * not stopping; `unfollowed`, open and not followed; `resumable`, closed
  * with a session of a kind that resumes; `sessionsNotRead`, closed while the
  * roster's sessions are not read yet (a launch, before the first save
@@ -1428,7 +1516,6 @@ export function holderOf<
   A extends PresenceAgent & { readonly stopping?: boolean },
 >(
   task: Task,
-  escalations: readonly Escalation[],
   roster: readonly A[],
   orchestrator: string | undefined,
   sessionsRead: boolean,
@@ -1438,7 +1525,7 @@ export function holderOf<
     if (presence.kind === "open" && presence.follow === "terminal")
       return { kind: "terminal", agent: presence.agent };
   }
-  const picked = pickTaskAgent(task, escalations)?.agent;
+  const picked = primaryOf(task)?.agent;
   if (picked === undefined) return { kind: "none" };
   const presence = presenceOf(picked, roster, orchestrator);
   if (presence.kind === "open") {
@@ -1566,6 +1653,8 @@ export function observedAgent(
 // --- on disk ------------------------------------------------------------------
 
 /**
+ * 10: each task records its primary member (`Task.primary`,
+ * `migrateTasksV9`).
  * 7: the escalations, the ledger's rows to the person and the past alarms
  * are one store of escalations (`migrateTasksV6`).
  * 6: the person's answers waiting for the leader are facts, the event made
@@ -1581,7 +1670,7 @@ export function observedAgent(
  * `migrateTasksV2`, `migrateTasksV3`, `migrateTasksV4`, `migrateTasksV5`,
  * `migrateTasksV6`).
  */
-export const TASKS_FILE_VERSION = 9;
+export const TASKS_FILE_VERSION = 11;
 
 export interface TasksFile {
   readonly version: typeof TASKS_FILE_VERSION;
@@ -1600,12 +1689,12 @@ export interface TasksFile {
   readonly tasks: readonly Task[];
   readonly escalations: readonly Escalation[];
   /**
-   * The bug reports (`model/bugReports.ts`): DevHub said wrong, apart from
-   * the escalations, numbered apart (`bug N`).
+   * The troubles (`model/troubles.ts`): DevHub said wrong, apart from
+   * the escalations, numbered apart (`trouble N`).
    */
-  readonly bugReports?: readonly BugReport[];
-  /** The number the next bug report gets. */
-  readonly nextBugReport?: number;
+  readonly troubles?: readonly Trouble[];
+  /** The number the next trouble gets. */
+  readonly nextTrouble?: number;
   /** The plan's gates (`model/plan.ts`), numbered apart from the tasks. */
   readonly gates: readonly Gate[];
   readonly nextGate: number;
@@ -1624,6 +1713,14 @@ export interface TasksFile {
    * about, about its subject, with how many times it was said.
    */
   readonly standings?: readonly Standing[];
+  /**
+   * The leader's memory (`model/leaderMemory.ts`): the lessons drawn from
+   * the master's answers where the leader's stance and theirs parted, and
+   * the person's own edits.
+   */
+  readonly lessons?: readonly MemoryLesson[];
+  /** The main leader's context the memory was last given in (`memoryCheck`). */
+  readonly memoryGiven?: MemoryGiven;
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -1775,6 +1872,7 @@ function taskFrom(value: unknown, index: number): Task {
     agents: agents.map((one: unknown, at: number) =>
       agentFrom(one, `${where}'s agent ${String(at + 1)}`),
     ),
+    ...primaryFrom(value["primary"], agents, where),
     ...(isRecord(request) && typeof request["text"] === "string"
       ? {
           request: {
@@ -1831,17 +1929,38 @@ function taskFrom(value: unknown, index: number): Task {
   };
 }
 
+/**
+ * A task's `primary`, read back: one of its agents' ids, or refused — a
+ * primary that names no agent of the task is a corrupt file, not a task
+ * with no primary.
+ */
+function primaryFrom(
+  value: unknown,
+  agents: readonly unknown[],
+  where: string,
+): { primary?: string } {
+  if (value === undefined) return {};
+  if (
+    typeof value !== "string" ||
+    !agents.some((one) => isRecord(one) && one["agentId"] === value)
+  )
+    refuse(
+      `${where}'s primary ${JSON.stringify(value)} is not one of its agents.`,
+    );
+  return { primary: value };
+}
+
 /** A task's `suppressed`, read back; one that does not read is left out. */
 function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
   if (!Array.isArray(value)) return {};
   const suppressed = value.flatMap((one): SuppressedEvent[] => {
     if (!isRecord(one)) return [];
-    const { event, subject, escalation, bug, at } = one;
+    const { event, subject, escalation, trouble, at } = one;
     if (
       typeof event !== "string" ||
       !isStandingKind(event) ||
       typeof subject !== "string" ||
-      (typeof escalation !== "number" && typeof bug !== "number") ||
+      (typeof escalation !== "number" && typeof trouble !== "number") ||
       typeof at !== "number"
     )
       return [];
@@ -1850,7 +1969,7 @@ function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
         event,
         subject,
         ...(typeof escalation === "number" ? { escalation } : {}),
-        ...(typeof bug === "number" ? { bug } : {}),
+        ...(typeof trouble === "number" ? { trouble } : {}),
         at,
       },
     ];
@@ -1956,25 +2075,25 @@ export function tasksFromJson(value: unknown): TasksFile {
   const escalationIds = new Set(escalations.map((one) => one.id));
   if (escalationIds.size !== escalations.length)
     refuse("the tasks file has two escalations with one id.");
-  // A bug report that does not read refuses the file: one left out would
+  // A trouble that does not read refuses the file: one left out would
   // let a task its blocking report holds go.
-  const bugReports = (() => {
-    const raw = value["bugReports"];
+  const troubles = (() => {
+    const raw = value["troubles"];
     if (raw === undefined) return [];
     if (!Array.isArray(raw))
-      refuse("the tasks file's bug reports are not a list.");
+      refuse("the tasks file's troubles are not a list.");
     return raw.map((one: unknown, at: number) => {
-      const read = bugReportFrom(one);
+      const read = troubleFrom(one);
       if (read === undefined)
         refuse(
-          `bug report ${String(at + 1)} of the tasks file does not read: ${JSON.stringify(one)}`,
+          `trouble ${String(at + 1)} of the tasks file does not read: ${JSON.stringify(one)}`,
         );
       return read;
     });
   })();
-  const bugIds = new Set(bugReports.map((one) => one.id));
-  if (bugIds.size !== bugReports.length)
-    refuse("the tasks file has two bug reports with one id.");
+  const troubleIds = new Set(troubles.map((one) => one.id));
+  if (troubleIds.size !== troubles.length)
+    refuse("the tasks file has two troubles with one id.");
   // Every escalation is on a task (`escalationFrom` refuses one on none:
   // version 7's are converted, `migrateTasksV7`); a closed one may name a
   // task no longer held. What the board held apart before version 7 is
@@ -2049,13 +2168,13 @@ export function tasksFromJson(value: unknown): TasksFile {
       : {}),
     tasks,
     escalations,
-    ...(bugReports.length === 0 ? {} : { bugReports }),
-    ...(bugReports.length === 0 && value["nextBugReport"] === undefined
+    ...(troubles.length === 0 ? {} : { troubles }),
+    ...(troubles.length === 0 && value["nextTrouble"] === undefined
       ? {}
       : {
-          nextBugReport: nextNumber(
-            value["nextBugReport"],
-            Math.max(0, ...bugIds),
+          nextTrouble: nextNumber(
+            value["nextTrouble"],
+            Math.max(0, ...troubleIds),
           ),
         }),
     gates,
@@ -2096,7 +2215,65 @@ export function tasksFromJson(value: unknown): TasksFile {
       );
       return standings.length === 0 ? {} : { standings };
     })(),
+    ...(() => {
+      const lessons = readLessons(value["lessons"]).lessons;
+      return lessons.length === 0 ? {} : { lessons };
+    })(),
+    ...(() => {
+      const given = memoryGivenFrom(value["memoryGiven"]);
+      return given === undefined ? {} : { memoryGiven: given };
+    })(),
   };
+}
+
+/**
+ * The stored memory (`TasksFile.lessons`): the lessons that read, and
+ * those that do not, which are left out — said by the load
+ * (`unparsedMemory`), never refusing the tasks file for them.
+ */
+function readLessons(value: unknown): {
+  readonly lessons: readonly MemoryLesson[];
+  readonly unparsed: readonly unknown[];
+} {
+  if (!Array.isArray(value)) return { lessons: [], unparsed: [] };
+  const lessons: MemoryLesson[] = [];
+  const unparsed: unknown[] = [];
+  for (const one of value as unknown[]) {
+    const lesson = lessonFrom(one);
+    if (
+      lesson === undefined ||
+      lessons.some((kept) => kept.text === lesson.text)
+    )
+      unparsed.push(one);
+    else lessons.push(lesson);
+  }
+  return { lessons, unparsed };
+}
+
+/**
+ * The load's lines for the memory: its lessons that do not read
+ * (`readLessons`), and the first version's record of every answered
+ * escalation (`memory`, with its `memoryGiven`), discarded once — the
+ * memory keeps only lessons now, and none can be drawn from that record.
+ */
+export function unparsedMemory(value: unknown): readonly string[] {
+  if (!isRecord(value)) return [];
+  const said: string[] = [];
+  const old = value["memory"];
+  if (old !== undefined)
+    said.push(
+      `the leader's memory of the first version (${Array.isArray(old) ? `${String(old.length)} answered escalations` : "not a list"}) was discarded: the memory keeps only the lessons a quick_text step draws from the master's answers now`,
+    );
+  const raw = value["lessons"];
+  if (raw !== undefined && !Array.isArray(raw))
+    said.push(
+      `the leader's memory is not a list and was left out: ${JSON.stringify(raw)}`,
+    );
+  for (const one of readLessons(raw).unparsed)
+    said.push(
+      `a line of the leader's memory does not read (or repeats another) and was left out: ${JSON.stringify(one)}`,
+    );
+  return said;
 }
 
 /**

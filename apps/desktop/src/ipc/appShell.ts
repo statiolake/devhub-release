@@ -49,27 +49,21 @@ export type AgentProfileKindWire =
  */
 export type AgentPresentationWire = "tui" | "gui";
 /**
- * An Agent a Workspace opening should start once it is open: which profile,
- * and how the person asked for it to be shown — the Command gesture in the
- * profile question already spent, so this is the answer and not the default.
+ * An Agent a Workspace opening should start once it is open: which profile.
+ * How it is shown is DevHub's (a GUI wherever the kind has one).
  */
 export interface AgentLaunchWire {
 	readonly profileId: string;
-	readonly presentation: AgentPresentationWire;
 }
 export interface AgentProfileWire {
 	readonly displayName: string;
 	readonly id: string;
 	readonly kind: AgentProfileKindWire;
-	/** What a launch from this profile is, unless the launch says otherwise. */
-	readonly presentation: AgentPresentationWire;
 	/**
-	 * Every presentation this profile's kind can have, its default among them.
-	 *
-	 * Main's answer, so the picker offers the other one only where there is
-	 * another one, without a second copy of the rule about which kinds have it.
+	 * What a launch from this profile is: a GUI wherever its kind has one
+	 * (statiolake/project-items#337). Nothing launches it the other way.
 	 */
-	readonly presentations: readonly AgentPresentationWire[];
+	readonly presentation: AgentPresentationWire;
 	/**
 	 * A Claude profile's own `--model` (`model/agentModel.ts`); absent when its
 	 * arguments name none, or it is not Claude's.
@@ -868,14 +862,6 @@ export type AppIntentWire =
 	| { readonly type: "open_notification_history" }
 	| {
 			readonly profileId: string;
-			/**
-			 * The presentation this one Agent should have — Command-Return in the
-			 * picker turns the profile's default the other way.
-			 *
-			 * Absent means the profile's own default, the way an absent `split`
-			 * means the plain arrangement.
-			 */
-			readonly presentation?: AgentPresentationWire;
 			/**
 			 * An earlier session of the profile's CLI to go on with, by the id
 			 * `listAgentSessions` gave it. Absent starts afresh.

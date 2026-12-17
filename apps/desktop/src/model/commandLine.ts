@@ -48,6 +48,7 @@ import {
   coerceWord,
   describeSchema,
   schemaWords,
+  sentence,
   type CandidateSource,
   type Checked,
   type Schema,
@@ -297,14 +298,14 @@ function jsonEnd(line: string, i: number): number | Refusal {
       j++;
       while (j < line.length && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
       if (j >= line.length)
-        return { error: "a string in the JSON is not closed", at: i };
+        return { error: "JSON の文字列が閉じていません", at: i };
     } else if (c === "{" || c === "[") depth++;
     else if (c === "}" || c === "]") {
       depth--;
       if (depth === 0) return j + 1;
     }
   }
-  return { error: `${line[i]} is not closed`, at: i };
+  return { error: `${line[i]} が閉じていません`, at: i };
 }
 
 /** One value token at `i`: JSON, or a word whose quoted parts make it a string. */
@@ -316,7 +317,10 @@ function valueToken(line: string, i: number): ValueToken | Refusal {
     try {
       return { kind: "json", value: JSON.parse(text), text, start: i, end };
     } catch (error) {
-      return { error: `not JSON: ${(error as Error).message}`, at: i };
+      return {
+        error: `JSON として読めません: ${(error as Error).message}`,
+        at: i,
+      };
     }
   }
   const start = i;
@@ -326,7 +330,7 @@ function valueToken(line: string, i: number): ValueToken | Refusal {
     const c = line[i];
     if (c === "'") {
       const close = line.indexOf("'", i + 1);
-      if (close < 0) return { error: "' is not closed", at: i };
+      if (close < 0) return { error: "' が閉じていません", at: i };
       text += line.slice(i + 1, close);
       quoted = true;
       i = close + 1;
@@ -338,7 +342,7 @@ function valueToken(line: string, i: number): ValueToken | Refusal {
         text += line[j];
         j++;
       }
-      if (j >= line.length) return { error: '" is not closed', at: i };
+      if (j >= line.length) return { error: '" が閉じていません', at: i };
       quoted = true;
       i = j + 1;
     } else if (c === "\\" && i + 1 < line.length) {
@@ -505,17 +509,17 @@ function walk(
       const spelled = `${token.long ? "--" : "-"}${token.name}`;
       if (flag === undefined)
         return fail(
-          `${command.name} has no flag ${spelled}${
+          `${command.name} に ${spelled} というフラグはありません${
             declared.length === 0
               ? ""
-              : ` here (it has ${declared.map((f) => `--${f.name}`).join(", ")})`
+              : ` (あるのは ${declared.map((f) => `--${f.name}`).join(", ")})`
           }`,
           token.start,
         );
       used.add(flag.name);
       if (flag.schema === undefined) {
         if (token.value !== undefined)
-          return fail(`--${flag.name} takes no value`, token.start);
+          return fail(`--${flag.name} は値を取りません`, token.start);
         flags[flag.name] = true;
         progress++;
         continue;
@@ -527,7 +531,12 @@ function walk(
           if (partial && following === undefined)
             return { match: { ok: true, flags, args }, place: place(flag) };
           return fail(
-            `--${flag.name} needs ${describeSchema(flag.schema)}`,
+            sentence(
+              `--${flag.name}`,
+              "に",
+              describeSchema(flag.schema),
+              "を指定してください",
+            ),
             token.end,
           );
         }
@@ -547,9 +556,7 @@ function walk(
     const parameter = nextParameter();
     if (parameter === undefined)
       return fail(
-        `${command.name} takes no more than ${String(positional.length)} argument${
-          positional.length === 1 ? "" : "s"
-        } here: ${token.text} is one too many`,
+        `${command.name} がここで取る引数は ${String(positional.length)} 個までです: ${token.text} は多すぎます`,
         token.start,
       );
     const read = coerce(parameter.schema, token);
@@ -573,7 +580,12 @@ function walk(
     for (const parameter of positional.slice(index))
       if (parameter.optional !== true && !(parameter.name in args))
         return fail(
-          `${command.name} needs ${parameter.name} (${describeSchema(parameter.schema)})`,
+          sentence(
+            command.name,
+            "の",
+            parameter.name,
+            `（${describeSchema(parameter.schema)}）を指定してください`,
+          ),
           end,
         );
   return { match: { ok: true, flags, args }, place: place() };
@@ -607,8 +619,8 @@ const LISTED = 4;
 function listed(items: readonly string[]): string {
   const unique = [...new Set(items)];
   return unique.length <= LISTED
-    ? unique.join(" or ")
-    : `${unique.slice(0, LISTED).join(", ")} or ${String(unique.length - LISTED)} more`;
+    ? unique.join("、")
+    : `${unique.slice(0, LISTED).join("、")} ほか ${String(unique.length - LISTED)} 個`;
 }
 
 type Accepted = {
@@ -630,7 +642,7 @@ function resolve(
   if (accepted.length === 1) return accepted[0];
   if (accepted.length > 1)
     return {
-      error: `ambiguous: the line fits ${String(accepted.length)} forms of ${command.name}: ${accepted
+      error: `どの形か決まりません: この行は ${command.name} の ${String(accepted.length)} 通りの形に当てはまります: ${accepted
         .map((r) => signatureText(command, r.signature))
         .join("; ")}`,
       at: 0,
@@ -656,11 +668,15 @@ function resolve(
       token === undefined
         ? ""
         : token.kind === "flag"
-          ? `${token.value?.text ?? ""} `
-          : `${token.text} `;
-    const names = [...new Set(wanted.map((w) => w.name))].join(" or ");
+          ? (token.value?.text ?? "")
+          : token.text;
+    const names = [...new Set(wanted.map((w) => w.name))].join(" / ");
     return {
-      error: `${names}: ${text}is not ${listed(wanted.map((w) => w.what))}`,
+      error: `${names}: ${sentence(
+        ...(text === "" ? [] : [text, "は"]),
+        listed(wanted.map((w) => w.what)),
+        "のいずれでもありません",
+      )}`,
       at: first.at,
     };
   }
@@ -673,14 +689,17 @@ export function readLine(table: CommandTable, line: string): ReadResult {
   if (head.command === undefined)
     return {
       kind: "refused",
-      message: head.typed === "" ? "no command" : `${head.typed} is no command`,
+      message:
+        head.typed === ""
+          ? "コマンドがありません"
+          : `${head.typed} というコマンドはありません`,
       at: head.nameStart,
     };
   const command = head.command;
   if (head.range !== undefined && command.range !== true)
     return {
       kind: "refused",
-      message: `${command.name} takes no range`,
+      message: `${command.name} は範囲を取りません`,
       at: 0,
     };
   const text = line.slice(head.nameEnd);
@@ -689,7 +708,7 @@ export function readLine(table: CommandTable, line: string): ReadResult {
   if (text !== "" && !/^\s/u.test(text))
     return {
       kind: "refused",
-      message: `${head.typed}${text.split(/\s/u)[0]} is no command`,
+      message: `${head.typed}${text.split(/\s/u)[0]} というコマンドはありません`,
       at: head.nameStart,
     };
   return readTokens(command, lex(line, head.nameEnd), line.length, {
@@ -755,7 +774,7 @@ export function whoRuns(
   const read = readLine(table, line);
   return {
     kind: "refused",
-    message: read.kind === "refused" ? read.message : "no command",
+    message: read.kind === "refused" ? read.message : "コマンドがありません",
   };
 }
 
@@ -833,7 +852,7 @@ export function readArgs(
       if (lexed.tokens.length !== 1)
         return {
           kind: "refused",
-          message: `${arg}: one flag per argument`,
+          message: `${arg}: 1 つの引数に書けるフラグは 1 つです`,
           at: 0,
         };
       help ||= lexed.help;
@@ -847,7 +866,7 @@ export function readArgs(
       if (read.end !== arg.length)
         return {
           kind: "refused",
-          message: `${arg}: more after the JSON value`,
+          message: `${arg}: JSON の値の後に余分な文字があります`,
           at: 0,
         };
       tokens.push(read);
@@ -1036,7 +1055,7 @@ function keyItems(
         insert: `"${key}": `,
         label: key,
         kind: "field",
-        detail: `${describeSchema(p.schema)}${p.optional === true ? " (optional)" : ""}`,
+        detail: `${describeSchema(p.schema)}${p.optional === true ? "（省略可）" : ""}`,
       })),
   };
 }

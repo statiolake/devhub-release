@@ -79,7 +79,7 @@ export async function restartAsTheMenuDoes(
 ): Promise<{ readonly busy: boolean }> {
 	if (agent.controlState.kind !== "running")
 		throw new Error(
-			`${agent.displayName} is ${agent.controlState.kind === "stopping" ? "stopping" : "not running: its Stop failed"}, and only a running agent's session can be restarted.`,
+			`${agent.displayName} は${agent.controlState.kind === "stopping" ? "止めている途中です" : "動いていません (停止に失敗しています)"}。再起動できるのは動いているエージェントのセッションだけです。`,
 		);
 	const busy = !interruptsNothing(agent);
 	const outcome = await dispatch(

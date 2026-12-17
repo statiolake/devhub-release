@@ -90,7 +90,7 @@ export interface ApiBillingRecord {
 
 export const API_BILLING_RECORDS: AgentRecordsKind<ApiBillingRecord> = {
 	key: "api",
-	lost: "no Claude Agent is known to be on the API backend, so none is switched back by itself",
+	lost: "API バックエンドにいる Claude エージェントが分からなくなったため、どれも自動では戻しません",
 	decode: (value, agentId) => {
 		const record = value as Partial<Record<keyof ApiBillingRecord, unknown>>;
 		if (

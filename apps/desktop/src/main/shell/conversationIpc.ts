@@ -23,7 +23,11 @@ import {
 	type PendingId,
 	type RewindOutcome,
 } from "../../model/conversation.js";
-import type { CliDefaults } from "../../model/cliDefaults.js";
+import {
+	isCliSetting,
+	type CliDefaults,
+	type CliSetting,
+} from "../../model/cliDefaults.js";
 import type { AgentProfileChoice } from "../../model/profileChoices.js";
 import type { AgentId, AgentPresentation } from "../../model/domain.js";
 import { sessionScope } from "../agent/conversation/resume.js";
@@ -104,7 +108,7 @@ export interface ConversationIpcOptions {
 	/** Change one in DevHub's settings (`ConversationApi.setCliDefault`). */
 	readonly setCliDefault: (
 		agentId: AgentId,
-		which: "model" | "effort",
+		which: CliSetting,
 		value: string,
 	) => Promise<void>;
 	/**
@@ -383,7 +387,7 @@ export function registerConversationIpc(
 	});
 
 	handle(CONVERSATION_CHANNELS.setCliDefault, (agentId, which, value) => {
-		if (which !== "model" && which !== "effort")
+		if (!isCliSetting(which))
 			throw new Error(`${JSON.stringify(which)} has no default to set`);
 		if (typeof value !== "string")
 			throw new Error(`${JSON.stringify(value)} is not a ${String(which)}`);

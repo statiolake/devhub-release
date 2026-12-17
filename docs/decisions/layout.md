@@ -604,6 +604,60 @@ is over" with back and detach on it is not drawn.
   it last is live, pressing another takes it, and closing the live one
   returns it to the most recent that remains.
 
+### A pane's page is never replaced (addendum)
+
+The owner: 「直近エクスプローラにドロップしてもファイルにそのページを変えない、
+というのがあったと思うんですが、これは他のページも同様に、ペーンの中に
+マウントされたページは不変であって、そのページが変わることはないというふうに
+想定してください。」
+
+A page mounted in a pane stays that pane's page until the pane closes
+(or, in a stack, until what covers it ends). Nothing puts another page in
+its place — not a drop, not an open from another page, not main, the CLI,
+an Agent, an extension or a language server. What is shown anew goes
+where it is shown already, else to a pane of its own by the one rule
+(`TreeLayout.show`, `split`, `newTab`).
+
+- **In the model** (`model/layoutTree.ts`): a leaf's page is fixed. The
+  one operation that shows another page in a pane, `retarget`, is refused
+  for every kind but a view (`VIEWS`: the browser view, whose web tabs
+  are its own content, as a browser's tabs are: its strip pressed, a web
+  tab brought forward in it, the one it showed closed). The Orchestrator's
+  locked tab, when its leader becomes another, gets a new pane in that
+  place (`lockedPair`), not the old pane given another page. "Open over"
+  (`push`, the glance) is not a replacement: the page stays mounted under
+  what covers it and comes back when that ends.
+- **In the Editor, an Editor window is one page that shows its buffers
+  in turn, and switching it is not a replacement** (the owner: the Editor
+  page is one page that shows its buffers in turn; showing another is the
+  page's own doing, as `:e` and `gd` are, and a browser page moving to
+  another URL is its own doing too). So every open from outside a
+  window's own commands goes as Vim and nvim-tree put it, by one
+  mechanism ([editor.md](../editor.md) "Where a file opened from outside
+  goes"; `page/openOutside.ts` names the window, `session/open.ts`
+  `openChosen` decides): the file tree, `<CR>` on a result list (as Vim's
+  quickfix), a preview's link, a language server's `showDocument` and
+  main's opens (`devhub <file>`, a link, an Agent's) open in the Editor
+  window last used (`EditorController.textWindow`, back past the tree, a
+  list, a preview, a browser or a terminal), a file dropped on an Editor
+  window in that window; it switches its buffer, as a jump (`CTRL-O`
+  comes back), even when another window shows the file (Vim's `switchbuf`
+  default, `uselast`). The tree's `<C-v>` and `<C-x>` open a new window
+  right of it and below it. With no Editor window in the tab: the window
+  that shows the file already, else a new window beside the page the
+  route concerns (right of the tree, a preview or the current window,
+  above a result list).
+- **No other page is ever put in a pane's place, and above all never an
+  Editor window in place of a page that is not one** (a browser, a
+  terminal, an Agent, the tree, a result list, a preview, the LSP trace):
+  a file dropped on a list or a preview goes beside it, a preview's link
+  leaves the preview as it is, and the file tree's drop is the tree's
+  (a move, statiolake/project-items#324).
+- **The keys.** A person's open gives the keys to the window it opened
+  in (a click in the tree leaves them to the tree). An Agent's open
+  (`devhub <file>` in its pane) and a server's `showDocument` without
+  `takeFocus` leave them where they are (#335).
+
 ### The words (addendum A1)
 
 Four layers, in the words the person reads and the code uses:

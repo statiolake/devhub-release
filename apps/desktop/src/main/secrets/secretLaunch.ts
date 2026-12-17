@@ -25,7 +25,7 @@ import {
 } from "../../model/domain.js";
 import { shellQuote } from "../runtime/quote.js";
 import { privateDirectoryLines } from "../runtime/privateDirectory.js";
-import type { Runtime } from "../runtime/runtime.js";
+import { machinePrefix, type Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { readSecretFile } from "./secretFile.js";
@@ -37,8 +37,8 @@ export type SecretLocations = Readonly<Record<string, SecretLocation>>;
 /** Where a secret is, in words for a message (never the value). */
 export function describeLocation(location: SecretLocation): string {
 	return location.kind === "keychain"
-		? `the Keychain item ${location.service}`
-		: `the file ${location.path}`;
+		? `キーチェーンの項目 ${location.service}`
+		: `ファイル ${location.path}`;
 }
 
 /** What a shell can export: the names `secretReaderLines` may write. */
@@ -61,7 +61,7 @@ export function secretReaderLines(secrets: SecretLocations): string[] {
 			);
 		}
 		const refuse = (why: string) =>
-			`{ echo ${shellQuote(`DevHub could not read ${name} from ${describeLocation(location)}${why}, so it did not start the command`)} >&2; exit 1; }`;
+			`{ echo ${shellQuote(`DevHub は ${describeLocation(location)} から ${name} を読めなかったため${why}、コマンドを始めませんでした`)} >&2; exit 1; }`;
 		if (location.kind === "keychain") {
 			return [
 				`${name}=$(/usr/bin/security find-generic-password -s ${shellQuote(location.service)} -w) && [ -n "$${name}" ] || ${refuse("")}`,
@@ -70,7 +70,7 @@ export function secretReaderLines(secrets: SecretLocations): string[] {
 		}
 		const path = shellQuote(location.path);
 		return [
-			`[ -n "$(find ${path} -prune -type f -user "$(id -u)" \\( -perm 600 -o -perm 400 \\) 2>/dev/null)" ] || ${refuse(": it is not a 0600 file of this login's own")}`,
+			`[ -n "$(find ${path} -prune -type f -user "$(id -u)" \\( -perm 600 -o -perm 400 \\) 2>/dev/null)" ] || ${refuse(" (このログインが持つ 0600 のファイルではない)")}`,
 			`${name}=$(cat -- ${path}) && [ -n "$${name}" ] || ${refuse("")}`,
 			`export ${name}`,
 		];
@@ -112,15 +112,15 @@ export async function secretUnreadable(
 					(error, stdout) =>
 						resolve(
 							error !== null
-								? `the Keychain did not give it: ${error.message}`
+								? `キーチェーンが返しませんでした: ${error.message}`
 								: String(stdout).replace(/\n+$/u, "") === ""
-									? "it is empty"
+									? "空です"
 									: undefined,
 						),
 				);
 			} catch (failure: unknown) {
 				resolve(
-					`the Keychain could not be asked: ${failure instanceof Error ? failure.message : String(failure)}`,
+					`キーチェーンに問い合わせられませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
 				);
 			}
 		});
@@ -128,11 +128,11 @@ export async function secretUnreadable(
 	const read = await readSecretFile(location.path);
 	switch (read.kind) {
 		case "absent":
-			return "there is no such file";
+			return "そのファイルはありません";
 		case "refused":
 			return read.why;
 		case "read":
-			return read.text.replace(/\n+$/u, "") === "" ? "it is empty" : undefined;
+			return read.text.replace(/\n+$/u, "") === "" ? "空です" : undefined;
 	}
 }
 
@@ -161,12 +161,12 @@ export async function placeSecret(
 		'd="$HOME/.devhub/secrets"',
 		...privateDirectoryLines('"$d"'),
 		'f="$d/$1"',
-		'[ ! -L "$f" ] || { printf "%s\\n" "$f is a symlink, and DevHub writes a secret only into a file of its own" >&2; exit 1; }',
-		'[ ! -d "$f" ] || { printf "%s\\n" "$f is a directory, and DevHub writes a secret only into a file of its own" >&2; exit 1; }',
+		'[ ! -L "$f" ] || { printf "%s\\n" "$f はシンボリックリンクです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
+		'[ ! -d "$f" ] || { printf "%s\\n" "$f はディレクトリです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
 		// The length, as the first line of stdin, then the value itself.
-		'IFS= read -r want || { printf "%s\\n" "DevHub sent no length ahead of the secret, so it kept none" >&2; exit 1; }',
+		'IFS= read -r want || { printf "%s\\n" "DevHub がシークレットの前に長さを送らなかったため、何も保存しませんでした" >&2; exit 1; }',
 		// What came in its place is never said: it may be the secret itself.
-		'case $want in "" | *[!0-9]*) printf "%s\\n" "DevHub sent no length it can read ahead of the secret, so it kept none" >&2; exit 1 ;; esac',
+		'case $want in "" | *[!0-9]*) printf "%s\\n" "DevHub がシークレットの前に送った長さを読めなかったため、何も保存しませんでした" >&2; exit 1 ;; esac',
 		// The copy's own file, named before it exists by a random token
 		// DevHub sends (`$2`; a process id is unique only in one PID
 		// namespace, and two hosts may share this home), made exclusively:
@@ -184,7 +184,7 @@ export async function placeSecret(
 		'(set -C && : >"$t") || exit 1',
 		'cat >"$t" || exit 1',
 		'n=$(wc -c <"$t" | tr -d " ")',
-		'[ "$n" = "$want" ] || { printf "%s\\n" "DevHub sent $want bytes of the secret and $n arrived, so it kept none" >&2; exit 1; }',
+		'[ "$n" = "$want" ] || { printf "%s\\n" "DevHub が送ったシークレットは $want バイトで、届いたのは $n バイトだったため、何も保存しませんでした" >&2; exit 1; }',
 		'chmod 600 "$t" && mv -f "$t" "$f" || exit 1',
 		"trap - EXIT HUP INT TERM",
 		'printf "%s\\n" "$f"',
@@ -212,7 +212,7 @@ export async function placeSecret(
 	if (result.code !== 0 || path === "") {
 		const said = result.stderr.toString("utf8").trim();
 		throw new Error(
-			`DevHub could not put the secret ${name} in ~/.devhub/secrets${host.where}${said === "" ? "" : `: ${said}`}`,
+			`DevHub はシークレット ${name} を ${machinePrefix(host.where)}~/.devhub/secrets に置けませんでした${said === "" ? "" : `: ${said}`}`,
 		);
 	}
 	return { kind: "file", path };
@@ -291,7 +291,7 @@ export async function profileProcess(
 	if (profile.secrets.size === 0) return { env, secrets: {} };
 	if (store === undefined) {
 		throw new Error(
-			`${profile.displayName} names secrets, and this DevHub has no secret store to find them in`,
+			`${profile.displayName} はシークレットを使いますが、この DevHub にはそれを探すシークレットストアがありません`,
 		);
 	}
 	const host = machine();
@@ -301,7 +301,7 @@ export async function profileProcess(
 		const why = await unreadable(here);
 		if (why !== undefined) {
 			throw new Error(
-				`${variable} could not be read from ${describeLocation(here)} (${why}), so DevHub did not start ${profile.displayName} (put it there with: pbpaste | devhub --tell secrets set ${name})`,
+				`${describeLocation(here)} から ${variable} を読めなかったため (${why})、DevHub は ${profile.displayName} を始めませんでした (置くには: pbpaste | devhub --tell secrets set ${name})`,
 			);
 		}
 		if (host.id === "local") {
@@ -311,7 +311,7 @@ export async function profileProcess(
 		const value = await store.get(name);
 		if (value === undefined || value === "") {
 			throw new Error(
-				`${variable} could not be read from DevHub's ${store.label} store, so DevHub did not start ${profile.displayName}${host.where} (put it there with: pbpaste | devhub --tell secrets set ${name})`,
+				`DevHub の ${store.label} ストアから ${variable} を読めなかったため、DevHub は ${machinePrefix(host.where)}${profile.displayName} を始めませんでした (置くには: pbpaste | devhub --tell secrets set ${name})`,
 			);
 		}
 		secrets[variable] = await placeSecret(host, name, value);

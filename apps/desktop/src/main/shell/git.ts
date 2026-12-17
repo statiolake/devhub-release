@@ -696,13 +696,16 @@ export type CheckoutAnswer =
  * Whether a git that failed (`runGit`'s failure) said there is no repository
  * where it was run — git's own "not a git repository", or, at a mount point
  * where git stops looking, "Stopping at filesystem boundary": the same fact.
+ * At a mount point git says "fatal: not a git repository (or any parent up
+ * to mount point …)" and then the boundary on a line of its own, and
+ * `runGit` keeps only that last line.
  * Every other failure (no git, a timeout, a refusal such as "dubious
  * ownership") says nothing about whether there is one.
  */
 export function saysNoRepository(error: unknown): boolean {
 	return (
 		error instanceof NamedFailure &&
-		/^fatal: not a git repository|^fatal: .*Stopping at filesystem boundary/iu.test(
+		/^fatal: not a git repository|^(?:fatal: .*)?Stopping at filesystem boundary/iu.test(
 			failureText(error),
 		)
 	);

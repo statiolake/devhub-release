@@ -54,7 +54,9 @@ describe("deadlines in what the leader is told", () => {
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"仮の期限・目安の期限は決して付けない",
 		);
-		expect(TELL_USAGE).toMatch(/--deadline: only a real,\s+explicit deadline/u);
+		expect(TELL_USAGE.replace(/\s+/gu, "")).toContain(
+			"--deadline:本当の、はっきりした期限",
+		);
 	});
 });
 
@@ -71,7 +73,7 @@ describe("the charter's start line", () => {
 });
 
 describe("the charter, by role", () => {
-	it("has two roles: the leader (router and forks, screening included) and the gate checker", () => {
+	it("has two roles: the leader (router and forks, the proxy turn included) and the gate checker", () => {
 		expect(CHARTER_ROLES).toEqual(["fork", "gate"]);
 		const leader = charterFor("fork");
 		// Screening is a leader turn: no screener's charter.
@@ -88,15 +90,17 @@ describe("the charter, by role", () => {
 		expect(ORCHESTRATOR_CHARTER).toBe(text);
 	});
 
-	it("tells forks of the master's decisions they search (never write), and has no reviewer", () => {
+	it("tells forks to read the master's decisions in the leader's memory in their conversation (no decision log), and has no reviewer", () => {
 		const text = charterFor("fork");
 		expect(text).toContain("**記憶**");
-		expect(text).not.toMatch(/decisions (add|ng|revert)/u);
-		expect(text).toContain("decisions search <語>");
+		expect(text).not.toMatch(/decisions (search|show|add|ng|revert)|決定ログ/u);
+		expect(text).toContain(
+			"マスターの判断は、会話にある「■ リーダーの記憶」で引く",
+		);
 		expect(text).not.toContain("レビュー係");
 		// The fork inherits the charter: its note repeats none of it.
 		const message = forkMessage({ texts: ["x"], events: [] }, "o");
-		expect(message).not.toContain("decisions search");
+		expect(message).not.toContain("基準: …");
 		expect(message).not.toContain("憲章");
 		expect(message).toContain("(fork。メインリーダーは o)");
 	});
@@ -111,7 +115,7 @@ describe("the charter, by role", () => {
 			"**fork の結果はメインリーダーに届かない** (報告はない)",
 		);
 		expect(text).toContain(
-			"メインリーダーの文脈に DevHub が自分から入れるのは、マスターがエスカレーションに答えたときのその答えだけで、1 度だけ届く",
+			"メインリーダーの文脈に DevHub が自分から入れるのは、マスターがエスカレーションに答えたときのその答え (1 度だけ届く) と「■ リーダーの記憶」だけ",
 		);
 		expect(text).toContain("ほかのリーダーの結果は届かないので、今の状態は");
 		// No line asks the main leader to act, and no batch of summaries.
@@ -146,15 +150,16 @@ describe("the charter, by role", () => {
 				"中継だけは無価値",
 				"取り消せることはすべて自分で決めて先に実行し",
 				"**エスカレーションはメンバーが上げる**",
-				"**メンバーのエスカレーションはスクリーナーのあとであなたの番 (審査) に届く**",
-				"あなたが答えるのは審査の escalation screen N answer だけ",
+				"**あなたに回ったメンバーのエスカレーションは代理回答する**",
+				"あなたが答えるのは代理判断の escalation screen N answer だけ",
 				"他人への連絡や本番反映",
 				"**通知はひとつの梯子を上る**",
 				"同じ段に 2 度は届かない",
 				"「再試行」(失敗したことをもう一度する: 通知なら事実を読み直して最初の受け手から、止まったメンバーなら同じセッションで起動し直して続けさせる",
-				"**システム通知は DevHub が見ている事実を述べる**",
+				"**DevHub の通知は事実と次の一手を述べる**",
 				"**そしてマスターが作業を再開して一括で再確認したとき**",
-				"decisions search <語> (マスターの答え・訂正・指示",
+				"**決める前に「■ リーダーの記憶」に沿う**",
+				"記憶を書くのはマスターと DevHub で、あなたは書かない",
 				"ほかの開いている件にも同じ番で当てはめる",
 			])
 				expect({ role, words, found: text.includes(words) }).toEqual({
@@ -182,7 +187,7 @@ describe("the charter, by role", () => {
 			expect(text).toContain("計画の見直し ([timer.review_plan]) で問う");
 			for (const words of [
 				'ゲートを付けられるのは、タスクが blocked (Issue のワークフロー工程が work = "waiting" か "deferred") か、カードがないときだけ',
-				"devhub --tell sure <id>",
+				"ゲートはすぐ作られ、そのあとに見直しを求められる",
 			])
 				expect(text).toContain(words);
 		}
@@ -200,14 +205,14 @@ describe("the charter, by role", () => {
 		expect(text).toContain(
 			"回避して終わりにせず、その番で「DevHub への要望: …」として上げる**",
 		);
-		// A bug report, separate by default: a task of its own naming T.
+		// A trouble, separate by default: a task of its own naming T.
 		expect(text).toContain(
-			'devhub --tell bug new "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
+			'devhub --tell trouble new "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
 		);
 		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
 	});
 
-	it("has the leader answer a plan-first member's plan itself, and release to the person only what only they can decide (#89)", () => {
+	it("has the leader answer for the master as a rule, a member's plan included, and release only what it must not answer (#89)", () => {
 		const text = charterFor("fork");
 		// Delegated judgment is the default: the leader decides what it can,
 		// and releases only what the screener's criterion 3 says is the
@@ -215,25 +220,31 @@ describe("the charter, by role", () => {
 		expect(text).toContain(
 			"**代理判断が既定: あなたが決められることはあなたが決め、マスターに上げるのは上げなければならないものだけ**",
 		);
+		// What reaches the leader is a proxy judgement: the screener already
+		// sent back what cannot be judged from itself.
 		expect(text).toContain(
-			"審査でマスターに上げる (release する) のは、スクリーナーの基準 3 (マスターにしか決められない) に当たるものだけ",
+			"過去のマスターの判断 (「■ リーダーの記憶」) に従って代理回答する。回答してはいけない部類ならば、理由をつけて release する",
 		);
 		expect(text).toContain(
-			"スクリーナーが「リーダーへ」で渡したのは、あなたが決められると見たから (理由が添えてある)",
-		);
-		expect(text).toContain(SCREENER_CRITERIA.toMaster.ja);
-		expect(text).toContain(
-			"DevHub 自身の不具合はエスカレーションではなく、メンバーに devhub --tell bug new で報告させる",
+			"情報が足りないと感じても差し戻さない (それはスクリーナーの役目)",
 		);
 		expect(text).toContain(
-			"それ以外はマスターに上げずあなたが判断して answer する",
+			SCREENER_CRITERIA.toMaster.ja.replace(
+				/^マスターにしか決められない: /u,
+				"",
+			),
+		);
+		expect(text).not.toContain("審査");
+		expect(text).not.toContain("send-back");
+		expect(text).toContain(
+			"メンバーが困ったこと (うまくいかない、断られた、通知や断りが不適当で何もできない) はエスカレーションではなく、メンバーに devhub --tell trouble new で上げさせる",
 		);
 		// DevHub's rule-based kinds stay as they are.
 		expect(text).toContain(
-			"DevHub が規則で上げるもの (使用量の上限、ブラウザの引き継ぎ、CLI の権限の確認・質問) は審査を通らない",
+			"DevHub が規則で上げるもの (使用量の上限、ブラウザの引き継ぎ、CLI の権限の確認・質問) はあなたに回らない",
 		);
 		expect(text).toContain("**方針の確認はあなたが答える**");
-		expect(text).toContain("[orchestrator] plan_first");
+		expect(text).not.toContain("plan_first");
 		expect(text).toContain("**マスターに release しない**");
 	});
 
@@ -243,8 +254,8 @@ describe("the charter, by role", () => {
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
 				"実作業は担当の メンバー に任せるのが既定",
-				'devhub --tell bug new "<題>" --body -',
-				"decisions search",
+				'devhub --tell trouble new "<題>" --body -',
+				"「■ リーダーの記憶」で引く",
 				"1 タスク 1 エスカレーション",
 				"回答なしに決して先へ進めない",
 				"escalation reraise N",
@@ -309,7 +320,7 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork");
 		for (const words of [
 			"**ささいな仕事は メンバー 1 人で終える**",
-			"agent new --task T --profile <レビューが得意なもの>",
+			"agent new --task T --secondary --profile <レビューが得意なもの>",
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
 			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new --step <工程> を上げ",

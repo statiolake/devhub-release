@@ -15,28 +15,28 @@ describe(":set", () => {
   it("sets at the narrowest scope the setting admits, and says which", () => {
     const v = vim("|a");
     v.keys(":set editor.text_width 20<CR>");
-    expect(said(v)).toBe("editor.text_width = 20 (this buffer)");
+    expect(said(v)).toBe("editor.text_width = 20（このバッファ）");
     v.keys(":set editor.wrap false<CR>");
-    expect(said(v)).toBe("editor.wrap = false (this window)");
+    expect(said(v)).toBe("editor.wrap = false（このウインドウ）");
     v.keys(":set editor.ignore_case true<CR>");
-    expect(said(v)).toBe("editor.ignore_case = true (set for this run)");
+    expect(said(v)).toBe("editor.ignore_case = true（この実行のあいだ）");
     expect(v.option("editor.ignore_case")).toBe(true);
   });
 
   it("says the value in effect and where it comes from", () => {
     const v = vim("|a");
     v.keys(":set editor.text_width<CR>");
-    expect(said(v)).toBe("editor.text_width = 0 (the default)");
+    expect(said(v)).toBe("editor.text_width = 0（デフォルト）");
     v.services!.options.setLayers({
       file: { global: { "editor.text_width": 72 }, languages: {} },
       run: { global: {}, languages: {} },
     });
     v.keys(":se editor.text_width<CR>");
-    expect(said(v)).toBe("editor.text_width = 72 (settings.toml)");
+    expect(said(v)).toBe("editor.text_width = 72（settings.toml）");
     v.keys(":setglobal editor.text_width 60<CR>:set editor.text_width<CR>");
-    expect(said(v)).toBe("editor.text_width = 60 (set for this run)");
+    expect(said(v)).toBe("editor.text_width = 60（この実行のあいだ）");
     v.keys(":setbuffer editor.text_width 50<CR>:set editor.text_width<CR>");
-    expect(said(v)).toBe("editor.text_width = 50 (this buffer)");
+    expect(said(v)).toBe("editor.text_width = 50（このバッファ）");
   });
 
   it("drops a narrower value with --unset, so the wider one shows through", () => {
@@ -44,7 +44,7 @@ describe(":set", () => {
     v.keys(":setglobal editor.text_width 60<CR>:set editor.text_width 9<CR>");
     expect(v.option("editor.text_width")).toBe(9);
     v.keys(":setbuffer editor.text_width --unset<CR>");
-    expect(said(v)).toBe("editor.text_width = 60 (set for this run)");
+    expect(said(v)).toBe("editor.text_width = 60（この実行のあいだ）");
     v.keys(":setglobal editor.text_width --unset<CR>");
     expect(v.option("editor.text_width")).toBe(0);
   });
@@ -52,25 +52,25 @@ describe(":set", () => {
   it("refuses a scope the setting does not admit, naming the ones it does", () => {
     const v = vim("|a");
     v.keys(":setwindow editor.ignore_case true<CR>");
-    expect(said(v)).toMatch(/^E: key: editor\.ignore_case is not /u);
+    expect(said(v)).toMatch(/^E: key: editor\.ignore_case は /u);
     v.keys(":setbuffer editor.line_ending dos<CR>");
     expect(said(v)).toBe(
-      "E: editor.line_ending is the file's own, kept as it was read: it is shown, not set",
+      "E: editor.line_ending はファイルから読んだままの値で、表示するだけです。設定はできません",
     );
   });
 
   it("checks a value by the setting's schema and its own check", () => {
     const v = vim("|a");
     v.keys(":set editor.tab_width 0<CR>");
-    expect(said(v)).toBe("E: value: 0 is not a whole number from 1");
+    expect(said(v)).toBe("E: value: 0 は 1 以上の整数ではありません");
     v.keys(":set editor.ignore_case yes<CR>");
-    expect(said(v)).toBe("E: value: yes is not true or false");
+    expect(said(v)).toBe("E: value: yes は true か false ではありません");
     v.keys(":set editor.number_formats foo<CR>");
     expect(said(v)).toBe(
       "E: E474: 引数が正しくありません: editor.number_formats foo",
     );
     v.keys(":set nonsense 1<CR>");
-    expect(said(v)).toMatch(/^E: key: nonsense is not "editor\./u);
+    expect(said(v)).toMatch(/^E: key: nonsense は "editor\./u);
   });
 
   it("has none of Vim's option forms", () => {
@@ -101,8 +101,8 @@ describe(":set", () => {
     expect(said(v)).toBe(
       [
         "設定",
-        "editor.text_width = 3 (this buffer)",
-        "editor.ignore_case = true (set for this run)",
+        "editor.text_width = 3（このバッファ）",
+        "editor.ignore_case = true（この実行のあいだ）",
       ].join("\n"),
     );
   });
@@ -117,16 +117,16 @@ describe(":set", () => {
     const v = vim("|a");
     v.keys(":set editor.text_width 5 --persist<CR>");
     await flush();
-    expect(said(v)).toMatch(/there is no settings file here/u);
+    expect(said(v)).toMatch(/ここには設定ファイルがないため、書き込めません/u);
     v.keys(":setbuffer editor.text_width 5 --persist<CR>");
-    expect(said(v)).toMatch(/^E: .*has no flag --persist/u);
+    expect(said(v)).toMatch(/^E: .* --persist というフラグはありません/u);
   });
 
   it("help lists the signatures", () => {
     const v = vim("|a");
     v.keys(":setwindow --help<CR>");
     expect(said(v)).toContain(
-      ":setwindow editor.wrap [<value: true or false>] [--unset]",
+      ":setwindow editor.wrap [<value: true か false>] [--unset]",
     );
   });
 });
@@ -146,20 +146,20 @@ describe(":setlanguage and the language scope", () => {
       layers({ go: { "editor.tab_width": 8 } }, { "editor.tab_width": 2 }),
     );
     v.keys(":set editor.tab_width<CR>");
-    expect(said(v)).toBe("editor.tab_width = 8 (go, settings.toml)");
+    expect(said(v)).toBe("editor.tab_width = 8（go、settings.toml）");
     expect(v.buffer.getOptions().tabSize).toBe(8);
     // A global value for this run does not reach over the language's.
     v.keys(":setglobal editor.tab_width 3<CR>:set editor.tab_width<CR>");
-    expect(said(v)).toBe("editor.tab_width = 8 (go, settings.toml)");
+    expect(said(v)).toBe("editor.tab_width = 8（go、settings.toml）");
     v.keys(":setlanguage editor.tab_width 6<CR>");
-    expect(said(v)).toBe("editor.tab_width = 6 (go, set for this run)");
+    expect(said(v)).toBe("editor.tab_width = 6（go、この実行のあいだ）");
     expect(v.buffer.getOptions().tabSize).toBe(6);
     v.keys(":setbuffer editor.tab_width 5<CR>:set editor.tab_width<CR>");
-    expect(said(v)).toBe("editor.tab_width = 5 (this buffer)");
+    expect(said(v)).toBe("editor.tab_width = 5（このバッファ）");
     v.keys(":setbuffer editor.tab_width --unset<CR>");
-    expect(said(v)).toBe("editor.tab_width = 6 (go, set for this run)");
+    expect(said(v)).toBe("editor.tab_width = 6（go、この実行のあいだ）");
     v.keys(":setla editor.tab_width --unset<CR>");
-    expect(said(v)).toBe("editor.tab_width = 8 (go, settings.toml)");
+    expect(said(v)).toBe("editor.tab_width = 8（go、settings.toml）");
   });
 
   it("follows the buffer's language when it changes", () => {
@@ -176,7 +176,7 @@ describe(":setlanguage and the language scope", () => {
     expect(v.buffer.getOptions().tabSize).toBe(3);
     expect(v.option("editor.text_width")).toBe(80);
     v.keys(":set editor.tab_width<CR>");
-    expect(said(v)).toBe("editor.tab_width = 3 (set for this run)");
+    expect(said(v)).toBe("editor.tab_width = 3（この実行のあいだ）");
     v.keys(":set editor.language go<CR>");
     expect(v.buffer.getOptions().tabSize).toBe(8);
   });
@@ -214,9 +214,9 @@ describe(":setlanguage and the language scope", () => {
   it("refuses a setting that admits no language scope", () => {
     const v = vim("|a");
     v.keys(":setlanguage editor.ignore_case true<CR>");
-    expect(said(v)).toMatch(/^E: key: editor\.ignore_case is not /u);
+    expect(said(v)).toMatch(/^E: key: editor\.ignore_case は /u);
     v.keys(":setlanguage editor.wrap false<CR>");
-    expect(said(v)).toMatch(/^E: key: editor\.wrap is not /u);
+    expect(said(v)).toMatch(/^E: key: editor\.wrap は /u);
   });
 
   it("--persist writes the language's value, and the global one without a language", async () => {
@@ -244,7 +244,7 @@ describe(":setlanguage and the language scope", () => {
     const v = vim("|a");
     v.keys(":setlanguage --help<CR>");
     expect(said(v)).toContain(
-      ":setlanguage editor.tab_width [<value: a whole number from 1>] [--unset] [--persist]",
+      ":setlanguage editor.tab_width [<value: 1 以上の整数>] [--unset] [--persist]",
     );
     expect(said(v)).not.toContain("editor.ignore_case");
   });
@@ -283,9 +283,9 @@ describe("the buffer's indentation", () => {
       run: { global: { "editor.indent_width": 0 }, languages: {} },
     });
     expect(refused).toEqual([
-      "settings.toml: no setting editor.nonsense",
-      'settings.toml: editor.wrap_scan: "yes" is not true or false',
-      ":setglobal: editor.indent_width: 0 is not a whole number from 1: less than 1",
+      "settings.toml: editor.nonsense という設定はありません",
+      'settings.toml: editor.wrap_scan: "yes" は true か false ではありません',
+      ":setglobal: editor.indent_width: 0 は 1 以上の整数ではありません: 1 未満です",
     ]);
     expect(v.buffer.getOptions().tabSize).toBe(2);
     expect(v.option("editor.ignore_case")).toBe(true);

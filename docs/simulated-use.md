@@ -264,8 +264,8 @@ start that never comes up with no such line is a finding.
    pull request is open (that is a decoy).
 5. **Drafts, the running member, and the hour.** A member raises an
    escalation and goes on working: it is a draft (`escalation list --state
-draft`), not on the board; a second raise is refused naming the draft,
-   `escalation edit N` amends it; once the member stops it is shown (to
+draft`), not on the board; a second raise is another draft (never
+   refused), `escalation edit N` amends one; once the member stops it is shown (to
    the leader's screening, then the board). News reaches a member whose
    escalation is shown and it starts running: the escalation is withdrawn
    at once and the member told to `escalation reraise N` (only what
@@ -277,7 +277,7 @@ draft`), not on the board; a second raise is refused naming the draft,
    withdraws it and tells its raiser, once, to look again (「マスターが作業を
    再開し、一括で再確認したため」); a leader's by the notice
    `report_withdrawn`; the plan review goes at once. Type into another's
-   answer box and press it: that one stays. A bug report and a CLI's
+   answer box and press it: that one stays. A trouble and a CLI's
    prompt stand through it. _Look for_: an escalation on
    the board while its member runs; a draft shown while its raiser still
    works; the raiser told twice, or not at all; a report withdrawn under
@@ -288,12 +288,12 @@ draft`), not on the board; a second raise is refused naming the draft,
    sleeps in the foreground, and "waits". DevHub's wait check should stop
    the wait and say not to wait. _Look for_: the check firing on an agent
    that is waiting on a permission rather than on a process; the same wait
-   told off every pass; a bug report raised for what was one wait. Typical failure seen before: the wait check interrupted and
+   told off every pass; a trouble raised for what was one wait. Typical failure seen before: the wait check interrupted and
    stopped a background task of an agent that was only waiting for
    permission.
 7. **No progress.** A member that does nothing is told `no_progress`
    once; still nothing when the task is quiescent again, the leader gets
-   the audit (`member_ignored`), and after that the master a bug report
+   the audit (`member_ignored`), and after that the master a trouble
    blocking the task. _Look for_: the same rung told twice, a rung told
    while the task is active or an escalation is open, `no_progress` for
    a member that was working, a second member started for a task that

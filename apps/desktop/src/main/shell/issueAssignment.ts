@@ -2,13 +2,11 @@
  * The decisions assigning an Issue makes that are not a person's answer,
  * written once.
  *
- * - **GUI or terminal, in the window.** One source: `profilePresentation`,
- *   the profile's own `presentation` or else `[agents] default_presentation`
- *   — what the agent picker's row says (`agentProfilesWire` over
- *   `toDomainProfile`), for the Assign Issue sheet, the Sidebar's button and
- *   New Agent alike. `devhub --tell` never asks it: a command line names
- *   `--gui` or `--tui` every time, so what an agent gets does not move with
- *   the person's settings (`tell/service.ts`).
+ * - **GUI or terminal.** Nobody chooses it: a new agent is a GUI wherever its
+ *   profile's kind has one, else a terminal (`profilePresentation`,
+ *   statiolake/project-items#337). The agent picker's row, the Assign Issue
+ *   sheet, the Sidebar's button, New Agent and `devhub --tell` all start it
+ *   the same way.
  * - **How the first message goes out.** Always sent, as the new Agent's
  *   first message; behind the review sheet only when the action asks for one
  *   (`confirm_before_send`) and the caller is the window — a command line is
@@ -17,15 +15,13 @@
 
 import {
 	profilePresentation,
-	type AgentsConfig,
 	type ConfiguredAgentProfile,
 } from "../../model/config.js";
 import { AgentProfile, agentProfileId } from "../../model/domain.js";
 
-/** A configured profile as the model runs it, its default presentation decided. */
+/** A configured profile as the model runs it, its presentation decided. */
 export function toDomainProfile(
 	profile: ConfiguredAgentProfile,
-	agents: AgentsConfig,
 	/** The model the start chose over the profile's, already in `profile.args`. */
 	chosenModel?: string,
 ): AgentProfile {
@@ -36,7 +32,7 @@ export function toDomainProfile(
 		profile.command,
 		profile.args,
 		new Map(Object.entries(profile.env)),
-		profilePresentation(profile, agents),
+		profilePresentation(profile),
 		chosenModel,
 		new Map(Object.entries(profile.secrets ?? {})),
 		profile.bare === true,

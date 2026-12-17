@@ -18,7 +18,6 @@ describe("the settings as the Settings window is sent them", () => {
 					display_name: "Codex",
 					kind: "codex",
 					command: "codex",
-					presentation: undefined,
 					args: [
 						"--api-key",
 						"sk-arg-apart",

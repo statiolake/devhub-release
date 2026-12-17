@@ -63,7 +63,7 @@ export function lspInfoText(view: LspInfoView): string {
     ]),
     ...(view.problems.length === 0
       ? []
-      : ["", "Problems:", ...view.problems.map((one) => `  ${one}`)]),
+      : ["", "問題:", ...view.problems.map((one) => `  ${one}`)]),
   ].join("\n");
 }
 

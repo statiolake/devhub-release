@@ -97,6 +97,53 @@ never shown twice, and closing its pane ends that place's Editor while the
 buffers stay the Workspace's ([Pages kept](#pages-kept)). `keyboardChild`
 gives it the keys at its place once its region is in the window.
 
+### Where a file opened from outside goes
+
+A file opened from outside a window's own commands — not `:e`, `:b`, a
+picker or a jump, which are the window's — goes where Vim and nvim-tree
+put it. An Editor window is one page that shows its buffers in turn:
+showing another there is that page's own doing, as `:e` and `gd` are,
+not a page put in its pane's place. No other page (the tree, a result
+list, a preview, the LSP trace, a browser, a terminal) is ever replaced
+(`docs/decisions/layout.md`, "A pane's page is never replaced").
+
+One mechanism decides it for every route: the page's `openOutside`
+(`page/openOutside.ts`) names the window, and the session's `openChosen`
+(`session/open.ts`) decides where in it or beside it.
+
+- **The window.** The Editor window last used
+  (`EditorController.textWindow`: the one that had the keys last and shows
+  a file or an untitled buffer, back past the tree, a list, a preview and
+  any pane that is not an Editor window, within the tab on screen), else
+  the current window when it is an Editor window. A drop names the window
+  under the pointer instead.
+- **In it.** The window switches its buffer (an empty untitled buffer is
+  taken in place), the file it showed stays its alternate, and the open is
+  a jump there: `CTRL-O` comes back. Another window showing the file
+  already does not change that: it opens in this window too, as Vim's
+  `switchbuf` default (`uselast`).
+- **With no Editor window in the tab:** the window that shows the file
+  already, else a new window beside the window the route names (right of
+  it, above a result list), else a new tab.
+- **The keys** go to that window when a person's act opened it; a click
+  in the tree, a server that does not ask for them (`takeFocus`) and an
+  Agent's open (#335) leave them where they are.
+
+| Route                                                                                                          | The window                                           | With no Editor window                                                                    |
+| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| The file tree (`<CR>` `o` `l`, a click; `<C-v>` `<C-x>` split it)                                              | last used                                            | right of the tree                                                                        |
+| `<CR>` on a result list (grep, `gr`'s list, diagnostics), as Vim's quickfix                                    | last used                                            | above the list                                                                           |
+| A link in a preview                                                                                            | last used (the preview stays)                        | right of the preview                                                                     |
+| A language server's `window/showDocument`                                                                      | last used (the one that asked, when it has the keys) | right of the current window                                                              |
+| A file dropped on an Editor window                                                                             | that window                                          | —                                                                                        |
+| A file dropped on a list, a preview or the LSP trace                                                           | none (never replaced)                                | right of it                                                                              |
+| Main's opens (`devhub <file>`, a link, an Agent's `devhub <file>`, an extension's `editor.open` with no split) | last used                                            | right of the current window; main makes an Editor pane first when the Workspace has none |
+
+`gd`, `<C-]>`, `CTRL-O` and a picker's row are a window's own commands
+(`openPath`, `jumpTo`): in that window already. An extension's
+`editor.open` split or tab, `devhub --wait` (a tab of its own) and a file
+opened over a terminal (`pane … --over`) are new windows as asked.
+
 ### Opening a file from outside
 
 Main hands a file to a Workspace's Editor; it never edits the page's
@@ -116,8 +163,10 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
   `onEditorOpen` once its controller exists; the preload listens on
   `editorOpen`, then invokes `takeEditorOpens` for the held ones, and main
   sends every later open to that page at once.
-- **The open.** `openPath` in the current window, at the 1-based line and
-  column (`Pos`), clamped to the text once it is read; a selection with an
+- **The open.** In the Editor window last used, which switches its buffer
+  ("Where a file opened from outside goes", `openOutside`; an extension's
+  split or tab is a new window as asked), at the 1-based line and column
+  (`Pos`), clamped to the text once it is read; a selection with an
   end puts the cursor at its start. The page takes the focus, and main
   puts the window's keys in it (`showWorkspacePage` with `focus`): from
   a terminal pane that had them, and when the page is made for the open,
@@ -126,6 +175,14 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
   statiolake/project-items#184). The `devhub` command raises DevHub when
   another app is in front (`ShellWindow.raise`), as any `devhub` command
   line does: it is the person's own command.
+- **An Agent's open** (`devhub <file>` without `--wait` run in an Agent's
+  pane: its `DEVHUB_ORIGIN` names the Agent, `askingAgent`) takes nothing
+  of the person's keyboard (#335): main shows the Editor's pane without
+  the focus, selects nothing, does not raise DevHub, and the wire says
+  `focus: false`, so the page opens the file without moving its keys (a
+  new tab it makes, with no Editor window to open in, does not take them
+  either). A `--wait` is someone waiting on the person's edit: it is shown
+  as ever.
 - **`devhub --wait`.** The open goes to a tab of the Workspace's tree of
   its own (`tab: true`, `pane tab new`), so `:wq` closing its place leaves
   the person's places as they were. An open with no Editor window at all
@@ -139,16 +196,16 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
 ### Files dropped from the OS
 
 A file dragged from Finder (any app that hands over files) and let go on
-the Editor opens **where it was dropped** (the owner: 「特定のウィンドウ
-（ペーン）にドロップされたならそこで開けば良さそう。」;
-`page/drops.ts`, `session/drop.ts`):
+the Editor opens **in the Editor window it was dropped on** (`page/drops.ts`,
+`session/drop.ts`, "Where a file opened from outside goes"):
 
-- **On a window** (its text or its title): that window becomes the current
-  one and edits the file, as `:e {file}` there. The buffer it showed is
-  hidden and keeps its changes ('hidden'), so nothing is asked, as `:e`
-  asks nothing. A file the window shows already is left as it is (nothing
-  read again). **?**
-- **Several files**: the first in that window; the others become listed
+- **On an Editor window** (its text or its title): it shows the file, as
+  `:e` would (a jump there), and takes the keys.
+- **On a result list, a preview or the LSP trace**, pages never replaced
+  (the owner: 「ペーンの中にマウントされたページは不変であって、そのページが
+  変わることはない」): the window that shows the file already is gone to,
+  else it opens in a new window right of the one dropped on.
+- **Several files**: the first so; the others become listed
   buffers, read when first shown (as `:badd`): `:ls`, `:bn` and the buffer
   picker reach them.
 - **On the file tree** nothing opens: it behaves as Finder and VS Code's
@@ -760,7 +817,8 @@ interface Win {
 A `list` buffer (P2's result list, `addList`) is a buffer of no file whose
 text is made with it: it is named by its `title` (`Grep: foo`, not `[No
 Name]`), always `readOnly`, never modified, and remembers the window it was
-sent from (`<CR>` on a line opens there). Its title, text and window are in
+sent from (`<CR>` on a line shows its match in the Editor window last
+used, as Vim's quickfix: `openOutside`). Its title, text and window are in
 the session, so `:restart` and a hot exit give it back as it was made; the
 page makes its model with that text at `loadBuffer`. `openPath` never reuses
 it (only an empty untitled buffer).
@@ -999,8 +1057,12 @@ The Workspace's file tree is a pane of its layout tree, shown and hidden
 by DevHub's `toggle_file_tree` (`<D-b>` in the Editor, the tree's window
 included; the command line's from any pane of any tab, a tab of terminals
 alone included): at the left edge of the tab on screen, full height, with
-the keyboard; the key again takes it away. Its width is its
-place's, kept with the tree. It is drawn by the Workspace's Editor (a
+the keyboard; the key again takes it away. It comes as a new pane
+does, 30 columns wide: its room is taken from the tab's panes in
+proportion, and given back to each of them as it goes, so showing and
+hiding it leaves the tab exactly as it was, however often
+(`layoutTree.ts` `edgeSplit`: it is given a weight beside the tab's own
+and touches no other). Its width is its place's, kept with the tree. It is drawn by the Workspace's Editor (a
 window on the session's `files` buffer, `session/fileTree.ts`,
 `page/fileTree/`), so its keys are nvim-tree's (`page/fileTree/model.ts`;
 `<C-d>` and `<C-u>` move half a page and scroll the view with the cursor,
@@ -1010,9 +1072,29 @@ options, the cursor on the row it finds as it is typed, `<CR>` staying
 there and `<Esc>` going back, then `n` `N` to the next and previous row it
 finds; nothing is hidden) and `q` closes it; the
 Editor's engine binds no key to show it (`<D-b>` is DevHub's, in the
-`editor` place, before the engine). A file chosen opens in the window that
-had the keyboard before the tree, or with none in a new pane right of
-the tree.
+`editor` place, before the engine). A file chosen opens as nvim-tree's
+`api.node.open` does (`TreeOpenWay`, `page/openOutside.ts`), its
+keys the master's (nvim-tree's defaults, which his `on_attach` keeps, and
+his `l`; `splitright` and `splitbelow` set the sides):
+
+| Key                       | Opens the file                                       |
+| ------------------------- | ---------------------------------------------------- |
+| `<CR>`, `o`, `l`, a click | in the Editor window last used, which then shows it  |
+| `<C-v>`                   | in a new window right of the Editor window last used |
+| `<C-x>`                   | in a new window below the Editor window last used    |
+
+On a folder `<C-v>` and `<C-x>` open or close it, as `<CR>`. The Editor
+window last used is the one that had the keyboard last and shows a file
+or an untitled buffer: back past the tree, a result list, a preview and
+any pane that is not an Editor window (a browser, a terminal), within
+the tab on screen (`EditorController.textWindow`); there the window
+switches the buffer it shows, as `:e` does, and the file it showed stays
+its alternate. That is the Editor page's own doing, not a page put in
+its place (`docs/decisions/layout.md`, "A pane's page is never
+replaced"). With no Editor window in the tab, the file opens in a new
+window right of the tree. The window the file opens in has the keys
+after; a click leaves them to the tree, a double click gives them to the
+window.
 
 ## The chrome: status lines, command input, messages
 
@@ -1990,7 +2072,7 @@ main's, the same in every Editor page; the file's are `settings.toml`'s
 
 | Command                                              | Sets                                                                                                                                                                                |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `:set key value`                                     | at the narrowest scope the setting admits, and says which (`editor.wrap = false (this window)`)                                                                                     |
+| `:set key value`                                     | at the narrowest scope the setting admits, and says which (`editor.wrap = false（このウインドウ）`)                                                                                 |
 | `:setglobal key value`                               | the run-time global value, in every page until DevHub quits                                                                                                                         |
 | `:setlanguage key value` (`:setla`)                  | the run-time value for the current buffer's language, in every page until DevHub quits (a setting that admits the language scope)                                                   |
 | `:setwindow key value`, `:setbuffer key value`       | this window's, this buffer's                                                                                                                                                        |
@@ -2331,7 +2413,8 @@ extension carries a renderer of its own for it.
   in this Workspace's Editor (`openEditorLink`, main's link routing for
   the Workspace). A relative link or picture is looked for in the file's
   folder on the Workspace's machine (`resolveEditorPaths`), a file opens in
-  the bound Editor window (the pair's own ordinary open), a picture is read from there
+  the Editor window last used (`openOutside`; the preview itself is never
+  replaced), a picture is read from there
   (`readEditorEmbed`, the conversation's embed reader and its limits) and
   drawn again when it changes. Pictures from the web are not fetched: the
   page may not, and opening a file is not a request to fetch what it

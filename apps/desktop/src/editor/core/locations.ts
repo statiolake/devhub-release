@@ -10,7 +10,7 @@ import type { ExContext } from "./context";
 import type { Location } from "./languageFeatures";
 import type { JumpLocation } from "./pending";
 import { addList } from "../session/buffers";
-import { currentBuffer, currentWindowId } from "../session/model";
+import { currentBuffer } from "../session/model";
 import { splitWindow } from "../session/windows";
 
 /** The jump a location is: its range's start, in its file. */
@@ -82,7 +82,6 @@ export function showLocationList(
       },
       texts,
     ),
-    from: currentWindowId(session.state),
   });
   session.apply(
     splitWindow(added.session, {

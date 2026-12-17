@@ -20,15 +20,17 @@
  *
  * # The defaults for new sessions
  *
- * Choosing a row changes this session only. Beside the rows of the model
- * and the effort, the picker also says which one new sessions of this
+ * Choosing a row changes this session only. Beside the rows of the model,
+ * the effort and the permission mode, the picker also says which one new
+ * sessions of this
  * Agent's profile start on (`model/cliDefaults.ts`), with a mark at the
  * row's right end, and every other row has a button that makes it that
  * default: DevHub's own `[agents.<cli>]` in `settings.toml` is changed, and
  * this session is left where it is. Option-Return does the same for the
  * highlighted row. When the profile's own arguments name the setting, they
- * win over `[agents.<cli>]`. The effort picker then only marks the profile
- * default. The model picker still lets the user set a default for other profiles.
+ * win over `[agents.<cli>]`. The effort and mode pickers then only mark the
+ * profile default. The model picker still lets the user set a default for
+ * other profiles.
  *
  * # The profile
  *
@@ -57,6 +59,7 @@ import {
   savedIn,
   type CliDefault,
   type CliDefaults,
+  type CliSetting,
 } from "../../model/cliDefaults";
 import {
   settingSaid,
@@ -101,11 +104,9 @@ const UNKNOWN_HINT: Readonly<Record<PickerName, string>> = {
   profile: "プロファイルを読み込み中",
 };
 
-/** The settings that have a default for new sessions. */
-type DefaultName = "model" | "effort";
-
-function hasDefault(name: PickerName): name is DefaultName {
-  return name === "model" || name === "effort";
+/** The settings that have a default for new sessions: every setting. */
+function hasDefault(name: PickerName): name is CliSetting {
+  return name !== "profile";
 }
 
 /** The row that is the default: the one of that value, else the one that resolves to it. */
@@ -608,7 +609,7 @@ export function SettingPickers({
   const offer = (name: SettingName): DefaultOffer | undefined => {
     if (!hasDefault(name) || defaults === undefined) return undefined;
     const known = defaults[name];
-    if (name === "effort" && known.source === "profile")
+    if (name !== "model" && known.source === "profile")
       return { defaults, known };
     return {
       defaults,

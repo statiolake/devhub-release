@@ -8,7 +8,7 @@
  * A new one is asked for like any page: a row of the picker for each
  * profile the menu shows (`variants`), made at once with the defaults, or
  * on the line with `agent new`'s flags (`pane split --kind agent --profile
- * <id>`, `--gui`/`--tui`, `--name`, `--model`). The model is told the Agent's pane is being made for it, so
+ * <id>`, `--name`, `--model`). The model is told the Agent's pane is being made for it, so
  * it gives it none of its own (`create_agent`'s `placed`).
  *
  * An Agent may stop at once while stopping it interrupts nothing
@@ -126,11 +126,13 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 		same(workspaceId, page) {
 			const agent = find(workspaceId, page.id);
 			if (agent === undefined)
-				throw new Error(`there is no Agent ${page.id} in this Workspace.`);
+				throw new Error(
+					`このワークスペースにエージェント ${page.id} はありません。`,
+				);
 			return { kind: "new", of: "agent", agent: { profile: agent.profile } };
 		},
 		// One per profile the person's menu shows; the rest of its start, the
-		// defaults (`agents.default_presentation`, the profile's model).
+		// defaults (a GUI wherever the kind has one, the profile's model).
 		variants() {
 			return host.profiles().map((profile) => ({
 				of: "agent" as const,
@@ -182,7 +184,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 			if (profile === undefined)
 				return Promise.reject(
 					new Error(
-						"a new Agent needs its profile: --profile <id>, or a row of the picker (--choose)",
+						"新しいエージェントにはプロファイルが必要です: --profile <id> か、選択肢の行 (--choose) で指定してください。",
 					),
 				);
 			return host.start(workspaceId, { ...request.agent, profile });

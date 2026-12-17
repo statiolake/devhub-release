@@ -67,12 +67,12 @@ describe("the person's pictures, kept once", () => {
 				{ name: "ok.png", bytes: PNG },
 				{ name: "logo.svg", bytes: SVG },
 			]),
-		).toThrow(/logo\.svg is not a PNG, JPEG, GIF or WebP/u);
+		).toThrow(/logo\.svg は PNG、JPEG、GIF、WebP の画像ではありません/u);
 		expect(() =>
 			keepPictures(folder, "i", [
 				{ name: "big.png", bytes: png(MAX_FILE + 1) },
 			]),
-		).toThrow(/big\.png is .* at most/u);
+		).toThrow(/big\.png は .* です。画像は 1 枚 .* までです/u);
 		const third = png(Math.ceil(MAX_TOTAL / 3) + 1);
 		expect(() =>
 			keepPictures(folder, "i", [
@@ -80,7 +80,7 @@ describe("the person's pictures, kept once", () => {
 				{ name: "b.png", bytes: third },
 				{ name: "c.png", bytes: third },
 			]),
-		).toThrow(/one message carries at most/u);
+		).toThrow(/1 通で送れるのは .* までです/u);
 		expect(() => readdirSync(folder)).toThrow();
 	});
 
@@ -88,7 +88,7 @@ describe("the person's pictures, kept once", () => {
 		const root = mkdtempSync(join(tmpdir(), "pictures-"));
 		const [path] = keepPictures(root, "i", [{ name: "a.png", bytes: PNG }]);
 		rmSync(path!);
-		expect(() => readPersonPicture(path!)).toThrow(/could not be read/u);
+		expect(() => readPersonPicture(path!)).toThrow(/を読めませんでした/u);
 	});
 
 	it("checks what a page sent: a name and its own bytes", () => {

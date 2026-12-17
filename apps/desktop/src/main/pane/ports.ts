@@ -232,16 +232,10 @@ export function variantWord(variant: Variant): string {
 /**
  * One kind of page, to the layout: its pages in a Workspace, how a
  * new one is made, and whether one may end. Whether its pages are owned
- * by their panes is the kind's (`OWNED`, `model/layoutTree.ts`).
+ * by their panes, and whether its panes are views, is the kind's (`OWNED`,
+ * `VIEWS`, `model/layoutTree.ts`).
  */
 export interface PageKindPort {
-	/**
-	 * The kind's panes are views of shared things with their own strip
-	 * inside (a browser view and the Workspace's web tabs): a page to
-	 * show goes into the view on screen before a new pane is made, and a
-	 * view whose page ended shows another instead of closing.
-	 */
-	readonly views?: true;
 	/**
 	 * Its page is its pane (`MakeRequest.pane`) and what draws it waits
 	 * for it to be made (`TreeLayout.made`): the pane is laid out at once,

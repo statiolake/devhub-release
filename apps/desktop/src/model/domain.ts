@@ -671,8 +671,11 @@ export function isGuiAgentKind(kind: string): kind is GuiAgentKind {
  * How an Agent is shown: its CLI's own screen in a terminal, or DevHub's
  * conversation view over the CLI's structured protocol.
  *
- * Decided once, when the Agent is launched, and never again. A profile carries
- * a default for it and a launch may ask for the other one, which is why it is
+ * Decided once, when the Agent is launched, and never again: a new Agent is
+ * a GUI wherever its kind has one (`launchPresentation`), and nothing — no
+ * setting, no launch — chooses otherwise (statiolake/project-items#337). An
+ * Agent carried on in its other presentation ("Continue in terminal", the
+ * sign-in a GUI cannot do) is the one launch that is not, which is why it is
  * a field of the Agent and not of the profile snapshot the Agent keeps.
  */
 export const AGENT_PRESENTATIONS = ["tui", "gui"] as const;
@@ -700,6 +703,15 @@ export function presentationsFor(
 ): readonly AgentPresentation[] {
   if (kind === "acp") return ["gui"];
   return isGuiAgentKind(kind) ? ["tui", "gui"] : ["tui"];
+}
+
+/**
+ * The presentation a new Agent of `kind` is launched in: a GUI wherever the
+ * kind has one, else a terminal (`custom`, a command DevHub has no protocol
+ * to read). DevHub decides it from the kind alone; nothing asks for it.
+ */
+export function launchPresentation(kind: AgentProfileKind): AgentPresentation {
+  return presentationsFor(kind).includes("gui") ? "gui" : "tui";
 }
 
 export function validDisplayName(value: string): boolean {
@@ -1603,7 +1615,7 @@ export interface AgentLimitStop {
  *   failed, a CLI that refused to start, a machine that failed DevHub —
  *   the person's to try again (再試行).
  * - `devhub`: DevHub itself failed on what the CLI said (it could not read
- *   it, or its own code threw): DevHub's fault, a bug report.
+ *   it, or its own code threw): DevHub's fault, a trouble.
  */
 export interface AgentStop {
   readonly kind: "sign_in" | "failed" | "devhub";

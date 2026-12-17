@@ -109,7 +109,6 @@ function mountNewAgent(
           displayName: "Claude",
           kind: "claude",
           presentation: "tui",
-          presentations: ["tui", "gui"],
         },
       ],
     },
@@ -172,7 +171,6 @@ describe("New Agent's earlier sessions", () => {
         present: false,
       },
       cwd: "/projects/widget_gone",
-      presentation: "tui",
     });
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();

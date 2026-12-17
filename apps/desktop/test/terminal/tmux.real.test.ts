@@ -1352,7 +1352,7 @@ describe.skipIf(TMUX === undefined)(
         workspaceId,
       };
       const out = join(test.home, "argv");
-      const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(500);
+      const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(1000);
       const leader = (round: string) => {
         const prompt = charterFor("fork", guide);
         expect(Buffer.byteLength(prompt)).toBeGreaterThan(64 * 1024);

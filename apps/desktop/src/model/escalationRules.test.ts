@@ -131,7 +131,9 @@ describe("raising one", () => {
     });
     expect(own.createdAt).toBe(70);
     expect(own.question.at).toBe(70);
-    expect(() => promoteDraft(drafted.file, 2, 70)).toThrow(/not a draft/u);
+    expect(() => promoteDraft(drafted.file, 2, 70)).toThrow(
+      /下書きではありません/u,
+    );
   });
 
   it("releases it as written, with its kind's buttons; only an approval takes a premise", () => {
@@ -160,19 +162,22 @@ describe("raising one", () => {
   });
 });
 
-describe("one draft per task", () => {
-  it("refuses a second raise while the task has a draft, naming it and how to amend it", () => {
+describe("drafts on a task", () => {
+  it("never refuses a raise for another draft: the second is a draft beside the first", () => {
     const first = raiseEscalation(
       fileWith(2),
       ask(1, { title: "最初の問い" }),
       10,
       { by: "w" },
     );
-    expect(() => raiseEscalation(first.file, ask(1), 11, { by: "w" })).toThrow(
-      /%1 already has a draft escalation, !1 \(approval「最初の問い」\).*escalation edit 1/u,
-    );
-    // Another task: fine.
-    expect(raiseEscalation(first.file, ask(2), 11).escalation.id).toBe(2);
+    const second = raiseEscalation(first.file, ask(1), 11, { by: "w" });
+    expect(second.escalation.id).toBe(2);
+    expect(second.escalation.taskId).toBe(1);
+    expect(
+      second.file.escalations.filter((one) => one.draft !== undefined),
+    ).toHaveLength(2);
+    // Another task: fine too.
+    expect(raiseEscalation(second.file, ask(2), 11).escalation.id).toBe(3);
   });
 
   it("is amended by its raiser only, while a draft", () => {
@@ -186,18 +191,18 @@ describe("one draft per task", () => {
       question: { markdown: "両方" },
     });
     expect(() => editDraft(first.file, 1, "other", { title: "x" })).toThrow(
-      /w's draft: only its raiser amends it/u,
+      /w の下書きです。直せるのは上げた本人だけです/u,
     );
     const shown = promoteDraft(edited.file, 1, 20).file;
     expect(() => editDraft(shown, 1, "w", { title: "x" })).toThrow(
-      /not a draft/u,
+      /下書きではないので直せません/u,
     );
   });
 
   it("is never answered: not shown yet", () => {
     const first = raiseEscalation(fileWith(1), ask(1), 10, { by: "w" });
     expect(() => answerInFile(first.file, 1, "はい", 30, heads)).toThrow(
-      /draft, not shown yet/u,
+      /はまだ下書きで、マスターには出ていません/u,
     );
   });
 });
@@ -279,7 +284,7 @@ describe("raising one again (escalation reraise)", () => {
     });
     const answered = answerInFile(other.file, 2, "済ませた", 30, heads).file;
     expect(() => reraiseRequest(answered, 2, {})).toThrow(
-      /answered: a follow-up is a new escalation/u,
+      /答えが出ています。続きの問いは escalation new で新しく上げてください/u,
     );
   });
 });
@@ -486,7 +491,7 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
     expect(older.question.options![0]).toBe("すすめてよい");
   });
 
-  it("reads a secret as blocked_by_mechanism (a question now), a DevHub request as a bug report of the leader's (version 9)", () => {
+  it("reads a secret as blocked_by_mechanism (a question now), a DevHub request as a trouble of the leader's (version 9)", () => {
     expect(
       escalationFrom({ ...base, origin: "member", class: "secret" }, "e")!.kind,
     ).toBe("question");
@@ -501,7 +506,7 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
         0,
       ).file;
       expect(file.escalations, JSON.stringify(stored)).toEqual([]);
-      expect(file.bugReports, JSON.stringify(stored)).toEqual([
+      expect(file.troubles, JSON.stringify(stored)).toEqual([
         expect.objectContaining({
           id: 1,
           taskId: 1,
@@ -641,11 +646,11 @@ describe("the two slots: what a raise does beside what the task holds", () => {
     return escalationState(shown.escalation) === slot ? shown.file : undefined;
   };
   // The rules as docs/orchestrator.md says them ("One escalation per
-  // task", "Raising one: a draft"): an agent's raise is the task's draft,
-  // refused while one is there; DevHub's is shown at once, on the task,
-  // whatever it holds.
-  const expected = (slot: Slot, raiser: "agent" | "devhub"): string => {
-    if (raiser === "agent") return slot === "draft" ? "refused" : "draft";
+  // task", "Raising one: a draft"): an agent's raise is a draft of the
+  // task, beside any draft there (no draft refuses a raise); DevHub's is
+  // shown at once, on the task, whatever it holds.
+  const expected = (_slot: Slot, raiser: "agent" | "devhub"): string => {
+    if (raiser === "agent") return "draft";
     return "raised on the task";
   };
 

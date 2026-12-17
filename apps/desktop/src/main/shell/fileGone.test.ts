@@ -43,7 +43,7 @@ describe("why a linked file is not there", () => {
 			roots: [join(root, "app"), join(root, "wt-other")],
 		});
 		expect(detail).toBe(
-			`Looked for ${gone}/src/a.ts on this Mac, from ${gone}. The folder ${gone} is not there any more — a worktree or checkout removed since the link was drawn? The same file is at ${root}/app/src/a.ts, ${root}/wt-other/src/a.ts (another open Workspace: its main checkout or another worktree) — open it from there.`,
+			`${gone} を起点に、this Mac の ${gone}/src/a.ts を探しました。フォルダ ${gone} がもうありません。リンクができた後に、ワークツリーかチェックアウトが削除されたと考えられます。同じファイルが ${root}/app/src/a.ts, ${root}/wt-other/src/a.ts にあります (開いている別のワークスペースの、メインのチェックアウトか別のワークツリー)。そちらから開いてください。`,
 		);
 	});
 
@@ -56,14 +56,14 @@ describe("why a linked file is not there", () => {
 			},
 		);
 		expect(detail).toContain(
-			`Its folder ${root}/app/src is there; the file is not`,
+			`フォルダ ${root}/app/src はありますが、ファイルがありません。`,
 		);
-		expect(detail).not.toContain("The same file is at");
+		expect(detail).not.toContain("同じファイルが");
 		writeFileSync(join(root, "wt-other", "src", "b.ts"), "");
 		expect(
 			await notThereDetail(disk, join(root, "app", "src", "b.ts"), {
 				roots: [join(root, "app"), join(root, "wt-other")],
 			}),
-		).toContain(`The same file is at ${root}/wt-other/src/b.ts`);
+		).toContain(`同じファイルが ${root}/wt-other/src/b.ts にあります`);
 	});
 });

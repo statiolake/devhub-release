@@ -46,8 +46,10 @@
  */
 
 import {
-  issueUrl,
+  gitHubItemUrl,
   parseGitHubItemUrl,
+  type GitHubItemKind,
+  type IssueReference,
   parseGitHubRepositoryUrl,
   sameRepositoryName,
   type RepositoryReference,
@@ -301,22 +303,53 @@ export function issueName(
   return `${repository.owner}/${repository.repository}#${String(number)}`;
 }
 
+/** Whether `owner`, `repository` and `number` are spelled as GitHub spells them. */
+function spelledAsGitHub(repository: RepositoryReference, number: number) {
+  return (
+    STRICT_OWNER.test(repository.owner) &&
+    STRICT_NAME.test(repository.repository) &&
+    !/^\.+$/u.test(repository.repository) &&
+    Number.isSafeInteger(number) &&
+    number >= 1
+  );
+}
+
+/**
+ * `items` as references a page asked about (`resolveItemKinds`): each an
+ * owner, a repository and a number spelled as GitHub spells them, as a URL
+ * is built of (`issueReferenceUrl`). Throws for anything else.
+ */
+export function itemReferencesOf(items: unknown): readonly IssueReference[] {
+  if (!Array.isArray(items))
+    throw new Error(`${JSON.stringify(items)} is not a list of references`);
+  return items.map((item: unknown) => {
+    const one = item as Partial<IssueReference> | null;
+    if (
+      typeof one?.owner !== "string" ||
+      typeof one.repository !== "string" ||
+      typeof one.number !== "number" ||
+      !spelledAsGitHub(
+        { owner: one.owner, repository: one.repository },
+        one.number,
+      )
+    )
+      throw new Error(`${JSON.stringify(item)} is not a GitHub reference`);
+    return { owner: one.owner, repository: one.repository, number: one.number };
+  });
+}
+
 /**
  * The page of `number` in `repository` on github.com (the only host DevHub
- * knows the shape of), or `undefined` when the owner or the name is not
- * spelled as GitHub spells one: nothing else is ever put into a URL.
+ * knows the shape of): a pull request's (`/pull/12`) when `kind` says it is
+ * one, else `/issues/12`, which GitHub sends on to the pull request when 12
+ * is one. `undefined` when the owner or the name is not spelled as GitHub
+ * spells one: nothing else is ever put into a URL.
  */
 export function issueReferenceUrl(
   repository: RepositoryReference,
   number: number,
+  kind: GitHubItemKind | undefined,
 ): string | undefined {
-  if (
-    !STRICT_OWNER.test(repository.owner) ||
-    !STRICT_NAME.test(repository.repository) ||
-    /^\.+$/u.test(repository.repository) ||
-    !Number.isSafeInteger(number) ||
-    number < 1
-  )
-    return undefined;
-  return issueUrl({ ...repository, number });
+  if (!spelledAsGitHub(repository, number)) return undefined;
+  return gitHubItemUrl({ ...repository, number, kind: kind ?? "issue" });
 }

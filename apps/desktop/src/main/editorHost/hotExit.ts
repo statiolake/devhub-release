@@ -195,7 +195,7 @@ export class EditorHotExit {
 			const to = `${path}.unreadable-${String(Date.now())}`;
 			renameSync(path, to);
 			refused.push(
-				`${path} could not be read (${error instanceof Error ? error.message : String(error)}); it was moved to ${to}.`,
+				`${path} を読めませんでした (${error instanceof Error ? error.message : String(error)})。${to} に移しました。`,
 			);
 		};
 		const names = readdirSync(this.directory);
@@ -245,7 +245,7 @@ export class EditorHotExit {
 			} catch (error: unknown) {
 				// Kept as it is, to be moved again at the next start.
 				refused.push(
-					`${path} could not be written as backups (${error instanceof Error ? error.message : String(error)}); it was left as it is.`,
+					`${path} をバックアップとして書き出せませんでした (${error instanceof Error ? error.message : String(error)})。そのまま残しています。`,
 				);
 				continue;
 			}

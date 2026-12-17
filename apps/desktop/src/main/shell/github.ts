@@ -13,6 +13,7 @@
 import { spawn } from "node:child_process";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import type {
+	GitHubItemKind,
 	IssueReference,
 	RepositoryReference,
 } from "../../model/github.js";
@@ -900,6 +901,55 @@ export async function readPullRequestHead(
 				? { state: "open" as const }
 				: {}),
 	};
+}
+
+/**
+ * Which of GitHub's two numbered things each of `items` is: `pull` for a pull
+ * request, `issue` for an Issue, `none` when GitHub has no such number there
+ * (a reference whose repository was a guess: `model/issueReferences.ts`).
+ *
+ * Read off `issues/N`, which GitHub answers for both and marks a pull
+ * request's with `pull_request` — the same URL `readBranchStatus` reads an
+ * Issue at, so the client's conditional cache is one entry for both. A kind
+ * never changes for a number, so a reader may keep the answer. A refusal
+ * other than "no such number" (a rate limit, a network failure) is thrown:
+ * the kinds are not known, and that is said.
+ */
+export async function readItemKinds(
+	items: readonly IssueReference[],
+	token: string,
+	rest: Pick<GitHubRest, "get"> = gitHubRest,
+): Promise<readonly (GitHubItemKind | "none")[]> {
+	return Promise.all(
+		items.map(async (item): Promise<GitHubItemKind | "none"> => {
+			let answer;
+			try {
+				answer = await rest.get(
+					`${repoPath(item.owner, item.repository)}/issues/${String(item.number)}`,
+					token,
+				);
+			} catch (error: unknown) {
+				// 410: an Issue deleted since; nothing to open either way.
+				if (
+					error instanceof GitHubUnavailable &&
+					(error.status === 404 || error.status === 410)
+				)
+					return "none";
+				throw error;
+			}
+			const body = answer.body as {
+				readonly number?: unknown;
+				readonly pull_request?: unknown;
+			} | null;
+			if (body?.number !== item.number)
+				throw new GitHubUnavailable(
+					`GitHub did not answer ${item.owner}/${item.repository}#${String(item.number)} as an Issue or a pull request.`,
+				);
+			return body.pull_request === undefined || body.pull_request === null
+				? "issue"
+				: "pull";
+		}),
+	);
 }
 
 /**

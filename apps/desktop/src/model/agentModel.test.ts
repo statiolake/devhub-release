@@ -4,6 +4,7 @@ import {
   modelOf,
   modelOverride,
   modelProblem,
+  switchedModel,
   withModel,
 } from "./agentModel.js";
 
@@ -19,7 +20,9 @@ describe("an Agent's model", () => {
     ])
       expect(modelProblem(name)).toBeUndefined();
     for (const name of ["", "-p", "two words", "a\u0000b", "x".repeat(129)])
-      expect(modelProblem(name)).toMatch(/--model takes a model name/u);
+      expect(modelProblem(name)).toMatch(
+        /--model にはモデル名を渡してください/u,
+      );
   });
 
   it("replaces the profile's --model, in either spelling, and never adds a second", () => {
@@ -51,8 +54,24 @@ describe("an Agent's model", () => {
   it("refuses every kind but Claude's", () => {
     expect(modelKindProblem("claude", "claude")).toBeUndefined();
     expect(modelKindProblem("codex", "codex")).toMatch(
-      /--model is for Claude profiles: 'codex' runs codex/u,
+      /--model は Claude のプロファイル用です。'codex' は codex を動かし/u,
     );
-    expect(modelKindProblem("custom", "shell")).toMatch(/'shell' runs custom/u);
+    expect(modelKindProblem("custom", "shell")).toMatch(
+      /'shell' は custom を動かし/u,
+    );
+  });
+});
+
+describe("the model a switch of profile goes on on", () => {
+  it("is the new profile's own --model, else DevHub's default, never the one the session ran on (statiolake/project-items#331)", () => {
+    expect(switchedModel("claude", ["--model", "sonnet"], "opus")).toBe(
+      "sonnet",
+    );
+    expect(switchedModel("claude", ["--model=haiku"], "opus")).toBe("haiku");
+    // A profile that names none: the default, named, so the resumed
+    // session does not stay on its transcript's model.
+    expect(switchedModel("claude", [], "opus")).toBe("opus");
+    // Another CLI's: DevHub names none.
+    expect(switchedModel("codex", ["-m", "gpt"], "opus")).toBeUndefined();
   });
 });

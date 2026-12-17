@@ -109,31 +109,31 @@ export interface WorkflowState {
 }
 
 /** What `mute` takes, said when it is refused. */
-const MUTE_RULE = `mute takes a list of the events observed on the task's cards, each once: ${[...OBSERVED_KINDS].join(", ")}`;
+const MUTE_RULE = `mute には、タスクのカードで見るイベントを重複なく並べます: ${[...OBSERVED_KINDS].join(", ")}`;
 
 /** `work = "complete"`: gone, said by name with what replaces it. */
 export const WORK_COMPLETE_GONE =
-  'work = "complete" is gone: write done = "auto" in its place (and no work: DevHub closes the task as soon as it is in the state), and add { fact = "cards.all_closed", equals = true } to its when for what complete waited for besides: the Issue and every pull request of the task closed or merged (docs/orchestrator.md, "Workflows")';
+  'work = "complete" はなくなりました: 代わりに done = "auto" と書き (work はなし。タスクがその状態に入るとすぐ DevHub が閉じます)、complete がほかに待っていたもの (タスクの Issue とすべての PR が閉じたかマージ済み) のために、when に { fact = "cards.all_closed", equals = true } を足してください (docs/orchestrator.md「Workflows」)。';
 
 /** `done_allowed`: gone, said by name with what replaces it. */
 export const DONE_ALLOWED_GONE =
-  'done_allowed is gone: write done = "confirm" for done_allowed = true (task done asks the master), or done = "self" for done_allowed = true with done_confirm = false (task done closes the task at once), and delete done_allowed (docs/orchestrator.md, "Workflows")';
+  'done_allowed はなくなりました: done_allowed = true なら done = "confirm" (task done がマスターに聞く)、done_allowed = true と done_confirm = false なら done = "self" (task done ですぐ閉じる) と書き、done_allowed を消してください (docs/orchestrator.md「Workflows」)。';
 
 /** `done_confirm`: gone, said by name with what replaces it. */
 export const DONE_CONFIRM_GONE =
-  'done_confirm is gone: write done = "self" for done_allowed = true with done_confirm = false (task done closes the task at once), or done = "confirm" for done_confirm = true, and delete done_allowed and done_confirm (docs/orchestrator.md, "Workflows")';
+  'done_confirm はなくなりました: done_allowed = true と done_confirm = false なら done = "self" (task done ですぐ閉じる)、done_confirm = true なら done = "confirm" と書き、done_allowed と done_confirm を消してください (docs/orchestrator.md「Workflows」)。';
 
 /** What `done` takes, said when it is refused. */
 const DONE_RULE =
-  'done takes "confirm" (task done asks the master), "self" (task done closes the task at once) or "auto" (DevHub closes the task as soon as it is in this state)';
+  'done には "confirm" (task done がマスターに聞く)、"self" (task done ですぐ閉じる)、"auto" (タスクがこの状態に入るとすぐ DevHub が閉じる) のどれかを書きます';
 
 /** `requires_review` on a state: gone, said by name with what replaces it. */
 export const REQUIRES_REVIEW_GONE =
-  'requires_review is gone: the person\'s approval is a step of the workflow now. Write approval = "<step>" on the state the task may be in only once the person approved that step (the state after the review), and delete requires_review (docs/orchestrator.md, "Workflows")';
+  'requires_review はなくなりました: マスターの承認はワークフローの工程になりました。マスターがその工程を承認してから入れる状態 (レビューのあとの状態) に approval = "<step>" と書き、requires_review を消してください (docs/orchestrator.md「Workflows」)。';
 
 /** `report.accepted` in a `when`: gone, said by name with what replaces it. */
 export const REPORT_ACCEPTED_GONE =
-  'report.accepted is gone: a state that needs the person\'s approval says so itself with approval = "<step>" (it matches only once that step is approved for the task\'s current premise and pull request head). Delete this condition and write approval on the state (docs/orchestrator.md, "Workflows")';
+  'report.accepted はなくなりました: マスターの承認が要る状態は approval = "<step>" で自分でそう言います (タスクの今の前提と PR の head についてその工程が承認されてから当てはまる)。この条件を消し、状態に approval を書いてください (docs/orchestrator.md「Workflows」)。';
 
 /** The workflow's primary entry point (validated: exactly one). */
 export function primaryEntryPoint(
@@ -402,14 +402,14 @@ export function parseProjectWorkflows(
         if (done !== undefined && doneMode === undefined)
           return fail(
             `${path}.done`,
-            `${DONE_RULE}; the state 「${name}」 has ${JSON.stringify(done)}`,
+            `${DONE_RULE}。状態「${name}」には ${JSON.stringify(done)} と書かれています`,
           );
         const auto = doneMode === "auto";
         // A done = "auto" state is not worked in: the task closes there.
         if (auto && work !== undefined)
           return fail(
             `${path}.work`,
-            `the state 「${name}」 has done = "auto": DevHub closes the task as soon as it is in it, so nobody works there; delete its work`,
+            `状態「${name}」は done = "auto" です: タスクが入るとすぐ DevHub が閉じるので、そこで作業する者はいません。work を消してください`,
           );
         const workState = WORK_STATES.find((one) => one === work);
         if (!auto && workState === undefined) return fail(`${path}.work`);
@@ -424,7 +424,7 @@ export function parseProjectWorkflows(
         if (auto && when.length === 0)
           return fail(
             `${path}.done`,
-            `the state 「${name}」 has done = "auto" and no conditions: it would close every task no other state matches; say when the work is over in its when (e.g. { fact = "cards.all_closed", equals = true })`,
+            `状態「${name}」は done = "auto" で条件がありません: ほかのどの状態にも当てはまらないタスクをすべて閉じてしまいます。作業が終わる条件を when に書いてください (例: { fact = "cards.all_closed", equals = true })`,
           );
         if (instruction !== undefined && typeof instruction !== "string")
           return fail(`${path}.instruction`);
@@ -438,7 +438,7 @@ export function parseProjectWorkflows(
           return fail(
             `${path}.entry`,
             auto
-              ? `the state 「${name}」 has done = "auto": entering a task there would close it; DevHub enters only states where work goes on`
+              ? `状態「${name}」は done = "auto" です: タスクを入れると閉じてしまいます。DevHub が入れるのは作業が続く状態だけです`
               : undefined,
           );
         const primary = entry["primary_entry_point"];
@@ -458,7 +458,7 @@ export function parseProjectWorkflows(
         if (drop !== undefined && auto)
           return fail(
             `${path}.done`,
-            `the state 「${name}」 has drop = true and done = "auto": DevHub would both drop the task and close it as done there; keep one`,
+            `状態「${name}」は drop = true で done = "auto" です: DevHub がそこでタスクを外しつつ完了として閉じることになります。どちらか一方にしてください`,
           );
         const approval = entry["approval"];
         // Never on the primary entry point: work outside the workflow is
@@ -527,7 +527,7 @@ export function parseProjectWorkflows(
           )
             fail(
               `${project}[${String(index)}].when[${String(ordinal)}].contains`,
-              `"${condition.contains ?? ""}" is not a step of this workflow: approved names the approval = "<step>" or exit_approval = "<step>" of one of its states`,
+              `"${condition.contains ?? ""}" はこのワークフローの工程ではありません: approved には、どれかの状態の approval = "<step>" か exit_approval = "<step>" を書きます`,
             );
         }),
       );

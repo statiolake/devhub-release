@@ -1,7 +1,11 @@
 /**
  * Files main opens here (`docs/editor.md` "Opening a file from outside"):
- * each carried out with F8's `openPath` in the current window, at its line
- * and column, and the page focused.
+ * each in the Editor window last used, which switches its buffer as `:e`
+ * does (`openOutside`); with no Editor window in the tab, the window that
+ * shows it, else a new window right of the current one. An extension's
+ * split or tab is a new window as asked. At its line and column, and the
+ * page focused — but for an Agent's open (`focus: false`), which leaves the
+ * keys where they are (#335).
  *
  * A `devhub --wait` open goes to a tab of its own (`pane tab new`), so
  * `:wq` closing its place leaves the person's places as they were. It is
@@ -21,9 +25,10 @@ import {
   type Step,
 } from "../session/model";
 import { openPath } from "../session/open";
+import { openOutside, type OutsideOpener } from "./openOutside";
 
 /** What this needs of the controller. */
-export interface OpenTarget {
+export interface OpenTarget extends OutsideOpener {
   readonly store: { readonly state: Session };
   apply(step: Step): void;
   subscribe(listener: () => void): () => void;
@@ -65,29 +70,37 @@ export async function followOpens(
   };
   target.subscribe(check);
   const still = await ports.onOpen((open) => {
+    const at =
+      open.line === undefined
+        ? undefined
+        : {
+            lineNumber: Math.max(1, open.line),
+            column: Math.max(1, open.column ?? 1),
+          };
+    const state = target.store.state;
+    const focus = open.focus !== false;
+    // A tab or a split asked for is a new window; anything else is the
+    // Editor window last used's (`openOutside`).
+    const file = { path: open.path, ...(at === undefined ? {} : { at }) };
     target.apply(
-      openPath(target.store.state, {
-        path: open.path,
-        ...(open.wait || open.split === "tab" ? { tab: true } : {}),
-        // As `:sp {file}` and `:vs {file}`: below, to the right.
-        ...(open.split === "horizontal"
-          ? { split: "below" as const }
-          : open.split === "vertical"
-            ? { split: "right" as const }
-            : {}),
-        ...(open.line === undefined
-          ? {}
-          : {
-              at: {
-                lineNumber: Math.max(1, open.line),
-                column: Math.max(1, open.column ?? 1),
-              },
+      open.wait || open.split === "tab"
+        ? openPath(state, { ...file, tab: true })
+        : open.split === undefined
+          ? openOutside(target, {
+              ...file,
+              ...(state.current === undefined ? {} : { beside: state.current }),
+              focus,
+            })
+          : // As `:sp {file}` and `:vs {file}`: below, to the right.
+            openPath(state, {
+              ...file,
+              split: open.split === "horizontal" ? "below" : "right",
+              focus,
             }),
-      }),
     );
     if (open.wait)
       waited.set(normalisePath(target.store.state.root, open.path), false);
-    target.focus();
+    if (focus) target.focus();
     check();
   });
   for (const path of still) waited.set(path, true);

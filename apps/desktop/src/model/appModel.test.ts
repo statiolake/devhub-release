@@ -1868,13 +1868,13 @@ describe("an Agent's pane in its Workspace's tree", () => {
       ["agent", AG_A],
     ]);
     expect(layout.active).toBe(1);
-    // A leader assigned: the same pane shows it, and its own tab goes.
+    // A leader assigned: a new pane in the leader's place shows it (a
+    // pane's page is never replaced), and its own tab goes.
     const pane = leaves(layout)[1]!.id;
     model.setOrchestratorAgent(AG_A);
-    expect(leaves(model.terminalLayout(WS_A)!)).toMatchObject([
-      { of: "board" },
-      { id: pane, of: "agent", page: AG_A },
-    ]);
+    const led = leaves(model.terminalLayout(WS_A)!);
+    expect(led).toMatchObject([{ of: "board" }, { of: "agent", page: AG_A }]);
+    expect(led[1]!.id).not.toBe(pane);
     // The folder moved away: an ordinary Workspace again once no leader is its.
     model.setOrchestratorAgent(undefined);
     model.setOrchestratorRoot("/dev/elsewhere");

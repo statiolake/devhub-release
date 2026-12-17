@@ -13,7 +13,7 @@ import (
 
 const (
 	LaunchCommandVariable = "DEVHUB_LAUNCH_COMMAND"
-	InstallCommandHint    = "\"DevHub: Install 'devhub' command in PATH\" from DevHub's command line (Cmd+Q :)"
+	InstallCommandHint    = "DevHub のコマンドライン (Cmd+Q :) の「'devhub' コマンドを PATH にインストール」"
 	LaunchTimeout         = 30 * time.Second
 	// How often the socket is looked at while DevHub starts. A socket file
 	// that is not there yet is a failed connect, which costs nothing, so the
@@ -38,11 +38,11 @@ type Launcher struct {
 // ParseLaunchCommand reads DEVHUB_LAUNCH_COMMAND, a JSON array of strings.
 func ParseLaunchCommand(raw string) ([]string, error) {
 	if raw == "" {
-		return nil, fmt.Errorf("%s is not set, so this launcher does not know how to start DevHub. Run %s to write it again.", LaunchCommandVariable, InstallCommandHint)
+		return nil, fmt.Errorf("%s が設定されていないので、このランチャーは DevHub の起動のしかたを知りません。%s を実行して書き直してください。", LaunchCommandVariable, InstallCommandHint)
 	}
 	var command []string
 	if err := json.Unmarshal([]byte(raw), &command); err != nil || len(command) == 0 {
-		return nil, fmt.Errorf("%s is not a command: %s", LaunchCommandVariable, raw)
+		return nil, fmt.Errorf("%s がコマンドになっていません: %s。%s を実行して書き直してください。", LaunchCommandVariable, raw, InstallCommandHint)
 	}
 	return command, nil
 }
@@ -62,7 +62,7 @@ func CommandLauncher(socketPath string, command []string, env []string) Launcher
 	joined := strings.Join(command, " ")
 	launcher.Description = joined
 	launcher.CannotStart = func(reason string) string {
-		return fmt.Sprintf("DevHub is not running, and it could not be started: %s\nThe 'devhub' launcher starts DevHub with %s. If DevHub has moved, run %s again.", reason, joined, InstallCommandHint)
+		return fmt.Sprintf("DevHub は動いておらず、起動もできませんでした: %s\n'devhub' ランチャーは %s で DevHub を起動します。DevHub を移したなら、%s をもう一度実行してください。", reason, joined, InstallCommandHint)
 	}
 	launcher.Open = func() error { return runDetached(command, env) }
 	return launcher
@@ -70,11 +70,11 @@ func CommandLauncher(socketPath string, command []string, env []string) Launcher
 
 // ForwardedSocketLauncher is a host's: DevHub runs where the window is.
 func ForwardedSocketLauncher(socketPath, machine string) Launcher {
-	nothing := fmt.Sprintf("DevHub is not listening on %s.", socketPath)
+	nothing := fmt.Sprintf("DevHub が %s で待ち受けていません。", socketPath)
 	launcher := systemLauncher(socketPath)
-	launcher.Description = "nothing — DevHub does not run on " + machine
+	launcher.Description = "なし (DevHub は " + machine + " では動きません)"
 	launcher.CannotStart = func(string) string {
-		return fmt.Sprintf("%s\nDevHub runs on the machine this window belongs to, and reaches %s over a socket forwarded onto it, so it cannot be started from here. Check that DevHub is running and that the window for %s is still open.", nothing, machine, machine)
+		return fmt.Sprintf("%s\nDevHub はこのウィンドウのマシンで動き、転送したソケットで %s に届いているので、ここからは起動できません。DevHub が動いていて、%s のウィンドウが開いたままか確かめてください。", nothing, machine, machine)
 	}
 	launcher.Open = func() error { return errors.New(nothing) }
 	return launcher
@@ -95,7 +95,7 @@ func runDetached(command []string, env []string) error {
 	case err := <-exited:
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
-			return fmt.Errorf("%s exited with status %d", command[0], exit.ExitCode())
+			return fmt.Errorf("%s が終了ステータス %d で終わりました", command[0], exit.ExitCode())
 		}
 		return nil
 	case <-time.After(LaunchTimeout):
@@ -147,7 +147,7 @@ func LaunchAndWait(launcher Launcher) error {
 			return nil
 		}
 		if !launcher.Now().Before(deadline) {
-			return fmt.Errorf("DevHub was started with %s, but nothing was listening on %s within %d seconds.", launcher.Description, launcher.SocketPath, int(LaunchTimeout/time.Second))
+			return fmt.Errorf("%s で DevHub を起動しましたが、%s で %d 秒以内に待ち受けが始まりませんでした。", launcher.Description, launcher.SocketPath, int(LaunchTimeout/time.Second))
 		}
 		if err := launcher.Pause(LaunchPoll, failed); err != nil {
 			return err

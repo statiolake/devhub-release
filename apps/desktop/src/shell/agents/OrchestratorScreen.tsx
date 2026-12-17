@@ -53,8 +53,8 @@ import {
   type TitledItem,
 } from "./orchestratorTitles";
 import {
-  BUG_STOPPED_WORD,
-  bugStopped,
+  TROUBLE_STOPPED_WORD,
+  troubleStopped,
   StatusMark,
   agentStatus,
   taskStatus,
@@ -73,8 +73,9 @@ import { historyDirectionOfButton } from "../historyButtons";
 import { useModeStatus } from "./OrchestratorDelivery";
 import { useStatusItems } from "../statusBar/registry";
 import { RequestComposer } from "./OrchestratorRequest";
+import { MemoryEditor } from "./OrchestratorMemoryEditor";
 import { PopoverFoot, TaskComposer } from "./OrchestratorComposer";
-import { BugCause, BugReports, bugActions } from "./OrchestratorBugReports";
+import { TroubleCause, Troubles, troubleActions } from "./OrchestratorTroubles";
 import { ReportCard, span } from "./OrchestratorReport";
 import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
 import { IssueItemLink, PullItemLink } from "./ItemRow";
@@ -86,6 +87,7 @@ import { useGlide } from "../glide";
 import { barFoot } from "./revealNode";
 import { popoverView } from "../../model/orchestratorView";
 import { obstacleSaid } from "../../model/resumeObstacle";
+import { PRIMARY_MEMBER } from "../../model/primaryMember";
 import {
   DIRECT_TALK,
   DIRECT_TALK_END,
@@ -218,6 +220,10 @@ export function OrchestratorBoard({
         onSend={(text) => shellBridge().sendOrchestratorRequest(text)}
         onClose={() => section.current?.focus()}
       />
+      <MemoryEditor
+        memory={board.memory}
+        onClose={() => section.current?.focus()}
+      />
       <OpenEnded.Provider value={setEnded}>
         <StackPage
           pane={section}
@@ -316,7 +322,7 @@ export function taskPlaces(
  * Where a link in a task's page opens (`AppController.openLink`): the
  * task's Workspace, whether or not an Agent of it is open — that of
  * `prefer` (the question's own Agent), else of the one `%N` names
- * (`pickedAgentId`), else of the latest open, else of the latest bound —
+ * (`primaryAgentId`), else of the latest open, else of the latest bound —
  * stopped ones too, at the open Workspace main names at a stopped one's
  * folder; with no Agent in one, the one open Workspace of the
  * repository its Issues and pull requests are in. The Agent goes with it
@@ -333,7 +339,7 @@ export function taskLinkTarget(
   const latest = [...task.agents].reverse();
   const order = [
     task.agents.find((one) => one.agentId === prefer),
-    task.agents.find((one) => one.agentId === task.pickedAgentId),
+    task.agents.find((one) => one.agentId === task.primaryAgentId),
     ...latest.filter((one) => one.live),
     ...latest,
   ];
@@ -652,12 +658,12 @@ export function taskWorkspaces(
 
 /**
  * A task's open questions, oldest first: what stands on it for the master
- * (`whatStands`) — none while a bug report stands there.
+ * (`whatStands`) — none while a trouble stands there.
  */
 function openQuestions(task: TaskWire): readonly EscalationWire[] {
   return whatStands(
     task.escalations.filter((one) => one.state === "open"),
-    task.bugReports ?? [],
+    task.troubles ?? [],
   ).escalations;
 }
 
@@ -974,17 +980,17 @@ function NodeState({
   readonly state: GraphNodeState | "done";
   readonly queued: boolean;
   readonly words: string;
-  /** The task it is the state of: stopped on a bug report, it says so. */
+  /** The task it is the state of: stopped on a trouble, it says so. */
   readonly task: TaskWire | undefined;
 }) {
   if (state === "none") return null;
-  const stopped = bugStopped(task);
+  const stopped = troubleStopped(task);
   return (
     <StatusMark
       status={
         queued && state === "processing" ? "held" : taskStatus(state, stopped)
       }
-      word={stopped ? BUG_STOPPED_WORD : words}
+      word={stopped ? TROUBLE_STOPPED_WORD : words}
       worded
     />
   );
@@ -1229,7 +1235,7 @@ const PlanGraphView = memo(function PlanGraphView({
             // The contact, as `%N` names it; else the latest bound.
             const main =
               nodeTask?.agents.find(
-                (one) => one.agentId === nodeTask.pickedAgentId,
+                (one) => one.agentId === nodeTask.primaryAgentId,
               ) ?? nodeTask?.agents.at(-1);
             const body = (
               <>
@@ -1473,11 +1479,11 @@ const PlanGraphView = memo(function PlanGraphView({
                   onMove={follow}
                 />
               ) : popTask === undefined ? null : openQuestions(popTask).length >
-                  0 || popTask.bugReports !== undefined ? (
+                  0 || popTask.troubles !== undefined ? (
                 // An open question is answered here whatever the node says:
                 // a member's run started by an instruction leaves a question
                 // the person is typing to (the node says 処理中 meanwhile).
-                // A bug report is drawn the same way (project-items#191).
+                // A trouble is drawn the same way (project-items#191).
                 <QuestionDetails
                   task={popTask}
                   now={now}
@@ -2300,6 +2306,7 @@ function TaskFacts({
         <AgentPill
           key={agent.agentId}
           agent={agent}
+          primary={agent.agentId === task.primaryAgentId}
           onFocusAgent={onFocusAgent}
         />,
         // The end of a direct talk with it, beside its pill as on the task's
@@ -2494,22 +2501,35 @@ const OpenEnded = createContext<(agent: TaskAgentWire) => void>(() => {
  */
 function AgentPill({
   agent,
+  primary,
   onFocusAgent,
   onGone,
   children,
 }: {
   readonly agent: TaskAgentWire;
+  /** The task's primary member (`TaskWire.primaryAgentId`): marked 主担当. */
+  readonly primary: boolean;
   readonly onFocusAgent: (agentId: string) => void;
   readonly onGone?: () => void;
   readonly children?: ReactNode;
 }) {
   const openEnded = useContext(OpenEnded);
   const blocked = !agent.live && agent.obstacle !== undefined;
+  const stopped = agent.live
+    ? []
+    : [
+        agent.resumable
+          ? "停止中 · 再開可能"
+          : blocked
+            ? "停止中 · 再開できない"
+            : "停止中",
+      ];
+  const sub = [...(primary ? [PRIMARY_MEMBER] : []), ...stopped].join(" · ");
   return (
     <PlaceChip
       kind="agent"
       status={agent.status as AgentStatus | undefined}
-      title={`${
+      title={`${primary ? `${PRIMARY_MEMBER}: ` : ""}${
         agent.live
           ? `${agent.name} を表示 — ${DIRECT_TALK}する`
           : agent.resumable
@@ -2527,13 +2547,12 @@ function AgentPill({
       <span className="mac-place-chip-name">{agent.name}</span>
       <PlaceChipFacts facts={runsFacts(agent.runs)} />
       {children}
-      {agent.live ? null : (
-        <span className="mac-place-chip-sub">
-          {agent.resumable
-            ? "停止中 · 再開可能"
-            : blocked
-              ? "停止中 · 再開できない"
-              : "停止中"}
+      {sub === "" ? null : (
+        <span
+          className="mac-place-chip-sub"
+          data-primary={primary ? "" : undefined}
+        >
+          {sub}
         </span>
       )}
     </PlaceChip>
@@ -2568,15 +2587,15 @@ function QuestionDetails({
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   const links = useTaskLinks(task);
-  // What stands on it for the master (`whatStands`): its first open bug
+  // What stands on it for the master (`whatStands`): its first open trouble
   // report, else its first open escalation — never both. Either is drawn
   // the same way, in this one popover (statiolake/project-items#191).
-  const bug = task.bugReports?.[0];
-  const question = bug === undefined ? openQuestions(task)[0] : undefined;
+  const trouble = task.troubles?.[0];
+  const question = trouble === undefined ? openQuestions(task)[0] : undefined;
   const workspaces = useTaskWorkspaces(task, question?.agentId);
   const offers = useTaskOffers(task);
   const reportFailure = useAgentsPart("reportFailure");
-  if (question === undefined && bug === undefined) return null;
+  if (question === undefined && trouble === undefined) return null;
   const contact =
     question === undefined
       ? undefined
@@ -2588,19 +2607,19 @@ function QuestionDetails({
   const chips =
     question === undefined ? [] : linksBesides(question.links, keys);
   const card =
-    bug !== undefined ? (
+    trouble !== undefined ? (
       <ReportCard
-        kind="bug"
-        id={bug.id}
-        title={bug.title}
+        kind="trouble"
+        id={trouble.id}
+        title={trouble.title}
         place="popover"
-        at={bug.at}
+        at={trouble.at}
         now={now}
-        blocking={bug.blocking}
-        cause={<BugCause report={bug} />}
+        blocking={trouble.blocking}
+        cause={<TroubleCause report={trouble} />}
         body={
           <QuestionBody
-            markdown={bug.markdown}
+            markdown={trouble.markdown}
             places={places}
             linkTarget={links(undefined)}
           />
@@ -2665,18 +2684,18 @@ function QuestionDetails({
       />
       {card}
       {/* Held at the popover's foot while what was raised scrolls above
-          it: its quick replies — an escalation's options, a bug report's
+          it: its quick replies — an escalation's options, a trouble's
           special actions — the words and the pictures together, so it
           reads while one types. */}
       <PopoverFoot
         key={
-          bug === undefined
+          trouble === undefined
             ? `!${String(question!.id)}`
-            : `bug ${String(bug.id)}`
+            : `trouble ${String(trouble.id)}`
         }
         task={task}
         question={question}
-        {...(bug === undefined ? {} : { actions: bugActions(bug) })}
+        {...(trouble === undefined ? {} : { actions: troubleActions(trouble) })}
         onAnswered={onAnswered}
       />
     </div>
@@ -2898,6 +2917,7 @@ const TaskView = memo(function TaskView({
               <AgentPill
                 key={agent.agentId}
                 agent={agent}
+                primary={agent.agentId === task.primaryAgentId}
                 onFocusAgent={onFocusAgent}
               />,
               agent.directTalk === undefined ? null : (
@@ -2969,9 +2989,9 @@ const TaskView = memo(function TaskView({
             </div>
           </article>
         )}
-        {task.bugReports === undefined ? null : (
-          <BugReports
-            reports={task.bugReports}
+        {task.troubles === undefined ? null : (
+          <Troubles
+            reports={task.troubles}
             now={now}
             place="page"
             body={(markdown) => (
@@ -2985,9 +3005,9 @@ const TaskView = memo(function TaskView({
             {/* Under each, as an escalation's answer is under it: its
                 special actions as quick replies, over the task's bar. */}
             {(report) => (
-              <TaskComposer task={task} actions={bugActions(report)} />
+              <TaskComposer task={task} actions={troubleActions(report)} />
             )}
-          </BugReports>
+          </Troubles>
         )}
         {questions.map((one) => (
           <ReportCard
@@ -3031,7 +3051,7 @@ const TaskView = memo(function TaskView({
           </div>
         )}
         {questions.length === 0 &&
-        task.bugReports === undefined &&
+        task.troubles === undefined &&
         task.state !== "done" ? (
           <div className="orchestrator-closed-note">
             {task.state === "waiting"

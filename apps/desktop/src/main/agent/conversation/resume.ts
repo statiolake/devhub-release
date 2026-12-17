@@ -43,7 +43,12 @@ import {
 import type { AgentProfile } from "../../../model/domain.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import { RuntimeFileError, type Runtime } from "../../runtime/runtime.js";
+import {
+	machineNote,
+	machinePrefix,
+	RuntimeFileError,
+	type Runtime,
+} from "../../runtime/runtime.js";
 import { isTaskNotificationText } from "./claude/decode.js";
 import { SessionNotResumable, SessionsUnreadable } from "./failures.js";
 import { appServerArgs } from "./codex/argv.js";
@@ -528,14 +533,14 @@ export async function previewPastSession(
 				profile,
 				cwd,
 				["export", id],
-				`DevHub could not export OpenCode session ${id}`,
+				`DevHub は OpenCode のセッション ${id} を書き出せませんでした`,
 			),
 			PREVIEWED,
 		).map(shortened);
 	}
 	const answer = await askMachine(
 		runtime,
-		`DevHub could not read the end of session ${id}`,
+		`DevHub はセッション ${id} の末尾を読めませんでした`,
 	)({
 		argv:
 			kind === "claude"
@@ -568,7 +573,7 @@ export async function previewPastSession(
 	});
 	if (answer.code !== 0) {
 		throw new SessionsUnreadable(
-			`DevHub could not read the end of session ${id}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+			`DevHub は${machinePrefix(runtime.where) === "" ? "" : ` ${machinePrefix(runtime.where).trimEnd()}`}セッション ${id} の末尾を読めませんでした: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
 	const text = answer.stdout.toString("utf8");
@@ -599,15 +604,9 @@ function tailRecords(text: string): Record<string, unknown>[] {
 	const records: Record<string, unknown>[] = [];
 	for (const line of text.split("\n")) {
 		if (line.trim().length === 0) continue;
-		let value: unknown;
-		try {
-			value = JSON.parse(line);
-		} catch {
-			// The first line of a file's end is cut wherever the read began.
-			continue;
-		}
-		if (typeof value === "object" && value !== null && !Array.isArray(value))
-			records.push(value as Record<string, unknown>);
+		// The first line of a file's end is cut wherever the read began.
+		const record = jsonRecord(line);
+		if (record !== undefined) records.push(record);
 	}
 	return records;
 }
@@ -831,7 +830,7 @@ async function paneRecords(
 ): Promise<readonly PaneRecord[]> {
 	const answer = await askMachine(
 		runtime,
-		`DevHub could not read the processes of the terminal Agent's pane (pid ${String(panePid)})`,
+		`DevHub はターミナルのエージェントのペイン (pid ${String(panePid)}) のプロセスを読めませんでした`,
 	)({
 		argv: [
 			"/bin/sh",
@@ -859,7 +858,7 @@ async function paneRecords(
 	});
 	if (answer.code !== 0) {
 		throw new SessionsUnreadable(
-			`DevHub could not read the processes of the terminal Agent's pane (pid ${String(panePid)})${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+			`DevHub は${machinePrefix(runtime.where) === "" ? "" : ` ${machinePrefix(runtime.where).trimEnd()}`}ターミナルのエージェントのペイン (pid ${String(panePid)}) のプロセスを読めませんでした: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
 	return parsePaneRecords(answer.stdout.toString("utf8"));
@@ -917,7 +916,7 @@ export async function terminalSession(
 				.map((record) => record.path),
 			await listOpencode(runtime, profile, cwd),
 			cwd,
-			`pane pid ${String(panePid)}${runtime.where}`,
+			`${machinePrefix(runtime.where).trimEnd()}ペイン pid ${String(panePid)}`,
 		);
 	}
 	if (kind === "claude") {
@@ -925,14 +924,14 @@ export async function terminalSession(
 		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
 		if (outermost === undefined) {
 			throw new SessionNotResumable(
-				`DevHub cannot tell which Claude session this terminal Agent is in: no process of its pane (pid ${String(panePid)}${runtime.where}) has Claude's record of it in ${sessions}. Claude keeps one (<pid>.json) for as long as it runs in a terminal; there is none when Claude is no longer running in the pane, or when it is a version too old to keep one.`,
+				`このターミナルのエージェントがどの Claude セッションにいるか分かりません。${machinePrefix(runtime.where).trimEnd()}ペイン (pid ${String(panePid)}) のどのプロセスにも、${sessions} に Claude の記録がありません。Claude はターミナルで動いている間その記録 (<pid>.json) を残します。ペインで Claude がもう動いていないか、記録を残さない古いバージョンだと、記録はありません。`,
 			);
 		}
 		return claudeProcessSession(outermost, runtime);
 	}
 	return codexPaneThread(
 		await paneRecords(runtime, "codex", panePid, "", files),
-		`pane pid ${String(panePid)}${runtime.where}`,
+		`${machinePrefix(runtime.where).trimEnd()}ペイン pid ${String(panePid)}`,
 	);
 }
 
@@ -985,11 +984,11 @@ export function codexPaneThread(
 		const payload = sessionMeta(record.line);
 		if (payload === undefined) {
 			if (named !== undefined) unread.push({ id: named, mtime });
-			passed.push(`${record.path} (its first line is not a session_meta)`);
+			passed.push(`${record.path} (最初の行が session_meta ではない)`);
 			continue;
 		}
 		if (isSubagentSource(payload.source)) {
-			passed.push(`${record.path} (a subagent's)`);
+			passed.push(`${record.path} (サブエージェントのもの)`);
 			continue;
 		}
 		readable.push({ id: payload.id, mtime });
@@ -1011,15 +1010,15 @@ export function codexPaneThread(
 	const codexRuns = processes.some((each) => /codex/i.test(each));
 	throw new SessionNotResumable(
 		[
-			`The Codex of this terminal Agent (${where}) has no thread open yet: Codex writes a thread from its first turn.`,
+			`このターミナルのエージェントの Codex (${where}) は、まだスレッドを開いていません。Codex は最初のターンからスレッドを書きます。`,
 			codexRuns
 				? ""
-				: "No process in the pane is Codex: it may have exited, or not have started yet.",
-			`Processes looked at: ${processes.join(", ") || "none"}.`,
+				: "ペインに Codex のプロセスがありません。終了したか、まだ始まっていないのかもしれません。",
+			`調べたプロセス: ${processes.join(", ") || "なし"}。`,
 			passed.length > 0
-				? `Rollouts open but not taken: ${passed.join("; ")}.`
+				? `開いているが選ばなかったロールアウト: ${passed.join("; ")}。`
 				: "",
-			notes.length > 0 ? `${notes.join("; ")}.` : "",
+			notes.length > 0 ? `${notes.join("; ")}。` : "",
 		]
 			.filter((part) => part !== "")
 			.join(" "),
@@ -1049,7 +1048,7 @@ function claudeProcessSession(record: PaneRecord, runtime: Runtime): string {
 	const session = jsonObject(record, runtime)["sessionId"];
 	if (typeof session !== "string" || session.length === 0) {
 		throw new SessionsUnreadable(
-			`Claude's record ${record.path}${runtime.where} names no sessionId`,
+			`Claude の記録 ${machinePrefix(runtime.where)}${record.path} に sessionId がありません`,
 		);
 	}
 	return session;
@@ -1068,7 +1067,7 @@ function jsonObject(
 		// Said below, with the file it is in.
 	}
 	throw new SessionsUnreadable(
-		`${record.path}${runtime.where} does not begin with a JSON object`,
+		`${machinePrefix(runtime.where)}${record.path} が JSON オブジェクトで始まっていません`,
 	);
 }
 
@@ -1096,7 +1095,7 @@ function askMachine(
 			return await runtime.exec(request);
 		} catch (failure: unknown) {
 			throw new SessionsUnreadable(
-				`${what}${runtime.where}: ${failureText(failure)}`,
+				`${what}${machineNote(runtime.where)}: ${failureText(failure)}`,
 				{ cause: failure },
 			);
 		}
@@ -1144,7 +1143,7 @@ async function opencodeCommand(
 	});
 	if (answer.code !== 0) {
 		throw new SessionsUnreadable(
-			`${what}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+			`${what}${machineNote(runtime.where)}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
 	return answer.stdout.toString("utf8");
@@ -1162,7 +1161,7 @@ async function listOpencode(
 			profile,
 			cwd,
 			["session", "list", "--format", "json"],
-			"opencode did not list its sessions",
+			"opencode がセッションを一覧できませんでした",
 		),
 	);
 }
@@ -1282,7 +1281,7 @@ async function listClaudeSessions(
 		scope === "here" && !across ? here : here.slice(0, here.lastIndexOf("/"));
 	const answer = await askMachine(
 		runtime,
-		`DevHub could not list Claude's sessions in ${directory}`,
+		`DevHub は ${directory} の Claude のセッションを一覧できませんでした`,
 	)({
 		argv: [
 			"/bin/sh",
@@ -1307,7 +1306,7 @@ async function listClaudeSessions(
 	});
 	if (answer.code !== 0) {
 		throw new SessionsUnreadable(
-			`DevHub could not list Claude's sessions in ${directory}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+			`DevHub は ${machinePrefix(runtime.where)}${directory} の Claude のセッションを一覧できませんでした: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
 	return parseClaudeListing(
@@ -1379,17 +1378,68 @@ export function parseClaudeListing(
 	return sessions;
 }
 
-function parsedLine(id: string, line: string): Record<string, unknown> {
+/** A session file's line as the record it holds, if it is a JSON object. */
+function jsonRecord(line: string): Record<string, unknown> | undefined {
+	let value: unknown;
 	try {
-		const value: unknown = JSON.parse(line);
-		if (typeof value === "object" && value !== null && !Array.isArray(value))
-			return value as Record<string, unknown>;
+		value = JSON.parse(line);
 	} catch {
-		// Said below, with the session it is in.
+		return undefined;
 	}
-	throw new SessionNotResumable(
-		`Claude's session ${id} has a line that is not a JSON object`,
-	);
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: undefined;
+}
+
+/**
+ * The records of Claude session `session`'s file, and the numbers (from 1) of
+ * the lines that hold none.
+ *
+ * Claude's own resume reads past a line that is not a JSON object — one an
+ * unclean end left as NUL bytes, or cut short — and so does DevHub, wherever
+ * it is in the file (the CLI appends after it when the session goes on). It
+ * is not passed over unsaid: each such line is logged by its number, never
+ * by its content, and the history says how many were left out. The file
+ * itself is never written.
+ */
+function claudeRecords(
+	session: string,
+	text: string,
+): {
+	readonly records: readonly Record<string, unknown>[];
+	readonly broken: readonly number[];
+} {
+	const records: Record<string, unknown>[] = [];
+	const broken: number[] = [];
+	text.split("\n").forEach((line, index) => {
+		if (line.trim().length === 0) return;
+		const record = jsonRecord(line);
+		if (record === undefined) broken.push(index + 1);
+		else records.push(record);
+	});
+	if (broken.length > 0) {
+		console.warn(
+			`[devhub] Claude's session ${session}: line ${broken.join(", ")} of its file is not a JSON object (an unclean end's NUL bytes, or a line cut short); read past, as the CLI's own resume does`,
+		);
+	}
+	return { records, broken };
+}
+
+/**
+ * A line the listing picked out of session `id`'s file, as its record; a
+ * line that holds none is logged and read as absent, as in `claudeRecords`.
+ */
+function listedRecord(
+	id: string,
+	line: string,
+): Record<string, unknown> | undefined {
+	const record = jsonRecord(line);
+	if (record === undefined) {
+		console.warn(
+			`[devhub] Claude's session ${id}: a line its listing picked out is not a JSON object; read as absent`,
+		);
+	}
+	return record;
 }
 
 /**
@@ -1419,16 +1469,16 @@ function recordText(
 	key: string,
 ): string | undefined {
 	if (!line) return undefined;
-	const record = parsedLine(id, line);
-	return record["type"] === type && typeof record[key] === "string"
+	const record = listedRecord(id, line);
+	return record?.["type"] === type && typeof record[key] === "string"
 		? record[key]
 		: undefined;
 }
 
 /** The text a person wrote, if this `user` line is one. */
 function promptOf(id: string, line: string): string | undefined {
-	const record = parsedLine(id, line);
-	if (record["type"] !== "user") return undefined;
+	const record = listedRecord(id, line);
+	if (record?.["type"] !== "user") return undefined;
 	const message = record["message"] as { content?: unknown } | undefined;
 	const content = message?.content;
 	if (typeof content === "string") return content;
@@ -1560,7 +1610,7 @@ export async function sessionPresent(
 	const home = await codexHome(runtime, profile);
 	const answer = await askMachine(
 		runtime,
-		`DevHub could not look for Codex thread ${session}`,
+		`DevHub は Codex のスレッド ${session} を探せませんでした`,
 	)({
 		argv: [
 			"/bin/sh",
@@ -1582,7 +1632,7 @@ export async function sessionPresent(
 	if (answer.code === 0) return true;
 	if (answer.code === 1) return false;
 	throw new SessionsUnreadable(
-		`DevHub could not look for Codex thread ${session} under ${home}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+		`DevHub は ${machinePrefix(runtime.where)}${home} で Codex のスレッド ${session} を探せませんでした: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 	);
 }
 
@@ -1628,7 +1678,7 @@ export async function carryClaudeSession(
 	if (source === target) return;
 	const answer = await askMachine(
 		runtime,
-		`DevHub could not carry Claude's session ${session} over to ${to}`,
+		`DevHub は Claude のセッション ${session} を ${to} に移せませんでした`,
 	)({
 		argv: ["/bin/sh", "-c", CARRY_SCRIPT, "sh", source, target, session],
 		deadline: OperationDeadline.in(30_000),
@@ -1641,7 +1691,7 @@ export async function carryClaudeSession(
 	});
 	if (answer.code !== 0) {
 		throw new SessionNotResumable(
-			`DevHub could not carry Claude's session ${session} over to ${to}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+			`DevHub は Claude のセッション ${session} を ${machinePrefix(runtime.where)}${to} に移せませんでした: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
 }
@@ -1669,7 +1719,7 @@ export async function claudeHistory(
 	} catch (failure: unknown) {
 		if (failure instanceof RuntimeFileError && failure.code === "ENOENT") {
 			throw new SessionNotResumable(
-				`Claude has no session ${session} in ${root}${runtime.where}: there is no ${path}.`,
+				`${machinePrefix(runtime.where)}${root} に Claude のセッション ${session} がありません (${path} がない)。`,
 			);
 		}
 		throw failure;
@@ -1679,7 +1729,7 @@ export async function claudeHistory(
 	if (Buffer.byteLength(text) > MAX_HISTORY_BYTES) {
 		return [
 			historyWarning(
-				`This session's file is larger than DevHub reads back (${MAX_HISTORY_BYTES / 1024 / 1024} MiB), so its earlier conversation is not drawn here. The CLI has all of it.`,
+				`このセッションのファイルは DevHub が読み戻せる大きさ (${MAX_HISTORY_BYTES / 1024 / 1024} MiB) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。`,
 			),
 		];
 	}
@@ -1762,12 +1812,9 @@ export function workflowLaunches(text: string): readonly {
 	>();
 	for (const line of text.split("\n")) {
 		if (!line.includes("local_workflow")) continue;
-		let record: Record<string, unknown>;
-		try {
-			record = JSON.parse(line) as Record<string, unknown>;
-		} catch {
-			continue;
-		}
+		// A line that is not a record is logged where the history is read.
+		const record = jsonRecord(line);
+		if (record === undefined) continue;
 		const result = record["toolUseResult"] as
 			| Record<string, unknown>
 			| undefined;
@@ -1819,10 +1866,7 @@ export function claudeHistoryLines(
 	session: string,
 	text: string,
 ): readonly string[] {
-	const records = text
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => parsedLine(session, line));
+	const { records, broken } = claudeRecords(session, text);
 	// Where each uuid is written. Claude writes some records again under the
 	// same uuid (an attachment carried across a compaction), so a uuid can
 	// name more than one line.
@@ -1885,6 +1929,13 @@ export function claudeHistoryLines(
 	const history = (fields: Record<string, unknown>) =>
 		JSON.stringify({ type: "devhub_history", record: fields });
 	return [
+		...(broken.length > 0
+			? [
+					historyWarning(
+						`このセッションのファイルのうち ${broken.length} 行は壊れていて読めないため (異常終了で NUL バイトになった行や途中で切れた行)、読み飛ばしました。それ以外の会話はそのまま続けられます。`,
+					),
+				]
+			: []),
 		...chain.reverse().flatMap((record) => {
 			if (record["isSidechain"] === true) return [];
 			if (record["type"] === "system") return [history(systemEvent(record))];
@@ -2191,7 +2242,7 @@ async function listCodexSessions(
 	const started = await profileProcess(profile, () => runtime);
 	const answer = await askMachine(
 		runtime,
-		`codex app-server did not list its threads`,
+		`codex app-server がスレッドを一覧できませんでした`,
 	)({
 		argv: withSecretReader(
 			[
@@ -2276,7 +2327,7 @@ export function parseCodexListing(
 		const message = decodeLine(reader, line);
 		if (message.kind === "error" && (message.id === 1 || message.id === id)) {
 			throw new SessionsUnreadable(
-				`codex did not list its threads: ${message.message} (${message.code})`,
+				`codex がスレッドを一覧できませんでした: ${message.message} (${message.code})`,
 			);
 		}
 		if (message.kind === "response" && message.id === id) {
@@ -2293,7 +2344,7 @@ export function parseCodexListing(
 	}
 	const said = stderr.trim().split("\n").at(-1)?.trim();
 	throw new SessionsUnreadable(
-		`codex app-server ended without listing its threads${said ? `: ${said}` : "."}`,
+		`codex app-server がスレッドを一覧せずに終了しました${said ? `: ${said}` : "。"}`,
 	);
 }
 

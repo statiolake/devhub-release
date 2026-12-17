@@ -48,7 +48,6 @@ export function testConfig(
         "このイベントが発生したのでハンドリングしてください。{EVENT}",
       initPrompt: undefined,
       workerGuide: undefined,
-      planFirst: [],
       texts: {},
       events: [...DEFAULT_ORCHESTRATOR_EVENTS],
       permissions: [...DEFAULT_ORCHESTRATOR_PERMISSIONS],
@@ -82,7 +81,6 @@ export function testConfig(
       api_keys: [],
     },
     agents: {
-      defaultPresentation: "tui",
       resumeAfterLimit: true,
       resumeAfterLimitMessage: "続けて",
       autoCompactBeforeCacheExpiry: true,

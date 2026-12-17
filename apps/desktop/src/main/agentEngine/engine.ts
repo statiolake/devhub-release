@@ -46,7 +46,11 @@ import {
 	sdkBackendCommand,
 	type SdkLaunch,
 } from "../agent/conversation/claude/sdkBackend.js";
-import { HostLink, openingFailure } from "../agent/conversation/hostLink.js";
+import {
+	HostLink,
+	openingFailure,
+	type RestartedCli,
+} from "../agent/conversation/hostLink.js";
 import {
 	REAL_CLOCK,
 	type LimitResumeClock,
@@ -126,7 +130,9 @@ const NO_SETTINGS: EngineSettings = {
  */
 export function engineCliOn(
 	ask: (question: EngineQuestion) => Promise<unknown>,
-): (session: readonly string[]) => Promise<AgentSessionCommand> {
+): (
+	session: readonly string[],
+) => Promise<AgentSessionCommand & Pick<RestartedCli, "freshHost">> {
 	return async (session) => {
 		// Asked at each start: a switch of profile is a restart.
 		const profile = (await ask({ kind: "cli" })) as CliProfile;
@@ -134,7 +140,12 @@ export function engineCliOn(
 			Record<string, string>
 		>;
 		const plain = guiAgentCli(profile, { env: made }, session);
-		if (profile.kind !== "claude") return plain;
+		// Asked last: whether this environment is the running host's.
+		const fresh = async <T extends AgentSessionCommand>(cli: T) =>
+			(await ask({ kind: "fresh-host" })) === true
+				? { ...cli, freshHost: true as const }
+				: cli;
+		if (profile.kind !== "claude") return fresh(plain);
 		// Asked at each start: a move to another account is a restart.
 		const env = (await ask({
 			kind: "launch-env",
@@ -144,7 +155,7 @@ export function engineCliOn(
 			env === null ? plain : { ...plain, env: { ...plain.env, ...env } };
 		// Asked at each start: a switch of backend is a restart.
 		const sdk = (await ask({ kind: "backend" })) as SdkLaunch | null;
-		return sdk === null ? cli : sdkBackendCommand(cli, sdk);
+		return fresh(sdk === null ? cli : sdkBackendCommand(cli, sdk));
 	};
 }
 

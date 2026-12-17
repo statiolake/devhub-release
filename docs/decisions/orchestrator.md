@@ -1188,3 +1188,89 @@ profile.
 | `--purpose`, and `solver` as the default of a start from the orchestrator's side           | drop   | "Choosing a member's profile": `--profile`, always; refused without it, with the candidates                 |
 | `PURPOSE_FALLBACK`'s chains to `chore` / `solver`                                          | change | only the screener falls (to `quick_text`); the gate checker, unset, runs on the orchestrator's own profile  |
 | 「閉じて開き直す」's start on the old profile's purpose (`reopenProfile`)                  | change | "Usage limits": the agent closed and unbound, the handover waiting on the task, the leader's `start_member` |
+
+## The master's decisions are kept: the leader's memory (#329)
+
+The criteria the main leader drew from the master's answers (「基準: …」)
+lived only in its conversation: the owner found that restarting the
+leader lost them all (「今のだとリーダーを再起動したら全部消える」), and a
+compaction could summarise them away. The owner asked to model it on
+Claude Code's memory, and to keep the escalations and their answers,
+which DevHub already had, in the store the tasks use.
+
+DevHub now keeps a record of each answered escalation — who answered (the
+master, or a leader turn for the master), what was asked, the answer, and
+the master's criterion — in the tasks file (`TasksFile.memory`; there is
+no SQLite: the store is `orchestrator-tasks.json`), recorded in the same
+change as the answer. The criterion is recorded by the leader with a verb
+(`escalation criterion N --text …`), not scraped from its reply: a line in
+a reply is not a fact DevHub can read back. The record goes back to the
+main leader the way Claude Code gives back `MEMORY.md` — when a context
+starts (a new session) and again after a compaction — with DevHub's first
+message in each, as an index bounded by the same limits (200 lines,
+25KB), the detail behind `!N`. It goes in a message, never in the
+charter: the charter is the forks' shared system prompt, kept byte for
+byte for their prompt cache.
+
+| Mechanism (where)                                                       | Fate   | In this spec                                                                                   |
+| ----------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------- |
+| the 「基準: …」 line in the main leader's reply (`answered_next`)       | change | "What reaches the main leader": `escalation criterion N --text …`, kept by DevHub              |
+| "DevHub keeps no log of the master's decisions"                         | drop   | "The leader's memory": `TasksFile.memory`                                                      |
+| the leader reading its criteria from its own conversation (the charter) | change | the memory's 「基準: …」 lines, given back with each new context (`memoryCheck`, `memoryText`) |
+
+## DevHub's own reports are read by quick_text before the person is told (#342)
+
+2026-12-17. statiolake/project-items#342: 「devhubの不具合が上がった時、
+メンバーとは別に、エラー内容を確認してなぜNGだったのかを伝えるquick_textを
+噛ませてもいいかもね（それすら失敗したらそのまま上げる）」. The owner made it
+clear that this is about what DevHub raises by itself, not a member's
+`trouble new`.
+
+**Settled.** Every report DevHub raises by itself goes through
+`#raiseTrouble` (`origin: "devhub"` and `"rule"`). There it stands at once,
+as before, and one `quick_text` step reads it (`#readThenAlert`,
+`model/troubleReading.ts`, the question `trouble_reading`). The step's
+answer is added under 「なぜうまくいかなかったか (quick_text の見立て)」,
+marked as a guess, and then the person's alert goes. A reading that fails,
+says nothing, or misses `TROUBLE_READING_MS` is logged, and the alert goes
+with the report as raised. The failure raises nothing, so a reading never
+starts another report or another reading. Readings run one at a time, and
+the question carries no secret (`scrubSecrets`).
+
+Two things are not read. An agent's report is the member's words, and the
+leader reviews it. DevHub's failures on the アプリ内通知 are level
+conditions said again each pass, with nothing raised once.
+
+| Mechanism (where)                                             | Fate   | In this spec                                                                       |
+| ------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| `#raiseTrouble` alerting the person at once (`troubleRaised`) | change | "困りごと", "A reading before the person is told": after the reading, or its bound |
+
+## The leader's memory keeps only what parted the leader from the master (#329, second version)
+
+2026-12-17. The first version kept every answered escalation — the
+master's, the leader's proxy answers, each 「完了」 — and a criterion the
+leader wrote with `escalation criterion`, up to 300 entries and 200 lines.
+The owner: quality matters most, keep what is needed as small as
+possible. Like Claude Code's auto memory, keep only what will be useful in
+future: chiefly where the leader and the master parted (the leader went on
+by itself and the master judged the other way; the leader's stance — a
+proxy answer, a release reason — against the master's answer). Agreement
+and common sense are not kept.
+
+**Settled.** A `quick_text` step (the one-shot step the trouble reading
+uses) reads each master's answer that is not routine, with the leader's
+stance DevHub has and the list as it is, and replies `NONE`, `ADD:` or
+`REPLACE n:` — one generalised line, merged with an existing one rather
+than repeated. At most 30 lines of 150 characters, read whole. The memory
+goes to a new session with its first message, and after a compaction or a
+change as a message of its own. The person reads and edits it as text on
+the Orchestrator screen; no agent writes it.
+
+| Mechanism (where)                                                      | Fate   | In this spec                                                                       |
+| ---------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| every answered escalation kept (`TaskStore.answer`, `memoryEntryOf`)   | drop   | "The leader's memory": only the `quick_text` step's lessons (`#learnFrom`)         |
+| `escalation criterion N --text`, its charter and `answered_next` lines | drop   | the step draws the lesson; the charter says the leader does not write the memory   |
+| `MEMORY_KEPT` (300), 200 lines / 25KB, `memoryRanked`                  | change | `MEMORY_LINES` (30) × `LESSON_CHARS` (150), read whole                             |
+| the memory with DevHub's next message after a compaction               | change | a message of its own at the next pass (`memory_notice`), also after a change       |
+| no view for the person                                                 | change | 「リーダーの記憶…」: the list as text, edited and saved on the Orchestrator screen |
+| `TasksFile.memory`                                                     | drop   | discarded on load, said once; `TasksFile.lessons`                                  |

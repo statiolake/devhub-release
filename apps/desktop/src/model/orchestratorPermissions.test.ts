@@ -44,7 +44,9 @@ describe("orchestrator permissions", () => {
   it("grants the charter's own work by default", () => {
     const grant = grantMessage(DEFAULT_ORCHESTRATOR_PERMISSIONS)!;
     for (const op of ["agent stop", "agent new", "escalation screen"])
-      expect(grant).toContain(`devhub --tell ${op}`);
+      expect(grant).toContain(op);
+    // One line: the list is not said once per command.
+    expect(grant.split("\n")).toHaveLength(1);
     expect(grant.startsWith(GRANT_HEAD)).toBe(true);
     expect(grant).toContain("[orchestrator] permissions");
   });
@@ -62,7 +64,7 @@ describe("orchestrator permissions", () => {
     for (const entry of DEFAULT_ORCHESTRATOR_PERMISSIONS) {
       const parsed = parseTellArguments(entry.split(" "));
       const message = parsed.kind === "invalid" ? parsed.message : "";
-      expect(message, entry).not.toMatch(/is gone/u);
+      expect(message, entry).not.toMatch(/はなくなりました/u);
       expect(
         all.some(
           (command) => command === entry || command.startsWith(`${entry} `),
@@ -71,8 +73,8 @@ describe("orchestrator permissions", () => {
       ).toBe(true);
     }
     // A noun granted verb by verb is granted whole: every verb the usage
-    // has for it (bug list and bug show came with #255).
-    for (const noun of ["bug", "escalation"])
+    // has for it (trouble list and trouble show came with #255).
+    for (const noun of ["trouble", "escalation"])
       expect(
         all.filter(
           (command) => command.startsWith(`${noun} `) && !granted(command),
@@ -81,7 +83,9 @@ describe("orchestrator permissions", () => {
       ).toEqual([]);
     // What the check catches.
     const answer = parseTellArguments(["escalation", "answer"]);
-    expect(answer.kind === "invalid" && answer.message).toMatch(/is gone/u);
+    expect(answer.kind === "invalid" && answer.message).toMatch(
+      /はなくなりました/u,
+    );
   });
 
   it("never grants an irreversible operation", () => {
@@ -94,7 +98,7 @@ describe("orchestrator permissions", () => {
     ])
       expect(permissionProblem(op)).toBeDefined();
     const grant = grantMessage(["agent stop", "pr merge"])!;
-    expect(grant).not.toContain("devhub --tell pr merge");
+    expect(grant).not.toContain("pr merge");
   });
 
   it("puts the grant after the message once, and nothing when none is granted", () => {

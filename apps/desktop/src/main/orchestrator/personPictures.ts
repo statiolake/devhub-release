@@ -121,20 +121,20 @@ export function pictureUploads(value: unknown): readonly PictureUpload[] {
 export function checkPictures(pictures: readonly PictureUpload[]): void {
 	let total = 0;
 	for (const picture of pictures) {
-		const name = picture.name || "The picture";
+		const name = picture.name || "画像";
 		if (modelPictureKind(picture.bytes) === undefined)
 			throw new PictureError(
-				`${name} is not a PNG, JPEG, GIF or WebP picture: an agent reads only those as images.`,
+				`${name} は PNG、JPEG、GIF、WebP の画像ではありません。エージェントが画像として読めるのはそれだけです。`,
 			);
 		if (picture.bytes.length > MAX_FILE)
 			throw new PictureError(
-				`${name} is ${megabytes(picture.bytes.length)}; a picture is at most ${megabytes(MAX_FILE)}.`,
+				`${name} は ${megabytes(picture.bytes.length)} です。画像は 1 枚 ${megabytes(MAX_FILE)} までです。`,
 			);
 		total += picture.bytes.length;
 	}
 	if (total > MAX_TOTAL)
 		throw new PictureError(
-			`the pictures come to ${megabytes(total)}; one message carries at most ${megabytes(MAX_TOTAL)}.`,
+			`画像が合わせて ${megabytes(total)} あります。1 通で送れるのは ${megabytes(MAX_TOTAL)} までです。`,
 		);
 }
 
@@ -176,13 +176,13 @@ export function readPersonPicture(path: string): ImageRef {
 		bytes = readFileSync(path);
 	} catch (error: unknown) {
 		throw new PictureError(
-			`the person's picture ${path} could not be read (${(error as NodeJS.ErrnoException).code ?? String(error)}): the words wait with it`,
+			`マスターの画像 ${path} を読めませんでした (${(error as NodeJS.ErrnoException).code ?? String(error)})。言葉も一緒に待ちます`,
 		);
 	}
 	const kind = modelPictureKind(bytes);
 	if (kind === undefined)
 		throw new PictureError(
-			`${path} is no longer a PNG, JPEG, GIF or WebP picture: the words wait with it`,
+			`${path} はもう PNG、JPEG、GIF、WebP の画像ではありません。言葉も一緒に待ちます`,
 		);
 	return {
 		mediaType: kind.mediaType,

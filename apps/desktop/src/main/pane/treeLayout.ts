@@ -33,6 +33,7 @@
 import {
 	DEFAULT_AREA,
 	OWNED,
+	VIEWS,
 	allowed,
 	landing,
 	lockedAt,
@@ -40,6 +41,7 @@ import {
 	covered,
 	detach,
 	divide,
+	edgeSplit,
 	equalize,
 	focus,
 	go,
@@ -59,7 +61,6 @@ import {
 	setBroadcast,
 	renderings,
 	resize,
-	sidePane,
 	splitPlace,
 	retarget,
 	paneIdsOf,
@@ -69,6 +70,7 @@ import {
 	pageOf,
 	swap,
 	takeRendering,
+	pageKindWords,
 	uncover,
 	zoom,
 	type LayoutArea,
@@ -213,16 +215,16 @@ export class TreeLayout implements PaneLayout {
 		if (port.same !== undefined)
 			return port.same(workspaceId, pageOfPane(pane), tab);
 		if (OWNED[pane.of])
-			throw new Error(
-				`a ${pane.of} does not say what another like it is ('--same').`,
-			);
+			throw new Error(`${pageKindWords(pane.of)}には '--same' は使えません。`);
 		return { kind: "existing", of: pane.of, page: pane.page };
 	}
 
 	private port(of: PageKind): PageKindPort {
 		const port = this.ports.get(of);
 		if (port === undefined)
-			throw new Error(`a ${of} is not a kind this DevHub can pane.`);
+			throw new Error(
+				`${pageKindWords(of)}は、この DevHub がペーンに出せる種類ではありません。`,
+			);
 		return port;
 	}
 
@@ -251,7 +253,7 @@ export class TreeLayout implements PaneLayout {
 		const layout = this.host.layout(workspaceId);
 		if (layout === undefined)
 			throw new Error(
-				"the Workspace has nothing laid out: 'pane tab new' starts a terminal",
+				"ワークスペースには何も並んでいません。'pane tab new' でターミナルを始めてください。",
 			);
 		this.host.setLayout(workspaceId, op(layout));
 	}
@@ -326,7 +328,7 @@ export class TreeLayout implements PaneLayout {
 			// A view whose page ended (a browser view, its web tab closed)
 			// shows another of its kind's: one no pane shows, else the last.
 			const others = [...(reading.get(one.of)?.keys() ?? [])];
-			if (this.ports.get(one.of)?.views === true && others.length > 0) {
+			if (VIEWS[one.of] && others.length > 0) {
 				const shown = new Set(
 					leaves(layout)
 						.filter((other) => other.of === one.of)
@@ -529,14 +531,14 @@ export class TreeLayout implements PaneLayout {
 		if (what.kind === "existing") {
 			if (OWNED[what.of])
 				throw new Error(
-					`a ${what.of} is owned by its pane and never shown twice: 'pane focus' or 'pane move' its pane.`,
+					`${pageKindWords(what.of)}はそのペーンのもので、2 か所には表示しません。そのペーンを 'pane focus' か 'pane move' してください。`,
 				);
 			const known = (await port.pages(workspaceId)).some(
 				(one) => one.id === what.page,
 			);
 			if (!known)
 				throw new Error(
-					`there is no ${what.of} ${what.page} in this Workspace.`,
+					`このワークスペースに${pageKindWords(what.of)} ${what.page} はありません。`,
 				);
 			const shown = { id, of: what.of, page: what.page };
 			place(shown);
@@ -545,7 +547,7 @@ export class TreeLayout implements PaneLayout {
 		const make = port.make;
 		if (make === undefined)
 			throw new Error(
-				`a ${what.of} is not made on demand: choose one the Workspace has ('pane split --choose').`,
+				`${pageKindWords(what.of)}は求めに応じては作りません。ワークスペースにあるものから選んでください ('pane split --choose')。`,
 			);
 		const made = async (): Promise<string> => {
 			let now: PaneWhat = what;
@@ -578,7 +580,7 @@ export class TreeLayout implements PaneLayout {
 				);
 				if (now.kind !== "new" || now.of !== what.of)
 					throw new Error(
-						`the new pane was laid out for a new ${what.of}, and is not one any more.`,
+						`新しいペーンは新しい${pageKindWords(what.of)}のために置きましたが、もうそうではありません。`,
 					);
 			}
 			return make(workspaceId, {
@@ -640,10 +642,10 @@ export class TreeLayout implements PaneLayout {
 			/** The new pane and `of` are bound: one unit (`unitOf`). */
 			readonly bound?: boolean;
 			/**
-			 * At that edge of `of`'s tab, along the whole of it, not beside
-			 * `of` alone: `size` is then of the tab.
+			 * Along the whole of that edge of `of`'s tab, not beside `of`
+			 * alone, this much of the tab across (`edgeSplit`).
 			 */
-			readonly edge?: boolean;
+			readonly edge?: PaneSize;
 			/**
 			 * An open, not a split asked for: where the tab is locked and no
 			 * pane can be made, it opens over `of` instead.
@@ -679,52 +681,56 @@ export class TreeLayout implements PaneLayout {
 				layout: WorkspaceLayout,
 				page: PageRef,
 			): WorkspaceLayout => {
+				const edge = options.edge;
+				if (edge !== undefined) {
+					const whole =
+						direction === "left" || direction === "right"
+							? area.cols
+							: area.rows;
+					return edgeSplit(
+						layout,
+						of,
+						direction,
+						page,
+						{
+							cells:
+								"percent" in edge
+									? Math.round((edge.percent / 100) * whole)
+									: edge.cells,
+							focus: options.focus,
+						},
+						area,
+					);
+				}
 				const from = layOut(layout, area).find((one) => one.id === of);
-				if (from === undefined) throw new Error(`there is no pane ${of}`);
+				if (from === undefined) throw new Error(`ペーン ${of} はありません。`);
 				const extent =
 					direction === "left" || direction === "right"
 						? from.width
 						: from.height;
 				const size = options.size;
 				const share =
-					size === undefined || options.edge === true
+					size === undefined
 						? undefined
 						: "percent" in size
 							? size.percent / 100
 							: size.cells / extent;
 				// Where the minimum pane lets it be made (`splitPlace`); a
-				// bound pair and a pane along the tab's edge are placed as
-				// asked.
+				// bound pair and a size asked are placed as asked.
 				const at =
-					options.bound === true || options.edge === true || size !== undefined
+					options.bound === true || size !== undefined
 						? { of, direction }
 						: splitPlace(layout, of, direction, 0.5, area);
-				const beside = split(layout, at.of, at.direction, page, {
+				return split(layout, at.of, at.direction, page, {
 					...(share === undefined ? {} : { share }),
 					focus: options.focus,
 					...(options.bound === true ? { bound: true } : {}),
 				});
-				if (options.edge !== true) return beside;
-				// One change of the tree: it is drawn once, where it ends up.
-				const across = direction === "left" || direction === "right";
-				const whole = across ? area.cols : area.rows;
-				const edged = sidePane(move(beside, page.id, direction), page.id);
-				if (size === undefined) return edged;
-				const cells =
-					"percent" in size
-						? Math.round((size.percent / 100) * whole)
-						: size.cells;
-				return resize(
-					edged,
-					page.id,
-					across ? { width: cells } : { height: cells },
-					area,
-				);
 			};
 			const layout = this.host.layout(workspaceId);
 			if (layout === undefined)
 				throw new Error(
-					"the Workspace has nothing laid out: 'pane tab new' starts a terminal",
+					"ワークスペースには何も並んでいません。'pane tab new' でターミナルを始めてください。",
 				);
 			// Where it goes, worked out with a stand-in of its kind first: the
 			// new page is made at the size of its pane. (A refusal — a locked
@@ -763,11 +769,12 @@ export class TreeLayout implements PaneLayout {
 				const over =
 					covered(layout).find((one) => one.ref.id === onto)?.top ?? onto;
 				if (!leaves(layout).some((one) => one.id === over))
-					throw new Error(`there is no pane ${onto}`);
+					throw new Error(`ペーン ${onto} はありません。`);
 				return over;
 			};
 			const layout = this.host.layout(workspaceId);
-			if (layout === undefined) throw new Error(`there is no pane ${onto}`);
+			if (layout === undefined)
+				throw new Error(`ペーン ${onto} はありません。`);
 			const over = top(layout);
 			const cells = layOut(layout, this.area(workspaceId)).find(
 				(one) => one.id === over,
@@ -798,12 +805,14 @@ export class TreeLayout implements PaneLayout {
 			const node = (layout === undefined ? [] : leaves(layout)).find(
 				(one) => one.id === pane,
 			);
-			if (node === undefined) throw new Error(`there is no pane ${pane}`);
+			if (node === undefined) throw new Error(`ペーン ${pane} はありません。`);
 			const known = (await this.port(node.of).pages(workspaceId)).some(
 				(one) => one.id === page,
 			);
 			if (!known)
-				throw new Error(`there is no ${node.of} ${page} in this Workspace.`);
+				throw new Error(
+					`このワークスペースに${pageKindWords(node.of)} ${page} はありません。`,
+				);
 			this.change(workspaceId, (now) => retarget(now, pane, page));
 		});
 	}
@@ -953,7 +962,9 @@ export class TreeLayout implements PaneLayout {
 				(one) => one.id === page,
 			);
 			if (!known)
-				throw new Error(`there is no ${of} ${page} in this Workspace.`);
+				throw new Error(
+					`このワークスペースに${pageKindWords(of)} ${page} はありません。`,
+				);
 			const layout = this.host.layout(workspaceId);
 			const showing = (layout === undefined ? [] : leaves(layout)).filter(
 				(one) => one.of === of && pageOf(one) === page,
@@ -981,12 +992,7 @@ export class TreeLayout implements PaneLayout {
 				besideTab === undefined || besideTab < 0
 					? layout?.tabs[layout.active]
 					: layout?.tabs[besideTab];
-			if (
-				layout !== undefined &&
-				tab !== undefined &&
-				this.port(of).views === true &&
-				!OWNED[of]
-			) {
+			if (layout !== undefined && tab !== undefined && VIEWS[of]) {
 				const views = leaves({ tabs: [tab], active: 0 }).filter(
 					(one) => one.of === of,
 				);
@@ -1157,7 +1163,7 @@ export class TreeLayout implements PaneLayout {
 			const closing = new Map<string, { pane: PaneNode; whole: boolean }>();
 			for (const id of panes) {
 				const pane = all.find((leaf) => leaf.id === id);
-				if (pane === undefined) throw new Error(`there is no pane ${id}`);
+				if (pane === undefined) throw new Error(`ペーン ${id} はありません。`);
 				const whole = !top || (pane.under ?? []).length === 0;
 				if (!whole) {
 					if (!closing.has(id)) closing.set(id, { pane, whole });

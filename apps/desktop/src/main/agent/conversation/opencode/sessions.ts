@@ -143,13 +143,13 @@ export function opencodePaneSession(
 ): string {
 	if (!commands.some((command) => /opencode/iu.test(command))) {
 		throw new SessionNotResumable(
-			`No process of this terminal Agent's pane (${where}) is OpenCode: it may have exited, or not have started yet. Processes looked at: ${commands.join(", ") || "none"}.`,
+			`このターミナルのエージェントのペイン (${where}) に OpenCode のプロセスがありません。終了したか、まだ始まっていないのかもしれません。調べたプロセス: ${commands.join(", ") || "なし"}。`,
 		);
 	}
 	const [newest] = opencodePastSessions(listed, cwd, [], 1);
 	if (newest === undefined) {
 		throw new SessionNotResumable(
-			`The OpenCode of this terminal Agent (${where}) has no session in ${cwd} yet: OpenCode writes one from its first message.`,
+			`このターミナルのエージェントの OpenCode (${where}) には、まだ ${cwd} のセッションがありません。OpenCode は最初のメッセージからセッションを書きます。`,
 		);
 	}
 	return newest.id;

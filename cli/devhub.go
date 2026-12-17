@@ -149,7 +149,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 	}
 	if command.Kind == KindOpenStdin {
 		if io_.StdinTerminal {
-			fmt.Fprintf(io_.Stderr, "devhub: 'devhub -' opens what is piped into it, and nothing is piped into this one. Try: echo hello | devhub -\n%s\n", Hint)
+			fmt.Fprintf(io_.Stderr, "devhub: 'devhub -' はパイプで渡されたものを開きますが、何も渡されていません。例: echo hello | devhub -\n%s\n", Hint)
 			return 2
 		}
 		spool, err := SpoolStdin(io_.Stdin, io_.TempDir)
@@ -161,7 +161,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 	}
 	socketPath := env["DEVHUB_CONTROL_SOCKET"]
 	if socketPath == "" {
-		fmt.Fprintf(io_.Stderr, "DEVHUB_CONTROL_SOCKET is not set. Run %s to write a launcher that sets it.\n", InstallCommandHint)
+		fmt.Fprintf(io_.Stderr, "DEVHUB_CONTROL_SOCKET が設定されていません。%s を実行して、これを設定するランチャーを書いてください。\n", InstallCommandHint)
 		return 1
 	}
 	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"], Tty: io_.Tty}
@@ -238,7 +238,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 		switch {
 		case response.Stdin && request.Stdin == nil:
 			if io_.StdinTerminal {
-				fmt.Fprintln(io_.Stderr, "devhub: this reads the text from what is piped in ('-', secrets set), and nothing is.")
+				fmt.Fprintln(io_.Stderr, "devhub: これはパイプで渡されたテキストを読みます ('-'、secrets set) が、何も渡されていません。パイプで渡してください。")
 				return 2, nil
 			}
 			text, err := io.ReadAll(io_.Stdin)

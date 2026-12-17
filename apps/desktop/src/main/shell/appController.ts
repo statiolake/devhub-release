@@ -18,6 +18,7 @@ import { LANDING_BOUND_MS } from "./heldKeys.js";
 import { HOST_NOT_REPLACED_ADVICE } from "../../model/agentFailureWords.js";
 import { browserKeyOf } from "../../model/browserKeys.js";
 import { MODES } from "../../model/orchestratorModes.js";
+import { troubleMark } from "../../model/troubles.js";
 import { settingsPath } from "../../model/menuPath.js";
 import { type CommandRun, lastErrorLine } from "../../model/gateConditions.js";
 import {
@@ -122,8 +123,9 @@ import {
 	type WorkspacePickerEvent,
 	type ClosedLinkWire,
 	type EndedConversationWire,
+	type ItemKindWire,
 } from "../../ipc/contract.js";
-import { closedLine, closedLink, closedReading } from "../../model/archive.js";
+import { closedLine, closedLink } from "../../model/archive.js";
 import {
 	type AgentLaunchWire,
 	type AgentProfiles,
@@ -142,7 +144,7 @@ import {
 import { placeWorkspaceBelow } from "../../model/workspaceOrder.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
 import {
-	terminalRefusalInUi,
+	terminalRefusal,
 	turnReadable,
 	wordsAfterTold,
 } from "../../model/turns.js";
@@ -194,6 +196,7 @@ import {
 } from "../../model/devhubLinkNavigation.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
+	askingAgent,
 	routeAgentOpen,
 	routeOpen,
 	type OpenDestination,
@@ -252,7 +255,6 @@ import {
 } from "../../model/intents.js";
 import { closingDeletesWorktree } from "../../model/worktrees.js";
 import { orchestratorItems } from "../../ipc/orchestratorLanes.js";
-import { DecisionLog } from "../orchestrator/decisions.js";
 import {
 	containerRefName,
 	type ContainerStarted,
@@ -368,6 +370,16 @@ import {
 	workspaceOfTaskAgent,
 } from "../../model/taskCommands.js";
 import { BrowserHost } from "../browser/browserHost.js";
+import {
+	chromiumProfiles,
+	isImportPlatform,
+	readCookieStore,
+} from "../browser/chromiumStore.js";
+import { cookieKeys } from "../browser/cookieKeys.js";
+import {
+	importBrowserCookies as runCookieImport,
+	sourceLabel,
+} from "../browser/cookieImport.js";
 import { isLinkTarget, linkWorkspace } from "./linkRoute.js";
 import { localKindOf, openFileInBrowser } from "./fileInBrowser.js";
 import { outsideLink } from "./outsideLinks.js";
@@ -800,10 +812,12 @@ import {
 	type HostTool,
 } from "../runtime/toolDelivery.js";
 import { bundledToolDelivery } from "../runtime/bundledTool.js";
-import type {
-	Runtime,
-	RuntimeId,
-	TerminalLauncher,
+import {
+	machineNote,
+	machinePrefix,
+	type Runtime,
+	type RuntimeId,
+	type TerminalLauncher,
 } from "../runtime/runtime.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
@@ -939,9 +953,14 @@ import {
 	readGitHubLogin,
 	readGitHubToken,
 	readIssueLinkedBranch,
+	readItemKinds,
 	readPullRequestHead,
 } from "./github.js";
-import { onGitHubCallsTurned, readGitHubApis } from "./githubHttp.js";
+import {
+	GitHubUnavailable,
+	onGitHubCallsTurned,
+	readGitHubApis,
+} from "./githubHttp.js";
 import { gitHubRest } from "./githubRest.js";
 import {
 	gitHubItemUrl,
@@ -956,6 +975,7 @@ import {
 } from "../../model/conversation.js";
 import type { GitHubItem } from "../../model/github.js";
 import {
+	itemReferencesOf,
 	knownRepositories,
 	type IssueContext,
 } from "../../model/issueReferences.js";
@@ -974,7 +994,6 @@ import {
 	pickPurposeProfile,
 	PURPOSE_FALLBACK,
 	type QuickStep,
-	planFirstProfile,
 	workingPurposes,
 	type OrchestratorPurposes,
 	type Purpose,
@@ -1038,6 +1057,7 @@ import {
 	type TellClosed,
 	type TellPorts,
 	type TellProfile,
+	type TellSwitchedProfile,
 	type TellWorkspace,
 } from "../cli/tell/service.js";
 import {
@@ -1122,6 +1142,7 @@ import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 import {
 	modelKindProblem,
 	modelOf,
+	switchedModel,
 	type StartModel,
 	withModel,
 } from "../../model/agentModel.js";
@@ -1537,12 +1558,14 @@ export class AppController {
 			},
 			startAgain: (agentId) => this.startAgentAgain(agentId as AgentId),
 			restart: (agentId) => this.requestRestartAgent(agentId),
+			// The one new Agent that is a terminal though its kind has a GUI:
+			// the CLI's own screen to sign in on, which no page asks for.
 			openTerminal: (agent) =>
-				this.dispatchFromPage({
-					type: "request_create_agent",
-					workspaceId: agent.workspaceId,
-					profileId: agent.profileId,
-					presentation: "tui",
+				this.dispatchAwaiting({
+					type: "create_agent",
+					workspaceId: parseWorkspaceId(agent.workspaceId),
+					profileId: agentProfileId(agent.profileId),
+					agentPresentation: "tui",
 				}),
 			continueInTerminal: async (agentId) => {
 				// Before the CLI names a session (its first turn) there is
@@ -1789,6 +1812,15 @@ export class AppController {
 					String(tab),
 					focus,
 				).catch((failure: unknown) => {
+					// The tab closed before its turn came (a link's tab whose
+					// page went to another app, `handOut`): nothing is left to
+					// show, and its close put the next one in front.
+					if (
+						!(this.browsers?.tabPages(workspaceId) ?? []).some(
+							(one) => one.id === String(tab),
+						)
+					)
+						return;
 					this.report(
 						this.noticeOf(errorWire(failure, "ブラウザのタブの表示")),
 					);
@@ -1904,7 +1936,9 @@ export class AppController {
 					(result) => done(result.kind !== "failed"),
 				);
 				if (queued === undefined)
-					throw new Error("DevHub's agents are not running yet.");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 			},
 		});
 		// An Agent's `browser ask` starting or ending is what a task's
@@ -2027,7 +2061,7 @@ export class AppController {
 				// A `devhub:` link is a place inside DevHub, never the
 				// system's to open (`model/devhubLink.ts`).
 				if (isDevhubLink(url))
-					throw new Error(`${url} is not a link to open outside DevHub`);
+					throw new Error(`${url} は DevHub の外で開くリンクではありません`);
 				await this.openLink(url, { workspaceId, page: workspaceId });
 			},
 			openFileInBrowser: (workspaceId, path, where) =>
@@ -2095,11 +2129,11 @@ export class AppController {
 						toolchain:
 							toolchain === undefined
 								? {
-										unknown: `its container is not open${machine.where}, so where a program in it is cannot be looked at`,
+										unknown: `${machinePrefix(machine.where).trimEnd()}コンテナが開いていないため、その中のプログラムの場所は調べられません`,
 									}
 								: there === undefined
 									? {
-											unknown: `${folder} is not mounted in its container${toolchain.where}`,
+											unknown: `${folder} はコンテナにマウントされていません${machineNote(toolchain.where)}`,
 										}
 									: {
 											runtime: toolchain,
@@ -2210,7 +2244,7 @@ export class AppController {
 			() => void settleReviewImports(reviewMigration),
 			(failure: unknown) =>
 				reviewMigration.said(
-					`review.json could not be converted into the Review extension's storage (${failureText(failure)}); it is kept and converted again at the next start`,
+					`review.json を Review 拡張の保存先に変換できませんでした (${failureText(failure)})。ファイルは残し、次の起動でまた変換します`,
 				),
 		);
 		const extensionServices = new ExtensionServices({
@@ -2232,7 +2266,7 @@ export class AppController {
 					parseWorkspaceId(workspaceId),
 				);
 				if (workspace === undefined)
-					throw new Error(`the workspace ${workspaceId} is no longer open`);
+					throw new Error(`ワークスペース ${workspaceId} はもう開いていません`);
 				return {
 					info: this.workspaceInfoWire(workspace),
 					machine: runtimeFor(workspace.location),
@@ -2273,6 +2307,11 @@ export class AppController {
 				return this.coordinator.model.workspaceForAgent(id)?.id;
 			},
 			sendToAgent: (agentId, text) => {
+				// A task's agent: the task's primary member, by the master's
+				// words' one path (`sendFromExtension`), whichever agent of it
+				// the page had beside it.
+				if (this.orchestrator?.sendFromExtension(agentId, text) === true)
+					return;
 				if (
 					agents()?.queueInjection(
 						parseAgentId(agentId),
@@ -2281,7 +2320,9 @@ export class AppController {
 						false,
 					) === undefined
 				)
-					throw new Error("DevHub's agents are not running yet");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 			},
 			openInEditor: (workspaceId, path, at, reveal, split) =>
 				this.openForExtension(
@@ -2296,7 +2337,9 @@ export class AppController {
 			openExternal: (url) => electron.shell.openExternal(url),
 			pickElement: (workspaceId, title) => {
 				if (this.browsers === undefined)
-					throw new Error("DevHub's browser has not started");
+					throw new Error(
+						"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+					);
 				return this.browsers.comments.pickFor(workspaceId, title);
 			},
 			openDevhubLink: (url) =>
@@ -2325,7 +2368,7 @@ export class AppController {
 						.config()
 						.extensions.find((one) => one.repository === repository);
 					if (extension === undefined) {
-						throw new Error(`${repository} is not an extension that may run`);
+						throw new Error(`${repository} は動かせる拡張ではありません`);
 					}
 					await uiRunner.run(await uiPartStart(extension), port);
 				},
@@ -2339,7 +2382,7 @@ export class AppController {
 					parseWorkspaceId(workspaceId),
 				);
 				if (workspace === undefined)
-					throw new Error(`the workspace ${workspaceId} is no longer open`);
+					throw new Error(`ワークスペース ${workspaceId} はもう開いていません`);
 				return {
 					info: this.workspaceInfoWire(workspace),
 					machine: runtimeFor(workspace.location),
@@ -2885,10 +2928,10 @@ export class AppController {
 				[],
 				(value) => {
 					if (!Array.isArray(value))
-						throw new JsonShapeRefused("it is not a list of API periods");
+						throw new JsonShapeRefused("API の期間のリストではありません");
 					return value as readonly ApiPeriod[];
 				},
-				"the periods on the API start empty",
+				"API の期間は空から始めます",
 				(sentence) => {
 					this.report(
 						this.noticeOf(
@@ -2948,6 +2991,10 @@ export class AppController {
 		// (`secretLaunch.ts`).
 		installSecretStore(this.secrets);
 		this.agentWiring = wireAgents({
+			claudeAccount: (agentId, profile) =>
+				claudeAccounts.manages({ machine: "local", profile })
+					? claudeAccounts.accountOf(agentId, profile)
+					: undefined,
 			claudeLaunchEnv: (agentId, profile, session) =>
 				claudeAccounts.launchEnv(
 					{
@@ -3221,7 +3268,7 @@ export class AppController {
 				const kind = this.coordinator.model.agent(agentId)?.profile.kind;
 				if (kind === undefined || !isCliName(kind))
 					throw new Error(
-						"Only a Claude Code or Codex Agent's defaults can be set from DevHub",
+						"DevHub から既定を設定できるのは Claude Code か Codex のエージェントだけです",
 					);
 				const loaded = this.settings.editing();
 				await this.settings.save(loaded.revision, {
@@ -3618,6 +3665,109 @@ export class AppController {
 	}
 
 	/**
+	 * The cookie import's sheet while it stands: what it offered, and the
+	 * answer it waits for (`answerCookieImport`).
+	 */
+	private cookieSheet:
+		| {
+				readonly sheet: string;
+				readonly importId: string;
+				readonly offered: ReadonlySet<string>;
+				readonly settle: (sites: readonly string[] | undefined) => void;
+		  }
+		| undefined;
+
+	/**
+	 * `import_browser_cookies`: the person's Chrome or Edge cookies into the
+	 * kept profile, for the sites they pick (`browser/cookieImport.ts`).
+	 * Decrypted values stay in this process, from the store to the profile.
+	 */
+	private async importBrowserCookies(): Promise<void> {
+		const browsers = this.browsers;
+		const platform = process.platform;
+		if (!isImportPlatform(platform)) {
+			this.report({
+				summary: "Cookie の取り込みは macOS と Linux でだけ使えます。",
+			});
+			return;
+		}
+		if (browsers === undefined) {
+			this.report({
+				summary:
+					"DevHub のブラウザがまだ準備できていないため、Cookie を取り込めません。",
+				detail: "少ししてから、もう一度実行してください。",
+			});
+			return;
+		}
+		const cookies = browsers.keptCookies();
+		await runCookieImport({
+			platform,
+			profiles: () => chromiumProfiles(platform, homedir(), process.env),
+			chooseProfile: async (profiles) => {
+				const chosen = await shellWindow().modals.ask({
+					title: "ブラウザの Cookie を取り込む",
+					question: "どのプロファイルから取り込みますか？",
+					rows: profiles.map((profile) => ({
+						label: sourceLabel(profile),
+						detail:
+							profile.account === undefined
+								? profile.directory
+								: `${profile.account} · ${profile.directory}`,
+					})),
+				});
+				return typeof chosen === "number" ? profiles[chosen] : undefined;
+			},
+			readStore: (file) => readCookieStore(file),
+			chooseSites: (source, sites) =>
+				new Promise((resolve) => {
+					const importId = randomUUID();
+					const sheet = shellWindow().modals.openWatched(
+						{ kind: "cookie-import", importId, source, sites },
+						() => {
+							if (this.cookieSheet?.importId === importId)
+								this.cookieSheet = undefined;
+							resolve(undefined);
+						},
+					);
+					this.cookieSheet = {
+						sheet,
+						importId,
+						offered: new Set(sites.map((row) => row.site)),
+						settle: resolve,
+					};
+				}),
+			keys: (profile) => cookieKeys(profile.browser, platform),
+			setCookie: (details) => cookies.set(details),
+			flush: () => cookies.flushStore(),
+			nowSeconds: () => Date.now() / 1000,
+			say: (notice) => {
+				this.report(notice);
+			},
+		});
+	}
+
+	/** The cookie sheet's answer: the sites to import, each one it offered. */
+	private answerCookieImport(importId: unknown, sites: unknown): void {
+		const open = this.cookieSheet;
+		if (open === undefined || open.importId !== importId) {
+			throw new Error("there is no cookie import sheet with that id");
+		}
+		if (
+			!Array.isArray(sites) ||
+			!sites.every(
+				(site): site is string =>
+					typeof site === "string" && open.offered.has(site),
+			)
+		) {
+			throw new Error("answerCookieImport takes sites the sheet offered");
+		}
+		this.cookieSheet = undefined;
+		// Answered first, so the close that follows settles nothing.
+		open.settle(sites);
+		shellWindowIfCreated()?.modals.closeModal(open.sheet);
+	}
+
+	/**
 	 * `DevHub: Install 'devhub' command in PATH`: write the launcher
 	 * (`cli/install.ts`) and say where it went, or why it went nowhere.
 	 *
@@ -3975,6 +4125,9 @@ export class AppController {
 			installCli: () => {
 				void this.installCli().catch(report);
 			},
+			importBrowserCookies: () => {
+				void this.importBrowserCookies().catch(report);
+			},
 			restartTerminals: () => {
 				this.terminalsWiring?.service.restart();
 			},
@@ -4074,6 +4227,20 @@ export class AppController {
 				)
 					.then(() => {
 						this.send(CHANNELS.openOrchestratorRequest, undefined);
+					})
+					.catch(report);
+			},
+			// The same way: the screen, then the memory editor on it.
+			openOrchestratorMemory: () => {
+				void this.dispatchAwaiting(
+					intentFromWire({
+						type: "select_context",
+						context: { kind: "orchestrator" },
+						reason: "explicit",
+					}),
+				)
+					.then(() => {
+						this.send(CHANNELS.openOrchestratorMemory, undefined);
 					})
 					.catch(report);
 			},
@@ -4280,12 +4447,12 @@ export class AppController {
 		language: string | null,
 	): string | undefined {
 		const setting = this.settingDeclaration(key);
-		if (setting === undefined) return `${key} is no setting`;
+		if (setting === undefined) return `${key} という設定はありません`;
 		const scope = language === null ? "global" : "language";
 		if (!(setting.scopes as readonly string[]).includes(scope))
-			return `${key} has no ${scope} value (it admits ${setting.scopes.join(", ")})`;
+			return `${key} は ${scope} の範囲に値を持ちません（持てる範囲: ${setting.scopes.join(", ")}）`;
 		if (language !== null && !LANGUAGE_ID.test(language))
-			return `${JSON.stringify(language)} is not a language id`;
+			return `${JSON.stringify(language)} は言語 id ではありません`;
 		if (value === null) return undefined;
 		const checked = checkValue(setting.schema, value);
 		return "error" in checked ? `${key}: ${checked.error}` : undefined;
@@ -4385,10 +4552,12 @@ export class AppController {
 		const extension = extensionCommandOf(command);
 		if (extension !== undefined) {
 			if (workspaceId === undefined)
-				throw new Error(`${command}: no Workspace is in view`);
+				throw new Error(`${command}: 表示中のワークスペースがありません`);
 			const hosts = this.extensionHosts;
 			if (hosts === undefined)
-				throw new Error("the extension hosts are not running");
+				throw new Error(
+					"拡張のホストはまだ動いていません。少ししてからやり直してください。",
+				);
 			await hosts.runCommand(
 				parseWorkspaceId(workspaceId),
 				extension.repository,
@@ -4432,14 +4601,18 @@ export class AppController {
 		if (inView?.kind !== "show-workspace-page") {
 			fail(
 				new Error(
-					`${command.repository} ${command.id}: no Workspace is in view`,
+					`${command.repository} ${command.id}: 表示中のワークスペースがありません`,
 				),
 			);
 			return;
 		}
 		const hosts = this.extensionHosts;
 		if (hosts === undefined) {
-			fail(new Error("the extension hosts are not running"));
+			fail(
+				new Error(
+					"拡張のホストはまだ動いていません。少ししてからやり直してください。",
+				),
+			);
 			return;
 		}
 		hosts
@@ -4461,7 +4634,7 @@ export class AppController {
 		const orchestrator = this.orchestrator;
 		const task = orchestrator?.task(taskId);
 		if (orchestrator === undefined || task === undefined)
-			throw new Error(`there is no task #${String(taskId)}`);
+			throw new Error(`タスク #${String(taskId)} はありません`);
 		const { workspaces } = this.snapshot();
 		return taskCommandContext(orchestrator.taskWire(task), (agent) =>
 			workspaceOfTaskAgent(agent, workspaces),
@@ -4485,21 +4658,23 @@ export class AppController {
 			?.manifest.command?.task.find((one) => one.id === id);
 		if (entry === undefined)
 			throw new Error(
-				`${repository} has no task entry ${id} (not installed, off, or none such)`,
+				`${repository} にタスクの項目 ${id} はありません (入っていないか、オフか、そういう項目がありません)`,
 			);
 		if (!taskEntryHolds(entry, context))
 			throw new Error(
-				`${entry.title} is not offered on task #${String(taskId)}: it has no ${entry.when?.taskHas === "pr" ? "pull request" : "open Workspace"}`,
+				`${entry.title} はタスク #${String(taskId)} では使えません: ${entry.when?.taskHas === "pr" ? "pull request" : "開いているワークスペース"}がありません`,
 			);
 		const workspace =
 			context.task.workspace ?? this.coordinator.model.selectedWorkspaceId();
 		if (workspace === undefined)
 			throw new Error(
-				`${entry.title} needs a Workspace to run in, and task #${String(taskId)} has none open`,
+				`${entry.title} には動かすワークスペースが要りますが、タスク #${String(taskId)} には開いているものがありません`,
 			);
 		const hosts = this.extensionHosts;
 		if (hosts === undefined)
-			throw new Error("the extension hosts are not running");
+			throw new Error(
+				"拡張のホストはまだ動いていません。少ししてからやり直してください。",
+			);
 		await hosts.runCommand(workspace, repository, id, context);
 	}
 
@@ -4570,7 +4745,7 @@ export class AppController {
 		const hosts = this.extensionHosts;
 		if (hosts === undefined) {
 			throw new Error(
-				`extensions are not running yet, so ${repository} cannot be started again`,
+				`拡張がまだ動いていないので、${repository} を再起動できません。少ししてからやり直してください`,
 			);
 		}
 		await hosts.retry(repository);
@@ -4646,7 +4821,7 @@ export class AppController {
 				parseWorkspaceId(workspaceId),
 			);
 			if (!workspace)
-				throw new Error(`the workspace ${workspaceId} is no longer open`);
+				throw new Error(`ワークスペース ${workspaceId} はもう開いていません`);
 			return workspace;
 		};
 		const terminals = terminalPages({
@@ -4665,7 +4840,10 @@ export class AppController {
 			},
 			ptys: async (workspaceId) => {
 				const wiring = this.terminalsWiring;
-				if (!wiring) throw new Error("DevHub's terminals are not running yet.");
+				if (!wiring)
+					throw new Error(
+						"DevHub のターミナルはまだ動いていません。少ししてからやり直してください。",
+					);
 				return new TmuxPtyServer(
 					await wiring.runtimes.for(
 						runtimeById(runtimeIdFor(workspaceOf(workspaceId).location)),
@@ -4764,7 +4942,9 @@ export class AppController {
 				tabPages: (workspaceId) => this.browsers?.tabPages(workspaceId) ?? [],
 				newTab: (workspaceId, url) => {
 					if (this.browsers === undefined)
-						throw new Error("DevHub's browser is not running yet.");
+						throw new Error(
+							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+						);
 					return this.browsers.newTab(workspaceId, url);
 				},
 				tabUrl: (workspaceId, tab) =>
@@ -4781,16 +4961,19 @@ export class AppController {
 				parseWorkspaceId(workspaceId),
 			);
 			if (!workspace)
-				throw new Error(`the workspace ${workspaceId} is no longer open`);
+				throw new Error(`ワークスペース ${workspaceId} はもう開いていません`);
 			const wiring = this.terminalsWiring;
-			if (!wiring) throw new Error("DevHub's terminals are not running yet.");
+			if (!wiring)
+				throw new Error(
+					"DevHub のターミナルはまだ動いていません。少ししてからやり直してください。",
+				);
 			return wiring.runtimes.for(runtimeById(runtimeIdFor(workspace.location)));
 		};
 		const store = jsonFile<OwnersFile>(
 			join(dirname(this.stateStore.path), "pane-owners.json"),
 			NO_OWNERS,
 			decodeOwnersFile,
-			"every pane counts as the person's",
+			"どのペインもマスターのものとして扱います",
 			(sentence) => {
 				this.report(
 					this.noticeOf(
@@ -4832,7 +5015,7 @@ export class AppController {
 				}),
 			ask: (question) => {
 				const modals = shellWindowIfCreated()?.modals;
-				if (modals === undefined) throw new Error("no window to ask in");
+				if (modals === undefined) throw new Error("聞くウィンドウがありません");
 				let request = {
 					title: question.title,
 					question: question.question,
@@ -4953,7 +5136,7 @@ export class AppController {
 
 	private workspaceOfAgent(agentId: AgentId): WorkspaceId {
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
-		if (!workspace) throw new Error(`there is no Agent ${agentId}`);
+		if (!workspace) throw new Error(`エージェント ${agentId} はいません`);
 		return workspace.id;
 	}
 
@@ -5093,7 +5276,7 @@ export class AppController {
 		const page = extension?.manifest.page;
 		if (page === undefined) {
 			throw new Error(
-				`${repository} has no page to show (not installed, off, or it has none)`,
+				`${repository} には表示するページがありません (入っていないか、オフか、ページがありません)`,
 			);
 		}
 		await this.pageInPane(workspaceId, "page", repository, true);
@@ -5106,7 +5289,9 @@ export class AppController {
 	 */
 	private editorHost(): EditorHost {
 		if (this.editors === undefined)
-			throw new Error("DevHub's Editor host is not running yet.");
+			throw new Error(
+				"DevHub のエディタのホストはまだ動いていません。少ししてからやり直してください。",
+			);
 		return this.editors;
 	}
 
@@ -5250,7 +5435,7 @@ export class AppController {
 			(target.workspaceId !== undefined || asker !== undefined) &&
 			workspace === undefined
 		)
-			throw new Error("The Workspace this file belongs to is no longer open.");
+			throw new Error("このファイルのワークスペースはもう開いていません。");
 		const workspaceId =
 			workspace?.id ??
 			model.orchestratorWorkspaceId ??
@@ -5276,7 +5461,9 @@ export class AppController {
 				openInBuiltin: async (url, root) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
-						throw new Error("DevHub's browser is not ready yet.");
+						throw new Error(
+							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+						);
 					await this.showWorkspacePage(workspaceId, "browser", {
 						focus: true,
 						...(asker === undefined ? {} : { asker }),
@@ -5369,7 +5556,9 @@ export class AppController {
 		if (page === "browser") {
 			const browsers = this.browsers;
 			if (browsers === undefined)
-				throw new Error("DevHub's browser is not running yet.");
+				throw new Error(
+					"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+				);
 			const tab =
 				browsers.frontTab(workspaceId) ?? (await browsers.newTab(workspaceId));
 			await this.pageInPane(workspaceId, "browser", String(tab), options.focus);
@@ -5721,12 +5910,15 @@ export class AppController {
 	private async runCommandLineFrom(line: string): Promise<LineAnswer | null> {
 		const host = this.chordHost;
 		if (host === undefined)
-			return { kind: "refused", why: "the keyboard's host is not ready" };
+			return {
+				kind: "refused",
+				why: "キーボードのホストはまだ動いていません。少ししてからやり直してください。",
+			};
 		const now = await this.commandLineNow();
 		if (now === undefined)
 			return {
 				kind: "refused",
-				why: "DevHub has nothing in view to run it on",
+				why: "実行する対象が画面にありません",
 			};
 		return this.runCommandLineText(host, now, line) ?? null;
 	}
@@ -5939,7 +6131,10 @@ export class AppController {
 	 */
 	async preflightTerminalSocket(name: string): Promise<TerminalPreflight> {
 		const wiring = this.terminalsWiring;
-		if (!wiring) throw new Error("the terminal runtime is not running");
+		if (!wiring)
+			throw new Error(
+				"ターミナルのランタイムはまだ動いていません。少ししてからやり直してください。",
+			);
 		return (await wiring.local()).preflight(socketName(name));
 	}
 
@@ -6035,7 +6230,10 @@ export class AppController {
 
 	async changeTerminalSocket(name: string): Promise<void> {
 		const wiring = this.terminalsWiring;
-		if (!wiring) throw new Error("the terminal runtime is not running");
+		if (!wiring)
+			throw new Error(
+				"ターミナルのランタイムはまだ動いていません。少ししてからやり直してください。",
+			);
 		await changeSocket(
 			{
 				current: this.state.tmux.effective_socket_name,
@@ -6067,7 +6265,7 @@ export class AppController {
 		if (focused) this.repositoryStatus.focused();
 		// Dispatched rather than awaited: nothing about a focus change has an
 		// effect to wait for, and this is called from a window event that has
-		// nowhere to put a rejected promise. A throw here is a bug in the model
+		// nowhere to put a rejected promise. A throw here is a trouble in the model
 		// and belongs on the console with its stack, not swallowed.
 		this.coordinator.dispatchUser({
 			intentId: parseIntentId(randomUUID()),
@@ -6472,9 +6670,6 @@ export class AppController {
 			type: "create_agent",
 			workspaceId,
 			profileId: agentProfileId(request.profileId),
-			...(request.presentation === undefined
-				? {}
-				: { agentPresentation: agentPresentation(request.presentation) }),
 			resume: sessionId(request.session),
 			...(focus === undefined ? {} : { focus }),
 			...(model === undefined ? {} : { model }),
@@ -6583,9 +6778,12 @@ export class AppController {
 		agentId: string,
 	): Promise<EndedConversationWire> {
 		const found = this.requireOrchestrator().resumeTarget(agentId);
-		if (found === undefined) throw new Error(`no task's agent is ${agentId}`);
+		if (found === undefined)
+			throw new Error(`${agentId} はどのタスクのエージェントでもありません`);
 		if (found.live !== undefined)
-			throw new Error(`${found.agent.name} is running: its page draws it`);
+			throw new Error(
+				`${found.agent.name} は動いています。そのページで見てください`,
+			);
 		const { agent } = found;
 		const session = agent.sessions.at(-1);
 		if (session === undefined)
@@ -6600,7 +6798,7 @@ export class AppController {
 			};
 		if (agent.profileId === undefined || agent.folder === undefined)
 			throw new Error(
-				`${agent.name} keeps no profile or folder to read its session by`,
+				`${agent.name} にはセッションを読むためのプロファイルもフォルダも残っていません`,
 			);
 		const place = tellPlace(agent.folder, agent.machine ?? "local");
 		const { runtime, profile } = await this.sessionsProfile(
@@ -6758,7 +6956,7 @@ export class AppController {
 		const agent = this.coordinator.model.agent(agentId);
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (agent === undefined || workspace === undefined || !session.worktree) {
-			throw new Error(`there is no running Agent ${agentId}`);
+			throw new Error(`動いているエージェント ${agentId} はいません`);
 		}
 		await this.resumeElsewhereAnswered({
 			place: workspacePlaceOf(workspace),
@@ -6766,7 +6964,6 @@ export class AppController {
 			session: session.id,
 			worktree: session.worktree,
 			...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-			presentation: agent.presentation,
 		});
 	}
 
@@ -6932,7 +7129,7 @@ export class AppController {
 					? wiring.conversations.session(agentId)
 					: wiring.terminalSession(agentId),
 				SESSION_AT_CLOSE_TIMEOUT_MS,
-				"the session could not be told in time",
+				"セッションに時間内に伝えられませんでした",
 			);
 			return session === undefined ? undefined : sessionId(session);
 		} catch (error: unknown) {
@@ -7097,7 +7294,7 @@ export class AppController {
 		const userData = this.userDataPath;
 		if (userData === undefined) {
 			throw new Error(
-				"Reopen in Container was asked for before the runtimes started",
+				"Reopen in Container を頼まれましたが、ランタイムはまだ動いていません。少ししてからやり直してください。",
 			);
 		}
 		const condition = `devcontainer-build:${workspace.id}`;
@@ -7326,7 +7523,7 @@ export class AppController {
 		const workspace = this.containerWorkspace(workspaceId);
 		if (workspace?.container === undefined) {
 			throw new Error(
-				"this Workspace has no container (DevHub: Attach Container…)",
+				"このワークスペースにはコンテナがありません (DevHub: Attach Container…)",
 			);
 		}
 		const { location } = workspace;
@@ -7380,9 +7577,26 @@ export class AppController {
 		const model = this.coordinator.model;
 		const id = model.agentBeside(parseWorkspaceId(workspaceId));
 		const agent = id === undefined ? undefined : model.agent(id);
-		return agent === undefined
-			? undefined
-			: { id: agent.id, name: agent.displayName };
+		if (agent === undefined) return undefined;
+		// A task's agent: what is sent to it goes to the task's primary
+		// (`sendToAgent`), so the page names the primary — its open agent
+		// when it runs here, else its name on this agent's handle.
+		const recipient = this.orchestrator?.extensionRecipient(agent.id);
+		if (recipient === undefined)
+			return { id: agent.id, name: agent.displayName };
+		const primary =
+			recipient.id === undefined
+				? undefined
+				: model.agent(parseAgentId(recipient.id));
+		if (
+			primary !== undefined &&
+			model.workspaceForAgent(primary.id)?.id === parseWorkspaceId(workspaceId)
+		)
+			return { id: primary.id, name: primary.displayName };
+		return {
+			id: agent.id,
+			name: recipient.name ?? "リーダー (主担当なし)",
+		};
 	}
 
 	/**
@@ -7426,9 +7640,11 @@ export class AppController {
 			parseWorkspaceId(workspaceId),
 		);
 		if (workspace === undefined)
-			throw new Error(`the workspace ${workspaceId} is no longer open`);
+			throw new Error(`ワークスペース ${workspaceId} はもう開いていません`);
 		if (this.terminalsWiring === undefined)
-			throw new Error("DevHub's terminal is not running yet");
+			throw new Error(
+				"DevHub のターミナルはまだ動いていません。少ししてからやり直してください。",
+			);
 		const { location } = workspace;
 		const name = options.title ?? argv[0] ?? "extension";
 		const toolchain = await toolchainFor(workspace);
@@ -7906,7 +8122,7 @@ export class AppController {
 			task === undefined ? undefined : memberContext(task),
 		);
 		if (created === undefined) {
-			throw new Error("DevHub did not start the Agent.");
+			throw new Error("DevHub はエージェントを始めませんでした。");
 		}
 		if (agent.named === true) {
 			await this.dispatchAwaiting({
@@ -8370,7 +8586,7 @@ export class AppController {
 		const usage = this.tokenUsage;
 		if (usage === undefined)
 			return Promise.reject(
-				new Error("token usage is read once DevHub has started"),
+				new Error("トークン使用量は DevHub が起動してから読みます"),
 			);
 		return usage.report(query, options);
 	}
@@ -8463,7 +8679,9 @@ export class AppController {
 				transcript: async (agentId) => {
 					const wiring = this.agentWiring;
 					if (wiring === undefined)
-						throw new Error("DevHub's agents are not running");
+						throw new Error(
+							"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+						);
 					return (
 						await (
 							await wiring.conversations.of(parseAgentId(agentId))
@@ -8548,7 +8766,7 @@ export class AppController {
 			workspaceId === undefined ? undefined : model.workspace(workspaceId);
 		if (workspace === undefined)
 			throw new Error(
-				`the orchestrator's Workspace is not open: a ${step} session runs there`,
+				`リーダーのワークスペースが開いていません。${step} のセッションはそこで動きます`,
 			);
 		return startOwnSession({
 			create: async () => {
@@ -8564,7 +8782,7 @@ export class AppController {
 					.flatMap((one) => one.agents)
 					.find((agent) => !before.has(agent.id));
 				if (created === undefined)
-					throw new Error(`DevHub did not start the ${step} session`);
+					throw new Error(`DevHub は ${step} のセッションを始めませんでした`);
 				return String(created.id);
 			},
 			mark: (id) => this.markOwnSession(id, step),
@@ -8587,7 +8805,9 @@ export class AppController {
 					agents()?.queueInjection(id, prompt, "orchestrator", false) ===
 					undefined
 				)
-					throw new Error("DevHub's agents are not running");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 			},
 			close: (id) => {
 				this.closeOwnSession(id);
@@ -9206,7 +9426,7 @@ export class AppController {
 		const config = this.config;
 		return agentProfilesWire(
 			(all ? config.agentProfiles : offeredProfiles(config.agentProfiles)).map(
-				(profile) => toDomainProfile(profile, config.agents),
+				(profile) => toDomainProfile(profile),
 			),
 			this.profileSequence,
 		);
@@ -9524,7 +9744,7 @@ export class AppController {
 		unreachable: (machine, failure) => {
 			this.machineConditions.pressFailed(
 				machine,
-				`DevHub is not getting an answer from ${machine}. ` +
+				`${machine} から DevHub に返事がありません。` +
 					namedFailure(failure, "再サインイン").wire.summary,
 			);
 		},
@@ -9935,14 +10155,18 @@ export class AppController {
 
 	private extensionService(): ExtensionService {
 		if (this.extensionServiceValue === undefined) {
-			throw new Error("extensions are not loaded yet");
+			throw new Error(
+				"拡張はまだ動いていません。少ししてからやり直してください。",
+			);
 		}
 		return this.extensionServiceValue;
 	}
 
 	private runningExtensions(): RunningExtensions {
 		if (this.#running === undefined) {
-			throw new Error("extensions are not loaded yet");
+			throw new Error(
+				"拡張はまだ動いていません。少ししてからやり直してください。",
+			);
 		}
 		return this.#running;
 	}
@@ -10977,6 +11201,10 @@ export class AppController {
 				);
 				return;
 			case "restart_agent":
+				// The profile chosen now is the account it runs on: an account
+				// it was moved to under the old profile is not carried over.
+				if (effect.switchesProfile === true)
+					this.claudeAccounts?.forget(effect.agentId);
 				await this.restartAgent(effect.token, effect.agentId);
 				return;
 			case "reconcile_agent":
@@ -11001,7 +11229,7 @@ export class AppController {
 	 * What to tell the person about a save that did not happen.
 	 *
 	 * The store's own failures already name the file and the reason; anything
-	 * else is a bug in the projection, and saying which file it was going to
+	 * else is a trouble in the projection, and saying which file it was going to
 	 * and what threw is still more than the reader had before.
 	 */
 	private persistenceReason(error: unknown): string {
@@ -11135,7 +11363,7 @@ export class AppController {
 			this.failOperation(token, {
 				subject: "app",
 				code: "workspace_unavailable",
-				detail: `${path}${whereRequested(requested)} をワークスペースとして開けませんでした: ${failureText(error)}`,
+				detail: `${whereRequested(requested)}${path} をワークスペースとして開けませんでした: ${failureText(error)}`,
 			});
 		}
 	}
@@ -11301,12 +11529,8 @@ export class AppController {
 		action: ConfiguredAgentAction,
 		values: Readonly<Record<string, string>>,
 		review: boolean = action.confirm_before_send,
-		/** Said after the action's words, in the same message (`IssueAssignRequest.appendix`). */
-		appendix?: string,
 	): void {
-		const rendered = renderAgentAction(action, values, kind);
-		const text =
-			appendix === undefined ? rendered : `${rendered}\n\n${appendix}`;
+		const text = renderAgentAction(action, values, kind);
 		const injectionId = agents()?.queueInjection(
 			agentId,
 			text,
@@ -11379,7 +11603,6 @@ export class AppController {
 			action,
 			values,
 			issuePromptReview(action, how),
-			how.appendix,
 		);
 	}
 
@@ -11546,7 +11769,7 @@ export class AppController {
 		if (race.kind === "held") {
 			return {
 				kind: "resolved",
-				profile: toDomainProfile(asked, this.config.agents, chosenModel),
+				profile: toDomainProfile(asked, chosenModel),
 			};
 		}
 		const resolved = race.value;
@@ -11559,11 +11782,7 @@ export class AppController {
 		}
 		return {
 			kind: "resolved",
-			profile: toDomainProfile(
-				resolved.profile,
-				this.config.agents,
-				chosenModel,
-			),
+			profile: toDomainProfile(resolved.profile, chosenModel),
 		};
 	}
 
@@ -11787,7 +12006,7 @@ export class AppController {
 	 * Start a GUI Agent's CLI again on its session: done once the new CLI is
 	 * ready. The conversation's refusal or failure, and a host that could not
 	 * start it again, are the person's news, drawn once here and answered to
-	 * whoever asked; anything else is DevHub's own bug and goes to the root.
+	 * whoever asked; anything else is DevHub's own trouble and goes to the root.
 	 */
 	private async restartAgent(
 		token: OperationToken,
@@ -11882,7 +12101,7 @@ export class AppController {
 			// dispatched before `wireAgents` had run said "DevHub is not getting an
 			// answer from local" about a tmux that was answering perfectly — and
 			// said it again on every round. DevHub's own adapter not being there
-			// is DevHub's bug, and a bug is not a notice. See `invariant.ts`, and
+			// is DevHub's bug, and a trouble is not a notice. See `invariant.ts`, and
 			// `startLoops`: the loops that ask for rounds are made from the
 			// wiring, so none exists before it.
 			throw new InvariantViolation(
@@ -12046,7 +12265,7 @@ export class AppController {
 			// step that never answered both land here as a close that failed at a
 			// named step, because the alternative — a row that greys out,
 			// breathes, refuses every operation and never stops, with nothing on
-			// screen saying why — is the bug this exists to prevent.
+			// screen saying why — is the trouble this exists to prevent.
 			// What the tool said, and only what the tool said. `NamedFailure` is
 			// how git's last stderr line, the errno sentences and a machine's
 			// refusals reach here, and passing its words through is the
@@ -12461,7 +12680,6 @@ export class AppController {
 			type: "create_agent",
 			workspaceId: this.openedWorkspaceId(location),
 			profileId: agentProfileId(withAgent.profileId),
-			agentPresentation: agentPresentation(withAgent.presentation),
 			// The person answered "which profile", not "where to put it". The
 			// Agent gets the plain arrangement, the same one `devhub --agent`
 			// gets, and the modifier they used to get here has already been spent
@@ -12680,7 +12898,9 @@ export class AppController {
 	devhubLinkText(text: string, markdown: boolean): string {
 		const parsed = parseDevhubLink(text);
 		if (!parsed.ok)
-			throw new Error(`${text} is not a devhub: link: ${parsed.problem}`);
+			throw new Error(
+				`${text} は devhub: リンクとして読めません: ${parsed.problem}`,
+			);
 		const found = resolveDevhubLink(parsed.link, this.devhubLinkPlaces());
 		const link = found.found ? linkToTarget(found.target) : parsed.link;
 		return markdown
@@ -12770,7 +12990,7 @@ export class AppController {
 				: undefined;
 		throw linkUnavailable(
 			closed !== undefined
-				? `${formatDevhubLink(link)}: ${closedLine(closed)} — 閉じたものは読むだけ (${closedReading(closed)})`
+				? `${formatDevhubLink(link)}: ${closedLine(closed)} — 閉じたものは読むだけです`
 				: `${formatDevhubLink(link)}: ${LINK_NOT_FOUND[link.kind]}`,
 		);
 	}
@@ -12874,11 +13094,11 @@ export class AppController {
 		if (over !== undefined)
 			return {
 				message:
-					"An empty editor is open over this terminal; closing it shows the terminal again.",
+					"空のエディタをこのターミナルの上に開きました。閉じるとターミナルに戻ります。",
 				...over,
 			};
 		this.bringToFront();
-		return { message: "DevHub is in front." };
+		return { message: "DevHub を前面に出しました。" };
 	}
 
 	/**
@@ -12942,7 +13162,7 @@ export class AppController {
 		if (target.isDirectory) {
 			if (position) {
 				throw new Error(
-					`${target.path} is a folder, and a line and column belong to a file.`,
+					`${target.path} はフォルダです。行と列はファイルに付けてください。`,
 				);
 			}
 			// A folder has no editor to close, and DevHub has one window rather
@@ -12951,7 +13171,7 @@ export class AppController {
 			// never exist.
 			if (waitMarkerPath) {
 				throw new Error(
-					`${target.path} is a folder, and --wait waits for an editor to be closed.`,
+					`${target.path} はフォルダです。--wait はエディタが閉じるのを待つので、ファイルを渡してください。`,
 				);
 			}
 			await this.openFolder(
@@ -12966,7 +13186,7 @@ export class AppController {
 				),
 			);
 			this.bringToFront();
-			return { message: `${target.path} is open in DevHub.` };
+			return { message: `${target.path} を DevHub で開きました。` };
 		}
 
 		// Typed in one of DevHub's terminals: an Editor window over that
@@ -12986,7 +13206,7 @@ export class AppController {
 		);
 		if (over !== undefined)
 			return {
-				message: `${target.path}${at(position)} is open over this terminal; closing it shows the terminal again.`,
+				message: `${target.path}${at(position)} をこのターミナルの上に開きました。閉じるとターミナルに戻ります。`,
 				...over,
 			};
 
@@ -13007,6 +13227,13 @@ export class AppController {
 				position,
 				waitMarkerPath,
 				before,
+				undefined,
+				// Run by an Agent in its pane: its act, which never takes the
+				// person's keyboard or brings the window forward (#335). A
+				// `--wait` is someone waiting on the person's edit (a commit
+				// message): it is shown as ever.
+				waitMarkerPath === undefined &&
+					askingAgent(request.origin) !== undefined,
 			),
 		};
 	}
@@ -13317,9 +13544,9 @@ export class AppController {
 	/**
 	 * The arguments a session of a `kind` profile starts with: `args` and,
 	 * for Claude and Codex, what they leave out of `[agents.<cli>]`
-	 * (`withCliDefaults`), so every session is on a model and an effort
-	 * DevHub names. A resumed session keeps the model it ran on, so only its
-	 * effort is filled in.
+	 * (`withCliDefaults`), so every session is on a model, an effort and a
+	 * permission mode DevHub names. A resumed session keeps the model it ran
+	 * on, so only its effort and mode are filled in.
 	 */
 	private startArgs(
 		kind: string,
@@ -13330,7 +13557,7 @@ export class AppController {
 		if (!isCliName(kind)) return args;
 		const start = this.config.agents[kind];
 		return withCliDefaults(kind, args, {
-			...(resumes ? { effort: start.effort } : start),
+			...(resumes ? { effort: start.effort, mode: start.mode } : start),
 			...(advisor === undefined ? {} : { advisor }),
 		});
 	}
@@ -13345,7 +13572,7 @@ export class AppController {
 		const configured = this.configuredProfile(agent.profile.id);
 		if (configured === undefined)
 			throw new Error(
-				`the profile ${agent.profile.id} this Agent was started from is no longer in the settings`,
+				`このエージェントを始めたプロファイル ${agent.profile.id} はもう設定にありません`,
 			);
 		return configured.args;
 	}
@@ -13401,7 +13628,7 @@ export class AppController {
 	private async profileToSwitchTo(
 		agentId: string,
 		profileId: string,
-	): Promise<AgentProfile> {
+	): Promise<{ readonly profile: AgentProfile } & TellSwitchedProfile> {
 		const agent = this.cliAgent(agentId);
 		if (agent.profile.id === ORCHESTRATOR_LAUNCH_ID)
 			throw namedFailureAt(
@@ -13445,14 +13672,22 @@ export class AppController {
 					: await wiring
 							.terminalSession(agent.id)
 							.catch(() => this.recordedSessionOf(agent.id));
+		// The new profile's model, never the one the session ran on: a
+		// resumed Claude session keeps its transcript's model unless
+		// `--model` names one, so the profile's own (else `[agents.claude]`'s)
+		// is named. A model chosen for the Agent before (`--model`) was a
+		// choice over the old profile's and is not carried over.
+		const model = switchedModel(
+			configured.kind,
+			configured.args,
+			this.config.agents.claude.model,
+		);
 		const resolved = await this.profileOn(
 			workspace.location,
 			profileId,
 			[],
 			session,
-			agent.profile.chosenModel === undefined
-				? undefined
-				: { name: agent.profile.chosenModel, chosen: true },
+			model === undefined ? undefined : { name: model, chosen: false },
 		);
 		if (resolved.kind === "failed")
 			throw namedFailureAt(resolved.code, resolved.detail);
@@ -13472,7 +13707,24 @@ export class AppController {
 					`「${configured.display_name}」の ${configured.kind} はセッションを別の場所に保存していて、「${agent.displayName}」の会話がそこにないため切り替えられません。そのプロファイルで始めるには新しいエージェントを始めてください。`,
 				);
 		}
-		return resolved.profile;
+		const dropped = agent.profile.chosenModel;
+		return {
+			profile: resolved.profile,
+			conversation:
+				// Opened again by the ACP handshake (`session/resume`), where
+				// the CLI offers it: the conversation says when it does not.
+				agent.presentation === "gui" &&
+				agent.profile.kind !== "claude" &&
+				agent.profile.kind !== "codex"
+					? "acp"
+					: !isFollowedKind(agent.profile.kind)
+						? "unfollowed"
+						: session === undefined
+							? "none"
+							: "carried",
+			...(model === undefined ? {} : { model }),
+			...(dropped === undefined || dropped === model ? {} : { dropped }),
+		};
 	}
 
 	/**
@@ -13484,7 +13736,7 @@ export class AppController {
 		agentId: string,
 		profileId: string,
 	): Promise<void> {
-		const profile = await this.profileToSwitchTo(agentId, profileId);
+		const { profile } = await this.profileToSwitchTo(agentId, profileId);
 		this.raiseCloseConfirmation(
 			this.outcomeOf(
 				await this.dispatchSettled({
@@ -13510,7 +13762,7 @@ export class AppController {
 	): Promise<void> {
 		if (presentation === "tui" && this.apiFallback?.onApi(agentId) === true)
 			throw new Error(
-				"This Agent runs on the API key (its Agent SDK backend), and Claude Code's terminal runs on the subscription, which is out: it can continue in the terminal once it is back on the subscription.",
+				"このエージェントは API キー (Agent SDK のバックエンド) で動いていますが、Claude Code のターミナルはサブスクリプションで動き、いまは使い切っています。サブスクリプションが戻ればターミナルで続けられます。",
 			);
 		this.raiseCloseConfirmation(
 			this.outcomeOf(
@@ -13572,17 +13824,21 @@ export class AppController {
 		waitMarkerPath: string | undefined,
 		before: NavigationSelection,
 		reason?: "explicit",
+		byAgent = false,
 	): Promise<string> {
+		const focus = !byAgent;
 		if (destination.kind === "scratch") {
 			const scratch = this.scratchWorkspace();
 			await this.showWorkspacePage(scratch.id, "editor", {
-				focus: true,
+				focus,
 				...(reason === undefined ? {} : { reason }),
 			});
-			this.handToEditor(scratch, target, position, waitMarkerPath);
+			this.handToEditor(scratch, target, position, waitMarkerPath, {
+				focus,
+			});
 			this.rememberWaitReturn(waitMarkerPath, before);
-			this.bringToFront();
-			return `${target.path}${at(position)} is open in Scratch (${scratch.root}), in its Editor: ${because(destination.reason)}`;
+			if (focus) this.bringToFront();
+			return `${target.path}${at(position)} を Scratch (${scratch.root}) のエディタで開きました: ${because(destination.reason)}`;
 		}
 
 		const root = destination.workspace.root;
@@ -13603,13 +13859,15 @@ export class AppController {
 				? this.runningAgent(destination.agentId)
 				: undefined;
 		await this.showWorkspacePage(workspace.id, "editor", {
-			focus: true,
+			focus,
 			...(besideAgent === undefined ? {} : { asker: besideAgent.id }),
 			...(reason === undefined ? {} : { reason }),
 		});
-		this.handToEditor(workspace, target, position, waitMarkerPath);
+		this.handToEditor(workspace, target, position, waitMarkerPath, {
+			focus,
+		});
 		this.rememberWaitReturn(waitMarkerPath, before);
-		this.bringToFront();
+		if (focus) this.bringToFront();
 		// The Orchestrator row's Workspace shows its Editor in the board's
 		// Editor tab (`showWorkspacePage`), which is where `devhub <file>` in
 		// its folder — from the Terminal tab's shell, the orchestrator, a link
@@ -13619,11 +13877,11 @@ export class AppController {
 			besideAgent === undefined &&
 			workspace.id === this.coordinator.model.orchestratorWorkspaceId
 		)
-			return `${target.path}${at(position)} is open in the Orchestrator's Editor tab (${root}): ${because(destination.reason)}`;
+			return `${target.path}${at(position)} を Orchestrator のエディタのタブ (${root}) で開きました: ${because(destination.reason)}`;
 		// Named rather than left implicit: the page shown for it is a change
 		// to the person's window, and the terminal that caused it is the one
 		// place they will see why it happened.
-		return `${target.path}${at(position)} is open in the workspace at ${root}, in its Editor: ${because(destination.reason)}`;
+		return `${target.path}${at(position)} を ${root} のワークスペースのエディタで開きました: ${because(destination.reason)}`;
 	}
 
 	/**
@@ -13641,7 +13899,7 @@ export class AppController {
 	): Promise<void> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
 		if (workspace === undefined)
-			throw new Error("the workspace that holds this file is no longer open");
+			throw new Error("このファイルのワークスペースはもう開いていません");
 		const machine = runtimeIdFor(workspace.location);
 		const target = await this.checkLinked(machine, path);
 		if (!target.exists)
@@ -13654,7 +13912,9 @@ export class AppController {
 			);
 		if (reveal)
 			await this.showWorkspacePage(workspaceId, "editor", { focus: true });
-		this.handToEditor(workspace, target, at, undefined, split);
+		this.handToEditor(workspace, target, at, undefined, {
+			...(split === undefined ? {} : { split }),
+		});
 	}
 
 	/**
@@ -13667,10 +13927,18 @@ export class AppController {
 		target: ResolvedPath,
 		position: FileSelection | undefined,
 		waitMarkerPath: string | undefined,
-		split?: "horizontal" | "vertical" | "tab",
+		how: {
+			readonly split?: "horizontal" | "vertical" | "tab";
+			/** False: an Agent's open, which leaves the person's keys where they are. */
+			readonly focus?: boolean;
+		} = {},
 	): void {
+		const { split } = how;
 		const editors = this.editors;
-		if (!editors) throw new Error("DevHub's Editor is not running yet.");
+		if (!editors)
+			throw new Error(
+				"DevHub のエディタはまだ動いていません。少ししてからやり直してください。",
+			);
 		editors.open(
 			workspace.id,
 			{
@@ -13680,6 +13948,7 @@ export class AppController {
 					? {}
 					: { line: position.line, column: position.column }),
 				wait: waitMarkerPath !== undefined,
+				...(how.focus === false ? { focus: false as const } : {}),
 			},
 			waitMarkerPath,
 		);
@@ -13724,16 +13993,16 @@ export class AppController {
 			this.coordinator.model.selection,
 		);
 		if (back === undefined) {
-			return "The wait is over; DevHub stayed where it was.";
+			return "待ちが終わりました。DevHub はそのままです。";
 		}
 		if (!this.contextStillExists(back)) {
-			return "The wait is over; what was selected before it is gone.";
+			return "待ちが終わりました。前に選んでいたものはもうありません。";
 		}
 		await this.dispatchAwaiting({
 			type: "select_context",
 			context: back.context,
 		});
-		return "The wait is over; DevHub is back where it was.";
+		return "待ちが終わりました。DevHub は元の場所に戻りました。";
 	}
 
 	private contextStillExists(selection: NavigationSelection): boolean {
@@ -13783,13 +14052,13 @@ export class AppController {
 	private async clipboardText(remote: boolean): Promise<string> {
 		if (remote && !this.config.terminal.remoteClipboardRead) {
 			throw new Error(
-				"reading this Mac's clipboard from a host is off ([terminal] remote_clipboard_read = false)",
+				"ホストからこの Mac のクリップボードを読むのはオフです ([terminal] remote_clipboard_read = false)",
 			);
 		}
 		const text = await electron.clipboard.readText();
 		if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_BYTES) {
 			throw new Error(
-				"this Mac's clipboard is over 16 MiB, so it was not pasted",
+				"この Mac のクリップボードが 16 MiB を超えているので、貼り付けていません",
 			);
 		}
 		return text;
@@ -13811,7 +14080,8 @@ export class AppController {
 		return Promise.resolve(
 			[
 				`DevHub ${version ?? electron.app.getVersion()}`,
-				commit ?? "no commit: this DevHub was built from a source checkout",
+				commit ??
+					"コミットなし: この DevHub はソースのチェックアウトからビルドしました",
 			].join("\n"),
 		);
 	}
@@ -13901,7 +14171,7 @@ export class AppController {
 		if (!configured.some((profile) => profile.id === profileId)) {
 			const known = configured.map((profile) => profile.id).join(", ");
 			throw new Error(
-				`there is no agent profile called '${profileId}'. Configured profiles: ${known.length > 0 ? known : "none"}.`,
+				`'${profileId}' というエージェントのプロファイルはありません。設定にあるプロファイル: ${known.length > 0 ? known : "なし"}。`,
 			);
 		}
 		const here = await canonicalise(localRuntime(), cwd);
@@ -13911,7 +14181,7 @@ export class AppController {
 		const root = workspaceRootFor(here.path, this.workspaceRoots("local"));
 		if (root === undefined) {
 			throw new Error(
-				`${here.path} is not inside any open DevHub workspace, and an agent needs one — open the folder first with 'devhub <folder>'.`,
+				`${here.path} は開いている DevHub のワークスペースの中にありません。エージェントにはワークスペースが要るので、先に 'devhub <folder>' でフォルダを開いてください。`,
 			);
 		}
 		const workspace = this.workspaceAt(root, "local");
@@ -13932,7 +14202,7 @@ export class AppController {
 			context.kind === "agent"
 				? workspace.agents.find((candidate) => candidate.id === context.agentId)
 				: undefined;
-		return `${agent?.displayName ?? "The agent"} is running in the workspace at ${root}.`;
+		return `${agent?.displayName ?? "エージェント"} が ${root} のワークスペースで動いています。`;
 	}
 
 	/**
@@ -14009,7 +14279,9 @@ export class AppController {
 				transcript: async (agentId) => {
 					const wiring = this.agentWiring;
 					if (wiring === undefined)
-						throw new Error("DevHub's agents are not running");
+						throw new Error(
+							"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+						);
 					return (
 						await (
 							await wiring.conversations.of(parseAgentId(agentId))
@@ -14028,7 +14300,9 @@ export class AppController {
 						delivered,
 					);
 					if (id === undefined)
-						throw new Error("DevHub's agents are not running yet");
+						throw new Error(
+							"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+						);
 					return id;
 				},
 				withdraw: (agentId, injectionId) => {
@@ -14094,7 +14368,9 @@ export class AppController {
 	): Promise<void> {
 		const groups = this.groups;
 		if (groups === undefined)
-			throw new Error("the group chats are not loaded yet");
+			throw new Error(
+				"グループチャットはまだ動いていません。少ししてからやり直してください。",
+			);
 		switch (action.kind) {
 			case "send":
 				groups.send(workspaceId, action.text);
@@ -14255,7 +14531,7 @@ export class AppController {
 		agentIds: readonly string[],
 		discard: boolean,
 	): Promise<readonly string[]> {
-		const { live, worktrees } = this.taskWorktrees(agentIds);
+		const { live, worktrees, kept } = this.taskWorktrees(agentIds);
 		// 1. Nothing is stopped while a worktree holds work, unless it is
 		// discarded: each read from git now (`checkTaskWorktrees`), and the
 		// close removes it by that reading.
@@ -14277,6 +14553,8 @@ export class AppController {
 		}
 		// 3. Its worktrees removed, their Workspaces closed.
 		for (const workspace of worktrees.values()) {
+			// Its agents as they are before the close stops them.
+			const inside = workspace.agents.map((one) => one.id);
 			const closed = await this.closeWorkspaceFromCli(
 				workspace.id,
 				{
@@ -14293,8 +14571,13 @@ export class AppController {
 				throw new Error(
 					`${workspace.root} を閉じられなかった: ${closed.questions.map((one) => one.why).join("; ")}${steps.length === 0 ? "" : ` (済み: ${steps.join("、")})`}`,
 				);
-			steps.push(`worktree ${workspace.root} を削除し、ワークスペースを閉じた`);
+			steps.push(
+				`worktree ${workspace.root} を削除し、ワークスペースを閉じた${inside.length === 0 ? "" : ` (中のエージェント ${inside.join(", ")} も止めた)`}`,
+			);
 		}
+		// 4. What it left: said, never passed over (statiolake/project-items#341).
+		for (const { root, why } of kept.values())
+			steps.push(`ワークスペース ${root} は残した (${why})`);
 		return steps;
 	}
 
@@ -14350,20 +14633,27 @@ export class AppController {
 				: [{ agent, workspace }];
 		});
 		const worktrees = new Map<string, (typeof live)[number]["workspace"]>();
+		// The Workspaces its agents are in that are not removed, and why: said
+		// in the cleanup's steps (statiolake/project-items#341).
+		const kept = new Map<string, { root: string; why: string }>();
 		for (const { workspace } of live) {
 			const repository = this.lastRepositoryStatus.workspaces.find(
 				(entry) => entry.workspaceId === workspace.id,
 			);
-			if (
-				workspace.managed &&
-				workspace.id !== model.scratchWorkspaceId &&
-				workspace.id !== model.orchestratorWorkspaceId &&
-				closingDeletesWorktree(repository, workspace.root) &&
-				workspace.agents.every((one) => ours.has(one.id))
-			)
-				worktrees.set(workspace.id, workspace);
+			const why = !workspace.managed
+				? "マスターのワークスペース"
+				: workspace.id === model.scratchWorkspaceId ||
+					  workspace.id === model.orchestratorWorkspaceId
+					? "DevHub のワークスペース"
+					: !closingDeletesWorktree(repository, workspace.root)
+						? "worktree ではない"
+						: !workspace.agents.every((one) => ours.has(one.id))
+							? "ほかのエージェントもいる"
+							: undefined;
+			if (why === undefined) worktrees.set(workspace.id, workspace);
+			else kept.set(workspace.id, { root: workspace.root, why });
 		}
-		return { live, worktrees };
+		return { live, worktrees, kept };
 	}
 
 	/** The managed Workspaces nothing about is open (`laneOf`'s `closed`). */
@@ -14626,16 +14916,13 @@ export class AppController {
 					: { model: { name: start.model, chosen: true } }),
 				...(start.name === undefined ? {} : { name: start.name }),
 				...(start.resume === undefined ? {} : { resume: start.resume }),
-				...(start.presentation === undefined
-					? {}
-					: { agentPresentation: agentPresentation(start.presentation) }),
 				...(placed ? { placed: true as const } : {}),
 			});
 			const created = this.coordinator.model.workspaces
 				.flatMap((workspace) => workspace.agents)
 				.find((agent) => !before.has(agent.id))?.id;
 			if (created === undefined)
-				throw new Error("DevHub did not start the agent.");
+				throw new Error("DevHub はエージェントを始めませんでした。");
 			return created;
 		}, context);
 	}
@@ -14669,7 +14956,9 @@ export class AppController {
 		const wiring = this.agentWiring;
 		const agent = this.cliAgent(agentId);
 		if (wiring === undefined)
-			throw new Error("DevHub's agents are not running yet");
+			throw new Error(
+				"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+			);
 		if (agent.presentation === "gui") {
 			const { transcript } = await (
 				await wiring.conversations.of(agent.id)
@@ -14677,7 +14966,7 @@ export class AppController {
 			const session = transcript.session.sessionId;
 			// A launch: the CLI names its session once it is sent something.
 			if (session === undefined)
-				throw new NoRouterSession("the orchestrator has no session yet");
+				throw new NoRouterSession("リーダーにはまだセッションがありません");
 			return session;
 		}
 		return wiring.terminalSession(agent.id);
@@ -14690,12 +14979,13 @@ export class AppController {
 		return {
 			problem: (agentId) => {
 				const agent = this.coordinator.model.agent(parseAgentId(agentId));
-				if (agent === undefined) return "the orchestrator agent is not open";
+				if (agent === undefined)
+					return "リーダーのエージェントが開いていません";
 				if (agent.profile.kind !== "claude")
-					return `a ${agent.profile.kind} orchestrator has no session DevHub can fork (only Claude's --fork-session)`;
+					return `${agent.profile.kind} のリーダーには DevHub が fork できるセッションがありません (fork できるのは Claude の --fork-session だけです)`;
 				const workspace = this.coordinator.model.workspaceForAgent(agent.id);
 				if (workspace?.location.kind !== "local")
-					return "the orchestrator does not run on this Mac";
+					return "リーダーはこの Mac で動いていません";
 				return undefined;
 			},
 			start: (request) => {
@@ -14716,7 +15006,9 @@ export class AppController {
 			finished: async (forkId) => {
 				const wiring = this.agentWiring;
 				if (wiring === undefined)
-					throw new Error("DevHub's agents are not running");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 				const { transcript } = await (
 					await wiring.conversations.of(parseAgentId(forkId))
 				).snapshot();
@@ -14728,7 +15020,7 @@ export class AppController {
 					transcript.session.sessionId === source
 				)
 					throw new Error(
-						`the fork ran in the orchestrator's own session ${source}, not a copy of it`,
+						`fork がリーダー自身のセッション ${source} で動きました (その写しではなく)`,
 					);
 				return forkTurnOf(transcript.entries);
 			},
@@ -14765,7 +15057,7 @@ export class AppController {
 		const orchestrator = this.cliAgent(request.orchestratorId);
 		const workspace = this.coordinator.model.workspaceForAgent(orchestrator.id);
 		if (workspace === undefined)
-			throw new Error("the orchestrator's Workspace is not open");
+			throw new Error("リーダーのワークスペースが開いていません");
 		// A purpose's profile brings its own kind, model, effort and env; the
 		// orchestrator's own launch, `[orchestrator] model` / `effort`.
 		// Picked now, at this start: a running handler is never moved.
@@ -14798,7 +15090,7 @@ export class AppController {
 				? orchestrator.profile.id
 				: agentProfileId(picked.id);
 		if (profileId === undefined)
-			throw new Error("the orchestrator was not started from a profile");
+			throw new Error("リーダーはプロファイルから始めていません");
 		// A fork resumes the router's session.
 		const session = gate
 			? undefined
@@ -14814,7 +15106,7 @@ export class AppController {
 			))
 		)
 			throw new NoRouterSession(
-				`Claude has no file for the orchestrator's session ${session}`,
+				`リーダーのセッション ${session} のファイルが Claude にありません`,
 			);
 		// A purpose's profile: its own arguments say its model and effort.
 		// Else `[orchestrator] model` / `effort` (the router's own), else the
@@ -14834,7 +15126,7 @@ export class AppController {
 					);
 		if (session !== undefined && !forksSession(args))
 			throw new Error(
-				"the fork's arguments would resume the orchestrator's own session",
+				"fork の引数がリーダー自身のセッションを再開してしまいます",
 			);
 		const before = this.modelOrLaunchingAgentIds();
 		this.orchestratorForkStarting = {
@@ -14873,7 +15165,7 @@ export class AppController {
 					this.orchestratorForkStarting = undefined;
 				}
 				if (forkId === undefined)
-					throw new Error("DevHub did not start the fork");
+					throw new Error("DevHub は fork を始めませんでした");
 				return forkId;
 			},
 			mark: (forkId) =>
@@ -14902,7 +15194,9 @@ export class AppController {
 						request.pictures,
 					) === undefined
 				)
-					throw new Error("DevHub's agents are not running");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 			},
 			close: (forkId) => {
 				this.closeOwnSession(forkId);
@@ -15000,12 +15294,12 @@ export class AppController {
 		range: unknown,
 	): Promise<void> {
 		if (typeof path !== "string" || !path.startsWith("/"))
-			throw new Error(`${JSON.stringify(path)} is not a file to open`);
+			throw new Error(`${JSON.stringify(path)} は開けるファイルではありません`);
 		const workspace = this.coordinator.model.workspaces.find(
 			(one) => one.id === workspaceId,
 		);
 		if (workspace === undefined)
-			throw new Error("the workspace that holds this file is no longer open");
+			throw new Error("このファイルのワークスペースはもう開いていません");
 		const machine = runtimeIdFor(workspace.location);
 		const target = await this.checkLinked(machine, path);
 		if (!target.exists)
@@ -15091,7 +15385,7 @@ export class AppController {
 		range: unknown,
 	): Promise<void> {
 		if (typeof path !== "string" || !path.startsWith("/"))
-			throw new Error(`${JSON.stringify(path)} is not a file to open`);
+			throw new Error(`${JSON.stringify(path)} は開けるファイルではありません`);
 		const machine = runtimeMachine("local");
 		const target = await this.checkLinked(machine, path);
 		if (!target.exists)
@@ -15111,7 +15405,7 @@ export class AppController {
 			(one) => one.id === workspaceId,
 		);
 		if (workspace === undefined)
-			throw new Error("the orchestrator's folder is no longer open");
+			throw new Error("リーダーのフォルダはもう開いていません");
 		await this.showWorkspacePage(workspaceId, "editor", {
 			focus: true,
 			reason: "explicit",
@@ -15150,13 +15444,13 @@ export class AppController {
 			resolve: (key) => {
 				this.resolve(key);
 			},
-			// A bug report: on the desktop at once, as an escalation shown is;
+			// A trouble: on the desktop at once, as an escalation shown is;
 			// its click opens its task.
-			bugRaised: (report) => {
+			troubleRaised: (report) => {
 				if (!this.notifierSettings().enabled) return;
 				this.showNotification(
 					{
-						title: `DevHub の不具合報告 bug ${String(report.id)}${report.blocking ? " (タスクを止めている)" : ""}`,
+						title: `${troubleMark(report.id)}${report.blocking ? " (タスクを止めている)" : ""}`,
 						body: report.title,
 						sound: this.notifierSettings().sound,
 					},
@@ -15169,9 +15463,6 @@ export class AppController {
 					},
 				);
 			},
-			decisions: DecisionLog.at(join(userDataPath, "devhub"), (line) => {
-				console.log(line);
-			}),
 			// The model's Workspaces, read directly: no snapshot per lookup.
 			workspaceAt: (machine, folder) =>
 				this.coordinator.model.workspaces.find(
@@ -15236,7 +15527,9 @@ export class AppController {
 			retryAgent: async (agentId) => {
 				const wiring = this.agentWiring;
 				if (wiring === undefined)
-					throw new Error("the agents are not running yet");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 				const conversation = await wiring.conversations.of(
 					parseAgentId(agentId),
 				);
@@ -15250,7 +15543,9 @@ export class AppController {
 			// of what they are about (`orchestrator/personPictures.ts`).
 			keepPictures: (subject, prefix, pictures) => {
 				if (this.userDataPath === undefined)
-					throw new Error("DevHub has no folder to keep pictures in yet");
+					throw new Error(
+						"画像を置くフォルダはまだ動いていません。少ししてからやり直してください。",
+					);
 				return keepPictures(
 					pictureFolder(join(this.userDataPath, "devhub"), subject),
 					prefix,
@@ -15364,55 +15659,6 @@ export class AppController {
 				return { cancel: () => clearTimeout(timer) };
 			},
 			log: (line) => console.log(line),
-			// The router (or reviewer) still waiting on its own background work
-			// after DevHub's nudge: each task it lists that can be stopped is,
-			// and its turn (if one runs) interrupted. A refusal is logged.
-			stopBackground: (agentId) => {
-				const wiring = this.agentWiring;
-				if (wiring === undefined) return;
-				void (async () => {
-					const conversation = await wiring.conversations.of(
-						parseAgentId(agentId),
-					);
-					const { transcript } = await conversation.snapshot();
-					for (const task of transcript.backgroundTasks)
-						if (task.stoppable === true)
-							await conversation.command({ kind: "stop-task", task: task.id });
-						else
-							console.warn(
-								`[devhub] agent=${agentId}: background task ${task.id} cannot be stopped: ${task.stoppable.reason}`,
-							);
-					await conversation.command({ kind: "interrupt" });
-				})().catch(
-					this.sayFailure(
-						`${this.agentCalled(agentId)} のバックグラウンド作業を止める処理`,
-					),
-				);
-			},
-			// A member found waiting: its turn interrupted (its running call
-			// with it), then its background tasks stopped.
-			stopWaiting: async (agentId, turn) => {
-				const wiring = this.agentWiring;
-				if (wiring === undefined) return [];
-				const conversation = await wiring.conversations.of(
-					parseAgentId(agentId),
-				);
-				const stopped: string[] = [];
-				if (turn) {
-					await conversation.command({ kind: "interrupt" });
-					stopped.push("実行中の番と呼び出し");
-				}
-				const { transcript } = await conversation.snapshot();
-				for (const task of transcript.backgroundTasks)
-					if (task.stoppable === true) {
-						await conversation.command({ kind: "stop-task", task: task.id });
-						stopped.push(`バックグラウンド「${task.title}」`);
-					} else
-						console.warn(
-							`[devhub] agent=${agentId}: background task ${task.id} cannot be stopped: ${task.stoppable.reason}`,
-						);
-				return stopped;
-			},
 			// The person's instruction for a member at work: its turn
 			// interrupted through its CLI's own interrupt (the Agent SDK's
 			// `interrupt()`, Codex's `turn/interrupt`); the words follow once
@@ -15420,7 +15666,9 @@ export class AppController {
 			interruptTurn: async (agentId) => {
 				const wiring = this.agentWiring;
 				if (wiring === undefined)
-					throw new Error("DevHub's agents are not running yet");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 				const conversation = await wiring.conversations.of(
 					parseAgentId(agentId),
 				);
@@ -15433,7 +15681,7 @@ export class AppController {
 			// (`TellService.runQueued`), as its caller asked it.
 			purposesActive: () => this.purposesActive(),
 			// The `quick_text` steps: which of many open escalations a worded
-			// answer touches, and a master's decision summarised for the log.
+			// answer touches, a task's workflow state, the wait audit.
 			// `quick_text` alone (no fallback).
 			summarize: async (prompt) => {
 				const reply = await this.quickText(prompt);
@@ -15441,6 +15689,12 @@ export class AppController {
 					throw new Error("no usable quick_text profile");
 				return reply;
 			},
+			// A report DevHub raised by itself, read before the person is
+			// alerted (statiolake/project-items#342): the same `quick_text` step.
+			troubleReading: (prompt) => this.quickText(prompt),
+			// The master's answer read for a lesson for the leader's memory
+			// (`model/leaderMemory.ts`): the same `quick_text` step.
+			memoryReading: (prompt) => this.quickText(prompt),
 			changeWorkflowPlacement: (url, project, change) =>
 				this.githubItems.changeWorkflowPlacement(url, project, change),
 			relatedEscalations: async (answer, candidates) => {
@@ -15738,7 +15992,9 @@ export class AppController {
 
 	private requireOrchestrator(): OrchestratorService {
 		if (this.orchestrator === undefined)
-			throw new Error("DevHub has not finished starting.");
+			throw new Error(
+				"DevHub はまだ起動中です。少ししてからやり直してください。",
+			);
 		return this.orchestrator;
 	}
 
@@ -16331,7 +16587,7 @@ export class AppController {
 		const running = service.orchestratorAgentId;
 		if (running !== undefined)
 			throw new Error(
-				`an orchestrator is already running (${running}). Stop it first: devhub --tell orchestrator stop.`,
+				`リーダーはもう動いています (${running})。先に orchestrator stop で止めてください。`,
 			);
 		const root = ensureOrchestratorRoot(request.root, {
 			create: request.createRoot === true,
@@ -16398,23 +16654,6 @@ export class AppController {
 		);
 	}
 
-	/** `devhub --tell`'s words with its session's context's defaults. */
-	tellDefaultsFromCli(
-		argv: readonly string[],
-		origin: string | undefined,
-		context: string | undefined,
-	): readonly string[] {
-		const service = new TellService(
-			this.tellPorts(),
-			undefined,
-			this.tellMemory,
-		);
-		return service.defaults(
-			argv,
-			tellCaller(origin, undefined, undefined, context),
-		);
-	}
-
 	/** Settings ▸ Trust: what is remembered, and revoking it. */
 	trustSettings(): SettingsTrustHost {
 		return {
@@ -16435,7 +16674,9 @@ export class AppController {
 				const runtime = this.trustMachine(machine);
 				const real = await runtime.realpath(path ?? (await runtime.home()));
 				if ((await runtime.stat(real)) !== "directory")
-					throw new Error(`${real}${runtime.where} is not a folder`);
+					throw new Error(
+						`${machinePrefix(runtime.where)}${real} はフォルダではありません`,
+					);
 				const folders = (await runtime.readdir(real))
 					.filter((entry) => entry.directory && !entry.name.startsWith("."))
 					.map((entry) => entry.name)
@@ -16472,7 +16713,7 @@ export class AppController {
 		const found = this.trustMachines().find(([id]) => id === machine);
 		if (found === undefined)
 			throw new Error(
-				`${machine} is not a machine DevHub has open, so nothing on it can be trusted from here`,
+				`${machine} は DevHub が開いているマシンではないので、ここからそこのものを信頼できません`,
 			);
 		return found[1];
 	}
@@ -16500,14 +16741,18 @@ export class AppController {
 			group: {
 				ask: (callerId, handles) => {
 					if (this.groups === undefined)
-						throw new Error("the group chats are not loaded yet");
+						throw new Error(
+							"グループチャットはまだ動いていません。少ししてからやり直してください。",
+						);
 					return this.groups.ask(callerId, handles);
 				},
 				sendRefusal: (callerId, targetId) =>
 					this.groups?.sendRefusal(callerId, targetId),
 				show: (workspaceId) => {
 					if (this.groups === undefined)
-						throw new Error("the group chats are not loaded yet");
+						throw new Error(
+							"グループチャットはまだ動いていません。少ししてからやり直してください。",
+						);
 					return this.groups.wire(workspaceId);
 				},
 			},
@@ -16579,16 +16824,23 @@ export class AppController {
 					const o = orchestrator();
 					return o.taskWire(o.unlinkPull(id, pull));
 				},
-				bindTask: (id, agentIds) => {
+				bindTask: (id, agentIds, role) => {
 					const o = orchestrator();
-					return o.taskWire(o.bindTask(id, agentIds));
+					return o.taskWire(o.bindTask(id, agentIds, role));
+				},
+				succeedTaskAgent: (id, was, agentId) => {
+					const o = orchestrator();
+					return o.taskWire(o.succeedTaskAgent(id, was, agentId));
+				},
+				choosePrimary: (id, agentId) => {
+					const o = orchestrator();
+					return o.taskWire(o.choosePrimary(id, agentId));
 				},
 				unbindTask: (id, agentId) => {
 					const o = orchestrator();
 					return o.taskWire(o.unbindTask(id, agentId));
 				},
 				beginStart: (task) => orchestrator().beginStart(task),
-				decisions: () => orchestrator().decisions,
 				gateMetHow: (id) => orchestrator().gateMetHow(id),
 				closed: (kind, id) => orchestrator().closed(kind, id),
 				stopFork: (key) => orchestrator().stopFork(key),
@@ -16624,7 +16876,12 @@ export class AppController {
 									? {}
 									: { unconfirmed: done.unconfirmed }),
 							}
-						: { escalation: escalationWire(done.escalation) };
+						: "already" in done
+							? { already: done.already }
+							: {
+									escalation: escalationWire(done.escalation),
+									...(done.note === undefined ? {} : { note: done.note }),
+								};
 				},
 				dropTask: (id) => orchestrator().dropTask(id),
 				cleanupTask: (id, discard) => orchestrator().cleanupTask(id, discard),
@@ -16666,11 +16923,18 @@ export class AppController {
 						),
 					);
 				},
-				raiseBugReport: (request) => orchestrator().raiseBugReport(request),
-				separateBugReport: (id, moved) =>
-					orchestrator().separateBugReport(id, moved),
-				reviseBugReport: (id, change, by) =>
-					orchestrator().reviseBugReport(id, change, by),
+				tellLeader: (taskId, text) => {
+					orchestrator().tellLeader(taskId, text);
+				},
+				raiseTrouble: (request) => orchestrator().raiseTrouble(request),
+				separateTrouble: (id, moved) =>
+					orchestrator().separateTrouble(id, moved),
+				reviseTrouble: (id, change, by) =>
+					orchestrator().reviseTrouble(id, change, by),
+				resolveTrouble: (id, by, reason) =>
+					orchestrator().resolveTrouble(id, by, reason),
+				passTrouble: (id, by, reason) =>
+					orchestrator().passTrouble(id, by, reason),
 				reraiseEscalation: (id, changes, raisedBy) => {
 					const o = orchestrator();
 					const old = o.escalation(id);
@@ -16765,19 +17029,25 @@ export class AppController {
 			// What `writeAgentSkill` wrote for this run, word for word.
 			skill: (name) => {
 				if (this.userDataPath === undefined)
-					throw new Error("DevHub has not finished starting.");
+					throw new Error(
+						"DevHub はまだ起動中です。少ししてからやり直してください。",
+					);
 				return devhubSkillAnswer(this.userDataPath, name);
 			},
 			// What `writeOrchestratorSkill` wrote, for `skill --orchestrator`.
 			orchestratorSkill: () => {
 				if (this.userDataPath === undefined)
-					throw new Error("DevHub has not finished starting.");
+					throw new Error(
+						"DevHub はまだ起動中です。少ししてからやり直してください。",
+					);
 				return orchestratorSkillAnswer(this.userDataPath);
 			},
 			// What `writeAgentSkill` wrote beside /devhub, for `skill --config`.
 			configSkill: () => {
 				if (this.userDataPath === undefined)
-					throw new Error("DevHub has not finished starting.");
+					throw new Error(
+						"DevHub はまだ起動中です。少ししてからやり直してください。",
+					);
 				return configSkillAnswer(this.userDataPath);
 			},
 			settingsFile: () => this.settings.file,
@@ -16793,7 +17063,6 @@ export class AppController {
 					name: profile.displayName,
 					kind: profile.kind,
 					presentation: profile.presentation,
-					presentations: [...profile.presentations],
 					...(profile.model === undefined ? {} : { model: profile.model }),
 					...((): {
 						bare?: true;
@@ -16882,19 +17151,11 @@ export class AppController {
 						runtimeFor(workspaceLocation(tellPlace(root, machine))),
 					),
 				),
-			createAgent: (
-				workspaceId,
-				profileId,
-				presentation,
-				model,
-				name,
-				context,
-			) =>
+			createAgent: (workspaceId, profileId, model, name, context) =>
 				this.startAgent(
 					workspaceId,
 					{
 						profile: profileId,
-						...(presentation === undefined ? {} : { presentation }),
 						...(model === undefined ? {} : { model }),
 						...(name === undefined ? {} : { name }),
 					},
@@ -16916,8 +17177,6 @@ export class AppController {
 					agentId: parseAgentId(agentId),
 				});
 			},
-			planFirst: (profile) =>
-				planFirstProfile(this.config.orchestrator, profile),
 			manageAgent: async (agentId) => {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
@@ -16951,7 +17210,9 @@ export class AppController {
 					pictures,
 				);
 				if (queued === undefined)
-					throw new Error("DevHub's agents are not running yet.");
+					throw new Error(
+						"DevHub のエージェントはまだ動いていません。少ししてからやり直してください。",
+					);
 			},
 			prepareIssue: (request) => this.prepareIssueFromCli(request),
 			assignIssue: (request, prepared, context) =>
@@ -17080,14 +17341,16 @@ export class AppController {
 			cpuProfile: async (seconds) => {
 				const userDataPath = this.userDataPath;
 				if (userDataPath === undefined)
-					throw new Error("DevHub has no user-data folder yet");
+					throw new Error(
+						"DevHub のユーザーデータのフォルダはまだ動いていません。少ししてからやり直してください。",
+					);
 				return captureCpuProfile(logDirectoryFor(userDataPath), seconds);
 			},
 			tokens: (query) =>
 				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
 			notify: (text) => {
 				if (!electron.Notification.isSupported())
-					throw new Error("this Mac does not show notifications.");
+					throw new Error("この Mac は通知を出しません。");
 				this.showNotification({ title: "DevHub", body: text }, () => undefined);
 			},
 			panes: {
@@ -17110,19 +17373,25 @@ export class AppController {
 				run: (agentId, command, caller) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
-						throw new Error("DevHub's browser is not running yet.");
+						throw new Error(
+							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+						);
 					return browsers.run(agentId, command, caller);
 				},
 				fileSending: (workspaceId) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
-						throw new Error("DevHub's browser is not running yet.");
+						throw new Error(
+							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+						);
 					return browsers.fileSending(workspaceId);
 				},
 				setFileSending: (workspaceId, sending) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
-						throw new Error("DevHub's browser is not running yet.");
+						throw new Error(
+							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+						);
 					browsers.setFileSending(workspaceId, sending);
 				},
 			},
@@ -17137,12 +17406,18 @@ export class AppController {
 					this.dispatchAwaiting(intent),
 				),
 			// The switch of profile: the same restart, from the profile.
-			switchProfile: async (agentId, profileId) =>
-				restartAsTheMenuDoes(
+			switchProfile: async (agentId, profileId) => {
+				const { profile, ...switched } = await this.profileToSwitchTo(
+					agentId,
+					profileId,
+				);
+				const { busy } = await restartAsTheMenuDoes(
 					this.cliAgent(agentId),
 					(intent) => this.dispatchAwaiting(intent),
-					await this.profileToSwitchTo(agentId, profileId),
-				),
+					profile,
+				);
+				return { busy, ...switched };
+			},
 			closeWorkspace: (workspaceId, answers) =>
 				this.closeWorkspaceFromCli(workspaceId, answers),
 			pastSessions: async (workspaceId, profileId) => {
@@ -17175,7 +17450,6 @@ export class AppController {
 								session: session.id,
 								worktree: session.worktree,
 								...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-								presentation: "gui",
 							},
 							"none",
 							model,
@@ -17193,7 +17467,7 @@ export class AppController {
 					}
 					const created = newAgent(before);
 					if (created === undefined)
-						throw new Error("DevHub did not start the agent.");
+						throw new Error("DevHub はエージェントを始めませんでした。");
 					return created;
 				}, context),
 			pastSessionsIn: async (folder, machine, profileId, scope) => {
@@ -17218,6 +17492,16 @@ export class AppController {
 				);
 				return sessionPresent(runtime, profile, folder, session);
 			},
+			switchedModel: (profileId) => {
+				const configured = this.configuredProfile(profileId);
+				return configured === undefined
+					? undefined
+					: switchedModel(
+							configured.kind,
+							configured.args,
+							this.config.agents.claude.model,
+						);
+			},
 			knownSession: (profileId, session) => {
 				const kind = this.configuredProfile(profileId)?.kind;
 				return (
@@ -17240,7 +17524,6 @@ export class AppController {
 								session: session.id,
 								worktree: session.worktree,
 								...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-								presentation: "gui",
 							},
 							"none",
 							model,
@@ -17263,7 +17546,7 @@ export class AppController {
 					}
 					const created = newAgent(before);
 					if (created === undefined)
-						throw new Error("DevHub did not start the agent.");
+						throw new Error("DevHub はエージェントを始めませんでした。");
 					return created;
 				}, context),
 			pathKind: (path, machine) =>
@@ -17281,7 +17564,9 @@ export class AppController {
 			setSessionMeta: (profileId, session, key, value) => {
 				const kind = this.configuredProfile(profileId)?.kind;
 				if (kind === undefined)
-					throw new Error(`there is no agent profile called '${profileId}'.`);
+					throw new Error(
+						`'${profileId}' というエージェントのプロファイルはありません。`,
+					);
 				return this.sessionMeta.set(
 					kind,
 					session,
@@ -17363,7 +17648,7 @@ export class AppController {
 	/** The model's Agent a CLI named by its id. */
 	private cliAgent(id: string): Agent {
 		const agent = this.coordinator.model.agent(parseAgentId(id));
-		if (!agent) throw new Error(`there is no agent ${id}`);
+		if (!agent) throw new Error(`エージェント ${id} はいません`);
 		return agent;
 	}
 
@@ -17584,11 +17869,8 @@ export class AppController {
 		);
 		if (profile === undefined)
 			throw new Error(
-				`there is no agent profile called '${String(request.profile)}'.`,
+				`'${String(request.profile)}' というエージェントのプロファイルはありません。`,
 			);
-		const presentation = request.presentation;
-		if (presentation === undefined)
-			throw new Error("--gui or --tui is required.");
 		const action =
 			request.action === undefined
 				? undefined
@@ -17599,7 +17881,9 @@ export class AppController {
 							candidate.id === request.action,
 					);
 		if (request.action !== undefined && action === undefined)
-			throw new Error(`there is no Issue action called '${request.action}'.`);
+			throw new Error(
+				`'${request.action}' という Issue のアクションはありません。`,
+			);
 		const agent = await this.creatingAgent(async () => {
 			const before = this.modelAgentIds();
 			await this.assignIssue(
@@ -17608,7 +17892,6 @@ export class AppController {
 					place: folder,
 					profileId: profile.id,
 					...(action === undefined ? {} : { actionId: action.id }),
-					presentation: presentation,
 					...(request.name === undefined ? {} : { name: request.name }),
 				},
 				{
@@ -17618,9 +17901,6 @@ export class AppController {
 						? {}
 						: { managed: request.managed }),
 					...(request.model === undefined ? {} : { model: request.model }),
-					...(request.appendix === undefined
-						? {}
-						: { appendix: request.appendix }),
 				},
 			);
 			return this.coordinator.model.workspaces
@@ -17695,8 +17975,8 @@ export class AppController {
 			runtimeById(machine),
 			path,
 			machine === "local"
-				? "this Mac's file system"
-				: `the connection to ${machine.replace(/^ssh:/u, "")}`,
+				? "この Mac のファイルシステム"
+				: `${machine.replace(/^ssh:/u, "")} への接続`,
 		);
 	}
 
@@ -17741,7 +18021,7 @@ export class AppController {
 				candidate.root === root && runtimeIdFor(candidate.location) === machine,
 		);
 		if (!workspace) {
-			throw new Error(`no workspace is rooted at ${root}`);
+			throw new Error(`${root} をルートとするワークスペースはありません`);
 		}
 		return workspace;
 	}
@@ -17908,7 +18188,7 @@ export class AppController {
 		if (agentId === this.orchestrator?.orchestratorAgentId)
 			throw namedFailure(
 				new Error(
-					"The Orchestrator is never under its own management: it manages the others.",
+					"Orchestrator 自身は管理下に置けません。ほかのものを管理する側です。",
 				),
 			);
 		const terminal = this.coordinator.model.workspaces
@@ -17916,7 +18196,7 @@ export class AppController {
 			.find((agent) => agent.id === agentId && !turnReadable(agent));
 		if (terminal !== undefined)
 			throw namedFailure(
-				new Error(terminalRefusalInUi(`${terminal.displayName} の管理`)),
+				new Error(terminalRefusal(`${terminal.displayName} は管理できません`)),
 			);
 		const before = this.agentManaged(agentId);
 		const settled = await this.dispatchAwaiting({
@@ -17989,11 +18269,15 @@ export class AppController {
 	private async startAgentAgain(agentId: AgentId): Promise<void> {
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (workspace === undefined)
-			throw namedFailure(new Error(`There is no Agent ${agentId} open.`));
+			throw namedFailure(
+				new Error(`エージェント ${agentId} は開いていません。`),
+			);
 		const machine = this.machineOf(workspace.id);
 		if (machine === undefined)
 			throw namedFailure(
-				new Error(`${agentId}'s Workspace is on no machine DevHub knows.`),
+				new Error(
+					`${agentId} のワークスペースは DevHub の知るマシンにありません。`,
+				),
 			);
 		const runtime = runtimeById(machine);
 		if (
@@ -18005,7 +18289,7 @@ export class AppController {
 			runtime.retryTailscaleSignIn().catch((failure: unknown) => {
 				this.machineConditions.pressFailed(
 					machine,
-					`DevHub is not getting an answer from ${machine}. ` +
+					`${machine} から DevHub に返事がありません。` +
 						namedFailure(failure, "再試行").wire.summary,
 				);
 			});
@@ -18206,7 +18490,6 @@ export class AppController {
 			type: "create_agent",
 			workspaceId,
 			profileId: agentProfileId(request.profileId),
-			agentPresentation: agentPresentation(request.presentation),
 			...(request.resume === undefined
 				? {}
 				: { resume: sessionId(request.resume) }),
@@ -18403,7 +18686,9 @@ export class AppController {
 			shellWindow().regions.get(instance, "pageHost").workspaceId;
 		handle(CHANNELS.getGroup, (_event, instance: number) => {
 			if (this.groups === undefined)
-				throw new Error("DevHub's group chats are not running yet.");
+				throw new Error(
+					"グループチャットはまだ動いていません。少ししてからやり直してください。",
+				);
 			return this.groups.wire(sideOf(instance));
 		});
 		handle(CHANNELS.groupAct, (_event, instance: number, action: GroupAction) =>
@@ -18941,14 +19226,14 @@ export class AppController {
 			CHANNELS.getOrchestratorBoard,
 			() => this.orchestrator?.wire() ?? EMPTY_BOARD,
 		);
-		// The person's handling of a bug report: the window's alone.
-		handle(CHANNELS.handleBugReport, (_event, id: unknown, how: unknown) => {
+		// The person's handling of a trouble: the window's alone.
+		handle(CHANNELS.handleTrouble, (_event, id: unknown, how: unknown) => {
 			try {
 				if (typeof id !== "number" || (how !== "retry" && how !== "close"))
 					throw new Error(
-						"a bug report's handling names the report and how (retry, close)",
+						"a trouble's handling names the report and how (retry, close)",
 					);
-				this.requireOrchestrator().handleBugReport(id, how);
+				this.requireOrchestrator().handleTrouble(id, how);
 			} catch (error: unknown) {
 				throw namedFailure(error);
 			}
@@ -19024,7 +19309,9 @@ export class AppController {
 					) {
 						const browsers = this.browsers;
 						if (browsers === undefined)
-							throw new Error("DevHub's browser is not running yet");
+							throw new Error(
+								"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
+							);
 						browsers.setMode(workspaceId, browser as BrowserMode);
 						return;
 					}
@@ -19197,7 +19484,9 @@ export class AppController {
 		});
 		handle(CHANNELS.setOrchestratorMode, (_event, mode: unknown) => {
 			if (!isOrchestratorMode(mode))
-				throw namedFailure(new Error("mode is full, saving or off"));
+				throw namedFailure(
+					new Error("モードは full、saving、off のどれかです"),
+				);
 			this.requireOrchestrator().setMode(mode);
 		});
 		handle(CHANNELS.recheckOrchestrator, () => {
@@ -19215,10 +19504,28 @@ export class AppController {
 			this.requireOrchestrator().request(text.trim());
 		});
 		handle(
+			CHANNELS.saveOrchestratorMemory,
+			(_event, text: unknown, digest: unknown) => {
+				if (
+					typeof text !== "string" ||
+					text.length > REQUEST_LIMIT ||
+					typeof digest !== "string"
+				)
+					throw namedFailure(
+						new Error(
+							"the leader's memory is some text, at most 20,000 characters, and its digest",
+						),
+					);
+				this.requireOrchestrator().editMemory(text, digest);
+			},
+		);
+		handle(
 			CHANNELS.sendOrchestratorInstruction,
 			(_event, task: unknown, text: unknown, pictures: unknown) => {
 				if (typeof task !== "number" || !Number.isInteger(task))
-					throw namedFailure(new Error(`${String(task)} is not a task id`));
+					throw namedFailure(
+						new Error(`${String(task)} はタスクの id ではありません`),
+					);
 				if (typeof text !== "string" || text.length > REQUEST_LIMIT)
 					throw namedFailure(
 						new Error("an instruction is some text, at most 20,000 characters"),
@@ -19253,6 +19560,17 @@ export class AppController {
 				);
 			},
 		);
+		// What the references a page draws are: pull requests, Issues
+		// (`readItemKinds`). Signed out, not known: the Sidebar says why.
+		handle(CHANNELS.resolveItemKinds, async (_event, items: unknown) => {
+			const asked = itemReferencesOf(items);
+			const credentials = await readGitHubToken(this.launchEnvironment);
+			if (credentials.kind === "unauthenticated")
+				return asked.map((): ItemKindWire => "unknown");
+			if (credentials.kind !== "token")
+				throw new GitHubUnavailable(credentials.reason);
+			return readItemKinds(asked, credentials.token);
+		});
 		handle(CHANNELS.readEscalationEmbed, (_event, path: unknown) =>
 			readEmbedFile(runtimeById("local"), path),
 		);
@@ -19320,6 +19638,12 @@ export class AppController {
 					);
 				}
 				this.trustBroker.answer(batchId, checked as TrustAnswerWire[]);
+			},
+		);
+		handle(
+			CHANNELS.answerCookieImport,
+			(_event, importId: unknown, sites: unknown) => {
+				this.answerCookieImport(importId, sites);
 			},
 		);
 		handle(
@@ -19511,7 +19835,7 @@ export class AppController {
 				typeof wire?.["text"] !== "string" ||
 				typeof wire["html"] !== "string"
 			)
-				throw new Error("The text to copy is not text and HTML.");
+				throw new Error("コピーするものがテキストと HTML ではありません。");
 			return electron.clipboard.write([
 				new electron.ClipboardItem({
 					"text/plain": wire["text"],
@@ -19696,15 +20020,15 @@ export class AppController {
 function because(reason: OpenReason): string {
 	switch (reason) {
 		case "origin":
-			return "it is the window this terminal belongs to.";
+			return "このターミナルのウィンドウです。";
 		case "origin-agent":
-			return "it is the Agent this terminal belongs to.";
+			return "このターミナルのエージェントです。";
 		case "active":
-			return "it is the workspace on screen.";
+			return "画面に出ているワークスペースです。";
 		case "containing":
-			return "it is the open workspace that contains it.";
+			return "それを含む開いたワークスペースです。";
 		case "no-containing-workspace":
-			return "no open workspace contains it.";
+			return "それを含む開いたワークスペースはありません。";
 	}
 }
 
@@ -19727,8 +20051,6 @@ interface IssuePromptHow {
 	readonly managed?: true;
 	/** `issue assign --model`: the model over the profile's own (`agentModel.ts`). */
 	readonly model?: string;
-	/** Said after the action's words: a plan-first member's notice. */
-	readonly appendix?: string;
 }
 
 let current: AppController | undefined;
@@ -19752,7 +20074,7 @@ function hostToolDelivery(tool: HostTool) {
 async function npmProgramHere(root: string): Promise<NpmProgram> {
 	const node = await localRuntime().nodeProgram();
 	if (node.kind === "unavailable")
-		throw new Error(`DevHub's Node is not here to run npm: ${node.reason}`);
+		throw new Error(`npm を動かす DevHub の Node がありません: ${node.reason}`);
 	const delivery = hostToolDelivery("node");
 	const failures: string[] = [];
 	for (const build of ["linux-x64-glibc-217", "linux-arm64"]) {
@@ -19771,7 +20093,7 @@ async function npmProgramHere(root: string): Promise<NpmProgram> {
 		}
 	}
 	throw new Error(
-		`DevHub has no npm to install the package with: ${failures.join("; ")}`,
+		`パッケージを入れる npm がありません: ${failures.join("; ")}`,
 	);
 }
 
@@ -19825,7 +20147,7 @@ export async function createAppController(
 		join(userDataPath, "devhub", "state.json"),
 	);
 	const profiles = config.agentProfiles.map((profile) =>
-		toDomainProfile(profile, config.agents),
+		toDomainProfile(profile),
 	);
 	// Scratch is today's folder, worked out now rather than read from the file:
 	// a file from yesterday names yesterday's folder as an ordinary Workspace,
@@ -19863,7 +20185,7 @@ export async function createAppController(
 		// refuses, one it cannot write — is the end of this start, with the
 		// file and the reason, and the file as it was. Starting on an empty
 		// model instead is every Workspace gone at the first saves. Anything
-		// else is a bug in the projection, and goes up as one.
+		// else is a trouble in the projection, and goes up as one.
 		if (!(error instanceof StateError)) throw error;
 		throw new StartupRefusal(
 			STATE_REFUSED_TITLE,

@@ -43,15 +43,16 @@ describe("the turn that took words told an agent (wordsAfterTold, #205)", () => 
     limit: undefined,
     answers: [],
   };
-  const told =
-    "システム通知: %1「A」: 止まっています。\n(12:00 UTC に DevHub で読んだ)";
+  const told = "%1: 作業が止まっています。次の一手を進めてください。";
 
   it("is the last words of the turn after the last message carrying its first line, wrapped or not, never a later turn's", () => {
     const entries = [
       user("前の話"),
       said("前の返事"),
       ended,
-      user(`[DevHub] 次の通知です\n%1「A」: 止まっています。`),
+      user(
+        `[DevHub] 次の通知です\n%1: 作業が止まっています。次の一手を進めてください。`,
+      ),
       said("見ています"),
       said("権限が足りない"),
       ended,

@@ -94,14 +94,15 @@ import {
 } from "../model/orchestratorPermissions";
 import {
   CLAUDE_EFFORTS,
+  CLI_MODES,
   CLI_NAMES,
   CLI_WORDS,
   cliStartProblem,
   type CliName,
+  type CliSetting,
   type CliStart,
 } from "../model/cliDefaults";
 import { parseThemeSelection } from "../model/themes/selection";
-import { presentationsFor } from "../model/domain";
 import { TERMINAL_ACCESS } from "../model/terminalModes";
 import {
   ACTION_VARIABLES,
@@ -140,6 +141,7 @@ import {
   checkValue,
   describeSchema,
   isStructured,
+  sentence,
   shown,
 } from "../model/schema";
 import { LANGUAGE_ID, type SettingDeclaration } from "../model/settingLayers";
@@ -339,25 +341,6 @@ export function GeneralSection({
       </Group>
 
       <Group heading="エージェント">
-        <Row
-          label="エージェントの表示方法"
-          help="GUI は Claude と Codex のみ。"
-        >
-          <Popup
-            label="エージェントのデフォルトの表示方法"
-            value={config.agents.defaultPresentation}
-            options={[
-              ["tui", PRESENTATION_NAMES.tui],
-              ["gui", PRESENTATION_NAMES.gui],
-            ]}
-            onChange={(defaultPresentation) => {
-              update({
-                ...config,
-                agents: { ...config.agents, defaultPresentation },
-              });
-            }}
-          />
-        </Row>
         {CLI_NAMES.map((cli) => (
           <CliStartRows
             key={cli}
@@ -1623,7 +1606,6 @@ export function AgentsSection({
               args: [],
               env: {},
               secrets: {},
-              presentation: "default",
               hidden: false,
               description: "",
               advisor: "",
@@ -1692,7 +1674,7 @@ export function AgentsSection({
             </Row>
             <Row
               label="ランタイム"
-              help="DevHub が状態を読み取る方法を決める。"
+              help="DevHub が状態を読み取る方法を決める。その他（custom）はターミナルで、それ以外は GUI で起動する。"
             >
               <Popup
                 label="エージェントのランタイム"
@@ -1702,45 +1684,11 @@ export function AgentsSection({
                   ["claude", "Claude"],
                   ["cursor", "Cursor"],
                   ["opencode", "OpenCode"],
-                  ["acp", "ACP エージェント（GUI のみ）"],
-                  ["custom", "その他（状態なし）"],
+                  ["acp", "ACP エージェント"],
+                  ["custom", "その他（ターミナル、状態なし）"],
                 ]}
                 onChange={(kind) => {
-                  // A kind without the profile's presentation takes the first
-                  // it has (a kind with no GUI the terminal, `acp` the GUI),
-                  // on screen in the row below, rather than keeping a
-                  // presentation the file would refuse.
-                  replace({
-                    ...profile,
-                    kind,
-                    presentation:
-                      profile.presentation === "default" ||
-                      presentationsFor(kind).includes(profile.presentation)
-                        ? profile.presentation
-                        : presentationsFor(kind)[0]!,
-                  });
-                }}
-              />
-            </Row>
-            <Row
-              label="表示方法"
-              help="GUI は Claude・Codex・OpenCode・Cursor・ACP エージェントのみ。ACP エージェントは GUI のみ。"
-            >
-              <Popup
-                label="エージェントの表示方法"
-                value={profile.presentation}
-                options={[
-                  [
-                    "default",
-                    `デフォルト（${PRESENTATION_NAMES[defaultPresentationOf(profile.kind, config.agents.defaultPresentation)]}）`,
-                  ] as const,
-                  ...presentationsFor(profile.kind).map(
-                    (presentation) =>
-                      [presentation, PRESENTATION_NAMES[presentation]] as const,
-                  ),
-                ]}
-                onChange={(presentation) => {
-                  replace({ ...profile, presentation });
+                  replace({ ...profile, kind });
                 }}
               />
             </Row>
@@ -1821,20 +1769,6 @@ export function AgentsSection({
       ) : null}
     </Collection>
   );
-}
-
-const PRESENTATION_NAMES = {
-  tui: "ターミナル（TUI）",
-  gui: "GUI",
-} as const;
-
-/** What `Default` comes to for a kind — `profilePresentation` in `model/config.ts`. */
-function defaultPresentationOf(
-  kind: SettingsAgentProfileWire["kind"],
-  wanted: "tui" | "gui",
-): "tui" | "gui" {
-  const offered = presentationsFor(kind);
-  return offered.includes(wanted) ? wanted : offered[0]!;
 }
 
 /**
@@ -2884,8 +2818,9 @@ function apiKeyStatus(
 }
 
 /**
- * `[agents.<cli>]`: the model and effort every new session of `cli` starts
- * on, unless the profile's own arguments name them (`model/cliDefaults.ts`).
+ * `[agents.<cli>]`: the model, effort and permission mode every new session
+ * of `cli` starts on, unless the profile's own arguments name them
+ * (`model/cliDefaults.ts`).
  */
 function CliStartRows({
   cli,
@@ -2897,7 +2832,7 @@ function CliStartRows({
   readonly onChange: (start: CliStart) => void;
 }) {
   const words = CLI_WORDS[cli];
-  const problem = (next: CliStart, key: "model" | "effort") =>
+  const problem = (next: CliStart, key: CliSetting) =>
     cliStartProblem(cli, next) === key
       ? `${words} は ${key} に ${JSON.stringify(next[key])} を受け付けません`
       : undefined;
@@ -2940,6 +2875,19 @@ function CliStartRows({
             }}
           />
         )}
+      </Row>
+      <Row
+        label={`${words} の権限モード`}
+        help="プロファイルの引数が優先する。再開したセッションもこのモードで始まる。"
+      >
+        <Popup
+          label={`${words} の権限モード`}
+          value={start.mode}
+          options={CLI_MODES[cli].map((mode) => [mode.id, mode.label] as const)}
+          onChange={(mode) => {
+            onChange({ ...start, mode });
+          }}
+        />
       </Row>
     </>
   );
@@ -3181,7 +3129,7 @@ function EditorSettingRow({
           narrow={schema.type === "number"}
           validate={(next) => {
             if (schema.type === "number" && next.trim() === "")
-              return `${label}: ${describeSchema(schema)}`;
+              return `${label}: ${sentence(describeSchema(schema), "を入力してください")}`;
             const checked = checkValue(
               schema,
               schema.type === "number" ? Number(next.trim()) : next,

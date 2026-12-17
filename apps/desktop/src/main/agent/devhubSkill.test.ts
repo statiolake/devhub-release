@@ -64,23 +64,25 @@ describe("the /devhub skill", () => {
 		expect(text.startsWith("---\nname: devhub\ndescription: ")).toBe(true);
 		expect(text).toContain(`"${skill.cli}" --tell agent list`);
 		expect(text).toContain("123-fix-login-timeout");
-		expect(text).toContain("delegate");
-		expect(text).toContain("answer in DevHub");
+		expect(text).toContain("任せる");
+		expect(text).toContain("DevHub で答えるもの");
 	});
 
 	it("says how to orchestrate other agents, leaving permission prompts to the person", () => {
 		const text = devhubSkillText(skill.cli);
-		expect(text).toContain("## Orchestrating other agents");
+		expect(text).toContain("## ほかのエージェントを指揮する");
 		expect(text).toContain("agent wait --any");
 		expect(text).toContain("agent read A --since SINCE");
-		expect(text).toContain("questions only");
+		expect(text).toContain("質問だけ");
 		expect(text).toContain("agent stop A");
 		expect(text).toContain("agent restart A");
 		expect(text).toContain("agent resume ID");
 		expect(text).toContain("devhub --tell notify");
-		expect(text).toContain("Never try to approve it.");
+		expect(text).toContain("承認しようとしない。");
 		// Orchestrating is not a reason to start DevHub agents for subagent work.
-		expect(text).toContain("**A subagent is not a DevHub agent.**");
+		expect(text).toContain(
+			"**サブエージェントは DevHub のエージェントではない。**",
+		);
 	});
 
 	it("says how to run in, show and drive the workspace's terminal through pane and term, and find a pane the person split", () => {
@@ -103,15 +105,15 @@ describe("the /devhub skill", () => {
 		// A pane the person split inside it is found by position.
 		expect(text).toContain("右下のペーン");
 		expect(text).toContain("bottom-right");
-		expect(text).toContain("ask which one");
+		expect(text).toContain("どちらかをマスターに聞く");
 		// The pane beside the agent, from finding it to running in it, first.
-		expect(text).toContain("## The pane the master names, in four steps");
+		expect(text).toContain("## マスターが指すペーンを 4 手で");
 		expect(text).toContain("devhub --tell term keys bottom '<CR>'");
-		expect(text).toContain("the ones you opened included");
+		expect(text).toContain("自分で開いたペーンも含めて");
 		expect(DEVHUB_SKILLS["devhub-terminal"]!.when).toContain("下のターミナル");
 		// The master's panes: what asks first, and that no answer is no.
-		expect(text).toContain("asks the master");
-		expect(text).toContain("no answer is no");
+		expect(text).toContain("マスターに確認が行く");
+		expect(text).toContain("答えがなければ不許可");
 		// The old verbs and the handle are gone.
 		expect(text).not.toContain("terminal open");
 		expect(text).not.toContain("terminal status");
@@ -142,48 +144,58 @@ describe("the /devhub skill", () => {
 		// Playwright or puppeteer of the agent's own, with the shortest road
 		// to a screenshot first.
 		expect(text).toContain(
-			"**To look at or screenshot a web page or a local dev server, use\nit.**",
+			"**Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るには、これを使う。**",
 		);
-		expect(text).toContain("Do not install Playwright or puppeteer");
+		expect(text).toContain("Playwright や puppeteer を入れない");
 		expect(text).toMatch(
-			/description: .*screenshot.*local dev server.*Never install Playwright or puppeteer/u,
+			/description: .*スクリーンショット.*ローカルの開発サーバー.*Playwright や puppeteer を入れたり/u,
 		);
 		expect(text).toContain("devhub --tell browser wait-for --load");
 		expect(text).toContain("devhub --tell browser take-screenshot --full-page");
 		expect(text).toContain(
-			"(`python3 -m http.server 8000 --directory <folder>`, in the background)",
+			"(`python3 -m http.server 8000 --directory <folder>`、バックグラウンドで)",
 		);
-		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain("screenshot");
 		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain(
-			"never install Playwright or puppeteer",
+			"スクリーンショット",
+		);
+		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain(
+			"Playwright や puppeteer を入れたり",
 		);
 		expect(codexDevhubInstructions(skill)).toContain(
-			"never install Playwright or puppeteer",
+			"Playwright や puppeteer を入れたり",
 		);
 		expect(text).toContain("devhub --tell browser snapshot");
-		expect(text).toContain("**Nothing waits by itself.**");
-		expect(text).toContain("off for agents until the master switches it on");
-		expect(text).toContain("Each workspace has its own mode");
-		expect(text).toContain("do not fall back to a\nbrowser of your own");
+		expect(text).toContain("**ひとりでには待たない。**");
+		expect(text).toContain(
+			"マスターがあなたのワークスペースで有効にするまで、エージェントには使えない",
+		);
+		expect(text).toContain("モードはワークスペースごと");
+		expect(text).toContain("自前のブラウザに逃げない");
 		expect(text).not.toContain("\\`");
 		expect(text).toContain("browser ask");
 		expect(text).toContain("--incognito");
 		expect(text).toContain("cdp-endpoint");
 		expect(text).toContain("devhub --tell browser run sign-in.js");
-		expect(text).toContain("**No implicit waits here either:**");
-		expect(text).toContain("not supported in DevHub's\nbrowser");
+		expect(text).toContain("**ここでもひとりでには待たない:**");
+		expect(text).toContain("DevHub のブラウザでは使えない");
 	});
 
 	it("sends a member and a /devhub reader to DevHub's browser for a page, never a Playwright of their own", () => {
 		const member = memberSkillText(skill.cli);
 		expect(member).toContain(
-			"look at and screenshot web pages and local dev servers",
+			"Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るのはそこで",
 		);
 		expect(member).toContain(
-			"never with\nPlaywright, puppeteer or a browser script of your own",
+			"Playwright や puppeteer、自分で書いたブラウザのスクリプトでは見ない",
 		);
 		expect(devhubSkillText(skill.cli)).toContain(
-			"the browser /devhub-browser (to look at or screenshot a web page or a local dev server - never Playwright or puppeteer of your own)",
+			"ブラウザは /devhub-browser (Web ページやローカルの開発サーバーを見る・スクリーンショットを撮る。自前の Playwright や puppeteer は使わない)",
+		);
+	});
+
+	it("asks a member to give options to a question whose answer is a choice (statiolake/project-items#306)", () => {
+		expect(memberSkillText(skill.cli)).toContain(
+			"答えが選べる質問には `--option` で選択肢を付けてください。マスターはボタンで答えられます。",
 		);
 	});
 
@@ -294,12 +306,10 @@ describe("the /devhub skill's examples", () => {
 			if (command.verb === "agent-new") {
 				expect(command.workspace).toBeDefined();
 				expect(command.profile).toBeDefined();
-				expect(command.presentation).toBeDefined();
 			}
 			if (command.verb === "issue-assign") {
 				expect(command.branch ?? command.place).toBeDefined();
 				expect(command.profile).toBeDefined();
-				expect(command.presentation).toBeDefined();
 				expect(command.action).toBeDefined();
 			}
 		}

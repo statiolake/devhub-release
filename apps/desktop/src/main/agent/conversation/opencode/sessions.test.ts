@@ -90,6 +90,6 @@ describe("OpenCode's sessions", () => {
 				"/home/user/project",
 				"pane 7",
 			),
-		).toThrow(/has no session in \/home\/user\/project yet/);
+		).toThrow(/まだ \/home\/user\/project のセッションがありません/);
 	});
 });

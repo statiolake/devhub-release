@@ -357,7 +357,7 @@ describe("review.json converted at startup", () => {
 			left.some((name) => name.startsWith("review.json.unreadable-")),
 		).toBe(true);
 		expect(left).not.toContain("review.json");
-		expect(said[0]).toMatch(/could not be read .*moved to/u);
+		expect(said[0]).toMatch(/を読めませんでした .*に移し/u);
 	});
 
 	it("drops an entry whose key names no machine and folder", async () => {

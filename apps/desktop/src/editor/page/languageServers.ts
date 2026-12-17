@@ -6,8 +6,9 @@
  * - `window/showMessage`: an error or a warning is DevHub's notice
  *   (`ServersTarget.report`); the rest is the status bar's message.
  * - `window/showMessageRequest` is DevHub's quick pick: its actions as rows.
- * - `window/showDocument`: a file opens in the current window at the
- *   selection's start, a container file as one; any other URI opens
+ * - `window/showDocument`: a file opens in the Editor window last used
+ *   (`openOutside`), at the selection's start, a container file as one, a
+ *   jump there; the keys move only with `takeFocus`. Any other URI opens
  *   as a link clicked in this Workspace does (main's `openLink`: a web page
  *   in its own browser, another scheme by the system). Copilot's sign-in
  *   page comes this way. A failure is said, and the server told `false`.
@@ -28,13 +29,13 @@ import {
 } from "../core/languageFeatures";
 import { showLspTrace } from "../session/lspTrace";
 import { isFailed, type Session, type Step } from "../session/model";
-import { openPath } from "../session/open";
+import { openOutside, type OutsideOpener } from "./openOutside";
 import type { PageHosts, PageServerPorts } from "./hosts";
 import type { LspTraceStore } from "./lspTrace/store";
 import { errorNotice, type EditorNotice } from "./notices";
 
 /** What this needs of the controller. */
-export interface ServersTarget {
+export interface ServersTarget extends OutsideOpener {
   readonly session: Session;
   apply(step: Step): void;
   /** A message in the status bar: never an error. */
@@ -97,8 +98,14 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
           },
         );
       }
-      const step = openPath(target.session, {
+      // From outside the windows, as `gd` would: in the Editor window last
+      // used (the one that asked, when it has the keys), a jump there
+      // (`openOutside`). The keys move only when the server asks.
+      const current = target.session.current;
+      const step = openOutside(target, {
         path: shown.file.path,
+        ...(current === undefined ? {} : { beside: current }),
+        focus: takeFocus,
         ...(shown.file.on === "toolchain" ? { on: "toolchain" as const } : {}),
         ...(selection === undefined
           ? {}

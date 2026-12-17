@@ -153,7 +153,7 @@ function optionRefusesPictures(
  * - else: the instruction about `task`, to whoever main says receives it
  *   (`TaskWire.instructTo`) — a decision of the person's with no question
  *   asked, logged as one (`docs/orchestrator.md`, "The person's words").
- *   A bug report's special actions (`bugActions`) are its quick replies,
+ *   A trouble's special actions (`troubleActions`) are its quick replies,
  *   each run in main by rule (statiolake/project-items#191).
  *
  * Each keeps its own unsent words and pictures (`orchestratorMemory`), so
@@ -371,7 +371,7 @@ export function TaskComposer(
         pressFocusesField(event, input.current);
       }}
     >
-      {/* The quick replies: the question's own options, or a bug report's
+      {/* The quick replies: the question's own options, or a trouble's
           special actions; none means no row. */}
       <Answers
         className="orchestrator-options"
@@ -379,7 +379,7 @@ export function TaskComposer(
         data-empty={choices === 0 || undefined}
         by={{
           // The answer that goes on (the recommended one, else an approval's
-          // yes) is last. The others, and a bug report's own actions, in
+          // yes) is last. The others, and a trouble's own actions, in
           // their own order.
           default: optionButtons
             .filter((one) => one.goesOn)
@@ -459,7 +459,7 @@ export function PopoverFoot({
 }: {
   readonly task: TaskWire;
   readonly question: EscalationWire | undefined;
-  /** The bug report the popover is about: its special actions, as quick replies. */
+  /** The trouble the popover is about: its special actions, as quick replies. */
   readonly actions?: readonly SpecialAction[];
   readonly onAnswered: (taskId: number) => void;
 }) {

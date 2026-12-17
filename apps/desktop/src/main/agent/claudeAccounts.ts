@@ -49,7 +49,7 @@ export interface AccountRecord {
 
 export const ACCOUNT_RECORDS: AgentRecordsKind<AccountRecord> = {
 	key: "account",
-	lost: "no Claude Agent is known to be on another account, so each starts on the first with room",
+	lost: "別のアカウントにいる Claude エージェントが分からなくなったため、どれも空きのある最初のアカウントで始めます",
 	decode: (value, agentId) => {
 		const record = value as Partial<Record<keyof AccountRecord, unknown>>;
 		if (
@@ -218,6 +218,17 @@ export class ClaudeAccounts {
 			agent.machine === "local" &&
 			this.#options.accounts().some((one) => one.id === agent.profile)
 		);
+	}
+
+	/**
+	 * The Agent runs from a profile chosen for it now (a switch of profile):
+	 * the account it was moved to before is forgotten, so it starts on that
+	 * profile's own account (`launchEnv` moves it on only if that one is out).
+	 */
+	forget(agentId: string): void {
+		if (this.#options.records.get(agentId) === undefined) return;
+		this.#options.records.set(agentId, undefined);
+		this.#options.changed();
 	}
 
 	/** The account an Agent runs on now: the one it was moved to, else its own profile. */

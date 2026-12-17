@@ -107,35 +107,76 @@ export function isStructured(schema: Schema): boolean {
 
 const quote = (s: string) => JSON.stringify(s);
 
-/** What the schema expects, as a message says it. */
+/** A printable ASCII character: English, a number, a quote, a brace. */
+const ASCII = /^[!-~]$/u;
+/** Full-width punctuation, which takes no space on either side. */
+const PUNCTUATION = "（）「」、。";
+
+/** Two parts joined, with a space only between English (or a number) and Japanese. */
+function glue(a: string, b: string): string {
+  const x = a.at(-1);
+  const y = b.at(0);
+  if (x === undefined || y === undefined) return a + b;
+  if (/\s/u.test(x) || /\s/u.test(y)) return a + b;
+  if (PUNCTUATION.includes(x) || PUNCTUATION.includes(y)) return a + b;
+  return ASCII.test(x) === ASCII.test(y) ? a + b : `${a} ${b}`;
+}
+
+/**
+ * The parts of a Japanese sentence that embeds English (a value, a key, a
+ * flag), spaced as the UI glossary says: `"x" は 1 以上の整数ではありません`.
+ */
+export function sentence(...parts: readonly string[]): string {
+  return parts.reduce(glue, "");
+}
+
+/** What a string completes from, as its value is named. */
+const CANDIDATE_WORDS: Readonly<Record<CandidateSource, string>> = {
+  file: "ファイルのパス",
+  buffer: "バッファ名",
+  workspace: "ワークスペース名",
+  command: "コマンド名",
+};
+
+/**
+ * What the schema expects, as a message says it: a noun phrase that fits
+ * `X は …ではありません`, `--flag に…を指定してください` and `<name: …>`.
+ */
 export function describeSchema(schema: Schema): string {
   switch (schema.type) {
     case "boolean":
-      return "true or false";
+      return "true か false";
     case "number": {
-      const what = schema.integer === true ? "a whole number" : "a number";
+      const what = schema.integer === true ? "整数" : "数値";
       const { minimum: lo, maximum: hi } = schema;
       if (lo !== undefined && hi !== undefined)
-        return `${what} from ${String(lo)} to ${String(hi)}`;
-      if (lo !== undefined) return `${what} from ${String(lo)}`;
-      if (hi !== undefined) return `${what} up to ${String(hi)}`;
+        return `${String(lo)} から ${String(hi)} までの${what}`;
+      if (lo !== undefined) return `${String(lo)} 以上の${what}`;
+      if (hi !== undefined) return `${String(hi)} 以下の${what}`;
       return what;
     }
     case "string":
       return schema.candidates === undefined
-        ? "a string"
-        : `a string (${schema.candidates})`;
+        ? "文字列"
+        : CANDIDATE_WORDS[schema.candidates];
     case "literal":
       return quote(schema.value);
     case "enum":
-      return schema.values.map(quote).join(" | ");
+      return schema.values.length === 1
+        ? quote(schema.values[0])
+        : `${schema.values.map(quote).join("、")} のいずれか`;
     case "list":
-      return `a list of ${describeSchema(schema.of)}`;
+      return sentence(describeSchema(schema.of), "のリスト");
     case "object":
-      return `an object { ${Object.entries(schema.keys)
+      return `オブジェクト { ${Object.entries(schema.keys)
         .map(([key, p]) => `${key}${p.optional === true ? "?" : ""}`)
         .join(", ")} }`;
   }
+}
+
+/** `value は what ではありません`, spaced. */
+function isNot(value: string, what: string): string {
+  return sentence(value, "は", what, "ではありません");
 }
 
 export type Checked =
@@ -147,13 +188,13 @@ function checkNumber(
   schema: Extract<Schema, { type: "number" }>,
   n: number,
 ): string | undefined {
-  if (!Number.isFinite(n)) return "not a number";
+  if (!Number.isFinite(n)) return "有限の数ではありません";
   // What `describeSchema` says already.
   if (schema.integer === true && !Number.isInteger(n)) return "";
   if (schema.minimum !== undefined && n < schema.minimum)
-    return `less than ${String(schema.minimum)}`;
+    return `${String(schema.minimum)} 未満です`;
   if (schema.maximum !== undefined && n > schema.maximum)
-    return `more than ${String(schema.maximum)}`;
+    return `${String(schema.maximum)} を超えています`;
   return undefined;
 }
 
@@ -163,7 +204,7 @@ function checkNumber(
  */
 export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
   const fail = (why: string): Checked => ({
-    error: `${shown(value)} is not ${describeSchema(schema)}${why === "" ? "" : `: ${why}`}`,
+    error: `${isNot(shown(value), describeSchema(schema))}${why === "" ? "" : `: ${why}`}`,
     ...(path === "" ? {} : { path }),
   });
   switch (schema.type) {
@@ -200,12 +241,12 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
       for (const key of Object.keys(record))
         if (!(key in schema.keys))
           return fail(
-            `it has no key ${quote(key)} (it has ${Object.keys(schema.keys).map(quote).join(", ")})`,
+            `キー ${quote(key)} はありません（あるのは ${Object.keys(schema.keys).map(quote).join(", ")}）`,
           );
       for (const [key, property] of Object.entries(schema.keys)) {
         if (!(key in record)) {
           if (property.optional === true) continue;
-          return fail(`${quote(key)} is missing`);
+          return fail(`${quote(key)} がありません`);
         }
         const one = checkValue(property.schema, record[key], `${path}.${key}`);
         if ("error" in one) return one;
@@ -218,7 +259,7 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
 
 /** A value as a message quotes it. */
 export function shown(value: unknown): string {
-  if (value === undefined) return "nothing";
+  if (value === undefined) return "（値なし）";
   const text = JSON.stringify(value);
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
@@ -234,13 +275,13 @@ export function coerceWord(schema: Schema, word: string): Checked {
     case "boolean":
       return word === "true" || word === "false"
         ? { value: word === "true" }
-        : { error: `${word} is not true or false` };
+        : { error: isNot(word, "true か false") };
     case "number": {
       const n = word.trim() === "" ? Number.NaN : Number(word);
       const why = checkNumber(schema, n);
       return why === undefined
         ? { value: n }
-        : { error: `${word} is not ${describeSchema(schema)}` };
+        : { error: isNot(word, describeSchema(schema)) };
     }
     case "string":
     case "literal":
@@ -249,7 +290,7 @@ export function coerceWord(schema: Schema, word: string): Checked {
     case "list":
     case "object":
       return {
-        error: `${word} is not ${describeSchema(schema)} (write it as JSON)`,
+        error: `${isNot(word, describeSchema(schema))}（JSON で書いてください）`,
       };
   }
 }
@@ -260,14 +301,19 @@ export function coerceString(schema: Schema, text: string): Checked {
     schema.type === "literal" ||
     schema.type === "enum"
     ? checkValue(schema, text)
-    : { error: `the string ${quote(text)} is not ${describeSchema(schema)}` };
+    : { error: isNot(`文字列 ${quote(text)}`, describeSchema(schema)) };
 }
 
 /** A JSON value read as the schema: only a list or an object takes one. */
 export function coerceJson(schema: Schema, value: unknown): Checked {
   if (!isStructured(schema))
     return {
-      error: `${shown(value)} is JSON, and ${describeSchema(schema)} is not written as JSON`,
+      error: sentence(
+        shown(value),
+        "は JSON です。",
+        describeSchema(schema),
+        "は JSON では書きません",
+      ),
     };
   const checked = checkValue(schema, value);
   return "error" in checked && checked.path !== undefined

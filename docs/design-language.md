@@ -229,7 +229,7 @@ cells; flush it would be 150 × 45), and each pane of a 2 × 2 layout is
 gives 3.9% of the body to gaps.
 
 Default keys, after the prefix ⌘Q: `h` `j` `k` `l` go to a pane; `v` `s`
-split; `c` new tab; `x` close the top page; `z` zoom; `o` the next pane of
+split, choosing what opens (`V` `S` the same); `c` new tab (`C` the same); `x` close the top page; `z` zoom; `o` the next pane of
 the tab; `[` read back through a terminal (Vim's keys, `v` `V` to select,
 `y` to copy, `q` to leave); `N` `P` move the tab; `b` the Sidebar; `d`
 detach; `,` `.` back and forward. There is no "only this pane".
@@ -767,7 +767,7 @@ beneath. The glyph and the keys are centred on the row.
   picker on the tabs. The current tab never leaves.
 - **A locked tab** shows a lock where the close would be.
 - New tab is the icon button directly after the last tab, on the tabs'
-  centre line; pressed, it is the prefix's `C` (the picker on what opens
+  centre line; pressed, it is the prefix's `c` (the picker on what opens
   there). Nothing in the strip says zoom.
 - **Reordering**: a tab is dragged along the strip (and moved by `N` and
   `P`). It dims in its place (the Dragged state) and a 2px accent bar

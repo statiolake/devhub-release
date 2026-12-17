@@ -15,70 +15,86 @@
 import type { BrowserCommand, FormField, Modifier } from "./driver.js";
 import { SCRIPT_DEFAULT_TIMEOUT_MS, SCRIPT_MAX_TIMEOUT_MS } from "./script.js";
 import { END_OF_OPTIONS, optionShaped } from "../cli/words.js";
+import { helpEntry } from "../../model/ruleCards.js";
 
 /** A command line this vocabulary refuses: said as a usage error. */
 export class BrowserUsage extends Error {}
 
-export const BROWSER_USAGE = `browser (the workspace's browser, in a browser pane beside you: Playwright MCP's tools)
-  To look at or screenshot a web page or a local dev server, use this browser:
-  do not install Playwright or puppeteer, and do not write a browser script.
+export const BROWSER_USAGE = `browser (ワークスペースのブラウザ。横のブラウザのペーンにあり、Playwright MCP のツールで操作する)
+  Web ページやローカルの開発サーバーを見る・撮るときは、このブラウザを使う。
+  Playwright や puppeteer を入れたり、ブラウザのスクリプトを書いたりしない。
     browser navigate http://localhost:5173/
     browser wait-for --load
-    browser take-screenshot --full-page        saved as a PNG: read that file
-  browser navigate <url>                       browser_navigate: http(s), about:blank
-                                               (a local HTML file: serve its folder
-                                               over http, open it on localhost)
-  browser navigate-back | navigate-forward     browser_navigate_back
-  browser reload
-  browser snapshot                             browser_snapshot: the page's accessibility
-                                               tree, a [ref=eN] on each element (refs
-                                               stay the same while the element exists)
-  browser click --ref e6 [--element "Sign in"] [--double] [--button left|right|middle]
-                [--modifiers Shift,Alt]        browser_click
-  browser type --ref e5 --text <text|-> [--element …] [--submit] [--slowly]
-                                               browser_type (replaces what the field held;
-                                               --slowly presses key by key and appends)
-  browser press-key <key>                      browser_press_key: Enter, a, Control+a
-  browser hover --ref e6 [--element …]         browser_hover
-  browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …]
-  browser select-option --ref e7 --value a [--value b] [--element …]
-  browser fill-form --fields <json|->          [{"name","type","ref","value"}, …]
-  browser wait-for [--time S] [--text T] [--text-gone T] [--load] [--handed-back]
-                                               the only waiting there is: no verb waits
-                                               by itself (--load: until the page has
-                                               loaded)
-  browser tabs [list | new [<url>] [--incognito | --container <name>] [--background] | select <index> | close [<index>]]
-  browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page]
-                                               the viewport, the full page, or the
-                                               element --ref names; written to F (else
-                                               a temporary file) and the answer says
-                                               where. From a host, --json carries it
-  browser evaluate --function <js|-> [--ref e6 --element …]
-  browser console-messages | network-requests
-  browser handle-dialog --accept|--dismiss [--prompt-text T]
-  browser file-upload --path F [--path G] [--ref e9]
-                                               send files to the file chooser the page
-                                               opened (no dialog is shown while you act),
-                                               or to the input --ref names; the person
-                                               approves them unless they left sending to
-                                               agents (then files inside the workspace's
-                                               folder only). On this Mac only
-  browser downloads                            your downloads: saved where (in the
-                                               workspace's .devhub/downloads, never a
-                                               dialog), or why not. Each answer also says
-                                               the ones that ended since
-  browser close                                closes your current tab
-  browser ask <text|->                         hand the browser to the person (2FA, a
-                                               captcha) and wait for them to hand it back
-  browser status | log | cdp-endpoint
-  browser run <script.js|-> [--timeout <ms>]   a script against Playwright's API (page,
-                                               browser, context as globals; await at the
-                                               top; what it returns comes back). No
-                                               implicit waits; default timeout 60000 ms
-  Every verb takes --tab <index>. Refused while the person has your workspace's
-  browser switched off for agents (each workspace has its own mode, Off unless
-  [browser] mode says otherwise): then ask the person to switch it on, and do not
-  use a browser of your own instead. Refused too while they have taken it over.`;
+    browser take-screenshot --full-page        PNG に保存される: そのファイルを読む
+${[
+	helpEntry(
+		"  browser navigate <url>",
+		"browser_navigate: http(s)、about:blank (ローカルの HTML ファイルは、そのフォルダを http で配信して localhost で開く)",
+	),
+	helpEntry(
+		"  browser navigate-back | navigate-forward",
+		"browser_navigate_back",
+	),
+	"  browser reload",
+	helpEntry(
+		"  browser snapshot",
+		"browser_snapshot: ページのアクセシビリティツリー。各要素に [ref=eN] が付く (要素がある間 ref は変わらない)",
+	),
+	helpEntry(
+		`  browser click --ref e6 [--element "Sign in"] [--double] [--button left|right|middle]
+                [--modifiers Shift,Alt]`,
+		"browser_click",
+	),
+	helpEntry(
+		"  browser type --ref e5 --text <text|-> [--element …] [--submit] [--slowly]",
+		"browser_type (欄の中身を置き換える。--slowly は 1 キーずつ押して後ろに足す)",
+	),
+	helpEntry(
+		"  browser press-key <key>",
+		"browser_press_key: Enter、a、Control+a",
+	),
+	helpEntry("  browser hover --ref e6 [--element …]", "browser_hover"),
+	"  browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …]",
+	"  browser select-option --ref e7 --value a [--value b] [--element …]",
+	helpEntry(
+		"  browser fill-form --fields <json|->",
+		'[{"name","type","ref","value"}, …]',
+	),
+	helpEntry(
+		"  browser wait-for [--time S] [--text T] [--text-gone T] [--load] [--handed-back]",
+		"待つのはこれだけ: ほかの動詞は自分では待たない (--load: ページの読み込みが終わるまで)",
+	),
+	"  browser tabs [list | new [<url>] [--incognito | --container <name>] [--background] | select <index> | close [<index>]]",
+	helpEntry(
+		"  browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page]",
+		"表示範囲、ページ全体、または --ref の要素。F (なければ一時ファイル) に書き、答えが場所を言う。ホストからなら --json で中身を運ぶ",
+	),
+	"  browser evaluate --function <js|-> [--ref e6 --element …]",
+	"  browser console-messages | network-requests",
+	"  browser handle-dialog --accept|--dismiss [--prompt-text T]",
+	helpEntry(
+		"  browser file-upload --path F [--path G] [--ref e9]",
+		"ページが開いたファイル選択 (操作中はダイアログを出さない) か、--ref の input にファイルを送る。マスターが送信をエージェントに任せていなければマスターが承認する (任せていればワークスペースのフォルダの中のファイルだけ)。この Mac でだけ",
+	),
+	helpEntry(
+		"  browser downloads",
+		"自分のダウンロード: どこに保存したか (ワークスペースの .devhub/downloads。ダイアログは出さない)、できなかったならなぜか。どの答えも、前回から終わったものを言う",
+	),
+	helpEntry("  browser close", "今のタブを閉じる"),
+	helpEntry(
+		"  browser ask <text|->",
+		"ブラウザをマスターに渡し (2FA、captcha)、返されるまで待つ",
+	),
+	"  browser status | log | cdp-endpoint",
+	helpEntry(
+		"  browser run <script.js|-> [--timeout <ms>]",
+		"Playwright の API に対するスクリプト (page、browser、context がグローバル。最上位で await できる。返したものが返る)。暗黙の待ちはない。既定のタイムアウトは 60000 ms",
+	),
+].join("\n")}
+  どの動詞も --tab <index> を取る。マスターがワークスペースのブラウザをエージェントに
+  オフにしている間は断る (ワークスペースごとのモードで、[browser] mode がなければ Off)。
+  そのときはマスターにオンにしてもらうよう頼み、自分のブラウザを代わりに使わない。
+  マスターが操作を引き取っている間も断る。`;
 
 interface Flags {
 	readonly positional: string[];
@@ -95,7 +111,7 @@ function containerOf(given: Flags): { container?: string } {
 	if (container === undefined) return {};
 	if (container === "")
 		throw new BrowserUsage(
-			"--container takes a name of your own (letters, digits, '.', '_', '-'), or full (the full session).",
+			"--container には自分で決めた名前 (英数字、'.'、'_'、'-') か full (完全なセッション) を渡してください。",
 		);
 	return { container };
 }
@@ -124,7 +140,7 @@ function flags(
 			if (values.includes(name) || name === "--tab") {
 				const value = equals > 2 ? word.slice(equals + 1) : words[++index];
 				if (value === undefined)
-					throw new BrowserUsage(`${name} needs a value.`);
+					throw new BrowserUsage(`${name} には値を付けてください。`);
 				all.values.set(name, [...(all.values.get(name) ?? []), value]);
 				continue;
 			}
@@ -132,7 +148,7 @@ function flags(
 				all.switches.add(name);
 				continue;
 			}
-			throw new BrowserUsage(`${word} is not an option of this verb.`);
+			throw new BrowserUsage(`${word} はこの動詞のオプションではありません。`);
 		}
 		all.positional.push(word);
 	}
@@ -143,34 +159,36 @@ function single(given: Flags, name: string): string | undefined {
 	const all = given.values.get(name);
 	if (all === undefined) return undefined;
 	if (all.length > 1)
-		throw new BrowserUsage(`${name} is given more than once.`);
+		throw new BrowserUsage(`${name} が 2 回以上あります。1 回にしてください。`);
 	return all[0];
 }
 
 function required(given: Flags, name: string): string {
 	const value = single(given, name);
-	if (value === undefined) throw new BrowserUsage(`${name} is needed.`);
+	if (value === undefined) throw new BrowserUsage(`${name} を付けてください。`);
 	return value;
 }
 
 function index(value: string, what: string): number {
 	if (!/^\d+$/u.test(value))
 		throw new BrowserUsage(
-			`${what} takes a tab's index, a whole number from 0.`,
+			`${what} にはタブの番号 (0 からの整数) を渡してください。`,
 		);
 	return Number(value);
 }
 
 function ref(value: string, what: string): string {
 	if (!/^e\d+$/u.test(value))
-		throw new BrowserUsage(`${what} takes a ref like e12, from a snapshot.`);
+		throw new BrowserUsage(
+			`${what} には snapshot の e12 のような ref を渡してください。`,
+		);
 	return value;
 }
 
 function none(given: Flags, count = 0): void {
 	if (given.positional.length > count)
 		throw new BrowserUsage(
-			`unexpected ${JSON.stringify(given.positional[count])}.`,
+			`${JSON.stringify(given.positional[count])} は余分です。外してください。`,
 		);
 }
 
@@ -189,7 +207,7 @@ export function browserReadsStdin(words: readonly string[]): boolean {
 function stdinFor(value: string, stdin: string | undefined): string {
 	if (value !== "-") return value;
 	if (stdin === undefined)
-		throw new BrowserUsage("- reads stdin, and none was given.");
+		throw new BrowserUsage("- は標準入力を読みますが、何も渡されていません。");
 	return stdin;
 }
 
@@ -219,7 +237,8 @@ export function parseBrowserWords(
 			const given = flags(rest, [], []);
 			none(given, 1);
 			const url = given.positional[0];
-			if (url === undefined) throw new BrowserUsage("navigate takes a URL.");
+			if (url === undefined)
+				throw new BrowserUsage("navigate には URL を付けてください。");
 			return { verb, url, ...tabOf(given) };
 		}
 		case "navigate-back":
@@ -246,14 +265,16 @@ export function parseBrowserWords(
 			none(given);
 			const button = single(given, "--button") ?? "left";
 			if (button !== "left" && button !== "right" && button !== "middle")
-				throw new BrowserUsage("--button is left, right or middle.");
+				throw new BrowserUsage(
+					"--button には left、right、middle のどれかを渡してください。",
+				);
 			const modifiers = (single(given, "--modifiers") ?? "")
 				.split(",")
 				.filter((one) => one.length > 0)
 				.map((one) => {
 					if (!MODIFIERS.includes(one as Modifier))
 						throw new BrowserUsage(
-							`--modifiers takes ${MODIFIERS.join(", ")}.`,
+							`--modifiers には ${MODIFIERS.join("、")} を渡してください。`,
 						);
 					return one as Modifier;
 				});
@@ -291,7 +312,9 @@ export function parseBrowserWords(
 			none(given, 1);
 			const key = given.positional[0];
 			if (key === undefined)
-				throw new BrowserUsage("press-key takes a key: Enter, a, Control+a.");
+				throw new BrowserUsage(
+					"press-key にはキーを付けてください: Enter、a、Control+a。",
+				);
 			return { verb, key, ...tabOf(given) };
 		}
 		case "hover": {
@@ -328,7 +351,9 @@ export function parseBrowserWords(
 			none(given);
 			const values = given.values.get("--value") ?? [];
 			if (values.length === 0)
-				throw new BrowserUsage("select-option takes --value, once per value.");
+				throw new BrowserUsage(
+					"select-option には値ごとに --value を付けてください。",
+				);
 			const element = single(given, "--element");
 			return {
 				verb,
@@ -347,11 +372,13 @@ export function parseBrowserWords(
 				parsed = JSON.parse(text);
 			} catch {
 				throw new BrowserUsage(
-					'--fields takes JSON: [{"name", "type", "ref", "value"}, …].',
+					'--fields には JSON を渡してください: [{"name", "type", "ref", "value"}, …]。',
 				);
 			}
 			if (!Array.isArray(parsed) || parsed.length === 0)
-				throw new BrowserUsage("--fields takes a list of fields.");
+				throw new BrowserUsage(
+					"--fields にはフィールドのリストを渡してください。",
+				);
 			const fields: FormField[] = parsed.map((raw: unknown) => {
 				const field = (raw ?? {}) as Record<string, unknown>;
 				if (
@@ -361,12 +388,12 @@ export function parseBrowserWords(
 					!FIELD_TYPES.includes(field["type"] as never)
 				)
 					throw new BrowserUsage(
-						`each field is {"name": string, "type": ${FIELD_TYPES.join("|")}, "ref": "eN", "value": string}.`,
+						`フィールドはそれぞれ {"name": string, "type": ${FIELD_TYPES.join("|")}, "ref": "eN", "value": string} にしてください。`,
 					);
 				return {
 					name: field["name"],
 					type: field["type"] as FormField["type"],
-					ref: ref(field["ref"], "a field's ref"),
+					ref: ref(field["ref"], "フィールドの ref"),
 					value: field["value"],
 				};
 			});
@@ -392,10 +419,10 @@ export function parseBrowserWords(
 				!handedBack
 			)
 				throw new BrowserUsage(
-					"wait-for takes --time, --text, --text-gone, --load or --handed-back.",
+					"wait-for には --time、--text、--text-gone、--load、--handed-back のどれかを付けてください。",
 				);
 			if (time !== undefined && !/^\d+(\.\d+)?$/u.test(time))
-				throw new BrowserUsage("--time takes seconds.");
+				throw new BrowserUsage("--time には秒数を渡してください。");
 			return {
 				verb,
 				...(time === undefined ? {} : { time: Number(time) }),
@@ -419,7 +446,9 @@ export function parseBrowserWords(
 				action !== "select" &&
 				action !== "close"
 			)
-				throw new BrowserUsage("tabs takes list, new, select or close.");
+				throw new BrowserUsage(
+					"tabs のあとには list、new、select、close のどれかを付けてください。",
+				);
 			const position = given.positional[0];
 			if (action === "new") {
 				none(given, 1);
@@ -435,11 +464,11 @@ export function parseBrowserWords(
 			}
 			if (given.switches.size > 0)
 				throw new BrowserUsage(
-					"--incognito and --background are for tabs new.",
+					"--incognito と --background は tabs new 用です。",
 				);
 			none(given, action === "list" ? 0 : 1);
 			if (action === "select" && position === undefined)
-				throw new BrowserUsage("tabs select takes a tab's index.");
+				throw new BrowserUsage("tabs select にはタブの番号を付けてください。");
 			return {
 				verb,
 				action,
@@ -460,7 +489,7 @@ export function parseBrowserWords(
 			none(given);
 			const type = single(given, "--type") ?? "png";
 			if (type !== "png" && type !== "jpeg")
-				throw new BrowserUsage("--type is png or jpeg.");
+				throw new BrowserUsage("--type には png か jpeg を渡してください。");
 			const filename = single(given, "--filename");
 			const shot = single(given, "--ref");
 			const element = single(given, "--element");
@@ -492,7 +521,9 @@ export function parseBrowserWords(
 			none(given);
 			const accept = given.switches.has("--accept");
 			if (accept === given.switches.has("--dismiss"))
-				throw new BrowserUsage("handle-dialog takes --accept or --dismiss.");
+				throw new BrowserUsage(
+					"handle-dialog には --accept か --dismiss を付けてください。",
+				);
 			const promptText = single(given, "--prompt-text");
 			return {
 				verb,
@@ -506,7 +537,9 @@ export function parseBrowserWords(
 			none(given);
 			const paths = given.values.get("--path") ?? [];
 			if (paths.length === 0)
-				throw new BrowserUsage("file-upload takes --path, once per file.");
+				throw new BrowserUsage(
+					"file-upload にはファイルごとに --path を付けてください。",
+				);
 			const input = single(given, "--ref");
 			return {
 				verb,
@@ -531,16 +564,16 @@ export function parseBrowserWords(
 			const path = given.positional[0];
 			if (path === undefined)
 				throw new BrowserUsage(
-					"run takes a script: browser run sign-in.js, or browser run - to read it from stdin.",
+					"run にはスクリプトを付けてください: browser run sign-in.js、標準入力から読むなら browser run -。",
 				);
 			const timeout = single(given, "--timeout");
 			if (timeout !== undefined && !/^\d+$/u.test(timeout))
-				throw new BrowserUsage("--timeout takes milliseconds, a whole number.");
+				throw new BrowserUsage("--timeout にはミリ秒を整数で渡してください。");
 			const timeoutMs =
 				timeout === undefined ? SCRIPT_DEFAULT_TIMEOUT_MS : Number(timeout);
 			if (timeoutMs < 1 || timeoutMs > SCRIPT_MAX_TIMEOUT_MS)
 				throw new BrowserUsage(
-					`--timeout is from 1 to ${String(SCRIPT_MAX_TIMEOUT_MS)} ms.`,
+					`--timeout は 1 から ${String(SCRIPT_MAX_TIMEOUT_MS)} ms にしてください。`,
 				);
 			const source = path === "-" ? stdinFor(path, stdin) : files?.[path];
 			return {
@@ -554,13 +587,13 @@ export function parseBrowserWords(
 			const text = flags(rest, [], []).positional.join(" ").trim();
 			if (text.length === 0)
 				throw new BrowserUsage(
-					'ask takes what to ask the person: browser ask "Enter the code from your authenticator".',
+					'ask にはマスターに頼むことを付けてください: browser ask "認証アプリのコードを入れてください"。',
 				);
 			return { verb, text: stdinFor(text, stdin) };
 		}
 		default:
 			throw new BrowserUsage(
-				`${verb === undefined ? "browser takes a verb" : `${verb} is not a browser verb`}: navigate, navigate-back, navigate-forward, reload, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, status, log, cdp-endpoint, run ('devhub --tell help' has them all).`,
+				`${verb === undefined ? "browser のあとには動詞を付けてください" : `${verb} は browser の動詞ではありません`}: navigate, navigate-back, navigate-forward, reload, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, status, log, cdp-endpoint, run (devhub --tell help にすべてあります)。`,
 			);
 	}
 }

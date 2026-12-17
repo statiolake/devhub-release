@@ -1020,7 +1020,7 @@ describe("rewinding", () => {
 
   it("hands a refused rewind to the page's root", async () => {
     const refused = new Error(
-      "The Agent is in the middle of a turn. Stop it before rewinding.",
+      "エージェントはターンの途中です。止めてから巻き戻してください。",
     );
     const actions = fakeActions({
       rewind: vi.fn(() => Promise.reject(refused)),

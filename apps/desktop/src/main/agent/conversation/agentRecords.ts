@@ -98,7 +98,7 @@ export class AgentRecords<T> implements AgentRecordStore<T> {
 			const aside = setAside(path);
 			return {
 				records: new AgentRecords(path, kind, accounted, new Map()),
-				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and ${kind.lost}.`,
+				refused: `${path} を読めませんでした (${error.message})。${aside} に移し、${kind.lost}。`,
 			};
 		}
 		const records = new AgentRecords(path, kind, accounted, decoded);

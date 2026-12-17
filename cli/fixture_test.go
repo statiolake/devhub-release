@@ -43,10 +43,10 @@ func TestRequestFixture(t *testing.T) {
 	tell, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "send", "A1", "-"}}, "/srv/app", "/home/u", "", caller)
 	tell.Stdin = &piped
 	add(tell)
-	bug, _ := RequestFor(Command{Kind: KindTell, Args: []string{"bug", "new", "Wrong pane", "--body", "-"}}, "/srv/app", "/home/u", "", caller)
+	trouble, _ := RequestFor(Command{Kind: KindTell, Args: []string{"trouble", "new", "Wrong pane", "--body", "-", "--no-task"}}, "/srv/app", "/home/u", "", caller)
 	report := "what I saw\n"
-	bug.Stdin = &report
-	add(bug)
+	trouble.Stdin = &report
+	add(trouble)
 	attach, _ := RequestFor(Command{Kind: KindTell, Args: []string{"escalation", "new", "--task", "1", "--title", "t", "--body", "b", "--attach", "shot.png"}}, "/srv/app", "/home/u", "", caller)
 	attach.Files = map[string]string{"/srv/app/shot.png": "iVBORw0KGgo="}
 	add(attach)

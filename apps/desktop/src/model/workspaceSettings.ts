@@ -25,6 +25,7 @@
  * reads them), so the page, the hosts and main share it.
  */
 
+import { settingsPath } from "./menuPath.js";
 import { checkValue, type Schema } from "./schema.js";
 import { LANGUAGE_ID, LANGUAGE_SECTION } from "./settingLayers.js";
 import type { SettingsProblem } from "./settingsProblems.js";
@@ -144,7 +145,7 @@ export const RETIRED_LAYER_FILES: Readonly<Record<string, FileLayer["id"]>> = {
 export function retiredLayerFileText(old: string): string {
   const id = RETIRED_LAYER_FILES[old];
   if (id === undefined) throw new Error(`${old} is not a retired file name`);
-  return `not read: it is the old name of ${layerFile(id)}; rename it to that`;
+  return `読み込みません。${layerFile(id)} の古い名前です。その名前に変えてください`;
 }
 
 /**
@@ -222,7 +223,7 @@ export function parseJsonc(text: string): unknown {
         ? undefined
         : withoutCommas.slice(0, Number(position[1])).split("\n").length;
     throw new Error(
-      `it is not JSON with comments${line === undefined ? "" : ` (line ${String(line)})`}: ${message}`,
+      `コメント付きの JSON として読めません${line === undefined ? "" : ` (${String(line)} 行目)`}: ${message}`,
     );
   }
 }
@@ -343,7 +344,7 @@ export function settingsTree(
       problems.push({
         file,
         kind: from.format === "jsonc" ? "unhonoured" : "key",
-        message: `${key} is a language override, which DevHub does not read`,
+        message: `${key} は言語ごとの上書きです。DevHub は読み込みません`,
       });
       continue;
     }
@@ -352,7 +353,7 @@ export function settingsTree(
       problems.push({
         file,
         kind: "key",
-        message: `${JSON.stringify(key)} is one TOML key with a dot in it, which names no setting; it is left out (as a path it is ${parts.every((part) => /^[A-Za-z0-9_-]+$/u.test(part)) ? parts.join(".") : parts.map((part) => JSON.stringify(part)).join(".")} = …, or a table)`,
+        message: `${JSON.stringify(key)} はドットを含む 1 つの TOML キーで、どの設定も指しません。使いません (階層として書くなら ${parts.every((part) => /^[A-Za-z0-9_-]+$/u.test(part)) ? parts.join(".") : parts.map((part) => JSON.stringify(part)).join(".")} = … か、テーブルにしてください)`,
       });
       continue;
     }
@@ -362,8 +363,8 @@ export function settingsTree(
         file,
         kind: "key",
         message: path.includes("__proto__")
-          ? `${JSON.stringify(key)} has a part __proto__, which DevHub does not take as a setting's name; it is left out`
-          : `${JSON.stringify(key)} has an empty part, so it names no setting; it is left out`,
+          ? `${JSON.stringify(key)} は __proto__ という部分を含みます。DevHub はこれを設定の名前として扱わないため、使いません`
+          : `${JSON.stringify(key)} には空の部分があり、どの設定も指しません。使いません`,
       });
       continue;
     }
@@ -373,7 +374,7 @@ export function settingsTree(
     problems.push({
       file,
       kind: "key",
-      message: `${clash} is given more than once (a dotted key and a table both reach it); the later one is taken`,
+      message: `${clash} が 2 回以上指定されています (ドット付きのキーとテーブルの両方)。後のほうを使います`,
     });
   return tree;
 }
@@ -546,7 +547,7 @@ export function programCoveredText(
   value: string,
   why: string,
 ): string {
-  return `${JSON.stringify(key)} names ${JSON.stringify(value)}, and ${why}, so a program a repository holds would run; it is left out`;
+  return `${JSON.stringify(key)} は ${JSON.stringify(value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`;
 }
 
 /** Why the person-only `key` was not taken from, or written to, a repository's file. */
@@ -556,9 +557,9 @@ export function personOnlyText(
 ): string {
   const why =
     typeof trusted === "object"
-      ? `whether this Workspace's folder is trusted could not be told (${trusted.unknown})`
-      : "this Workspace's folder is not trusted";
-  return `${JSON.stringify(key)} is set only in ${USER_SETTINGS}, or in a Workspace's own files when its folder is trusted (Settings ▸ Trust), since with it a repository chooses what runs or where it connects; ${why}, so it is left out`;
+      ? `このワークスペースのフォルダを信頼しているか判断できませんでした（${trusted.unknown}）`
+      : "このワークスペースのフォルダは信頼されていません";
+  return `${JSON.stringify(key)} を使うと、リポジトリが何を実行するか、どこに接続するかを決められます。そのため ${USER_SETTINGS} か、フォルダを信頼したワークスペースのファイル（${settingsPath("信頼")}）でだけ設定できます。${why}。そのため使いません`;
 }
 
 /** `keys` as each language section of `tree` would hold them: `language.<id>.<key>`. */
@@ -595,7 +596,7 @@ function languageSections(
   delete rest[LANGUAGE_SECTION];
   if (!isTree(sections)) {
     said(
-      `${LANGUAGE_SECTION} is not a table of languages ([${LANGUAGE_SECTION}.<id>]); it is left out`,
+      `${LANGUAGE_SECTION} が言語ごとのテーブル ([${LANGUAGE_SECTION}.<id>]) になっていません。使いません`,
     );
     return rest;
   }
@@ -603,7 +604,7 @@ function languageSections(
   for (const [id, section] of Object.entries(sections)) {
     if (!LANGUAGE_ID.test(id) || !isTree(section)) {
       said(
-        `${LANGUAGE_SECTION}.${id} is not a language's section (a language id, then a table); it is left out`,
+        `${LANGUAGE_SECTION}.${id} は言語のセクション (言語 ID のテーブル) ではありません。使いません`,
       );
       continue;
     }
@@ -611,7 +612,7 @@ function languageSections(
     for (const [key, value] of leaves(section, [])) {
       if (!taken.has(key)) {
         said(
-          `${LANGUAGE_SECTION}.${id}.${key} names no setting that takes a language (an extension's setting declaring the language scope); it is left out`,
+          `${LANGUAGE_SECTION}.${id}.${key} は、言語ごとに設定できる設定 (拡張機能が言語スコープを宣言した設定) ではありません。使いません`,
         );
         continue;
       }
@@ -716,7 +717,7 @@ export function workspaceSettings(
         problems.push({
           file: layer.fileName,
           kind: "key",
-          message: `${key}: ${checked.error}; it is left out`,
+          message: `${key}: ${checked.error} (使いません)`,
         });
       }
     tree = mergeSettings(tree, own);

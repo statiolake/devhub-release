@@ -47,7 +47,7 @@ export type ProgramPlaces = readonly [
 export const PROGRAM_PLACES_SCRIPT = `
 folder=$1; shift
 if [ -n "$folder" ] && [ ! -d "$folder" ]; then
-  printf '%s is not a directory here\\n' "$folder" >&2; exit 3
+  printf '%s はフォルダではありません\\n' "$folder" >&2; exit 3
 fi
 nl='
 '
@@ -90,7 +90,7 @@ for t; do
   if resolve "$t"; then
     deepest "$p"
     if realdir "$d"; then under "$r"; emit "$r" "$in"; else emit '!' "the real directory of $d could not be found"; fi
-  else emit '!' "the links of $t could not be followed"; fi
+  else emit '!' "$t のリンクをたどれませんでした"; fi
   parent=\${t%/*}; [ -z "$parent" ] && parent=/
   deepest "$parent"
   if realdir "$d"; then under "$r"; emit "$r" "$in"; else emit '!' "the real directory of $d could not be found"; fi

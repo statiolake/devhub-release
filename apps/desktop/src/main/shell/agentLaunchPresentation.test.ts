@@ -373,7 +373,7 @@ describe("an Agent whose profile names secrets", () => {
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain(
-			"OPENAI_API_KEY could not be read",
+			"から OPENAI_API_KEY を読めなかったため",
 		);
 		expect(spawn).not.toHaveBeenCalled();
 	});
@@ -390,7 +390,7 @@ describe("an Agent whose profile names secrets", () => {
 			"Keyed 1",
 		);
 		expect(result).toMatchObject({ kind: "failed" });
-		expect(JSON.stringify(result)).toContain("no secret store");
+		expect(JSON.stringify(result)).toContain("シークレットストアがありません");
 		expect(spawn).not.toHaveBeenCalled();
 	});
 

@@ -651,7 +651,6 @@ function commentsOf(node: Json): { comments?: ReadComments } {
 							...(login(record(last["author"]) ?? {}) === undefined
 								? {}
 								: { author: login(record(last["author"]) ?? {})! }),
-							excerpt: body.replace(/\s+/gu, " ").trim().slice(0, 120),
 							devhub: /^\s*\[[\w-]+\]/u.test(body),
 						},
 					}),

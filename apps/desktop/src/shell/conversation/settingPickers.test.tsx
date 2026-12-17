@@ -373,6 +373,7 @@ describe("the defaults for new sessions", () => {
     cli: "claude",
     model: { value: "opus", source: "settings" },
     effort: { value: "medium", source: "settings" },
+    mode: { value: "auto", source: "settings" },
   };
 
   function drawn(defaults: CliDefaults = SETTINGS) {
@@ -438,6 +439,28 @@ describe("the defaults for new sessions", () => {
       altKey: true,
     });
     expect(setCliDefault).not.toHaveBeenCalled();
+  });
+
+  it("makes a permission mode the default, and only marks a profile's own", async () => {
+    const MODES = {
+      ...SESSION,
+      mode: {
+        current: "default",
+        choices: [
+          { id: "default", label: "既定" },
+          { id: "auto", label: "自動" },
+        ],
+      },
+    };
+    const cliDefaults = vi.fn(() => Promise.resolve(SETTINGS));
+    const setCliDefault = vi.fn(() => Promise.resolve());
+    draw(withSession(MODES), fakeActions({ cliDefaults, setCliDefault }));
+    await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
+    await act(async () => {});
+    const rows = openSetting("権限");
+    expect(marks(rows)).toEqual(["既定にする", "既定"]);
+    fireEvent.click(rows[0]!.querySelector("[data-make-default]")!);
+    expect(setCliDefault).toHaveBeenCalledWith("mode", "default");
   });
 
   it("says when the profile's own arguments name the setting", async () => {
@@ -515,6 +538,7 @@ describe("the defaults for new sessions", () => {
         cli: "codex",
         model: { value: "gpt-b", source: "settings" },
         effort: { value: "medium", source: "settings" },
+        mode: { value: "auto", source: "settings" },
       }),
     );
     draw(withSession(codex), fakeActions({ cliDefaults }));

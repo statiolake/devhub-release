@@ -26,11 +26,11 @@
  * resumed session is told too.
  */
 export const FILE_LINK_INSTRUCTIONS = [
-	"File links: this conversation is shown in DevHub, which opens a Markdown link to a local file in its Review tab beside you, the file with its changes drawn in place, at that line (one outside your workspace opens in the editor).",
-	"Whenever you mention a file, write it as a Markdown link whose target is its local path relative to your working directory (absolute only for files outside it),",
-	"with the line as #L42 or a range as #L42-L50, e.g. [src/app.ts:42](src/app.ts#L42) or [README.md](README.md).",
-	"Put a target that contains spaces in angle brackets: [my file.ts](<docs/my file.ts#L3>).",
-	"Never link a GitHub or other remote URL for a file that is on this machine.",
+	"ファイルのリンク: この会話は DevHub に表示され、ローカルのファイルへの Markdown リンクは、あなたの隣のレビュー タブでそのファイルを変更を描いた形でその行に開く (ワークスペースの外のものはエディターで開く)。",
+	"ファイルに触れるときはいつも、作業ディレクトリからの相対パス (その外のファイルだけ絶対パス) を行き先にした Markdown リンクで書く。",
+	"行は #L42、範囲は #L42-L50。例: [src/app.ts:42](src/app.ts#L42)、[README.md](README.md)。",
+	"空白を含む行き先は山かっこで囲む: [my file.ts](<docs/my file.ts#L3>)。",
+	"このマシンにあるファイルを GitHub などリモートの URL でリンクしない。",
 ].join(" ");
 
 /**
@@ -47,12 +47,12 @@ export const FILE_LINK_INSTRUCTIONS = [
  * self-contained in order to draw at all.
  */
 export const RICH_OUTPUT_INSTRUCTIONS = [
-	"Rich output: DevHub draws closed ```svg, ```mermaid, ```markdown, ```marp (Marp slides, `marp: true` front matter), ```diff, ```html and ```vega-lite (JSON spec) blocks, and embeds a local file written as ![alt](path), the path as for a file link — PNG/JPEG (e.g. from matplotlib), .svg, .md (Marp too), .mmd, .diff, .html, .vl.json — redrawn when the file changes.",
-	"Keep them self-contained: no scripts or external resources (chart data inline in values).",
-	"A diagram or figure: an inline ```svg first; once it is being revised, write the SVG to a file and embed it.",
-	"A chart or graph: inline ```vega-lite, or embed a script's output (a PNG, a spec file).",
-	"Slides: Marp, best as a .md file embedded. A write-up or document: HTML, best as a file embedded. A proposed change: ```diff.",
-	"Never ASCII art: anything picture-like is SVG. Unasked, draw only where a picture explains better than prose, and keep it small.",
+	"リッチな出力: DevHub は閉じた ```svg、```mermaid、```markdown、```marp (Marp のスライド。front matter に `marp: true`)、```diff、```html、```vega-lite (JSON の spec) のブロックを描き、![alt](path) で書いたローカルのファイル (パスはファイルのリンクと同じ) を埋め込む — PNG/JPEG (matplotlib の出力など)、.svg、.md (Marp も)、.mmd、.diff、.html、.vl.json。ファイルが変わると描き直す。",
+	"どれも自己完結させる: スクリプトや外部のリソースは使わない (グラフのデータは values に入れる)。",
+	"図: まずインラインの ```svg。直していくようになったら SVG をファイルに書いて埋め込む。",
+	"グラフ: インラインの ```vega-lite か、スクリプトの出力 (PNG、spec のファイル) を埋め込む。",
+	"スライド: Marp。.md ファイルを埋め込むのがよい。文書: HTML。ファイルを埋め込むのがよい。変更の提案: ```diff。",
+	"アスキーアートは使わない: 絵になるものは SVG で。頼まれていなければ、文より絵のほうが伝わるところだけ、小さく描く。",
 ].join(" ");
 
 /**

@@ -11,15 +11,15 @@ describe(":set editor.diagnostics.*", () => {
     const v = vim("|a");
     v.keys(":set editor.diagnostics.underline<CR>");
     expect(v.engine.message?.text).toBe(
-      "editor.diagnostics.underline = true (the default)",
+      "editor.diagnostics.underline = true（デフォルト）",
     );
     v.keys(":set editor.diagnostics.signs<CR>");
     expect(v.engine.message?.text).toBe(
-      "editor.diagnostics.signs = true (the default)",
+      "editor.diagnostics.signs = true（デフォルト）",
     );
     v.keys(":set editor.diagnostics.virtual_text<CR>");
     expect(v.engine.message?.text).toBe(
-      'editor.diagnostics.virtual_text = "off" (the default)',
+      'editor.diagnostics.virtual_text = "off"（デフォルト）',
     );
   });
 
@@ -31,7 +31,7 @@ describe(":set editor.diagnostics.*", () => {
     expect(v.engine.message?.text).toMatch(/^E: /u);
     v.keys(":set editor.diagnostics.virtual_text<CR>");
     expect(v.engine.message?.text).toBe(
-      'editor.diagnostics.virtual_text = "off" (the default)',
+      'editor.diagnostics.virtual_text = "off"（デフォルト）',
     );
   });
 
@@ -40,7 +40,7 @@ describe(":set editor.diagnostics.*", () => {
     v.keys(":set editor.diagnostics.virtual_text current_line<CR>");
     v.keys(":set editor.diagnostics.virtual_text<CR>");
     expect(v.engine.message?.text).toBe(
-      'editor.diagnostics.virtual_text = "current_line" (this buffer)',
+      'editor.diagnostics.virtual_text = "current_line"（このバッファ）',
     );
   });
 });

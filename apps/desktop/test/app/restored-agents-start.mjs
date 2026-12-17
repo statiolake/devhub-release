@@ -101,7 +101,6 @@ try {
         paths.workspaceA,
         "--profile",
         "fake",
-        "--gui",
         "--unmanaged",
         "--name",
         "restored-one",

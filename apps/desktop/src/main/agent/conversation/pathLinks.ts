@@ -19,7 +19,7 @@ import { posix } from "node:path";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { FileSelection } from "../../cli/fileSelection.js";
-import type { Runtime } from "../../runtime/runtime.js";
+import { machinePrefix, type Runtime } from "../../runtime/runtime.js";
 
 /** As much of a machine as the question needs. */
 export type PathMachine = Pick<Runtime, "exec" | "home" | "where">;
@@ -127,14 +127,14 @@ async function filesAmong(
 	});
 	if (result.code !== 0) {
 		throw new Error(
-			`DevHub could not ask${machine.where} which paths in the conversation are files (exit ${String(result.code ?? result.signal)}): ${result.stderr.toString("utf8").trim()}`,
+			`DevHub は${machinePrefix(machine.where, "で") === "" ? "" : ` ${machinePrefix(machine.where, "で").trimEnd()}`}、会話中のどのパスがファイルかを確かめられませんでした (exit ${String(result.code ?? result.signal)}): ${result.stderr.toString("utf8").trim()}`,
 		);
 	}
 	const lines = result.stdout.toString("utf8").split("\n");
 	if (lines.at(-1) === "") lines.pop();
 	if (lines.length !== paths.length) {
 		throw new Error(
-			`asked${machine.where} about ${paths.length} paths, /bin/sh answered ${lines.length}`,
+			`${machinePrefix(machine.where)}/bin/sh に ${paths.length} 個のパスを尋ねましたが、答えは ${lines.length} 個でした`,
 		);
 	}
 	return lines.map((line) => line === "1");

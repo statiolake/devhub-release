@@ -858,7 +858,7 @@
    `--node-edge`, and inside it a second pixel (`--node-inner`) that makes
    it the focus edge under the pointer, with the keys, and while its
    details are open. Around it, a ring (`--node-ring`) only on a node that
-   asks the person (an open bug report on a task asks them too). The
+   asks the person (an open trouble on a task asks them too). The
    plan's lines are the language's ("Every line there is") and no others:
    no glow, no shadow, no edge in a severity's colour. */
 .orchestrator-node {
@@ -1014,8 +1014,8 @@
 }
 
 /* What is raised on a task, in one format (`ReportCard`): an escalation or
-   a bug report, laid out alike — no edge or row of its own
-   (project-items#191). A bug report is marked by its label and number;
+   a trouble, laid out alike — no edge or row of its own
+   (project-items#191). A trouble is marked by its label and number;
    its special actions are its composer's quick replies, as an
    escalation's options are. */
 .orchestrator-report-kind {

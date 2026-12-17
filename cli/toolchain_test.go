@@ -93,14 +93,14 @@ func TestToolchainConnectionLostBeforeTheEndIsAFailure(t *testing.T) {
 		return []string{`{"stdout":"` + b64("partial") + `"}`}
 	})
 	code, stdout, stderr := run(t, []string{"toolchain", "--", "ls"}, localEnv(socket), "", false)
-	if code != 1 || stdout != "partial" || !strings.Contains(stderr, "closed the connection") {
+	if code != 1 || stdout != "partial" || !strings.Contains(stderr, "コマンドが終わる前に DevHub が接続を閉じました") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
 
 func TestToolchainWithoutACommandIsRefusedAsUsage(t *testing.T) {
 	code, _, stderr := run(t, []string{"toolchain"}, map[string]string{}, "", false)
-	if code != 2 || !strings.Contains(stderr, "toolchain runs a command") {
+	if code != 2 || !strings.Contains(stderr, "ツールチェーンでコマンドを実行します") {
 		t.Fatalf("code %d stderr %q", code, stderr)
 	}
 }

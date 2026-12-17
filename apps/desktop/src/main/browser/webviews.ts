@@ -44,7 +44,8 @@
  * (rule c). Throttled in the background as the platform does it, but not
  * while an Agent works on it (`agentHold.ts`): that page is a page in front,
  * whatever the window and the tab. A popup's
- * window is given the same, and is focused as a window is, when it opens.
+ * window is given the same, and is focused as a window is when it opens,
+ * unless an Agent's act opened it (`popupWindowOptions`).
  */
 export function guestPreferences(): Electron.WebPreferences {
 	return {
@@ -143,10 +144,14 @@ export function popupDisposition(
 /**
  * The window a popup with features opens in: small, over DevHub's, in the
  * opener's session (Electron keeps it for a popup), with a tab's preferences.
+ * One an Agent's act opened is not shown here: a window shown is a window
+ * focused, which ends whatever the person was typing in DevHub's window
+ * (#335). Its opener shows it without the focus (`showInactive`) once made.
  */
 export function popupWindowOptions(
 	parent: Electron.BaseWindow | undefined,
 	features: string,
+	byAgent: boolean,
 ): Electron.BrowserWindowConstructorOptions {
 	const size = (name: string, fallback: number): number => {
 		const match = new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*(\\d+)`, "u").exec(
@@ -159,7 +164,7 @@ export function popupWindowOptions(
 		width: size("width", 600),
 		height: size("height", 700),
 		...(parent === undefined ? {} : { parent }),
-		show: true,
+		show: !byAgent,
 		autoHideMenuBar: true,
 		webPreferences: guestPreferences(),
 	};

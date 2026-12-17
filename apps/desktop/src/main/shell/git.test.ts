@@ -42,7 +42,9 @@ import {
 	readCheckout,
 	readRepository,
 	runGit,
+	saysNoRepository,
 	unlockWorktree,
+	workspaceFailure,
 	type GitCommand,
 } from "./git.js";
 
@@ -84,6 +86,34 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await rm(parent, { recursive: true, force: true });
+});
+
+describe("a git that says there is no repository", () => {
+	it("is git's not a git repository, or the boundary line it ends with at a mount point", () => {
+		const at = " (local: git rev-parse --show-toplevel in /mnt/plain)";
+		expect(
+			saysNoRepository(
+				workspaceFailure(
+					`fatal: not a git repository (or any of the parent directories): .git${at}`,
+				),
+			),
+		).toBe(true);
+		// git's last line at a mount point, all runGit keeps of its stderr.
+		expect(
+			saysNoRepository(
+				workspaceFailure(
+					`Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).${at}`,
+				),
+			),
+		).toBe(true);
+		expect(
+			saysNoRepository(
+				workspaceFailure(
+					`fatal: detected dubious ownership in repository at '/mnt/plain'${at}`,
+				),
+			),
+		).toBe(false);
+	});
 });
 
 describe("reading a repository", () => {

@@ -156,14 +156,12 @@ describe("an Agent as a page", () => {
 			await agents.make!(WS, {
 				pane: "r1",
 				size,
-				agent: { profile: "codex", presentation: "tui", name: "fix" },
+				agent: { profile: "codex", name: "fix" },
 			}),
 		).toBe("a-new");
-		expect(start.mock.calls).toEqual([
-			[WS, { profile: "codex", presentation: "tui", name: "fix" }],
-		]);
+		expect(start.mock.calls).toEqual([[WS, { profile: "codex", name: "fix" }]]);
 		await expect(agents.make!(WS, { pane: "r2", size })).rejects.toThrow(
-			/needs its profile/,
+			/プロファイルが必要です/,
 		);
 	});
 });

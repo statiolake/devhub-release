@@ -9,13 +9,12 @@ import {
 	LEADER,
 	directEnterMessage,
 	directLeaveMessage,
-	planFirstMessage,
 	decidedMessage,
 	eventMessage,
 	noProgressFact,
 	limitResumeMessage,
-	returnedMessage,
-	SYSTEM_NOTICE,
+	returnedWords,
+	notice,
 	spoken,
 	MASTER,
 	VAGUE_FRAMINGS,
@@ -25,25 +24,8 @@ import {
 import { injected } from "../../model/injectedTexts.js";
 import { memberSkillKinds } from "../../model/ruleCards.js";
 
-/** Every text DevHub itself puts into a worker's conversation, and who it says speaks. */
-const WORKER_BOUND: Record<string, readonly [string, string]> = {
-	directEnter: [SYSTEM_NOTICE, directEnterMessage()],
-	directLeave: [SYSTEM_NOTICE, directLeaveMessage()],
-	planFirst: [SYSTEM_NOTICE, planFirstMessage()],
-	noProgress: [
-		SYSTEM_NOTICE,
-		eventMessage(
-			{ id: 4, title: "完了確認" },
-			noProgressFact(
-				{ id: 4, title: "完了確認" },
-				{ name: "Review", instruction: "PR を出す" },
-			),
-		),
-	],
-	events: [
-		SYSTEM_NOTICE,
-		eventMessage({ id: 4, title: "完了確認" }, "CI が失敗しています"),
-	],
+/** Words someone said to a worker, and who it says speaks. */
+const SPOKEN: Record<string, readonly [string, string]> = {
 	decidedByRouter: [
 		LEADER,
 		decidedMessage(answererOf("router"), 3, "順番", "先に API", "前と同じ"),
@@ -52,47 +34,61 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 		LEADER,
 		decidedMessage(answererOf("handler"), 3, "順番", "先に API", "前と同じ"),
 	],
-	returned: [LEADER, returnedMessage(5, "確認", "根拠がない")],
 	agentSendByLeaderTurn: [LEADER, spoken(LEADER, "続けて")],
-	limitResume: [
-		SYSTEM_NOTICE,
-		limitResumeMessage({ id: 4, title: "完了確認" }, "codex"),
-	],
-	limitReopen: [
-		SYSTEM_NOTICE,
-		// DevHub's words on the task, carried as a system notice.
-		spoken(
-			SYSTEM_NOTICE,
-			injected("limit_reopen", {
-				TASK: "4",
-				TITLE: "完了確認",
-				FROM: "worker",
-			}),
+};
+
+/** DevHub's own notices to a worker: 「システム: 」 first, the 困りごと line last. */
+const NOTICES: Record<string, string> = {
+	returned: notice(returnedWords(5, "確認", "根拠がない")),
+	directEnter: directEnterMessage(),
+	directLeave: directLeaveMessage(),
+	noProgress: eventMessage(
+		{ id: 4, title: "完了確認" },
+		noProgressFact(
+			{ id: 4, title: "完了確認" },
+			{ name: "Review", instruction: "PR を出す" },
 		),
-	],
+	),
+	events: eventMessage({ id: 4, title: "完了確認" }, "CI が失敗しています"),
+	limitResume: limitResumeMessage({ id: 4, title: "完了確認" }, "codex"),
+	limitReopen: notice(
+		injected("limit_reopen", { TASK: "4", TITLE: "完了確認", FROM: "worker" }),
+	),
 };
 
 const PREFIX = new RegExp(
-	`^(?:${MEMBER_SPEAKERS.map((one) => (one === SYSTEM_NOTICE ? one : `${one}より`)).join("|")}): `,
+	`^(?:${MEMBER_SPEAKERS.map((one) => `${one}より`).join("|")}): `,
 	"u",
 );
 
 describe("worker-bound texts", () => {
-	for (const [name, [speaker, text]] of Object.entries(WORKER_BOUND)) {
+	for (const [name, [speaker, text]] of Object.entries(SPOKEN)) {
 		it(`${name} starts with its role speaker`, () => {
 			expect(text).toMatch(PREFIX);
 			expect(text.startsWith(spoken(speaker as never, ""))).toBe(true);
 		});
+	}
+	for (const [name, text] of Object.entries(NOTICES))
+		it(`${name}, DevHub's notice, starts with 「システム: 」 and ends with the 困りごと line`, () => {
+			expect(text).not.toMatch(PREFIX);
+			expect(text.startsWith(injected("system_prefix"))).toBe(true);
+			expect(text.endsWith(injected("trouble_line", { WHAT: "通知" }))).toBe(
+				true,
+			);
+		});
+	for (const [name, text] of [
+		...Object.entries(SPOKEN).map(([one, [, words]]) => [one, words] as const),
+		...Object.entries(NOTICES),
+	])
 		it(`${name} carries none of the old vague framings`, () => {
 			for (const pattern of VAGUE_FRAMINGS) expect(text).not.toMatch(pattern);
 		});
-	}
 
 	it("only the master's own words are said as the master's", () => {
 		// DevHub, the leader and a leader never speak in the person's name.
 		for (const kind of ["router", "handler"] as const)
 			expect(answererOf(kind)).not.toBe(MASTER);
-		expect(returnedMessage(1, "t", "w").startsWith(`${MASTER}より`)).toBe(
+		expect(notice(returnedWords(1, "t", "w")).startsWith(`${MASTER}より`)).toBe(
 			false,
 		);
 	});
@@ -105,8 +101,21 @@ describe("worker-bound texts", () => {
 			"DevHub (処理役 h-1) が人の代わりに答えました",
 			"esc=1 はルーターに差し戻されました",
 			"DevHub より: このタスクのメモ",
+			"システム通知: CI が失敗しています",
+			"マスターより: この指示どおりに進めてください:",
 		])
 			expect(VAGUE_FRAMINGS.some((p) => p.test(old))).toBe(true);
+	});
+
+	it("an event that can be muted says how to ask, once", () => {
+		const text = eventMessage(
+			{ id: 4, title: "完了確認" },
+			"CI が失敗しています",
+			undefined,
+			"ci_failing",
+		);
+		expect(text).toContain("--task 4 --event ci_failing");
+		expect(text.match(/--event/gu)).toHaveLength(1);
 	});
 });
 
@@ -140,7 +149,7 @@ describe("model-facing prose calls everyone by role", () => {
 		});
 });
 
-describe('a member\'s notification is the fact alone (docs/orchestrator.md, "Who is told first")', () => {
+describe('a member\'s notification is the fact and the one next step (docs/orchestrator.md, "Who is told first")', () => {
 	const task = { id: 12, title: "ログイン画面の修正" };
 	const ci = injected("event_ci_failing", {
 		PR: "https://github.com/o/app/pull/9 (head abc1234)",
@@ -153,54 +162,46 @@ describe('a member\'s notification is the fact alone (docs/orchestrator.md, "Who
 			task,
 			noProgressFact(task, { name: "Review", instruction: "PR を出す" }),
 		),
-		illegalWait: spoken(
-			SYSTEM_NOTICE,
+		illegalWait: notice(
 			injected("illegal_wait", {
 				TASK: "12",
-				VERDICT: "BACKGROUND",
-				STOPPED: "バックグラウンド「npm run dev」",
+				WHY: "バックグラウンドの作業を待つだけの番になっていたので、番を中断しました",
 			}),
 		),
 	};
 
 	for (const [name, text] of Object.entries(delivered))
-		it(`${name}: no menu, kind catalogue, bug paragraph or second header; the task named once`, () => {
+		it(`${name}: no menu, kind catalogue or preface; the task named once; one 困りごと line`, () => {
 			expect(text).not.toContain("次のどれかを選んでください");
 			expect(text).not.toContain(memberSkillKinds());
 			expect(text).not.toContain("devhub_bug");
-			expect(text).not.toContain("バックグラウンドのタスク (開発サーバー");
-			expect(text.match(/システム通知/gu)).toHaveLength(1);
+			expect(text).not.toContain("システム通知");
 			expect(text.match(/%12/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+			expect(text.match(/trouble new/gu)).toHaveLength(1);
 		});
 
-	it("is one line: the fact as read, with where it was read", () => {
+	it("is the fact and the one next step, then the 困りごと line", () => {
 		expect(delivered.event).toBe(
-			"システム通知: %12「ログイン画面の修正」: CI が失敗しています: https://github.com/o/app/pull/9 (head abc1234)",
+			`システム: %12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。\n${injected("trouble_line", { WHAT: "通知" })}`,
 		);
 		expect(delivered.gated.split("\n")).toEqual([
-			"システム通知: (まだ番ではありません: 前が未了: %3)",
-			"%12「ログイン画面の修正」: CI が失敗しています: https://github.com/o/app/pull/9 (head abc1234)",
+			"システム: (まだ番ではありません: 前が未了: %3。番が来るまで、この件には対応しなくてかまいません)",
+			"%12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。",
+			injected("trouble_line", { WHAT: "通知" }),
 		]);
 	});
 
-	it("no_progress says the fact and the step's instruction, not what to do (the nag's three ways are gone)", () => {
+	it("no_progress says the fact, the step's instruction and the one next step", () => {
 		expect(delivered.noProgress).toBe(
-			"システム通知: %12「ログイン画面の修正」: 止まっています (工程「Review」: PR を出す)。前のターンから何も変わっていません。",
+			`システム: %12: 作業が止まっています (工程「Review」: PR を出す)。任された範囲で次の一手を自分で決めて進めてください。\n${injected("trouble_line", { WHAT: "通知" })}`,
 		);
-		for (const text of Object.values(delivered).slice(0, 3)) {
-			expect(text).not.toContain("escalation new");
-			expect(text).not.toContain("task done");
-			expect(text).not.toContain("してください");
-		}
 	});
 
-	it("leaves what to do to the member's skill, said there once", () => {
+	it("leaves the rest to the member's skill, said there once", () => {
 		const skill = memberSkillText("devhub");
 		for (const words of [
-			"**システム通知は DevHub が見ている事実を述べる。**",
-			"**A move on GitHub is never approval.**",
-			"**Plan first (plan_first)**",
-			"**DevHub の不具合・足りない機能は不具合報告で上げる**",
+			"**DevHub の通知は事実と次の一手を述べる。**",
+			"**GitHub での移動は承認ではない。**",
 		])
 			expect(skill.split(words)).toHaveLength(2);
 	});

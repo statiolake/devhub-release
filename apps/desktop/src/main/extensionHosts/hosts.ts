@@ -71,7 +71,12 @@ import type {
 } from "../../ipc/extensionBroker.js";
 import type { TaskCommandContextWire } from "../../ipc/extensionManifest.js";
 import { failureText } from "../../model/wire.js";
-import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
+import {
+	machineName,
+	machinePrefix,
+	type NodeProgram,
+	type ToolchainRuntime,
+} from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { LinkPort } from "../terminal/streamLink.js";
 import {
@@ -663,7 +668,7 @@ export class ExtensionHosts {
 		ui.control = this.#controlPeer(
 			ui,
 			control.port1,
-			"the UI host",
+			"UI ホスト",
 			async () => {
 				const named = await this.#uiServers();
 				return {
@@ -673,7 +678,7 @@ export class ExtensionHosts {
 					workspaceSettings: await this.#treeFor(
 						ui,
 						undefined,
-						"the UI host",
+						"UI ホスト",
 						this.#ports.personSettings,
 					),
 					mounts: null,
@@ -724,13 +729,13 @@ export class ExtensionHosts {
 			ui.control?.close();
 			ui.control = undefined;
 			if (this.#disposed) return;
-			const message = `the UI host exited with code ${String(code)}`;
+			const message = `UI ホストがコード ${String(code)} で終了しました`;
 			this.#ports.log(message);
 			this.#ports.extensions.uiHostGone(message);
 			if (!ui.budget.take(this.#ports.now())) {
 				this.#uiDown(
 					ui,
-					`${message}, and has been restarted as often as the rule allows`,
+					`${message} (再起動の上限に達しました: 3 分間に 5 回)`,
 				);
 				return;
 			}
@@ -1012,7 +1017,7 @@ export class ExtensionHosts {
 			const at = absolute.indexOf(one);
 			const why =
 				at === -1
-					? "a ui part's server serves every Workspace, so it names no folder's program"
+					? "ui パートのサーバーはすべてのワークスペースに共通なので、フォルダの中のプログラムを指せません"
 					: covered[at];
 			if (why === undefined) continue;
 			const server = out[one.server]!;
@@ -1021,7 +1026,7 @@ export class ExtensionHosts {
 				settings: withoutSetting(server.settings, one.key),
 			};
 			say(
-				`the server ${server.name}'s default ${JSON.stringify(one.key)} names ${JSON.stringify(one.value)}, and ${why}; it is left out`,
+				`サーバー ${server.name} の既定値 ${JSON.stringify(one.key)} は ${JSON.stringify(one.value)} を指していますが、${why}。使いません`,
 			);
 		}
 		return { servers: out, problems };
@@ -1100,7 +1105,7 @@ export class ExtensionHosts {
 				);
 			return covered;
 		} catch (failure: unknown) {
-			const why = `where it is could not be told, so it counts as in an untrusted folder: ${text(failure)}`;
+			const why = `場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${text(failure)}`;
 			return targets.map(() => why);
 		}
 	}
@@ -1149,21 +1154,21 @@ export class ExtensionHosts {
 			refused = await this.#judgedOnce(host, folder, asked, covered);
 			if (generation === this.#trustGeneration) break;
 			if (tries === 3) {
-				refused = `which folders are trusted changed each time it was judged (${String(tries)} times), so it is not run`;
+				refused = `信頼するフォルダが判断のたびに変わったため (${String(tries)} 回)、実行しません`;
 				break;
 			}
 		}
 		const wire = host.sent.get(server);
 		const file =
 			wire === undefined
-				? "the extension host"
+				? "拡張機能ホスト"
 				: wire.source.kind === "settings"
 					? `[editor.language_servers.${server}]`
-					: `${wire.source.extension}'s manifest`;
+					: `${wire.source.extension} のマニフェスト`;
 		if (refused !== null)
 			keep(host.log, {
 				level: "warn",
-				text: `the server ${server} is not run: ${refused}`,
+				text: `言語サーバー ${server} は実行しません: ${refused}`,
 			});
 		// A server sent `unavailable` is said where that was decided
 		// (`#gated`, or the server's build), not again here; one no longer
@@ -1178,7 +1183,7 @@ export class ExtensionHosts {
 					: {
 							file,
 							kind: "program",
-							message: `the server ${server} is not run: ${refused}`,
+							message: `言語サーバー ${server} は実行しません: ${refused}`,
 						},
 			);
 		return refused;
@@ -1196,22 +1201,22 @@ export class ExtensionHosts {
 	): Promise<string | null> {
 		const wire = host.sent.get(server);
 		if (wire === undefined)
-			return `DevHub did not give this host a server named ${server}`;
+			return `DevHub はこのホストに ${server} という言語サーバーを渡していません`;
 		if (wire.unavailable !== undefined) return wire.unavailable;
 		const program = argv[0] ?? "";
 		if (!program.startsWith("/"))
-			return `its program ${JSON.stringify(program)} is not an absolute path`;
+			return `プログラム ${JSON.stringify(program)} が絶対パスではありません`;
 		const asked: { what: string; path: string; delivered: boolean }[] = [];
 		const refused: string[] = [];
 		const rooted = new Set((wire.rooted ?? []).map((at) => wire.command[at]));
 		const own = new Set(wire.extensionWords ?? []);
 		argv.forEach((word, at) => {
-			const what = at === 0 ? "its program" : "its argument";
+			const what = at === 0 ? "プログラム" : "引数";
 			// A word that named `${root}` is the folder's, whatever else it is.
 			if (at > 0 && rooted.has(word)) {
 				if (folder === undefined)
 					refused.push(
-						`${JSON.stringify(word)} names a folder, and this host has none`,
+						`${JSON.stringify(word)} はフォルダを指していますが、このホストにはフォルダがありません`,
 					);
 				else
 					asked.push({
@@ -1232,12 +1237,12 @@ export class ExtensionHosts {
 		for (const { key, value } of programs) {
 			if (folder === undefined && inAnyFolder(value)) {
 				refused.push(
-					`${key} names ${JSON.stringify(value)}, a Workspace's folder, and this host has none`,
+					`${key} が指す ${JSON.stringify(value)} はワークスペースのフォルダの中ですが、このホストにはワークスペースのフォルダがありません`,
 				);
 				continue;
 			}
 			asked.push({
-				what: `the program its ${key} names`,
+				what: `${key} が指すプログラム`,
 				path: programTarget(key, value, folder ?? "/"),
 				delivered: false,
 			});
@@ -1296,7 +1301,7 @@ export class ExtensionHosts {
 			return this.#treeFor(
 				ui,
 				workspace ?? undefined,
-				workspace ?? "the UI host",
+				workspace ?? "UI ホスト",
 				read,
 			);
 		});
@@ -1497,7 +1502,7 @@ export class ExtensionHosts {
 		host: LinkHost,
 		run: Run,
 	): Promise<void> {
-		const name = `the ${host.roles.join("+")} host of ${record.id}`;
+		const name = `${record.id} の ${host.roles.join("+")} ホスト`;
 		const { place } = host;
 		let argv: string[];
 		let env: Record<string, string>;
@@ -1518,7 +1523,7 @@ export class ExtensionHosts {
 		} catch (failure: unknown) {
 			if (host.run !== run) return;
 			host.run = undefined;
-			const message = `${name} could not be started${place.where}: ${text(failure)}`;
+			const message = `${machinePrefix(place.where, "で")}${name}を起動できませんでした: ${text(failure)}`;
 			this.#ports.log(message);
 			this.#setState(record, host, "disconnected", message);
 			return;
@@ -1616,7 +1621,7 @@ export class ExtensionHosts {
 		if (host.run !== run || run.stopping || record.ended) return;
 		host.run = undefined;
 		if (ending.refused !== undefined) {
-			const message = `${name}${place.where} was disconnected: ${ending.refused}`;
+			const message = `${machinePrefix(place.where)}${name}との接続が切れました: ${ending.refused}`;
 			this.#ports.log(message);
 			this.#setState(record, host, "disconnected", message);
 			return;
@@ -1624,17 +1629,17 @@ export class ExtensionHosts {
 		const end = ending.end;
 		const how =
 			end?.signal != null
-				? `was killed by ${end.signal}`
-				: `exited with code ${String(end?.code)}`;
+				? `${end.signal} で強制終了されました`
+				: `コード ${String(end?.code)} で終了しました`;
 		const last = lastLines(end?.stderr ?? "");
-		const message = `${name}${place.where} ${how}${last === "" ? "" : `: ${last}`}`;
+		const message = `${machinePrefix(place.where)}${name}が${how}${last === "" ? "" : `: ${last}`}`;
 		this.#ports.log(message);
 		if (!host.budget.take(this.#ports.now())) {
 			this.#setState(
 				record,
 				host,
 				"down",
-				`${message} (it has been restarted as often as the rule allows: 5 times in 3 minutes)`,
+				`${message} (再起動の上限に達しました: 3 分間に 5 回)`,
 			);
 			return;
 		}
@@ -1732,7 +1737,7 @@ export class ExtensionHosts {
 		if (folder === undefined)
 			return {
 				folder,
-				unmounted: `the Workspace's folder, ${host.folder}, is not mounted${host.place.where}, so a program there counts as in it`,
+				unmounted: `ワークスペースのフォルダ ${host.folder} が${machineName(host.place.where) === "" ? "" : ` ${machineName(host.place.where)} に`}マウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います`,
 			};
 		return {
 			folder,
@@ -1837,10 +1842,10 @@ export class ExtensionHosts {
 			const file =
 				server.source.kind === "settings"
 					? `[editor.language_servers.${server.name}]`
-					: `${server.source.extension}'s manifest`;
+					: `${server.source.extension} のマニフェスト`;
 			if ("word" in one) {
 				const word = servers[one.server]?.command[one.word] ?? "";
-				const message = `the server ${server.name} runs ${JSON.stringify(word)}, and ${why}, so it is not started`;
+				const message = `言語サーバー ${server.name} は ${JSON.stringify(word)} を実行しますが、${why}。そのため起動しません`;
 				out[one.server] = {
 					...server,
 					unavailable: server.unavailable ?? message,
@@ -1854,7 +1859,7 @@ export class ExtensionHosts {
 				problems.push({
 					file,
 					kind: "program",
-					message: `the server ${server.name}'s default ${JSON.stringify(one.key)} names ${JSON.stringify(one.value)}, and ${why}, so a program a repository holds would run; it is left out`,
+					message: `言語サーバー ${server.name} の既定値 ${JSON.stringify(one.key)} は ${JSON.stringify(one.value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`,
 				});
 			}
 		});
@@ -1915,12 +1920,12 @@ export class ExtensionHosts {
 					control.notify("host/servers", { servers, ...problemsOf(named) });
 					control.notify("host/recheck", null);
 				} catch (failure: unknown) {
-					const message = `its servers could not be judged again after the trust changed, so each asks again as it runs: ${text(failure)}`;
+					const message = `信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: ${text(failure)}`;
 					keep(host.log, { level: "error", text: message });
 					this.#ports.serverProblems(
 						record.id,
 						`${host.roles.join("+")} host`,
-						[{ file: "the trust", kind: "program", message }],
+						[{ file: "信頼", kind: "program", message }],
 					);
 					if (!control.closed) control.notify("host/recheck", null);
 				}
@@ -1962,7 +1967,7 @@ export class ExtensionHosts {
 			return settings;
 		} catch (failure: unknown) {
 			const last = this.#lastTrees.get(lastKey);
-			const line = `the settings of ${whose} could not be read, so its servers start with ${last === undefined ? "none" : "what they last were"}: ${text(failure)}`;
+			const line = `${whose} の設定を読めなかったため、言語サーバーは${last === undefined ? "設定なしで" : "前回の設定で"}起動します: ${text(failure)}`;
 			this.#ports.log(line);
 			keep(host.log, { level: "warn", text: line });
 			// A Workspace closed meanwhile has nobody to tell.
@@ -2019,13 +2024,13 @@ export class ExtensionHosts {
 						hello();
 						return true;
 					}
-					const message = `${name} runs a host.js other than this DevHub's (sha256 ${got === "" ? "none said" : `${got.slice(0, 16)}…`}, this DevHub's ${want.slice(0, 16)}…), so it is stopped and not started again: on this Mac, reopen DevHub (its host.js changed while it ran); on a host or in a container, remove extension-host/${want.slice(0, 16)} from its data folder so the next start delivers it again`;
+					const message = `${name}はこの DevHub のものと違う host.js で動いているため (sha256 ${got === "" ? "不明" : `${got.slice(0, 16)}…`}、この DevHub のものは ${want.slice(0, 16)}…)、停止し、起動し直しません。この Mac なら DevHub を開き直してください (動いている間に host.js が変わりました)。ホストやコンテナなら、そのデータフォルダから extension-host/${want.slice(0, 16)} を消すと、次の起動で配り直します`;
 					keep(host.log, { level: "error", text: message });
 					otherBuild(message);
 					return false;
 				},
 				(failure: unknown) => {
-					const message = `${name} could not be held to this DevHub's host.js, so it is stopped: ${text(failure)}`;
+					const message = `${name}がこの DevHub の host.js で動いているか確かめられなかったため、停止しました: ${text(failure)}`;
 					keep(host.log, { level: "error", text: message });
 					otherBuild(message);
 					return false;

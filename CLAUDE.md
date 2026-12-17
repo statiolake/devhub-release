@@ -12,10 +12,12 @@
   changed files, the typecheck, and only the vitest files that reach the
   change; ~30 s for a change to a few modules once the tree is provisioned:
   a fresh worktree's first run installs and builds first), or name only the
-  stages you need, e.g. `scripts/test-local.sh vitest pty`. Run the full suite (~3.5 min
-  on 4 CPUs; it uses every core) before pushing. Logs are in
-  `.spike/test-local/<stage>.log`.
-- Use CI only as the final check after pushing — not as the edit-test loop.
+  stages you need, e.g. `scripts/test-local.sh vitest pty`. When you run the
+  tests at the end, run the full suite (~3.5 min on 4 CPUs; it uses every
+  core). Logs are in `.spike/test-local/<stage>.log`.
+- 基本的にテストは後回しです。実装とテストの修正をしてコンパイルが通ったらテストせずmainにpushしてください。他のタスクが何もなくなったときにテストを実行し、修正してください。
+- Use CI only as the final check after the tests have run locally — not as
+  the edit-test loop.
 - Under root the test stages run as the unprivileged `devhub-test` user, so
   permission-based tests behave as on CI's macOS runner.
 - You are likely running inside the person's own DevHub, on its live tmux

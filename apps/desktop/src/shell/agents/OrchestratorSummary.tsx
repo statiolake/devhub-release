@@ -1,4 +1,7 @@
-import { BUG_STOPPED_WORD, bugStoppedTasks } from "../components/StatusMark";
+import {
+  TROUBLE_STOPPED_WORD,
+  troubleStoppedTasks,
+} from "../components/StatusMark";
 import { useRef, type RefObject } from "react";
 import type { OrchestratorBoardWire } from "../../ipc/contract";
 import {
@@ -180,19 +183,19 @@ export function GraphSummary({
       },
     });
   }
-  // Tasks stopped on a bug report wait for the person as an escalation
+  // Tasks stopped on a trouble wait for the person as an escalation
   // does, and are in no state's count: said by an item of their own.
-  const stopped = bugStoppedTasks(board).length;
+  const stopped = troubleStoppedTasks(board).length;
   if (stopped > 0)
     items.push({
-      id: "orchestrator.bug-stopped",
+      id: "orchestrator.trouble-stopped",
       side: "left",
       order: items.length,
       icon: <span className="mac-severity mac-severity-error" />,
       tone: "error",
-      text: BUG_STOPPED_WORD,
+      text: TROUBLE_STOPPED_WORD,
       count: stopped,
-      tooltip: `${BUG_STOPPED_WORD}のタスク ${String(stopped)} 件。不具合報告に回答すると再開します。`,
+      tooltip: `${TROUBLE_STOPPED_WORD}のタスク ${String(stopped)} 件。困りごとに回答すると再開します。`,
     });
   useStatusItems("orchestrator-counts", items);
   return null;

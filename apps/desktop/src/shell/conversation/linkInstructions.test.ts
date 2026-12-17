@@ -42,10 +42,10 @@ describe("what GUI Agents are told about file links", () => {
   });
 
   it("rules out remote links for local files", () => {
-    expect(FILE_LINK_INSTRUCTIONS).toContain("Never link a GitHub");
     expect(FILE_LINK_INSTRUCTIONS).toContain(
-      "relative to your working directory",
+      "GitHub などリモートの URL でリンクしない",
     );
+    expect(FILE_LINK_INSTRUCTIONS).toContain("作業ディレクトリからの相対パス");
   });
 });
 
@@ -99,32 +99,32 @@ describe("what GUI Agents are told about rich output", () => {
       );
       expect(previewKindsOfPath(name).length).toBeGreaterThan(0);
     }
-    expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(/redrawn when the file changes/);
+    expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(/ファイルが変わると描き直す/);
   });
 
   it("says which to use when, as the person asked", () => {
     // A figure: inline SVG first, a file embedded once it is revised.
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
-      /diagram or figure: an inline ```svg first; once it is being revised, write the SVG to a file and embed it/,
+      /図: まずインラインの ```svg。直していくようになったら SVG をファイルに書いて埋め込む/,
     );
     // A chart: inline Vega-Lite, or a script's output embedded.
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
-      /chart or graph: inline ```vega-lite, or embed a script's output/,
+      /グラフ: インラインの ```vega-lite か、スクリプトの出力/,
     );
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
-      /Slides: Marp, best as a \.md file embedded/,
+      /スライド: Marp。\.md ファイルを埋め込むのがよい/,
     );
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
-      /write-up or document: HTML, best as a file embedded/,
+      /文書: HTML。ファイルを埋め込むのがよい/,
     );
-    expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(/proposed change: ```diff/);
+    expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(/変更の提案: ```diff/);
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
-      /Never ASCII art: anything picture-like is SVG/,
+      /アスキーアートは使わない: 絵になるものは SVG で/,
     );
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
-      /no scripts or external resources/,
+      /スクリプトや外部のリソースは使わない/,
     );
-    expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(/keep it small/);
+    expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(/小さく描く/);
     // Concise: it is sent with every start and every resume.
     expect(RICH_OUTPUT_INSTRUCTIONS.length).toBeLessThan(1000);
   });

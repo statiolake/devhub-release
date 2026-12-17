@@ -146,7 +146,7 @@ func TestWaitFailsWhenDevhubGoes(t *testing.T) {
 		listener.Close() // DevHub quits with the file still open
 	}()
 	code, _, stderr := run(t, []string{"-w", "/w/x"}, localEnv(socket), "", true)
-	if code != 1 || !strings.Contains(stderr, "stopped while the file was still open") {
+	if code != 1 || !strings.Contains(stderr, "ファイルが開いたまま止まった") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }
@@ -162,7 +162,7 @@ func TestStdinIsSpooledAndOpened(t *testing.T) {
 	if code, _, _ := run(t, []string{"-"}, localEnv(socket), "hello\n", false); code != 0 || spooled != "hello\n" {
 		t.Errorf("code %d spooled %q", code, spooled)
 	}
-	if code, _, stderr := run(t, []string{"-"}, localEnv(socket), "", true); code != 2 || !strings.Contains(stderr, "nothing is piped") {
+	if code, _, stderr := run(t, []string{"-"}, localEnv(socket), "", true); code != 2 || !strings.Contains(stderr, "何も渡されていません") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }
@@ -228,7 +228,7 @@ func TestTellRefusals(t *testing.T) {
 		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 	code, _, stderr = run(t, []string{"--tell", "agent", "send", "a", "-"}, localEnv(socket), "", true)
-	if code != 2 || !strings.Contains(stderr, "nothing is") {
+	if code != 2 || !strings.Contains(stderr, "何も渡されていません") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }
@@ -255,14 +255,14 @@ func TestAHostCannotStartDevhub(t *testing.T) {
 	socket := shortSocket(t)
 	env := map[string]string{"DEVHUB_CONTROL_SOCKET": socket, "DEVHUB_MACHINE": "ssh:box"}
 	code, _, stderr := run(t, []string{"."}, env, "", true)
-	if code != 1 || !strings.Contains(stderr, "cannot be started from here") {
+	if code != 1 || !strings.Contains(stderr, "ここからは起動できません") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }
 
 func TestALauncherWithoutALaunchCommand(t *testing.T) {
 	code, _, stderr := run(t, []string{"."}, map[string]string{"DEVHUB_CONTROL_SOCKET": "/nowhere"}, "", true)
-	if code != 1 || !strings.Contains(stderr, LaunchCommandVariable+" is not set") {
+	if code != 1 || !strings.Contains(stderr, LaunchCommandVariable+" が設定されていない") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }
@@ -326,9 +326,9 @@ func TestTellRefusesFilesItCannotSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ path, says string }{
-		{filepath.Join(directory, "gone.png"), "is not there"},
-		{directory, "is not a file"},
-		{big, "a file is at most 10 MB"},
+		{filepath.Join(directory, "gone.png"), "がありません"},
+		{directory, "はファイルではありません"},
+		{big, "1 ファイル 10 MB まで"},
 	} {
 		requests := fakeDevhub(t, socket, func(map[string]any) map[string]any {
 			return map[string]any{"ok": false, "files": []string{c.path}, "message": "send the files"}

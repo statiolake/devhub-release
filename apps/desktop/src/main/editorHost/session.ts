@@ -106,7 +106,7 @@ function load(path: string): { stored: Stored; refused?: string } {
 		renameSync(path, aside);
 		return {
 			stored: empty(),
-			refused: `${path} could not be read (${error instanceof Error ? error.message : String(error)}); it was moved to ${aside} and the Editor starts empty.`,
+			refused: `${path} を読めませんでした (${error instanceof Error ? error.message : String(error)})。${aside} に移し、Editor は空から始めます。`,
 		};
 	}
 }

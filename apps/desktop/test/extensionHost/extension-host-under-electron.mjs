@@ -1107,12 +1107,12 @@ exports.activate = (ctx) => ctx.log.info(
       const stood = now();
       assert.match(
         stood.get("missing").reason,
-        /no-such-language-server-xyz was not found on PATH \(searched /u,
+        /no-such-language-server-xyz が PATH にありません \(探した場所: /u,
       );
       assert.deepEqual(stood.get("rooted"), {
         name: "rooted",
         state: "none",
-        reason: `root_required: none of go.mod is in ${folder} or a folder above it`,
+        reason: `root_required: go.mod のどれも ${folder} とその上のフォルダにありません`,
       });
       assert.match(stood.get("untrusted").reason, /is not trusted/u);
       // Nothing was spawned for the untrusted server.

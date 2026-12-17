@@ -157,6 +157,12 @@ export interface Gate {
   /** Or when it is expected by, absolute (`--expect <datetime>`). */
   readonly expectAt?: number;
   readonly createdAt: number;
+  /**
+   * When its conditions were last given whole (`task gate edit --until`):
+   * it is armed from then at the earliest, so what counts from its arming
+   * counts from the edit (statiolake/project-items#340).
+   */
+  readonly conditionsAt?: number;
   /** Met, once (latched), and how. */
   readonly satisfied?: { readonly at: number; readonly how: string };
   /** Its last "still not" (`task gate wait`): when, and what was checked. */
@@ -320,6 +326,7 @@ export function gateFrom(value: unknown): Gate | undefined {
       : {}),
     ...num("expectMs"),
     ...num("expectAt"),
+    ...num("conditionsAt"),
     // A per-gate `checkEveryMs` stored before is the loader's to drop, said
     // (`withoutLeftovers`): one cadence.
     ...(typeof record["checked"] === "object" &&
@@ -353,9 +360,9 @@ export function normalizeScope(text: string): string {
     .replace(/\/+$/u, "");
   if (trimmed === "" || trimmed === ".")
     refuse(
-      "a scope is a path or an area (apps/desktop/src/main/orchestrator/, docs/orchestrator.md), not empty.",
+      "スコープにはパスか領域 (apps/desktop/src/main/orchestrator/、docs/orchestrator.md) を書いてください。空にはできません。",
     );
-  if (trimmed.length > 300) refuse("a scope is at most 300 characters.");
+  if (trimmed.length > 300) refuse("スコープは 300 文字までにしてください。");
   return trimmed;
 }
 
@@ -538,8 +545,8 @@ export class Plan {
       const ids = new Set(own.map(refId));
       if (gate.by.kind === "task" && ids.has(gate.by.task))
         return gate.by.task === refId(after)
-          ? `its satisfier (--by %${String(gate.by.task)}) is the task it holds`
-          : `its satisfier (--by %${String(gate.by.task)}) comes after the task it holds (%${String(refId(after))})`;
+          ? `満たす者 (--by %${String(gate.by.task)}) が、ゲートが止めるタスクそのものです`
+          : `満たす者 (--by %${String(gate.by.task)}) が、ゲートが止めるタスク (%${String(refId(after))}) の後にあります`;
     }
     return undefined;
   }
@@ -569,20 +576,20 @@ export class Plan {
       return undefined;
     for (const condition of gate.conditions)
       if (condition.kind.startsWith("checks"))
-        return `${condition.kind}: is gone: a pull request's checks are notified as they settle, not waited on. ${GATE_LANE_KINDS}`;
+        return `${condition.kind}: はなくなりました。pull request のチェックは決まると通知されるので、待ちません。${GATE_LANE_KINDS}`;
     for (const task of held) {
       const cards = this.input.cards(task);
       if (cards === undefined) continue;
       if (cards.unread.length > 0)
-        return `%${String(task)}'s card ${cards.unread[0]!} has not been read from GitHub yet: whether the task is blocked is not known`;
+        return `%${String(task)} のカード ${cards.unread[0]!} はまだ GitHub から読めていないので、タスクが止まっているか分かりません。少ししてからやり直してください`;
       if (cards.state.kind === "workable")
-        return `%${String(task)} has a workable card (open, and no workflow state holds it): it is driven, not waited on`;
+        return `%${String(task)} には進められるカード (開いていて、ワークフローの状態が止めていない) があります。待つのではなく進めてください`;
       if (cards.state.kind === "closed")
-        return `%${String(task)}'s cards are all closed, or its workflow state has done = "auto" (the completion evaluator closes it there): it is not blocked`;
+        return `%${String(task)} のカードはすべて閉じているか、ワークフローの状態が done = "auto" (完了判定がそこで閉じる) です。止まっていません`;
       if (cards.state.kind === "undecided")
-        return `%${String(task)}'s workflow step is not decided (ステップ未確定): nothing says it is blocked — settle its step first (task workflow enter)`;
+        return `%${String(task)} のワークフローの工程が決まっていません (ステップ未確定)。止まっているとは言えないので、先に工程を決めてください (task workflow enter)`;
       if (cards.state.kind === "held")
-        return `%${String(task)} is not blocked: its workflow state 「${cards.state.state}」 is paused (waiting by itself, with no gate)`;
+        return `%${String(task)} は止まっていません。ワークフローの状態「${cards.state.state}」が一時停止 (ゲートなしでそれ自体が待ち) です`;
     }
     for (const condition of gate.conditions) {
       if (
@@ -591,7 +598,7 @@ export class Plan {
         condition.kind !== "time" &&
         condition.kind !== "external"
       )
-        return `${condition.kind}: is not allowed. ${GATE_LANE_KINDS}`;
+        return `${condition.kind}: は使えません。${GATE_LANE_KINDS}`;
     }
     return undefined;
   }
@@ -623,7 +630,7 @@ export class Plan {
       for (const ref of next) {
         if (ref === gateRef(gate.id)) continue;
         if (isTaskRef(ref) && want.has(refId(ref)))
-          return `its satisfier (--by %${String(gate.by.task)}) itself waits on %${String(refId(ref))}, which the gate holds: nobody would ever satisfy it`;
+          return `満たす者 (--by %${String(gate.by.task)}) 自身が、ゲートが止める %${String(refId(ref))} を待っています。これでは誰も満たせません`;
         if (!seen.has(ref)) {
           seen.add(ref);
           todo.push(ref);
@@ -663,6 +670,7 @@ export class Plan {
       return undefined;
     return Math.max(
       gate.createdAt,
+      gate.conditionsAt ?? 0,
       ...this.preds(gateRef(id)).map((one) => this.satisfiedAt(one) ?? 0),
     );
   }
@@ -1085,7 +1093,7 @@ export class Plan {
     const expect = this.expectAt(id);
     if (expect !== undefined && now >= expect)
       why.push(
-        `past its expected time${isPerson(gate.by) ? " (the person's)" : ""}`,
+        `予定の時刻を過ぎた${isPerson(gate.by) ? " (マスターのもの)" : ""}`,
       );
     return why.length === 0 ? undefined : why.join("; ");
   }
@@ -1140,11 +1148,11 @@ export class Plan {
 
 /** Refuse an edge that names a node not there, or closes a cycle. */
 export function checkEdge(plan: Plan, from: NodeRef, to: NodeRef): void {
-  if (!plan.has(from)) refuse(`there is no ${refWords(from)} in the plan.`);
-  if (!plan.has(to)) refuse(`there is no ${refWords(to)} in the plan.`);
+  if (!plan.has(from)) refuse(`${refWords(from)} は計画にありません。`);
+  if (!plan.has(to)) refuse(`${refWords(to)} は計画にありません。`);
   const cycle = plan.cycleIf(from, to);
   if (cycle !== undefined)
     refuse(
-      `${refWords(to)} after ${refWords(from)} makes a cycle: ${cycle.map(refWords).join(" → ")} (each would wait on the next for ever).`,
+      `${refWords(from)} の後に ${refWords(to)} を置くと循環になります: ${cycle.map(refWords).join(" → ")} (互いにいつまでも待ちます)。`,
     );
 }

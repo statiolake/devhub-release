@@ -82,16 +82,17 @@ no Agent (Scratch, usually) is never refused.
 `devhub <folder>` only selects the Workspace. Scratch is a Workspace like
 any other.
 
-| Entrance                                                          | Where it opens                                                           |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `devhub <file>` from outside DevHub                               | the containing Workspace's Editor, or Scratch's; that Workspace selected |
-| `devhub <file>` from a pane DevHub owns                           | the active Workspace's Editor (same machine), else as from outside       |
-| `devhub -g <file>:<line>:<col>`                                   | caret at the position                                                    |
-| `devhub --wait <file>`                                            | a tab page of its own, until the file is closed                          |
-| `devhub <folder>`                                                 | the Workspace selected                                                   |
-| A file opened from an Agent (a link, `devhub <file>` in its pane) | its Workspace's Editor at its pane, the keys in the Editor               |
-| Finder Open With / Dock drop / `open -a`                          | via `openFromCli`, as above                                              |
-| `devhub` on an SSH host, an SSH Workspace                         | that Workspace's Editor, its file on its host                            |
+| Entrance                                                  | Where it opens                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `devhub <file>` from outside DevHub                       | the containing Workspace's Editor, or Scratch's; that Workspace selected |
+| `devhub <file>` from a pane DevHub owns                   | the active Workspace's Editor (same machine), else as from outside       |
+| `devhub -g <file>:<line>:<col>`                           | caret at the position                                                    |
+| `devhub --wait <file>`                                    | a tab page of its own, until the file is closed                          |
+| `devhub <folder>`                                         | the Workspace selected                                                   |
+| A link in an Agent's conversation, clicked                | its Workspace's Editor at its pane, the keys in the Editor               |
+| `devhub <file>` (no `--wait`) run by an Agent in its pane | its Workspace's Editor at its pane, the keys left where they are (#335)  |
+| Finder Open With / Dock drop / `open -a`                  | via `openFromCli`, as above                                              |
+| `devhub` on an SSH host, an SSH Workspace                 | that Workspace's Editor, its file on its host                            |
 
 ## Theme
 

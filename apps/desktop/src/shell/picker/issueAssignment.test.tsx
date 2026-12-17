@@ -11,7 +11,6 @@
  * coming back to a question that has already been answered.
  */
 
-import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,14 +84,12 @@ function mount(overrides: Partial<PickerValue> = {}) {
           displayName: "Claude",
           kind: "claude",
           presentation: "tui",
-          presentations: ["tui", "gui"],
         },
         {
           id: "cursor",
           displayName: "Cursor",
           kind: "cursor",
           presentation: "tui",
-          presentations: ["tui"],
         },
       ],
     },
@@ -270,7 +267,6 @@ describe("assigning an Issue", () => {
         place: { kind: "local", path: "/projects/widget_128" },
         profileId: "claude",
         actionId: "implement",
-        presentation: "tui",
       });
     });
     expect(prepareIssueFolder).toHaveBeenCalledTimes(1);
@@ -320,11 +316,12 @@ describe("assigning an Issue", () => {
     });
     expect(dialog).not.toHaveTextContent(/以前のセッションを続けて/u);
     expect(dialog).toHaveTextContent(
-      `エージェントはこのフォルダで起動します。${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`,
+      "エージェントはこのフォルダで起動します。",
     );
+    expect(dialog).not.toHaveTextContent(/TUI と GUI/u);
   });
 
-  it("offers TUI and GUI the way New Agent does, and carries the choice to the launch", async () => {
+  it("launches the agent chosen with no presentation, whatever is held (#337)", async () => {
     const { assignIssue } = mount();
 
     await answer("Issue をアサイン", ISSUE);
@@ -335,18 +332,10 @@ describe("assigning an Issue", () => {
     const dialog = await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
     });
-    // Each row says what Return launches, and the other while ⌘ is held.
-    expect(screen.getByRole("option", { name: /Claude/u })).toHaveTextContent(
-      "TUI",
-    );
     fireEvent.keyDown(dialog, { key: "Meta", metaKey: true });
-    expect(screen.getByRole("option", { name: /Claude/u })).toHaveTextContent(
-      "GUI",
-    );
-    // A kind with no GUI does not flip.
-    expect(screen.getByRole("option", { name: /Cursor/u })).toHaveTextContent(
-      "TUI",
-    );
+    expect(
+      screen.getByRole("option", { name: /Claude/u }),
+    ).not.toHaveTextContent(/TUI|GUI/u);
     fireEvent.keyUp(dialog, { key: "Meta", metaKey: false });
     await answer(/example\/widget#128 のエージェント/u, undefined, {
       metaKey: true,
@@ -354,9 +343,10 @@ describe("assigning an Issue", () => {
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith(
-        expect.objectContaining({ profileId: "claude", presentation: "gui" }),
+        expect.objectContaining({ profileId: "claude" }),
       );
     });
+    expect(assignIssue.mock.calls[0]?.[0]).not.toHaveProperty("presentation");
   });
 
   it("asks which repository only when there are two of them", async () => {
@@ -1331,7 +1321,6 @@ describe("going on with an earlier session", () => {
         profileId: "claude",
         // The Issue's action is still said, into the resumed session.
         actionId: "implement",
-        presentation: "tui",
         resume: "session-1",
       });
     });

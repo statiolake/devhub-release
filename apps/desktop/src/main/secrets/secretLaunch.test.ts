@@ -118,7 +118,7 @@ describe("the reader and the check before a start", () => {
 			expect(read.code).not.toBe(0);
 			expect(read.value).toBe("");
 			expect(read.said).toContain(
-				`DevHub could not read K from the file ${path}`,
+				`DevHub は ファイル ${path} から K を読めなかったため`,
 			);
 		}
 		expect(read.said).not.toContain(VALUE);
@@ -171,7 +171,7 @@ describe("the reader and the check before a start", () => {
 		);
 		expect(
 			await secretUnreadable(keychain, empty as unknown as typeof execFile),
-		).toBe("it is empty");
+		).toBe("空です");
 	});
 });
 
@@ -273,7 +273,7 @@ describe("a profile as its program's environment", () => {
 				store((name) => join(scratch, name)),
 			),
 		).rejects.toThrow(
-			`OPENAI_API_KEY could not be read from the file ${path} (${path} can be read or written by others (mode 0644); DevHub reads a secret only from a 0600 file), so DevHub did not start Codex (put it there with: pbpaste | devhub --tell secrets set openai-key)`,
+			`ファイル ${path} から OPENAI_API_KEY を読めなかったため (${path} はほかの人も読み書きできます (mode 0644)。DevHub はシークレットを 0600 のファイルからだけ読みます)、DevHub は Codex を始めませんでした (置くには: pbpaste | devhub --tell secrets set openai-key)`,
 		);
 	});
 
@@ -284,7 +284,7 @@ describe("a profile as its program's environment", () => {
 				nowhere,
 				undefined,
 			),
-		).rejects.toThrow("no secret store");
+		).rejects.toThrow("シークレットストアがありません");
 	});
 });
 
@@ -407,7 +407,7 @@ describe("a secret's copy on another machine", () => {
 				VALUE,
 			),
 		).rejects.toThrow(
-			`DevHub sent ${String(Buffer.byteLength(VALUE))} bytes of the secret and 5 arrived, so it kept none`,
+			`DevHub が送ったシークレットは ${String(Buffer.byteLength(VALUE))} バイトで、届いたのは 5 バイトだったため、何も保存しませんでした`,
 		);
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
@@ -417,7 +417,7 @@ describe("a secret's copy on another machine", () => {
 		mkdirSync(home);
 		await expect(
 			placeSecret(hostAt(home, { cut: 1 }), "openai-key", VALUE),
-		).rejects.toThrow("DevHub sent no length ahead of the secret");
+		).rejects.toThrow("DevHub がシークレットの前に長さを送らなかった");
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
 
@@ -435,7 +435,7 @@ describe("a secret's copy on another machine", () => {
 			(error: unknown) => error as Error,
 		);
 		expect(failure?.message).toContain(
-			"DevHub sent no length it can read ahead of the secret, so it kept none",
+			"DevHub がシークレットの前に送った長さを読めなかったため、何も保存しませんでした",
 		);
 		expect(failure?.message).not.toContain("BEGIN");
 		expect(failure?.message).not.toContain("MIIE");
@@ -452,7 +452,7 @@ describe("a secret's copy on another machine", () => {
 		await expect(
 			placeSecret(hostAt(home), "openai-key", VALUE),
 		).rejects.toThrow(
-			`${join(home, ".devhub", "secrets", "openai-key")} is a directory`,
+			`${join(home, ".devhub", "secrets", "openai-key")} はディレクトリです`,
 		);
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([
 			"openai-key",
@@ -464,7 +464,7 @@ describe("a secret's copy on another machine", () => {
 		mkdirSync(home);
 		await expect(
 			placeSecret(hostAt(home, { hangUp: true }), "openai-key", VALUE),
-		).rejects.toThrow("DevHub could not put the secret openai-key");
+		).rejects.toThrow("DevHub はシークレット openai-key を");
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
 
@@ -495,9 +495,7 @@ describe("a secret's copy on another machine", () => {
 			() => undefined,
 			(error: unknown) => error,
 		);
-		expect(String(failure)).toContain(
-			"DevHub could not put the secret openai-key",
-		);
+		expect(String(failure)).toContain("DevHub はシークレット openai-key を");
 		expect(readFileSync(join(home, "seen"), "utf8")).toMatch(
 			/\.devhub-secret\./u,
 		);

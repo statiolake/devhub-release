@@ -28,7 +28,7 @@ function guard(target, kind) {
   return new Proxy(target, {
     get(object, name, receiver) {
       if (typeof name === "symbol" || name in object || SUPPORTED_ELSEWHERE.has(name)) return Reflect.get(object, name, receiver);
-      throw new Error(kind + "." + name + " is not supported in DevHub's browser (docs/browser.md, \"How Agents drive it: a script\", lists what is).");
+      throw new Error(kind + "." + name + " は DevHub のブラウザでは使えない (使えるものは docs/browser.md の \"How Agents drive it: a script\" にある)。");
     },
     set(object, name, value) { object[name] = value; return true; },
   });
@@ -57,7 +57,7 @@ function quote(text) { return "'" + String(text).replace(/\\/g, "\\\\").replace(
 function shown(want) { return want instanceof RegExp ? String(want) : quote(want); }
 function matcher(want) {
   if (want instanceof RegExp) return { source: want.source, flags: want.flags };
-  if (typeof want !== "string") throw new Error("a text to match is a string or a RegExp, not " + typeof want + ".");
+  if (typeof want !== "string") throw new Error("一致させるテキストは string か RegExp で、" + typeof want + " ではない。");
   return want;
 }
 function optionsText(options) {
@@ -127,7 +127,7 @@ class Page {
   ariaSnapshot() { return this._call("ariaSnapshot"); }
   evaluate(fn, arg) {
     const isFunction = typeof fn === "function";
-    if (!isFunction && typeof fn !== "string") throw new Error("page.evaluate takes a function or an expression's text.");
+    if (!isFunction && typeof fn !== "string") throw new Error("page.evaluate は関数か式のテキストを取る。");
     return this._call("evaluate", { expression: isFunction ? fn.toString() : fn, isFunction, arg: arg === undefined ? null : arg, hasArg: arg !== undefined });
   }
   screenshot(options = {}) { return this._call("screenshot", { path: options.path, fullPage: options.fullPage === true, type: options.type === "jpeg" ? "jpeg" : "png" }); }
@@ -137,7 +137,7 @@ class Page {
     let test;
     if (url instanceof RegExp) test = (one) => { url.lastIndex = 0; return url.test(one); };
     else if (typeof url === "string") test = (one) => one === url || globMatch(url, one);
-    else throw new Error("page.waitForURL takes a string (a glob: * and **) or a RegExp in DevHub's browser.");
+    else throw new Error("DevHub のブラウザの page.waitForURL は string (glob: * と **) か RegExp を取る。");
     const timeout = options.timeout === undefined ? 30000 : Number(options.timeout);
     const deadline = Date.now() + timeout;
     for (;;) {
@@ -148,7 +148,7 @@ class Page {
     }
   }
   on(event, listener) {
-    if (event !== "popup" && event !== "close") throw new Error("page.on(" + quote(event) + ") is not supported in DevHub's browser: 'popup' and 'close' are.");
+    if (event !== "popup" && event !== "close") throw new Error("page.on(" + quote(event) + ") は DevHub のブラウザでは使えない。使えるのは 'popup' と 'close'。");
     this._listeners.push({ event, listener });
     return this;
   }
@@ -158,7 +158,7 @@ class Page {
   }
   off(event, listener) { this._listeners = this._listeners.filter((one) => !(one.event === event && one.listener === listener)); return this; }
   waitForEvent(event, options = {}) {
-    if (event !== "popup" && event !== "close") throw new Error("page.waitForEvent(" + quote(event) + ") is not supported in DevHub's browser: 'popup' and 'close' are.");
+    if (event !== "popup" && event !== "close") throw new Error("page.waitForEvent(" + quote(event) + ") は DevHub のブラウザでは使えない。使えるのは 'popup' と 'close'。");
     const timeout = typeof options === "object" && options.timeout !== undefined ? Number(options.timeout) : 30000;
     return new Promise((resolve, reject) => {
       const waiter = { event, resolve };

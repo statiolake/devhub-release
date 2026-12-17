@@ -21,7 +21,7 @@
  *
  * **Refs are stable**: `e<backendNodeId>`, Chromium's own id for a DOM node,
  * the same in every snapshot for as long as the node is in the page. A ref
- * whose node has gone is refused with "take a new snapshot", never resolved
+ * whose node has gone is refused with 「スナップショットを取り直す」, never resolved
  * to whatever is there now.
  */
 
@@ -324,7 +324,7 @@ export function refNode(ref: string): number {
 	const match = /^e(\d+)$/u.exec(ref);
 	if (match === null)
 		throw new Error(
-			`${ref} is not a ref: refs look like e123, from 'devhub --tell browser snapshot'.`,
+			`${ref} は ref ではありません。ref は 'devhub --tell browser snapshot' で得る e123 のような形です。`,
 		);
 	return Number(match[1]);
 }
@@ -375,7 +375,7 @@ export function parseKey(spec: string): {
 		const bit = MODIFIER_BITS[part as Modifier];
 		if (bit === undefined)
 			throw new Error(
-				`${part} is not a modifier: Alt, Control, Meta or Shift (as in Control+a).`,
+				`${part} は修飾キーではありません。Alt・Control・Meta・Shift のどれかです (例: Control+a)。`,
 			);
 		modifiers |= bit;
 	}
@@ -408,9 +408,9 @@ export function parseKey(spec: string): {
 		};
 	}
 	throw new Error(
-		`${spec} is not a key: a character (a), a name (${Object.keys(NAMED_KEYS)
+		`${spec} はキーではありません。1 文字 (a) か名前 (${Object.keys(NAMED_KEYS)
 			.filter((one) => one !== " ")
-			.join(", ")}, F1…F12), with modifiers joined by + (Control+a).`,
+			.join(", ")}, F1…F12) で、修飾キーは + でつなぎます (Control+a)。`,
 	);
 }
 
@@ -434,28 +434,28 @@ interface TabLog {
  */
 /** What a mode lets an Agent reach, said in `browser status`. */
 const MODE_REACH: Readonly<Record<BrowserMode, string>> = {
-	full: "every tab of yours, the full session (the person's kept sign-ins) included",
-	secret: "your secret containers only; the full session is out of reach",
-	off: "nothing: every verb but status and log is refused",
+	full: "あなたのすべてのタブ。Full Session (マスターが残したサインイン) も含む",
+	secret: "あなたのシークレットコンテナだけ。Full Session には届かない",
+	off: "何もない。status と log 以外の動詞はすべて拒否",
 };
 
 /** What each ファイル送信 means for the Agent, in `browser status` (`BROWSER_FILE_SENDING`). */
 const SENDING_REACH: Readonly<Record<BrowserFileSending, string>> = {
-	ask: "the person approves each one, or chooses another",
-	agent: "sent as you name them, from inside the workspace's folder only",
+	ask: "マスターが一つずつ承認するか、別のファイルを選ぶ",
+	agent: "指定したとおりに送る。ワークスペースのフォルダの中からだけ",
 };
 
 /** A download as an Agent is told it: where it was saved, or why not. */
 function downloadLine(one: BrowserDownload): string {
 	switch (one.state) {
 		case "completed":
-			return `- saved: ${one.path} (${String(one.received)} bytes)`;
+			return `- 保存済み: ${one.path} (${String(one.received)} バイト)`;
 		case "progressing":
-			return `- downloading: ${one.path} (${String(one.received)}${one.total > 0 ? ` of ${String(one.total)}` : ""} bytes) — 'browser downloads' says when it ends`;
+			return `- ダウンロード中: ${one.path} (${String(one.received)}${one.total > 0 ? ` / ${String(one.total)}` : ""} バイト) — 終わったら 'browser downloads' が伝える`;
 		case "cancelled":
-			return `- failed: ${one.url} — ${one.failure ?? "cancelled (in the browser's download list, by the person, or by the page)"}; nothing was saved`;
+			return `- 失敗: ${one.url} — ${one.failure ?? "取り消された (ブラウザのダウンロード一覧で、マスターが、またはページが)"}。何も保存されていない`;
 		case "interrupted":
-			return `- failed: ${one.url} — interrupted (the connection or the disk stopped it); ${one.path} is not complete`;
+			return `- 失敗: ${one.url} — 中断した (接続かディスクが止めた)。${one.path} は不完全`;
 	}
 }
 
@@ -467,7 +467,7 @@ function crashOf(tab: BrowserTab): string | undefined {
 /** What an Agent is told of a verb on a tab whose page crashed. */
 function crashedRefusal(reason: string): Error {
 	return new Error(
-		`the page in this tab crashed (${reason}) and shows nothing: 'reload' brings it back.`,
+		`このタブのページはクラッシュして (${reason}) 何も表示していない。'reload' で戻す。`,
 	);
 }
 
@@ -607,7 +607,7 @@ export class BrowserDriver {
 			const tab = tabs[index];
 			if (tab === undefined)
 				throw new Error(
-					`there is no tab ${String(index)}: 'devhub --tell browser tabs' lists them (index from 0).`,
+					`タブ ${String(index)} はない。'devhub --tell browser tabs' で一覧を見る (番号は 0 から)。`,
 				);
 			return tab;
 		}
@@ -617,13 +617,13 @@ export class BrowserDriver {
 			// person closed it: said, never a command on another tab instead.
 			this.current = undefined;
 			throw new Error(
-				"the tab you were on has closed (a popup closes itself once it is done): 'devhub --tell browser tabs' lists the open ones; --tab N acts on one.",
+				"使っていたタブは閉じた (ポップアップは終わると自分で閉じる)。'devhub --tell browser tabs' で開いているタブを見て、--tab N で選ぶ。",
 			);
 		}
 		const tab = own ?? this.browser.activeTab();
 		if (tab === undefined)
 			throw new Error(
-				"the workspace's browser has no tab open: 'devhub --tell browser navigate <url>' opens one, or 'tabs new'.",
+				"ワークスペースのブラウザに開いているタブがない。'devhub --tell browser navigate <url>' か 'tabs new' で開く。",
 			);
 		this.current = tab.id;
 		return tab;
@@ -721,9 +721,7 @@ export class BrowserDriver {
 	): Promise<DriverAnswer> {
 		const control = this.browser.control;
 		if (gone?.aborted === true)
-			throw new NotTheAgentsTurn(
-				"the asking command went away before it asked.",
-			);
+			throw new NotTheAgentsTurn("頼む前に、頼んだコマンドが終わった。");
 		const asked = control.ask(text, agentId);
 		const withdraw = () => {
 			control.withdrawAsk(agentId);
@@ -741,7 +739,7 @@ export class BrowserDriver {
 		switch (answer.kind) {
 			case "handed-back":
 				return {
-					message: `### Result\nThe person handed the browser back.${tab === undefined ? "" : `\n\n${pageState(tab)}`}`,
+					message: `### Result\nマスターがブラウザを返した。${tab === undefined ? "" : `\n\n${pageState(tab)}`}`,
 					data: {
 						answer: "handed-back",
 						...(tab === undefined
@@ -751,15 +749,15 @@ export class BrowserDriver {
 				};
 			case "declined":
 				throw new NotTheAgentsTurn(
-					`the person could not: ${answer.words.length === 0 ? "(no words)" : answer.words}`,
+					`マスターはできなかった: ${answer.words.length === 0 ? "(言葉なし)" : answer.words}`,
 				);
 			case "switched-off":
 				throw new NotTheAgentsTurn(
-					"the person switched this workspace's browser off for agents while you waited.",
+					"待っている間に、マスターがこのワークスペースのブラウザをエージェントに使わせない設定にした。",
 				);
 			case "withdrawn":
 				throw new NotTheAgentsTurn(
-					"your request to the person was withdrawn: you stopped waiting for it.",
+					"待つのをやめたため、マスターへの頼みは取り下げた。",
 				);
 		}
 	}
@@ -784,7 +782,7 @@ export class BrowserDriver {
 				throw new Error(`${command.verb} is answered by the browser host`);
 			case "resize":
 				throw new Error(
-					"the browser's size is the person's pane: DevHub does not resize it for an agent. To see a page at another width, evaluate it with the width in mind, or ask the person.",
+					"ブラウザの大きさはマスターのペインの大きさで、DevHub はエージェントのためには変えない。別の幅で見るには、その幅を前提に evaluate するか、マスターに頼む。",
 				);
 			case "navigate":
 				if (this.browser.tabs().length === 0 && command.tab === undefined) {
@@ -803,7 +801,7 @@ export class BrowserDriver {
 			if (command.verb !== "reload") throw crashedRefusal(reason);
 			tab.contents.reload();
 			return {
-				message: `### Result\nReloading the tab's page, which had crashed (${reason}). Take a new snapshot once it has loaded ('wait-for').`,
+				message: `### Result\nクラッシュしたタブのページ (${reason}) を読み込み直している。読み込み終えたら ('wait-for') スナップショットを取り直す。`,
 				data: { reloaded: true, crashed: reason },
 			};
 		}
@@ -822,11 +820,11 @@ export class BrowserDriver {
 				};
 				if (result.errorText !== undefined && result.errorText.length > 0)
 					throw new Error(
-						`the navigation to ${command.url} failed: ${result.errorText}`,
+						`${command.url} への移動に失敗した: ${result.errorText}`,
 					);
 				return this.answer(
 					tab,
-					`Navigated to ${command.url}.${tab.contents.isLoading() ? " It is still loading: 'wait-for --load' waits until it has loaded (before a screenshot, say)." : ""}`,
+					`${command.url} に移動した。${tab.contents.isLoading() ? "まだ読み込み中。読み込みを待つには 'wait-for --load' (スクリーンショットの前など)。" : ""}`,
 					{ url: command.url },
 				);
 			}
@@ -835,12 +833,10 @@ export class BrowserDriver {
 			case "reload": {
 				const history = tab.contents.navigationHistory;
 				if (command.verb === "navigate-back") {
-					if (!history.canGoBack())
-						throw new Error("there is nothing to go back to.");
+					if (!history.canGoBack()) throw new Error("戻る先がない。");
 					history.goBack();
 				} else if (command.verb === "navigate-forward") {
-					if (!history.canGoForward())
-						throw new Error("there is nothing to go forward to.");
+					if (!history.canGoForward()) throw new Error("進む先がない。");
 					history.goForward();
 				} else tab.contents.reload();
 				return this.answer(
@@ -878,7 +874,7 @@ export class BrowserDriver {
 				}
 				return this.answer(
 					tab,
-					`Clicked ${command.element ?? command.ref}${command.double ? " twice" : ""}.`,
+					`${command.element ?? command.ref} を${command.double ? "ダブル" : ""}クリックした。`,
 					{ ref: command.ref },
 				);
 			}
@@ -894,7 +890,7 @@ export class BrowserDriver {
 				});
 				return this.answer(
 					tab,
-					`Hovered over ${command.element ?? command.ref}.`,
+					`${command.element ?? command.ref} にポインタを重ねた。`,
 					{ ref: command.ref },
 				);
 			}
@@ -934,7 +930,7 @@ export class BrowserDriver {
 				});
 				return this.answer(
 					tab,
-					`Dragged ${command.startElement ?? command.startRef} to ${command.endElement ?? command.endRef}.`,
+					`${command.startElement ?? command.startRef} を ${command.endElement ?? command.endRef} へドラッグした。`,
 					{},
 				);
 			}
@@ -957,13 +953,13 @@ export class BrowserDriver {
 				if (command.submit) await this.press(client, "Enter");
 				return this.answer(
 					tab,
-					`Typed ${String(command.text.length)} characters into ${command.element ?? command.ref}${command.submit ? " and pressed Enter" : ""}.`,
+					`${command.element ?? command.ref} に ${String(command.text.length)} 文字を入力した${command.submit ? "あと Enter を押した" : ""}。`,
 					{ ref: command.ref, length: command.text.length },
 				);
 			}
 			case "press-key":
 				await this.press(client, command.key);
-				return this.answer(tab, `Pressed ${command.key}.`, {
+				return this.answer(tab, `${command.key} を押した。`, {
 					key: command.key,
 				});
 			case "select-option": {
@@ -971,14 +967,14 @@ export class BrowserDriver {
 				const missing = await this.call(
 					client,
 					node,
-					"function(wanted){ if (!(this instanceof HTMLSelectElement)) return 'it is not a select (a combobox Playwright can choose in)'; const options = [...this.options]; const found = wanted.map(w => options.find(o => o.value === w || o.label === w || o.text.trim() === w)); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return 'it has no option ' + lost.map(w => JSON.stringify(w)).join(', ') + '; it has ' + options.map(o => JSON.stringify(o.label)).join(', '); for (const o of options) o.selected = found.includes(o); this.dispatchEvent(new Event('input', {bubbles: true})); this.dispatchEvent(new Event('change', {bubbles: true})); return ''; }",
+					"function(wanted){ if (!(this instanceof HTMLSelectElement)) return 'select (Playwright で選べるコンボボックス) ではない'; const options = [...this.options]; const found = wanted.map(w => options.find(o => o.value === w || o.label === w || o.text.trim() === w)); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return '選択肢 ' + lost.map(w => JSON.stringify(w)).join(', ') + ' はない。あるのは ' + options.map(o => JSON.stringify(o.label)).join(', '); for (const o of options) o.selected = found.includes(o); this.dispatchEvent(new Event('input', {bubbles: true})); this.dispatchEvent(new Event('change', {bubbles: true})); return ''; }",
 					[command.values],
 				);
 				if (typeof missing === "string" && missing.length > 0)
 					throw new Error(`${command.element ?? command.ref}: ${missing}`);
 				return this.answer(
 					tab,
-					`Selected ${command.values.map((one) => JSON.stringify(one)).join(", ")} in ${command.element ?? command.ref}.`,
+					`${command.element ?? command.ref} で ${command.values.map((one) => JSON.stringify(one)).join(", ")} を選んだ。`,
 					{},
 				);
 			}
@@ -1024,7 +1020,7 @@ export class BrowserDriver {
 				}
 				return this.answer(
 					tab,
-					`Filled ${String(command.fields.length)} field(s): ${command.fields.map((one) => one.name).join(", ")}.`,
+					`${String(command.fields.length)} 個の欄を埋めた: ${command.fields.map((one) => one.name).join(", ")}。`,
 					{},
 				);
 			}
@@ -1046,7 +1042,13 @@ export class BrowserDriver {
 					const crashed = crashOf(tab);
 					if (crashed !== undefined) throw crashedRefusal(crashed);
 					const loaded = !command.load || !tab.contents.isLoading();
-					const body = (await this.evaluateText(client)) ?? "";
+					// One that crashes while the page is read is said the same
+					// way, not as the read's own refusal (`pageGoneWords`).
+					const body =
+						(await this.evaluateText(client).catch((error: unknown) => {
+							const gone = crashOf(tab);
+							throw gone === undefined ? error : crashedRefusal(gone);
+						})) ?? "";
 					const appeared =
 						command.text === undefined || body.includes(command.text);
 					const gone =
@@ -1054,19 +1056,19 @@ export class BrowserDriver {
 					if (loaded && appeared && gone) break;
 					if (Date.now() >= deadline)
 						throw new Error(
-							`after 30 s ${!loaded ? "the page is still loading" : command.text !== undefined && !appeared ? `${JSON.stringify(command.text)} is still not on the page` : `${JSON.stringify(command.textGone)} is still on the page`}.`,
+							`30 秒待っても${!loaded ? "ページはまだ読み込み中" : command.text !== undefined && !appeared ? ` ${JSON.stringify(command.text)} はページにない` : ` ${JSON.stringify(command.textGone)} はページに残っている`}。`,
 						);
 					await new Promise((done) => setTimeout(done, 100));
 				}
 				return this.answer(
 					tab,
 					command.text !== undefined
-						? `${JSON.stringify(command.text)} is on the page.`
+						? `${JSON.stringify(command.text)} がページにある。`
 						: command.textGone !== undefined
-							? `${JSON.stringify(command.textGone)} is gone.`
+							? `${JSON.stringify(command.textGone)} は消えた。`
 							: command.load
-								? "The page has loaded."
-								: `Waited ${String(command.time ?? 0)} s.`,
+								? "ページを読み込み終えた。"
+								: `${String(command.time ?? 0)} 秒待った。`,
 					{},
 				);
 			}
@@ -1091,7 +1093,7 @@ export class BrowserDriver {
 							})) as EvaluateResult);
 				if (result.exceptionDetails !== undefined)
 					throw new Error(
-						`the function threw: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "an exception"}`,
+						`関数が例外を投げた: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "例外"}`,
 					);
 				const value = result.result.value;
 				return {
@@ -1109,13 +1111,13 @@ export class BrowserDriver {
 			case "network-requests": {
 				const requests = [...(this.logs.get(tab.id)?.network.values() ?? [])];
 				return {
-					message: `### Result\n${requests.length === 0 ? "(no requests)" : requests.map((one) => `[${one.method}] ${one.url}${one.status === undefined ? "" : ` => [${String(one.status)}]`}`).join("\n")}`,
+					message: `### Result\n${requests.length === 0 ? "(リクエストなし)" : requests.map((one) => `[${one.method}] ${one.url}${one.status === undefined ? "" : ` => [${String(one.status)}]`}`).join("\n")}`,
 					data: { requests },
 				};
 			}
 			case "handle-dialog": {
 				if (dialog === undefined)
-					throw new Error("no dialog is open in this tab.");
+					throw new Error("このタブに開いているダイアログはない。");
 				await client.send("Page.handleJavaScriptDialog", {
 					accept: command.accept,
 					...(command.promptText === undefined
@@ -1131,7 +1133,7 @@ export class BrowserDriver {
 			case "file-upload": {
 				if (!caller.local)
 					throw new Error(
-						"file-upload sends files of this Mac, and you run on a host: copy them here first, or ask the person.",
+						"file-upload はこの Mac のファイルを送るが、あなたはホストで動いている。先にファイルをこちらへコピーするか、マスターに頼む。",
 					);
 				// A ref still in the page, else the chooser the page holds.
 				const node =
@@ -1147,14 +1149,14 @@ export class BrowserDriver {
 				});
 				return this.answer(
 					tab,
-					`Sent ${String(files.length)} file(s) to ${command.ref ?? "the page's file chooser"}: ${files.join(", ")}.`,
+					`${command.ref ?? "ページのファイル選択"} に ${String(files.length)} 個のファイルを送った: ${files.join(", ")}。`,
 					{ files },
 				);
 			}
 			case "close":
 				this.browser.closeTab(tab.id);
 				return this.tabsAnswer(
-					`Closed tab ${String(this.browser.tabs().length)}.`,
+					`タブ ${String(this.browser.tabs().length)} を閉じた。`,
 				);
 		}
 		throw new Error("not a browser verb");
@@ -1181,14 +1183,14 @@ export class BrowserDriver {
 				this.browser.activate(tab.id);
 				acting(tab);
 				return this.tabsAnswer(
-					`Selected tab ${String(this.browser.tabs().indexOf(tab))}.`,
+					`タブ ${String(this.browser.tabs().indexOf(tab))} を選んだ。`,
 				);
 			}
 			case "close": {
 				const tab = this.target(command.index ?? command.tab);
 				if (tab.id === this.current) this.current = undefined;
 				this.browser.closeTab(tab.id);
-				return this.tabsAnswer("Closed the tab.");
+				return this.tabsAnswer("タブを閉じた。");
 			}
 		}
 	}
@@ -1212,7 +1214,7 @@ export class BrowserDriver {
 		acting(tab);
 		return this.answer(
 			tab,
-			`Opened ${tab.incognito ? `a tab in ${containerWords(tab)}` : "a tab"} (${String(this.browser.tabs().indexOf(tab))}) at ${url}.`,
+			`${tab.incognito ? `${containerWords(tab)} の` : ""}タブ (${String(this.browser.tabs().indexOf(tab))}) で ${url} を開いた。`,
 			{
 				incognito: tab.incognito,
 				container: tab.containerName ?? (tab.incognito ? "" : "full"),
@@ -1239,11 +1241,11 @@ export class BrowserDriver {
 		return {
 			message: `### Result\n${lead === undefined ? "" : `${lead}\n`}### Open tabs\n${
 				tabs.length === 0
-					? "(none)"
+					? "(なし)"
 					: tabs
 							.map(
 								(one) =>
-									`- ${String(one.index)}:${one.current ? " (current)" : ""}${one.inFront ? " (in front)" : ""}${one.incognito ? ` (${containerWords(one)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
+									`- ${String(one.index)}:${one.current ? " (使用中)" : ""}${one.inFront ? " (前面)" : ""}${one.incognito ? ` (${containerWords(one)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
 							)
 							.join("\n")
 			}`,
@@ -1278,7 +1280,7 @@ export class BrowserDriver {
 			before.has(tab.id) || tab.openerId === undefined
 				? []
 				: [
-						`- ${String(index)}:${openedWords(this.openedBy(tab))} [${tab.contents.getTitle()}] (${tab.contents.getURL()}) — --tab ${String(index)} acts on it`,
+						`- ${String(index)}:${openedWords(this.openedBy(tab))} [${tab.contents.getTitle()}] (${tab.contents.getURL()}) — --tab ${String(index)} で操作する`,
 					],
 		);
 		return lines.length === 0 ? undefined : `### Opened\n${lines.join("\n")}`;
@@ -1290,14 +1292,14 @@ export class BrowserDriver {
 		const mode = this.mode();
 		const sending = this.fileSending();
 		const holder = state.off
-			? "switched off for agents"
+			? "エージェントには使わせない設定"
 			: state.holder === "person"
 				? state.ask === undefined
-					? "the person has it (they took over)"
-					: `the person has it: you asked ${JSON.stringify(state.ask.text)}`
-				: "yours";
+					? "マスターが使っている (引き継いだ)"
+					: `マスターが使っている。あなたの頼み: ${JSON.stringify(state.ask.text)}`
+				: "あなたのもの";
 		return {
-			message: `### Result\nThe workspace's browser: ${holder}; its mode for agents is ${browserModeLabel(mode)} (${MODE_REACH[mode]}); files you send to a page: ${fileSendingLabel(sending)} (${SENDING_REACH[sending]}). ${String(this.browser.tabs().length)} tab(s)${tab === undefined ? "" : `; in front: [${tab.contents.getTitle()}] (${tab.contents.getURL()})`}; ${String(state.connections)} CDP connection(s).`,
+			message: `### Result\nワークスペースのブラウザ: ${holder}。エージェントへのモードは ${browserModeLabel(mode)} (${MODE_REACH[mode]})。ページに送るファイル: ${fileSendingLabel(sending)} (${SENDING_REACH[sending]})。タブ ${String(this.browser.tabs().length)} 個${tab === undefined ? "" : `、前面: [${tab.contents.getTitle()}] (${tab.contents.getURL()})`}。CDP 接続 ${String(state.connections)} 本。`,
 			data: {
 				mode,
 				fileSending: sending,
@@ -1320,11 +1322,11 @@ export class BrowserDriver {
 			if (one.state !== "progressing") this.toldDownloads.add(one.id);
 		const where = caller.local
 			? ""
-			: "\nThese files are on the person's Mac, not on your host: ask the person for one you need.";
+			: "\nこれらのファイルはあなたのホストではなくマスターの Mac にある。必要なものはマスターに頼む。";
 		return {
 			message: `### Result\n${
 				all.length === 0
-					? "No download of an agent's in this workspace's browser."
+					? "このワークスペースのブラウザに、エージェントのダウンロードはない。"
 					: all.map(downloadLine).join("\n")
 			}${all.length === 0 ? "" : where}`,
 			data: {
@@ -1358,7 +1360,7 @@ export class BrowserDriver {
 		return {
 			message: `### Result\n${
 				lines.length === 0
-					? "Nothing in your browser log yet."
+					? "ブラウザのログはまだ空。"
 					: lines
 							.map(
 								(one) =>
@@ -1379,7 +1381,7 @@ export class BrowserDriver {
 		const log = await this.log(tab);
 		const snapshot = await this.snapshot(log.client).catch(
 			(failure: unknown) =>
-				`(no snapshot: ${failure instanceof Error ? failure.message : String(failure)})`,
+				`(スナップショットなし: ${failure instanceof Error ? failure.message : String(failure)})`,
 		);
 		const dialog = log.dialog;
 		const chooser = this.browser.fileChooser(tab);
@@ -1387,12 +1389,12 @@ export class BrowserDriver {
 			...(dialog === undefined
 				? []
 				: [
-						`- [${dialog.type} dialog]: ${JSON.stringify(dialog.message)} — 'devhub --tell browser handle-dialog --accept' (or --dismiss)`,
+						`- [${dialog.type} ダイアログ]: ${JSON.stringify(dialog.message)} — 'devhub --tell browser handle-dialog --accept' (または --dismiss)`,
 					]),
 			...(chooser === undefined
 				? []
 				: [
-						`- [File chooser]: the page asks for ${chooser.multiple ? "files" : "a file"}, and no dialog is shown — 'devhub --tell browser file-upload --path F' sends ${chooser.multiple ? "them (--path once per file)" : "it"}, ${this.fileSending() === "ask" ? "once the person approves" : "from inside the workspace's folder"}`,
+						`- [ファイル選択]: ページが${chooser.multiple ? "複数のファイル" : "ファイル"}を求めているが、ダイアログは出ていない — 'devhub --tell browser file-upload --path F' で送る${chooser.multiple ? " (ファイルごとに --path)" : ""}。${this.fileSending() === "ask" ? "マスターの承認後に送られる" : "ワークスペースのフォルダの中からだけ"}`,
 					]),
 		];
 		const news = this.downloadNews();
@@ -1445,7 +1447,7 @@ export class BrowserDriver {
 	private async node(client: MuxClient, ref: string): Promise<number> {
 		const node = refNode(ref);
 		const gone = new Error(
-			`${ref} is not in the page any more: take a new snapshot ('devhub --tell browser snapshot') and use a ref from it.`,
+			`${ref} はもうページにない。スナップショットを取り直し ('devhub --tell browser snapshot')、その ref を使う。`,
 		);
 		let connected: unknown;
 		try {
@@ -1500,7 +1502,7 @@ export class BrowserDriver {
 		};
 		const quad = quads[0];
 		if (quad === undefined || quad.length < 8)
-			throw new Error("that element is not drawn: it has no box to press.");
+			throw new Error("その要素は描かれておらず、押せる領域がない。");
 		return {
 			x: (quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4,
 			y: (quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4,
@@ -1598,7 +1600,7 @@ export class BrowserDriver {
 		})) as { data: string };
 		if (!caller.local) {
 			return {
-				message: `### Result\nTook a screenshot of tab ${String(this.browser.tabs().indexOf(tab))}. You run on a host, so it is not written anywhere: '--json' gives its bytes (base64, in "image"), as in: devhub --tell --json browser take-screenshot | jq -r .image | base64 -d > shot.png`,
+				message: `### Result\nタブ ${String(this.browser.tabs().indexOf(tab))} のスクリーンショットを撮った。あなたはホストで動いているのでファイルには書いていない。'--json' でバイト列 (base64、"image") を得る。例: devhub --tell --json browser take-screenshot | jq -r .image | base64 -d > shot.png`,
 				data: { image: data, type: command.type, url: tab.contents.getURL() },
 			};
 		}
@@ -1613,7 +1615,7 @@ export class BrowserDriver {
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, Buffer.from(data, "base64"));
 		return {
-			message: `### Result\nTook a screenshot of ${command.element ?? command.ref ?? (command.fullPage ? "the full page" : "the viewport")} and saved it as ${path}: read that file to see it.`,
+			message: `### Result\n${command.element ?? command.ref ?? (command.fullPage ? "ページ全体" : "表示領域")} のスクリーンショットを ${path} に保存した。見るにはそのファイルを読む。`,
 			data: { path, type: command.type, url: tab.contents.getURL() },
 		};
 	}
@@ -1646,9 +1648,9 @@ function openedWords(one: {
 }): string {
 	if (one.popup === true)
 		return one.opener === undefined
-			? " (popup)"
-			: ` (popup of ${String(one.opener)})`;
-	return one.opener === undefined ? "" : ` (opened by ${String(one.opener)})`;
+			? " (ポップアップ)"
+			: ` (${String(one.opener)} のポップアップ)`;
+	return one.opener === undefined ? "" : ` (${String(one.opener)} から開いた)`;
 }
 
 /** What the log says a verb acted on: an element, a URL, a key. Never typed text. */
@@ -1678,27 +1680,27 @@ function auditTarget(command: BrowserCommand): { target?: string } {
 export function describe(command: BrowserCommand): string {
 	switch (command.verb) {
 		case "navigate":
-			return `opening ${command.url}`;
+			return `${command.url} を開いている`;
 		case "snapshot":
-			return "reading the page";
+			return "ページを読んでいる";
 		case "click":
-			return `clicking ${command.element ?? command.ref}`;
+			return `${command.element ?? command.ref} をクリックしている`;
 		case "type":
-			return `typing into ${command.element ?? command.ref}`;
+			return `${command.element ?? command.ref} に入力している`;
 		case "fill-form":
-			return "filling a form";
+			return "フォームを埋めている";
 		case "press-key":
-			return `pressing ${command.key}`;
+			return `${command.key} を押している`;
 		case "wait-for":
-			return "waiting on the page";
+			return "ページを待っている";
 		case "take-screenshot":
-			return "taking a screenshot";
+			return "スクリーンショットを撮っている";
 		case "evaluate":
-			return "running a script in the page";
+			return "ページでスクリプトを動かしている";
 		case "run":
-			return `running ${command.filename}`;
+			return `${command.filename} を動かしている`;
 		case "file-upload":
-			return "sending a file to the page";
+			return "ページにファイルを送っている";
 		default:
 			return command.verb;
 	}

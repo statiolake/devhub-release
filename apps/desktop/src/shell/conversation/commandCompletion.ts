@@ -36,7 +36,7 @@ export interface CompletionQuery {
 const BUILT_IN = new Set([
   "add-dir",
   "agents",
-  "bug",
+  "trouble",
   "clear",
   "compact",
   "config",

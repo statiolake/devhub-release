@@ -85,7 +85,7 @@ describe("a file an answer embeds", () => {
 	it("reads only the kinds an embed draws, by absolute path", async () => {
 		await expect(
 			readEmbedFile(machine(), join(root, "secret.txt")),
-		).rejects.toThrow(/not a kind of file DevHub embeds/);
+		).rejects.toThrow(/DevHub が埋め込める種類のファイルではありません/);
 		await expect(readEmbedFile(machine(), "out/plot.png")).rejects.toThrow(
 			/not a file to embed/,
 		);
@@ -102,7 +102,7 @@ describe("a file an answer embeds", () => {
 		truncateSync(path, MAX_EMBED_BYTES + 1);
 		const host = machine();
 		await expect(readEmbedFile(host, path)).rejects.toThrow(
-			/too large to embed/,
+			/大きすぎて埋め込めません/,
 		);
 		const [request] = host.exec.mock.calls[0]! as [ExecRequest];
 		expect(request.limits?.stdoutBytes).toBeLessThanOrEqual(

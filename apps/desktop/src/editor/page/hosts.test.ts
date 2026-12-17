@@ -790,7 +790,7 @@ describe("features", () => {
       name: "pyright",
       host: "machine+toolchain",
       state: "none",
-      reason: "it is not for rust (it takes python)",
+      reason: "rust 用ではありません (対応: python)",
       forLanguage: false,
       // What its part does not hear goes with it, whatever its standing.
       ignored: [{ method: "pyright/beginProgress", reason: "a reason" }],
@@ -831,7 +831,7 @@ describe("features", () => {
           name: "copilot",
           state: "off",
           reason:
-            "its extension withholds it: Not signed in (You are not signed into GitHub.)",
+            "拡張機能が止めています: Not signed in (You are not signed into GitHub.)",
         },
       ],
     });
@@ -839,7 +839,7 @@ describe("features", () => {
     const status = hosts.status("rust", 1);
     expect(items(status)).toBe("rust-analyzer:serving, copilot:error");
     expect(status.servers?.detail).toContain(
-      "copilot（オフ、ui）: its extension withholds it: Not signed in (You are not signed into GitHub.)",
+      "copilot（オフ、ui）: 拡張機能が止めています: Not signed in (You are not signed into GitHub.)",
     );
   });
 });
@@ -912,7 +912,7 @@ describe("a server's gate (enabledBy)", () => {
     const model = createModel("fn x() {}\n", { language: "rust" } as never);
     monaco.editor.setModelLanguage(model, "rust");
     // Where the gate is off for the buffer, as the page's resolver says it.
-    let off: string | undefined = "rust, editor-settings.toml";
+    let off: string | undefined = "rust、editor-settings.toml";
     const asked: string[] = [];
     const gated = (): HostDocument => ({
       ...doc(1, model),
@@ -932,7 +932,7 @@ describe("a server's gate (enabledBy)", () => {
     const status = hosts.status("rust", 1);
     expect(items(status)).toBe("rust-analyzer:serving, copilot:off");
     expect(status.servers?.detail).toContain(
-      "copilot（オフ、ui）: copilot.enabled is false (rust, editor-settings.toml)",
+      "copilot（オフ、ui）: copilot.enabled が false です（rust、editor-settings.toml）",
     );
     // Unchanged: nothing sent again.
     hosts.documents([gated()]);
@@ -945,7 +945,7 @@ describe("a server's gate (enabledBy)", () => {
     expect(items(hosts.status("rust", 1))).toBe(
       "rust-analyzer:serving, copilot:serving",
     );
-    off = "this buffer";
+    off = "このバッファ";
     hosts.documents([gated()]);
     await settle();
     expect(ui.log).toEqual([
@@ -1072,9 +1072,9 @@ describe("a server's messages and :lsp (LS1)", () => {
     expect(hosts.serverNames()).toEqual(["rust-analyzer"]);
     expect(() => {
       hosts.knowsServer("nope");
-    }).toThrow("no language server is named nope here");
+    }).toThrow("ここに nope という言語サーバーはありません");
     await expect(hosts.act("lsp/stop", "nope")).rejects.toThrow(
-      "no language server is named nope here",
+      "ここに nope という言語サーバーはありません",
     );
   });
 
@@ -1102,20 +1102,20 @@ describe("how the servers stand for a buffer (:lsp info, the status item)", () =
     monaco.editor.setModelLanguage(model, "go");
     hosts.documents([doc(1, model, "/w/main.go")]);
     expect(hosts.view(1, "go").problems).toEqual([
-      "machine+toolchain: the host is starting: its servers are not known yet",
+      "machine+toolchain: ホストを起動しています。言語サーバーはまだわかりません",
     ]);
     // A buffer whose language no server takes: the language item says why
     // there are none (its tooltip), in the warning's colour.
     expect(hosts.status("go", 1).servers).toEqual({
       items: [],
       detail:
-        "machine+toolchain: the host is starting: its servers are not known yet",
+        "machine+toolchain: ホストを起動しています。言語サーバーはまだわかりません",
       problems: true,
     });
     const host = attach(["machine", "toolchain"], []);
     hosts.state({ roles: ["machine", "toolchain"], state: "running" });
     expect(hosts.view(1, "go").problems).toEqual([
-      "machine+toolchain: it has not said its servers yet",
+      "machine+toolchain: 言語サーバーをまだ知らせていません",
     ]);
     await settle();
     expect(hosts.view(1, "go")).toEqual({
@@ -1156,14 +1156,14 @@ describe("how the servers stand for a buffer (:lsp info, the status item)", () =
       hosts.view(
         3,
         "rust",
-        "this buffer is not a file: no language server can read it",
+        "このバッファはファイルではないため、言語サーバーは読めません",
       ).rows,
     ).toEqual([
       {
         name: "rust-analyzer",
         host: "machine+toolchain",
         state: "none",
-        reason: "this buffer is not a file: no language server can read it",
+        reason: "このバッファはファイルではないため、言語サーバーは読めません",
         forLanguage: true,
       },
     ]);
@@ -1173,7 +1173,7 @@ describe("how the servers stand for a buffer (:lsp info, the status item)", () =
       message: "it exited with code 1",
     });
     expect(hosts.view(3, "rust").problems).toEqual([
-      "machine+toolchain: the host is down: it exited with code 1",
+      "machine+toolchain: ホストは止まっています: it exited with code 1",
     ]);
   });
 });

@@ -19,7 +19,6 @@ import {
   AgentProfilePicker,
   type AgentChoice,
 } from "../components/shell/AgentProfilePicker";
-import { displayKeys } from "../../model/keyNotation";
 
 export interface AgentPickerProps {
   readonly workspaceId: string;
@@ -48,7 +47,6 @@ export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
           type: "request_create_agent",
           workspaceId,
           profileId: choice.profileId,
-          presentation: choice.presentation,
           ...(choice.resume === undefined ? {} : { resume: choice.resume }),
         });
         onDismiss();
@@ -96,7 +94,7 @@ export function FolderAgentPicker({
 }: FolderAgentPickerProps) {
   const hint: ReactNode =
     failure === undefined ? (
-      `エージェントはこのフォルダで起動します。${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`
+      "エージェントはこのフォルダで起動します。"
     ) : (
       <span className="picker-note-failure">{failure}</span>
     );

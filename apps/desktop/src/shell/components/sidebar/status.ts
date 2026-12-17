@@ -2,8 +2,8 @@ import type { AgentSnapshot, AgentStatus } from "../../../ipc/appShell";
 import type { OrchestratorBoardWire } from "../../../ipc/contract";
 import {
   agentStatus,
-  bugStoppedTasks,
-  BUG_STOPPED_WORD,
+  troubleStoppedTasks,
+  TROUBLE_STOPPED_WORD,
   type Status,
 } from "../StatusMark";
 
@@ -22,7 +22,7 @@ export function statusLabel(status: AgentStatus): string {
 
 /**
  * An Agent's one mark and its word. An Agent whose task is stopped on a
- * bug report (`bugStopped`, off the board) shows that, as its task's node
+ * trouble (`troubleStopped`, off the board) shows that, as its task's node
  * does in the Orchestrator: nothing moves until the report is answered,
  * whatever the Agent itself is doing.
  */
@@ -36,9 +36,9 @@ export function agentMark(
   const task = board.agentStates?.[agent.id]?.task?.id;
   if (
     task !== undefined &&
-    bugStoppedTasks(board).some((one) => one.id === task)
+    troubleStoppedTasks(board).some((one) => one.id === task)
   )
-    return { status: "failed", word: BUG_STOPPED_WORD };
+    return { status: "failed", word: TROUBLE_STOPPED_WORD };
   return {
     status: agentStatus(agent.status, agent.unread),
     word: agentWord(agent.status, agent.unread),

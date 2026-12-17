@@ -221,8 +221,9 @@ describe("what an Agent may send a page", () => {
 		const client = mux.open(() => undefined, {
 			gate: () => (off ? OFF_MESSAGE : undefined),
 		});
+		// A move: Chromium's own (a press is the page's, below).
 		const press = client.send("Input.dispatchMouseEvent", {
-			type: "mousePressed",
+			type: "mouseMoved",
 			x: 1,
 			y: 2,
 		});
@@ -235,9 +236,9 @@ describe("what an Agent may send a page", () => {
 		// A read waits for nothing.
 		await client.send("Runtime.evaluate", { expression: "1" });
 		expect(sent.at(-1)).toBe("Runtime.evaluate");
-		// Switched off while the cursor glides: the press never goes.
+		// Switched off while the cursor glides: the move never goes.
 		const held = client.send("Input.dispatchMouseEvent", {
-			type: "mousePressed",
+			type: "mouseMoved",
 			x: 3,
 			y: 4,
 		});
@@ -248,6 +249,90 @@ describe("what an Agent may send a page", () => {
 		expect(
 			sent.filter((one) => one === "Input.dispatchMouseEvent"),
 		).toHaveLength(1);
+	});
+
+	it("presses the page inside it, never as Chromium's press, which takes the person's keyboard (#335); a touch is refused", async () => {
+		let nothingThere = false;
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => undefined,
+					detach: () => undefined,
+					isAttached: () => true,
+					sendCommand: async (method: string, params?: unknown) => {
+						sent.push({
+							method,
+							params: (params ?? {}) as Record<string, unknown>,
+						});
+						if (method === "DOM.getNodeForLocation")
+							return nothingThere ? {} : { backendNodeId: 7 };
+						if (method === "DOM.resolveNode")
+							return { object: { objectId: `node-${String(sent.length)}` } };
+						return {};
+					},
+					on: () => undefined,
+				},
+				isDestroyed: () => false,
+			},
+			unusedPage,
+		);
+		const client = mux.open(() => undefined);
+		for (const type of ["mousePressed", "mouseMoved", "mouseReleased"])
+			await client.send("Input.dispatchMouseEvent", {
+				type,
+				x: 10,
+				y: 20,
+				button: "left",
+				clickCount: 1,
+			});
+		expect(sent.map((one) => one.method)).not.toContain(
+			"Input.dispatchMouseEvent",
+		);
+		const presses = sent.filter(
+			(one) => one.method === "Runtime.callFunctionOn",
+		);
+		expect(
+			presses.map(
+				(one) => (one.params["arguments"] as { value?: unknown }[])[0]?.value,
+			),
+		).toEqual(["down", "move", "up"]);
+		expect(presses.every((one) => one.params["userGesture"] === true)).toBe(
+			true,
+		);
+		// The release's click goes to what was pressed.
+		expect(
+			(presses[2]?.params["arguments"] as { objectId?: string }[])[7],
+		).toEqual({ objectId: presses[0]?.params["objectId"] });
+		// A release with nothing at its point lets go all the same.
+		await client.send("Input.dispatchMouseEvent", {
+			type: "mousePressed",
+			x: 10,
+			y: 20,
+		});
+		nothingThere = true;
+		await client.send("Input.dispatchMouseEvent", {
+			type: "mouseReleased",
+			x: 10,
+			y: 20,
+		});
+		nothingThere = false;
+		// Nothing held: a move is Chromium's own again.
+		await client.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: 1,
+			y: 1,
+		});
+		expect(sent.at(-1)?.method).toBe("Input.dispatchMouseEvent");
+		await expect(
+			client.send("Input.dispatchTouchEvent", {
+				type: "touchStart",
+				touchPoints: [{ x: 1, y: 1 }],
+			}),
+		).rejects.toThrow(
+			/Input\.dispatchTouchEvent は DevHub のブラウザのページでは使えない/u,
+		);
+		client.close();
 	});
 
 	it("turns focus emulation on with every attachment, whichever road attached it", async () => {
@@ -321,7 +406,7 @@ describe("what an Agent may send a page", () => {
 		const client = mux.open(() => undefined);
 		await expect(
 			client.send("Runtime.evaluate", { expression: "1" }),
-		).rejects.toThrow("the tab's page went (closed) before it answered");
+		).rejects.toThrow("タブのページは、応答する前に閉じた。");
 	});
 
 	it("tells a client that enables Runtime late the contexts the first one heard, and keeps Runtime on for the others", async () => {
@@ -452,18 +537,16 @@ describe("who has the browser", () => {
 
 	it("puts DevHub's browser first in --help for a look at a page (#326)", () => {
 		expect(BROWSER_USAGE).toContain(
-			"To look at or screenshot a web page or a local dev server, use this browser:\n  do not install Playwright or puppeteer, and do not write a browser script.",
+			"Web ページやローカルの開発サーバーを見る・撮るときは、このブラウザを使う。\n  Playwright や puppeteer を入れたり、ブラウザのスクリプトを書いたりしない。",
 		);
 		expect(BROWSER_USAGE).toContain("    browser wait-for --load\n");
-		expect(BROWSER_USAGE).toContain(
-			"do not\n  use a browser of your own instead",
-		);
+		expect(BROWSER_USAGE).toContain("自分のブラウザを代わりに使わない");
 	});
 
 	it("says, while off, to ask the person in their words and not to use a browser of its own", () => {
-		expect(OFF_MESSAGE).toContain("switched off for agents");
+		expect(OFF_MESSAGE).toContain("エージェントに許可されていません");
 		expect(OFF_MESSAGE).toContain(
-			"no Playwright, puppeteer or headless browser",
+			"自前のブラウザ (Playwright・puppeteer・ヘッドレス) は使わず",
 		);
 		expect(OFF_MESSAGE).toMatch(
 			/「このワークスペースのブラウザをエージェントが使えるようにしてください: .*Full か Secret Only を選びます.*」/u,
@@ -583,7 +666,7 @@ describe("who has the browser", () => {
 		await Promise.resolve();
 		expect(host.askOf("a1")).toMatchObject({ text: "Sign in" });
 		gone.abort();
-		await expect(asked).rejects.toThrow(/withdrawn/);
+		await expect(asked).rejects.toThrow(/頼みは取り下げた/u);
 		expect(host.askOf("a1")).toBeUndefined();
 		expect(browser.state().ask).toBeUndefined();
 		// The person may be in the middle of it: they keep the browser.
@@ -604,7 +687,7 @@ describe("who has the browser", () => {
 		await Promise.resolve();
 		expect(host.askOf("a1")).toBeDefined();
 		host.agentGone("a1");
-		await expect(asked).rejects.toThrow(/withdrawn/);
+		await expect(asked).rejects.toThrow(/頼みは取り下げた/u);
 		expect(host.askOf("a1")).toBeUndefined();
 		expect(browser.state().ask).toBeUndefined();
 	});
@@ -810,8 +893,8 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 		expect(parseKey(".")).toMatchObject({
 			key: { key: ".", keyCode: 0, text: "." },
 		});
-		expect(() => parseKey("Hyper+a")).toThrow(/modifier/);
-		expect(() => parseKey("Enterr")).toThrow(/not a key/);
+		expect(() => parseKey("Hyper+a")).toThrow(/は修飾キーではありません/u);
+		expect(() => parseKey("Enterr")).toThrow(/はキーではありません/);
 	});
 
 	it("takes refs as Chromium's own node ids, the same in every snapshot", () => {
@@ -1084,7 +1167,7 @@ describe("the mode for Agents", () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		writeFileSync(join(userData, "browser.json"), "{ not json");
 		const host = hostFor(userData);
-		expect(host.refused).toContain("could not be read");
+		expect(host.refused).toContain("を読めませんでした");
 		expect(host.refused).toContain(join(userData, "browser.json.corrupt"));
 		// The person's file is kept, not written over.
 		expect(readFileSync(join(userData, "browser.json.corrupt"), "utf8")).toBe(

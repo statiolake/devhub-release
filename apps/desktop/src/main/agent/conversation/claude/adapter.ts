@@ -117,7 +117,10 @@ import { todoPlan, toolTitle } from "../toolTitle.js";
 import { FILE_TOOLS, toolInputDiff } from "../../../../model/toolInputDiff.js";
 import { droppedByBug } from "../../../../model/turns.js";
 import { PromptCacheTracker } from "./promptCache.js";
-import type { ClaudeStarted } from "../../../../model/cliDefaults.js";
+import {
+	CLAUDE_MODES,
+	type ClaudeStarted,
+} from "../../../../model/cliDefaults.js";
 import {
 	ASK_USER_QUESTION,
 	NO_TOOL_RESULT,
@@ -238,19 +241,18 @@ const PICKED: Readonly<
 const DEVHUB_COMMANDS = [
 	{
 		name: "resume",
-		description: "Go on with an earlier session in this Workspace",
+		description: "このワークスペースの以前のセッションを続ける",
 		argumentHint: undefined,
 	},
 	{
 		name: "restart",
 		description:
-			"Restart the session: start the CLI again, reconnecting its MCP servers",
+			"セッションを再起動する: CLI を始め直し、MCP サーバーにつなぎ直す",
 		argumentHint: undefined,
 	},
 	{
 		name: "mcp",
-		description:
-			"MCP servers: how each stands, reconnect, enable or disable, sign in",
+		description: "MCP サーバー: 状態の確認、再接続、有効化・無効化、サインイン",
 		argumentHint: undefined,
 	},
 ] as const;
@@ -308,23 +310,16 @@ function mcpWorking(request: JsonObject): McpState["working"] {
 
 /** How a refused MCP request reads in the panel. */
 const MCP_ACTION_NAMES: Readonly<Record<string, string>> = {
-	mcp_status: "Listing the MCP servers",
-	mcp_reconnect: "Reconnecting",
-	mcp_toggle: "Enabling or disabling",
+	mcp_status: "MCP サーバーの一覧",
+	mcp_reconnect: "再接続",
+	mcp_toggle: "有効化・無効化",
 };
 
 /** Commands that only work in the TUI; "continue in terminal" is the way to them. */
 const TUI_ONLY = new Set(["login", "logout"]);
 
-/** The values `--permission-mode` takes, and the one the CLI reports when none was given. */
-const MODES: Setting["choices"] = [
-	{ id: "default", label: "既定" },
-	{ id: "acceptEdits", label: "編集を承認" },
-	{ id: "plan", label: "プラン" },
-	{ id: "auto", label: "自動" },
-	{ id: "dontAsk", label: "確認しない" },
-	{ id: "bypassPermissions", label: "権限確認を省略" },
-];
+/** The values `--permission-mode` takes (`CLAUDE_MODES`). */
+const MODES: Setting["choices"] = CLAUDE_MODES;
 
 const EFFORT_COMMAND = /^\/effort\s+(\S+)\s*$/u;
 
@@ -381,10 +376,10 @@ const SYNTHETIC_MODEL = "<synthetic>";
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 
 /** The call of a result whose call this transcript never drew (`orphanCall`). */
-const UNKNOWN_CALL = "A call DevHub did not see made";
+const UNKNOWN_CALL = "DevHub が始まりを見ていない呼び出し";
 
 /** A subagent whose starting call this transcript never drew (`parentOf`), in the words its card has. */
-const EARLIER_SUBAGENT = "A subagent started earlier in this session";
+const EARLIER_SUBAGENT = "このセッションで以前に始めたサブエージェント";
 
 const NO_USAGE: Usage = {
 	inputTokens: undefined,
@@ -419,14 +414,13 @@ const DECLINE: RequestChoice = {
 const SIGNED_OUT = "authentication_failed";
 /** How to sign claude in again, in its documented commands (CLI reference). */
 const CLAUDE_SIGN_IN =
-	"Sign in with `claude auth login` (or `/login` in claude) in a terminal on this Agent's machine, then try again.";
+	"このエージェントのマシンのターミナルで `claude auth login` (claude の中なら `/login`) を実行してサインインし、もう一度試してください。";
 /** The API error of an answer a usage or rate limit refused (`SDKAssistantMessageError`). */
 const RATE_LIMITED = "rate_limit";
 
-const DENIED_WITHOUT_WORDS = "The person denied this in DevHub.";
+const DENIED_WITHOUT_WORDS = "DevHub で拒否されました。";
 /** A declined AskUserQuestion's message when the person gave no reason. */
-const DECLINED_WITHOUT_WORDS =
-	"The person declined to answer these questions in DevHub.";
+const DECLINED_WITHOUT_WORDS = "DevHub でこれらの質問への回答を断られました。";
 
 /**
  * The first CLI whose print mode resumes a session cut after a message
@@ -2205,8 +2199,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (!line.outcome.ok && Object.hasOwn(MCP_ACTION_NAMES, subtype)) {
 			// Said in the panel, where the request was made.
 			const server =
-				typeof request.serverName === "string" ? ` ${request.serverName}` : "";
-			this.mcpFailure = `${MCP_ACTION_NAMES[subtype]!}${server} failed: ${line.outcome.error}`;
+				typeof request.serverName === "string"
+					? ` (${request.serverName})`
+					: "";
+			this.mcpFailure = `${MCP_ACTION_NAMES[subtype]!}${server}に失敗しました: ${line.outcome.error}`;
 			return;
 		}
 		if (!line.outcome.ok) {
@@ -2244,7 +2240,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						this.current.session.effort.current,
 					),
 					mode: {
-						current: this.current.session.mode.current ?? facts.currentMode,
+						// The CLI's own word first: one started again is on its
+						// `--permission-mode` again, not a mode chosen of the
+						// process before it.
+						current: facts.currentMode ?? this.current.session.mode.current,
 						choices: MODES,
 					},
 					commands: this.commands(),
@@ -2595,7 +2594,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					phase: "broken",
 					failure: {
 						code: "not_signed_in",
-						detail: `${said.length > 0 ? `claude said: “${said}”. ` : ""}${CLAUDE_SIGN_IN}`,
+						detail: `${said.length > 0 ? `claude の応答: “${said}”。` : ""}${CLAUDE_SIGN_IN}`,
 					},
 				},
 			});
@@ -3573,10 +3572,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 /** Who refused a call, by the CLI's `decision_reason_type`. */
 const DENIED_BY: Readonly<Record<string, string>> = {
-	classifier: "auto mode",
-	rule: "a permission rule",
-	mode: "the permission mode",
-	hook: "a hook",
+	classifier: "自動モード",
+	rule: "権限ルール",
+	mode: "権限モード",
+	hook: "フック",
 };
 
 /**
@@ -3588,14 +3587,13 @@ function denialSummary(
 	type: string | undefined,
 	reason: string | undefined,
 ): string {
-	const who =
-		type === undefined ? "Denied" : `Denied by ${DENIED_BY[type] ?? type}`;
+	const who = type === undefined ? "拒否" : `${DENIED_BY[type] ?? type}が拒否`;
 	const why = reason?.trim().replace(/^\[(.*)\]$/su, "$1");
 	return why === undefined || why === "" ? who : `${who}: ${why}`;
 }
 
 /** The CLI's kinds of background task, in DevHub's word; any other goes by the CLI's own name. */
-const TEAMMATE_UNSTOPPABLE = "A teammate can't be stopped from here.";
+const TEAMMATE_UNSTOPPABLE = "チームメイトはここからは止められません。";
 
 const TASK_KINDS: Readonly<Record<string, string>> = {
 	local_bash: "shell",
@@ -4005,14 +4003,14 @@ function suggestionLabel(suggestion: JsonObject): string {
 					: toolName,
 			];
 		});
-		if (rules.length > 0) return `Always allow ${rules.join(", ")}`;
+		if (rules.length > 0) return `${rules.join(", ")} を常に許可`;
 	}
 	if (type === "setMode" && typeof suggestion.mode === "string")
-		return `Switch to ${suggestion.mode}`;
+		return `${suggestion.mode} に切り替える`;
 	if (type === "addDirectories" && Array.isArray(suggestion.directories)) {
-		return `Always allow access to ${suggestion.directories.join(", ")}`;
+		return `${suggestion.directories.join(", ")} へのアクセスを常に許可`;
 	}
-	return `Apply the suggested permission (${typeof type === "string" ? type : "unnamed"})`;
+	return `提案された権限を適用 (${typeof type === "string" ? type : "名前なし"})`;
 }
 
 /** A model id without what picks its context window (`[1m]`) or its snapshot's date. */

@@ -17,10 +17,10 @@ import (
 // here or in the app.
 func parseToolchain(rest []string) Command {
 	if len(rest) == 0 || rest[0] != "--" {
-		return invalid("toolchain runs a command in the workspace's toolchain: devhub toolchain -- cargo test.")
+		return invalid("toolchain はワークスペースのツールチェーンでコマンドを実行します。`--` のあとにコマンドを付けてください。例: devhub toolchain -- cargo test")
 	}
 	if len(rest) == 1 || rest[1] == "" {
-		return invalid("toolchain needs a command after `--`, as in: devhub toolchain -- cargo test.")
+		return invalid("`--` のあとにコマンドを付けてください。例: devhub toolchain -- cargo test")
 	}
 	return Command{Kind: KindToolchain, Args: append([]string{}, rest[1:]...)}
 }
@@ -119,7 +119,7 @@ func readFrames(session *Session, io_ IO) int {
 		line, err := reader.ReadBytes('\n')
 		if len(line) == 0 && err != nil {
 			if errors.Is(err, io.EOF) {
-				fmt.Fprintln(io_.Stderr, "devhub: DevHub closed the connection before the command ended.")
+				fmt.Fprintln(io_.Stderr, "devhub: コマンドが終わる前に DevHub が接続を閉じました。")
 			} else {
 				fmt.Fprintf(io_.Stderr, "devhub: %s\n", err)
 			}

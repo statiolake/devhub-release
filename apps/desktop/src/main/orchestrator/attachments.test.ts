@@ -27,15 +27,15 @@ describe("attachments", () => {
 			]),
 		).not.toThrow();
 		expect(() => checkAttachments([{ name: "a.txt", bytes: PNG }])).toThrow(
-			/not a picture/u,
+			/は画像ではありません/u,
 		);
 		expect(() => checkAttachments([{ name: "a.jpg", bytes: PNG }])).toThrow(
-			/bytes are not one/u,
+			/中身はそうではありません/u,
 		);
 		const big = new Uint8Array(MAX_FILE + 1);
 		big.set(PNG);
 		expect(() => checkAttachments([{ name: "big.png", bytes: big }])).toThrow(
-			/at most 10.0 MB/u,
+			/添付は 1 つ 10.0 MB までです/u,
 		);
 	});
 
@@ -97,6 +97,6 @@ describe("attachments", () => {
 				{ name: "shot.png", bytes: PNG },
 				{ name: "shot.png", bytes: PNG },
 			]),
-		).toThrow(/names 2 attachments/u);
+		).toThrow(/は 2 個の添付に当たります/u);
 	});
 });

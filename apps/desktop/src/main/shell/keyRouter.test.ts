@@ -184,17 +184,17 @@ describe("the Command-Q sequences", () => {
 		expect(split.kind === "run" && split.binding.args).toEqual([
 			"split",
 			"right",
-			"--same",
+			"--choose",
 			"--focus",
 		]);
 		router.route(inTerminal(commandQ));
-		const choose = router.route(
+		const same = router.route(
 			inTerminal(press("V", "KeyV", { shift: true }, "terminal")),
 		);
-		expect(choose.kind === "run" && choose.binding.args).toEqual([
+		expect(same.kind === "run" && same.binding.args).toEqual([
 			"split",
 			"right",
-			"--choose",
+			"--same",
 			"--focus",
 		]);
 	});

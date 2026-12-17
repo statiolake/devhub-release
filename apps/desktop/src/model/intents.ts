@@ -224,13 +224,16 @@ export function requestedAtPath(
   }
 }
 
-/** Where a request is, for a sentence: empty when it is this Mac. */
+/**
+ * Where a request is, for a Japanese sentence, put before its path: empty
+ * when it is this Mac, else `<host> の `.
+ */
 export function whereRequested(requested: RequestedWorkspaceLocation): string {
   switch (requested.kind) {
     case "local":
       return "";
     case "ssh":
-      return ` on ${requested.host}`;
+      return `${requested.host} の `;
   }
 }
 

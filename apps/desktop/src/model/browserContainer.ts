@@ -83,7 +83,7 @@ export function containerLabel(tab: ContainerFacts): {
       return container.owner === undefined
         ? {
             short: `シークレット ${String(container.number)}`,
-            full: `Secret container ${String(container.number)}: このタブの内容は何も残らない`,
+            full: `シークレットコンテナ ${String(container.number)}: このタブの内容は何も残らない`,
           }
         : {
             short: `${container.owner}:${container.name ?? ""}`,
@@ -97,17 +97,17 @@ export function containerLabel(tab: ContainerFacts): {
   }
 }
 
-/** How an Agent is told a tab's container, after "a tab in". */
+/** How an Agent is told a tab's container, before 「のタブ」. */
 export function containerWords(tab: ContainerFacts): string {
   const container = containerOf(tab);
   switch (container.kind) {
     case "full":
-      return "the full session";
+      return "Full Session";
     case "secret":
       return container.name === undefined
-        ? `secret container ${String(container.number)}`
-        : `your secret container ${container.name}`;
+        ? `シークレットコンテナ ${String(container.number)}`
+        : `あなたのシークレットコンテナ ${container.name}`;
     case "local":
-      return `container ${String(container.number)}, the local files of ${container.folder} (only that folder's files, no sign-in)`;
+      return `コンテナ ${String(container.number)} (${container.folder} のローカルファイル。そのフォルダのファイルだけで、サインインなし)`;
   }
 }

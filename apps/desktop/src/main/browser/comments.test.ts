@@ -162,6 +162,7 @@ function fakeBrowser(url: string, found: () => Located[]) {
 	const browser = {
 		pageShown: () => tab,
 		activeTab: () => tab,
+		handedOut: () => true,
 		pins,
 	} as unknown as WorkspaceBrowserImpl;
 	return { browser, drawn };
@@ -341,6 +342,8 @@ function pickableBrowser(
 		readonly container?: number;
 		/** Chromium's answer to turning its picker on, held until this settles. */
 		readonly armed?: Promise<void>;
+		/** The tab's first page still loading: not handed to Agents yet. */
+		readonly loadingFirst?: boolean;
 	} = {},
 ) {
 	let listener:
@@ -402,6 +405,7 @@ function pickableBrowser(
 	const browser = {
 		pageShown: () => tab,
 		activeTab: () => tab,
+		handedOut: () => options.loadingFirst !== true,
 		pins: new CommentPins(),
 	} as unknown as WorkspaceBrowserImpl;
 	const emit = (method: string, params: Record<string, unknown> = {}) =>
@@ -512,7 +516,7 @@ describe("picking an element for an extension (browser.pickElement)", () => {
 		const secret = pickableBrowser({ container: 2 });
 		const one = host(secret.browser, {});
 		await expect(one.comments.pickFor("w1", "Review Relay")).rejects.toThrow(
-			/in secret container 2: nothing of it is handed to Review Relay/u,
+			/シークレットコンテナ 2 にあるため、Review Relay には何も渡しません/u,
 		);
 		expect(one.comments.isPicking("w1")).toBe(false);
 		const { browser, emit } = pickableBrowser();
@@ -526,6 +530,20 @@ describe("picking an element for an extension (browser.pickElement)", () => {
 		expect(two.comments.isPicking("w1")).toBe(false);
 		one.comments.dispose();
 		two.comments.dispose();
+	});
+
+	it("refuses a tab whose first page is still loading: no debugger may touch it yet (#330)", async () => {
+		const { browser, sent } = pickableBrowser({ loadingFirst: true });
+		const { comments } = host(browser, {});
+		await expect(comments.pickFor("w1", "Review Relay")).rejects.toThrow(
+			/前面のページはまだ読み込み中です/u,
+		);
+		await expect(comments.startPicking("w1")).rejects.toThrow(
+			/前面のページはまだ読み込み中です/u,
+		);
+		expect(comments.isPicking("w1")).toBe(false);
+		expect(sent).toEqual([]);
+		comments.dispose();
 	});
 
 	it("is not limited by the drawer's full list, which is the drawer's", async () => {

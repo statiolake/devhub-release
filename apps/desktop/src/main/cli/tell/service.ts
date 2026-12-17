@@ -9,6 +9,7 @@
  * person, and as data for `--json`.
  */
 
+import { PRIMARY_MEMBER } from "../../../model/primaryMember.js";
 import type { GroupWire } from "../../../ipc/contract.js";
 import {
 	apiLimited,
@@ -16,17 +17,8 @@ import {
 	rateVerdict,
 	rateWords,
 } from "../../../model/githubBudget.js";
-import {
-	LEADER,
-	planFirstMessage,
-	spoken,
-} from "../../orchestrator/memberMessages.js";
-import {
-	Confirmations,
-	confirmNotFound,
-	gateReconsiderWords,
-	sureLine,
-} from "./confirmations.js";
+import { LEADER, spoken } from "../../orchestrator/memberMessages.js";
+import { gateReconsiderWords } from "./gateReconsider.js";
 import type { SecretStore } from "../../secrets/secretStore.js";
 import {
 	closedQuestion,
@@ -69,7 +61,6 @@ import {
 	judge,
 	parseContext,
 	ROUTER_KEY,
-	withContextDefaults,
 	memberContext,
 	type SessionContext,
 } from "../../orchestrator/sessionContext.js";
@@ -104,7 +95,7 @@ import {
 } from "../../../model/escalations.js";
 import type { DecoyCounts } from "../../../model/decoys.js";
 import {
-	BUG_REPORT_IS,
+	TROUBLE_IS,
 	ESCALATION_IS,
 	screenerLine,
 	VERB_CARDS,
@@ -115,11 +106,11 @@ import { cardKey } from "../../../model/cardTree.js";
 import { waitVerdictWords } from "../../../model/tasks.js";
 import type { StandingKind } from "../../../model/standing.js";
 import {
-	BUG_BUTTONS,
-	BUG_ACTIONS,
-	bugRef,
-	type BugReport,
-} from "../../../model/bugReports.js";
+	TROUBLE_BUTTONS,
+	TROUBLE_ACTIONS,
+	troubleRef,
+	type Trouble,
+} from "../../../model/troubles.js";
 import { whatStands } from "../../../model/forMaster.js";
 import type {
 	PendingRequest,
@@ -132,7 +123,7 @@ import type {
 } from "../../../model/conversation.js";
 import type { PastSession } from "../../agent/conversation/resume.js";
 import type {
-	BugReportWire,
+	TroubleWire,
 	EscalationWire,
 	GateWire,
 	OrchestratorBoardWire,
@@ -179,15 +170,11 @@ import {
 } from "../../orchestrator/attachments.js";
 import type { TellAttachment } from "./command.js";
 import {
-	pickWords,
+	type TaskRole,
 	type TaskAgent,
 	type TaskAgentPick,
 } from "../../../model/tasks.js";
 import { pollTimes } from "../../../model/orchestratorSettings.js";
-import {
-	type DecisionLog,
-	decisionLine,
-} from "../../orchestrator/decisions.js";
 import {
 	modelKindProblem,
 	type StartModel,
@@ -257,10 +244,11 @@ export interface TellProfile {
 	readonly name: string;
 	/** `claude`, `codex`, `cursor` or `custom`. */
 	readonly kind: string;
-	/** What a launch is without --gui/--tui: `profilePresentation`. */
+	/**
+	 * How its agents are launched: a GUI wherever its kind has one, else a
+	 * terminal (`profilePresentation`). Nothing chooses it.
+	 */
 	readonly presentation: "gui" | "tui";
-	/** Every mode its kind has. */
-	readonly presentations: readonly ("gui" | "tui")[];
 	/** A Claude profile's own `--model`; absent: its arguments name none. */
 	readonly model?: string;
 	/** `description`: what it is good and bad at, for choosing a member's profile. */
@@ -532,7 +520,6 @@ export interface IssueAssignRequest {
 	readonly profile: string | undefined;
 	readonly action: string | undefined;
 	readonly editorOnly: boolean;
-	readonly presentation: "gui" | "tui" | undefined;
 	/** The agent's name from the start, as `agent new --name`; absent: DevHub's label. */
 	readonly name?: string;
 	/**
@@ -547,11 +534,6 @@ export interface IssueAssignRequest {
 	readonly managed?: true;
 	/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
 	readonly model?: string;
-	/**
-	 * Said after the action's words in the same first message: a member's
-	 * plan-first notice (`planFirstMessage`), when it has an action.
-	 */
-	readonly appendix?: string;
 }
 
 /** One earlier session, as the agent picker lists it. */
@@ -563,6 +545,26 @@ export interface TellStopped {
 	readonly busy: boolean;
 	/** Its earlier Stop had failed: this was the row's Retry Stop. */
 	readonly retried: boolean;
+}
+
+/**
+ * What a switch of profile (`agent restart <a> --profile <p>`) did besides
+ * the restart, for its answer to say: whether the conversation went on, and
+ * the model it runs on now.
+ */
+export interface TellSwitchedProfile {
+	/**
+	 * `carried`: the CLI resumed its session. `none`: it had none yet, so
+	 * it starts afresh. `acp`: an ACP agent, handed its session in the
+	 * handshake where it offers `session/resume` (the conversation says when
+	 * it does not). `unfollowed`: DevHub resumes no session of this CLI, so
+	 * it starts afresh.
+	 */
+	readonly conversation: "carried" | "none" | "acp" | "unfollowed";
+	/** The model it starts on (Claude only): the new profile's. */
+	readonly model?: string;
+	/** A model chosen for it before (`--model`), not carried over. */
+	readonly dropped?: string;
 }
 
 /**
@@ -666,7 +668,6 @@ export interface TellPorts {
 	createAgent(
 		workspaceId: string,
 		profileId: string,
-		presentation: "gui" | "tui" | undefined,
 		model?: string,
 		name?: string,
 		/** What its session is for (`DEVHUB_CONTEXT`); absent: nothing in particular. */
@@ -690,8 +691,6 @@ export interface TellPorts {
 	 * (`AppModel.setAgentManaged`).
 	 */
 	manageAgent(agentId: string): Promise<void>;
-	/** Whether `[orchestrator] plan_first` names `profile` (`planFirstProfile`). */
-	planFirst?(profile: string): boolean;
 	/** Put a workspace under the orchestrator's management (`AppModel.setWorkspaceManaged`). */
 	manageWorkspace(workspaceId: string): Promise<void>;
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
@@ -838,7 +837,7 @@ export interface TellPorts {
 	switchProfile(
 		agentId: string,
 		profileId: string,
-	): Promise<{ readonly busy: boolean }>;
+	): Promise<{ readonly busy: boolean } & TellSwitchedProfile>;
 	/**
 	 * Close Workspace, as the window does (`tell/windowActs.ts`): every
 	 * question its sheets ask answered by `answers`, or nothing done and the
@@ -889,6 +888,14 @@ export interface TellPorts {
 		profileId: string,
 		session: string,
 	): Promise<boolean>;
+	/**
+	 * The model a session goes on on once it is switched to `profileId`
+	 * (resumed under a profile other than the one it ran as): the profile's
+	 * own `--model`, else `[agents.claude]`'s. A resumed Claude session
+	 * keeps its transcript's model unless one is named, so it is named.
+	 * Undefined for another CLI's profile: DevHub names no model there.
+	 */
+	switchedModel(profileId: string): string | undefined;
 	/**
 	 * What DevHub keeps of `session` of `profileId`'s CLI
 	 * (`session-meta.json`, and the open Agent running it now, if one is).
@@ -986,14 +993,16 @@ export interface TellNewEscalation {
 	readonly attachments?: readonly AttachmentFile[];
 	/** `--agent`: the contact agent, by full id. */
 	readonly agentId?: string;
+	/** What the CLI noticed taking it (`Escalation.checks`): a `--link` left out. */
+	readonly checks?: readonly string[];
 }
 
 /**
- * A screening leader turn's verdict on a member's escalation (`escalation
- * screen N release|send-back`); its `answer` goes through `answerFor`.
+ * A leader proxy turn's release of a member's escalation (`escalation
+ * screen N release`); its `answer` goes through `answerFor`.
  */
 export interface TellScreenVerdict {
-	readonly verdict: "release" | "send-back";
+	readonly verdict: "release";
 	readonly by: string;
 	readonly reason: string;
 }
@@ -1111,6 +1120,7 @@ export interface TellOrchestratorPorts {
 	editGate(
 		id: number,
 		edit: {
+			readonly until?: readonly GateCondition[];
 			readonly by?: Satisfier;
 			readonly note?: string;
 			readonly expectMs?: number;
@@ -1159,8 +1169,16 @@ export interface TellOrchestratorPorts {
 	linkPull(id: number, pull: string): TaskWire;
 	/** `task unlink T <pr>`: taken off it (`OrchestratorService.unlinkPull`). */
 	unlinkPull(id: number, pull: string): TaskWire;
-	/** Bound (by full id): each leaves the other open task it was on. */
-	bindTask(id: number, agentIds: readonly string[]): TaskWire;
+	/** Bound (by full id) as `role`: each leaves the other open task it was on. */
+	bindTask(id: number, agentIds: readonly string[], role: TaskRole): TaskWire;
+	/**
+	 * `agentId` going on with the conversation of task `id`'s agent `was`
+	 * (`OrchestratorService.succeedTaskAgent`): in its entry's place, its
+	 * role kept.
+	 */
+	succeedTaskAgent(id: number, was: string, agentId: string): TaskWire;
+	/** `task primary T <agent>` (`OrchestratorService.choosePrimary`). */
+	choosePrimary(id: number, agentId: string): TaskWire;
 	unbindTask(id: number, agentId: string): TaskWire;
 	/**
 	 * A start of an agent for `task` begins (`OrchestratorService.beginStart`):
@@ -1168,8 +1186,6 @@ export interface TellOrchestratorPorts {
 	 * ends it, so it is never untasked between its creation and its bind.
 	 */
 	beginStart?(task: number | undefined): () => void;
-	/** The decision log (`orchestrator/decisions.ts`); undefined: none kept. */
-	decisions?(): DecisionLog | undefined;
 	/** What met gate `id`, when it was met and deleted; else undefined. */
 	gateMetHow?(id: number): string | undefined;
 	/**
@@ -1206,7 +1222,18 @@ export interface TellOrchestratorPorts {
 					readonly done: "self" | "auto";
 				};
 		  }
-		| { readonly escalation: EscalationWire; readonly closed?: undefined }
+		| {
+				readonly escalation: EscalationWire;
+				readonly closed?: undefined;
+				/** What the master is told of its workflow state, at the report's head. */
+				readonly note?: string;
+		  }
+		| {
+				/** Nothing done: the task is done already, or being cleaned up. */
+				readonly already: "done" | "ending";
+				readonly escalation?: undefined;
+				readonly closed?: undefined;
+		  }
 	>;
 	enterWorkflow?(id: number, state?: string, project?: string): Promise<string>;
 	/**
@@ -1214,7 +1241,8 @@ export interface TellOrchestratorPorts {
 	 * main leader or a fork). Nothing may be running; its agents are
 	 * stopped and its worktrees removed.
 	 */
-	dropTask(id: number): Promise<void>;
+	/** The cleanup's steps (`finishTaskWork`); none when nothing puts work away. */
+	dropTask(id: number): Promise<{ readonly steps?: readonly string[] }>;
 	/**
 	 * `task cleanup`: the close or drop held at the task's worktrees'
 	 * leftovers run again, what is left discarded with `discard`; settles
@@ -1224,25 +1252,35 @@ export interface TellOrchestratorPorts {
 	/** Every escalation the store holds: drafts, the pending, the last closed. */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
-	/** `bug "…" [--blocking]`: an agent's bug report (`OrchestratorService.raiseBugReport`). */
-	raiseBugReport(request: {
+	/**
+	 * Words for the leader about a task, in a turn of their own
+	 * (`OrchestratorService.tellLeader`): a member's act outside its lane,
+	 * or its request of the leader.
+	 */
+	tellLeader(taskId: number, text: string): void;
+	/** `trouble "…" [--blocking]`: an agent's trouble (`OrchestratorService.raiseTrouble`). */
+	raiseTrouble(request: {
 		readonly taskId: number;
 		readonly blocking: boolean;
 		readonly title: string;
 		readonly markdown: string;
 		readonly agentId?: string;
-	}): BugReport;
-	/** `bug separate N`: a blocking report moved to a task of its own. */
-	separateBugReport(
+	}): Trouble;
+	/** `trouble separate N`: a blocking report moved to a task of its own. */
+	separateTrouble(
 		id: number,
 		moved: { readonly by: string; readonly reason?: string },
-	): BugReport;
-	/** `bug edit N`: an open report's words revised, by anyone (`OrchestratorService.reviseBugReport`). */
-	reviseBugReport(
+	): Trouble;
+	/** `trouble resolve N`: an agent's report settled by the leader's review (`OrchestratorService.resolveTrouble`). */
+	resolveTrouble(id: number, by: string, reason: string): Trouble;
+	/** `trouble pass N`: an agent's report raised to the master by the leader's review (`OrchestratorService.passTrouble`). */
+	passTrouble(id: number, by: string, reason: string): Trouble;
+	/** `trouble edit N`: an open report's words revised, by anyone (`OrchestratorService.reviseTrouble`). */
+	reviseTrouble(
 		id: number,
 		change: { readonly title?: string; readonly markdown?: string },
 		by: string,
-	): BugReport;
+	): Trouble;
 	/** `escalation reraise N`: a withdrawn one raised again (`OrchestratorService.reraiseEscalation`). */
 	reraiseEscalation(
 		id: number,
@@ -1265,7 +1303,7 @@ export interface TellOrchestratorPorts {
 		request: string,
 		note: string | undefined,
 	): EscalationWire;
-	/** `escalation screen ID release|send-back`: the leader's screening turn judges a member's escalation. */
+	/** `escalation screen ID release`: the leader's proxy turn releases a member's escalation. */
 	screen(id: number, verdict: TellScreenVerdict): EscalationWire;
 	/**
 	 * A named wrong turn chosen (`model/decoys.ts`): logged and counted by
@@ -1289,7 +1327,6 @@ export interface TellOrchestratorPorts {
 		by: {
 			readonly agentId: string;
 			readonly reason: string;
-			readonly decision?: string;
 			/** `--text`: the leader's words for the member. */
 			readonly text?: string;
 		},
@@ -1394,8 +1431,8 @@ export interface TellOrchestratorPorts {
 		gone: FolderObstacle | undefined,
 	): void;
 	/**
-	 * The agent `%T` names (`pickTaskAgent`); `liveOnly`: among those
-	 * open now. Undefined: none.
+	 * The agent `%T` names (its primary, `primaryOf`); `liveOnly`: only
+	 * when it is open now. Undefined: none.
 	 */
 	pickAgent?(taskId: number, liveOnly: boolean): TaskAgentPick | undefined;
 }
@@ -1405,7 +1442,7 @@ export interface TellResumeTarget {
 	readonly agent: TaskAgent;
 	/** The agent running that conversation now. */
 	readonly live?: string;
-	/** Why this one, for `%T`, and the task's others. */
+	/** `%T`'s primary, and the task's others. */
 	readonly pick?: TaskAgentPick;
 }
 
@@ -1481,19 +1518,25 @@ const DIRECT_GUARDED: ReadonlySet<TellCommand["verb"]> = new Set([
 	"agent-rename",
 ]);
 
-/** A command held for its caller to confirm (`devhub --tell sure`). */
-export interface HeldCommand {
-	readonly command: TellCommand;
-	readonly caller: TellCaller;
-}
-
-/** A held command's check passed every refusal: it is held, not written. */
-class HeldForConfirm extends Error {
-	override readonly name = "HeldForConfirm";
-}
-
 /** What an outside caller with no `--as` is, in `TellMemory` and in answers. */
 export const OUTSIDE_LABEL = "external";
+
+/**
+ * What DevHub noticed taking an escalation and took it anyway
+ * (`Escalation.checks`), said to its raiser after the rest: "" for none.
+ */
+function checksWords(checks: readonly string[] | undefined): string {
+	return checks === undefined || checks.length === 0
+		? ""
+		: `\n上げましたが、次の点に気づきました (スクリーナーも確かめます):\n${checks.map((one) => `- ${one}`).join("\n")}`;
+}
+
+/** How verb `verb` is typed (`VerbCard.spelled`), or its name when it has no card. */
+function spelledVerb(verb: string): string {
+	return Object.hasOwn(VERB_CARDS, verb)
+		? VERB_CARDS[verb as CardedVerb].spelled
+		: verb;
+}
 
 export interface TellAnswer {
 	readonly message: string;
@@ -1557,7 +1600,7 @@ export function tellCaller(
 		// A DevHub pane is already somebody: its agent, or its terminal.
 		if (label !== undefined)
 			throw new Error(
-				`--as is for callers DevHub did not start; this one runs in DevHub (${fromOrigin.agentId === undefined ? "a terminal" : `agent ${fromOrigin.agentId}`}), and is called that.`,
+				`--as は DevHub が起動していない呼び出し元のためのものです。ここは DevHub の中 (${fromOrigin.agentId === undefined ? "ターミナル" : `エージェント ${fromOrigin.agentId}`}) なので、--as を外して実行してください。`,
 			);
 		const hint = parseContext(context);
 		return hint === undefined ? fromOrigin : { ...fromOrigin, context: hint };
@@ -1600,11 +1643,6 @@ export interface TellSeen {
  *   snapshot (`observe`), so these are the app's clock, not the CLI's.
  */
 export class TellMemory {
-	/**
-	 * The gate creations agents were asked to confirm (`devhub --tell sure`):
-	 * in memory only, each agent's cleared when it ends (`observe`).
-	 */
-	readonly confirmations = new Confirmations<HeldCommand>();
 	readonly #seen = new Map<string, Map<string, TellSeen>>();
 	readonly #times = new Map<
 		string,
@@ -1638,9 +1676,6 @@ export class TellMemory {
 				continue;
 			}
 			if (known.status !== agent.status) {
-				// Its turn ended (or it stopped): what it was asked to confirm goes.
-				if (!/^(?:working|background)$/u.test(agent.status))
-					this.confirmations.clearAgent(agent.id);
 				known.status = agent.status;
 				known.since = now;
 				known.activityAt = now;
@@ -1652,8 +1687,6 @@ export class TellMemory {
 		}
 		for (const id of [...this.#times.keys()])
 			if (!live.has(id)) this.#times.delete(id);
-		for (const id of this.confirmations.agents())
-			if (!live.has(id)) this.confirmations.clearAgent(id);
 		for (const seen of this.#seen.values())
 			for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
 	}
@@ -1882,22 +1915,6 @@ export class TellService {
 		return caller?.context;
 	}
 
-	/** `argv` with the caller's context's defaults (`withContextDefaults`). */
-	defaults(
-		argv: readonly string[],
-		caller: TellCaller | undefined,
-	): readonly string[] {
-		try {
-			return withContextDefaults(
-				argv,
-				this.sessionContext(caller),
-				caller?.agentId,
-			);
-		} catch {
-			return argv;
-		}
-	}
-
 	async run(
 		command: TellCommand,
 		caller: TellCaller | undefined,
@@ -1909,38 +1926,23 @@ export class TellService {
 		// stopped), so it is refused, saying why; reading is still answered.
 		if (isQuitting() && !isReadOnly(command))
 			throw new Error(
-				"DevHub is quitting: nothing is changed now. Ask again once it is running.",
+				"DevHub は終了中なので、何も変えていません。起動してからもう一度実行してください。",
 			);
-		if (command.verb === "sure") return this.sure(command.id, caller);
 		// A verb the person's alone (its card for the person, a deed, `act`):
 		// never an Agent's — secrets, extensions, DevHub's own debugging.
 		if (caller?.agentId !== undefined && personActs(command.verb))
 			throw new Error(
-				`${VERB_CARDS[command.verb as CardedVerb].spelled} is the person's: an Agent cannot run it (it reads or changes what is DevHub's and the person's alone).`,
+				`${VERB_CARDS[command.verb as CardedVerb].spelled} はマスターだけの操作で、エージェントは実行できません (DevHub とマスターだけのものを読み書きします)。要るならエスカレーションでマスターに頼んでください。`,
 			);
-		if (
-			!this.#confirmed &&
-			!this.#background &&
-			caller?.agentId !== undefined &&
-			caller.paneless !== true &&
-			this.ports.orchestrator.dryRun !== undefined
-		) {
-			const kinds = this.gateKinds(command);
-			if (kinds !== undefined)
-				return this.holdForConfirm(command, caller, kinds);
-		}
 		return this.runChecked(command, caller);
 	}
 
-	/** Set while `sure` runs the held command: it is not held again. */
-	#confirmed = false;
-	/** Set while a held command is checked: its write is not made. */
-	#checking = false;
-
 	/**
-	 * The condition kinds of the gate `command` adds, when it adds one
+	 * The second look at the gate `command` added, when it added one
 	 * (`task gate new`, a gate put before work by `task after` / `task
-	 * before` / `task new --after g`); undefined for anything else.
+	 * before` / `task new --after g`), per condition kind: said after the
+	 * answer, the gate made already (nothing is held for a confirmation);
+	 * none for anything else.
 	 */
 	private gateKinds(command: TellCommand): readonly string[] | undefined {
 		const existing = (refs: readonly NodeRef[]) => {
@@ -1960,6 +1962,8 @@ export class TellService {
 		switch (command.verb) {
 			case "task-gate-new":
 				return command.until.map((one) => one.kind);
+			case "task-gate-edit":
+				return command.until?.map((one) => one.kind);
 			case "task-after":
 				return command.remove === true ? undefined : existing(command.refs);
 			case "task-before":
@@ -1971,72 +1975,28 @@ export class TellService {
 		}
 	}
 
-	/**
-	 * An agent's gate creation, checked in full and held, not written: the
-	 * second look at it, per kind, and the id `sure` takes.
-	 */
-	private async holdForConfirm(
+	/** `answer`, with the second look at a gate an agent just made (`gateKinds`). */
+	private withGateLook(
 		command: TellCommand,
-		caller: TellCaller,
-		kinds: readonly string[],
-	): Promise<TellAnswer> {
-		this.#checking = true;
-		try {
-			await this.runChecked(command, caller);
-		} catch (error: unknown) {
-			if (!(error instanceof HeldForConfirm)) throw error;
-		} finally {
-			this.#checking = false;
-		}
-		const id = this.memory.confirmations.add(caller.agentId!, {
-			command,
-			caller,
-		});
-		const words = gateReconsiderWords(kinds);
-		return {
-			message: [
-				"ゲートはまだ作っていません (nothing was written).",
-				...words,
-				sureLine(id),
-			].join("\n"),
-			data: { confirm: id, prompts: words },
-		};
-	}
-
-	/**
-	 * `devhub --tell sure <id>`: the held command, run as it was asked (its
-	 * arguments, caller and context), checked again now; only by the agent
-	 * it was given to, once.
-	 */
-	private async sure(
-		id: string,
 		caller: TellCaller | undefined,
-	): Promise<TellAnswer> {
-		const taken = this.memory.confirmations.take(id, caller?.agentId);
-		if (taken.kind === "not_found") throw new Error(confirmNotFound(id));
-		if (taken.kind === "other_agent")
-			throw new Error(
-				`confirm id ${id} was given to another agent: only it may confirm it. Nothing was changed.`,
-			);
-		this.#confirmed = true;
-		try {
-			return await this.runChecked(taken.payload.command, taken.payload.caller);
-		} finally {
-			this.#confirmed = false;
-		}
-	}
-
-	/**
-	 * A plan edit that adds a gate: written, or — while a held command is
-	 * checked (`held`) — run as a dry run, its refusals thrown, nothing
-	 * written (`HeldForConfirm` once every check passed).
-	 */
-	private gateWrite<T>(fn: () => T): T {
-		if (!this.#checking) return fn();
-		this.ports.orchestrator.dryRun!(() => {
-			fn();
-		});
-		throw new HeldForConfirm();
+		answer: TellAnswer,
+	): TellAnswer {
+		if (caller?.agentId === undefined || caller.paneless === true)
+			return answer;
+		const kinds = this.gateKinds(command);
+		const words = kinds === undefined ? [] : gateReconsiderWords(kinds);
+		if (words.length === 0) return answer;
+		return {
+			...answer,
+			message: [
+				answer.message,
+				command.verb === "task-gate-edit"
+					? "ゲートの条件を直しました。見直してください:"
+					: "ゲートを作りました。見直してください:",
+				...words,
+				"要らないゲートなら task gate remove で外してください。--expect の時刻を過ぎても満たされなければ DevHub が知らせます。",
+			].join("\n"),
+		};
 	}
 
 	private async runChecked(
@@ -2044,9 +2004,11 @@ export class TellService {
 		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
 		this.caller = caller;
-		// The rule table (`sessionContext.ts`): what the caller's role may
-		// do, refused before anything runs; an act on another subject than
-		// its own is recorded as also acted on.
+		// The rule table (`sessionContext.ts`): what the caller's role's act
+		// leads to — refused only when it is the master's alone; a member's
+		// act outside its lane runs and the leader is told, or is the
+		// leader's to do and asked of it; an act on another subject than its
+		// own is recorded as also acted on.
 		const context = this.#background ? undefined : this.sessionContext();
 		const over = this.#background ? undefined : this.turnOverRefusal(command);
 		if (over !== undefined) throw new Error(over);
@@ -2054,6 +2016,8 @@ export class TellService {
 		if (verdict?.refusal !== undefined) throw new Error(verdict.refusal);
 		const direct = this.#background ? undefined : this.directRefusal(command);
 		if (direct !== undefined) throw new Error(direct);
+		if (verdict?.route === "request" && context !== undefined)
+			return this.askLeader(command, context);
 		this.#context =
 			context === undefined || isReadOnly(command)
 				? undefined
@@ -2076,13 +2040,86 @@ export class TellService {
 				...(needs.tasks === undefined ? {} : { tasks: needs.tasks }),
 				...(needs.links === undefined ? {} : { links: needs.links }),
 			});
-		const answer = await this.executeJudged(command, caller, needs, readCards);
+		const executed = await this.executeJudged(
+			command,
+			caller,
+			needs,
+			readCards,
+		);
+		const looked = this.withGateLook(command, caller, executed);
+		const answer =
+			verdict?.route === "tell" && context !== undefined
+				? this.toldLeader(command, context, looked)
+				: looked;
 		if (
 			(handler !== undefined || context?.role === "handler") &&
 			!isReadOnly(command)
 		)
 			this.leaderTurnActed(command);
 		return answer;
+	}
+
+	/** Who the caller is, for the leader's words: its agent id, or the person's CLI. */
+	private callerWords(): string {
+		const id = this.caller?.agentId;
+		return id === undefined ? "マスターの CLI" : `メンバー ${id}`;
+	}
+
+	/** The task a member's words to the leader go on: its own, else the one it named. */
+	private leaderTaskOf(
+		command: TellCommand,
+		context: SessionContext,
+	): number | undefined {
+		return context.task ?? commandSubjects(command).tasks[0];
+	}
+
+	/**
+	 * A member's act outside its own lane, run (`judge`'s `tell`): the
+	 * leader told what it did, and the member that the leader was told.
+	 */
+	private toldLeader(
+		command: TellCommand,
+		context: SessionContext,
+		answer: TellAnswer,
+	): TellAnswer {
+		const task = this.leaderTaskOf(command, context);
+		const spelled = spelledVerb(command.verb);
+		const subjects = commandSubjects(command);
+		const about = [
+			...subjects.tasks.map((one) => `%${String(one)}`),
+			...subjects.escalations.map((one) => `!${String(one)}`),
+			...subjects.gates.map((one) => `gate=${String(one)}`),
+		].join(", ");
+		if (task !== undefined)
+			this.ports.orchestrator.tellLeader(
+				task,
+				`${this.callerWords()} が ${spelled}${about === "" ? "" : ` (${about})`} を実行しました。ふだんリーダーが行う操作です。結果: ${answer.message.split("\n")[0] ?? ""}\n計画に合わないなら直し、メンバーに伝えてください。`,
+			);
+		return {
+			...answer,
+			message: `${answer.message}\nこれはふだんリーダーが行う操作なので、リーダーにも伝えました。`,
+		};
+	}
+
+	/**
+	 * A member's `task drop` / `task cleanup` (`judge`'s `request`): it
+	 * discards a task's agents and worktrees, so it is not run — the leader
+	 * is asked, and decides.
+	 */
+	private askLeader(command: TellCommand, context: SessionContext): TellAnswer {
+		const task = this.leaderTaskOf(command, context);
+		const spelled = spelledVerb(command.verb);
+		const target = commandSubjects(command).tasks[0];
+		const typed = `devhub --tell ${spelled}${target === undefined ? "" : ` ${String(target)}`}${command.verb === "task-cleanup" && command.discard ? " --discard" : ""}`;
+		if (task !== undefined)
+			this.ports.orchestrator.tellLeader(
+				task,
+				`${this.callerWords()} が ${typed} を求めています (タスクのエージェントとワークツリーを片付ける操作なので、DevHub は実行していません)。よければ ${typed} を実行し、しないならメンバーにそう伝えてください。`,
+			);
+		return {
+			message: `${typed} はタスクを片付ける操作なので、実行せずにリーダーに伝えました。リーダーが決めます。この番を終えるか、ほかの作業を続けてください。`,
+			data: null,
+		};
 	}
 
 	/**
@@ -2158,8 +2195,6 @@ export class TellService {
 	): Promise<TellAnswer> {
 		this.observe();
 		switch (command.verb) {
-			case "sure":
-				return this.sure(command.id, caller);
 			case "help":
 				return { message: TELL_USAGE, data: { usage: TELL_USAGE } };
 			case "skill": {
@@ -2232,15 +2267,18 @@ export class TellService {
 			case "agent-answer":
 				return this.answer(command, caller);
 			case "agent-forward": {
+				// A member's runs too, and its leader is told (`judge`).
+				const role = this.sessionContext()?.role;
 				if (
 					!(
 						this.callerIsOrchestrator() ||
 						this.callerIsFork() ||
-						this.sessionContext()?.role === "handler"
+						role === "handler" ||
+						role === "worker"
 					)
 				)
 					throw new Error(
-						"agent forward is the leader's: a member's question goes to the master only through its leader.",
+						"agent forward はリーダーかタスクのメンバーが使います。マスターに聞くことは escalation new --task <タスク> で上げてください。",
 					);
 				const agent = this.agent(command.agent);
 				const forwarded = this.ports.orchestrator.forwardQuestion(
@@ -2249,7 +2287,7 @@ export class TellService {
 					command.note,
 				);
 				return {
-					message: `${agent.name}'s question is on the master's board as !${String(forwarded.id)} 「${forwarded.title}」: the answer goes to the question.`,
+					message: `${agent.name} の問いは !${String(forwarded.id)}「${forwarded.title}」としてマスターのボードに出ています。答えはその問いに返ります。`,
 					data: forwarded,
 				};
 			}
@@ -2295,26 +2333,28 @@ export class TellService {
 				return this.makeLink(command);
 			case "perf": {
 				const text =
-					(await this.ports.perfReport?.()) ?? "No perf record in this DevHub.";
+					(await this.ports.perfReport?.()) ??
+					"この DevHub には性能の記録がありません。";
 				return { message: text, data: { report: text } };
 			}
 			case "debug-keys": {
 				const text =
-					(await this.ports.keyTrace?.()) ?? "No key trace in this DevHub.";
+					(await this.ports.keyTrace?.()) ??
+					"この DevHub にはキーの記録がありません。";
 				return { message: text, data: { trace: text } };
 			}
 			case "debug-cpu-profile": {
 				if (this.ports.cpuProfile === undefined)
-					throw new Error("this DevHub cannot take a CPU profile.");
+					throw new Error("この DevHub では CPU プロファイルを取れません。");
 				const { path, samples } = await this.ports.cpuProfile(command.seconds);
 				return {
-					message: `Main's CPU profile (${String(command.seconds)} s, ${String(samples)} samples): ${path}`,
+					message: `main プロセスの CPU プロファイル (${String(command.seconds)} 秒、${String(samples)} サンプル): ${path}`,
 					data: { path, seconds: command.seconds, samples },
 				};
 			}
 			case "notify":
 				this.ports.notify(command.text);
-				return { message: "Shown in DevHub.", data: { ok: true } };
+				return { message: "DevHub に表示しました。", data: { ok: true } };
 			case "browser":
 				return this.browser(command);
 			case "pane":
@@ -2338,16 +2378,38 @@ export class TellService {
 				return this.subjectStatus(command.ref);
 			case "escalation-new":
 				return this.raise(command);
-			case "bug-new":
-				return this.bugNew(command);
-			case "bug-list":
-				return this.bugList(command.task);
-			case "bug-show":
-				return this.bugShow(command.id);
-			case "bug-separate":
-				return this.bugSeparate(command);
-			case "bug-edit":
-				return this.bugEdit(command);
+			case "trouble-new":
+				return this.troubleNew(command);
+			case "trouble-list":
+				return this.troubleList(command.task);
+			case "trouble-show":
+				return this.troubleShow(command.id);
+			case "trouble-separate":
+				return this.troubleSeparate(command);
+			case "trouble-resolve": {
+				const done = this.ports.orchestrator.resolveTrouble(
+					command.id,
+					this.caller?.agentId ?? "person",
+					command.reason,
+				);
+				return {
+					message: `trouble ${String(done.id)} を閉じました。理由はタスクに伝えます。`,
+					data: done,
+				};
+			}
+			case "trouble-pass": {
+				const passed = this.ports.orchestrator.passTrouble(
+					command.id,
+					this.caller?.agentId ?? "person",
+					command.reason,
+				);
+				return {
+					message: `trouble ${String(passed.id)} をマスターに上げました。`,
+					data: passed,
+				};
+			}
+			case "trouble-edit":
+				return this.troubleEdit(command);
 			case "escalation-show":
 				return this.showEscalation(command.id, command.body === true);
 			case "escalation-reraise":
@@ -2362,9 +2424,11 @@ export class TellService {
 			case "escalation-edit": {
 				const one = this.escalation(command.id);
 				if (command.body !== undefined && command.body.trim() === "")
-					throw new Error("the body is empty.");
+					throw new Error("本文が空です。書くことを --body に渡してください。");
 				if (command.addition !== undefined && command.addition.trim() === "")
-					throw new Error("the addition is empty.");
+					throw new Error(
+						"足す文が空です。足すことを --add に渡してください。",
+					);
 				const edited = this.ports.orchestrator.editEscalation(
 					command.id,
 					{
@@ -2388,12 +2452,12 @@ export class TellService {
 						command.addition === undefined
 							? []
 							: [
-									`draft !${String(edited.id)} 「${edited.title}」 amended: shown once your turn ends.`,
+									`下書き !${String(edited.id)}「${edited.title}」を直しました。あなたの番が終わると出ます。`,
 								]),
 						...(command.agent === undefined
 							? []
 							: [
-									`!${String(edited.id)} 「${edited.title}」: its contact agent is now ${edited.agentId ?? "none"}; the answer is for it.`,
+									`!${String(edited.id)}「${edited.title}」の窓口を ${edited.agentId ?? "なし"} にしました。答えはそのエージェントに届きます。`,
 								]),
 					].join(" "),
 					data: edited,
@@ -2417,7 +2481,7 @@ export class TellService {
 					command.note,
 				);
 				return {
-					message: `Withdrew !${String(withdrawn.id)} 「${withdrawn.title}」 (%${String(withdrawn.taskId)}).`,
+					message: `!${String(withdrawn.id)}「${withdrawn.title}」(%${String(withdrawn.taskId)}) を取り下げました。`,
 					data: withdrawn,
 				};
 			}
@@ -2440,18 +2504,16 @@ export class TellService {
 			case "task-after":
 			case "task-before": {
 				const self: NodeRef = `t${String(command.id)}` as NodeRef;
-				this.gateWrite(() => {
-					const edges = command.refs.map((ref) =>
-						command.verb === "task-after"
-							? { from: ref, to: self }
-							: { from: self, to: ref },
-					);
-					this.ports.orchestrator.editEdges(
-						command.remove === true
-							? { add: [], remove: edges }
-							: { add: edges, remove: [] },
-					);
-				});
+				const edges = command.refs.map((ref) =>
+					command.verb === "task-after"
+						? { from: ref, to: self }
+						: { from: self, to: ref },
+				);
+				this.ports.orchestrator.editEdges(
+					command.remove === true
+						? { add: [], remove: edges }
+						: { add: edges, remove: [] },
+				);
 				const task = this.task(command.id);
 				return {
 					message: [
@@ -2478,19 +2540,19 @@ export class TellService {
 					for (const ref of wanted)
 						if (!now.has(ref)) add.push({ from: ref as NodeRef, to });
 				}
-				this.gateWrite(() => {
-					this.ports.orchestrator.editEdges({ add, remove });
-				});
+				this.ports.orchestrator.editEdges({ add, remove });
 				const words = (edges: readonly { from: NodeRef; to: NodeRef }[]) =>
-					edges.map((one) => `%${one.to.slice(1)} after %${one.from.slice(1)}`);
+					edges.map(
+						(one) => `%${one.from.slice(1)} のあとに %${one.to.slice(1)}`,
+					);
 				return {
 					message: [
 						add.length === 0 && remove.length === 0
-							? "Nothing to change: the dependencies are already so."
-							: `Dependencies set as one change: ${[
+							? "依存はすでにそのとおりなので、何も変えていません。"
+							: `依存を 1 つの変更として設定しました: ${[
 									...words(add).map((one) => `+ ${one}`),
 									...words(remove).map((one) => `- ${one}`),
-								].join(", ")}.`,
+								].join(", ")}。`,
 						...command.sets.flatMap((one) => {
 							const task = this.task(one.id);
 							return [
@@ -2505,65 +2567,29 @@ export class TellService {
 			}
 			case "task-plan":
 				return this.planAnswer();
-			case "decisions-search": {
-				const log = this.decisionLog();
-				const now = this.clock.now();
-				const since =
-					command.since === undefined
-						? undefined
-						: "at" in command.since
-							? command.since.at
-							: now - command.since.agoMs;
-				const found = log.search({
-					words: command.words,
-					...(command.task === undefined ? {} : { task: command.task }),
-					...(since === undefined ? {} : { since }),
-					...(command.kind === undefined ? {} : { kind: command.kind }),
-					...(command.limit === undefined ? {} : { limit: command.limit }),
-				});
-				return {
-					message:
-						found.length === 0
-							? "No decision matches. Try fewer or other words, or drop a filter."
-							: found.map((one) => decisionLine(one, clockWords)).join("\n"),
-					data: { decisions: found },
-				};
-			}
-			case "decisions-show": {
-				const one = this.decisionLog().show(command.id);
-				if (one === undefined)
-					throw new Error(`there is no decision #${String(command.id)}.`);
-				return {
-					message: `${decisionLine(one, clockWords)}\n\n${one.text}${one.words === undefined || one.text.includes(one.words) ? "" : `\n\nマスターの言葉: ${one.words}`}`,
-					data: one,
-				};
-			}
 			case "task-gate-new": {
-				const gate = this.gateWrite(() =>
-					this.ports.orchestrator.newGate({
-						conditions: command.until,
-						by:
-							command.by === undefined ? undefined : this.satisfier(command.by),
-						before: command.before,
-						...(command.after === undefined ? {} : { after: command.after }),
-						...(command.note === undefined ? {} : { note: command.note }),
-						...(command.expectMs === undefined
-							? {}
-							: { expectMs: command.expectMs }),
-						...(command.expectAt === undefined
-							? {}
-							: { expectAt: command.expectAt }),
-					}),
-				);
+				const gate = this.ports.orchestrator.newGate({
+					conditions: command.until,
+					by: command.by === undefined ? undefined : this.satisfier(command.by),
+					before: command.before,
+					...(command.after === undefined ? {} : { after: command.after }),
+					...(command.note === undefined ? {} : { note: command.note }),
+					...(command.expectMs === undefined
+						? {}
+						: { expectMs: command.expectMs }),
+					...(command.expectAt === undefined
+						? {}
+						: { expectAt: command.expectAt }),
+				});
 				// Made on an item already closed: met at once, and nothing is
 				// waited for (a gate never watches a closed item).
 				const met = this.ports.orchestrator.gateMetHow?.(gate.id);
 				if (met !== undefined)
 					return {
-						message: `Made ${gateLine(gate)} — and met it at once: ${met}. Nothing is waited for: the task after it is free to be driven.`,
+						message: `作りました: ${gateLine(gate)}\nすぐに満たされました: ${met}。待つものはなく、あとのタスクを進めてかまいません。`,
 						data: { ...gate, met },
 					};
-				return { message: `Made ${gateLine(gate)}.`, data: gate };
+				return { message: `作りました: ${gateLine(gate)}`, data: gate };
 			}
 			case "task-gate-pass": {
 				const gate = this.ports.orchestrator.passGate(command.id, command.note);
@@ -2573,19 +2599,20 @@ export class TellService {
 				this.ports.orchestrator.setPriorityOrder(command.order);
 				const run = this.ports.orchestrator.board().plan.run;
 				return {
-					message: `Priority order: ${command.order.map((id) => `%${String(id)}`).join(" → ")}.`,
+					message: `優先度順: ${command.order.map((id) => `%${String(id)}`).join(" → ")}。`,
 					data: { order: command.order, ...(run === undefined ? {} : { run }) },
 				};
 			}
 			case "task-gate-wait": {
 				const gate = this.ports.orchestrator.waitGate(command.id, command.note);
 				return {
-					message: `Checked, not met yet: ${gateLine(gate)}.${gate.check?.nextAt === undefined ? "" : ` Next check ${whenWords(gate.check.nextAt, this.clock.now())}.`}`,
+					message: `確かめましたが、まだ満たされていません: ${gateLine(gate)}。${gate.check?.nextAt === undefined ? "" : `次の確認は ${whenWords(gate.check.nextAt, this.clock.now())} です。`}`,
 					data: gate,
 				};
 			}
 			case "task-gate-edit": {
 				const gate = this.ports.orchestrator.editGate(command.id, {
+					...(command.until === undefined ? {} : { until: command.until }),
 					...(command.by === undefined
 						? {}
 						: { by: this.satisfier(command.by) }),
@@ -2597,12 +2624,22 @@ export class TellService {
 						? {}
 						: { expectAt: command.expectAt }),
 				});
+				// New conditions already true: met at once, as a new gate's.
+				const met =
+					command.until === undefined
+						? undefined
+						: this.ports.orchestrator.gateMetHow?.(gate.id);
+				if (met !== undefined)
+					return {
+						message: `直しました: ${gateLine(gate)}\nすぐに満たされました: ${met}。待つものはなく、あとのタスクを進めてかまいません。`,
+						data: { ...gate, met },
+					};
 				return { message: gateLine(gate), data: gate };
 			}
 			case "task-gate-remove":
 				this.ports.orchestrator.removeGate(command.id);
 				return {
-					message: `Removed gate=${String(command.id)} and its edges.`,
+					message: `gate=${String(command.id)} とその辺を外しました。`,
 					data: { id: command.id },
 				};
 			case "task-link": {
@@ -2616,7 +2653,7 @@ export class TellService {
 						cardKey(task.issue.url) === cardKey(command.url)
 					)
 						return {
-							message: `${taskLine(task)}\n${command.url} is %${String(command.id)}'s Issue already, set when it was made. Nothing was changed.${cardTreeWords(task)}`,
+							message: `${taskLine(task)}\n${command.url} は作られたときから %${String(command.id)} の Issue なので、何も変えていません。${cardTreeWords(task)}`,
 							data: task,
 						};
 					throw new Error(
@@ -2648,7 +2685,19 @@ export class TellService {
 			}
 			case "task-bind": {
 				const ids = command.agents.map((name) => this.agent(name).id);
-				const task = this.ports.orchestrator.bindTask(command.id, ids);
+				const task = this.ports.orchestrator.bindTask(
+					command.id,
+					ids,
+					command.role,
+				);
+				return {
+					message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
+					data: task,
+				};
+			}
+			case "task-primary": {
+				const id = this.boundAgentOf(command.id, command.agent);
+				const task = this.ports.orchestrator.choosePrimary(command.id, id);
 				return {
 					message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
 					data: task,
@@ -2665,9 +2714,9 @@ export class TellService {
 			case "task-done": {
 				if (command.body.trim() === "")
 					throw new Error(
-						"the body is empty: say what was done, its evidence, and that nothing is left.",
+						"本文が空です。したこと、その証拠、残りがないことを書いてください。",
 					);
-				const links = await this.checkedLinks(command.links, command.body);
+				const { links } = await this.checkedLinks(command.links, command.body);
 				const attachments = this.attachedFiles(command.attachments);
 				const context = this.sessionContext();
 				const done = await this.ports.orchestrator.finishTask(command.id, {
@@ -2686,30 +2735,39 @@ export class TellService {
 						? {}
 						: { raisedBy: this.caller.agentId }),
 				});
+				if ("already" in done)
+					return {
+						message:
+							done.already === "done"
+								? `%${String(command.id)} はすでに完了しています。何もしていません。`
+								: `%${String(command.id)} はいま後片付けの途中です。終われば閉じます。何もしなくてかまいません。`,
+						data: null,
+					};
 				if (done.closed !== undefined)
 					return {
 						message:
 							done.unconfirmed === undefined
-								? `Closed ${taskLine(done.closed)} at once (an ephemeral or tracking task is not the person's work item): its agents were stopped and its worktrees removed.`
-								: `Closed ${taskLine(done.closed)} at once, with no done escalation: its workflow state (${done.unconfirmed.state}) has done = "${done.unconfirmed.done}", so task done there is not confirmed by the master. Its agents were stopped and its worktrees removed; the decision log and the main leader have it.`,
+								? `${taskLine(done.closed)} をすぐに閉じました (使い捨てや追跡のタスクはマスターの作業項目ではありません)。${CLEANUP_SCOPE}`
+								: `${taskLine(done.closed)} を完了のエスカレーションなしですぐに閉じました。ワークフローの状態 (${done.unconfirmed.state}) が done = "${done.unconfirmed.done}" なので、そこでの task done はマスターが確かめません。${CLEANUP_SCOPE}`,
 						data: done.closed,
 					};
 				return {
-					message: `Declared done: !${String(done.escalation.id)} 「${done.escalation.title}」 is %${String(command.id)}'s done, its draft: it goes on the person's board once your turn ends (and the task shows no other escalation); their 完了 closes the task (its agents stopped, its worktrees removed). Amend it meanwhile with escalation edit ${String(done.escalation.id)} --title <t> --body -. Leave nothing uncommitted or unpushed.${attachedWords(attachments)}`,
+					message: `完了を報告しました: !${String(done.escalation.id)}「${done.escalation.title}」が %${String(command.id)} の完了の下書きです。あなたの番が終わると (タスクにほかのエスカレーションが出ていなければ) マスターのボードに出て、マスターの「完了」でタスクが閉じます (エージェントは止まり、worktree は消えます)。それまでは escalation edit ${String(done.escalation.id)} --title <t> --body - で直せます。コミットしていない・push していない変更を残さないでください。${attachedWords(attachments)}${done.note === undefined ? "" : `\n${done.note} 完了の報告の先頭にこれを書いて、マスターに上げます。工程を進める作業が残っているなら、続けてください。`}`,
 					data: done.escalation,
 				};
 			}
 			case "task-drop": {
+				// A member's is a request to its leader (`judge`), never here.
 				if (!this.callerIsOrchestrator() && !this.callerIsFork())
 					throw new Error(
-						"task drop is the leader's (the orchestrator and its forks): ask it.",
+						"task drop はリーダーが実行します。外したいタスクがあればリーダーに頼んでください。",
 					);
 
 				const task = this.task(command.id);
-				await this.ports.orchestrator.dropTask(command.id);
+				const dropped = await this.ports.orchestrator.dropTask(command.id);
 				return {
-					message: `Dropped ${taskLine(task)}: not done, nothing said to the person; its agents were stopped and its worktrees removed.`,
-					data: null,
+					message: `${taskLine(task)} を外しました (完了ではなく、マスターには何も伝えていません)。${cleanupWords(dropped.steps)}`,
+					data: dropped.steps === undefined ? null : { steps: dropped.steps },
 				};
 			}
 			case "task-cleanup": {
@@ -2722,7 +2780,7 @@ export class TellService {
 					!this.callerIsFork()
 				)
 					throw new Error(
-						"task cleanup is the leader's or the person's: ask the leader.",
+						"task cleanup はリーダーかマスターが実行します。リーダーに頼んでください。",
 					);
 				const task = this.task(command.id);
 				const what = await this.ports.orchestrator.cleanupTask(
@@ -2730,24 +2788,28 @@ export class TellService {
 					command.discard,
 				);
 				return {
-					message: `${what === "完了" ? "Closed" : "Dropped"} ${taskLine(task)}: its agents were stopped and its worktrees removed${command.discard ? ", what was left in them discarded (the branches and their commits stay)" : ""}.`,
+					message: `${taskLine(task)} を${what === "完了" ? "閉じました" : "外しました"}。${command.discard ? "残っていた変更は捨てました (ブランチとそのコミットは残っています)。" : ""}${CLEANUP_SCOPE}`,
 					data: null,
 				};
 			}
 			case "task-show":
 				return this.showTask(command.id);
 			case "task-workflow-enter": {
+				// A member's runs too, and its leader is told (`judge`).
 				if (
 					this.caller?.agentId !== undefined &&
 					!this.callerIsOrchestrator() &&
-					!this.callerIsFork()
+					!this.callerIsFork() &&
+					this.sessionContext()?.role !== "worker"
 				)
 					throw new Error(
-						"task workflow enter is for the leader or the person.",
+						"task workflow enter はリーダーかタスクのメンバーが使います。リーダーに頼んでください。",
 					);
 				const enter = this.ports.orchestrator.enterWorkflow;
 				if (enter === undefined)
-					throw new Error("Project workflows are unavailable.");
+					throw new Error(
+						"この DevHub ではプロジェクトのワークフローを使えません。",
+					);
 				const state = await enter(command.id, command.state, command.project);
 				return { message: `%${String(command.id)}: ${state}`, data: { state } };
 			}
@@ -2765,7 +2827,7 @@ export class TellService {
 				this.ports.orchestrator.pause();
 				return {
 					message:
-						"The orchestrator is off: only the person's words are sent; anything else is dropped, not kept for later. GitHub is still read, so the board stays current. 'orchestrator mode full' (or saving, or resume) turns it on, and the first pass says what still stands.",
+						"Orchestrator を止めました。届くのはマスターの言葉だけで、ほかは取っておかずに捨てます。GitHub は読み続けるので、ボードは最新のままです。orchestrator mode full (または保存、resume) で再開でき、最初のパスでいま成り立っていることを伝えます。",
 					data: { paused: true, mode: "off" },
 				};
 			case "orchestrator-mode": {
@@ -2773,7 +2835,7 @@ export class TellService {
 					const now = this.ports.orchestrator.mode();
 					const delivery = "fork";
 					return {
-						message: `${modeLine(now.mode, now.auto)}\ndelivery: fork — each delivery a fork of the orchestrator's conversation`,
+						message: `${modeLine(now.mode, now.auto)}\ndelivery: fork — 配信ごとにリーダーの会話を fork します`,
 						data: {
 							mode: now.mode,
 							auto: now.auto ?? null,
@@ -2791,7 +2853,7 @@ export class TellService {
 			case "orchestrator-resume": {
 				this.ports.orchestrator.resume();
 				return {
-					message: "The orchestrator's events are delivered again.",
+					message: "リーダーへのイベントをまた配信します。",
 					data: { paused: false, mode: "full" },
 				};
 			}
@@ -2800,11 +2862,11 @@ export class TellService {
 				return {
 					message: [
 						withdrawn.length === 0
-							? "No escalation an agent raised in its own words was open: nothing withdrawn."
-							: `Withdrawn, each raiser told to look again: ${withdrawn.map((id) => `!${String(id)}`).join(", ")}.`,
+							? "エージェントが自分の言葉で上げた開いているエスカレーションはないので、何も取り下げていません。"
+							: `取り下げ、上げたエージェントそれぞれに見直すよう伝えました: ${withdrawn.map((id) => `!${String(id)}`).join(", ")}。`,
 						reviewed
-							? "The plan review was sent."
-							: "No task is open: no plan review was sent.",
+							? "計画の見直しを送りました。"
+							: "開いているタスクがないので、計画の見直しは送っていません。",
 					].join("\n"),
 					data: { withdrawn: [...withdrawn], reviewed },
 				};
@@ -2822,11 +2884,11 @@ export class TellService {
 				return {
 					message: [
 						forks.length === 0
-							? "No leaders on a delivery: nothing waits, runs or ended lately."
+							? "配信中のリーダーはいません (待ち・実行中・最近終わったものなし)。"
 							: forks
 									.map(
 										(one) =>
-											`${one.key} ${one.state}${one.person === true ? " (the person's words)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.held === undefined ? "" : ` — waiting: ${one.held}`}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (the main leader has it)" : ""}`}`,
+											`${one.key} ${one.state}${one.person === true ? " (マスターの言葉)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.held === undefined ? "" : ` — waiting: ${one.held}`}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (メインのリーダーが扱います)" : ""}`}`,
 									)
 									.join("\n"),
 						...(chosen.length === 0
@@ -2843,10 +2905,10 @@ export class TellService {
 					this.ports.orchestrator.stopFork?.(command.key) === true;
 				if (!stopped)
 					throw new Error(
-						`${command.key} is not running (orchestrator forks lists what runs; one waiting is dropped with forks drop).`,
+						`${command.key} は実行中ではありません。実行中のものは orchestrator forks で見てください (待っているものは forks drop で捨てます)。`,
 					);
 				return {
-					message: `Stopped ${command.key}: what it did stands; correct it with the commands that change it (task show, task plan).`,
+					message: `${command.key} を止めました。したことはそのまま残ります。直すなら、それを変えるコマンド (task show、task plan) で直してください。`,
 					data: { stopped: command.key },
 				};
 			}
@@ -2856,14 +2918,14 @@ export class TellService {
 					return {
 						message:
 							keys.length === 0
-								? "Nothing waiting to drop (the person's own words are dropped only by key)."
-								: `Dropped ${keys.join(", ")}: logged as dropped (person).`,
+								? "捨てる待ちはありません (マスターの言葉はキーを指定したときだけ捨てます)。"
+								: `${keys.join(", ")} を捨てました (マスターが捨てたと記録しました)。`,
 						data: { dropped: keys },
 					};
 				}
 				this.ports.orchestrator.dropFork(command.key!, command.words === true);
 				return {
-					message: `Dropped ${command.key!}: logged as dropped (person).`,
+					message: `${command.key!} を捨てました (マスターが捨てたと記録しました)。`,
 					data: { dropped: [command.key!] },
 				};
 			}
@@ -2873,7 +2935,7 @@ export class TellService {
 					command.text,
 				);
 				return {
-					message: `${emitted.line}\n-- ${emitted.fate === "delivered" ? "delivered" : `kept (${emitted.reason ?? "off"}): said once when the orchestrator ${emitted.reason === "no orchestrator" ? "runs and is on" : "is turned on"}; the same type and text fold into one`}`,
+					message: `${emitted.line}\n-- ${emitted.fate === "delivered" ? "delivered" : `保留 (${emitted.reason ?? "off"}): Orchestrator が${emitted.reason === "no orchestrator" ? "動いていて有効" : "有効"}になったら一度だけ伝えます。同じ種類と文面のものは 1 つにまとめます`}`,
 					data: emitted,
 				};
 			}
@@ -2888,7 +2950,7 @@ export class TellService {
 		const id = this.ports.orchestrator.board().orchestratorAgentId;
 		if (id === undefined)
 			throw new Error(
-				`there is no orchestrator to ${act}. 'devhub --tell orchestrator start' starts one.`,
+				`${act} する Orchestrator がありません。devhub --tell orchestrator start で始めてください。`,
 			);
 		return this.agent(id);
 	}
@@ -2928,13 +2990,13 @@ export class TellService {
 				command.verb === "escalation-new" ||
 				command.verb === "escalation-reraise"
 			)
-				return "the person is talking with you directly (direct talk): ask them here, in your reply, instead of escalating. Escalations reopen once they end direct talk.";
+				return "マスターと直接会話中です。エスカレーションせず、返答の中でここで聞いてください。直接会話が終わるとエスカレーションが使えるようになります。";
 			if (
 				command.verb === "agent-send" &&
 				this.agentIdOf(command.agent) ===
 					this.ports.orchestrator.board().orchestratorAgentId
 			)
-				return "the person is talking with you directly (direct talk): tell them, in your reply, not the orchestrator.";
+				return "マスターと直接会話中です。リーダーではなく、返答の中でマスターに伝えてください。";
 		}
 		if (!DIRECT_GUARDED.has(command.verb)) return undefined;
 		if (!this.callerIsOrchestratorSide()) return undefined;
@@ -2943,7 +3005,7 @@ export class TellService {
 		if (typeof named !== "string") return undefined;
 		const target = this.agentIdOf(named);
 		if (!inDirect(target)) return undefined;
-		return `agent ${named} is in direct talk: the person is talking with it themselves and asked the orchestrator not to cut in. Read it (agent read) if you need to, but do not send, answer, interrupt, stop, restart or resume it. When they end it, direct_talk comes to the leader to catch up.`;
+		return `エージェント ${named} はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。`;
 	}
 
 	/** `name`'s agent id, or undefined when it names none running. */
@@ -2972,7 +3034,7 @@ export class TellService {
 		// its hint alone — no router, no running fork, bound to no task.
 		if (this.sessionContext() !== hint) return undefined;
 		if (isReadOnly(command)) return undefined;
-		return `this leader turn${this.caller?.context?.delivery === undefined ? "" : ` (${this.caller.context.delivery})`} is over: DevHub restarted or closed it, and what it was handling goes to a new turn, said again as it stands. Do nothing more here: end your turn.`;
+		return `このリーダーの番${this.caller?.context?.delivery === undefined ? "" : ` (${this.caller.context.delivery})`}は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。`;
 	}
 
 	/** Whether the caller is a fork of the orchestrator's session, acting for it. */
@@ -3020,7 +3082,7 @@ export class TellService {
 		throw new Error(
 			closed !== undefined
 				? closedRefusal(closed)
-				: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list' (a bug report, bug ${String(id)}, is another record: bug show ${String(id)}, bug list).`,
+				: `!${String(id)} はありません。devhub --tell escalation list で番号を確かめてください (困りごと trouble ${String(id)} は別の記録です: trouble show ${String(id)}、trouble list)。`,
 		);
 	}
 
@@ -3035,7 +3097,7 @@ export class TellService {
 		throw new Error(
 			closed !== undefined
 				? closedRefusal(closed)
-				: `there is no %${String(id)}. Run 'devhub --tell task list'.`,
+				: `%${String(id)} はありません。devhub --tell task list で番号を確かめてください。`,
 		);
 	}
 
@@ -3078,8 +3140,8 @@ export class TellService {
 		if (bound.length === 1) return bound[0]!.agentId;
 		throw new Error(
 			bound.length === 0
-				? `${JSON.stringify(name)} is not bound to %${String(taskId)} (agents: ${task.agents.map((one) => one.agentId).join(", ") || "none"}).`
-				: `${JSON.stringify(name)} names ${String(bound.length)} of %${String(taskId)}'s agents; use an id: ${bound.map((one) => one.agentId).join(", ")}.`,
+				? `${JSON.stringify(name)} は %${String(taskId)} のエージェントではありません (エージェント: ${task.agents.map((one) => one.agentId).join(", ") || "なし"})。`
+				: `${JSON.stringify(name)} は %${String(taskId)} のエージェント ${String(bound.length)} 体に当たります。id で指定してください: ${bound.map((one) => one.agentId).join(", ")}。`,
 		);
 	}
 
@@ -3088,7 +3150,7 @@ export class TellService {
 		command: Extract<TellCommand, { verb: "usage-tokens" }>,
 	): Promise<TellAnswer> {
 		if (this.ports.tokens === undefined)
-			throw new Error("this DevHub does not read token usage.");
+			throw new Error("この DevHub はトークン使用量を読みません。");
 		const now = this.clock.now();
 		const { since } = command;
 		const query: TokenQueryWire =
@@ -3124,10 +3186,8 @@ export class TellService {
 		];
 		const lines = [
 			`orchestrator: ${board.orchestratorAgentId ?? "none"}  (mode ${board.mode ?? "off"})`,
-			...section(
-				"回答待ち answer — waiting for the person",
-				board.answer,
-				(task) => raisedLines(task, now).map((line) => `    ${line}`),
+			...section("回答待ち answer — マスターの答え待ち", board.answer, (task) =>
+				raisedLines(task, now).map((line) => `    ${line}`),
 			),
 			...section("処理中 in_progress", board.inProgress),
 			...section("待機 waiting", board.waiting),
@@ -3159,7 +3219,9 @@ export class TellService {
 			...(command.scope === undefined ? {} : { scope: command.scope }),
 		});
 		if (problem !== undefined)
-			throw new Error(`task new refused: ${problem}. Nothing was made.`);
+			throw new Error(
+				`task new を断りました: ${problem}。何も作っていません。`,
+			);
 		const context = this.sessionContext();
 		const madeIn =
 			context?.role === "router"
@@ -3167,39 +3229,37 @@ export class TellService {
 				: context?.role === "handler"
 					? context.delivery
 					: undefined;
-		const task = this.gateWrite(() =>
-			this.ports.orchestrator.newTask(
-				{
-					title: command.title,
-					...(command.issue === undefined ? {} : { issue: command.issue }),
-					...(command.after === undefined ? {} : { after: command.after }),
-					...(command.before === undefined ? {} : { before: command.before }),
-					...(command.deadline === undefined
-						? {}
-						: { deadline: command.deadline }),
-					...(command.estimate === undefined
-						? {}
-						: { estimate: estimateOf(command.estimate) }),
-					...(command.scope === undefined ? {} : { scope: command.scope }),
-					...(command.priority === undefined
-						? {}
-						: { priority: command.priority }),
-					...(command.ephemeral === true ? { ephemeral: true as const } : {}),
-				},
-				madeIn,
-			),
+		const task = this.ports.orchestrator.newTask(
+			{
+				title: command.title,
+				...(command.issue === undefined ? {} : { issue: command.issue }),
+				...(command.after === undefined ? {} : { after: command.after }),
+				...(command.before === undefined ? {} : { before: command.before }),
+				...(command.deadline === undefined
+					? {}
+					: { deadline: command.deadline }),
+				...(command.estimate === undefined
+					? {}
+					: { estimate: estimateOf(command.estimate) }),
+				...(command.scope === undefined ? {} : { scope: command.scope }),
+				...(command.priority === undefined
+					? {}
+					: { priority: command.priority }),
+				...(command.ephemeral === true ? { ephemeral: true as const } : {}),
+			},
+			madeIn,
 		);
 		const order = this.ports.orchestrator.board().plan.run?.order ?? [];
-		const placed = `Priority ${task.plan.priority === undefined ? "none" : priorityWords(task.plan.priority)}: ${String(order.indexOf(task.id) + 1)}/${String(order.length)} in the plan order${command.priority === undefined ? ` (the default, below the lowest: raise it with 'task priority set <tasks in order>')` : ""}.`;
+		const placed = `優先度 ${task.plan.priority === undefined ? "なし" : priorityWords(task.plan.priority)}: 計画の順で ${String(order.indexOf(task.id) + 1)}/${String(order.length)}${command.priority === undefined ? ` (既定で最下位です。上げるなら task priority set <タスクを順に>)` : ""}。`;
 		const next =
 			task.plan.state === "waiting"
-				? "It waits in the plan: once what is before it is satisfied, the loop asks the leader to start its member."
+				? "計画の中で待ちます。前のものが満たされると、ループがリーダーにメンバーを始めるよう頼みます。"
 				: // The same with the run slots free or full: a start given now
 					// waits for a slot by itself (the queue is transparent).
-					`Bind its agents with 'agent new --task ${String(task.id)}' / 'issue assign --task ${String(task.id)}' / 'task bind ${String(task.id)} <a>'.`;
+					`エージェントは agent new --task ${String(task.id)} / issue assign --task ${String(task.id)} / task bind ${String(task.id)} <a> で付けてください。`;
 		return {
 			message: [
-				`Made ${taskLine(task)}. ${next} ${placed}`,
+				`${taskLine(task)} を作りました。${next}${placed}`,
 				...planLines(task, this.clock.now()),
 				...conflictWarnings(this.ports.orchestrator.board(), task.id),
 			].join("\n"),
@@ -3216,7 +3276,9 @@ export class TellService {
 				scope: command.scope,
 			});
 			if (problem !== undefined)
-				throw new Error(`task edit refused: ${problem}. Nothing was changed.`);
+				throw new Error(
+					`task edit を断りました: ${problem}。何も変えていません。`,
+				);
 		}
 		const task = this.ports.orchestrator.editTask(command.id, {
 			...(command.title === undefined ? {} : { title: command.title }),
@@ -3305,7 +3367,7 @@ export class TellService {
 		const lines = [
 			taskLine(task),
 			...taskDetailLines(task, now),
-			...(task.bugReports ?? []).flatMap((one) => ["", ...bugReportLines(one)]),
+			...(task.troubles ?? []).flatMap((one) => ["", ...troubleLines(one)]),
 			...task.escalations.flatMap((one) => ["", ...escalationLines(one)]),
 		];
 		return { message: lines.join("\n"), data: task };
@@ -3316,7 +3378,7 @@ export class TellService {
 		return {
 			message:
 				tasks.length === 0
-					? `No open tasks. 'task new --title …' makes one.`
+					? `開いているタスクはありません。task new --title … で作れます。`
 					: tasks.map(taskLine).join("\n"),
 			data: { tasks },
 		};
@@ -3343,7 +3405,9 @@ export class TellService {
 		const agentId = this.caller?.agentId;
 		const port = this.ports.orchestrator.answerFor;
 		if (port === undefined)
-			throw new Error("this DevHub answers no escalation from a command.");
+			throw new Error(
+				"この DevHub はコマンドからエスカレーションに答えません。",
+			);
 		if (
 			agentId === undefined ||
 			!(
@@ -3353,35 +3417,34 @@ export class TellService {
 			)
 		)
 			throw new Error(
-				"escalation screen is the leader's screening turn: a member raises its escalation (escalation new) and waits for the answer.",
+				"escalation screen はリーダーの代理判断の番が使います。マスターに聞くことは escalation new で上げてください。",
 			);
 		const markdown = command.text ?? "";
 		const done = await port(command.id, markdown, {
 			agentId,
 			reason: command.reason,
-			...(command.decision === undefined ? {} : { decision: command.decision }),
 			text: markdown,
 		});
 		const id = `#${String(done.escalation.id)} 「${done.escalation.title}」`;
 		if (done.outcome === "unchanged")
 			return {
-				message: `${id} is already closed (${done.escalation.state}): nothing changed.`,
+				message: `${id} はもう閉じています (${done.escalation.state})。何も変えていません。`,
 				data: done.escalation,
 			};
 		if (done.outcome === "stale")
 			return {
-				message: `${id}: its premise had moved (${(done.stale ?? []).join("; ")}): answered, nothing recorded; the leader is told it had moved.`,
+				message: `${id} は前提が変わっていました (${(done.stale ?? []).join("; ")})。答えましたが何も記録せず、前提が変わったことをリーダーに伝えました。`,
 				data: done.escalation,
 			};
 		const undo = done.escalation.recommendation?.undo;
 		return {
 			message:
-				`Answered ${id} yourself: ${markdown}. Your reason is kept on the answer.` +
-				(undo === undefined ? "" : ` Undo: ${undo}.`) +
+				`${id} に自分で答えました: ${markdown}。理由は答えに残しました。` +
+				(undo === undefined ? "" : `取り消すには: ${undo}。`) +
 				(done.escalation.agentId === undefined ||
 				done.escalation.agentId === agentId
-					? " Carry out the rest of the answer yourself."
-					: ` ${done.escalation.agentId} has been told.`),
+					? "答えの残りは自分で進めてください。"
+					: `${done.escalation.agentId} に伝えました。`),
 			data: done.escalation,
 		};
 	}
@@ -3402,14 +3465,14 @@ export class TellService {
 						.find((one) => one.id === context.task);
 		if (inside?.ephemeral === true)
 			throw new Error(
-				`task new --ephemeral refused: you are inside ephemeral %${String(inside.id)}. A task made from here is a normal one (drop --ephemeral): it is what carries a finding to the master.`,
+				`使い捨てのタスク %${String(inside.id)} の中では task new --ephemeral は使えません。--ephemeral を外して普通のタスクを作ってください (見つけたことをマスターに届けるのは普通のタスクです)。`,
 			);
 		if (
 			(context?.role !== "handler" && context?.role !== "router") ||
 			context.timer !== true
 		)
 			throw new Error(
-				"task new --ephemeral refused: an ephemeral task is only made while handling a custom timer's delivery ([[orchestrator.timers]], timer.elapsed) — in its fork, or by the main leader when the timer was sent to it itself. Make a normal task.",
+				"task new --ephemeral は、マスターのタイマー (timer.elapsed) の配信を処理している間だけ使えます。普通のタスクを作ってください。",
 			);
 	}
 
@@ -3418,16 +3481,17 @@ export class TellService {
 	 * agent's question for the master — an approval when it names a step, a
 	 * mute when it names an event — refused only for what cannot be an
 	 * escalation at all — an empty body, no task, an attachment that cannot
-	 * be read, a step that is not its workflow's. It goes to the leader's
+	 * be read; what only looks wrong is raised with its pre-checks
+	 * (`Escalation.checks`). It goes to the leader's
 	 * screening turn; the leader's goes to the board as it is. A DevHub bug
-	 * is no escalation: `bug` reports it.
+	 * is no escalation: `trouble` reports it.
 	 */
 	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
 	): Promise<TellAnswer> {
 		if (command.body.trim() === "")
 			throw new Error(
-				"the body is empty: say what was done and why, what happened (with evidence), what is needed now and what you will do once answered.",
+				"本文が空です。何をなぜしていたか、何が起きたか (証拠つき)、いま何が要るか、答えのあと何をするかを書いてください。",
 			);
 		const context = this.sessionContext();
 		// Who raised it, said truthfully: a member is a member even where
@@ -3449,12 +3513,28 @@ export class TellService {
 		// leader's own route to the person").
 		const memberId = member ? this.caller?.agentId : undefined;
 		const task = this.task(command.task);
-		if (task.state === "done")
-			throw new Error(
-				`%${String(task.id)} is done: an escalation is about open work.`,
-			);
-		const links = await this.checkedLinks(command.links, command.body);
+		const { links, dropped } = await this.checkedLinks(
+			command.links,
+			command.body,
+		);
 		const attachments = this.attachedFiles(command.attachments);
+		// A task already done has no board to show it on: never refused —
+		// its leader is given it to decide what comes of it.
+		if (task.state === "done") {
+			this.ports.orchestrator.tellLeader(
+				task.id,
+				[
+					`${this.callerWords()} が、完了した %${String(task.id)} についてマスターへの問いを上げようとしました。続きの作業ならタスクを作り (task new)、マスターに聞くことならそのタスクで上げてください。`,
+					`題: ${command.title}`,
+					"本文:",
+					command.body,
+				].join("\n"),
+			);
+			return {
+				message: `%${String(task.id)} は完了しているので、マスターへの問いにはせず、リーダーに伝えました。リーダーが続きを決めます。この番を終えるか、ほかの作業を続けてください。`,
+				data: null,
+			};
+		}
 		const made = this.ports.orchestrator.raise({
 			taskId: task.id,
 			kind: command.kind,
@@ -3484,148 +3564,140 @@ export class TellService {
 				? {}
 				: { raisedBy: this.caller.agentId }),
 			...(memberId === undefined ? {} : { screeningBy: memberId }),
+			...(dropped.length === 0 ? {} : { checks: dropped }),
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
 		return {
-			message: `Raised !${String(made.id)} 「${made.title}」 (${made.kind}) on %${String(task.id)} as its draft. ${draftWords(made.id, memberId !== undefined)}${attachedWords(attachments)}`,
+			message: `!${String(made.id)}「${made.title}」(${made.kind}) を %${String(task.id)} の下書きとして上げました。${draftWords(made.id, memberId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
 			data: made,
 		};
 	}
 
 	/**
-	 * `bug` (`docs/orchestrator.md`, "Bug reports"): a report that DevHub is
+	 * `trouble` (`docs/orchestrator.md`, "困りごと"): a report that DevHub is
 	 * wrong, raised at once and cheaply — no draft, no screening; the
 	 * caller goes on. Separate by default (a task of its own, naming the
 	 * caller's task); `--blocking`, on the caller's task, its error state.
-	 * The task comes from the caller's context, `--task` for the leader;
-	 * only a blocking report needs one (it holds that task): a separate
-	 * report with none names no task it came from, as DevHub's own
-	 * task-less reports do (statiolake/project-items#194).
+	 * The task is always said (`--task T`, or `--no-task`), never filled
+	 * from the caller's context. A task already done never refuses it: the
+	 * report goes separate, about no task, the task named in its body.
 	 */
-	private bugNew(
-		command: Extract<TellCommand, { verb: "bug-new" }>,
+	private troubleNew(
+		command: Extract<TellCommand, { verb: "trouble-new" }>,
 	): TellAnswer {
 		const callerId = this.caller?.agentId;
-		const own =
-			callerId === undefined
-				? undefined
-				: this.ports.orchestrator
-						.tasks()
-						.find(
-							(one) =>
-								one.state !== "done" &&
-								one.agents.some((agent) => agent.agentId === callerId),
-						);
-		const taskId = command.task ?? own?.id;
-		if (taskId === undefined && command.blocking)
-			throw new Error(
-				"--blocking holds the task the bug stops: name it with --task <t> (a member's is its own task). Nothing was raised. A bug that stops no task is raised without --blocking (a separate report).",
-			);
-		const task = taskId === undefined ? undefined : this.task(taskId);
-		if (task?.state === "done")
-			throw new Error(
-				`%${String(task.id)} is done: a bug report is about open work. Nothing was raised.`,
-			);
-		const made = this.ports.orchestrator.raiseBugReport({
+		const named =
+			command.task === undefined ? undefined : this.task(command.task);
+		const done = named?.state === "done" ? named : undefined;
+		const task = done === undefined ? named : undefined;
+		const blocking = command.blocking && task !== undefined;
+		const made = this.ports.orchestrator.raiseTrouble({
 			// A separate report from no task names none (0, as DevHub's own).
 			taskId: task?.id ?? 0,
-			blocking: command.blocking,
+			blocking,
 			title: command.title,
-			markdown: command.body ?? command.title,
+			markdown:
+				done === undefined
+					? command.body
+					: `> %${String(done.id)}「${done.title}」(完了済み) から\n\n${command.body}`,
 			...(callerId === undefined ? {} : { agentId: callerId }),
 		});
+		const doneWords =
+			done === undefined
+				? ""
+				: ` %${String(done.id)} は完了しているので、タスクから離して上げました。`;
 		return {
-			message: command.blocking
-				? `Raised bug ${String(made.id)} 「${made.title}」 on %${String(made.taskId)}, blocking: the task waits for the master (its error state). End your turn.`
-				: `Raised bug ${String(made.id)} 「${made.title}」 on %${String(made.taskId)} (a task of its own${made.about === undefined ? "" : `, about %${String(made.about)}`}). Go on with your work.`,
+			message: blocking
+				? `困りごと trouble ${String(made.id)}「${made.title}」を %${String(made.taskId)} に上げました (--blocking)。タスクはマスターが扱うまで止まります。この番を終えてください。`
+				: `困りごと trouble ${String(made.id)}「${made.title}」を別タスク %${String(made.taskId)}${made.about === undefined ? "" : ` (%${String(made.about)} について)`} に上げました。作業を続けてください。${doneWords}`,
 			data: made,
 		};
 	}
 
-	/** The open bug reports, each with the task it is on, by number. */
-	private openBugs(): readonly {
-		readonly report: BugReportWire;
+	/** The open troubles, each with the task it is on, by number. */
+	private openTroubles(): readonly {
+		readonly report: TroubleWire;
 		readonly task: TaskWire;
 	}[] {
 		return this.ports.orchestrator
 			.tasks()
 			.flatMap((task) =>
-				(task.bugReports ?? []).map((report) => ({ report, task })),
+				(task.troubles ?? []).map((report) => ({ report, task })),
 			)
 			.sort((a, b) => a.report.id - b.report.id);
 	}
 
 	/**
-	 * `bug list [--task T]`: the open bug reports, a line each, in the
+	 * `trouble list [--task T]`: the open troubles, a line each, in the
 	 * columns `escalation list` has (number, state, task, kind, age, title).
 	 * An empty list says where the other record is (`escalation list`): the
 	 * two are mistaken for each other (statiolake/devhub#255).
 	 */
-	private bugList(task: number | undefined): TellAnswer {
-		const all = this.openBugs().filter(
+	private troubleList(task: number | undefined): TellAnswer {
+		const all = this.openTroubles().filter(
 			(one) => task === undefined || one.task.id === task,
 		);
 		const now = this.clock.now();
 		return {
 			message:
 				all.length === 0
-					? `No open bug reports${task === undefined ? "" : ` on %${String(task)}`}. (${BUG_REPORT_IS}; questions to the master are escalations: escalation list.)`
+					? `${task === undefined ? "" : `%${String(task)} に`}開いている困りごとはありません (${TROUBLE_IS}。マスターへの問いはエスカレーションです: escalation list)。`
 					: all
 							.map(
 								({ report, task: on }) =>
-									`${bugRef(report.id)}  open  %${String(on.id)}  ${report.blocking ? "blocking" : "separate"}  ${span(now - report.at)}  ${report.title}`,
+									`${troubleRef(report.id)}  open  %${String(on.id)}  ${report.blocking ? "blocking" : "separate"}  ${span(now - report.at)}  ${report.title}`,
 							)
 							.join("\n"),
-			data: { bugReports: all.map((one) => one.report) },
+			data: { troubles: all.map((one) => one.report) },
 		};
 	}
 
-	/** `bug show N`: one open bug report, whole, as `task show` prints it under its task. */
-	private bugShow(id: number): TellAnswer {
-		const found = this.openBugs().find((one) => one.report.id === id);
+	/** `trouble show N`: one open trouble, whole, as `task show` prints it under its task. */
+	private troubleShow(id: number): TellAnswer {
+		const found = this.openTroubles().find((one) => one.report.id === id);
 		if (found === undefined)
 			throw new Error(
-				`${bugRef(id)} is not an open bug report (handled, or no such number): bug list shows the open ones. A question to the master is an escalation: escalation show ${String(id)}.`,
+				`${troubleRef(id)} は開いている困りごとではありません (扱い済みか、その番号がない)。開いているものは trouble list で見てください。マスターへの問いはエスカレーションです: escalation show ${String(id)}。`,
 			);
 		return {
 			message: [
 				`task: ${taskLine(found.task)}`,
-				...bugReportLines(found.report),
+				...troubleLines(found.report),
 			].join("\n"),
 			data: found.report,
 		};
 	}
 
 	/**
-	 * `bug separate N`: a blocking report moved to a task of its own — its
+	 * `trouble separate N`: a blocking report moved to a task of its own — its
 	 * raiser found a way around it, or the leader judges the work can go on
 	 * (`--reason`). Never automatic.
 	 */
-	private bugSeparate(
-		command: Extract<TellCommand, { verb: "bug-separate" }>,
+	private troubleSeparate(
+		command: Extract<TellCommand, { verb: "trouble-separate" }>,
 	): TellAnswer {
 		const by = this.caller?.agentId ?? "outside";
-		const moved = this.ports.orchestrator.separateBugReport(command.id, {
+		const moved = this.ports.orchestrator.separateTrouble(command.id, {
 			by,
 			...(command.reason === undefined ? {} : { reason: command.reason }),
 		});
 		return {
-			message: `bug ${String(moved.id)} is on %${String(moved.taskId)} now, a task of its own: %${String(moved.about ?? 0)} goes on.`,
+			message: `trouble ${String(moved.id)} を別タスク %${String(moved.taskId)} に移しました。%${String(moved.about ?? 0)} はそのまま続きます。`,
 			data: moved,
 		};
 	}
 
 	/**
-	 * `bug edit N` (`docs/orchestrator.md`, "Bug reports"): an open report's
+	 * `trouble edit N` (`docs/orchestrator.md`, "困りごと"): an open report's
 	 * words revised into a better one — by anyone (the owner, #195): its
 	 * raiser, another agent, the leader, the person. It stays standing, the
 	 * same number in the same place; the words it had are kept on it.
 	 */
-	private bugEdit(
-		command: Extract<TellCommand, { verb: "bug-edit" }>,
+	private troubleEdit(
+		command: Extract<TellCommand, { verb: "trouble-edit" }>,
 	): TellAnswer {
 		const by = this.caller?.agentId ?? "person";
-		const revised = this.ports.orchestrator.reviseBugReport(
+		const revised = this.ports.orchestrator.reviseTrouble(
 			command.id,
 			{
 				...(command.title === undefined ? {} : { title: command.title }),
@@ -3634,12 +3706,12 @@ export class TellService {
 			by,
 		);
 		return {
-			message: `bug ${String(revised.id)} 「${revised.title}」 revised: it stands as it was, the master sees the new words (the words it had are kept, revision ${String(revised.revisions?.length ?? 0)}).`,
+			message: `trouble ${String(revised.id)}「${revised.title}」を書き直しました。状態はそのままで、マスターには新しい文面が見えます (前の文面は版 ${String(revised.revisions?.length ?? 0)} として残っています)。`,
 			data: revised,
 		};
 	}
 
-	/** `escalation screen ID release|send-back`: the leader's screening turn's verdict. */
+	/** `escalation screen ID release`: the leader's proxy turn's release. */
 	private async screenEscalation(
 		command: Extract<TellCommand, { verb: "escalation-screen" }>,
 	): Promise<TellAnswer> {
@@ -3654,7 +3726,7 @@ export class TellService {
 			)
 		)
 			throw new Error(
-				"escalation screen is the leader's screening turn: a member raises its escalation and waits for the verdict.",
+				"escalation screen はリーダーの代理判断の番が使います。マスターに聞くことは escalation new で上げてください。",
 			);
 		if (command.verdict === "answer")
 			throw new Error("escalation screen … answer is answerFor's.");
@@ -3664,11 +3736,10 @@ export class TellService {
 			reason: command.reason,
 		});
 		const id = `!${String(done.id)} 「${done.title}」`;
-		const message =
-			command.verdict === "release"
-				? `${id} is on the person's board now, as written (${done.kind}).`
-				: `${id} was sent back to its member with what is missing (withdrawn); it raises it again with escalation reraise ${String(done.id)}.`;
-		return { message, data: done };
+		return {
+			message: `${id} をそのままマスターのボードに出しました (${done.kind})。`,
+			data: done,
+		};
 	}
 
 	/**
@@ -3688,7 +3759,7 @@ export class TellService {
 					};
 				case "path":
 					// The command sends the bytes before the words get here.
-					throw new AttachmentError(`${one.path} was not sent.`);
+					throw new AttachmentError(`${one.path} は送っていません。`);
 			}
 		});
 		checkAttachments(files);
@@ -3735,27 +3806,22 @@ export class TellService {
 	private async reraiseEscalation(
 		command: Extract<TellCommand, { verb: "escalation-reraise" }>,
 	): Promise<TellAnswer> {
-		const context = this.sessionContext();
 		for (const [what, text] of [
 			["body", command.body],
 			["addition", command.addition],
 		] as const)
 			if (text !== undefined) {
-				if (text.trim() === "") throw new Error(`the ${what} is empty.`);
+				if (text.trim() === "")
+					throw new Error(
+						what === "body"
+							? "本文が空です。書くことを --body に渡してください。"
+							: "足す文が空です。足すことを --add に渡してください。",
+					);
 				await this.checkedLinks([], text);
 			}
 		const old = this.ports.orchestrator
 			.escalations()
 			.find((one) => one.id === command.id);
-		if (
-			context?.role === "worker" &&
-			old !== undefined &&
-			context.task !== undefined &&
-			old.taskId !== context.task
-		)
-			throw new Error(
-				`!${String(command.id)} is another task's: a member raises its own task's again.`,
-			);
 		const raised = this.ports.orchestrator.reraiseEscalation(
 			command.id,
 			{
@@ -3768,7 +3834,7 @@ export class TellService {
 			this.caller?.agentId,
 		);
 		return {
-			message: `Raised !${String(command.id)} again as draft !${String(raised.id)} 「${raised.title}」 (${raised.kind}). ${draftWords(raised.id, old?.origin === "member" && raised.kind !== "done")}`,
+			message: `!${String(command.id)} を下書き !${String(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, old?.origin === "member" && raised.kind !== "done")}`,
 			data: raised,
 		};
 	}
@@ -3798,10 +3864,7 @@ export class TellService {
 		return {
 			message:
 				all.length === 0
-					? `No ${state ?? ""} escalations${cause === undefined ? "" : ` raised in ${cause}`}. (${ESCALATION_IS}; reports that DevHub is wrong are bug reports: bug list.)`.replace(
-							"No  ",
-							"No ",
-						)
+					? `${cause === undefined ? "" : `${cause} で上がった`}${state === undefined ? "" : `${state} の`}エスカレーションはありません (${ESCALATION_IS}。困りごとは trouble list です)。`
 					: all
 							.map(
 								(one) =>
@@ -3819,18 +3882,13 @@ export class TellService {
 		if (command.root === undefined) {
 			const configured = this.ports.orchestrator.configuredRoot();
 			missing.push(
-				`--root <path> is required: the folder the orchestrator runs in${configured === undefined ? "" : ` (orchestrator.root is ${configured})`}`,
+				`--root <path> を付けてください: リーダーが動くフォルダです${configured === undefined ? "" : ` (orchestrator.root は ${configured})`}`,
 			);
 		}
-		// The orchestrator is the orchestrator's side: GUI only.
-		if (command.presentation === "tui")
-			missing.push(
-				"the orchestrator runs as a GUI agent only: --tui is refused (DevHub forks, reads and waits on GUI agents). Leave it out, or give --gui",
-			);
 		const running = this.ports.orchestrator.board().orchestratorAgentId;
 		if (running !== undefined)
 			missing.push(
-				`an orchestrator is already running (${running}): one at a time. 'orchestrator stop' first`,
+				`リーダーはもう動いています (${running})。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください`,
 			);
 		refuseMissing(missing);
 		const agentId = await this.ports.orchestrator.start({
@@ -3838,7 +3896,7 @@ export class TellService {
 			prompt: command.prompt,
 		});
 		return {
-			message: `The orchestrator ${agentId} (Claude Code, GUI) is starting in ${command.root!}; it is sent ${command.prompt === undefined ? "the init event" : "--prompt"} once it is ready. 'devhub --tell focus orchestrator' shows it.`,
+			message: `リーダー ${agentId} (Claude Code、GUI) を ${command.root!} で起動しています。準備ができたら ${command.prompt === undefined ? "init イベント" : "--prompt"} を送ります。devhub --tell focus orchestrator で表示できます。`,
 			data: { agentId, root: command.root },
 		};
 	}
@@ -3848,7 +3906,7 @@ export class TellService {
 		return {
 			message:
 				entries.length === 0
-					? "No events yet."
+					? "イベントはまだありません。"
 					: entries
 							.map(
 								(entry) =>
@@ -3864,7 +3922,7 @@ export class TellService {
 		const lines =
 			timers.length === 0
 				? [
-						"No timers. [[orchestrator.timers]] in the settings are the only timers.",
+						"タイマーはありません。タイマーは設定の [[orchestrator.timers]] で作ります。",
 					]
 				: timers.map(
 						(timer) =>
@@ -3890,7 +3948,7 @@ export class TellService {
 		return {
 			message: [
 				agent === undefined
-					? "No orchestrator is running."
+					? "リーダーは動いていません。"
 					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
 				// The same counts as `task plan`'s header: the queue book's.
 				board.plan.run === undefined
@@ -3926,18 +3984,18 @@ export class TellService {
 		const caller = this.caller;
 		if (caller === undefined || caller.paneless === true)
 			throw new Error(
-				"terminal commands work only from inside a DevHub agent: they are about the asking agent's own terminal, and this devhub is not running in one.",
+				"terminal のコマンドは DevHub のエージェントの中からだけ使えます (尋ねるエージェント自身のターミナルについてのコマンドです)。この devhub はエージェントの中で動いていません。",
 			);
 		if (caller.agentId === undefined)
 			throw new Error(
-				"terminal commands are an agent's: run them from the agent's own pane. (This is a terminal, not an agent.)",
+				"terminal のコマンドはエージェントのものです。エージェント自身のペインから実行してください (ここはターミナルで、エージェントではありません)。",
 			);
 		for (const workspace of this.ports.workspaces()) {
 			const agent = workspace.agents.find((one) => one.id === caller.agentId);
 			if (agent) return agent;
 		}
 		throw new Error(
-			`the agent asking (${caller.agentId}) is not one DevHub has open any more.`,
+			`尋ねているエージェント (${caller.agentId}) は、もう DevHub で開いていません。`,
 		);
 	}
 
@@ -3953,7 +4011,7 @@ export class TellService {
 		const agent = this.callerAgent();
 		const browser = this.ports.browser;
 		if (browser === undefined)
-			throw new Error("DevHub's browser is not running in this DevHub.");
+			throw new Error("この DevHub では DevHub のブラウザが動いていません。");
 		const parsed = parseBrowserWords(
 			command.words,
 			command.stdin,
@@ -3985,7 +4043,7 @@ export class TellService {
 	): TellAnswer {
 		const browser = this.ports.browser;
 		if (browser === undefined)
-			throw new Error("DevHub's browser is not running in this DevHub.");
+			throw new Error("この DevHub では DevHub のブラウザが動いていません。");
 		const workspace = this.workspace(
 			this.workspaceOrCallers(command.workspace),
 		);
@@ -4014,7 +4072,7 @@ export class TellService {
 		const access = store.access(workspace.id);
 		const found = terminalAccessOf(access);
 		return {
-			message: `${workspace.name}: terminal access is ${found.label} (${access}). ${found.hint}`,
+			message: `${workspace.name}: ターミナルへのアクセスは ${found.label} (${access}) です。${found.hint}`,
 			data: { workspace: workspace.id, terminalAccess: access },
 		};
 	}
@@ -4029,7 +4087,7 @@ export class TellService {
 	): Promise<TellAnswer> {
 		const panes = this.ports.panes;
 		if (panes === undefined)
-			throw new Error("this DevHub has no terminals to act on yet.");
+			throw new Error("この DevHub にはまだ操作できるターミナルがありません。");
 		const name: PaneCommandName = command.verb.startsWith("pane")
 			? "pane"
 			: "term";
@@ -4044,7 +4102,7 @@ export class TellService {
 		if (this.caller !== undefined && this.caller.paneless !== true)
 			return this.caller.workspaceId ?? "scratch";
 		throw new Error(
-			"this needs --workspace <w> here: this devhub is not running in a DevHub terminal or agent, so there is no workspace to default to.",
+			"ここでは --workspace <w> を付けてください。この devhub は DevHub のターミナルやエージェントの中で動いていないので、既定のワークスペースがありません。",
 		);
 	}
 
@@ -4060,10 +4118,10 @@ export class TellService {
 			group.members.length === 0
 				? "no members"
 				: `members: ${group.members.map((one) => `${one.handle} (${one.kind}, ${one.status})`).join(", ")}`,
-			`answering: ${group.floor === undefined ? "nobody (the person's turn)" : `${group.floor.handle} (${group.floor.state})`}`,
+			`answering: ${group.floor === undefined ? "なし (マスターの番)" : `${group.floor.handle} (${group.floor.state})`}`,
 			`due: ${group.queue.length === 0 ? "none" : group.queue.join(" → ")}`,
 			`held: ${group.held.length === 0 ? "none" : group.held.join(", ")}`,
-			`budget left this round: ${String(group.left)} (a round starts with ${String(group.budget)})`,
+			`この回の残り予算: ${String(group.left)} (回の始めは ${String(group.budget)})`,
 			"",
 			...group.log.flatMap((entry) => [
 				entry.kind === "person"
@@ -4115,8 +4173,8 @@ export class TellService {
 		if (kind !== "directory")
 			throw new Error(
 				kind === "absent"
-					? `${root} does not exist on ${machine}, the machine this devhub runs on: --workspace takes an open workspace's id or name, or the path of a folder there.`
-					: `${root} is a file, not a folder: --workspace takes an open workspace's id or name, or a folder's path.`,
+					? `${root} は、この devhub が動くマシン ${machine} にありません。--workspace には開いているワークスペースの id か名前、またはそのマシンのフォルダのパスを渡してください。`
+					: `${root} はフォルダではなくファイルです。--workspace には開いているワークスペースの id か名前、またはフォルダのパスを渡してください。`,
 			);
 		return { kind: "folder", root, machine };
 	}
@@ -4153,10 +4211,10 @@ export class TellService {
 				const github = this.ports.orchestrator.board().github;
 				const why =
 					github.assigned === undefined
-						? "the registered Projects have not been read (yet)"
-						: `it is not an open item of the registered Projects, nor linked by an open task (${String(github.assigned)} assigned to me there)`;
+						? "登録した Projects をまだ読んでいません"
+						: `登録した Projects の開いている項目ではなく、開いているタスクもリンクしていません (そこで自分に割り当てられているもの ${String(github.assigned)} 件)`;
 				throw new Error(
-					`DevHub has not read ${ref}: ${why}. Only the Issues and pull requests on [orchestrator.github] projects, and those open tasks link, are read, while an orchestrator runs. ${githubPollingLine(this.ports.orchestrator.board())}`,
+					`DevHub は ${ref} を読んでいません: ${why}。読むのは、リーダーが動いている間の [orchestrator.github] の Projects にある Issue と pull request、および開いているタスクがリンクしているものだけです。${githubPollingLine(this.ports.orchestrator.board())}`,
 				);
 			}
 			return {
@@ -4168,7 +4226,7 @@ export class TellService {
 		const found = this.ports.orchestrator.status({ agentId: agent.id });
 		if (found === undefined)
 			throw new Error(
-				`${agent.name} (${agent.id}) is not read by the orchestrator's invariant (the orchestrator agent itself never is, and nothing is read before DevHub has started).`,
+				`${agent.name} (${agent.id}) は Orchestrator の不変条件で読んでいません (リーダー自身は読まず、DevHub の起動前は何も読みません)。`,
 			);
 		const workspace = this.ports
 			.workspaces()
@@ -4183,7 +4241,7 @@ export class TellService {
 		const all = this.ports
 			.workspaces()
 			.flatMap((workspace) => workspace.agents);
-		// `%T`: the one agent the task names (`pickTaskAgent`), open now.
+		// `%T`: the task's primary member (`primaryOf`), open now.
 		const typed = /^(?:task=|%|#|T)(\d{1,9})$/u.exec(name.trim());
 		if (typed !== null && this.ports.orchestrator.pickAgent !== undefined) {
 			const id = Number(typed[1]);
@@ -4196,8 +4254,10 @@ export class TellService {
 			if (found === undefined)
 				throw new Error(
 					task.agents.length === 0
-						? `no agent has worked on %${String(id)}: start one (agent new --task ${String(id)}).`
-						: `none of %${String(id)}'s agents is open now: bring one back with 'devhub --tell agent resume %${String(id)}'.`,
+						? `%${String(id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(id)} --primary …)。`
+						: task.primaryAgentId === undefined
+							? `%${String(id)} には主担当がいません。エージェントから選ぶ (task primary ${String(id)} <agent>) か、始めてください (agent new --task ${String(id)} --primary …)。`
+							: `%${String(id)} の主担当はいま開いていません。devhub --tell agent resume %${String(id)} で戻してください。`,
 				);
 			return found;
 		}
@@ -4207,7 +4267,7 @@ export class TellService {
 		if (exact.length === 1) return exact[0]!;
 		if (exact.length > 1)
 			throw new Error(
-				`${JSON.stringify(name)} names ${String(exact.length)} agents; use an id: ${exact.map((agent) => agent.id).join(", ")}.`,
+				`${JSON.stringify(name)} は ${String(exact.length)} 人のエージェントに当たります。id で指定してください: ${exact.map((agent) => agent.id).join(", ")}。`,
 			);
 		const prefixed = all.filter(
 			(agent) => name.length >= 4 && agent.id.startsWith(name),
@@ -4215,10 +4275,10 @@ export class TellService {
 		if (prefixed.length === 1) return prefixed[0]!;
 		if (prefixed.length > 1)
 			throw new Error(
-				`${JSON.stringify(name)} is the start of more than one agent's id.`,
+				`${JSON.stringify(name)} は複数のエージェントの id の先頭に当たります。もっと長く指定してください。`,
 			);
 		throw new Error(
-			`no agent is called ${JSON.stringify(name)}. Run 'devhub --tell agent list' to see them.`,
+			`${JSON.stringify(name)} というエージェントはいません。devhub --tell agent list で確かめてください。`,
 		);
 	}
 
@@ -4226,9 +4286,7 @@ export class TellService {
 	private profile(id: string): string {
 		const profiles = this.ports.profiles();
 		if (!profiles.some((profile) => profile.id === id))
-			throw new Error(
-				`there is no agent profile called '${id}': ${profiles.map((profile) => profile.id).join(", ") || "none"} (see devhub --tell profile list)`,
-			);
+			throw new Error(noProfile(id, profiles));
 		return id;
 	}
 
@@ -4239,7 +4297,7 @@ export class TellService {
 				: undefined;
 		if (!conversation)
 			throw new Error(
-				`${agent.name} is a terminal agent, and only a GUI agent's conversation can be read or answered from here. 'agent send' and 'agent wait' work for both.`,
+				`${agent.name} はターミナルのエージェントです。ここから会話を読んだり答えたりできるのは GUI エージェントだけです。agent send と agent wait はどちらにも使えます。`,
 			);
 		return conversation;
 	}
@@ -4269,7 +4327,9 @@ export class TellService {
 		});
 		return {
 			message:
-				lines.length === 0 ? "No workspaces are open." : lines.join("\n"),
+				lines.length === 0
+					? "開いているワークスペースはありません。"
+					: lines.join("\n"),
 			data: { workspaces: workspaces.map(workspaceRow) },
 		};
 	}
@@ -4283,11 +4343,11 @@ export class TellService {
 		const workspace = this.workspace(name);
 		if (workspace.scratch || workspace.orchestrator === true)
 			throw new Error(
-				`${workspace.scratch ? "Scratch" : "the orchestrator's own workspace"} is a row of its own, never under the orchestrator's management.`,
+				`${workspace.scratch ? "Scratch" : "リーダー自身のワークスペース"} は独立した行で、Orchestrator の管理下には入りません。`,
 			);
 		await this.ports.manageWorkspace(workspace.id);
 		return {
-			message: `${workspace.name} (${workspace.id}) is under the orchestrator's management.`,
+			message: `${workspace.name} (${workspace.id}) を Orchestrator の管理下に置きました。`,
 			data: { workspaceId: workspace.id, managed: true },
 		};
 	}
@@ -4311,7 +4371,7 @@ export class TellService {
 			} catch (error: unknown) {
 				if ((error as NodeJS.ErrnoException).code === "ENOENT")
 					return undefined;
-				throw new Error(`cannot read ${file}: ${String(error)}`);
+				throw new Error(`${file} を読めません: ${String(error)}`);
 			}
 		};
 		const lines: string[] = [];
@@ -4325,11 +4385,11 @@ export class TellService {
 			if (problems.some((one) => one.kind !== "unhonoured")) failed = true;
 			const said = problems.map(
 				(one) =>
-					`${where(one.file)}: ${one.message}${one.kind === "unhonoured" ? " (not an error there)" : ""}`,
+					`${where(one.file)}: ${one.message}${one.kind === "unhonoured" ? " (そこではエラーではありません)" : ""}`,
 			);
 			lines.push(
 				...(said.length === 0
-					? [`${ok}: OK, DevHub would take all of it.`]
+					? [`${ok}: OK (DevHub はすべて受け付けます)。`]
 					: said),
 			);
 			return problems.map(settingsProblemText);
@@ -4340,8 +4400,7 @@ export class TellService {
 				: settingsFileKind(only, as, posixBasename(this.ports.settingsFile()));
 		if (only !== undefined && kind?.kind === "layer") {
 			const text = await read(only);
-			if (text === undefined)
-				throw new Error(`cannot read ${only}: it is not there`);
+			if (text === undefined) throw new Error(`${only} がないので読めません`);
 			const problems = tree(
 				() => only,
 				only,
@@ -4351,7 +4410,7 @@ export class TellService {
 					...this.ports.settingsRules(),
 					trusted: {
 						unknown:
-							"settings check --file reads a file, not a Workspace; --workspace W says for its folder",
+							"settings check --file はファイルを読み、ワークスペースは読みません。フォルダについては --workspace W で確かめてください",
 					},
 				}),
 			);
@@ -4361,8 +4420,7 @@ export class TellService {
 		}
 		const file = only ?? this.ports.settingsFile();
 		const text = await read(file);
-		if (text === undefined)
-			throw new Error(`cannot read ${file}: it is not there`);
+		if (text === undefined) throw new Error(`${file} がないので読めません`);
 		const check = checkSettingsText(text);
 		lines.push(settingsCheckMessage(file, check));
 		if (!check.ok) failed = true;
@@ -4372,7 +4430,7 @@ export class TellService {
 			const userText = await read(editorSettings);
 			if (userText === undefined)
 				lines.push(
-					`${editorSettings}: not there; nothing is set for every Workspace.`,
+					`${editorSettings}: ありません。全ワークスペース共通の設定はありません。`,
 				);
 			const user =
 				userText === undefined
@@ -4406,7 +4464,7 @@ export class TellService {
 							: file === RULES_UNREAD
 								? file
 								: `${workspace.root}/${file}`,
-					`${workspace.root}'s own settings (${workspace.id})`,
+					`${workspace.root} 自身の設定 (${workspace.id})`,
 					problems,
 				);
 				data = { ...data, workspace: { id: workspace.id, problems: said } };
@@ -4424,14 +4482,14 @@ export class TellService {
 		const { review } = workspace;
 		const lines = [
 			`${workspace.scratch ? "Scratch" : workspace.name} (${workspace.id})  ${workspace.root}${workspace.machine === "local" ? "" : `  on ${workspace.machine}`}${workspace.selected ? "  [selected]" : ""}`,
-			`branch: ${workspace.branch ?? "none (not a repository, or not read yet)"}`,
+			`branch: ${workspace.branch ?? "なし (リポジトリではないか、まだ読んでいません)"}`,
 			...(workspace.worktreeOf === undefined
 				? []
 				: [`worktree of: ${workspace.worktreeOf}`]),
 			review.issue !== null
 				? `Issue #${String(review.issue.number)} (${review.issue.state}): ${review.issue.title}  ${review.issue.url}${review.issue.projects.length === 0 ? "" : `\nlane: ${review.issue.projects.map((one) => `${one.lane ?? "none"} (${one.project})`).join(", ")}`}`
 				: review.pendingIssue !== null
-					? `Issue #${String(review.pendingIssue)}: GitHub has not answered yet`
+					? `Issue #${String(review.pendingIssue)}: GitHub からまだ返事がありません`
 					: "Issue: none",
 			review.pullRequest === null
 				? "pull request: none"
@@ -4443,13 +4501,13 @@ export class TellService {
 				? []
 				: [
 						review.checks === null
-							? "CI: nothing has reported on its head commit"
-							: `CI: ${review.checks.state} - ${String(review.checks.failing)} failing, ${String(review.checks.pending)} pending, ${String(review.checks.passedOrSkipped)} passed or skipped, of ${String(review.checks.total)}`,
+							? "CI: head のコミットに報告はまだありません"
+							: `CI: ${review.checks.state} - ${String(review.checks.total)} 件中 失敗 ${String(review.checks.failing)}、待ち ${String(review.checks.pending)}、成功・スキップ ${String(review.checks.passedOrSkipped)}`,
 					]),
 			...(review.unavailable === null
 				? []
 				: [`unknown: ${review.unavailable}`]),
-			`as of: ${review.fetchedAt ?? "DevHub has not finished a look at it yet"}${review.stale === null ? "" : ` (the last look was incomplete: ${review.stale})`}`,
+			`as of: ${review.fetchedAt ?? "DevHub はまだ読み終えていません"}${review.stale === null ? "" : ` (前回の読み込みは途中まで: ${review.stale})`}`,
 		];
 		return { message: lines.join("\n"), data: workspaceRow(workspace) };
 	}
@@ -4463,9 +4521,7 @@ export class TellService {
 	): Promise<TellAnswer> {
 		const workspace = this.workspace(command.workspace);
 		if (workspace.scratch)
-			throw new Error(
-				"Scratch cannot be closed: it is today's folder, and the window has no close for it.",
-			);
+			throw new Error("Scratch は今日のフォルダで、閉じられません。");
 		if (workspace.orchestrator === true)
 			throw new Error(ORCHESTRATOR_CANNOT_CLOSE);
 		const caller = this.caller;
@@ -4475,7 +4531,7 @@ export class TellService {
 				this.ports.workspaces().find((each) => each.scratch)?.id;
 			if (own === workspace.id)
 				throw new Error(
-					`you run in ${workspace.name} (${workspace.id}): closing it would stop you${caller.agentId === undefined ? " (this terminal)" : ""}. Ask the person, or an agent in another workspace, to close it.`,
+					`あなた${caller.agentId === undefined ? " (このターミナル)" : ""}は ${workspace.name} (${workspace.id}) の中で動いているので、閉じると自分も止まります。マスターか、別のワークスペースのエージェントに閉じてもらってください。`,
 				);
 		}
 		const closed = await this.ports.closeWorkspace(workspace.id, {
@@ -4487,7 +4543,7 @@ export class TellService {
 		if (closed.kind === "questions")
 			throw new Error(
 				[
-					`${workspace.name} (${workspace.id}) was not closed: the window would ask ${closed.questions.length === 1 ? "this" : "these"}, so pass the answer${closed.questions.length === 1 ? "" : "s"}:`,
+					`${workspace.name} (${workspace.id}) は閉じていません。ウィンドウなら次を聞くので、答えをフラグで渡してください:`,
 					...closed.questions.map(
 						(question) =>
 							`  ${question.flag}${question.values.length === 0 ? "" : ` ${question.values.join("|")}`}  - ${question.why}`,
@@ -4500,24 +4556,24 @@ export class TellService {
 		const facts = [
 			agents.length === 0
 				? undefined
-				: `stopped ${String(agents.length)} agent${agents.length === 1 ? "" : "s"} (${workspace.agents.map((agent) => agent.name).join(", ")})`,
+				: `エージェント ${String(agents.length)} 体を止めました (${workspace.agents.map((agent) => agent.name).join(", ")})`,
 			closed.busyTerminalProcesses === 0
 				? undefined
-				: `ended ${String(closed.busyTerminalProcesses)} running terminal process${closed.busyTerminalProcesses === 1 ? "" : "es"}`,
+				: `ターミナルの実行中のプロセス ${String(closed.busyTerminalProcesses)} 個を終えました`,
 			closed.discarded.length === 0
 				? undefined
-				: `discarded unsaved changes in ${closed.discarded.join(", ")}`,
+				: `${closed.discarded.join(", ")} の保存していない変更を捨てました`,
 			closed.worktree === "removed"
-				? `removed the worktree ${workspace.root}`
+				? `worktree ${workspace.root} を消しました`
 				: closed.worktree === "kept"
-					? `kept the worktree ${workspace.root} on disk`
+					? `worktree ${workspace.root} はディスクに残しました`
 					: undefined,
 		].filter((fact) => fact !== undefined);
 		const selection = workspace.selected
-			? ` It was selected, so the window selected the next row, as when a person closes it: ${next === undefined ? "none" : `${next.scratch ? "Scratch" : next.name} (${next.id})`}.`
+			? `選択中だったので、手で閉じたときと同じく次の行を選びました: ${next === undefined ? "なし" : `${next.scratch ? "Scratch" : next.name} (${next.id})`}。`
 			: "";
 		return {
-			message: `Closed ${workspace.name} (${workspace.id})${facts.length === 0 ? "" : `: ${facts.join("; ")}`}.${selection}`,
+			message: `${workspace.name} (${workspace.id}) を閉じました${facts.length === 0 ? "" : `: ${facts.join("、")}`}。${selection}`,
 			data: {
 				workspaceId: workspace.id,
 				closed: true,
@@ -4547,7 +4603,7 @@ export class TellService {
 			this.callerIsOrchestratorSide()
 		)
 			missing.push(
-				`--worktree-name <folder> is required from the orchestrator's side: the worktree's folder beside the clone, named by you (DevHub derives none from ${worktree})`,
+				`リーダーの側からは --worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます (DevHub は ${worktree} から決めません)`,
 			);
 		worktreeNameProblems(worktreeName, missing);
 		refuseMissing(missing);
@@ -4570,7 +4626,7 @@ export class TellService {
 		);
 		const workspace = this.ports.workspaces().find((each) => each.id === id);
 		return {
-			message: `Workspace ${id} is open at ${workspace?.root ?? root}.`,
+			message: `ワークスペース ${id} を ${workspace?.root ?? root} で開きました。`,
 			data: { workspaceId: id, root: workspace?.root ?? root },
 		};
 	}
@@ -4643,8 +4699,8 @@ export class TellService {
 				lines.length > 0
 					? lines.join("\n")
 					: meta.length > 0
-						? `No agent carries ${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")}.`
-						: "No agents are running.",
+						? `${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")} を持つエージェントはいません。`
+						: "動いているエージェントはありません。",
 			data: { agents: rows },
 		};
 	}
@@ -4682,7 +4738,7 @@ export class TellService {
 		return {
 			message:
 				listed.length === 0
-					? "No agent profiles are configured."
+					? "エージェントのプロファイルは設定されていません。"
 					: listed.map((row) => profileRowText(row, now)).join("\n"),
 			data: { profiles: listed },
 		};
@@ -4697,7 +4753,7 @@ export class TellService {
 		return {
 			message: [
 				...rows.map((row) => `${row.id}  ${row.label}  — ${row.summary}`),
-				`${NO_ACTION}  (start the agent and tell it nothing)`,
+				`${NO_ACTION}  (エージェントを始めて何も伝えない)`,
 			].join("\n"),
 			data: { actions: rows, none: NO_ACTION },
 		};
@@ -4719,8 +4775,8 @@ export class TellService {
 		return {
 			message:
 				to === undefined
-					? `${agent.id} is called ${now?.name ?? "by DevHub's label"} again.`
-					: `${agent.id} is called ${to}.`,
+					? `${agent.id} の名前を ${now?.name ?? "DevHub の表示名"} に戻しました。`
+					: `${agent.id} の名前を ${to} にしました。`,
 			data: { agentId: agent.id, name: now?.name ?? to ?? null },
 		};
 	}
@@ -4745,7 +4801,7 @@ export class TellService {
 		return {
 			message:
 				entries.length === 0
-					? `${agent.name} has no metadata.`
+					? `${agent.name} にはメタデータがありません。`
 					: entries.map(([key, value]) => `${key}=${value}`).join("\n"),
 			data: { agentId: agent.id, meta },
 		};
@@ -4756,15 +4812,15 @@ export class TellService {
 		const agent = this.agent(name);
 		if (agent.id === this.ports.orchestrator.board().orchestratorAgentId)
 			throw new Error(
-				"the orchestrator is never under its own management: it manages the others.",
+				"リーダーは自分の管理下には入りません (ほかを管理する側です)。",
 			);
 		if (!turnReadable(agent))
 			throw new Error(
-				`${terminalRefusal(`agent manage ${agent.name}`)} Nothing was changed.`,
+				`${terminalRefusal(`agent manage ${agent.name} はできません`)}何も変えていません。`,
 			);
 		await this.ports.manageAgent(agent.id);
 		return {
-			message: `${agent.name} (${agent.id}) is under the orchestrator's management.`,
+			message: `${agent.name} (${agent.id}) を Orchestrator の管理下に置きました。`,
 			data: { agentId: agent.id, managed: true },
 		};
 	}
@@ -4782,27 +4838,36 @@ export class TellService {
 
 	/**
 	 * `--managed|--unmanaged`, which must be given; else a line in `missing`.
-	 * A terminal (`--tui`) is never managed nor bound to a task
-	 * (`turnReadable`).
+	 * A terminal (a profile with no GUI: `custom`) is never managed nor bound
+	 * to a task (`turnReadable`).
 	 */
 	private requiredManaged(
 		managed: boolean | undefined,
-		presentation: "gui" | "tui" | undefined,
+		profile: TellProfile | undefined,
 		task: number | undefined,
 		missing: string[],
+		/** `issue assign`: its own refusal names the Issue's task. */
+		issueTask = false,
 	): void {
-		if (presentation === "tui" && (managed === true || task !== undefined))
+		const terminal = profile?.presentation === "tui";
+		if (terminal && (managed === true || task !== undefined))
 			missing.push(
 				terminalRefusal(
-					managed === true ? "--tui with --managed" : "--tui with --task",
+					`${profile.id} は GUI のない ${profile.kind} のプロファイルでターミナルで動くので、${managed === true ? "--managed" : "--task"} とは使えません`,
 				),
 			);
 		if (managed === undefined)
 			missing.push(
-				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
+				"--managed か --unmanaged を付けてください: --managed は Orchestrator の管理下に置き (不変条件で見張り、状態を報告します)、--unmanaged はマスターのものとして残します",
 			);
 		else if (managed === false && this.callerIsOrchestratorSide())
 			missing.push(UNMANAGED_IS_THE_PERSONS);
+		// A managed agent works on a task, named: never the caller's own
+		// filled in (the CLI is strict).
+		else if (managed && task === undefined && !terminal && !issueTask)
+			missing.push(
+				"--managed には --task <t> を付けてください: 管理下のエージェントはタスクの作業をします (メンバーの下請けなら --task <そのタスク>、新しい作業なら先に task new)",
+			);
 	}
 
 	/**
@@ -4828,12 +4893,45 @@ export class TellService {
 	}
 
 	/** Every `--meta` pair onto a new agent, in order. */
+	/**
+	 * The main leader's id, when the caller is a leader (the main leader or a
+	 * fork): the parent DevHub records on every agent a leader starts or
+	 * resumes (`tag`), so `agent list --meta parent=<id>` finds them all and
+	 * no leader types it (statiolake/project-items#339). A fact DevHub
+	 * holds, not an argument filled in.
+	 */
+	private leaderParent(): string | undefined {
+		if (!this.callerIsOrchestrator() && !this.callerIsFork()) return undefined;
+		return this.ports.orchestrator.board().orchestratorAgentId;
+	}
+
+	/**
+	 * A leader's `--meta parent=`, whatever its id: refused, saying DevHub
+	 * records it. Not even the main leader's own id is taken: an argument
+	 * that is not needed is not accepted (statiolake/project-items#339).
+	 */
+	private parentProblem(
+		meta: readonly { readonly key: string; readonly value: string }[] = [],
+		missing: string[],
+	): void {
+		const parent = this.leaderParent();
+		if (parent === undefined) return;
+		const given = meta.find((pair) => pair.key === "parent");
+		if (given === undefined) return;
+		missing.push(
+			`--meta parent=${given.value} は要りません: リーダーの側から始めたエージェントには、DevHub がメインリーダーの id (${parent}) を parent として自分で付けます。--meta parent= を外してやり直してください (ほかの --meta はそのままでかまいません)`,
+		);
+	}
+
 	private async tag(
 		agentId: string,
 		meta: readonly { readonly key: string; readonly value: string }[] = [],
 	): Promise<void> {
 		for (const pair of meta)
 			await this.ports.setAgentMeta(agentId, pair.key, pair.value);
+		const parent = this.leaderParent();
+		if (parent !== undefined)
+			await this.ports.setAgentMeta(agentId, "parent", parent);
 		// Who started it, for the board and the log (`contextWords`).
 		const at = this.#context;
 		if (at !== undefined)
@@ -4886,14 +4984,6 @@ export class TellService {
 		}
 	}
 
-	/** The decision log, or why there is none. */
-	private decisionLog(): DecisionLog {
-		const log = this.ports.orchestrator.decisions?.();
-		if (log === undefined)
-			throw new Error("DevHub keeps no decision log here.");
-		return log;
-	}
-
 	/**
 	 * Whether a start of `task` goes through `run_background` rather than
 	 * running here: an open task's, from anyone but a start being carried
@@ -4931,7 +5021,7 @@ export class TellService {
 		});
 		const id = String(task.id);
 		return {
-			message: `started: DevHub runs ${command.verb.replace("-", " ")} for %${id}; its agent is bound to %${id} as it comes up. %${id} is 処理中 (task show ${id} names its agent).`,
+			message: `開始しました: DevHub が %${id} の ${command.verb.replace("-", " ")} を実行し、エージェントは起動しだい %${id} に付きます。%${id} は処理中です (エージェントは task show ${id} で分かります)。`,
 			data: { started: true, task: task.id },
 		};
 	}
@@ -4953,7 +5043,7 @@ export class TellService {
 			const found = this.ports.workspaces().find((one) => one.id === prepared);
 			if (found === undefined)
 				throw new Error(
-					`the workspace this start was prepared in (${prepared}) has been closed since it was queued.`,
+					`この開始を準備したワークスペース (${prepared}) は、待ちに入ったあとで閉じられました。`,
 				);
 			return found;
 		}
@@ -4979,8 +5069,8 @@ export class TellService {
 		if (opened === undefined)
 			throw new Error(
 				branch === undefined
-					? `${root} did not open as a workspace.`
-					: `the worktree of ${branch} in ${root} did not open.`,
+					? `${root} をワークスペースとして開けませんでした。`
+					: `${root} の ${branch} の worktree を開けませんでした。`,
 			);
 		return opened;
 	}
@@ -5002,7 +5092,7 @@ export class TellService {
 		const orchestratorSide = this.startsFromOrchestratorSide();
 		if (orchestratorSide && command.name === undefined)
 			missing.push(
-				"--name <name> is required from the orchestrator's side: the agent's name, given by you (DevHub derives none)",
+				"リーダーの側からは --name <name> を付けてください: エージェントの名前で、あなたが決めます (DevHub は決めません)",
 			);
 		worktreeNameProblems(command.worktreeName, missing);
 		if (command.workspace === undefined) return false;
@@ -5025,22 +5115,22 @@ export class TellService {
 		if (checkout.kind !== "main") {
 			if (given.length > 0)
 				missing.push(
-					`${given.join(" and ")} name${given.length === 1 ? "s" : ""} a worktree of a clone's main checkout, and ${workspace.root} is not one (${NOT_MAIN_CHECKOUT[checkout.why]}): leave ${given.length === 1 ? "it" : "them"} out`,
+					`${given.join(" と ")} はクローンのメインのチェックアウトの worktree を指しますが、${workspace.root} はそうではありません (${NOT_MAIN_CHECKOUT[checkout.why]})。外してください`,
 				);
 			return false;
 		}
 		if (orchestratorSide) {
 			if (command.branch === undefined)
 				missing.push(
-					`--branch <branch> is required from the orchestrator's side in ${workspace.root}, a clone's main checkout: the agent works in a worktree of that branch (made from origin's default if it is nowhere yet), never in the checkout itself`,
+					`クローンのメインのチェックアウト ${workspace.root} では、リーダーの側からは --branch <branch> を付けてください: エージェントはチェックアウトそのものではなく、そのブランチの worktree (まだなければ origin の既定から作ります) で作業します`,
 				);
 			if (command.worktreeName === undefined)
 				missing.push(
-					`--worktree-name <folder> is required from the orchestrator's side in ${workspace.root}: the worktree's folder beside the clone, named by you`,
+					`${workspace.root} では、リーダーの側からは --worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます`,
 				);
 		} else if (given.length === 1)
 			missing.push(
-				"--branch and --worktree-name go together: the worktree's branch and its folder",
+				"--branch と --worktree-name は一緒に付けてください (worktree のブランチとフォルダです)",
 			);
 		return true;
 	}
@@ -5069,7 +5159,7 @@ export class TellService {
 				: await this.ports.checkoutAt(place.root, place.machine);
 		if (answer.kind === "unknown")
 			throw new Error(
-				`DevHub could not tell whether ${workspace.root} (${workspace.machine}) is a clone's main checkout, so nothing was started: ${answer.reason}`,
+				`${workspace.root} (${workspace.machine}) がクローンのメインのチェックアウトか分からなかったので、何も始めていません: ${answer.reason}`,
 			);
 		return answer;
 	}
@@ -5097,7 +5187,7 @@ export class TellService {
 			);
 		if (waiting === undefined) return;
 		throw new Error(
-			`a start of ${name === undefined ? `a ${profileId} agent` : `“${name}”`} in ${workspace.root} is waiting for the person's trust answer in DevHub (agent ${waiting.agentId}): it starts once they answer, so this one is not started too. Wait for it (devhub --tell agent list lists it once it runs).`,
+			`${workspace.root} での ${name === undefined ? `${profileId} エージェント` : `“${name}”`}の開始が、DevHub でマスターの信頼の答えを待っています (エージェント ${waiting.agentId})。答えがあればそれが始まるので、これは始めていません。始まるのを待ってください (動き出せば devhub --tell agent list に出ます)。`,
 		);
 	}
 
@@ -5110,30 +5200,28 @@ export class TellService {
 		// done, so a refusal changes nothing.
 		for (const pair of command.meta ?? []) checkLinkMeta(pair.key, pair.value);
 		const missing: string[] = [];
+		this.parentProblem(command.meta, missing);
 		if (command.workspace === undefined)
 			missing.push(
-				`--workspace is required: ${this.workspaceChoices()} (see devhub --tell workspace list)`,
+				`--workspace を付けてください: ${this.workspaceChoices()} (devhub --tell workspace list で確かめられます)`,
 			);
 		const profile = this.requiredProfile(command.profile, missing);
-		this.requiredMode(profile, command.presentation, missing);
+		this.requiredGui(profile, missing);
 		this.memberRefused(profile, command.task, missing);
-		this.requiredManaged(
-			command.managed,
-			command.presentation,
-			command.task,
-			missing,
-		);
+		this.requiredManaged(command.managed, profile, command.task, missing);
 		this.modelFits(profile, command.model, missing);
 		const task =
 			command.task === undefined ? undefined : this.task(command.task);
 		if (task?.state === "done")
 			missing.push(
-				`%${String(task.id)} is done: bind new work to an open task (task new)`,
+				`%${String(task.id)} は完了しています。新しい作業は開いているタスクに付けてください (task new)`,
 			);
-		// The plan is checked when the start is typed, once: one given past
-		// the slots and carried out now is not checked again (the queue is
-		// transparent — typed with a slot free, it would have gone then).
-		if (task !== undefined && !this.#background) waitingProblem(task, missing);
+		// A task waiting in the plan is started on all the same: its wait is
+		// said with the answer, never a refusal (statiolake/project-items#336,
+		// as `agent resume`). Said when typed, once: one given past the slots
+		// and carried out now is not said again.
+		const waits =
+			task === undefined || this.#background ? "" : waitingWords(task);
 		// Read again when a held start is carried out: the task's agents now.
 		if (task !== undefined) sameMemberProblem(task, command.name, missing);
 		// From the orchestrator's side a task's Issue is started the one way
@@ -5171,10 +5259,14 @@ export class TellService {
 		// made): said in the answer, never done silently.
 		const opened = openBefore.has(workspace.id)
 			? ""
-			: ` (opened as workspace ${workspace.id} for it, not shown or focused)`;
+			: ` (このためにワークスペース ${workspace.id} として開きました。表示もフォーカスもしていません)`;
 		this.refuseAwaitingTrust(workspace, profile!.id, command.name);
-		if (this.background(task))
-			return this.accepted(task!, command, { workspaceId: workspace.id });
+		if (this.background(task)) {
+			const accepted = this.accepted(task!, command, {
+				workspaceId: workspace.id,
+			});
+			return { ...accepted, message: `${accepted.message}${waits}` };
+		}
 		// Bound as part of its start: from its creation to its bind it is the
 		// task's (`beginStart`), and it is bound before anything else is done
 		// to it — never a managed agent with no task, not for one reading.
@@ -5182,7 +5274,6 @@ export class TellService {
 			const agentId = await this.ports.createAgent(
 				workspace.id,
 				profile!.id,
-				command.presentation,
 				command.model,
 				command.name,
 				context,
@@ -5190,7 +5281,11 @@ export class TellService {
 			const bound =
 				task === undefined
 					? undefined
-					: this.ports.orchestrator.bindTask(task.id, [agentId]);
+					: this.ports.orchestrator.bindTask(
+							task.id,
+							[agentId],
+							roleOf(command.role),
+						);
 			// Started from the orchestrator's side, it is the orchestrator's,
 			// whatever it was asked (a held start carried out by DevHub
 			// included).
@@ -5199,15 +5294,10 @@ export class TellService {
 			await this.tag(agentId, command.meta);
 			return { agentId, bound };
 		});
-		// The first message, with a plan-first member's notice after the
-		// leader's words (alone when there are none).
-		const first = joined(
-			command.prompt === undefined ? undefined : this.bySpeaker(command.prompt),
-			this.planFirstNote(profile!.id, task),
-		);
-		if (first !== undefined) this.ports.queueText(agentId, first);
+		if (command.prompt !== undefined)
+			this.ports.queueText(agentId, this.bySpeaker(command.prompt));
 		return {
-			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}${command.model === undefined ? "" : `, model ${command.model}`}) is starting in ${workspace.root}${opened}${bound === undefined ? "" : `, bound to %${String(bound.id)}`}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
+			message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${command.model === undefined ? "" : `、モデル ${command.model}`}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。%${String(bound.id)} に付けました`}${command.prompt === undefined ? "" : "。準備ができたらプロンプトを伝えます"}。${waits}`,
 			data: {
 				agentId,
 				workspaceId: workspace.id,
@@ -5226,15 +5316,18 @@ export class TellService {
 		// from the first row is an argument, all checked before anything runs.
 		for (const pair of command.meta ?? []) checkLinkMeta(pair.key, pair.value);
 		const missing: string[] = [];
+		this.parentProblem(command.meta, missing);
 		const managed =
 			!command.editorOnly &&
 			(command.managed === true || this.callerIsOrchestratorSide());
 		// The code repository: `--repo`, else the one of the task's Workspace
-		// (the task given, else the caller's own), else the Issue's own.
+		// (`--task`, never the caller's own filled in), else the Issue's own.
 		const item = parseGitHubItemUrl(command.url);
 		if (item === undefined)
-			missing.push(`${command.url} is not a GitHub Issue or pull request URL`);
-		const repoTask = command.task ?? this.sessionContext()?.task ?? undefined;
+			missing.push(
+				`${command.url} は GitHub の Issue や pull request の URL ではありません`,
+			);
+		const repoTask = command.task;
 		const repoUrl =
 			command.repo ??
 			(repoTask === undefined ? undefined : this.taskRepository(repoTask)) ??
@@ -5245,7 +5338,7 @@ export class TellService {
 			repoUrl === undefined ? undefined : parseGitHubRepositoryUrl(repoUrl);
 		if (repoUrl !== undefined && repository === undefined)
 			missing.push(
-				`--repo is a GitHub repository URL (https://github.com/OWNER/NAME), not ${JSON.stringify(repoUrl)}`,
+				`--repo には GitHub リポジトリの URL (https://github.com/OWNER/NAME) を渡してください (${JSON.stringify(repoUrl)} ではなく)`,
 			);
 		// `--workspace`: the person names the clone; it must be one of the
 		// code repository, or it is the wrong place, said so.
@@ -5257,7 +5350,7 @@ export class TellService {
 			const its = parseGitHubRepositoryUrl(named.repositoryUrl ?? "");
 			if (its === undefined || !sameRepository(its, repository))
 				missing.push(
-					`--workspace ${command.workspace!} is ${named.root} in ${named.repositoryUrl ?? "no GitHub repository"}, not in https://github.com/${repository.owner}/${repository.repository}`,
+					`--workspace ${command.workspace!} は ${named.repositoryUrl ?? "GitHub リポジトリなし"} の ${named.root} で、https://github.com/${repository.owner}/${repository.repository} のものではありません`,
 				);
 		}
 		if (
@@ -5268,7 +5361,7 @@ export class TellService {
 			trackerBranchProblem(command.branch, item, repository, missing);
 		if (command.branch === undefined && command.place !== "root")
 			missing.push(
-				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
+				"--branch <name> か --root を付けてください: --branch NAME は NAME の worktree (なければ作る) で、--root はクローンそのもので作業します (--branch があれば NAME に切り替え、なければそのまま)",
 			);
 		let profile: TellProfile | undefined;
 		let action: string | undefined;
@@ -5276,7 +5369,6 @@ export class TellService {
 			const extra = [
 				command.profile === undefined ? undefined : "--profile",
 				command.action === undefined ? undefined : "--action",
-				command.presentation === undefined ? undefined : "--gui/--tui",
 				command.meta === undefined ? undefined : "--meta",
 				command.prompt === undefined ? undefined : "--prompt",
 				command.name === undefined ? undefined : "--name",
@@ -5285,73 +5377,79 @@ export class TellService {
 			].filter((flag) => flag !== undefined);
 			if (extra.length > 0)
 				missing.push(
-					`${extra.join(", ")} ${extra.length === 1 ? "is" : "are"} about the agent, and --editor-only starts none`,
+					`${extra.join(", ")} はエージェントについてのもので、--editor-only はエージェントを始めません。外してください`,
 				);
 		} else {
 			profile = this.requiredProfile(command.profile, missing);
-			this.requiredMode(profile, command.presentation, missing);
+			this.requiredGui(profile, missing);
 			this.memberRefused(profile, command.task, missing);
 			this.requiredManaged(
 				command.managed,
-				command.presentation,
+				profile,
 				command.task,
 				missing,
+				true,
 			);
 			this.modelFits(profile, command.model, missing);
 			const actions = this.ports.issueActions();
 			const choices = issueActionChoices(actions);
 			if (command.action === undefined)
 				missing.push(
-					`--action <id> is required: what the new agent is told first. One of: ${choices}`,
+					`--action <id> を付けてください: 新しいエージェントに最初に伝えることです。次から選んでください: ${choices}`,
 				);
 			else if (
 				command.action !== NO_ACTION &&
 				!actions.some((one) => one.id === command.action)
 			)
 				missing.push(
-					`there is no Issue action called '${command.action}'. --action is one of: ${choices}`,
+					`'${command.action}' という Issue のアクションはありません。--action は次から選んでください: ${choices}`,
 				);
 			else if (command.action !== NO_ACTION) action = command.action;
 		}
 		if (command.name !== undefined && command.name.trim().length === 0)
-			missing.push("--name needs a name");
+			missing.push("--name に名前を渡してください");
 		// A managed Issue start names the branch, the
 		// worktree's folder and the agent (docs/orchestrator.md, "Managed
 		// agents"). Nothing is derived from the Issue or the branch.
 		worktreeNameProblems(command.worktreeName, missing);
 		if (command.place === "root" && command.worktreeName !== undefined)
 			missing.push(
-				"--worktree-name names a worktree, and --root works in the clone itself: leave it out",
+				"--worktree-name は worktree の名前で、--root はクローンそのもので作業します。--worktree-name を外してください",
 			);
 		if (managed || (command.editorOnly && this.startsFromOrchestratorSide())) {
 			if (command.branch === undefined && command.place === "root")
 				missing.push(
-					"--branch <branch> is required from the orchestrator's side, with --root too: the branch the clone is switched to, named by you",
+					"リーダーの側からは --root でも --branch <branch> を付けてください: クローンを切り替えるブランチで、あなたが決めます",
 				);
 			if (command.place !== "root" && command.worktreeName === undefined)
 				missing.push(
-					"--worktree-name <folder> is required from the orchestrator's side: the worktree's folder beside the clone, named by you (DevHub derives none from the Issue or the branch)",
+					"リーダーの側からは --worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます (DevHub は Issue やブランチから決めません)",
 				);
 			if (!command.editorOnly && command.name === undefined)
 				missing.push(
-					"--name <name> is required from the orchestrator's side: the agent's name, given by you (DevHub derives none)",
+					"リーダーの側からは --name <name> を付けてください: エージェントの名前で、あなたが決めます (DevHub は決めません)",
 				);
 		}
 		if (managed && command.task === undefined)
 			missing.push(
-				"--task <id> is required for a managed Issue start: the task made for this Issue (task new --issue)",
+				"管理下で Issue を始めるには --task <id> を付けてください: この Issue のために作ったタスクです (task new --issue)",
 			);
 		if (command.editorOnly && command.task !== undefined)
-			missing.push("--task binds the agent, and --editor-only starts none");
+			missing.push(
+				"--task はエージェントを付けるもので、--editor-only はエージェントを始めません。どちらかを外してください",
+			);
 		const given =
 			command.task === undefined ? undefined : this.task(command.task);
 		if (given?.state === "done")
 			missing.push(
-				`%${String(given.id)} is done: bind new work to an open task`,
+				`%${String(given.id)} は完了しています。新しい作業は開いているタスクに付けてください`,
 			);
-		// Checked when typed, once (the queue is transparent).
+		// A task waiting in the plan is assigned all the same: its wait is said
+		// with the answer, never a refusal (statiolake/project-items#336, as
+		// `agent resume`). Said when typed, once.
+		const waits =
+			given === undefined || this.#background ? "" : waitingWords(given);
 		if (given !== undefined) {
-			if (!this.#background) waitingProblem(given, missing);
 			sameMemberProblem(given, command.name, missing);
 			// A task's Issue is set when it is made: assign only what it is
 			// for — its Issue, or one of that Issue's pull requests.
@@ -5363,8 +5461,8 @@ export class TellService {
 			if (key !== undefined && !own.some((link) => itemLinkKey(link) === key))
 				missing.push(
 					given.issue === undefined
-						? `%${String(given.id)} has no Issue, and a task's Issue is given when it is made, never after: make the task for ${command.url} (task new --title … --issue ${command.url}) and assign it there (move the work with task bind)`
-						: `%${String(given.id)} is ${given.issue.url}'s task, and ${command.url} is neither that Issue nor one of its pull requests: a task's Issue never changes. Work on ${command.url} is its own task (task new --title … --issue <its Issue>)`,
+						? `%${String(given.id)} には Issue がありません。タスクの Issue は作るときにだけ決まります。${command.url} のタスクを作り (task new --title … --issue ${command.url})、そこで割り当ててください (作業は task bind で移せます)`
+						: `%${String(given.id)} は ${given.issue.url} のタスクで、${command.url} はその Issue でもその pull request でもありません。タスクの Issue は変わりません。${command.url} の作業は別のタスクにしてください (task new --title … --issue <その Issue>)`,
 				);
 		}
 		if (
@@ -5376,7 +5474,7 @@ export class TellService {
 			)
 		)
 			missing.push(
-				"--meta issue cannot override the item of a managed Issue start",
+				"管理下の Issue の開始では、--meta issue で項目を変えられません。外してください",
 			);
 
 		if (!command.editorOnly)
@@ -5390,11 +5488,6 @@ export class TellService {
 				missing,
 			);
 		refuseMissing(missing);
-		// A plan-first member is told so with its first message: after the
-		// action's words, else after the prompt (below).
-		const planFirst = command.editorOnly
-			? undefined
-			: this.planFirstNote(profile?.id, given);
 		// The clone, the fetch and the branch's folder are settled now, held or
 		// not (a wrong `--repo` or `--branch` is refused here, as it would be
 		// with a free slot): only the agent's start waits for a slot.
@@ -5410,26 +5503,24 @@ export class TellService {
 			profile: profile?.id,
 			action,
 			editorOnly: command.editorOnly,
-			presentation: command.presentation,
 			...(command.name === undefined ? {} : { name: command.name.trim() }),
 			offline: command.offline === true,
 			...(managed ? { managed: true as const } : {}),
 			...(command.model === undefined ? {} : { model: command.model }),
-			...(planFirst !== undefined && action !== undefined
-				? { appendix: planFirst }
-				: {}),
 		};
 		const prepared =
 			this.#prepared === undefined
 				? await this.ports.prepareIssue(request)
 				: (this.#prepared as unknown as PreparedIssue);
 		const target = given;
-		if (this.background(target))
-			return this.accepted(
+		if (this.background(target)) {
+			const accepted = this.accepted(
 				target!,
 				command,
 				prepared as unknown as Record<string, unknown>,
 			);
+			return { ...accepted, message: `${accepted.message}${waits}` };
+		}
 		// Bound as part of its start (`starting`), before it is made managed
 		// or tagged.
 		const { assigned, task } = await this.starting(target, async (context) => {
@@ -5437,7 +5528,11 @@ export class TellService {
 			const task =
 				assigned.agentId === undefined || target === undefined
 					? undefined
-					: this.ports.orchestrator.bindTask(target.id, [assigned.agentId]);
+					: this.ports.orchestrator.bindTask(
+							target.id,
+							[assigned.agentId],
+							roleOf(command.role),
+						);
 			if (assigned.agentId !== undefined && managed)
 				await this.ports.manageAgent(assigned.agentId);
 			if (assigned.agentId !== undefined)
@@ -5462,24 +5557,20 @@ export class TellService {
 					: tracker === undefined
 						? undefined
 						: this.bySpeaker(tracker);
-			// With no action, the plan-first notice goes with these words.
-			const words = joined(
-				leader,
-				action === undefined ? planFirst : undefined,
-			);
-			if (words !== undefined) this.ports.queueText(assigned.agentId, words);
+			if (leader !== undefined) this.ports.queueText(assigned.agentId, leader);
 		}
 		// Said, because it is the one thing about the branch that may be old.
 		const stale =
 			command.offline === true && assigned.origin === "on-disk"
-				? " origin was not fetched: the branch was found and started from the copy on this machine."
+				? " origin は fetch していません。このマシンにあるブランチから始めました。"
 				: "";
 		return {
 			message:
 				(assigned.agentId === undefined
-					? `Opened ${workspace?.root ?? "the workspace"} for ${command.url}.`
-					: `Agent ${assigned.agentId}${command.name === undefined ? "" : ` (${command.name.trim()})`} is taking ${command.url} in ${workspace?.root ?? "its workspace"}, bound to ${task === undefined ? "no task" : taskLine(task)}.`) +
-				stale,
+					? `${command.url} のために ${workspace?.root ?? "ワークスペース"} を開きました。`
+					: `エージェント ${assigned.agentId}${command.name === undefined ? "" : ` (${command.name.trim()})`} が ${workspace?.root ?? "そのワークスペース"} で ${command.url} に取りかかります (${task === undefined ? "タスクなし" : taskLine(task)})。`) +
+				stale +
+				waits,
 			data: { ...assigned, root: workspace?.root, task: task?.id ?? null },
 		};
 	}
@@ -5518,10 +5609,10 @@ export class TellService {
 			command.profile === undefined
 				? " --profile <profile>"
 				: ` --profile ${command.profile}`;
-		const head = `%${String(task.id)} links the Issue ${issue}: start its member with issue assign, which binds the member and makes its worktree in the code repository`;
+		const head = `%${String(task.id)} は Issue ${issue} をリンクしています。メンバーは issue assign で始めてください (メンバーを付け、コードのリポジトリに worktree を作ります)`;
 		if (code === undefined)
-			return `${head}, and --workspace ${command.workspace ?? "-"} is not a clone of one: a code repository is needed — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <the GitHub URL of the code repository the work is in> --branch <branch> --worktree-name <folder> --name <name>${profile} --gui --action <id|none> --managed`;
-		return `${head} — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo ${code} --branch <branch> --worktree-name <folder> --name <name>${profile} --gui --action <id|none> --managed (agent new does not take a task with an Issue from the orchestrator's side)`;
+			return `${head}。--workspace ${command.workspace ?? "-"} はそのクローンではないので、コードのリポジトリを指定してください — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <作業するコードのリポジトリの GitHub URL> --branch <branch> --worktree-name <folder> --name <name>${profile} --action <id|none> --managed`;
+		return `${head} — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo ${code} --branch <branch> --worktree-name <folder> --name <name>${profile} --action <id|none> --managed (リーダーの側からは、Issue のあるタスクを agent new で始めません)`;
 	}
 
 	/**
@@ -5548,31 +5639,12 @@ export class TellService {
 	private workspaceChoices(): string {
 		const all = this.ports.workspaces();
 		return all.length === 0
-			? "none is open (devhub --tell workspace open <path>)"
+			? "開いているものはありません (devhub --tell workspace open <path> で開けます)"
 			: all
 					.map((one) =>
 						one.scratch ? `scratch (${one.id})` : `${one.name} (${one.id})`,
 					)
 					.join(", ");
-	}
-
-	/**
-	 * A member's plan-first notice (`planFirstMessage`): for a start from the
-	 * orchestrator's side for a task, on a profile `[orchestrator] plan_first`
-	 * names. Undefined for any other start, which is not told.
-	 */
-	private planFirstNote(
-		profile: string | undefined,
-		task: TaskWire | undefined,
-	): string | undefined {
-		if (
-			profile === undefined ||
-			task === undefined ||
-			!this.startsFromOrchestratorSide() ||
-			this.ports.planFirst?.(profile) !== true
-		)
-			return undefined;
-		return planFirstMessage();
 	}
 
 	/**
@@ -5587,63 +5659,46 @@ export class TellService {
 		missing: string[],
 	): TellProfile | undefined {
 		const profiles = this.ports.profiles();
-		const names = profiles.map((one) => one.id).join(", ") || "none";
+		const names = profiles.map((one) => one.id).join(", ") || "なし";
 		if (id === undefined) {
 			missing.push(
 				this.startsFromOrchestratorSide()
-					? `--profile is required: choose the member's profile yourself, by what each is good and bad at and what its plan has left. ${this.memberCandidates()}`
-					: `--profile is required: ${names} (see devhub --tell profile list)`,
+					? `--profile を付けてください: それぞれの得手不得手とプランの残りを見て、メンバーのプロファイルを自分で選んでください。${this.memberCandidates()}`
+					: `--profile を付けてください: ${names} (devhub --tell profile list で確かめられます)`,
 			);
 			return undefined;
 		}
 		const profile = profiles.find((one) => one.id === id);
-		if (profile === undefined)
-			missing.push(
-				`there is no agent profile called '${id}': ${names} (see devhub --tell profile list)`,
-			);
+		if (profile === undefined) missing.push(noProfile(id, profiles));
 		return profile;
 	}
 
 	/**
 	 * The orchestrator's side (the orchestrator, its leader turns, a managed
 	 * agent) or DevHub carrying out a queued start: a start from there is
-	 * GUI only (`requiredMode`).
+	 * GUI only (`requiredGui`).
 	 */
 	private startsFromOrchestratorSide(): boolean {
 		return this.#background || this.callerIsOrchestratorSide();
 	}
 
 	/**
-	 * `--gui` or `--tui`, which must be given and be one the profile has.
-	 * From the orchestrator's side only `--gui`: DevHub reads, waits on and
-	 * forks GUI agents only, so a terminal one would be work nobody sees.
+	 * From the orchestrator's side, a profile with a GUI: DevHub reads, waits
+	 * on and forks GUI agents only, so a terminal one would be work nobody
+	 * sees. Whether an agent is a GUI is its profile's kind's, never a flag
+	 * (statiolake/project-items#337).
 	 */
-	private requiredMode(
+	private requiredGui(
 		profile: TellProfile | undefined,
-		mode: "gui" | "tui" | undefined,
 		missing: string[],
 	): void {
-		if (this.startsFromOrchestratorSide()) {
-			if (mode === "tui")
-				missing.push(
-					"the orchestrator's side starts GUI agents only: --tui is refused here. Use --gui (a profile that has a GUI: Claude or Codex). Your own starts, outside the orchestrator, may still be terminals",
-				);
-			else if (profile !== undefined && !profile.presentations.includes("gui"))
-				missing.push(
-					`the orchestrator's side starts GUI agents only: ${profile.id} runs a ${profile.kind} CLI, which has no GUI. Name a profile that has one (devhub --tell profile list)`,
-				);
-		}
-		const offered = profile?.presentations ?? ["gui", "tui"];
-		const flags = offered.map((one) => `--${one}`).join(", ");
-		if (mode === undefined) {
+		if (
+			this.startsFromOrchestratorSide() &&
+			profile !== undefined &&
+			profile.presentation !== "gui"
+		)
 			missing.push(
-				`--gui or --tui is required: ${profile === undefined ? "" : `${profile.id} has `}${flags} (see devhub --tell profile list)`,
-			);
-			return;
-		}
-		if (profile !== undefined && !offered.includes(mode))
-			missing.push(
-				`${profile.id} runs a ${profile.kind} CLI, which has no ${mode.toUpperCase()}: ${flags}`,
+				`リーダーの側から始めるのは GUI エージェントだけですが、${profile.id} は GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません)。GUI のあるプロファイルを指定してください (devhub --tell profile list)`,
 			);
 	}
 
@@ -5665,10 +5720,10 @@ export class TellService {
 		const orchestrator = this.startsFromOrchestratorSide();
 		if (!orchestrator && (task === undefined || profile.bare !== true)) return;
 		const problem = memberProfileProblem(profile, this.clock.now());
-		// No GUI from the orchestrator's side is `requiredMode`'s to say.
+		// No GUI from the orchestrator's side is `requiredGui`'s to say.
 		if (problem === undefined || problem.kind === "no_gui") return;
 		missing.push(
-			`${profile.id} cannot run a member now: ${problem.words}. Choose another by what each is good and bad at and what its plan has left. ${this.memberCandidates()}`,
+			`${profile.id} ではいまメンバーを動かせません: ${problem.words}。得手不得手とプランの残りを見て、別のものを選んでください。${this.memberCandidates()}`,
 		);
 	}
 
@@ -5683,8 +5738,8 @@ export class TellService {
 			.profiles()
 			.filter((one) => memberProfileProblem(one, now) === undefined);
 		return rows.length === 0
-			? "No profile can run a member now (every one is bare, has no GUI or is at its limit: devhub --tell profile list says which and until when)."
-			: `Profiles a member may run on now:\n${rows.map((row) => profileRowText(row, now)).join("\n")}`;
+			? "いまメンバーを動かせるプロファイルはありません (どれも bare か、GUI がないか、上限です。どれがいつまでかは devhub --tell profile list で分かります)。"
+			: `いまメンバーを動かせるプロファイル:\n${rows.map((row) => profileRowText(row, now)).join("\n")}`;
 	}
 
 	// --- one agent ----------------------------------------------------------
@@ -5724,7 +5779,7 @@ export class TellService {
 		return {
 			message: [
 				...lines,
-				`-- ${agent.name}: ${agent.status}, turn ${conversation.turn()}${requests > 0 ? `, ${String(requests)} open request(s)` : ""}; cursor ${cursor}`,
+				`-- ${agent.name}: ${agent.status}, turn ${conversation.turn()}${requests > 0 ? `、開いている依頼 ${String(requests)} 件` : ""}; cursor ${cursor}`,
 			].join("\n"),
 			data: {
 				agentId: agent.id,
@@ -5754,11 +5809,11 @@ export class TellService {
 		const entry = conversation.entries().find((one) => one.id === id);
 		if (entry === undefined)
 			throw new Error(
-				`${agent.name} has no entry ${JSON.stringify(id)} (a rewind or a compaction may have taken it). Run 'devhub --tell agent read ${agent.id}'.`,
+				`${agent.name} に項目 ${JSON.stringify(id)} はありません (巻き戻しか圧縮で消えたかもしれません)。devhub --tell agent read ${agent.id} で確かめてください。`,
 			);
 		const view = entryView(entry, true, agent.id);
 		return {
-			message: view?.text ?? `(entry ${entry.id} has no text)`,
+			message: view?.text ?? `(項目 ${entry.id} に文はありません)`,
 			data: {
 				agentId: agent.id,
 				entry: {
@@ -5806,24 +5861,24 @@ export class TellService {
 		// by a DevHub that cannot give them to it.
 		if (task !== undefined && instruct === undefined)
 			throw new Error(
-				`%${String(task.id)}'s member ${agent.name} takes the leader's words as the task's instruction, which this DevHub cannot give. Nothing was sent.`,
+				`%${String(task.id)} のメンバー ${agent.name} にはリーダーの言葉をタスクへの指示として渡しますが、この DevHub ではできません。何も送っていません。`,
 			);
 		if (task !== undefined && instruct !== undefined) {
 			// Whether it goes now is the loop's to say (its reach of the
 			// member): the wire shows no stop of an agent listed open.
 			const reach = instruct.call(this.ports.orchestrator, task.id, text);
-			const kept = `Kept as %${String(task.id)}'s instruction, nothing sent yet:`;
+			const kept = `%${String(task.id)} への指示として取っておきました (まだ何も送っていません)。`;
 			return {
 				message:
 					reach === "live"
-						? `Given to %${String(task.id)}'s member ${agent.name}: DevHub sends it into its conversation at its next input point (while it works, too).`
+						? `%${String(task.id)} のメンバー ${agent.name} に渡しました。DevHub が次の入力の区切りで (作業中でも) 会話に送ります。`
 						: reach === "resumable"
-							? `${kept} its member is not open, and DevHub resumes its session with the words.`
+							? `${kept}メンバーが開いていないので、DevHub がこの言葉でセッションを再開します。`
 							: reach === "unfollowed"
-								? `${kept} DevHub does not follow ${agent.name} (not managed, or of a kind DevHub does not follow). The words wait on the task until it does.`
+								? `${kept}DevHub は ${agent.name} を追っていません (管理下でないか、追えない種類です)。追えるようになるまで言葉はタスクで待ちます。`
 								: reach === "sessionsNotRead"
-									? `${kept} DevHub has just started and has not read which session each open agent runs yet. The words wait on the task until it has.`
-									: `${kept} the task has no running agent DevHub can reach. The words wait on the task until it has one.`,
+									? `${kept}DevHub は起動したばかりで、開いているエージェントのセッションをまだ読んでいません。読み終えるまで言葉はタスクで待ちます。`
+									: `${kept}タスクには DevHub が届けられる動いているエージェントがいません。いるようになるまで言葉はタスクで待ちます。`,
 				data: {
 					agentId: agent.id,
 					task: task.id,
@@ -5846,15 +5901,15 @@ export class TellService {
 				await conversation.interrupt();
 			await conversation.submit(this.bySpeaker(text));
 			return {
-				message: `Sent to ${agent.name}${conversation.turn() === "running" ? " (held until its turn ends)" : ""}.`,
+				message: `${agent.name} に送りました${conversation.turn() === "running" ? " (番が終わるまで保留)" : ""}。`,
 				data: { agentId: agent.id, queued: conversation.turn() === "running" },
 			};
 		}
 		this.ports.queueText(agent.id, this.bySpeaker(text), interrupts);
 		return {
 			message: interrupts
-				? `Sent to ${agent.name}; its turn is interrupted for it.`
-				: `Queued for ${agent.name}; it is typed once the agent is idle.`,
+				? `${agent.name} に送り、そのために番を中断しました。`
+				: `${agent.name} 宛てに並べました。エージェントが手すきになったら入力します。`,
 			data: { agentId: agent.id, queued: true },
 		};
 	}
@@ -5864,7 +5919,7 @@ export class TellService {
 		const conversation = await this.guiConversation(agent);
 		await conversation.interrupt();
 		return {
-			message: `Interrupted ${agent.name}.`,
+			message: `${agent.name} を中断しました。`,
 			data: { agentId: agent.id },
 		};
 	}
@@ -5879,7 +5934,7 @@ export class TellService {
 		return {
 			message:
 				requests.length === 0
-					? `${agent.name} is not waiting on anything.`
+					? `${agent.name} は何も待っていません。`
 					: requests.map((request) => request.text).join("\n\n"),
 			data: { agentId: agent.id, requests },
 		};
@@ -5891,14 +5946,14 @@ export class TellService {
 	): Promise<TellAnswer> {
 		const agent = this.agent(command.agent);
 		if (caller?.agentId !== undefined && caller.agentId === agent.id)
-			throw new Error("an agent cannot answer its own question.");
+			throw new Error("エージェントは自分の問いに答えられません。");
 		const conversation = await this.guiConversation(agent);
 		const request = conversation
 			.requests()
 			.find((each) => each.id === command.request);
 		if (!request)
 			throw new Error(
-				`${agent.name} has no open request ${command.request}. Run 'devhub --tell agent requests ${agent.id}'.`,
+				`${agent.name} に開いている依頼 ${command.request} はありません。devhub --tell agent requests ${agent.id} で確かめてください。`,
 			);
 		if (request.subject.kind !== "question")
 			return this.answerPermission(command, agent, conversation, request);
@@ -5924,7 +5979,7 @@ export class TellService {
 					);
 		await conversation.answer(request.id, answer);
 		return {
-			message: `Answered ${agent.name}'s question.`,
+			message: `${agent.name} の質問に答えました。`,
 			data: { agentId: agent.id, request: request.id, answer },
 		};
 	}
@@ -5946,11 +6001,11 @@ export class TellService {
 	): Promise<TellAnswer> {
 		if (request.subject.kind === "elicitation")
 			throw new Error(
-				`request ${command.request} is ${requestKind(request)}: the person answers it in DevHub.`,
+				`依頼 ${command.request} は ${requestKind(request)} で、マスターが DevHub で答えます。`,
 			);
 		if (!(this.callerIsOrchestrator() || this.callerIsFork()))
 			throw new Error(
-				`request ${command.request} is a permission prompt: whether a tool call may run is the person's decision. Only the leader passes on their answer, once they have given it to the escalation DevHub raised for it.`,
+				`依頼 ${command.request} は権限の確認です。ツールを実行してよいかはマスターが決めます。マスターが DevHub の上げたエスカレーションに答えたあと、その答えをリーダーが渡します。`,
 			);
 		const subject = `permission ${permissionRule(agent.id, request.id)}`;
 		const answered = this.ports.orchestrator
@@ -5966,16 +6021,16 @@ export class TellService {
 			.sort((a, b) => (b.answer?.at ?? 0) - (a.answer?.at ?? 0))[0];
 		if (answered === undefined)
 			throw new Error(
-				`the person has not answered ${agent.name}'s permission prompt ${request.id}: leave it — DevHub raises it to them while it waits (on the member's task, or on a tracking task made for it when that task's slot is taken). Their answer comes to you; then pass it on with agent answer.`,
+				`${agent.name} の許可の確認 ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (メンバーのタスクで、その枠が埋まっていればそのための追跡タスクで)。答えはあなたに届くので、届いたら agent answer で渡してください。`,
 			);
 		if (command.questions !== undefined || command.options.length !== 1)
 			throw new Error(
-				`a permission prompt takes one --option <n>: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}.`,
+				`権限の確認には --option <n> を 1 つ付けてください: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}。`,
 			);
 		const choice = request.choices[command.options[0]! - 1];
 		if (choice === undefined)
 			throw new Error(
-				`--option ${String(command.options[0])} is not one of the prompt's choices: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}.`,
+				`--option ${String(command.options[0])} は選択肢にありません: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}。`,
 			);
 		const pressed = answered.answer?.option;
 		if (
@@ -5984,11 +6039,11 @@ export class TellService {
 			choice.label !== pressed
 		)
 			throw new Error(
-				`the person chose 「${pressed}」 on !${String(answered.id)}: pass that choice (--option ${String(request.choices.findIndex((one) => one.label === pressed) + 1)}), not 「${choice.label}」.`,
+				`マスターは !${String(answered.id)} で「${pressed}」を選びました。「${choice.label}」ではなく、その選択 (--option ${String(request.choices.findIndex((one) => one.label === pressed) + 1)}) を渡してください。`,
 			);
 		if (command.text !== undefined && !choice.takesText)
 			throw new Error(
-				`「${choice.label}」 takes no --text: choose one that does, or leave --text out.`,
+				`「${choice.label}」には --text を付けられません。付けられる選択肢を選ぶか、--text を外してください。`,
 			);
 		await conversation.answer(request.id, {
 			kind: "choice",
@@ -5996,7 +6051,7 @@ export class TellService {
 			text: command.text,
 		});
 		return {
-			message: `Answered ${agent.name}'s permission prompt: 「${choice.label}」, as the person answered !${String(answered.id)}.`,
+			message: `${agent.name} の許可の確認に「${choice.label}」で答えました (マスターの !${String(answered.id)} への答えのとおり)。`,
 			data: {
 				agentId: agent.id,
 				request: request.id,
@@ -6020,13 +6075,13 @@ export class TellService {
 				.find((each) => each.id === id);
 			if (!agent)
 				return {
-					message: `Agent ${id} is gone.`,
+					message: `エージェント ${id} はいなくなりました。`,
 					data: { agentId: id, status: "gone", reached: true },
 				};
 			const { reached, requests } = await this.reached(agent, until);
 			if (reached || this.clock.now() >= deadline)
 				return {
-					message: `${agent.name} is ${agent.status}${requests > 0 ? ` with ${String(requests)} open request(s)` : ""}${reached ? "" : ` (still, after ${String(timeoutSeconds)}s)`}.`,
+					message: `${agent.name} は ${agent.status}${requests > 0 ? ` (開いている依頼 ${String(requests)} 件)` : ""}${reached ? "" : ` (${String(timeoutSeconds)} 秒たっても変わらず)`}。`,
 					data: { agentId: id, status: agent.status, requests, reached },
 				};
 			await this.clock.sleep(WAIT_POLL_MS);
@@ -6077,16 +6132,16 @@ export class TellService {
 		if (command.agents.length > 0) {
 			if (command.workspace !== undefined)
 				throw new Error(
-					"name the agents or give --workspace, not both: --workspace stands for every agent in it.",
+					"エージェントを名指すか --workspace を付けるか、どちらか一方にしてください (--workspace はその中のすべてのエージェントです)。",
 				);
 			const named = new Map<string, TellAgent>();
 			for (const name of command.agents) {
 				const agent = this.agent(name);
 				if (agent.id === self)
-					throw new Error("an agent cannot wait on itself.");
+					throw new Error("エージェントは自分自身を待てません。");
 				if (gui && agent.presentation !== "gui")
 					throw new Error(
-						`${agent.name} is a terminal agent, and wait --any follows GUI agents' transcripts. Wait on it alone with 'agent wait ${agent.id}', or with --all.`,
+						`${agent.name} はターミナルのエージェントで、wait --any が追うのは GUI エージェントの記録です。agent wait ${agent.id} で単独で待つか、--all で待ってください。`,
 					);
 				named.set(agent.id, agent);
 			}
@@ -6103,7 +6158,7 @@ export class TellService {
 		// other agent to wait on.
 		if (targets.length === 0 && !(gui && this.callerIsOrchestrator()))
 			throw new Error(
-				`there is no other ${gui ? "GUI " : ""}agent${command.workspace === undefined ? "" : ` in ${command.workspace}`} to wait on.`,
+				`${command.workspace === undefined ? "" : `${command.workspace} に`}待てるほかの${gui ? " GUI " : ""}エージェントはいません。`,
 			);
 		return targets;
 	}
@@ -6180,12 +6235,14 @@ export class TellService {
 			if (reached || this.clock.now() >= deadline) {
 				const lines = [
 					...ready.map((one) => newsLine(one)),
-					...gone.map((one) => `${one.name} (${one.agentId}) is gone.`),
+					...gone.map(
+						(one) => `${one.name} (${one.agentId}) はいなくなりました。`,
+					),
 				];
 				return {
 					message: reached
 						? lines.join("\n")
-						: `None of ${String(targets.length)} agent(s) had anything new for you (until ${command.until}) after ${String(command.timeoutSeconds)}s.`,
+						: `${String(command.timeoutSeconds)} 秒待ちましたが、${String(targets.length)} 体のどれにも新しいことはありません (until ${command.until})。`,
 					data: {
 						reached,
 						mode: "any",
@@ -6233,11 +6290,11 @@ export class TellService {
 						...(reached
 							? []
 							: [
-									`Not all there (until ${command.until}) after ${String(command.timeoutSeconds)}s:`,
+									`${String(command.timeoutSeconds)} 秒待ちましたが、まだそろっていません (until ${command.until}):`,
 								]),
 						...states.map(
 							(state) =>
-								`${state.reached ? " " : "-"} ${state.name} (${state.agentId}) is ${state.status}${state.requests > 0 ? ` with ${String(state.requests)} open request(s)` : ""}`,
+								`${state.reached ? " " : "-"} ${state.name} (${state.agentId}): ${state.status}${state.requests > 0 ? ` (開いている依頼 ${String(state.requests)} 件)` : ""}`,
 						),
 					].join("\n"),
 					data: { reached, mode: "all", until: command.until, agents: states },
@@ -6371,7 +6428,9 @@ export class TellService {
 			.workspaces()
 			.find((each) => each.agents.some((one) => one.id === agent.id));
 		if (workspace === undefined)
-			throw new Error(`the agent ${agent.id} is in no open workspace.`);
+			throw new Error(
+				`エージェント ${agent.id} は開いているワークスペースのどれにもいません。`,
+			);
 		return workspace;
 	}
 
@@ -6390,7 +6449,7 @@ export class TellService {
 	private notSelf(agent: TellAgent, act: string): void {
 		if (this.caller?.agentId !== undefined && this.caller.agentId === agent.id)
 			throw new Error(
-				`an agent cannot ${act} itself. Ask the person, or another agent, to.`,
+				`エージェントは自分自身を ${act} できません。マスターかほかのエージェントに頼んでください。`,
 			);
 	}
 
@@ -6400,11 +6459,11 @@ export class TellService {
 		const stopped = await this.ports.stopAgent(agent.id);
 		return {
 			message: [
-				`${stopped.retried ? "Stopped (a retry of the Stop that had failed)" : "Stopped"} ${agent.name} (${agent.id})`,
+				`${agent.name} (${agent.id}) を止めました${stopped.retried ? " (失敗した停止のやり直し)" : ""}`,
 				stopped.busy
-					? `; it was ${agent.status}, and what it was doing stopped with it`
+					? `。${agent.status} だったので、していたことも止まりました`
 					: "",
-				".",
+				"。",
 			].join(""),
 			data: { agentId: agent.id, stopped: true, ...stopped },
 		};
@@ -6415,7 +6474,7 @@ export class TellService {
 		this.notSelf(agent, "restart");
 		const { busy } = await this.ports.restartAgent(agent.id);
 		return {
-			message: `Restarted ${agent.name}'s session (${agent.id})${busy ? `; it was ${agent.status}, and its turn stopped with it` : ""}.`,
+			message: `${agent.name} のセッション (${agent.id}) を再起動しました${busy ? `。${agent.status} だったので、その番も止まりました` : ""}。`,
 			data: { agentId: agent.id, restarted: true, busy },
 		};
 	}
@@ -6439,11 +6498,34 @@ export class TellService {
 			return this.resumeAny({ verb: "agent-resume", session: name, profile });
 		const agent = this.agent(name);
 		this.notSelf(agent, "restart");
-		const { busy } = await this.ports.switchProfile(agent.id, profile);
+		const switched = await this.ports.switchProfile(agent.id, profile);
 		const handle = agent.id.slice(0, 8);
 		return {
-			message: `${agent.name} (${handle}) をプロファイル ${profile} に切り替え、同じ会話を続けている${busy ? `。${agent.status} だったので、そのターンはここで止まった` : ""}。`,
-			data: { agentId: agent.id, restarted: true, profile, busy },
+			message: [
+				`${agent.name} (${handle}) をプロファイル ${profile} で起動し直した`,
+				switchedConversation(switched.conversation),
+				switched.model === undefined
+					? ""
+					: `。モデルはプロファイルの ${switched.model}`,
+				switched.dropped === undefined
+					? ""
+					: ` (前に --model で選んだ ${switched.dropped} は引き継がない)`,
+				switched.busy
+					? `。${agent.status} だったので、そのターンはここで止まった`
+					: "",
+				"。",
+			].join(""),
+			data: {
+				agentId: agent.id,
+				restarted: true,
+				profile,
+				busy: switched.busy,
+				conversation: switched.conversation,
+				...(switched.model === undefined ? {} : { model: switched.model }),
+				...(switched.dropped === undefined
+					? {}
+					: { dropped: switched.dropped }),
+			},
 		};
 	}
 
@@ -6479,8 +6561,8 @@ export class TellService {
 		if (resumable.length === 0)
 			throw new Error(
 				profileId === undefined
-					? "no agent profile runs Claude or Codex, the CLIs whose sessions DevHub resumes."
-					: `the profile '${profileId}' runs a ${profiles[0]?.kind ?? "?"} CLI, whose sessions DevHub cannot resume.`,
+					? "DevHub がセッションを再開できる Claude や Codex のプロファイルがありません。"
+					: `プロファイル '${profileId}' は ${profiles[0]?.kind ?? "?"} CLI で、DevHub はそのセッションを再開できません。`,
 			);
 		const listed = await Promise.allSettled(
 			resumable.map((profile) =>
@@ -6575,7 +6657,7 @@ export class TellService {
 				all[0];
 			if (base === undefined)
 				throw new Error(
-					`no workspace is open on ${machine}, the machine devhub runs on, to list its sessions from: open one, or give --workspace <path>.`,
+					`devhub が動くマシン ${machine} に、セッションを一覧するワークスペースが開いていません。1 つ開くか、--workspace <path> を付けてください。`,
 				);
 			return { kind: "all", root: base.root, machine, base };
 		}
@@ -6610,15 +6692,15 @@ export class TellService {
 		});
 		const named =
 			where.kind === "all"
-				? `any folder on ${machine}`
-				: `${listedRoot ?? ""}${where.kind === "folder" ? " (not open)" : ""}`;
+				? `${machine} のどのフォルダ`
+				: `${listedRoot ?? ""}${where.kind === "folder" ? " (開いていない)" : ""}`;
 		return {
 			message: [
 				...(shown.length === 0
 					? [
 							meta.length > 0
-								? `No earlier session in ${named} carries ${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")}.`
-								: `No earlier sessions in ${named}.`,
+								? `${named} に ${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")} を持つ以前のセッションはありません。`
+								: `${named} に以前のセッションはありません。`,
 						]
 					: rows.map((row) =>
 							sessionLine(row.profile, row.session, now, {
@@ -6629,10 +6711,10 @@ export class TellService {
 						)),
 				...failures.map(
 					(one) =>
-						`(${one.profile}'s sessions could not be read: ${one.reason})`,
+						`(${one.profile} のセッションを読めませんでした: ${one.reason})`,
 				),
 				...(sessions.length > shown.length
-					? [`(${String(sessions.length - shown.length)} more: --limit)`]
+					? [`(ほかに ${String(sessions.length - shown.length)} 件: --limit)`]
 					: []),
 			].join("\n"),
 			data: {
@@ -6667,15 +6749,37 @@ export class TellService {
 	): Promise<TellAnswer> {
 		const { where, profile, session, clone } =
 			await this.sessionToResume(command);
-		return this.resumeFound(
+		// `--profile` names the profile it goes on under, and so its model, as
+		// a switch of profile does (`agent restart --profile`): the profile's
+		// (`switchedModel`), never the one the session ran on, unless
+		// `--model` names one.
+		if (command.profile === undefined || command.model !== undefined)
+			return this.resumeFound(
+				command,
+				where,
+				profile,
+				session,
+				undefined,
+				undefined,
+				clone,
+			);
+		const { model: ran, ...rest } = session;
+		const model = this.ports.switchedModel(profile);
+		const answer = await this.resumeFound(
 			command,
 			where,
 			profile,
-			session,
+			model === undefined ? rest : { ...rest, model },
 			undefined,
 			undefined,
 			clone,
 		);
+		if (ran === undefined || ran === model) return answer;
+		return {
+			...answer,
+			message: `${answer.message}セッションが動いていたモデル ${ran} は引き継がず、プロファイル ${profile} のモデル${model === undefined ? "" : ` ${model} `}で動きます。`,
+			data: { ...(answer.data as object), dropped: ran },
+		};
 	}
 
 	/** Go on with `session`, listed `where`, as `profile`: the new agent's answer. */
@@ -6703,7 +6807,7 @@ export class TellService {
 				.map((one) => one.id);
 			if (same.length > 1)
 				throw new Error(
-					`--profile is required: session ${session.id} is a ${kind ?? "?"} session, and ${same.join(", ")} all run ${kind ?? "it"} (see devhub --tell profile list)`,
+					`--profile を付けてください: セッション ${session.id} は ${kind ?? "?"} のセッションで、${same.join(", ")} のどれもが ${kind ?? "それ"} を動かします (devhub --tell profile list で確かめられます)`,
 				);
 		}
 		// From the orchestrator's side it goes on as a GUI agent, whatever it
@@ -6711,9 +6815,9 @@ export class TellService {
 		// GUI is refused.
 		if (this.startsFromOrchestratorSide()) {
 			const one = this.ports.profiles().find((each) => each.id === profile);
-			if (one !== undefined && !one.presentations.includes("gui"))
+			if (one !== undefined && one.presentation !== "gui")
 				throw new Error(
-					`the orchestrator's side starts GUI agents only: ${one.id} runs a ${one.kind} CLI, which has no GUI.`,
+					`リーダーの側から始めるのは GUI エージェントだけですが、${one.id} は GUI のない ${one.kind} のプロファイルです (ターミナルでしか動きません)。`,
 				);
 		}
 		// Its model: the one asked for, else the one it ran on (main reads
@@ -6762,7 +6866,7 @@ export class TellService {
 			sessionFolder(where, session) ??
 			"";
 		return {
-			message: `Agent ${agentId} (${profile}${model === undefined ? "" : `, model ${model}`}) is going on with ${JSON.stringify(sessionTitle(session))} (${session.id}) in ${root}${Object.keys(meta).length === 0 ? "" : `, with ${metaWords(meta) ?? ""}`}.`,
+			message: `エージェント ${agentId} (${profile}${model === undefined ? "" : `、モデル ${model}`}) が ${root} で ${JSON.stringify(sessionTitle(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。`,
 			data: {
 				agentId,
 				session: session.id,
@@ -6817,8 +6921,8 @@ export class TellService {
 			};
 		throw new Error(
 			named !== undefined
-				? `there is no earlier session ${JSON.stringify(command.session)} in ${named} or among the newest of every folder on ${this.callerMachine()}. Run 'devhub --tell session list --workspace ${named}'.`
-				: `there is no earlier session ${JSON.stringify(command.session)} here or among the newest of every folder on ${this.callerMachine()}. Run 'devhub --tell session list --all', or give --workspace <path> for an older one.`,
+				? `${named} にも、${this.callerMachine()} の各フォルダの最新のものにも、以前のセッション ${JSON.stringify(command.session)} はありません。devhub --tell session list --workspace ${named} で確かめてください。`
+				: `ここにも、${this.callerMachine()} の各フォルダの最新のものにも、以前のセッション ${JSON.stringify(command.session)} はありません。devhub --tell session list --all で確かめるか、古いものなら --workspace <path> を付けてください。`,
 		);
 	}
 
@@ -6876,7 +6980,7 @@ export class TellService {
 		const folder = sessionFolder(where, session);
 		if (folder === undefined)
 			throw new Error(
-				`session ${session.id} does not say which folder it ran in: give --workspace <path> to resume it there.`,
+				`セッション ${session.id} はどのフォルダで動いたか分かりません。--workspace <path> を付けて、そこで再開してください。`,
 			);
 		const here = { ...session, resumableHere: true, worktree: undefined };
 		const open = this.openAt(folder, machine);
@@ -6939,7 +7043,7 @@ export class TellService {
 		if (kind === "file")
 			throw new ResumeRefused(
 				{ kind: "folder_file", folder },
-				`session ${session} ran in ${folder}, which is now a file: there is no folder to resume it in.`,
+				`セッション ${session} が動いた ${folder} はいまはファイルなので、再開するフォルダがありません。`,
 			);
 		if (named !== undefined)
 			return {
@@ -6951,7 +7055,7 @@ export class TellService {
 		if (clones.length === 0)
 			throw new ResumeRefused(
 				{ kind: "clone_unknown", folder, clones: [] },
-				`session ${session} ran in ${folder}, which no longer exists on ${machine}, and it is not a worktree of a clone DevHub can find (an open workspace's repository, or a folder beside it named like ${folder.slice(0, folder.lastIndexOf("_") + 1) || "<clone>_"}): nothing can check it out again. Give --workspace <clone> if it was a worktree of one.`,
+				`セッション ${session} が動いた ${folder} は ${machine} にもうなく、DevHub が見つけられるクローン (開いているワークスペースのリポジトリか、その隣の ${folder.slice(0, folder.lastIndexOf("_") + 1) || "<clone>_"} のような名前のフォルダ) の worktree でもないので、チェックアウトし直せません。あるクローンの worktree だったなら --workspace <clone> を付けてください。`,
 			);
 		if (clones.length > 1)
 			throw new ResumeRefused(
@@ -6960,7 +7064,7 @@ export class TellService {
 					folder,
 					clones: clones.map((clone) => clone.root),
 				},
-				`--workspace is required: session ${session} ran in ${folder}, which no longer exists, and more than one clone could check it out again:\n${clones.map((clone) => `  --workspace ${clone.root}`).join("\n")}`,
+				`--workspace を付けてください: セッション ${session} が動いた ${folder} はもうなく、チェックアウトし直せるクローンが複数あります:\n${clones.map((clone) => `  --workspace ${clone.root}`).join("\n")}`,
 			);
 		return clones[0]!;
 	}
@@ -7085,14 +7189,11 @@ export class TellService {
 			};
 		}
 		const chosen = pickedWords(target.pick, "を再開");
-		const waiting: string[] = [];
-		if (
-			target.task.state !== "done" &&
-			command.byPerson !== true &&
-			!this.#background
-		)
-			waitingProblem(target.task, waiting);
-		if (waiting.length > 0) throw new Error(`${waiting[0]!}.`);
+		// A task waiting in the plan is resumed all the same: its wait is said
+		// with the answer, never a refusal (statiolake/project-items#336: a
+		// resume refused for a gate left the leader stuck; how gates are used
+		// is reviewed by the master later).
+		const waits = command.byPerson === true ? "" : waitingWords(target.task);
 		// Resumable is one fact: the CLI's session id, a CLI that resumes, a
 		// profile of that CLI and a folder that is there or made again. Each
 		// one missing is an obstacle of the one table, said in the person's
@@ -7100,7 +7201,7 @@ export class TellService {
 		if (session === undefined)
 			throw new ResumeRefused(
 				{ kind: "no_session", agent: agent.name },
-				`${token}'s agent ${agent.name} (${agent.agentId}) stopped before its CLI named a session, so there is no conversation to go on with: start a new agent for it (agent new --task ${String(target.task.id)}).`,
+				`${token} のエージェント ${agent.name} (${agent.agentId}) は CLI がセッションを決める前に止まったので、続ける会話がありません。新しいエージェントを始めてください (agent new --task ${String(target.task.id)})。`,
 			);
 		if (
 			agent.folder === undefined ||
@@ -7109,12 +7210,12 @@ export class TellService {
 		)
 			throw new ResumeRefused(
 				{ kind: "place_unknown", agent: agent.name },
-				`${token}'s agent ${agent.name} (${agent.agentId}) was recorded without its folder or profile, so DevHub cannot tell where to go on with session ${session}: start a new agent for it (agent new --task ${String(target.task.id)}).`,
+				`${token} のエージェント ${agent.name} (${agent.agentId}) はフォルダかプロファイルなしで記録されたので、セッション ${session} をどこで続けるか分かりません。新しいエージェントを始めてください (agent new --task ${String(target.task.id)})。`,
 			);
 		if (!RESUMABLE_KINDS.has(agent.kind ?? ""))
 			throw new ResumeRefused(
 				{ kind: "cli_unresumable", cli: agent.kind ?? "この CLI" },
-				`${token}'s agent ${agent.name} ran ${agent.kind ?? "a CLI"}, whose sessions DevHub cannot resume: start a new agent for it.`,
+				`${token} のエージェント ${agent.name} は ${agent.kind ?? "CLI"} で動いていて、DevHub はそのセッションを再開できません。新しいエージェントを始めてください。`,
 			);
 		// --profile: the profile it goes on under, over the one it ran as.
 		let profileId = agent.profileId;
@@ -7130,13 +7231,13 @@ export class TellService {
 						ran: agent.kind ?? "?",
 						runs: picked.kind,
 					},
-					`${token}'s agent ${agent.name} ran ${agent.kind ?? "a CLI"}, and the profile '${picked.id}' runs ${picked.kind}: a session cannot go on under another CLI. Resume it with a ${agent.kind ?? "same-kind"} profile, or start a new agent for it.`,
+					`${token} のエージェント ${agent.name} は ${agent.kind ?? "CLI"} で、プロファイル '${picked.id}' は ${picked.kind} です。セッションは別の CLI では続けられません。${agent.kind ?? "同じ種類"} のプロファイルで再開するか、新しいエージェントを始めてください。`,
 				);
 			profileId = picked.id;
 		} else if (!this.ports.profiles().some((one) => one.id === profileId))
 			throw new ResumeRefused(
 				{ kind: "profile_gone", profile: profileId },
-				`${token}'s agent ${agent.name} ran the profile '${agent.profileId}', which is no longer configured: start a new agent for it, or resume it with --profile.`,
+				`${token} のエージェント ${agent.name} のプロファイル '${agent.profileId}' はもう設定にありません。新しいエージェントを始めるか、--profile を付けて再開してください。`,
 			);
 		// A prompt starts a turn: the resume goes through `run_background`
 		// (opening the conversation alone, to read it, never waits). The
@@ -7145,8 +7246,10 @@ export class TellService {
 			command.prompt !== undefined &&
 			command.byPerson !== true &&
 			this.background(target.task)
-		)
-			return this.accepted(target.task, command);
+		) {
+			const accepted = this.accepted(target.task, command);
+			return { ...accepted, message: `${accepted.message}${waits}` };
+		}
 		// What the board's pill reads (`taskAgentObstacle`) refuses this
 		// resume in the same terms: a folder that is a file or of no one
 		// clone in `workPlace`, a session its CLI no longer keeps below.
@@ -7188,7 +7291,7 @@ export class TellService {
 						profileId,
 					folder: agent.folder,
 				},
-				`${token}'s agent ${agent.name} ran session ${session} in ${agent.folder}${agent.machine === "local" ? "" : ` on ${agent.machine}`}, and its CLI no longer has it there (deleted, or pruned): there is no conversation to go on with. Start a new agent for it.`,
+				`${token} のエージェント ${agent.name} のセッション ${session} (${agent.folder}${agent.machine === "local" ? "" : `、${agent.machine}`}) は、CLI にもうありません (消されたか整理されました)。続ける会話がないので、新しいエージェントを始めてください。`,
 			);
 		}
 		// Nothing in the way: what is left of it goes first — a broken row
@@ -7200,8 +7303,13 @@ export class TellService {
 		// pairs, management and model kept under the session.
 		const known = this.ports.knownSession(profileId, session);
 		// The model it ran on, when its session's record has none: the task's —
-		// carried on with the session, not chosen.
-		const carried = known.model ?? agent.model;
+		// carried on with the session, not chosen. Under another profile
+		// than the one it ran as, that profile's model instead: a switch of
+		// profile is one of model too (statiolake/project-items#332).
+		const switched = profileId !== agent.profileId;
+		const carried = switched
+			? this.ports.switchedModel(profileId)
+			: (known.model ?? agent.model);
 		// A removed worktree is made again on the branch the task's record
 		// names (`resumeFolder`).
 		const resumed: TellPastSession = {
@@ -7227,9 +7335,11 @@ export class TellService {
 			...(carried === undefined ? {} : { model: carried }),
 		};
 		// The same conversation is the same agent: it takes the old entry's
-		// place on its task, bound as part of its start (`starting`) before it
-		// is named, made managed or tagged. A done task stays done: the work
-		// goes on under the open task it is bound to.
+		// place on its task (`succeedTaskAgent`: never an entry beside it,
+		// which would leave the old one 「再開できる」 and its role behind),
+		// as part of its start (`starting`) before it is named, made managed
+		// or tagged. A done task stays done: the work goes on under the open
+		// task it is bound to.
 		const open = target.task.state !== "done";
 		let task = target.task;
 		const answer = await this.starting(
@@ -7245,7 +7355,8 @@ export class TellService {
 					profileId,
 					resumed,
 					(agentId) => {
-						if (open) task = o.bindTask(target.task.id, [agentId]);
+						if (open)
+							task = o.succeedTaskAgent(target.task.id, agent.agentId, agentId);
 					},
 					context,
 				);
@@ -7264,7 +7375,7 @@ export class TellService {
 				command.pictures,
 			);
 		return {
-			message: `${chosen}${answer.message}\nIt is ${token}'s agent ${agent.name} (was ${agent.agentId}), back on its conversation.${command.prompt === undefined ? "" : " It is told the prompt once it is ready."}`,
+			message: `${chosen}${answer.message}\n${token} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : "準備ができたらプロンプトを伝えます。"}${waits}`,
 			data: {
 				...(answer.data as object),
 				task: task.id,
@@ -7423,7 +7534,7 @@ export class TellService {
 		if (command.op === "set") checkLinkMeta(command.key, command.value);
 		if (command.op !== "list" && session.liveAgentId !== undefined)
 			throw new Error(
-				`session ${session.id} is agent ${session.liveAgentId}'s, running now: use 'agent meta ${session.liveAgentId}'.`,
+				`セッション ${session.id} はいま動いているエージェント ${session.liveAgentId} のものです。agent meta ${session.liveAgentId} を使ってください。`,
 			);
 		const meta =
 			command.op === "list" || command.key === undefined
@@ -7438,7 +7549,7 @@ export class TellService {
 		return {
 			message:
 				entries.length === 0
-					? `Session ${session.id} has no metadata.`
+					? `セッション ${session.id} にはメタデータがありません。`
 					: entries.map(([key, value]) => `${key}=${value}`).join("\n"),
 			data: {
 				session: session.id,
@@ -7459,7 +7570,7 @@ export class TellService {
 		const found = matchSession(sessions, id);
 		if (found === undefined)
 			throw new Error(
-				`there is no earlier session ${JSON.stringify(id)} in ${workspace.root}. Run 'devhub --tell session list --workspace ${workspace.id}'.`,
+				`${workspace.root} に以前のセッション ${JSON.stringify(id)} はありません。devhub --tell session list --workspace ${workspace.id} で確かめてください。`,
 			);
 		return found;
 	}
@@ -7479,18 +7590,18 @@ export class TellService {
 		// An Agent is refused before (`personActs`).
 		const store = this.ports.secrets;
 		if (store === undefined)
-			throw new Error("this DevHub has no secret store.");
+			throw new Error("この DevHub にはシークレットの保存先がありません。");
 		switch (command.verb) {
 			case "secrets-set": {
 				const value = command.value ?? "";
 				if (value === "")
 					throw new Error(
-						`nothing was piped in: devhub --tell secrets set ${command.name} < file`,
+						`何もパイプで渡されていません: devhub --tell secrets set ${command.name} < file のように渡してください`,
 					);
 				await store.set(command.name, value);
 				this.ports.secretsChanged?.(command.name);
 				return {
-					message: `Kept ${command.name} in the ${store.label} store (${String(value.length)} characters).`,
+					message: `${command.name} を ${store.label} に保存しました (${String(value.length)} 文字)。`,
 					data: { name: command.name, store: store.label },
 				};
 			}
@@ -7499,7 +7610,7 @@ export class TellService {
 				return {
 					message:
 						names.length === 0
-							? `No secrets in the ${store.label} store.`
+							? `${store.label} にシークレットはありません。`
 							: names.join("\n"),
 					data: { store: store.label, names },
 				};
@@ -7509,8 +7620,8 @@ export class TellService {
 				if (deleted) this.ports.secretsChanged?.(command.name);
 				return {
 					message: deleted
-						? `Deleted ${command.name} from the ${store.label} store.`
-						: `No ${command.name} in the ${store.label} store.`,
+						? `${command.name} を ${store.label} から消しました。`
+						: `${store.label} に ${command.name} はありません。`,
 					data: { name: command.name, deleted },
 				};
 			}
@@ -7527,13 +7638,13 @@ export class TellService {
 		// An Agent is refused before (`personActs`).
 		const extensions = this.ports.extensions;
 		if (extensions === undefined)
-			throw new Error("this DevHub has no extensions.");
+			throw new Error("この DevHub には拡張機能がありません。");
 		if (command.verb === "extensions-forget") {
 			const forgotten = extensions.forget(command.repository);
 			return {
 				message: forgotten
-					? `${command.repository} is forgotten: its approval and pinned bytes are gone, and the next install asks again.`
-					: `The lock holds no ${command.repository}.`,
+					? `${command.repository} を忘れました。承認と固定した中身を消したので、次のインストールでまた確認します。`
+					: `ロックに ${command.repository} はありません。`,
 				data: { repository: command.repository, forgotten },
 			};
 		}
@@ -7541,7 +7652,7 @@ export class TellService {
 		return {
 			message:
 				rows.length === 0
-					? "No extensions."
+					? "拡張機能はありません。"
 					: rows
 							.map((row) =>
 								[
@@ -7554,7 +7665,7 @@ export class TellService {
 										: `${row.available} available`,
 									row.updateError === undefined
 										? undefined
-										: `update check failed: ${row.updateError}`,
+										: `更新の確認に失敗: ${row.updateError}`,
 									...row.problems,
 								]
 									.filter((part) => part !== undefined)
@@ -7582,22 +7693,22 @@ export class TellService {
 		const known = this.ports.commands().find((command) => command.id === id);
 		if (!known)
 			throw new Error(
-				`there is no command ${JSON.stringify(id)}. Run 'devhub --tell command list'.`,
+				`コマンド ${JSON.stringify(id)} はありません。devhub --tell command list で確かめてください。`,
 			);
 		const instead = ASKS_IN_THE_WINDOW[id];
 		if (instead !== undefined)
 			throw new Error(
-				`${known.category}: ${known.label} puts a picker or a question up in DevHub's window, which a command line does not do. ${instead}`,
+				`${known.category}: ${known.label} は DevHub のウィンドウで選択や質問を出すもので、コマンドラインからはしません。${instead}`,
 			);
 		if (!FOCUS_FREE_COMMANDS.has(id))
 			throw new Error(
-				`${known.category}: ${known.label} changes what DevHub's window shows or where its keyboard is, and a command line never does: the person is doing something else. 'focus <agent|workspace>' is the one command that goes somewhere; 'run' takes only ${[...FOCUS_FREE_COMMANDS].join(", ")}.`,
+				`${known.category}: ${known.label} は DevHub のウィンドウの表示やキーボードの位置を変えるもので、マスターがほかのことをしている間にコマンドラインからは変えません。移動するコマンドは focus <agent|workspace> だけで、run で使えるのは ${[...FOCUS_FREE_COMMANDS].join(", ")} だけです。`,
 			);
 		const ran = this.ports.runCommand(id);
 		return {
 			message: ran
-				? `Ran ${known.category}: ${known.label}.`
-				: `${known.category}: ${known.label} has nothing to do right now.`,
+				? `${known.category}: ${known.label} を実行しました。`
+				: `${known.category}: ${known.label} はいますることがありません。`,
 			data: { command: id, ran },
 		};
 	}
@@ -7608,31 +7719,67 @@ export class TellService {
 	 * An escalation's `--link`s, each `devhub:` one checked against what is
 	 * open and written canonically (an http(s) one is the model's to check),
 	 * and the `devhub:` links its Markdown body makes, checked the same way.
+	 * A link that is not a `devhub:` link's shape is refused (how it is
+	 * written); one that leads nowhere now is never a refusal of the whole
+	 * report: a `--link` is left out, a link in the body left as written,
+	 * and each is said (`dropped`, in words) to the caller and the screener.
 	 */
 	private async checkedLinks(
 		links: readonly string[],
 		markdown: string,
-	): Promise<readonly string[]> {
+	): Promise<{
+		readonly links: readonly string[];
+		readonly dropped: readonly string[];
+	}> {
 		const checked: string[] = [];
-		for (const link of links)
-			checked.push(isDevhubLink(link) ? await this.checkedLink(link) : link);
-		for (const link of devhubLinksIn(markdown)) await this.checkedLink(link);
-		return checked;
+		const dropped: string[] = [];
+		for (const link of links) {
+			if (!isDevhubLink(link)) {
+				checked.push(link);
+				continue;
+			}
+			const target = await this.checkedLink(link);
+			if (target.ok) checked.push(target.link);
+			else
+				dropped.push(
+					`--link ${link} は行き先がない (${target.why}) ので、リンクから外しました。`,
+				);
+		}
+		for (const link of devhubLinksIn(markdown)) {
+			const target = await this.checkedLink(link);
+			if (!target.ok)
+				dropped.push(
+					`本文のリンク ${link} は行き先がありません (${target.why})。`,
+				);
+		}
+		return { links: checked, dropped };
 	}
 
-	/** A `devhub:` link to something open, canonically; refused otherwise. */
-	private async checkedLink(text: string): Promise<string> {
+	/**
+	 * A `devhub:` link to something open, canonically; refused when it is
+	 * not a link's shape, and said (`ok: false`) when it leads nowhere now.
+	 */
+	private async checkedLink(
+		text: string,
+	): Promise<
+		| { readonly ok: true; readonly link: string }
+		| { readonly ok: false; readonly why: string }
+	> {
 		const parsed = parseDevhubLink(text);
 		if (!parsed.ok)
 			throw new Error(
-				`${JSON.stringify(text)} is not a valid devhub: link: ${parsed.problem} A devhub: link is one of:\n${DEVHUB_LINK_FORMS.map((form) => `  ${form}`).join("\n")}\n'devhub --tell link ...' makes one.`,
+				`${JSON.stringify(text)} は正しい devhub: リンクではありません: ${parsed.problem} devhub: リンクは次のどれかです:\n${DEVHUB_LINK_FORMS.map((form) => `  ${form}`).join("\n")}\ndevhub --tell link ... で作れます。`,
 			);
 		try {
-			return formatDevhubLink(await this.linkTarget(parsed.link));
+			return {
+				ok: true,
+				link: formatDevhubLink(await this.linkTarget(parsed.link)),
+			};
 		} catch (error: unknown) {
-			throw new Error(
-				`${text} leads nowhere: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			return {
+				ok: false,
+				why: error instanceof Error ? error.message : String(error),
+			};
 		}
 	}
 
@@ -7656,7 +7803,7 @@ export class TellService {
 				const agentId = await this.ports.sessionAgent?.(link.session);
 				if (agentId === undefined)
 					throw new Error(
-						`no agent is running the session ${JSON.stringify(link.session)}. A devhub:session link shows the agent that runs it; 'devhub --tell agent list' lists them.`,
+						`セッション ${JSON.stringify(link.session)} を動かしているエージェントはいません。devhub:session リンクはそれを動かすエージェントを表示します。エージェントは devhub --tell agent list で見てください。`,
 					);
 				return link;
 			}
@@ -7678,14 +7825,14 @@ export class TellService {
 				);
 				if (owner === undefined)
 					throw new Error(
-						`no open workspace holds ${link.path}. A devhub:file link opens in the workspace whose folder holds it: ${all.map((workspace) => workspace.root).join(", ") || "none is open"}.`,
+						`${link.path} を含む開いているワークスペースはありません。devhub:file リンクは、それを含むフォルダのワークスペースで開きます: ${all.map((workspace) => workspace.root).join(", ") || "開いているものなし"}。`,
 					);
 				const kind = await this.ports.fileKind?.(owner.machine, link.path);
 				if (kind === "absent")
-					throw new Error(`there is no file ${link.path}.`);
+					throw new Error(`ファイル ${link.path} はありません。`);
 				if (kind === "directory")
 					throw new Error(
-						`${link.path} is a folder; a devhub:file link names a file (a folder's workspace is devhub:workspace/<w>).`,
+						`${link.path} はフォルダです。devhub:file リンクにはファイルを渡してください (フォルダのワークスペースは devhub:workspace/<w>)。`,
 					);
 				return link;
 			}
@@ -7727,7 +7874,7 @@ export class TellService {
 		if (target === "orchestrator") {
 			await this.ports.orchestrator.focus();
 			return {
-				message: "Showing the Orchestrator screen.",
+				message: "Orchestrator の画面を表示しました。",
 				data: { orchestrator: true },
 			};
 		}
@@ -7740,14 +7887,14 @@ export class TellService {
 		if (agent) {
 			await this.ports.focusAgent(agent.id);
 			return {
-				message: `Selected ${agent.name}.`,
+				message: `${agent.name} を選択しました。`,
 				data: { agentId: agent.id },
 			};
 		}
 		const workspace = this.workspace(target);
 		await this.ports.focusWorkspace(workspace.id);
 		return {
-			message: `Selected ${workspace.scratch ? "Scratch" : workspace.name}.`,
+			message: `${workspace.scratch ? "Scratch" : workspace.name} を選択しました。`,
 			data: { workspaceId: workspace.id },
 		};
 	}
@@ -7781,7 +7928,7 @@ export function devhubLinksIn(markdown: string): readonly string[] {
  * once.
  */
 export function memberProfileProblem(
-	profile: Pick<TellProfile, "kind" | "bare" | "presentations" | "limited">,
+	profile: Pick<TellProfile, "kind" | "bare" | "presentation" | "limited">,
 	now: number,
 ):
 	| { readonly kind: "bare" | "no_gui" | "limited"; readonly words: string }
@@ -7790,23 +7937,23 @@ export function memberProfileProblem(
 		return {
 			kind: "bare",
 			words:
-				"it is bare (no tools, so no devhub CLI: a member on it could never report)",
+				"bare です (ツールがなく devhub CLI も使えないので、メンバーが報告できません)",
 		};
-	if (!profile.presentations.includes("gui"))
+	if (profile.presentation !== "gui")
 		return {
 			kind: "no_gui",
-			words: `it runs a ${profile.kind} CLI, which has no GUI (the orchestrator's side starts GUI agents only)`,
+			words: `GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません。リーダーの側から始めるのは GUI エージェントだけです)`,
 		};
 	if (profile.limited !== undefined)
 		return {
 			kind: "limited",
-			words: `it is at its limit: ${profile.limited.why}${profile.limited.until === undefined ? "" : ` until ${clockAt(profile.limited.until, now)}`}`,
+			words: `上限です: ${profile.limited.why}${profile.limited.until === undefined ? "" : ` (${clockAt(profile.limited.until, now)} まで)`}`,
 		};
 	return undefined;
 }
 
 /**
- * One profile as `profile list` shows it: its line (id, name, kind, modes,
+ * One profile as `profile list` shows it: its line (id, name, kind, GUI or TUI,
  * model, purposes, bare, hidden, whether it can start here), then what its
  * plan has left and why it cannot start now, whether a member may run on
  * it (`member`, when known), then its description.
@@ -7823,7 +7970,7 @@ function profileRowText(
 			row.id,
 			row.name,
 			row.kind,
-			`${row.presentations.map((one) => `--${one}`).join(" ")} (window default: ${row.presentation.toUpperCase()})`,
+			row.presentation.toUpperCase(),
 			...(row.model === undefined ? [] : [`model ${row.model}`]),
 			...(row.purposes === undefined
 				? []
@@ -7838,7 +7985,7 @@ function profileRowText(
 							: `unavailable: ${row.unavailable}`,
 					]),
 		].join("  ") +
-		`\n  ${leftWords(row.left, now)}${row.limited === undefined ? "" : `; not usable now: ${row.limited.why}${row.limited.until === undefined ? "" : ` until ${clockAt(row.limited.until, now)}`}`}` +
+		`\n  ${leftWords(row.left, now)}${row.limited === undefined ? "" : `。いまは使えません: ${row.limited.why}${row.limited.until === undefined ? "" : ` (${clockAt(row.limited.until, now)} まで)`}`}` +
 		(row.member === undefined
 			? ""
 			: `\n  ${row.member === null ? "member: yes" : `member: no — ${row.member}`}`) +
@@ -7849,16 +7996,16 @@ function profileRowText(
 function leftWords(left: TellProfile["left"], now: number): string {
 	switch (left?.kind) {
 		case undefined:
-			return "left: not known";
+			return "left: 不明";
 		case "none":
-			return "left: no plan limits";
+			return "left: プランの上限なし";
 		case "windows":
 			return left.windows.length === 0
-				? "left: not known"
+				? "left: 不明"
 				: `left: ${left.windows
 						.map(
 							(one) =>
-								`${one.window} ${one.percent === null ? "?" : `${String(Math.round(one.percent))}%`}${one.resetsAt === null ? "" : ` (resets ${clockAt(one.resetsAt, now)})`}`,
+								`${one.window} ${one.percent === null ? "?" : `${String(Math.round(one.percent))}%`}${one.resetsAt === null ? "" : ` (${clockAt(one.resetsAt, now)} にリセット)`}`,
 						)
 						.join(", ")}`;
 	}
@@ -7931,7 +8078,7 @@ function matchSession(
 				);
 	if (new Set(matches.map(({ session }) => session.id)).size > 1)
 		throw new Error(
-			`${JSON.stringify(id)} is the start of more than one session's id: ${matches.map(({ session }) => session.id).join(", ")}.`,
+			`${JSON.stringify(id)} で始まるセッションの id が複数あります: ${matches.map(({ session }) => session.id).join(", ")}。もっと長く指定してください。`,
 		);
 	return matches[0];
 }
@@ -7960,16 +8107,16 @@ function sessionLine(
 		profile,
 		session.updatedAt === undefined
 			? "-"
-			: `${span(now - session.updatedAt)} ago`,
+			: `${span(now - session.updatedAt)} 前`,
 		JSON.stringify(clip(session.title).slice(0, 80)),
 		session.agentName === undefined ? undefined : `(${session.agentName})`,
 		worktree !== undefined
-			? `worktree ${worktree.root}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : ", gone: made again on resume"}`
+			? `worktree ${worktree.root}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : "、なし: 再開で作り直します"}`
 			: session.branch === undefined
 				? undefined
 				: `branch ${session.branch}`,
 		place.folder === undefined
-			? "folder unknown: resume with --workspace <path>"
+			? "フォルダ不明: --workspace <path> を付けて再開してください"
 			: elsewhere && worktree === undefined
 				? `in ${place.folder}`
 				: undefined,
@@ -7980,7 +8127,7 @@ function sessionLine(
 				: `open as ${place.open}`,
 		session.liveAgentId === undefined
 			? undefined
-			: `running in agent ${session.liveAgentId}`,
+			: `エージェント ${session.liveAgentId} で動作中`,
 		session.managed === true ? "managed" : undefined,
 		metaWords(session.meta ?? {}),
 	]
@@ -8006,16 +8153,16 @@ function newsLine(news: {
 }): string {
 	const why = [
 		news.reasons.includes("output")
-			? `${String(news.unread)} new entr${news.unread === 1 ? "y" : "ies"}, turn over`
+			? `新しい項目 ${String(news.unread)} 件、番が終了`
 			: undefined,
 		...news.requests.map((request) =>
 			request.answerable
-				? `question ${request.id}`
-				: `${request.kind === "tool" || request.kind === "command" || request.kind === "file-change" ? "permission prompt" : request.kind} ${request.id} (answer in DevHub: tell the person)`,
+				? `質問 ${request.id}`
+				: `${request.kind === "tool" || request.kind === "command" || request.kind === "file-change" ? "許可の確認" : request.kind} ${request.id} (DevHub で答えるものです。マスターに伝えてください)`,
 		),
-		news.failure === null ? undefined : `failed: ${news.failure}`,
+		news.failure === null ? undefined : `失敗: ${news.failure}`,
 	].filter((part) => part !== undefined);
-	return `${news.name} (${news.agentId}) is ${news.status}: ${why.join("; ")}; cursor ${news.cursor ?? "-"}. Read: devhub --tell agent read ${news.agentId} ${news.since === null ? "--last 20" : `--since ${news.since}`}`;
+	return `${news.name} (${news.agentId}) は ${news.status}: ${why.join("; ")}。cursor ${news.cursor ?? "-"}。読むには: devhub --tell agent read ${news.agentId} ${news.since === null ? "--last 20" : `--since ${news.since}`}`;
 }
 
 /** `agent show`, as lines of text. */
@@ -8072,7 +8219,7 @@ export function trackerNote(issue: string, codeRepositoryUrl: string): string {
 	const tracker = itemRepository(issue)!;
 	const number = /\/(?:issues|pull)\/(\d+)/u.exec(issue)?.[1] ?? "";
 	const code = repositoryOf(codeRepositoryUrl) ?? codeRepositoryUrl;
-	return `The Issue ${issue} is in the tracker repository ${tracker}; the code changes and the pull request go in the code repository ${code} (this worktree). Reference the Issue in the pull request by its full reference, ${tracker}#${number} (or its URL), not #${number}. The branch names it in full too (${tracker}#${number}): that is how DevHub reads whose Issue this worktree is for, so keep it in the branch's name if you rename the branch — a bare ${number} would read as ${code}#${number}.`;
+	return `Issue ${issue} はトラッカーのリポジトリ ${tracker} にあります。コードの変更と pull request はコードのリポジトリ ${code} (この worktree) に置いてください。pull request では Issue を #${number} ではなく ${tracker}#${number} (または URL) と完全な形で参照してください。ブランチ名も完全な形 (${tracker}#${number}) で Issue を指します。DevHub はそれでこの worktree の Issue を読むので、ブランチ名を変えるときも残してください (${number} だけだと ${code}#${number} と読まれます)。`;
 }
 
 /**
@@ -8093,7 +8240,7 @@ function trackerBranchProblem(
 	if (branchNamesIssue(branch, item, code)) return;
 	const mark = branchIssueMark(item);
 	missing.push(
-		`--branch ${branch} does not name ${mark}: a branch in ${code.owner}/${code.repository} for an Issue of another repository names it in full, so DevHub can read whose Issue the worktree is for (a bare number is ${code.owner}/${code.repository}'s own). Put ${mark} in it, e.g. --branch feature/${mark}-<a-few-words>`,
+		`--branch ${branch} に ${mark} が入っていません。別のリポジトリの Issue のための ${code.owner}/${code.repository} のブランチは、DevHub が worktree の Issue を読めるよう完全な形で指します (番号だけだと ${code.owner}/${code.repository} 自身の Issue です)。${mark} を入れてください。例: --branch feature/${mark}-<短い説明>`,
 	);
 }
 
@@ -8115,13 +8262,13 @@ type NotMain =
 
 /** `NotMain`, as `agent new` refuses it. */
 const NOT_MAIN_CHECKOUT: Readonly<Record<NotMain, string>> = {
-	"no-repository": "git says it is no repository",
-	worktree: "it is a linked worktree itself",
-	subfolder: "it is a folder inside a checkout, not its top",
-	bare: "it is a bare repository",
-	"no-origin": "its repository has no origin remote",
-	scratch: "it is the Scratch",
-	orchestrator: "it is the orchestrator's Workspace",
+	"no-repository": "git によればリポジトリではありません",
+	worktree: "それ自体が worktree です",
+	subfolder: "チェックアウトの最上位ではなく、中のフォルダです",
+	bare: "bare リポジトリです",
+	"no-origin": "リポジトリに origin のリモートがありません",
+	scratch: "Scratch です",
+	orchestrator: "リーダーのワークスペースです",
 };
 
 /** A Workspace as `workspace list --json` and `workspace show --json` give it: one schema. */
@@ -8140,7 +8287,7 @@ function conversationsText(conversations: {
 }): string {
 	const { unresolved, uncounted } = conversations;
 	const count = uncounted > 0 ? `${String(unresolved)}+` : String(unresolved);
-	return `${count} unresolved conversation${unresolved === 1 && uncounted === 0 ? "" : "s"}`;
+	return `未解決の会話 ${count} 件`;
 }
 
 /** The row's GitHub facts, short, for the `workspace list` list. */
@@ -8153,7 +8300,7 @@ function reviewFacts(
 		review.issue !== null
 			? `Issue #${String(review.issue.number)} ${review.issue.state}`
 			: review.pendingIssue !== null
-				? `Issue #${String(review.pendingIssue)} (asking GitHub)`
+				? `Issue #${String(review.pendingIssue)} (GitHub に問い合わせ中)`
 				: workspace.issue,
 		pr === null
 			? undefined
@@ -8194,7 +8341,7 @@ function issueActionChoices(actions: readonly TellIssueAction[]): string {
 		...actions.map(
 			(one) => `${one.id} (${one.label}: ${promptSummary(one.template)})`,
 		),
-		`${NO_ACTION} (start the agent and tell it nothing)`,
+		`${NO_ACTION} (エージェントを始めて何も伝えない)`,
 	].join("; ");
 }
 
@@ -8224,27 +8371,29 @@ const FOCUS_FREE_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
-	add_workspace: "Use 'workspace open <path>'.",
+	add_workspace: "workspace open <path> を使ってください。",
 	add_agent:
-		"Use 'agent new [--profile <p>] [--gui|--tui]' ('profile list' lists them).",
+		"agent new --workspace <w> --profile <p> --managed|--unmanaged を使ってください (プロファイルは profile list)。",
 	open_issue_picker:
-		"Use 'issue assign <url>' ('issue actions' lists the actions).",
-	open_tab_picker: "Use 'focus <agent|workspace>'.",
-	send_agent_action: "Use 'agent send <a> <text>'.",
+		"issue assign <url> を使ってください (アクションは issue actions)。",
+	open_tab_picker: "focus <agent|workspace> を使ってください。",
+	send_agent_action: "agent send <a> <text> を使ってください。",
 	rename_selection:
-		"Use 'agent rename <a> <name>' for an agent, or 'pane tab rename <name>' for the tab on screen.",
+		"エージェントなら agent rename <a> <name>、画面のタブなら pane tab rename <name> を使ってください。",
 	close_selection:
-		"Use 'agent stop <a>' for an agent, or 'pane close <pane>' for a pane of your terminal.",
-	close_workspace: "Close a workspace in DevHub.",
-	restart_agent: "Use 'agent restart <a>'.",
-	open_recently_closed: "Use 'run reopen_closed' for the newest one.",
-	attach_container: "Choose the container in DevHub.",
-	detach_container: "Detach the container in DevHub.",
-	reopen_in_container: "Reopen the workspace in its dev container in DevHub.",
-	open_container_terminal: "Open the container's terminal in DevHub.",
-	preview_color_theme: "Choose a theme in DevHub.",
-	show_chord_help: "Run 'command list' for the list.",
-	open_command_line: "Run 'command list' and 'run <command-id>'.",
+		"エージェントなら agent stop <a>、自分のターミナルのペインなら pane close <pane> を使ってください。",
+	close_workspace: "ワークスペースは DevHub で閉じてください。",
+	restart_agent: "agent restart <a> を使ってください。",
+	open_recently_closed: "最新のものなら run reopen_closed を使ってください。",
+	attach_container: "コンテナは DevHub で選んでください。",
+	detach_container: "コンテナは DevHub で切り離してください。",
+	reopen_in_container: "dev container での開き直しは DevHub でしてください。",
+	open_container_terminal: "コンテナのターミナルは DevHub で開いてください。",
+	preview_color_theme: "テーマは DevHub で選んでください。",
+	show_chord_help: "一覧は command list で見てください。",
+	open_command_line: "command list と run <command-id> を使ってください。",
+	import_browser_cookies:
+		"Cookie の取り込みは本人が DevHub で行うもので、エージェントからはできません。",
 };
 
 /**
@@ -8260,11 +8409,11 @@ function modelLine(
 	profile: string | null,
 ): string {
 	if (model === null)
-		return `the CLI's own (its arguments name none; the profile's now: ${String(profile)})`;
+		return `CLI 自身の既定 (引数で指定なし。いまのプロファイルの値: ${String(profile)})`;
 	if (chosen === model)
-		return `${model}, chosen at its start (--model) over the profile's ${profile ?? "none"}`;
-	if (model === profile) return `${model} (the profile's)`;
-	return `${model}, as its start named it: the profile's then, DevHub's default ([agents] in settings.toml) or the session it resumes (the profile names ${profile ?? "none"} now; no --model was given)`;
+		return `${model} (開始時に --model で、プロファイルの ${profile ?? "なし"} に代えて選んだもの)`;
+	if (model === profile) return `${model} (プロファイルのもの)`;
+	return `${model} (開始時の指定: 当時のプロファイル、DevHub の既定 (settings.toml の [agents]) か再開したセッションのもの。いまのプロファイルは ${profile ?? "なし"}、--model の指定なし)`;
 }
 
 function statusLines(state: TellAgentStatus, now: number): string[] {
@@ -8281,9 +8430,7 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 			: [
 					`model     ${modelLine(state.model, state.chosenModel, state.profileModel)}`,
 				]),
-		...(state.managed
-			? ["managed   yes: under the orchestrator's management"]
-			: []),
+		...(state.managed ? ["managed   yes: Orchestrator の管理下"] : []),
 		...(state.invariant === null
 			? []
 			: [
@@ -8294,7 +8441,7 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 		...(Object.keys(state.meta).length === 0
 			? []
 			: [`meta      ${metaWords(state.meta) ?? ""}`]),
-		`activity  ${state.activity ?? "-"}${state.lastActivityAt === null ? "" : ` (last change ${span(now - Date.parse(state.lastActivityAt))} ago)`}`,
+		`activity  ${state.activity ?? "-"}${state.lastActivityAt === null ? "" : ` (最後の変化は ${span(now - Date.parse(state.lastActivityAt))} 前)`}`,
 		...(state.requests === null
 			? []
 			: [
@@ -8304,8 +8451,8 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 							: state.requests.open
 									.map((request) =>
 										request.answerable
-											? `question ${request.id}`
-											: `${request.kind} ${request.id} (answer in DevHub)`,
+											? `質問 ${request.id}`
+											: `${request.kind} ${request.id} (DevHub で答えるもの)`,
 									)
 									.join(", ")
 					}`,
@@ -8313,7 +8460,7 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 		...(state.unread === null
 			? []
 			: [
-					`unread    ${String(state.unread.entries)} entr${state.unread.entries === 1 ? "y" : "ies"} you have not read; cursor ${state.unread.cursor ?? "-"}${state.unread.since === null ? "" : `, --since ${state.unread.since}`}`,
+					`unread    まだ読んでいない項目 ${String(state.unread.entries)} 件。cursor ${state.unread.cursor ?? "-"}${state.unread.since === null ? "" : `, --since ${state.unread.since}`}`,
 				]),
 		...(state.context === null
 			? []
@@ -8323,7 +8470,7 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 		...(cache === null
 			? []
 			: [
-					`cache     ${cache.cold === null ? "no cached prefix" : cache.cold ? "cold" : `warm until ${cache.expiresAt ?? "-"}`} (TTL ${String(cache.ttlSeconds)}s)${cache.hitRatio === null ? "" : `, hit ${String(Math.round(cache.hitRatio * 100))}%`}, ${String(cache.misses)} miss(es)${cache.autoCompactAt === null ? "" : `, compacted at ${cache.autoCompactAt}`}`,
+					`cache     ${cache.cold === null ? "キャッシュした前置きなし" : cache.cold ? "cold" : `${cache.expiresAt ?? "-"} まで warm`} (TTL ${String(cache.ttlSeconds)}s)${cache.hitRatio === null ? "" : `、ヒット ${String(Math.round(cache.hitRatio * 100))}%`}、ミス ${String(cache.misses)} 回${cache.autoCompactAt === null ? "" : `、${cache.autoCompactAt} に圧縮`}`,
 				]),
 		...(state.failure === null ? [] : [`failure   ${state.failure}`]),
 		...(state.task === null
@@ -8363,7 +8510,7 @@ export function entryView(
 	if (short === whole)
 		return { text: whole, json: whole, truncated: false, length };
 	return {
-		text: `${short} (truncated, ${length.toLocaleString("en-US")} chars; devhub --tell agent read ${agentId} --entry ${entry.id})`,
+		text: `${short} (省略。全 ${length.toLocaleString("en-US")} 文字: devhub --tell agent read ${agentId} --entry ${entry.id})`,
 		json: short,
 		truncated: true,
 		length,
@@ -8451,11 +8598,11 @@ function entryText(entry: TranscriptEntry, whole: boolean): string | undefined {
 function requestKind(request: PendingRequest): string {
 	switch (request.subject.kind) {
 		case "question":
-			return "a question";
+			return "質問";
 		case "elicitation":
-			return `an MCP server's request (${request.subject.server})`;
+			return `MCP サーバーの依頼 (${request.subject.server})`;
 		default:
-			return "a permission prompt";
+			return "許可の確認";
 	}
 }
 
@@ -8496,8 +8643,8 @@ export function requestView(request: PendingRequest): {
 			answerable: false,
 			text:
 				subject.kind === "elicitation"
-					? `${request.id}  ${requestKind(request)}: ${clip(what)}\n  (answer in DevHub)`
-					: `${request.id}  ${requestKind(request)}: ${clip(what)}\n  choices: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join("  ")}\n  (the person's: once they answer its escalation, the leader passes it on with --option <n>)`,
+					? `${request.id}  ${requestKind(request)}: ${clip(what)}\n  (DevHub で答えるもの)`
+					: `${request.id}  ${requestKind(request)}: ${clip(what)}\n  choices: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join("  ")}\n  (マスターが答えるもの: そのエスカレーションに答えがあれば、リーダーが --option <n> で渡します)`,
 		};
 	}
 	const questions = subject.questions.map((question, index) => ({
@@ -8519,9 +8666,9 @@ export function requestView(request: PendingRequest): {
 		answerable: true,
 		questions,
 		text: [
-			`${request.id}  question${questions.length > 1 ? `s (${String(questions.length)}, answer every one)` : ""}`,
+			`${request.id}  質問${questions.length > 1 ? ` (${String(questions.length)} 件、すべてに答えてください)` : ""}`,
 			...questions.flatMap((question) => [
-				`  --q ${String(question.index)}  ${question.header}: ${question.text}  [${question.multiSelect ? "multiSelect: several --option" : "one answer"}${question.allowsOther ? ", or --text" : ""}]`,
+				`  --q ${String(question.index)}  ${question.header}: ${question.text}  [${question.multiSelect ? "multiSelect: --option を複数" : "答えは 1 つ"}${question.allowsOther ? "、または --text" : ""}]`,
 				...question.options.map(
 					(option) =>
 						`    ${String(option.n)}. ${option.label}${option.description ? ` — ${option.description}` : ""}`,
@@ -8554,7 +8701,9 @@ export function questionAnswer(
 	const notes: Record<string, string> = {};
 	const total = questions.reduce((sum, each) => sum + each.options.length, 0);
 	if (options.some((n) => n < 1 || n > total))
-		throw new Error(`there are ${String(total)} options to choose from.`);
+		throw new Error(
+			`選べる選択肢は ${String(total)} 個です。その範囲の番号を --option に渡してください。`,
+		);
 	let offset = 0;
 	for (const question of questions) {
 		const chosen = options
@@ -8564,15 +8713,15 @@ export function questionAnswer(
 		const written = questions.length === 1 ? text : undefined;
 		if (written !== undefined && !question.allowsOther && chosen.length === 0)
 			throw new Error(
-				`"${question.header}" takes one of its options, not words of its own.`,
+				`"${question.header}" は選択肢から選ぶもので、自由な文は使えません。--option <n> で選んでください。`,
 			);
 		const given = [...chosen, ...(written === undefined ? [] : [written])];
 		if (given.length === 0)
 			throw new Error(
-				`"${question.header}" has no answer; choose with --option <n>.`,
+				`"${question.header}" に答えがありません。--option <n> で選んでください。`,
 			);
 		if (!question.multiSelect && given.length > 1)
-			throw new Error(`"${question.header}" takes one answer.`);
+			throw new Error(`"${question.header}" の答えは 1 つです。`);
 		values[question.id] = question.multiSelect ? given : given[0]!;
 		if (note !== undefined) notes[question.id] = note;
 	}
@@ -8602,14 +8751,16 @@ export function questionAnswerByPart(
 		);
 		if (byHeader >= 0) return byHeader;
 		throw new Error(
-			`--q ${given} is none of this request's questions: ${questions.map((_, index) => name(index)).join(", ")}.`,
+			`--q ${given} はこの依頼の質問ではありません。質問は ${questions.map((_, index) => name(index)).join(", ")} です。`,
 		);
 	};
 	const answered = new Map<number, AnswerPart>();
 	for (const part of parts) {
 		const index = find(part.question);
 		if (answered.has(index))
-			throw new Error(`${name(index)} is answered twice.`);
+			throw new Error(
+				`${name(index)} に 2 回答えています。1 回にしてください。`,
+			);
 		answered.set(index, part);
 	}
 	const missing = questions
@@ -8617,7 +8768,7 @@ export function questionAnswerByPart(
 		.filter((index) => !answered.has(index));
 	if (missing.length > 0)
 		throw new Error(
-			`every question must be answered; ${missing.map(name).join(", ")} ${missing.length === 1 ? "has" : "have"} no --q. See 'agent requests'.`,
+			`すべての質問に答えてください。${missing.map(name).join(", ")} に --q がありません。agent requests で確かめてください。`,
 		);
 	const values: Record<string, string | readonly string[]> = {};
 	const notes: Record<string, string> = {};
@@ -8626,11 +8777,11 @@ export function questionAnswerByPart(
 		const bad = part.options.find((n) => n > question.options.length);
 		if (bad !== undefined)
 			throw new Error(
-				`${name(index)} has ${String(question.options.length)} options; there is no ${String(bad)}.`,
+				`${name(index)} の選択肢は ${String(question.options.length)} 個で、${String(bad)} はありません。`,
 			);
 		if (part.text !== undefined && !question.allowsOther)
 			throw new Error(
-				`${name(index)} takes one of its options, not words of its own.`,
+				`${name(index)} は選択肢から選ぶもので、自由な文は使えません。`,
 			);
 		const given = [
 			...new Set(part.options.map((n) => question.options[n - 1]!.label)),
@@ -8638,7 +8789,7 @@ export function questionAnswerByPart(
 		];
 		if (!question.multiSelect && given.length > 1)
 			throw new Error(
-				`${name(index)} takes one answer: one --option, or --text.`,
+				`${name(index)} の答えは 1 つです: --option を 1 つか --text。`,
 			);
 		values[question.id] = question.multiSelect ? given : given[0]!;
 		if (note !== undefined) notes[question.id] = note;
@@ -8664,8 +8815,8 @@ export function answeredBy(
 				? caller.agentId
 				: caller === undefined || caller.paneless === true
 					? (caller?.label ?? OUTSIDE_LABEL)
-					: "a terminal outside any agent";
-	return `answered via devhub CLI by ${who}`;
+					: "エージェント外のターミナル";
+	return `devhub CLI で ${who} が回答`;
 }
 
 /** `orchestrator status`'s GitHub line: polling (in every mode), or idle and why. */
@@ -8676,13 +8827,13 @@ function modeLine(
 ): string {
 	switch (mode) {
 		case "full":
-			return "mode: full (each event at once, a leader turn of its own)";
+			return "mode: full (イベントごとにすぐ、それぞれリーダーの番で扱う)";
 		case "off":
-			return "mode: off (only your words and pinned tasks go; what still stands is said once on; GitHub still read; every launch starts off)";
+			return "mode: off (届くのはマスターの言葉とピン留めしたタスクだけ。いま成り立っていることは再開時に一度伝える。GitHub は読み続ける。起動時はいつも off)";
 		case "saving":
 			return auto === undefined
-				? "mode: saving (chosen): full with lower concurrency (at most 2 leader turns and 2 running tasks)"
-				: `mode: saving (automatic: ${auto.cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}%, saving_threshold ${String(auto.threshold)}%): full with lower concurrency (at most 2 leader turns and 2 running tasks); back to full when it resets`;
+				? "mode: saving (選択): 並列を抑えた full (リーダーの番は最大 2、実行中のタスクは最大 2)"
+				: `mode: saving (自動: ${auto.cli} ${auto.window} が ${String(Math.round(auto.usedPercent))}%、saving_threshold ${String(auto.threshold)}%): 並列を抑えた full (リーダーの番は最大 2、実行中のタスクは最大 2)。リセットされると full に戻る`;
 	}
 }
 
@@ -8703,21 +8854,21 @@ function githubPollingLine(board: OrchestratorBoardWire): string {
 	const why =
 		state === "idle"
 			? board.orchestratorAgentId === undefined
-				? " (no orchestrator)"
-				: " (not followed yet)"
+				? " (リーダーなし)"
+				: " (まだ追っていない)"
 			: "";
 	return [
 		`GitHub polling: ${state}${why}`,
 		...(assigned !== undefined
 			? [
 					boards.length === 0
-						? "none assigned to me: no Project registered (the cards the tasks link are read all the same)"
-						: `${String(assigned)} open items assigned to me on the Projects`,
+						? "自分への割り当てなし: Project の登録なし (タスクがリンクするカードは読みます)"
+						: `Projects で自分に割り当てられた開いている項目 ${String(assigned)} 件`,
 				]
 			: state === "idle"
 				? []
 				: [
-						`the population is not known yet${reading === undefined ? "" : `: ${reading}`}`,
+						`対象はまだ分かっていません${reading === undefined ? "" : `: ${reading}`}`,
 					]),
 		...(boards.length === 0
 			? []
@@ -8758,7 +8909,7 @@ function githubPollingLine(board: OrchestratorBoardWire): string {
 						),
 						...(api.rates.length === 0 && limited !== undefined
 							? [
-									`${name} rate limit: none to claim: ${limitedWords(limited, iso)}`,
+									`${name} rate limit: 使える枠なし: ${limitedWords(limited, iso)}`,
 								]
 							: []),
 					];
@@ -8852,9 +9003,9 @@ function subjectJson(
 function itemLines(item: StatusItem): string[] {
 	const pull = item.pull;
 	return [
-		`${item.ref}${item.title === undefined ? "" : `「${item.title}」`}  ${item.state}, ${item.assigned ? "assigned to me" : "not assigned to me"}, ${item.inPopulation ? "in the population" : "outside the population"}${item.url === undefined ? "" : `  ${item.url}`}`,
+		`${item.ref}${item.title === undefined ? "" : `「${item.title}」`}  ${item.state}, ${item.assigned ? "自分に割り当て" : "自分に割り当てなし"}, ${item.inPopulation ? "対象内" : "対象外"}${item.url === undefined ? "" : `  ${item.url}`}`,
 		`  lanes      ${item.projects.length === 0 ? "-" : item.projects.map((one) => `${one.project} ${one.lane ?? "(none)"}`).join(", ")}`,
-		`  pull req.  ${pull === undefined ? "none" : `#${String(pull.number)} ${pull.state}, review ${pull.review ?? "not read yet"}, unresolved ${pull.unresolved === undefined ? "not read yet" : String(pull.unresolved)}, checks ${pull.checks ?? "not read yet"}`}`,
+		`  pull req.  ${pull === undefined ? "none" : `#${String(pull.number)} ${pull.state}, review ${pull.review ?? "未読"}, unresolved ${pull.unresolved === undefined ? "未読" : String(pull.unresolved)}, checks ${pull.checks ?? "未読"}`}`,
 	];
 }
 
@@ -8867,7 +9018,7 @@ function subjectText(
 	const needs =
 		found.needsAction === undefined
 			? "needs action: no"
-			: `needs action: ${found.needsAction.clause} (for ${span(now - found.needsAction.since)})`;
+			: `needs action: ${found.needsAction.clause} (${span(now - found.needsAction.since)} 前から)`;
 	const agentLine = (agent: (typeof found & { subject: "agent" })["agent"]) =>
 		`${agent.name} (${agent.id}) ws=${agent.ws} ${agent.status}${agent.managed ? ", managed" : ""}${agent.needsAction === undefined ? "" : `, needs action: ${agent.needsAction}`}`;
 	const taskRef = (task: { id: number; title: string; state: string }) =>
@@ -8897,7 +9048,7 @@ function subjectText(
 				...itemLines(found.item),
 				needs,
 				found.tasks.length === 0
-					? "tasks: none links it"
+					? "tasks: リンクしているタスクなし"
 					: `tasks: ${found.tasks.map(taskRef).join(", ")}`,
 			].join("\n");
 		case "agent": {
@@ -8905,11 +9056,11 @@ function subjectText(
 			return [
 				agentLine(found.agent),
 				found.task === undefined
-					? "task: none (bind it to one: task bind T A)"
+					? "task: なし (task bind T A で付けてください)"
 					: `task: ${taskRef(found.task)}`,
 				...(found.agent.issue === undefined
 					? []
-					: [`started on ${found.agent.issue}`]),
+					: [`${found.agent.issue} で開始`]),
 				...(review === undefined
 					? []
 					: [
@@ -8945,7 +9096,7 @@ function checkLinkMeta(
 		)
 	)
 		throw new Error(
-			`${ISSUE_LINK_KEY}= names the item the agent was started on: the URL of an Issue or a pull request (https://github.com/OWNER/REPO/issues/N or …/pull/N), as 'issue assign' writes it; got ${JSON.stringify(value ?? "")}. Work with no Issue yet is a task with no link (task new; agent new --task).`,
+			`${ISSUE_LINK_KEY}= にはエージェントを始めた項目の URL を、issue assign が書くとおりに渡してください (https://github.com/OWNER/REPO/issues/N か …/pull/N)。${JSON.stringify(value ?? "")} は使えません。まだ Issue のない作業はリンクのないタスクにしてください (task new、agent new --task)。`,
 		);
 }
 
@@ -8972,15 +9123,18 @@ function taskLine(task: TaskWire): string {
 	].join(" ");
 }
 
+/** A task's agents, its primary marked (主担当), or that it has none. */
 function agentsLine(task: TaskWire): string {
-	return task.agents.length === 0
-		? "none"
-		: task.agents
-				.map(
-					(one) =>
-						`${one.name} (${one.agentId.slice(0, 8)}, ${one.live ? (one.status ?? "open") : one.resumable ? "stopped, resumable" : "stopped"})`,
-				)
-				.join(", ");
+	if (task.agents.length === 0) return "none";
+	const line = task.agents
+		.map(
+			(one) =>
+				`${one.agentId === task.primaryAgentId ? `${PRIMARY_MEMBER} ` : ""}${one.name} (${one.agentId.slice(0, 8)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
+		)
+		.join(", ");
+	return task.primaryAgentId === undefined
+		? `${line} — 主担当なし: task primary ${String(task.id)} <agent> で決めてください`
+		: line;
 }
 
 /** `M/D HH:MM`, in local time. */
@@ -9004,10 +9158,10 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 						? []
 						: [
 								task.workflow.done === "confirm"
-									? "task done: allowed here (the master's 完了 closes the task)"
+									? "task done: ここで使える (マスターの「完了」でタスクが閉じる)"
 									: task.workflow.done === "self"
-										? 'task done: allowed here, closing the task at once (done = "self": the master does not confirm it)'
-										: 'done = "auto": DevHub closes the task in this state by itself (task done here closes it at once too)',
+										? 'task done: ここで使え、すぐにタスクを閉じる (done = "self": マスターは確かめない)'
+										: 'done = "auto": この状態で DevHub がタスクを自分で閉じる (ここでの task done もすぐ閉じる)',
 							]),
 					...((task.workflow.candidates?.length ?? 0) === 0
 						? []
@@ -9026,22 +9180,22 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 		`agents: ${agentsLine(task)}`,
 		...(task.trustWait === undefined
 			? []
-			: [`start: waiting for your trust answer for ${task.trustWait}`]),
+			: [`start: ${task.trustWait} の信頼の答え待ち`]),
 		...planLines(task, now),
 		...(task.request === undefined
 			? []
 			: [
-					`the person's request${task.request.sentAt === undefined ? " (not delivered yet)" : ""}: ${task.request.text.replace(/\s+/gu, " ").slice(0, 200)}`,
+					`マスターの依頼${task.request.sentAt === undefined ? " (まだ届けていない)" : ""}: ${task.request.text.replace(/\s+/gu, " ").slice(0, 200)}`,
 				]),
 		...(task.mayBeStale === undefined
 			? []
 			: [
-					`may be stale: ${task.mayBeStale.reasons.join("; ")} — task done, or task drop`,
+					`古いかもしれません: ${task.mayBeStale.reasons.join("; ")} — task done か task drop で片付けてください`,
 				]),
 		...(task.cleanupHold === undefined
 			? []
 			: [
-					`cleanup held (${task.cleanupHold.what}: ${task.cleanupHold.why}): work left in its worktrees — task cleanup ${String(task.id)} --discard discards it, or have it committed and pushed and task cleanup ${String(task.id)}`,
+					`後片付けを保留 (${task.cleanupHold.what}: ${task.cleanupHold.why}): worktree に作業が残っています — task cleanup ${String(task.id)} --discard で捨てるか、コミットと push をしてから task cleanup ${String(task.id)}`,
 					...task.cleanupHold.leftovers.map((one) => `  ${one}`),
 				]),
 		...(task.waitVerdict === undefined
@@ -9058,29 +9212,41 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 }
 
 /**
- * Which of a task's agents `%T` chose and why, and how to name another
- * (`pickTaskAgent`), as the first lines of a reply; empty when it named one
- * itself.
- */
-/**
  * An open row whose conversation cannot go on as it is: a failure stands on
  * it (its CLI exited, its host or journal was lost), or its Stop did not
  * finish. Resuming its session tears it down first (`resumeAny`); a row
  * that is well is never touched.
  */
+/**
+ * The role a start binds its agent as, given with `--task` (the parser
+ * requires it there, `roleOnTask`, `issueRole`): a start that binds with
+ * none given is DevHub's own trouble, never a guess.
+ */
+function roleOf(role: TaskRole | undefined): TaskRole {
+	if (role === undefined)
+		throw new Error(
+			"--primary or --secondary is required to bind the agent to its task (DevHub reached the bind without it).",
+		);
+	return role;
+}
+
 function brokenRow(agent: TellAgent): boolean {
 	return agent.failure !== undefined || agent.controlState === "stop-failed";
 }
 
+/**
+ * Which of a task's agents `%T` named (its primary), and how to name
+ * another, as the first lines of a reply; empty when it named one itself.
+ */
 function pickedWords(
 	pick: TaskAgentPick | undefined,
 	verb: "を再開" | "は開いている",
 ): string {
 	if (pick === undefined) return "";
 	const agent = pick.agent;
-	const head = `agent=${agent.agentId.slice(0, 8)} (${agent.name}) ${verb}: ${pickWords(pick)}.`;
+	const head = `agent=${agent.agentId.slice(0, 8)} (${agent.name}) ${verb}: ${PRIMARY_MEMBER}。`;
 	if (pick.others.length === 0) return `${head}\n`;
-	return `${head} The task's others — name one to target it: ${pick.others.map((one) => `agent=${one.agentId.slice(0, 8)} (${one.name})`).join(", ")} (agent resume <id> / agent send <id>).\n`;
+	return `${head}タスクのほかのエージェント (指定するなら id で): ${pick.others.map((one) => `agent=${one.agentId.slice(0, 8)} (${one.name})`).join(", ")} (agent resume <id> / agent send <id>)。\n`;
 }
 
 /** An escalation, its question and its answer, as `escalation show` prints it. */
@@ -9096,20 +9262,20 @@ function originWords(one: EscalationWire): string {
 }
 
 /**
- * What stands on a task for the master (`whatStands`: its one bug report,
+ * What stands on a task for the master (`whatStands`: its one trouble,
  * else its open escalations), one line each, in one form whatever it is
  * (statiolake/project-items#191): `? !N 「…」 asked 3m ago`,
- * `? bug N 「…」 asked 3m ago`.
+ * `? trouble N 「…」 asked 3m ago`.
  */
 function raisedLines(task: TaskWire, now: number): string[] {
 	const stands = whatStands(
 		task.escalations.filter((one) => one.state === "open"),
-		task.bugReports ?? [],
+		task.troubles ?? [],
 	);
 	return [
-		...stands.bugs.map(
+		...stands.troubles.map(
 			(one) =>
-				`? ${bugRef(one.id)} 「${one.title}」 asked ${span(now - one.at)} ago`,
+				`? ${troubleRef(one.id)} 「${one.title}」 asked ${span(now - one.at)} ago`,
 		),
 		...stands.escalations.map(
 			(one) =>
@@ -9119,12 +9285,12 @@ function raisedLines(task: TaskWire, now: number): string[] {
 }
 
 /**
- * A bug report, as `task show` prints it: the form of an escalation's
+ * A trouble, as `task show` prints it: the form of an escalation's
  * (`escalationLines`) — its number and title, where it came from, its body,
  * and its buttons (its special actions, an escalation's options) — so the
  * two read alike (statiolake/project-items#191).
  */
-function bugReportLines(one: BugReportWire): string[] {
+function troubleLines(one: TroubleWire): string[] {
 	const how = [
 		one.blocking
 			? "blocking: タスクを止めている"
@@ -9132,9 +9298,9 @@ function bugReportLines(one: BugReportWire): string[] {
 				? "separate"
 				: `separate, from %${String(one.about)}`,
 	].filter((part) => part !== undefined);
-	const actions = BUG_ACTIONS.map((button) => BUG_BUTTONS[button]);
+	const actions = TROUBLE_ACTIONS.map((button) => TROUBLE_BUTTONS[button]);
 	return [
-		`${bugRef(one.id)} ${one.title}  [open]`,
+		`${troubleRef(one.id)} ${one.title}  [open]`,
 		`origin: ${one.origin} (${how.join(", ")})`,
 		...(one.revised ?? []).map(
 			(each) => `revised: by ${each.by}, ${new Date(each.at).toISOString()}`,
@@ -9166,7 +9332,7 @@ function escalationLines(one: EscalationWire): string[] {
 		...(one.answer === undefined
 			? []
 			: [
-					`--- the person's answer, ${new Date(one.answer.at).toISOString()}${one.answer.option === undefined ? "" : ` (option ${JSON.stringify(one.answer.option)})`}`,
+					`--- マスターの答え、${new Date(one.answer.at).toISOString()}${one.answer.option === undefined ? "" : ` (option ${JSON.stringify(one.answer.option)})`}`,
 					one.answer.markdown,
 				]),
 		...(one.withdrawn === undefined
@@ -9195,17 +9361,13 @@ function labelsFor(
 function attachedWords(files: readonly AttachmentFile[]): string {
 	return files.length === 0
 		? ""
-		: ` ${String(files.length)} picture${files.length === 1 ? "" : "s"} attached (## 添付).`;
+		: ` 画像を ${String(files.length)} 枚添付しました (## 添付)。`;
 }
 
 function posixBasename(path: string): string {
 	return path.slice(path.lastIndexOf("/") + 1);
 }
 
-/**
- * The orchestrator dispatches only runnable tasks: a task waiting in the
- * plan gets no agent until what is before it is satisfied.
- */
 /**
  * A start of an agent for `task` under the name one of its agents has,
  * open or resumable: the same member started twice (two
@@ -9224,16 +9386,43 @@ function sameMemberProblem(
 	if (same === undefined) return;
 	const id = String(task.id);
 	missing.push(
-		`%${id} already has its agent “${name}” (${same.agentId.slice(0, 8)}, ${same.live ? `open: agent send %${id} reaches it` : `stopped: agent resume %${id} goes on with it`}): a second agent of the same name is not started for it. Another role is another --name`,
+		`%${id} にはもうエージェント “${name}” がいます (${same.agentId.slice(0, 8)}${same.agentId === task.primaryAgentId ? `、${PRIMARY_MEMBER}` : ""}、${same.live ? `開いている: agent send ${same.agentId.slice(0, 8)} で届きます` : `停止: agent resume ${same.agentId.slice(0, 8)} で続けられます`})。同じ名前のエージェントは 2 体目を始めません。別の役割なら別の --name にしてください`,
 	);
 }
 
-function waitingProblem(task: TaskWire, missing: string[]): void {
-	if (task.state === "done" || task.plan.state !== "waiting") return;
+/**
+ * What a close's or a held cleanup's put-away covers, where its steps are
+ * not carried to the answer: only what is still the task's
+ * (statiolake/project-items#341).
+ */
+const CLEANUP_SCOPE =
+	"このタスクに付いているエージェントは止め、このタスクだけのワークスペースの worktree は消しました (なければ何もしていません)。ほかのタスクに移したエージェントとその worktree には触れていません。";
+
+/**
+ * What a drop's cleanup did, as it did it (`finishTaskWork`'s steps): each
+ * stop, removal and what was left, or that there was none — never a stop
+ * or a removal that did not happen (statiolake/project-items#341). An
+ * agent moved to another task is no longer the dropped one's: said, as
+ * what was not touched. No steps at all: nothing puts work away here.
+ */
+function cleanupWords(steps: readonly string[] | undefined): string {
+	if (steps === undefined) return "";
+	const untouched =
+		"ほかのタスクに移したエージェントとその worktree には触れていません。";
+	if (steps.length === 0)
+		return `止めたエージェントも消した worktree もありません (このタスクに付いて動いているエージェントはいませんでした)。${untouched}`;
+	return `後片付け: ${steps.map((one) => `${one}。`).join("")}${untouched}`;
+}
+
+/**
+ * What an open task waits on in the plan, said beside a start, an assign or
+ * a resume that goes on all the same (`agent new`, `issue assign`,
+ * `resumeAny`); empty when it waits on nothing.
+ */
+function waitingWords(task: TaskWire): string {
+	if (task.state === "done" || task.plan.state !== "waiting") return "";
 	const pending = task.plan.after.filter((one) => !one.satisfied);
-	missing.push(
-		`%${String(task.id)} is waiting in the plan on ${pending.map((one) => one.words).join(", ")}: only a runnable task is dispatched. Drive what it waits on (task plan), or change the plan (task after ${String(task.id)} <node> --remove)`,
-	);
+	return `\n%${String(task.id)} は計画の中で ${pending.map((one) => one.words).join(", ")} を待っています。待ちがもう要らなければ計画を直してください (task gate remove <g>、task after ${String(task.id)} <node> --remove)。`;
 }
 
 /**
@@ -9242,15 +9431,20 @@ function waitingProblem(task: TaskWire, missing: string[]): void {
  * Orchestrator row; one the person started is theirs. The person:
  * 「オーケストレーターで動かしてるエージェントはサイドバーの下には出ない想定」.
  */
+/** The refusal of a profile `id` that is not one of `profiles`. */
+function noProfile(id: string, profiles: readonly TellProfile[]): string {
+	return `プロファイル '${id}' はありません。あるのは ${profiles.map((profile) => profile.id).join(", ") || "なし"} です (devhub --tell profile list で確かめてください)。`;
+}
+
 const UNMANAGED_IS_THE_PERSONS =
-	"an agent the orchestrator's side starts or keeps is the orchestrator's (shown under the Orchestrator row); only the person starts one of their own — use --managed";
+	"リーダーの側が始めたり残したりするエージェントは Orchestrator のもの (Orchestrator 行の下に出る) です。マスター自身のものを始めるのはマスターだけなので、--managed を付けてください";
 
 /** `--estimate`: S, M or L. */
 function estimateOf(text: string): "S" | "M" | "L" {
 	const upper = text.trim().toUpperCase();
 	if (upper !== "S" && upper !== "M" && upper !== "L")
 		throw new Error(
-			`--estimate is S, M or L (half a unit, one, two: a unit is about two hours of an agent's work), not ${JSON.stringify(text)}.`,
+			`--estimate には S、M、L のどれかを渡してください (0.5、1、2 単位。1 単位はエージェントの作業で約 2 時間)。${JSON.stringify(text)} は使えません。`,
 		);
 	return upper;
 }
@@ -9311,11 +9505,11 @@ function planLines(task: TaskWire, now: number): string[] {
 		...(task.state === "done"
 			? []
 			: [
-					`plan: ${plan.state === "waiting" ? `waiting on ${pending.map((one) => one.words).join(", ")}` : plan.state}${plan.priority === undefined ? "" : `, priority ${priorityWords(plan.priority)}`}${plan.estimate === undefined ? "" : `, estimate ${plan.estimate}`}${plan.scope === undefined ? "" : `, scope ${plan.scope.join(" ")}`}`,
+					`plan: ${plan.state === "waiting" ? `${pending.map((one) => one.words).join(", ")} 待ち` : plan.state}${plan.priority === undefined ? "" : `, priority ${priorityWords(plan.priority)}`}${plan.estimate === undefined ? "" : `, estimate ${plan.estimate}`}${plan.scope === undefined ? "" : `, scope ${plan.scope.join(" ")}`}`,
 				]),
 		...(task.pinned === true
 			? [
-					"ピン留め (by the person): its deliveries and its start go as in full whatever the mode, past every cap, and count toward them — drive it to the end",
+					"ピン留め (マスター): モードによらず full と同じに配信・開始し、上限を越えても進む (上限には数える) — 最後までやり切ってください",
 				]
 			: []),
 		...(task.waitingWhy === undefined ? [] : [`待機: ${task.waitingWhy}`]),
@@ -9341,7 +9535,7 @@ function planLines(task: TaskWire, now: number): string[] {
 		task.state === "done"
 			? []
 			: [
-					`latest finish: ${whenWords(plan.latestFinish.at, now)} (from %${String(plan.latestFinish.from)}'s deadline)`,
+					`latest finish: ${whenWords(plan.latestFinish.at, now)} (%${String(plan.latestFinish.from)} の期限から)`,
 				]),
 		...(plan.risk === undefined
 			? []
@@ -9368,12 +9562,12 @@ function gateLine(gate: GateWire): string {
 	const check =
 		gate.check === undefined
 			? ""
-			: ` — checked every ${String(Math.round(gate.check.everyMs / 60_000))}m${gate.check.lastAt === undefined ? ", never yet" : `, last ${new Date(gate.check.lastAt).toISOString()}`}`;
+			: ` — ${String(Math.round(gate.check.everyMs / 60_000))} 分ごとに確認${gate.check.lastAt === undefined ? "、まだ一度もなし" : `、最後は ${new Date(gate.check.lastAt).toISOString()}`}`;
 	const unmet = gate.conditions.flatMap((one) =>
 		one.unmet === undefined
 			? []
 			: [
-					` — ${one.short} not met at ${new Date(one.unmet.at).toISOString()}: ${one.unmet.words}`,
+					` — ${one.short} は ${new Date(one.unmet.at).toISOString()} に満たされていません: ${one.unmet.words}`,
 				],
 	);
 	return `gate=${String(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${unmet.join("")}${gate.stalled === true ? " — stalled" : ""}`;
@@ -9491,21 +9685,21 @@ export function planText(
 					"",
 				]),
 		...(lines.length === 0
-			? ["The plan is empty: task new makes a node."]
+			? ["計画は空です。task new でノードを作れます。"]
 			: lines),
-		...section("deadlines at risk:", [
+		...section("期限が危ういもの:", [
 			...risky("behind"),
 			...risky("late"),
 			...risky("overdue"),
 		]),
-		...section("scope conflicts:", risky("scope_conflict")),
+		...section("スコープの衝突:", risky("scope_conflict")),
 		...section(
-			"stalled gates (nudge these, not what waits on them):",
+			"止まっているゲート (待っている側ではなく、これを動かしてください):",
 			of("stalled"),
 		),
 		...(board.plan.nextAt === undefined
 			? []
-			: ["", `next look: ${whenWords(board.plan.nextAt, now)}`]),
+			: ["", `次の確認: ${whenWords(board.plan.nextAt, now)}`]),
 	].join("\n");
 }
 
@@ -9637,13 +9831,7 @@ function personActs(verb: string): boolean {
  * shows no other — `screened`, to a leader turn first.
  */
 function draftWords(id: number, screened: boolean): string {
-	return `It is shown once your turn ends (and the task's member is not running, and the task shows no other escalation); until then amend it with escalation edit ${String(id)} --title <t> --body -. ${screened ? "The screener then reads it from what it says alone: it sends it back to you with its reason, puts it on the person's board, or hands it to a leader turn, which answers it, sends it back with what is missing, or raises it to the person as you wrote it." : "It then goes on the person's board until they answer."} It is withdrawn as soon as the task's member runs again, or when the person re-checks the board on coming back to work (never for its age): raise it again with escalation reraise ${String(id)} if it still needs the person. Go on with other work meanwhile; the answer comes to the leader, which acts on it.`;
-}
-
-/** The parts given, one paragraph each; undefined when none is. */
-function joined(...parts: readonly (string | undefined)[]): string | undefined {
-	const given = parts.filter((part): part is string => part !== undefined);
-	return given.length === 0 ? undefined : given.join("\n\n");
+	return `下書きです。あなたの番が終わると${screened ? "スクリーナーが読み、リーダーかマスターが答えます" : "マスターのボードに出ます"}。それまでは escalation edit ${String(id)} --title <t> --body - で直せます。ほかの作業を続けてください (答えはリーダーに届きます)。`;
 }
 
 /**
@@ -9680,4 +9868,20 @@ export function paneCaller(
 		...(command.cwd === undefined ? {} : { cwd: command.cwd }),
 		...(caller?.gone === undefined ? {} : { gone: caller.gone }),
 	};
+}
+
+/** What a switch of profile did with the conversation, in the answer's words. */
+function switchedConversation(
+	conversation: TellSwitchedProfile["conversation"],
+): string {
+	switch (conversation) {
+		case "carried":
+			return "。同じ会話を新しいプロファイルで続けている";
+		case "none":
+			return "。まだ会話がなかったので、新しい会話として始まった";
+		case "acp":
+			return "。会話は ACP の session/resume で引き継ぐ。CLI がそれに対応していなければ引き継げず、新しい会話として始まり、会話の中にそう出る";
+		case "unfollowed":
+			return "。DevHub はこの CLI の会話を引き継げないため、前の会話は引き継がれず、新しい会話として始まった";
+	}
 }

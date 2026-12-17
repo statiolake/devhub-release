@@ -89,7 +89,7 @@ async function question(what) {
   let asked;
   for (let i = 0; i < 80; i++) {
     asked = ok(await person("pane", "asks"), "pane asks");
-    if (!asked.startsWith("No question")) break;
+    if (!asked.startsWith("待っている質問はありません")) break;
     await sleep(250);
   }
   const ask = asked.match(/^(\S+)\s/)?.[1];
@@ -213,7 +213,7 @@ try {
   );
   assert.match(
     ran,
-    /^ran\n\[exit 3\]\n$/,
+    /^ran\n\[終了 3\]\n$/,
     `term run's output and status: ${JSON.stringify(ran.out)}`,
   );
 
@@ -299,7 +299,6 @@ try {
         "agent",
         "--profile",
         "fake",
-        "--tui",
         "--name",
         "placed-one",
       ]),

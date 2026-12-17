@@ -173,9 +173,11 @@ export function settingFile(key: string): string {
 }
 
 /**
- * A source in words: `this buffer`, `go, set for this run`,
+ * A source in English words: `this buffer`, `go, set for this run`,
  * `go, settings.toml`, `editor-settings.toml`, `the default`. `language`
- * is the buffer's, for the two language sources.
+ * is the buffer's, for the two language sources. The extension API's
+ * `ActiveEditor.settings[name].from`, a value an extension may compare,
+ * so it stays as it is; what the person reads is `sourceLabel`.
  */
 export function sourceWords(
   source: SettingSource,
@@ -202,6 +204,36 @@ export function sourceWords(
   }
 }
 
+/**
+ * A source in the words the person reads (`:set key`, completion's
+ * details, the status item's `オフ: …`): `このバッファ`,
+ * `go、この実行のあいだ`, `go、settings.toml`, `デフォルト`.
+ */
+export function sourceLabel(
+  source: SettingSource,
+  key: string,
+  language?: string,
+): string {
+  const file = settingFile(key);
+  const lang = language ?? "その言語";
+  switch (source) {
+    case "buffer":
+      return "このバッファ";
+    case "window":
+      return "このウインドウ";
+    case "language-run":
+      return `${lang}、この実行のあいだ`;
+    case "language-file":
+      return `${lang}、${file}`;
+    case "run":
+      return "この実行のあいだ";
+    case "file":
+      return file;
+    case "default":
+      return "デフォルト";
+  }
+}
+
 /** A setting's value in effect and where it comes from (`OptionStore.resolve`). */
 export interface SettingInEffect {
   readonly value: unknown;
@@ -209,9 +241,9 @@ export interface SettingInEffect {
   readonly language?: string;
 }
 
-/** What `:set key` says: `editor.tab_width = 2 (this buffer)`. */
+/** What `:set key` says: `editor.tab_width = 2（このバッファ）`. */
 export function settingSaid(key: string, now: SettingInEffect): string {
-  return `${key} = ${shown(now.value)} (${sourceWords(now.source, key, now.language)})`;
+  return `${key} = ${shown(now.value)}（${sourceLabel(now.source, key, now.language)}）`;
 }
 
 /**
@@ -232,12 +264,12 @@ export function settingMarkdown(
   return [
     `${setting.description}\n`,
     `${fence}text`,
-    `type: ${describeSchema(setting.schema)}`,
-    `default: ${shown(setting.default)}`,
+    `型: ${describeSchema(setting.schema)}`,
+    `デフォルト: ${shown(setting.default)}`,
     ...(now === undefined
       ? []
       : [
-          `value: ${shown(now.value)} (${sourceWords(now.source, setting.key, now.language)})`,
+          `値: ${shown(now.value)}（${sourceLabel(now.source, setting.key, now.language)}）`,
         ]),
     fence,
   ].join("\n");

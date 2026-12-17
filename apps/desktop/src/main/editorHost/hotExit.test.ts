@@ -254,7 +254,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		// Where its backups go is taken by a file.
 		writeFileSync(join(root(), name.slice(0, 32)), "");
 		const kept = new EditorHotExit(dir);
-		expect(kept.refused).toMatch(/could not be written as backups/u);
+		expect(kept.refused).toMatch(/バックアップとして書き出せませんでした/u);
 		expect(existsSync(old)).toBe(true);
 	});
 
@@ -262,7 +262,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		mkdirSync(root());
 		writeFileSync(join(root(), "0123.json"), "{ not json");
 		const kept = new EditorHotExit(dir);
-		expect(kept.refused).toMatch(/could not be read \(it is not JSON\)/u);
+		expect(kept.refused).toMatch(/を読めませんでした \(it is not JSON\)/u);
 		expect(files().some((f) => f.includes(".unreadable-"))).toBe(true);
 	});
 

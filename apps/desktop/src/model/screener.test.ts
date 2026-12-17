@@ -39,6 +39,39 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
     });
   });
 
+  it("puts DevHub's pre-checks to it under the owner's heading, one line each; none, no heading", () => {
+    const one = {
+      kind: "question",
+      title: "PR 123 をマージしてよいか",
+      question: { markdown: "CI が通った", at: 0 },
+      links: [],
+    } as unknown as Parameters<typeof screenerPrompt>[0];
+    const prompt = screenerPrompt(one, 0, [
+      "題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？",
+    ]);
+    expect(prompt).toContain(
+      "事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。\n- 題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？",
+    );
+    expect(screenerPrompt(one, 0)).not.toContain("事前確認");
+  });
+
+  it("checks a request to mute an event for a notice merely misread first", () => {
+    const mute = {
+      kind: "suppress_event",
+      title: "CI の通知を止めたい",
+      question: { markdown: "CI がとても長い", at: 0 },
+      links: [],
+      suppress: { event: "ci_failing", subject: "" },
+    } as unknown as Parameters<typeof screenerPrompt>[0];
+    expect(screenerPrompt(mute, 0)).toContain(
+      "通知を止める許しの問いは、まず通知の読み違いでないかを確かめる",
+    );
+    const plain = { ...mute, suppress: undefined } as unknown as Parameters<
+      typeof screenerPrompt
+    >[0];
+    expect(screenerPrompt(plain, 0)).not.toContain("通知を止める許しの問いは");
+  });
+
   it("asks for the summary in the same reply as the verdict", () => {
     const prompt = screenerPrompt(
       {
@@ -56,5 +89,22 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
     expect(prompt).toContain("「要約:」");
     expect(prompt).toContain("題: 本番 DB を移行するか");
     expect(prompt).toContain("ボタン: 今夜 / 来週");
+    expect(prompt).not.toContain("--option で選択肢を付けると");
+  });
+
+  it("may suggest options for a question without buttons, never as a send-back (statiolake/project-items#306)", () => {
+    const prompt = screenerPrompt(
+      {
+        kind: "question",
+        title: "本番 DB を今夜移行するか",
+        question: { markdown: "今夜か来週か", at: 0 },
+        links: [],
+      } as unknown as Parameters<typeof screenerPrompt>[0],
+      0,
+    );
+    expect(prompt).toContain(
+      "理由の末尾に「--option で選択肢を付けるとマスターはボタンで答えられる」と添えてよい。これは提案で、差し戻す理由にはしない。",
+    );
+    expect(prompt).not.toContain("ボタン:");
   });
 });

@@ -18,7 +18,7 @@
  * back), so the page hands a rejection to its root and has nothing to decide.
  */
 
-import type { CliDefaults } from "../model/cliDefaults.js";
+import type { CliDefaults, CliSetting } from "../model/cliDefaults.js";
 import type { AgentProfileChoice } from "../model/profileChoices.js";
 import type {
 	ConversationEvent,
@@ -394,7 +394,7 @@ export interface ConversationApi {
 	 */
 	setCliDefault(
 		agentId: string,
-		which: "model" | "effort",
+		which: CliSetting,
 		value: string,
 	): Promise<void>;
 }

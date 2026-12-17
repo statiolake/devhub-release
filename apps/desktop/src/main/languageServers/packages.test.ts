@@ -1038,10 +1038,10 @@ describe("a package installed here and delivered", () => {
 			local,
 		);
 		expect(cargo.unavailable).toMatch(
-			/^the language server package taplo: taplo 0\.10\.0 \(pkg:cargo\/taplo-cli\) for [a-z0-9_]+: a cargo package is built from source/u,
+			/^言語サーバーのパッケージ taplo を用意できませんでした: taplo 0\.10\.0 \(pkg:cargo\/taplo-cli\) for [a-z0-9_]+: a cargo package is built from source/u,
 		);
 		expect(
-			log.filter((line) => line.startsWith("the language server package")),
+			log.filter((line) => line.startsWith("言語サーバーのパッケージ")),
 		).toHaveLength(1);
 		const wrongBin = await packages(join(scratch, "local")).serverWire(
 			"lua",
@@ -1049,7 +1049,7 @@ describe("a package installed here and delivered", () => {
 			local,
 		);
 		expect(wrongBin.unavailable).toMatch(
-			/has no bin named lua; its bins are lua-language-server/u,
+			/に lua という実行ファイルはありません。あるのは lua-language-server です/u,
 		);
 		// The same version's asset changed upstream: refused by the lock.
 		const root = join(scratch, "moved");
@@ -1593,10 +1593,10 @@ describe("a golang package, built with the place's go", () => {
 				...(plan as GolangPlan),
 				bins: { x: "npm:x" },
 			}),
-		).toThrow(/staticcheck's bin x is a npm program \(npm:x\)/u);
+		).toThrow(/staticcheck の実行ファイル x は npm のプログラム \(npm:x\)/u);
 		expect(() =>
 			golangBins({ ...(plan as GolangPlan), bins: { x: "exec:../x" } }),
-		).toThrow(/outside the package/u);
+		).toThrow(/パッケージの外にあります/u);
 		expect(
 			goModules(
 				"/x/gopls: go1.25\n\tpath\tgolang.org/x/tools/gopls\n\tmod\tgolang.org/x/tools/gopls\tv0.24.0\th1:abc=\n\tdep\tgolang.org/x/mod\tv0.30.0\th1:def=\n\t=>\t./local\t(devel)\t\n\tbuild\t-compiler=gc\n",
@@ -1795,7 +1795,7 @@ describe("a golang package, built with the place's go", () => {
 			goPlace(withGo(), { FAKE_PROBE_FAILS: "1" }),
 		);
 		expect(failed.unavailable).toMatch(
-			/DevHub could not ask whether .*\/packages\/gopls\/v0\.24\.0\/[a-z0-9_]+ is installed: cat: Input\/output error/u,
+			/DevHub は .*\/packages\/gopls\/v0\.24\.0\/[a-z0-9_]+ がインストール済みか確かめられませんでした: cat: Input\/output error/u,
 		);
 		// Not rebuilt over it.
 		expect(run(wire.command)).toBe("gopls \n");
@@ -1816,7 +1816,7 @@ describe("a golang package, built with the place's go", () => {
 			goPlace(noGo),
 		);
 		expect(wire.unavailable).toMatch(
-			/^the language server package gopls: gopls v0\.24\.0 \([a-z0-9_]+\): this package is built with go, and go was not found on this machine \(DevHub could not find 'go' on PATH \(looked in: .*no-go-bin\)\)$/u,
+			/^言語サーバーのパッケージ gopls を用意できませんでした: gopls v0\.24\.0 \([a-z0-9_]+\): このパッケージは go でビルドしますが、このマシンに go がありません \(DevHub could not find 'go' on PATH \(looked in: .*no-go-bin\)\)$/u,
 		);
 		expect(log).toContain(wire.unavailable);
 		expect(existsSync(join(root, "packages"))).toBe(false);
@@ -1832,7 +1832,7 @@ describe("a golang package, built with the place's go", () => {
 			place,
 		);
 		expect(wire.unavailable).toMatch(
-			/gopls v0\.24\.0 \([a-z0-9_]+\): go install golang\.org\/x\/tools\/gopls@v0\.24\.0 failed \(exit 1\): .*go: downloading example\.test\/m29 v1\.0\.0 \/ go: golang\.org\/x\/tools\/gopls@v0\.24\.0: reading https:\/\/proxy\.golang\.org\/…: 404 Not Found \(built with .*\/fake-go-bin\/go on this machine\)$/u,
+			/gopls v0\.24\.0 \([a-z0-9_]+\): go install golang\.org\/x\/tools\/gopls@v0\.24\.0 failed \(exit 1\): .*go: downloading example\.test\/m29 v1\.0\.0 \/ go: golang\.org\/x\/tools\/gopls@v0\.24\.0: reading https:\/\/proxy\.golang\.org\/…: 404 Not Found \(このマシンで .*\/fake-go-bin\/go によりビルド\)$/u,
 		);
 		// Only the end of the output.
 		expect(wire.unavailable).not.toContain("example.test/m0 ");

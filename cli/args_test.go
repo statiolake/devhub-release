@@ -39,16 +39,16 @@ func TestParseArguments(t *testing.T) {
 
 func TestParseArgumentsRefuses(t *testing.T) {
 	cases := map[string][]string{
-		"--agent needs the name":                         {"--agent"},
-		"arguments for the agent go after `--`":          {"--agent", "claude", "--model"},
-		"needs a file to open":                           {"--wait"},
-		"one of these things at a time":                  {"-v", "--metrics"},
-		"opens one path at a time":                       {"a", "b"},
-		"does not know the option '--install-extension'": {"--install-extension", "a.b"},
-		"--goto needs a file":                            {"--goto"},
-		"FILE:LINE":                                      {"--goto", "a.ts:0"},
-		"toolchain runs a command":                       {"toolchain", "cargo", "test"},
-		"toolchain needs a command":                      {"toolchain", "--"},
+		"プロファイル名を付けてください":                      {"--agent"},
+		"エージェントへの引数は `--` のあとに":                {"--agent", "claude", "--model"},
+		"開くファイルを付けてください":                       {"--wait"},
+		"一度にできるのはこのうちひとつ":                      {"-v", "--metrics"},
+		"一度に開けるパスはひとつ":                         {"a", "b"},
+		"'--install-extension' というオプションはありません": {"--install-extension", "a.b"},
+		"--goto のあとにはファイルを付けてください":             {"--goto"},
+		"FILE:LINE": {"--goto", "a.ts:0"},
+		"ツールチェーンでコマンドを実行します":    {"toolchain", "cargo", "test"},
+		"`--` のあとにコマンドを付けてください": {"toolchain", "--"},
 	}
 	for want, argv := range cases {
 		got := ParseArguments(argv)
@@ -137,8 +137,8 @@ func TestHelpAnywhere(t *testing.T) {
 			}
 		}
 	}
-	tell := ParseArguments([]string{"--tell", "bug", "--help"})
-	if tell.Kind != KindTell || !reflect.DeepEqual(tell.Args, []string{"bug", "--help"}) {
+	tell := ParseArguments([]string{"--tell", "trouble", "--help"})
+	if tell.Kind != KindTell || !reflect.DeepEqual(tell.Args, []string{"trouble", "--help"}) {
 		t.Errorf("--tell's words go to the app as typed, got %+v", tell)
 	}
 }

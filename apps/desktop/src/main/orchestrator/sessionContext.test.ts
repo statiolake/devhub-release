@@ -4,8 +4,8 @@ import {
 	deliveryContext,
 	formatContext,
 	judge,
+	mastersOwn,
 	parseContext,
-	withContextDefaults,
 	type SessionContext,
 } from "./sessionContext.js";
 import type { TellCommand } from "../cli/tell/command.js";
@@ -137,80 +137,8 @@ describe("a delivery's context", () => {
 	});
 });
 
-describe("defaults from the context", () => {
-	it("fills task and escalation context while requiring explicit issue assign arguments", () => {
-		const ctx: SessionContext = {
-			role: "worker",
-			task: 12,
-			item: "https://github.com/o/r/issues/9",
-		};
-		expect(withContextDefaults(["agent", "new", "--gui"], ctx, "a1")).toEqual([
-			"agent",
-			"new",
-			"--gui",
-			"--task",
-			"12",
-		]);
-		expect(
-			withContextDefaults(["issue", "assign", "--gui"], ctx, "a1"),
-		).toEqual(["issue", "assign", "--gui"]);
-		expect(
-			withContextDefaults(["escalation", "new", "--title", "q"], ctx, "a1"),
-		).toEqual([
-			"escalation",
-			"new",
-			"--title",
-			"q",
-			"--task",
-			"12",
-			"--agent",
-			"a1",
-		]);
-		// A leader's on its subject task: that task, and no contact put in
-		// (the leader names it: --agent).
-		const request = ["escalation", "new", "--title", "x"];
-		expect(
-			withContextDefaults(request, { ...ctx, role: "handler" }, "a1"),
-		).toEqual([...request, "--task", "12"]);
-		// A member's is about its own task.
-		expect(withContextDefaults(request, ctx, "a1")).toEqual([
-			...request,
-			"--task",
-			"12",
-			"--agent",
-			"a1",
-		]);
-		// On one's own task, named: its contact too.
-		expect(
-			withContextDefaults([...request, "--task", "12"], ctx, "a1"),
-		).toEqual([...request, "--task", "12", "--agent", "a1"]);
-		expect(
-			withContextDefaults(
-				["escalation", "withdraw", "--note", "x"],
-				handler,
-				"h",
-			),
-		).toEqual(["escalation", "withdraw", "5", "--note", "x"]);
-		expect(
-			withContextDefaults(["task", "gate", "pass"], gateCheck, "g"),
-		).toEqual(["task", "gate", "pass", "4"]);
-	});
-	it("keeps what is given, and gives nothing without a context", () => {
-		expect(
-			withContextDefaults(["agent", "new", "--task", "7"], worker, "a1"),
-		).toEqual(["agent", "new", "--task", "7"]);
-		expect(
-			withContextDefaults(["escalation", "withdraw", "9"], handler, "h"),
-		).toEqual(["escalation", "withdraw", "9"]);
-		expect(withContextDefaults(["agent", "new"], undefined, "a1")).toEqual([
-			"agent",
-			"new",
-		]);
-	});
-});
-
 describe("the rule table", () => {
-	it("is each verb's card's class: a member is refused all upkeep on its own task, and no read is refused anyone", () => {
+	it("is each verb's card's class: a member's upkeep runs and the leader is told, only the master's own and the leader's alone are refused, and no read is refused anyone", () => {
 		for (const verb of Object.keys(VERB_CARDS) as CardedVerb[]) {
 			const { class: kind } = VERB_CARDS[verb];
 			// The verb's own fields beside: only what the rule reads matters.
@@ -218,9 +146,18 @@ describe("the rule table", () => {
 				worker,
 				cmd({ verb, id: 12, task: 12, sets: [], order: [] }),
 			);
-			if (kind === "upkeep" || kind === "gate")
-				expect(member.refusal, verb).toMatch(/upkeep/u);
+			if (mastersOwn(verb))
+				expect(member.refusal, verb).toMatch(/マスターの操作/u);
+			else if (verb === "escalation-screen")
+				expect(member.refusal, verb).toMatch(/リーダーの代理判断の番/u);
 			else expect(member.refusal, verb).toBeUndefined();
+			// Refused (the master's own, the leader's alone): not run, no route.
+			if (
+				(kind === "upkeep" || kind === "gate") &&
+				!mastersOwn(verb) &&
+				verb !== "escalation-screen"
+			)
+				expect(member.route, verb).toMatch(/^(tell|request)$/u);
 			if (kind === "read" || kind === "transcript")
 				for (const context of [worker, gateCheck, handler])
 					expect(
@@ -235,56 +172,66 @@ describe("the rule table", () => {
 		);
 	});
 
-	it("a worker: its own task's acts allowed, another task's and upkeep refused", () => {
+	it("a worker: its own task's acts run as they are; another task's, upkeep and the leader's acts run and the leader is told; task drop and cleanup are asked of the leader", () => {
 		expect(
 			judge(worker, cmd({ verb: "task-link", id: 12, links: [] })),
 		).toEqual({ also: false });
-		expect(
-			judge(worker, cmd({ verb: "escalation-new", task: 12 })).refusal,
-		).toBeUndefined();
-		expect(judge(worker, cmd({ verb: "agent-send" })).refusal).toBeUndefined();
+		expect(judge(worker, cmd({ verb: "escalation-new", task: 12 }))).toEqual({
+			also: false,
+		});
+		expect(judge(worker, cmd({ verb: "agent-send" }))).toEqual({
+			also: false,
+		});
 		expect(judge(worker, cmd({ verb: "task-show", id: 7 }))).toEqual({
 			also: false,
 		});
-		// A task's edits and its workflow entry are the leader's (their
-		// cards' class, `upkeep`): refused on its own task too. This pinned
-		// only "another task's" before, while its own went through.
 		for (const verb of ["task-edit", "task-workflow-enter"])
 			for (const id of [7, 12])
-				expect(judge(worker, cmd({ verb, id })).refusal).toMatch(
-					/does not do the orchestrator's upkeep/u,
-				);
-		expect(judge(worker, cmd({ verb: "task-done", id: 7 })).refusal).toMatch(
-			/acts on its own task only: %7/u,
-		);
-		expect(judge(worker, cmd({ verb: "agent-new", task: 7 })).refusal).toMatch(
-			/own task only/u,
+				expect(judge(worker, cmd({ verb, id }))).toMatchObject({
+					route: "tell",
+				});
+		expect(judge(worker, cmd({ verb: "agent-forward" }))).toMatchObject({
+			route: "tell",
+		});
+		expect(judge(worker, cmd({ verb: "task-done", id: 7 }))).toEqual({
+			also: true,
+			route: "tell",
+		});
+		expect(judge(worker, cmd({ verb: "agent-new", task: 7 }))).toEqual({
+			also: true,
+			route: "tell",
+		});
+		expect(
+			judge(worker, cmd({ verb: "escalation-withdraw", id: 1 })),
+		).toMatchObject({ route: "tell" });
+		expect(
+			judge(worker, cmd({ verb: "task-priority", order: [12, 1] })),
+		).toMatchObject({ route: "tell" });
+		for (const verb of ["task-drop", "task-cleanup"])
+			expect(judge(worker, cmd({ verb, id: 12 }))).toEqual({
+				also: false,
+				route: "request",
+			});
+		// Nothing a member does is refused but the master's own and the
+		// screener's verdict, each saying what to do and how to report it.
+		expect(judge(worker, cmd({ verb: "secrets-list" })).refusal).toMatch(
+			/escalation new --task 12[\s\S]*trouble new .*--task 12/u,
 		);
 		expect(
-			judge(worker, cmd({ verb: "escalation-withdraw", id: 1 })).refusal,
-		).toMatch(/upkeep/u);
-		expect(
-			judge(worker, cmd({ verb: "task-priority", order: [12, 1] })).refusal,
-		).toMatch(/upkeep/u);
+			judge(worker, cmd({ verb: "escalation-screen", id: 1 })).refusal,
+		).toMatch(/escalation new で上げ/u);
 	});
-	it("the gate checker: met or not (pass / wait) only", () => {
+	it("the gate checker: anything, other subjects said as also acted on", () => {
 		expect(judge(gateCheck, cmd({ verb: "task-gate-pass", id: 4 }))).toEqual({
 			also: false,
 		});
 		expect(judge(gateCheck, cmd({ verb: "task-gate-wait", id: 5 }))).toEqual({
 			also: true,
 		});
-		expect(
-			judge(gateCheck, cmd({ verb: "task-gate-remove", id: 5 })).refusal,
-		).toMatch(/only says whether a gate is met/u);
+		for (const verb of ["task-gate-remove", "task-edit"])
+			expect(judge(gateCheck, cmd({ verb, id: 5 })).refusal).toBeUndefined();
 		expect(
 			judge(gateCheck, cmd({ verb: "escalation-new", task: 1 })).refusal,
-		).toMatch(/only says whether a gate is met/u);
-		expect(judge(gateCheck, cmd({ verb: "task-edit", id: 1 })).refusal).toMatch(
-			/only says whether a gate is met/u,
-		);
-		expect(
-			judge(gateCheck, cmd({ verb: "task-plan" })).refusal,
 		).toBeUndefined();
 	});
 	it("a handler: anything, other subjects allowed, said as also acted on", () => {
@@ -323,7 +270,7 @@ it("a leader turn screening: never an agent's conversation; the rest as any lead
 		expect(
 			judge(context, cmd({ verb, agent: "member" })).refusal,
 			verb,
-		).toMatch(/does not read an agent's conversation[\s\S]*send-back/u);
+		).toMatch(/は会話を読みません[\s\S]*answer --text[\s\S]*trouble new/u);
 	// It reads the report and its task.
 	for (const verb of ["escalation-show", "task-show", "status"])
 		expect(judge(context, cmd({ verb, id: 12 })).refusal, verb).toBeUndefined();

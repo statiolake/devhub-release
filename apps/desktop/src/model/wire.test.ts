@@ -525,22 +525,13 @@ describe("how an Agent is shown, across the wire", () => {
       ...(presentation === undefined ? {} : { presentation }),
     } as AppIntentWire);
 
-  it("carries the presentation a New Agent asked for", () => {
-    expect(request("gui")).toMatchObject({
-      type: "create_agent",
-      agentPresentation: "gui",
-    });
-  });
-
-  it("leaves it to the profile when the request does not say", () => {
+  // statiolake/project-items#337: a New Agent never says; the kind decides.
+  it("carries no presentation from a New Agent's request, whatever it says", () => {
     expect(request()).not.toHaveProperty("agentPresentation");
+    expect(request("tui")).not.toHaveProperty("agentPresentation");
   });
 
-  it("refuses a presentation that is neither", () => {
-    expect(() => request("sideways")).toThrow(InvalidIntent);
-  });
-
-  it("offers each profile's default and every presentation its kind has", () => {
+  it("offers each profile's presentation, and no other to choose", () => {
     const claude = AgentProfile.create(
       agentProfileId("claude"),
       "Claude",
@@ -550,26 +541,24 @@ describe("how an Agent is shown, across the wire", () => {
       new Map(),
       "gui",
     );
-    const cursor = AgentProfile.create(
-      agentProfileId("cursor"),
-      "Cursor",
-      "cursor",
-      "cursor-agent",
+    const custom = AgentProfile.create(
+      agentProfileId("mine"),
+      "Mine",
+      "custom",
+      "my-agent",
     );
-    expect(agentProfilesWire([claude, cursor], 1).profiles).toEqual([
+    expect(agentProfilesWire([claude, custom], 1).profiles).toEqual([
       {
         id: "claude",
         displayName: "Claude",
         kind: "claude",
         presentation: "gui",
-        presentations: ["tui", "gui"],
       },
       {
-        id: "cursor",
-        displayName: "Cursor",
-        kind: "cursor",
+        id: "mine",
+        displayName: "Mine",
+        kind: "custom",
         presentation: "tui",
-        presentations: ["tui", "gui"],
       },
     ]);
   });
@@ -713,7 +702,7 @@ describe("a refusal the model raises", () => {
     const refusal = domainRefusal(DomainErrorCode.TerminalAgentUnmanageable);
     expect(refusal.wire.code).toBe("invalid_intent");
     expect(refusal.wire.detail).toMatch(
-      /^ターミナルのエージェントを Orchestrator の管理下に置くことはできません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めない/u,
+      /^Orchestrator の管理下に置くことはできません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めない/u,
     );
   });
 

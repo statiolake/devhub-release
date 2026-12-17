@@ -249,8 +249,6 @@ export async function bootstrapShell(
 			controller.toolchainFromCli(request, connection),
 		tell: (command, origin, machine, as, context, gone) =>
 			controller.tellFromCli(command, origin, machine, as, context, gone),
-		tellDefaults: (argv, origin, context) =>
-			controller.tellDefaultsFromCli(argv, origin, context),
 	});
 	startupTrace("main:control-socket");
 

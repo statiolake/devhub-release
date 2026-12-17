@@ -93,7 +93,6 @@ import {
   resumeMessageProblem,
 } from "./conversation.js";
 import {
-  AGENT_PRESENTATIONS,
   AGENT_PROFILE_KINDS,
   isSecretName,
   maskPlaintext,
@@ -102,7 +101,7 @@ import {
   SECRET_ARGUMENT_FLAGS,
   plaintextSecrets,
   unmaskPlaintext,
-  presentationsFor,
+  launchPresentation,
   SECRET_NAME,
   type AgentPresentation,
   type AgentProfileKind,
@@ -385,13 +384,6 @@ export interface ConfiguredAgentProfile {
    */
   readonly secrets?: Readonly<Record<string, string>>;
   /**
-   * How an Agent from this profile is shown unless its launch says otherwise:
-   * `"tui"`, the CLI's own screen in a terminal, or `"gui"`, DevHub's
-   * conversation view. Absent means `[agents] default_presentation` — see
-   * `profilePresentation`. Only Claude and Codex have a GUI.
-   */
-  readonly presentation: AgentPresentation | undefined;
-  /**
    * Kept out of the person's agent-start pickers and menus: a profile for
    * `[orchestrator.purposes]` and the orchestrator's starts only (the
    * leader still sees it in `profile list`). Absent: shown.
@@ -420,12 +412,6 @@ export interface ConfiguredAgentProfile {
 }
 
 export interface AgentsConfig {
-  /**
-   * How an Agent is shown when neither its launch nor its profile says. A kind
-   * without that presentation (only Claude and Codex have a GUI) is shown as a
-   * terminal instead: a default is a preference, not a demand on every kind.
-   */
-  readonly default_presentation: AgentPresentation;
   /**
    * Whether a GUI Agent a usage limit stopped is gone on with once the limit
    * has reset: `resume_after_limit_message` is written for the person then.
@@ -460,30 +446,24 @@ export interface AgentsConfig {
    */
   readonly group_budget: number;
   /**
-   * `[agents.claude]` / `[agents.codex]`: the model and effort every new
-   * session of that CLI starts on, unless the Agent's command line names
-   * its own (`model/cliDefaults.ts`).
+   * `[agents.claude]` / `[agents.codex]`: the model, effort and permission
+   * mode every new session of that CLI starts on, unless the Agent's
+   * command line names its own (`model/cliDefaults.ts`).
    */
   readonly claude: CliStart;
   readonly codex: CliStart;
 }
 
 /**
- * The presentation a profile's Agents get unless a launch says otherwise: the
- * profile's own word, else the app-wide default where its kind has it, else a
- * terminal. The one place that answer is worked out.
+ * The presentation a profile's Agents are launched in: DevHub's conversation
+ * view wherever its kind has one, else its CLI's own screen in a terminal
+ * (`launchPresentation`). Neither the settings nor a launch chooses it
+ * (statiolake/project-items#337). The one place that answer is worked out.
  */
 export function profilePresentation(
-  profile: Pick<ConfiguredAgentProfile, "kind" | "presentation" | "bare">,
-  agents: AgentsConfig,
+  profile: Pick<ConfiguredAgentProfile, "kind">,
 ): AgentPresentation {
-  // A bare session is DevHub's conversation view only (`bare`).
-  if (profile.bare === true) return "gui";
-  if (profile.presentation !== undefined) return profile.presentation;
-  const offered = presentationsFor(profile.kind);
-  return offered.includes(agents.default_presentation)
-    ? agents.default_presentation
-    : offered[0]!;
+  return launchPresentation(profile.kind);
 }
 
 export interface GeneralConfig {
@@ -1128,7 +1108,6 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       command: "codex",
       args: [],
       env: {},
-      presentation: undefined,
     },
     {
       id: "claude",
@@ -1137,7 +1116,6 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       command: "claude",
       args: [],
       env: {},
-      presentation: undefined,
     },
     // Cursor has a manifest now, so `custom` — which used to be the truthful
     // kind here, because DevHub had no idea what a Cursor screen looked like —
@@ -1164,7 +1142,6 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       command: "cursor-agent",
       args: [],
       env: {},
-      presentation: undefined,
     },
     // OpenCode (`opencode`). Its manifest was written against captures of
     // 1.19.6 (`agent/detect/opencodeScreens.fixture.ts`), so the row reads
@@ -1176,7 +1153,6 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       command: "opencode",
       args: [],
       env: {},
-      presentation: undefined,
     },
   ];
 }
@@ -1246,7 +1222,6 @@ export function defaultConfig(): Config {
     projects: { directory: undefined },
     orchestrator: DEFAULT_ORCHESTRATOR,
     agents: {
-      default_presentation: "tui",
       resume_after_limit: true,
       resume_after_limit_message: DEFAULT_RESUME_MESSAGE,
       auto_compact_before_cache_expiry: true,
@@ -1383,14 +1358,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** What `primary_entry_point` must be, said when it is not. */
 export const PRIMARY_ENTRY_POINT_RULE =
-  'each Project workflow marks exactly one state primary_entry_point = true, and that state has an entry table (DevHub enters unmatched tasks there at its start: docs/orchestrator.md, "Reading and entering")';
+  "Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け、その状態に entry の表を置いてください (DevHub は起動時に、どれにも当てはまらないタスクをそこへ入れます: docs/orchestrator.md「Reading and entering」)。";
 
 /** What `drop` must be, said when it is not. */
 export const DROP_RULE =
-  'drop = true marks a state whose tasks DevHub drops by rule (docs/orchestrator.md, "Workflows"): only true, and never on a state with an entry or the primary_entry_point';
+  "drop = true は、DevHub が規則でタスクを外す状態の印です (docs/orchestrator.md「Workflows」)。値は true だけで、entry のある状態や primary_entry_point の状態には付けられません。";
 
 const LEADER_FORKS =
-  "リーダーのターンは（メンバーのエスカレーションのリーダーによる審査も）すべて、`orchestrator.model` と `orchestrator.effort` で動くリーダーのフォークです。そのモデルを使うなら、そちらに書いてください。";
+  "リーダーのターンは（メンバーのエスカレーションへのリーダーの代理判断も）すべて、`orchestrator.model` と `orchestrator.effort` で動くリーダーのフォークです。そのモデルを使うなら、そちらに書いてください。";
 
 /** How a member's profile is chosen: by the leader, at each start. */
 const MEMBER_PROFILE_CHOSEN =
@@ -1478,11 +1453,11 @@ export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
   },
   "runtimes.herdr": {
     removed:
-      "Agent は DevHub 自身のソケット上の tmux セッションなので、別の Agent ランタイムを指定する必要はありません。実行するプログラムは各プロファイルの `command` です。",
+      "エージェントは DevHub 自身のソケット上の tmux セッションなので、別のエージェントランタイムを指定する必要はありません。実行するプログラムは各プロファイルの `command` です。",
   },
   "agent_actions.issue.*.start": {
     removed:
-      "Issue アクションは常にその文面を新しい Agent の最初のメッセージとして送ります。送る前にウインドウで確認するかどうかは `confirm_before_send` で決めます。",
+      "Issue アクションは常にその文面を新しいエージェントの最初のメッセージとして送ります。送る前にウインドウで確認するかどうかは `confirm_before_send` で決めます。",
   },
   // What a server is told is the settings tree's, one fact in one place.
   "editor.language_servers.*.settings": {
@@ -1561,6 +1536,16 @@ export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
     removed:
       "配信は常にリーダーのセッションのフォークになりました（リーダーの Context、憲章、種類を共有します）。フォークは `orchestrator.model` と `orchestrator.effort` で動きます。",
   },
+  // An agent is a GUI wherever its kind has one: nothing chooses it
+  // (statiolake/project-items#337).
+  "agents.default_presentation": {
+    removed:
+      "エージェントは、種類が GUI を持つかぎり GUI で起動します (`custom` だけがターミナルです)。既定の表示を選ぶ設定はありません。",
+  },
+  "agent_profiles.*.presentation": {
+    removed:
+      "エージェントは、種類が GUI を持つかぎり GUI で起動します (`custom` だけがターミナルです)。プロファイルごとに表示を選ぶ設定はありません。",
+  },
   // It is always a GUI agent: the orchestrator's side starts nothing else.
   "orchestrator.presentation": {
     removed:
@@ -1579,6 +1564,11 @@ export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
   "orchestrator.purposes.solver": { removed: MEMBER_PROFILE_CHOSEN },
   "orchestrator.purposes.review_light": { removed: MEMBER_PROFILE_CHOSEN },
   "orchestrator.purposes.review_deep": { removed: MEMBER_PROFILE_CHOSEN },
+  // Whether a member settles its plan first is its skill's to say.
+  "orchestrator.plan_first": {
+    removed:
+      "方針を先にリーダーと相談するかどうかはスキルで決めることになりました（`/devhub-member` スキル、またはチームのスキル）。",
+  },
 };
 
 /** `path` is `pattern`'s, a `*` segment any one key. */
@@ -2502,12 +2492,6 @@ function validateAgentProfiles(
       fail("invalid_profile", `${prefix}.args`);
     }
     if (
-      profile.presentation !== undefined &&
-      !presentationsFor(profile.kind).includes(profile.presentation)
-    ) {
-      fail("invalid_profile", `${prefix}.presentation`);
-    }
-    if (
       profile.description !== undefined &&
       (profile.description.includes("\0") || profile.description.length > 300)
     ) {
@@ -2523,8 +2507,8 @@ function validateAgentProfiles(
     }
     if (
       profile.bare === true &&
-      ((profile.kind !== "claude" && profile.kind !== "codex") ||
-        profile.presentation === "tui")
+      profile.kind !== "claude" &&
+      profile.kind !== "codex"
     ) {
       fail("invalid_profile", `${prefix}.bare`);
     }
@@ -2723,13 +2707,6 @@ export function validateConfig(
   if (orchestratorKey !== undefined) {
     fail("invalid_orchestrator", `orchestrator.${orchestratorKey}`);
   }
-  if (
-    !(AGENT_PRESENTATIONS as readonly string[]).includes(
-      config.agents.default_presentation,
-    )
-  ) {
-    fail("invalid_profile", "agents.default_presentation");
-  }
   if (resumeMessageProblem(config.agents.resume_after_limit_message)) {
     fail("invalid_resume_message", "agents.resume_after_limit_message");
   }
@@ -2758,18 +2735,10 @@ export function validateConfig(
     for (const id of ids) {
       const named = config.agentProfiles.find((profile) => profile.id === id);
       if (named === undefined) fail("invalid_orchestrator_purpose", path);
-      if (profilePresentation(named, config.agents) !== "gui")
+      if (profilePresentation(named) !== "gui")
         fail("invalid_orchestrator_purpose", path);
     }
   }
-  // Each plan_first id names one of the profiles, as a purpose's does.
-  for (const id of config.orchestrator.plan_first)
-    if (!config.agentProfiles.some((profile) => profile.id === id))
-      throw new ConfigError({
-        code: "invalid_orchestrator",
-        path: "orchestrator.plan_first",
-        hint: `names ${JSON.stringify(id)}, which is no agent profile: each entry is an [[agent_profiles]] id`,
-      });
   for (const [name, text] of Object.entries(config.orchestrator.texts)) {
     const problem = injectedTextProblem(name, text);
     if (problem !== undefined)
@@ -3157,7 +3126,6 @@ function agentProfileFromTable(
       "args",
       "env",
       "secrets",
-      "presentation",
       "hidden",
       "description",
       "advisor",
@@ -3173,16 +3141,6 @@ function agentProfileFromTable(
     fail("invalid_profile_kind", `${prefix}.kind`);
   }
   const kind = named as AgentProfileKind;
-  const presentation =
-    table["presentation"] === undefined
-      ? undefined
-      : optionalString(table, "presentation", prefix, "");
-  if (
-    presentation !== undefined &&
-    !(AGENT_PRESENTATIONS as readonly string[]).includes(presentation)
-  ) {
-    fail("invalid_profile", `${prefix}.presentation`);
-  }
   const rawEnv = table["env"];
   const env: Record<string, string> = {};
   if (rawEnv !== undefined) {
@@ -3219,7 +3177,6 @@ function agentProfileFromTable(
     args: optionalStringArray(table, "args", prefix, []),
     env,
     ...(Object.keys(secrets).length === 0 ? {} : { secrets }),
-    presentation: presentation as AgentPresentation | undefined,
     ...(optionalBoolean(table, "hidden", prefix, false)
       ? { hidden: true }
       : {}),
@@ -3364,7 +3321,6 @@ export function interpretConfig(document: unknown): Config {
   checkKeys(
     agentsTable,
     [
-      "default_presentation",
       "resume_after_limit",
       "resume_after_limit_message",
       "auto_compact_before_cache_expiry",
@@ -3379,7 +3335,7 @@ export function interpretConfig(document: unknown): Config {
   const cliStart = (cli: CliName): CliStart => {
     const path = `agents.${cli}`;
     const cliTable = requireTable(agentsTable[cli] ?? {}, path);
-    checkKeys(cliTable, ["model", "effort"], path);
+    checkKeys(cliTable, ["model", "effort", "mode"], path);
     return {
       model: optionalString(
         cliTable,
@@ -3393,6 +3349,7 @@ export function interpretConfig(document: unknown): Config {
         path,
         defaults.agents[cli].effort,
       ),
+      mode: optionalString(cliTable, "mode", path, defaults.agents[cli].mode),
     };
   };
 
@@ -3712,12 +3669,6 @@ export function interpretConfig(document: unknown): Config {
         const guide = orchestratorText("worker_guide");
         return guide === undefined || guide.trim() === "" ? undefined : guide;
       })(),
-      plan_first: optionalStringArray(
-        orchestratorTable,
-        "plan_first",
-        "orchestrator",
-        [],
-      ).map((one) => one.trim()),
       texts: (() => {
         const table = requireTable(
           orchestratorTable["texts"] ?? {},
@@ -3742,7 +3693,7 @@ export function interpretConfig(document: unknown): Config {
           throw new ConfigError({
             code: "invalid_orchestrator",
             path: "orchestrator.events",
-            hint: `names ${JSON.stringify(pattern)}, an event type DevHub no longer has: ${RETIRED_EVENT_TYPES[pattern.replace(/^!/u, "")] ?? "that event type is gone"}; remove the pattern`,
+            hint: `${JSON.stringify(pattern)} は DevHub にもうないイベントの種類です: ${RETIRED_EVENT_TYPES[pattern.replace(/^!/u, "")] ?? "その種類はなくなりました"}。このパターンを消してください。`,
           });
         return pattern;
       }),
@@ -3824,13 +3775,13 @@ export function interpretConfig(document: unknown): Config {
                     throw new ConfigError({
                       code: "invalid_type",
                       path: at,
-                      hint: 'approval = "<step>" names the step the person lets the task proceed to (an escalation that names it: --step) before it may enter this state: a non-empty string, never on the primary_entry_point or a drop state',
+                      hint: 'approval = "<step>" は、タスクがこの状態に入る前にマスターが許す工程 (それを名指すエスカレーション: --step) の名前です。空でない文字列で、primary_entry_point の状態や drop の状態には付けられません。',
                     });
                   if (path.endsWith(".exit_approval"))
                     throw new ConfigError({
                       code: "invalid_type",
                       path: at,
-                      hint: 'exit_approval = "<step>" names the step the person lets the task proceed to (an escalation that names it: --step) before it may leave this state; a move out without it is told to the member and the leader, never written back: a non-empty string, never on a done = "auto" or a drop state',
+                      hint: 'exit_approval = "<step>" は、タスクがこの状態を出る前にマスターが許す工程 (それを名指すエスカレーション: --step) の名前です。許しなく出たことはメンバーとリーダーに伝え、書き戻しません。空でない文字列で、done = "auto" の状態や drop の状態には付けられません。',
                     });
                   return fail("invalid_type", at);
                 },
@@ -3849,7 +3800,7 @@ export function interpretConfig(document: unknown): Config {
             throw new ConfigError({
               code: "invalid_type",
               path: "orchestrator.github.default_workflow",
-              hint: 'default_workflow names one of the [[orchestrator.github.workflows."OWNER/N"]] (its OWNER/N): the workflow of a task whose Issue is on no Project with one',
+              hint: 'default_workflow は [[orchestrator.github.workflows."OWNER/N"]] のどれか (その OWNER/N) を指します: ワークフローのある Project にない Issue のタスクが使うワークフローです。',
             });
           return { default_workflow: named };
         })(),
@@ -3877,12 +3828,6 @@ export function interpretConfig(document: unknown): Config {
       timers: orchestratorTimers,
     },
     agents: {
-      default_presentation: optionalString(
-        agentsTable,
-        "default_presentation",
-        "agents",
-        defaults.agents.default_presentation,
-      ) as AgentPresentation,
       resume_after_limit: optionalBoolean(
         agentsTable,
         "resume_after_limit",
@@ -4135,7 +4080,6 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       : { projects: { directory: config.projects.directory } }),
     orchestrator: orchestratorDocument(config.orchestrator),
     agents: {
-      default_presentation: config.agents.default_presentation,
       resume_after_limit: config.agents.resume_after_limit,
       resume_after_limit_message: config.agents.resume_after_limit_message,
       auto_compact_before_cache_expiry:
@@ -4175,11 +4119,6 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       Object.keys(profile.secrets).length === 0
         ? {}
         : { secrets: { ...profile.secrets } }),
-      // Absent rather than written out when it follows the default, so the
-      // default stays one line a person can change.
-      ...(profile.presentation === undefined
-        ? {}
-        : { presentation: profile.presentation }),
       ...(profile.hidden === true ? { hidden: true } : {}),
       ...(profile.description === undefined
         ? {}
@@ -4488,10 +4427,10 @@ function problemText(error: unknown): string {
     code,
     ...(path === undefined
       ? []
-      : [`at ${path}${hint === undefined ? "" : `: ${hint}`}`]),
+      : [`(${path})${hint === undefined ? "" : `: ${hint}`}`]),
     ...(location === undefined
       ? []
-      : [`(line ${String(location.line)}, column ${String(location.column)})`]),
+      : [`(${String(location.line)} 行目、${String(location.column)} 列目)`]),
   ].join(" ");
 }
 
@@ -4501,8 +4440,8 @@ export function settingsCheckMessage(
   check: SettingsCheck,
 ): string {
   return check.ok
-    ? `${file}: OK, DevHub would load it.`
-    : `${file}: refused: ${check.problem ?? "unknown"}. DevHub keeps running on the last settings that loaded.`;
+    ? `${file}: OK。DevHub はこのまま読み込めます。`
+    : `${file}: 読み込めません: ${check.problem ?? "理由不明"}\nDevHub は最後に読み込めた設定で動き続けます。`;
 }
 
 /** Re-exported so `writeFile` stays a single import for callers that need it. */

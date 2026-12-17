@@ -29,17 +29,17 @@ export const NO_META: AgentMeta = Object.freeze({});
 export function metaKeyProblem(key: string): string | undefined {
   return META_KEY.test(key)
     ? undefined
-    : `${JSON.stringify(key)} is not a metadata key: a key starts with a letter and has up to 32 letters, digits, '_', '.' or '-'.`;
+    : `${JSON.stringify(key)} はメタデータのキーにできません。キーは英字で始め、英数字・'_'・'.'・'-' で 32 文字までです。`;
 }
 
 /** Why `value` cannot be a value, in a sentence; undefined when it can. */
 export function metaValueProblem(value: string): string | undefined {
   if ([...value].length > META_VALUE_LIMIT)
-    return `a metadata value is at most ${String(META_VALUE_LIMIT)} characters.`;
+    return `メタデータの値は ${String(META_VALUE_LIMIT)} 文字までにしてください。`;
   // One line: it is drawn as a line of a tooltip and printed as one by --tell.
   // eslint-disable-next-line no-control-regex -- control characters are the point
   if (/[\u0000-\u001f\u007f]/u.test(value))
-    return "a metadata value is one line of text, with no control characters.";
+    return "メタデータの値は制御文字のない 1 行にしてください。";
   return undefined;
 }
 
@@ -65,7 +65,7 @@ export function withMeta(
   if (meta[key] === value) return meta;
   if (!(key in meta) && Object.keys(meta).length >= META_PAIR_LIMIT)
     throw new Error(
-      `an agent carries at most ${String(META_PAIR_LIMIT)} metadata keys; unset one first.`,
+      `エージェントのメタデータのキーは ${String(META_PAIR_LIMIT)} 個までです。先にどれかを外してください。`,
     );
   return Object.freeze({ ...meta, [key]: value });
 }
@@ -85,7 +85,8 @@ export function parseMetaPair(
   text: string,
 ): { readonly key: string; readonly value: string } | string {
   const at = text.indexOf("=");
-  if (at <= 0) return `--meta takes KEY=VALUE, not ${JSON.stringify(text)}.`;
+  if (at <= 0)
+    return `--meta には KEY=VALUE を渡してください (${JSON.stringify(text)} ではなく)。`;
   const key = text.slice(0, at);
   const value = text.slice(at + 1);
   return metaKeyProblem(key) ?? metaValueProblem(value) ?? { key, value };

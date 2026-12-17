@@ -283,13 +283,12 @@ type StringField<V extends TellVerb> = {
  * (`browser`'s words, `secrets set`'s value). The one statement of it —
  * `readsStdin` and `withStdinText` both read it — and a `Record` over every
  * verb, so a verb added without saying which of its texts may be `-` does
- * not compile (#185: `bug --body -` was missing from two hand-kept lists).
+ * not compile (#185: `trouble --body -` was missing from two hand-kept lists).
  */
 export const STDIN_TEXT_FIELDS: {
 	readonly [V in TellVerb]: readonly StringField<V>[] | "own";
 } = {
 	help: [],
-	sure: [],
 	skill: [],
 	"settings-check": [],
 	"workspace-list": [],
@@ -345,11 +344,13 @@ export const STDIN_TEXT_FIELDS: {
 	link: [],
 	notify: ["text"],
 	"escalation-edit": ["body", "addition"],
-	"bug-new": ["body"],
-	"bug-list": [],
-	"bug-show": [],
-	"bug-separate": ["reason"],
-	"bug-edit": ["body"],
+	"trouble-new": ["body"],
+	"trouble-list": [],
+	"trouble-show": [],
+	"trouble-separate": ["reason"],
+	"trouble-resolve": ["reason"],
+	"trouble-pass": ["reason"],
+	"trouble-edit": ["body"],
 	"escalation-new": ["body"],
 	decoy: [],
 	"escalation-screen": ["reason", "text"],
@@ -367,8 +368,6 @@ export const STDIN_TEXT_FIELDS: {
 	"task-gate-new": ["note"],
 	"task-gate-pass": ["note"],
 	"task-priority": [],
-	"decisions-search": [],
-	"decisions-show": [],
 	"orchestrator-forks-stop": [],
 	"task-gate-wait": ["note"],
 	"task-gate-edit": ["note"],
@@ -377,6 +376,7 @@ export const STDIN_TEXT_FIELDS: {
 	"task-unlink": [],
 	"task-bind": [],
 	"task-unbind": [],
+	"task-primary": [],
 	"task-done": ["body"],
 	"task-drop": [],
 	"task-cleanup": [],

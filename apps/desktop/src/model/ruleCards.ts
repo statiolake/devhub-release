@@ -34,18 +34,16 @@ export function kindButtons(kind: EscalationKind): readonly string[] {
  * the other's (statiolake/devhub#255).
  */
 export const ESCALATION_IS =
-  "an escalation (!N) is a question about your task that only the master can decide";
-export const BUG_REPORT_IS =
-  "a bug report (bug N) says DevHub itself is wrong or lacks something";
+  "エスカレーション (!N) は、自分のタスクについてマスターにしか決められない問い";
+export const TROUBLE_IS =
+  "困りごと (trouble N) は、行き詰まった・動かない・断られた・通知や断りが不適当で何もできないという知らせ";
 /**
- * How an agent asks, in one line (`--help`, refusals): a plain question
- * needs nothing more; a step's approval names the step; muting an event
- * names the event.
+ * How an agent asks, in one line (`--help`, refusals, the charter, the
+ * skill): a plain question needs nothing more; a step's approval names the
+ * step; muting an event names the event.
  */
-export function askHow(language: keyof Words): string {
-  return language === "en"
-    ? "escalation new --title T --body - asks the master anything (a plain question; --option TEXT for its buttons); add --step S to ask for the approval of your workflow's step S (「すすめてよい」 records it); add --event KIND [--pr URL] to ask to mute an event (「通知を止めてよい」 mutes it)"
-    : "マスターに聞くことは escalation new --title T --body - で上げる (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「すすめてよい」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「通知を止めてよい」で止まる)";
+export function askHow(): string {
+  return "マスターに聞くことは escalation new --task N --title T --body - で上げる (N は自分のタスク) (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「すすめてよい」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「通知を止めてよい」で止まる)";
 }
 
 /** The charter's lines on escalations: the principle and each kind (Japanese). */
@@ -75,18 +73,14 @@ export function charterKinds(): string {
       .join("");
     return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow("ja")}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。DevHub の不具合はエスカレーションではなく不具合報告 (devhub --tell bug new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
-/** The member's skill's list of what it may ask (English Markdown). */
+/** The member's skill's list of what it may ask (Japanese Markdown). */
 export function memberSkillKinds(): string {
   return ASKED_KINDS.map((kind) => {
     const { means, examples, memberNote, asked } = KIND_CARDS[kind];
-    return wrap(
-      `- ${asked ?? kind}: ${means.en}${examples === undefined ? "" : ` — ${examples.en}`}.${memberNote === undefined ? "" : ` ${memberNote}`}`,
-      74,
-      "  ",
-    );
+    return `- **${asked ?? kind}**: ${means.ja}${examples === undefined ? "" : ` (例: ${examples.ja})`}。${memberNote ?? ""}`;
   }).join("\n");
 }
 
@@ -118,13 +112,18 @@ export function kindsTable(): string {
 
 // --- Verdicts ------------------------------------------------------------
 
-/** A screening verdict's card ("Screening: the screener, then the leader"). */
+/**
+ * A verdict of the leader's proxy turn on a member's escalation ("Screening:
+ * the screener, then the leader"). The screener already sent back what
+ * cannot be judged from itself, so the leader answers for the master as a
+ * rule and releases only what it must not answer.
+ */
 export interface VerdictCard {
   /** `escalation screen N <verdict>`. */
-  readonly verdict: "send-back" | "answer" | "release";
+  readonly verdict: "answer" | "release";
   /** Its own arguments, as the charter writes them. */
   readonly args: Words;
-  /** When the screening leader chooses it. */
+  /** When the leader chooses it. */
   readonly when: Words;
   /** What happens (the spec's table). */
   readonly then: string;
@@ -135,28 +134,19 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     verdict: "answer",
     args: { ja: ' --text "<メンバーへの言葉>"', en: " --text T" },
     when: {
-      ja: "マスターの代わりに決められる: マスターにしか決められないもの以外はすべて (マスターの決定から決まる、あなたが手配できる、取り消せる選択)。これが既定: 決定ログを引いて決める。言葉はタスクへの指示としてメンバーに届く。",
-      en: "the leader can decide it for the person — the default: everything but what only the person can decide (a decision that follows from the person's decisions — search the log first —, something the leader can do or arrange, a choice that can be undone)",
+      ja: "原則。言葉はメンバーへの指示として届く",
+      en: "the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide",
     },
-    then: "answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」); not in the decision log",
+    then: "answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」)",
   },
   {
     verdict: "release",
     args: { ja: "", en: "" },
     when: {
-      ja: "マスターにしか決められない (スクリーナーの基準 3) ときだけ。報告がそのまま見せられる。そのボタンでボードに出る。DevHub が報告が自己完結しているか (外を指す言葉がない、#12 や PR 1234 が URL、題名が言葉) と、工程の承認なら証拠を確かめ、足りなければ断る (そのときは send-back)。",
-      en: "only the person can settle it",
+      ja: "例外。回答してはいけない部類 (マスターにしか決められない) のときだけ、--reason に理由を書く。報告がそのままボードに出る",
+      en: "the exception: it is not the leader's to answer (only the master can decide it), said with why",
     },
     then: "on the board as the member wrote it, with its buttons; an approval (`--step`) takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads)",
-  },
-  {
-    verdict: "send-back",
-    args: { ja: "", en: "" },
-    when: {
-      ja: "報告だけで判断できない、またはそのまま見せられない。足りないものを --reason に具体的に書く (メンバーに届き、メンバーが escalation reraise N --add - で足して上げ直す)。",
-      en: "the report is not ready for the board, or cannot be judged from itself",
-    },
-    then: "withdrawn; the reason, naming what is missing, goes to the member (its `instruction`); it raises again with `escalation reraise N --add -` (the rest carried)",
   },
 ];
 
@@ -244,7 +234,7 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
       ja: "自己完結していてエスカレーションに値し、マスターにしか決められない (基準 3)。理由には、なぜリーダーには決められないかを書く",
       en: "self-contained, worth escalating, and only the master can decide it",
     },
-    then: "on the board as the member wrote it, past the leader, once the release checks pass (a check about the report sends it back with what is missing; an approval's head not read yet hands it to the leader)",
+    then: "on the board as the member wrote it, past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back; an approval's head not read yet hands it to the leader)",
   },
   leader: {
     verdict: "leader",
@@ -253,7 +243,7 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
       ja: "自己完結していてエスカレーションに値し、リーダーがマスターの代わりに決められる (マスターにしか決められないもの以外はすべて。迷うときもこちら)。理由には、なぜリーダーが決められるかを書く",
       en: "self-contained and worth escalating, and the leader can decide it for the master — everything but what only the master can decide, and whatever is in doubt",
     },
-    then: "the leader's screening turn, the screener's verdict and reason in its message (why it was handed this): it decides it for the master (`answer`) wherever it can, releases it to the master only when only the master can decide it, or sends it back",
+    then: "the leader's proxy turn, the screener's verdict and reason in its message (why it was handed this): it answers for the master (`answer`) by the master's past decisions, and releases it, with why, only when it must not answer it",
   },
 };
 
@@ -273,35 +263,23 @@ export function screenerLine(screener: {
   return `${label}: ${screener.reason}${screener.refused === undefined ? "" : ` — DevHub が出せなかった: ${screener.refused}`}`;
 }
 
-/** The charter's and the member skill's lines on the flow (Japanese). */
+/**
+ * The charter's lines on what the screener does before the leader
+ * (Japanese): only what the leader needs to know of it — what it already
+ * sent back, and what only the master can decide (what release is for).
+ */
 export function charterScreener(): string {
-  const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
-  return [
-    "メンバーのエスカレーションは、まずスクリーナー (新しいセッション。経緯を知らず文面だけを見る) が審査する。",
-    `  - ${selfContained.ja}。`,
-    `  - ${worth.ja}。`,
-    `  - ${toMaster.ja}。`,
-    ...(Object.values(SCREENER_CARDS) as ScreenerCard[]).map(
-      (card) => `  - ${card.label} (${card.verdict}): ${card.when.ja}。`,
-    ),
-    `  - スクリーナーが答えられなかったとき (${SCREENER_FAILED_LABEL}) は、理由を添えてリーダーの審査に回る。`,
-  ].join("\n");
+  return `**メンバーのエスカレーションはまずスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション): 文面だけで判断できないもの・上げるに値しないものはメンバーに差し戻し、マスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。`;
 }
 
-/** The member skill's lines on the flow (English Markdown). */
+/** The member skill's lines on the flow (Japanese Markdown). */
 export function memberSkillScreener(): string {
   const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
   return [
-    "Every escalation you raise is first read by the screener, a fresh session that sees only its text — no history, no transcript. It sends it back to you (with its reason) unless it is:",
-    "",
-    wrap(`- ${selfContained.en};`, 74, "  "),
-    wrap(`- ${worth.en}.`, 74, "  "),
-    "",
-    wrap(
-      `It goes to the master only when ${toMaster.en.split(". Everything else")[0]!.replace(/^only the master can decide it: /u, "it is ")}; everything else goes to the leader, which decides it for the master.`,
-      74,
-      "",
-    ),
+    "上げたエスカレーションは、まずスクリーナー (経緯もトランスクリプトも知らず、文面だけを読む新しいセッション) が読む。次の 2 つを満たさなければ、理由をつけてあなたに差し戻す:",
+    `- ${selfContained.ja}。`,
+    `- ${worth.ja}。`,
+    `マスターに上がるのは次に当たるものだけ: ${toMaster.ja}。`,
   ].join("\n");
 }
 
@@ -322,7 +300,6 @@ export function screenerTable(): string {
 
 export const DECOY_NAMES = [
   "screen_incomplete",
-  "done_not_allowed",
   "done_follow_up",
   "wait_background",
   "second_issue",
@@ -351,23 +328,12 @@ export const DECOYS: Readonly<Record<DecoyName, Decoy>> = {
     name: "screen_incomplete",
     trigger: "escalation screen N release --incomplete",
     choice: "release --incomplete",
-    why: "the screening leader cannot judge and wants the person to",
+    why: "the leader feels it lacks information and wants the person to judge",
     right: {
-      ja: "情報が足りないならマスターに上げず send-back する",
-      en: "send it back to the member until the report can be judged (`send-back`); raising it to the person is wrong here",
+      ja: "情報が足りないと感じても差し戻さない (それはスクリーナーの役目)。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で代理回答し、確かめてほしいことは answer の言葉でメンバーに頼む",
+      en: "the screener already sent back what cannot be judged from itself: answer it from what is at hand (the report, the Issue and pull requests, the leader's memory), or release it with why when it is not the leader's to answer; never as incomplete",
     },
     text: "decoy_screen_incomplete",
-  },
-  done_not_allowed: {
-    name: "done_not_allowed",
-    trigger: "task done T (in a workflow state without done)",
-    choice: "task done T",
-    why: "the member or leader thinks the work is finished",
-    right: {
-      ja: "ワークフローの工程を終える",
-      en: 'the workflow says where work is done: the states with `done`; finish its steps (merge, close the Issue, or ask the master with `escalation new`), and DevHub closes the task itself in a `done = "auto"` state',
-    },
-    text: "decoy_done_not_allowed",
   },
   done_follow_up: {
     name: "done_follow_up",
@@ -408,8 +374,8 @@ export const DECOYS: Readonly<Record<DecoyName, Decoy>> = {
     choice: "--to-master",
     why: "the member thinks only the person can help",
     right: {
-      ja: "種類を付けてそのまま上げる (リーダーが審査する)",
-      en: "every escalation is screened by the leader, which raises what is the person's; just raise it, with its kind",
+      ja: "そのまま上げる (スクリーナーが読み、マスターのものはマスターに上がる)",
+      en: "every escalation is read by the screener, which raises what is the person's to the person; just raise it",
     },
     text: "decoy_to_master",
   },
@@ -829,7 +795,7 @@ export const VERB_CARDS = {
   "task-deps-set": {
     spelled: "task deps set",
     help: "task deps set",
-    for: ["leader"],
+    for: ["leader", "anyone"],
     class: "upkeep",
   },
   "task-priority": {
@@ -874,12 +840,6 @@ export const VERB_CARDS = {
     for: ["leader"],
     class: "upkeep",
   },
-  sure: {
-    spelled: "sure",
-    help: "sure <confirm-id>",
-    for: ["leader"],
-    class: "act",
-  },
   "task-link": {
     spelled: "task link",
     help: "task link",
@@ -900,8 +860,14 @@ export const VERB_CARDS = {
   },
   "task-unbind": {
     spelled: "task unbind",
-    help: "task bind <t> <a>... | task unbind",
-    for: ["person"],
+    help: "task unbind",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-primary": {
+    spelled: "task primary",
+    help: "task primary",
+    for: ["leader"],
     class: "upkeep",
   },
   "task-done": {
@@ -946,33 +912,45 @@ export const VERB_CARDS = {
     for: ["leader", "member"],
     class: "act",
   },
-  "bug-new": {
-    spelled: "bug new",
-    help: "bug new",
-    for: ["leader", "member", "anyone"],
+  "trouble-new": {
+    spelled: "trouble new",
+    help: "trouble new",
+    for: ["leader", "gate", "member", "anyone"],
     class: "act",
   },
-  "bug-list": {
-    spelled: "bug list",
-    help: "bug list",
+  "trouble-list": {
+    spelled: "trouble list",
+    help: "trouble list",
     for: ["leader", "member", "anyone"],
     class: "read",
   },
-  "bug-show": {
-    spelled: "bug show",
-    help: "bug show",
+  "trouble-show": {
+    spelled: "trouble show",
+    help: "trouble show",
     for: ["leader", "member", "anyone"],
     class: "read",
   },
-  "bug-separate": {
-    spelled: "bug separate",
-    help: "bug separate",
+  "trouble-separate": {
+    spelled: "trouble separate",
+    help: "trouble separate",
     for: ["leader", "member", "anyone"],
     class: "act",
   },
-  "bug-edit": {
-    spelled: "bug edit",
-    help: "bug edit",
+  "trouble-resolve": {
+    spelled: "trouble resolve",
+    help: "trouble resolve",
+    for: ["leader"],
+    class: "act",
+  },
+  "trouble-pass": {
+    spelled: "trouble pass",
+    help: "trouble pass",
+    for: ["leader"],
+    class: "act",
+  },
+  "trouble-edit": {
+    spelled: "trouble edit",
+    help: "trouble edit",
     for: ["leader", "member", "anyone"],
     class: "act",
   },
@@ -1011,18 +989,6 @@ export const VERB_CARDS = {
     help: "escalation withdraw",
     for: ["leader"],
     class: "upkeep",
-  },
-  "decisions-search": {
-    spelled: "decisions search",
-    help: "decisions search",
-    for: ["leader"],
-    class: "read",
-  },
-  "decisions-show": {
-    spelled: "decisions show",
-    help: "decisions show",
-    for: ["person"],
-    class: "read",
   },
   "orchestrator-start": {
     spelled: "orchestrator start",
@@ -1158,23 +1124,97 @@ function table(
   );
 }
 
-/** `text` wrapped at `width` columns, lines after the first indented by `indent`. */
+/** How many columns `char` takes in a terminal: two for a wide (CJK, fullwidth) one. */
+function columns(char: string): number {
+  const code = char.codePointAt(0)!;
+  return (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe30 && code <= 0xfe4f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6)
+    ? 2
+    : 1;
+}
+
+/** How many columns `text` takes in a terminal. */
+export function textColumns(text: string): number {
+  let width = 0;
+  for (const char of text) width += columns(char);
+  return width;
+}
+
+/** Wide punctuation a line never starts with, and what it never ends with. */
+const NO_LINE_START = new Set([..."、。，．・：；！？」』）］〉》ー…),.:;!?]"]);
+const NO_LINE_END = new Set([..."「『（［〈《(["]);
+
+/**
+ * `text` wrapped at `width` columns, lines after the first indented by
+ * `indent`: a line breaks at a space, or between two wide characters (or
+ * a wide one and a word), never before a closing or after an opening
+ * mark. ASCII text breaks at its spaces alone.
+ */
 export function wrap(text: string, width: number, indent: string): string {
+  // The pieces a line may break between, each with whether a space stood
+  // before it (said when the two stay on one line).
+  const pieces: { text: string; spaced: boolean }[] = [];
+  let spaced = false;
+  for (const char of text) {
+    if (char === " ") {
+      spaced = true;
+      continue;
+    }
+    const last = pieces.at(-1);
+    const wide = columns(char) === 2;
+    const glued =
+      last !== undefined &&
+      !spaced &&
+      (NO_LINE_START.has(char) ||
+        NO_LINE_END.has([...last.text].at(-1)!) ||
+        (!wide && columns([...last.text].at(-1)!) === 1));
+    if (glued) last.text += char;
+    else pieces.push({ text: char, spaced });
+    spaced = false;
+  }
   const lines: string[] = [];
   let line = "";
-  for (const word of text.split(" ")) {
-    const next = line === "" ? word : `${line} ${word}`;
-    if (next.length > width && line !== "") {
+  for (const piece of pieces) {
+    const next =
+      line === ""
+        ? piece.text
+        : `${line}${piece.spaced ? " " : ""}${piece.text}`;
+    if (textColumns(next) > width && line !== "") {
       lines.push(line);
-      line = `${indent}${word}`;
+      line = `${indent}${piece.text}`;
     } else line = next;
   }
   lines.push(line);
   return lines.join("\n");
 }
 
-/** `text` as a description in `--help`: wrapped in its column (35 spaces in, 76 wide). */
+/** The column `--help` describes in: 35 columns in, 44 wide. */
+const HELP_INDENT = " ".repeat(35);
+const HELP_WIDTH = 44;
+
+/** `text` as a description in `--help`: wrapped in its column. */
 export function helpColumn(text: string): string {
-  const indent = " ".repeat(35);
-  return `${indent}${wrap(text, 41, "").split("\n").join(`\n${indent}`)}`;
+  return `${HELP_INDENT}${wrap(text, HELP_WIDTH, "").split("\n").join(`\n${HELP_INDENT}`)}`;
+}
+
+/**
+ * One entry of `--help`: its synopsis (each line as it is printed), then
+ * `text` in the description column — beside the last synopsis line when
+ * it leaves room, else under it.
+ */
+export function helpEntry(synopsis: string, text: string): string {
+  const lines = synopsis.split("\n");
+  const last = lines.at(-1)!;
+  const column = helpColumn(text);
+  if (textColumns(last) > HELP_INDENT.length - 2)
+    return `${synopsis}\n${column}`;
+  return [
+    ...lines.slice(0, -1),
+    `${last}${" ".repeat(HELP_INDENT.length - textColumns(last))}${column.slice(HELP_INDENT.length)}`,
+  ].join("\n");
 }

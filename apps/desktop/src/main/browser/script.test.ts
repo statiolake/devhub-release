@@ -84,12 +84,14 @@ describe("browser run", () => {
 		const outcome = await run(`await page.keyboard.type("x");`);
 		expect(outcome.ok).toBe(false);
 		expect(outcome.message).toBe(
-			`page.keyboard is not supported in DevHub's browser (docs/browser.md, "How Agents drive it: a script", lists what is).`,
+			`page.keyboard は DevHub のブラウザでは使えない (使えるものは docs/browser.md の "How Agents drive it: a script" にある)。`,
 		);
 		const locator = await run(
 			`page.getByRole("button").dragTo(page.locator("b"));`,
 		);
-		expect(locator.message).toMatch(/^locator\.dragTo is not supported/u);
+		expect(locator.message).toMatch(
+			/^locator\.dragTo は DevHub のブラウザでは使えない/u,
+		);
 		// Awaiting a page is not a thenable's call.
 		expect((await run(`const p = await page; return p === page;`)).value).toBe(
 			"true",
@@ -146,7 +148,7 @@ describe("browser run", () => {
 		const started = Date.now();
 		const outcome = await run(`for (;;) {}`, port(), 400);
 		expect(outcome.ok).toBe(false);
-		expect(outcome.message).toMatch(/ran past its 400 ms/u);
+		expect(outcome.message).toMatch(/400 ms を超えたので止めた/u);
 		expect(Date.now() - started).toBeLessThan(5_000);
 	});
 

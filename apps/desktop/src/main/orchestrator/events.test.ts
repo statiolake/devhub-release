@@ -157,7 +157,7 @@ describe("an event's line", () => {
 		// The rule to apply it across is the charter's (6), not the message's.
 		expect(answer).toBe(`!12 「はい」\n${answerAbout(TASK, 12, "q")}`);
 		expect(charterFor("fork")).toContain(
-			"同じ判断で片づくものは、審査待ちならその番で審査し",
+			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
 		);
 		const [request] = personMessages({
 			type: "person.new_request",
@@ -165,9 +165,7 @@ describe("an event's line", () => {
 			text: "調べて",
 		});
 		// Folding it into a task is the charter's (6): task drop, never done.
-		expect(request).toBe(
-			"%3 マスターからの依頼 (タスク %3 を作りました):\n調べて",
-		);
+		expect(request).toBe("%3 マスターからの依頼 (タスクを作成済み):\n調べて");
 		expect(charterFor("fork")).toContain(
 			"既存のタスクへの指示として統合できるなら、そのエージェントに伝え、依頼のタスクは task drop で外す",
 		);
@@ -804,13 +802,12 @@ describe("an answered escalation, for the main leader", () => {
 		);
 	});
 
-	it("asks the main leader to apply the answer to the other open escalations, with the verbs, and to write one criterion stripped of the case (statiolake/project-items#321)", () => {
+	it("asks the main leader to apply the answer to the other open escalations, with the verbs, and nothing to record: the lesson is the light step's (statiolake/project-items#321, #329)", () => {
 		const next = answeredNext(12);
 		expect(next).toContain("devhub --tell escalation list");
 		expect(next).toContain("devhub --tell escalation screen N answer");
 		expect(next).toContain("devhub --tell escalation withdraw N");
 		expect(next).toContain("!12 のマスターの答えと同じ理由");
-		expect(next).toContain("個別事情を除いた判断基準");
-		expect(next).toContain("「基準: …」");
+		expect(next).not.toContain("基準");
 	});
 });

@@ -152,21 +152,30 @@ describe("a page's popup", () => {
 
 	it("is the size its features ask, within bounds, over DevHub's window", () => {
 		const parent = {} as Electron.BaseWindow;
-		expect(popupWindowOptions(parent, "width=480,height=640")).toMatchObject({
+		expect(
+			popupWindowOptions(parent, "width=480,height=640", false),
+		).toMatchObject({
 			width: 480,
 			height: 640,
 			parent,
+			show: true,
 			webPreferences: guestPreferences(),
 		});
 		expect(
-			popupWindowOptions(undefined, "width=20,height=99999"),
+			popupWindowOptions(undefined, "width=20,height=99999", false),
 		).toMatchObject({
 			width: 200,
 			height: 1600,
 		});
-		expect(popupWindowOptions(undefined, "")).toMatchObject({
+		expect(popupWindowOptions(undefined, "", false)).toMatchObject({
 			width: 600,
 			height: 700,
+		});
+	});
+
+	it("is not shown by itself when an Agent's act opened it: a window shown is a window focused (#335)", () => {
+		expect(popupWindowOptions(undefined, "", true)).toMatchObject({
+			show: false,
 		});
 	});
 });

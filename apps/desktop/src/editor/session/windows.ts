@@ -155,7 +155,11 @@ export function splitWindow(
  */
 export function tabWindow(
   session: Session,
-  args: { readonly buffer: BufferNumber | "new" },
+  args: {
+    readonly buffer: BufferNumber | "new";
+    /** False: the new tab's window does not take the keys (an Agent's open, #335). */
+    readonly focus?: boolean;
+  },
 ): Step {
   const effects: Effect[] = [];
   const ready = readied(session, args.buffer, effects);
@@ -167,7 +171,7 @@ export function tabWindow(
       "editor",
       "--buffer",
       String(ready.buffer),
-      "--focus",
+      ...(args.focus === false ? [] : ["--focus"]),
     ),
   );
   return ok(ready.session, effects);

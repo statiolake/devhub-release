@@ -24,21 +24,21 @@ func ReadAttachments(paths []string) (map[string]string, error) {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s is not there", path)
+			return nil, fmt.Errorf("%s がありません。パスを確かめてください", path)
 		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a file", path)
+			return nil, fmt.Errorf("%s はファイルではありません。ファイルを付けてください", path)
 		}
 		if info.Size() > MaxAttachment {
-			return nil, fmt.Errorf("%s is %.1f MB; a file is at most %d MB", path, float64(info.Size())/(1<<20), MaxAttachment>>20)
+			return nil, fmt.Errorf("%s は %.1f MB あります。1 ファイル %d MB までにしてください", path, float64(info.Size())/(1<<20), MaxAttachment>>20)
 		}
 		total += info.Size()
 		if total > MaxAttachmentTotal {
-			return nil, fmt.Errorf("the files come to more than %d MB, the most one command carries", MaxAttachmentTotal>>20)
+			return nil, fmt.Errorf("ファイルの合計が %d MB を超えています。1 回のコマンドで送れるのはそこまでです。分けて送ってください", MaxAttachmentTotal>>20)
 		}
 		bytes, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s could not be read: %v", path, err)
+			return nil, fmt.Errorf("%s を読めませんでした: %v", path, err)
 		}
 		files[path] = base64.StdEncoding.EncodeToString(bytes)
 	}

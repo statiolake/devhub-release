@@ -99,7 +99,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "retired_key":
       return "DevHub は使われなくなったキーを、黙って無視せずに拒否します。";
     case "invalid_orchestrator_purpose":
-      return `orchestrator.purposes に指定できるのは ${PURPOSES.join(", ")} だけで、それぞれ GUI で表示するエージェントプロファイルの ID か、その順序付きリスト: Orchestrator 側は GUI エージェントしか起動しないので、GUI で表示する Claude か Codex のプロファイルでなければならない（その presentation、または [agents] default_presentation）。`;
+      return `orchestrator.purposes に指定できるのは ${PURPOSES.join(", ")} だけで、それぞれ GUI で表示するエージェントプロファイルの ID か、その順序付きリスト: Orchestrator 側は GUI エージェントしか起動しないので、GUI のある種類のプロファイル（custom 以外）でなければならない。`;
     case "invalid_orchestrator_text":
       return "orchestrator.texts には DevHub が差し込む文面を名前で指定し、それぞれ自身のプレースホルダーだけを使う（/devhub-config スキルが一覧する）。";
     case "ambiguous_date_token":
@@ -145,7 +145,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_claude":
       return "`[claude]`: `_env` のキーは ANTHROPIC_API_KEY 以外の変数名、`_secret` のキーはシークレット名（小文字、数字、`.`、`_`、`-`、64 文字以内）、`api_monthly_budget_usd` は 0 より大きい値、`api_switch_weekly_percent` は 1 から 100 までの整数です。";
     case "invalid_cli_default":
-      return "`[agents.claude]` と `[agents.codex]`: `model` は 1 つのモデル名（`opus` のような別名か完全な ID）、Claude の `effort` は low、medium、high、xhigh、max のいずれか、Codex のものは `medium` のような小文字の 1 語です。";
+      return "`[agents.claude]` と `[agents.codex]`: `model` は 1 つのモデル名（`opus` のような別名か完全な ID）、Claude の `effort` は low、medium、high、xhigh、max のいずれか、Codex のものは `medium` のような小文字の 1 語、`mode` は Claude なら default、acceptEdits、plan、auto、dontAsk、bypassPermissions、Codex なら read-only、auto、full-access のいずれかです。";
     case "invalid_string":
       return "その値にヌル文字（NUL）を含めることはできません。";
     case "invalid_keybinding":
@@ -185,7 +185,7 @@ function hintOf(diagnostic: SettingsDiagnosticWire): string {
   if (diagnostic.hint === undefined) return "";
   return diagnostic.code === "retired_key"
     ? diagnostic.hint
-    : ` そのキーは ${diagnostic.hint}。`;
+    : ` ${diagnostic.hint}${/[。.]$/u.test(diagnostic.hint) ? "" : "。"}`;
 }
 
 /** `invalid_command (workspace_sources[0].command)`, or with a position. */

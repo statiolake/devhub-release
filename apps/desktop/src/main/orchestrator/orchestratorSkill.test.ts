@@ -271,7 +271,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"作成時に与えた **Issue 1 つ (管理する Issue)**",
 			"DevHub が start_member の通知で担当を頼む",
 			"DevHub が上げるもの (マスターのボード)",
-			"同じ判断で片づくものは、審査待ちならその番で審査し",
+			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
 			"既存のタスクへの指示として統合できるなら",
 			"**イベント (一度だけ)**",
 			"**状態 (始まったときに一度)**",
@@ -283,7 +283,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
 			"**そしてマスターが作業を再開して一括で再確認したとき**",
-			'devhub --tell bug new "<題>" --body -',
+			'devhub --tell trouble new "<題>" --body -',
 			"「解決: …」",
 			"[gate.check]",
 			"[timer.review_plan]",
@@ -322,8 +322,10 @@ describe("the /devhub-orchestrator skill", () => {
 			"force-push",
 			"マスターへのメッセージ",
 			"お金がかかること",
-			// Each one answerable alone: no pointing at what the reader never saw.
-			"経緯を知らない人がそれだけで答えられるか",
+			// Each one answerable alone: no pointing at what the reader never
+			// saw. The screener judges it now, knowing nothing but the text.
+			"経緯を知らず文面だけを見る新しいセッション",
+			"文面だけで判断できないもの",
 		])
 			expect({ word, found: ORCHESTRATOR_CHARTER.includes(word) }).toEqual({
 				word,
@@ -459,14 +461,14 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("DAG");
 			expect(text).toMatch(/段階のある仕事はタスクに分けて辺でつなぐ/u);
 			expect(text).toContain("task gate new --before");
-			expect(text).toContain("日付はなるべく使わない");
+			expect(text).toContain("time: は本当に日時を待つときだけ");
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
-			expect(text).toMatch(/作れない|断る/u);
+			expect(text).toMatch(/断られる/u);
 			expect(text).toContain("担当に止まっていることを届ける (no_progress)");
 			expect(text).not.toMatch(/--rev\b/u);
 			// A merge conflict is an ordinary task between the two.
-			expect(text).toContain("--after A --before B");
+			expect(text).toContain("マージ衝突は「統合: …」のタスクで片付ける");
 			expect(text).not.toContain("task conflict");
 			expect(text).not.toContain("--integrates");
 			// Nothing is said twice, and no retired type is named.
@@ -503,7 +505,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).not.toContain("task-done");
 		}
 		expect(ORCHESTRATOR_CHARTER).toContain(
-			"状態は計画と依頼から決まり、手で付けない",
+			"は計画と依頼から決まり、手で付けない",
 		);
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"question (自分では決められず、マスターにしかできない判断・許し・作業",

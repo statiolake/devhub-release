@@ -37,6 +37,7 @@
  * Pure: the mux asks it (`debuggerMux.ts`), and a test holds it.
  */
 
+import { sentence } from "../../model/schema.js";
 import { DEVHUB_WORLD } from "./elementIdentity.js";
 
 /** The name Electron gives the isolated world its preload and sandbox bundle run in. */
@@ -250,7 +251,7 @@ export class PageWorlds {
 			typeof name === "string" &&
 			this.refusedNames.has(name) &&
 			!this.agentWorlds.has(name)
-				? `${method} into the world "${name}" is not offered: it is not the page's, and not one you made (docs/browser.md, "Worlds").`
+				? `${method} はワールド "${name}" には使えない。ページのものでも、自分で作ったものでもない (docs/browser.md の "Worlds")。`
 				: undefined;
 		if (
 			method === "Page.createIsolatedWorld" ||
@@ -264,39 +265,35 @@ export class PageWorlds {
 		if (method === "Runtime.addBinding") {
 			const name = params["executionContextName"];
 			if (typeof name === "string" && !this.agentWorlds.has(name))
-				return `${method} into the world "${name}" is not offered: only into the page's own, or one you made (docs/browser.md, "Worlds").`;
+				return `${method} はワールド "${name}" には使えない。使えるのはページ自身のワールドと、自分で作ったワールドだけ (docs/browser.md の "Worlds")。`;
 		}
 		if (
 			method === "Debugger.setBreakpointByUrl" &&
 			typeof params["url"] === "string" &&
 			worlds.urls.has(params["url"])
 		)
-			return refusal(method, "a script of a world that is not the page's");
+			return refusal(method, NOT_PAGE_SCRIPT);
 		let why: string | undefined;
 		walk(params, (key, value) => {
 			if (why !== undefined) return;
 			if (CONTEXT_KEYS.has(key) && typeof value === "number") {
 				if (worlds.contexts.get(value) !== true)
-					why = refusal(method, `execution context ${String(value)}`);
+					why = refusal(method, `実行コンテキスト ${String(value)}`);
 			} else if (key === "uniqueContextId" && typeof value === "string") {
 				if (worlds.unique.get(value) !== true)
-					why = refusal(method, `execution context ${value}`);
+					why = refusal(method, `実行コンテキスト ${value}`);
 			} else if (key === "callFrameId" && typeof value === "string") {
 				if (!this.remoteIdReachable(worlds, value))
-					why = refusal(
-						method,
-						"a call frame of a world that is not the page's",
-					);
+					why = refusal(method, "ページのものでないワールドのコールフレーム");
 			} else if (
 				OBJECT_KEYS.has(key) &&
 				typeof value === "string" &&
 				method !== "HeapProfiler.getObjectByHeapObjectId"
 			) {
 				if (!this.remoteIdReachable(worlds, value))
-					why = refusal(method, "an object of a world that is not the page's");
+					why = refusal(method, NOT_PAGE_OBJECT);
 			} else if (key === "scriptId" && typeof value === "string") {
-				if (worlds.scripts.has(value))
-					why = refusal(method, "a script of a world that is not the page's");
+				if (worlds.scripts.has(value)) why = refusal(method, NOT_PAGE_SCRIPT);
 			}
 		});
 		return why;
@@ -318,7 +315,7 @@ export class PageWorlds {
 		if (typeof objectId !== "string") return undefined;
 		if (this.remoteIdReachable(this.session(key), objectId)) return undefined;
 		return {
-			why: refusal(method, "an object of a world that is not the page's"),
+			why: refusal(method, NOT_PAGE_OBJECT),
 			objectId,
 		};
 	}
@@ -337,8 +334,11 @@ export class PageWorlds {
 }
 
 function refusal(method: string, what: string): string {
-	return `${method} on ${what} is not offered: an Agent reaches the page's own JavaScript world and worlds it made, never Electron's (docs/browser.md, "Worlds").`;
+	return `${sentence(method, "は", what, "には使えない")}。エージェントが届くのはページ自身の JavaScript のワールドと自分で作ったワールドだけで、Electron のワールドには届かない (docs/browser.md の "Worlds")。`;
 }
+
+const NOT_PAGE_SCRIPT = "ページのものでないワールドのスクリプト";
+const NOT_PAGE_OBJECT = "ページのものでないワールドのオブジェクト";
 
 /** Every key and value in a command's parameters, however deep. */
 function walk(

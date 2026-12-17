@@ -233,6 +233,12 @@ export type EngineQuestion =
 	 */
 	| { readonly kind: "launch-env"; readonly session: string | null }
 	/**
+	 * Whether the CLI composed now needs a host of its own: its environment
+	 * is not the running host's (`hostStart.ts`, `RestartedCli.freshHost`).
+	 * Asked last at each start, once the account (`launch-env`) is decided.
+	 */
+	| { readonly kind: "fresh-host" }
+	/**
 	 * Start a host in the place of this Agent's, which cannot start its CLI
 	 * again itself (`ReplaceHost`): the pane is main's. Answered once the
 	 * new host is started.

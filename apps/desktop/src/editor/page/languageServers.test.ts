@@ -14,6 +14,8 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not read");
       },
       apply: () => undefined,
+      textWindow: () => undefined,
+      markJump: () => undefined,
       extensionDiagnostics: () => new Map(),
       lspInfo: () => {
         throw new Error("not asked");
@@ -78,6 +80,8 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not read");
       },
       apply: () => undefined,
+      textWindow: () => undefined,
+      markJump: () => undefined,
       extensionDiagnostics: () => new Map(),
       lspInfo: () => {
         throw new Error("not asked");

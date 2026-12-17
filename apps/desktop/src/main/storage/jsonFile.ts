@@ -89,7 +89,7 @@ function decoded<T>(
 		const aside = setAside(path);
 		return {
 			value: undefined,
-			refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and ${lost}.`,
+			refused: `${path} を読めませんでした (${error.message})。${aside} に移し、${lost}。`,
 		};
 	}
 }

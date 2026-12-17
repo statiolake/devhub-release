@@ -162,8 +162,10 @@ export interface ActiveEditor {
   readonly mode: "normal" | "insert" | "visual" | "replace" | "cmdline";
   /**
    * This extension's settings in effect for this document, by name: the
-   * value and where it comes from in `:set`'s words (`this buffer`,
-   * `markdown, editor-settings.toml`, `set for this run`, `the default`).
+   * value and where it comes from, in fixed English words (`this buffer`,
+   * `this window`, `markdown, editor-settings.toml`, `markdown, set for
+   * this run`, `set for this run`, `editor-settings.toml`, `the default`),
+   * not the Japanese `:set` shows the person.
    * `ui.onDidChangeActive` tells a change of them too.
    */
   readonly settings: {

@@ -1041,10 +1041,10 @@ describe("subagents", () => {
 		}
 		expect(outline(harness.transcript)).toMatchInlineSnapshot(`
 			[
-			  "tool spawnAgent "Start a subagent: List the files in src/" succeeded spawns explorer/completed",
+			  "tool spawnAgent "サブエージェントを始める: List the files in src/" succeeded spawns explorer/completed",
 			  "  assistant: Listing.",
 			  "  tool commandExecution "ls src" succeeded -> "main.ts\\n"",
-			  "tool wait "Wait for subagents" succeeded",
+			  "tool wait "サブエージェントを待つ" succeeded",
 			  "assistant: src/ has main.ts.",
 			  "user(person): delegate",
 			  "turn-end completed 2100ms",
@@ -1200,7 +1200,7 @@ describe("subagents", () => {
 					id: SPAWN,
 					stoppable: {
 						reason:
-							"Codex has not yet said which turn this subagent is running, so there is nothing to interrupt.",
+							"このサブエージェントがどのターンを実行中か Codex がまだ伝えていないため、中断する対象がありません。",
 					},
 				}),
 			]);
@@ -1443,7 +1443,7 @@ describe("subagents", () => {
 			harness.receive(said("completed", "second", "two"));
 			harness.receive(startedBy("call_late"));
 			expect(outline(harness.transcript)).toEqual([
-				'tool spawnAgent "Start a subagent: /root/late" succeeded spawns /root/late/running',
+				'tool spawnAgent "サブエージェントを始める: /root/late" succeeded spawns /root/late/running',
 				"  assistant: one",
 				"  assistant: two",
 			]);
@@ -1462,7 +1462,7 @@ describe("subagents", () => {
 			harness.receive(mainTurn("completed"));
 			expect(outline(harness.transcript)).toEqual([
 				`notice(warning): ${NOTICE_WORDS.subagentUnplaced("Codex").text} ⟦codex 0.156.1 said more on subagent thread ${STRAY} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.⟧`,
-				'tool spawnAgent "Start a subagent: /root/late" succeeded spawns /root/late/unknown',
+				'tool spawnAgent "サブエージェントを始める: /root/late" succeeded spawns /root/late/unknown',
 				"turn-end completed -ms",
 			]);
 			expect(harness.transcript.backgroundTasks).toEqual([]);
@@ -1528,12 +1528,12 @@ describe("multi-agent v2 subagents", () => {
 		const harness = delegated();
 		expect(outline(harness.transcript)).toMatchInlineSnapshot(`
 			[
-			  "tool spawnAgent "Start a subagent: /root/reader" succeeded spawns /root/reader/completed",
+			  "tool spawnAgent "サブエージェントを始める: /root/reader" succeeded spawns /root/reader/completed",
 			  "  assistant: Reading src.",
 			  "  tool commandExecution "ls src" succeeded -> "main.ts\\n"",
-			  "tool spawnAgent "Start a subagent: /root/tester" succeeded spawns /root/tester/failed",
+			  "tool spawnAgent "サブエージェントを始める: /root/tester" succeeded spawns /root/tester/failed",
 			  "  tool commandExecution "make test" succeeded -> "ok\\n"",
-			  "tool wait "Wait for subagents" succeeded",
+			  "tool wait "サブエージェントを待つ" succeeded",
 			  "assistant: src/ has main.ts; the tests could not finish.",
 			  "user(person): delegate",
 			  "turn-end completed 2100ms",
@@ -1753,10 +1753,10 @@ describe("multi-agent v2 subagents", () => {
 		];
 		harness.receive(opened);
 		expect(outline(harness.transcript)).toEqual([
-			'tool spawnAgent "Start a subagent: /root/reader" succeeded spawns /root/reader/completed',
-			'tool sendMessage "Message a subagent: /root/reader" succeeded',
-			'tool spawnAgent "Start a subagent: /root/tester" succeeded spawns /root/tester/unknown',
-			'tool spawnAgent "Start a subagent: Look around." succeeded spawns subagent/unknown',
+			'tool spawnAgent "サブエージェントを始める: /root/reader" succeeded spawns /root/reader/completed',
+			'tool sendMessage "サブエージェントにメッセージを送る: /root/reader" succeeded',
+			'tool spawnAgent "サブエージェントを始める: /root/tester" succeeded spawns /root/tester/unknown',
+			'tool spawnAgent "サブエージェントを始める: Look around." succeeded spawns subagent/unknown',
 			"turn-end completed 10ms",
 		]);
 		expect(harness.transcript.backgroundTasks).toEqual([]);
@@ -2950,7 +2950,7 @@ describe("a captured app-server that is not signed in", () => {
 			failure: {
 				code: "not_signed_in",
 				detail:
-					"codex 0.156.1 is not signed in. Sign in with `codex login` in a terminal on this Agent's machine, then try again.",
+					"codex 0.156.1 はサインインしていません。このエージェントのマシンのターミナルで `codex login` を実行してサインインし、もう一度試してください。",
 			},
 		});
 		expect(transcript.entries).toEqual([]);
@@ -3406,7 +3406,7 @@ describe("restarting the session", () => {
 			failure: {
 				code: "not_signed_in",
 				detail: expect.stringMatching(
-					/said: “Your access token could not be refreshed\.”\. Sign in with `codex login`/,
+					/の応答: “Your access token could not be refreshed\.”。このエージェントのマシンのターミナルで `codex login`/,
 				) as string,
 			},
 		});
@@ -3992,7 +3992,7 @@ describe("the MCP servers", () => {
 			error: { code: -32603, message: "failed to refresh MCP servers: boom" },
 		});
 		expect(harness.transcript.mcp.failure).toBe(
-			"Reconnecting the MCP servers failed: failed to refresh MCP servers: boom",
+			"MCP サーバーの再接続に失敗しました: failed to refresh MCP servers: boom",
 		);
 		expect(harness.transcript.mcp.working).toEqual([]);
 		harness.command({
@@ -4342,13 +4342,13 @@ describe("resuming a thread with codex 0.165", () => {
 			'tool commandExecution "npm test" succeeded -> "ok\\n"',
 			'tool commandExecution "npm run lint" interrupted',
 			'tool webSearch "Open: https://example.com/docs" succeeded',
-			'tool imageGeneration "Generate an image: A diagram of the build" succeeded -> "image"',
+			'tool imageGeneration "画像を生成: A diagram of the build" succeeded -> "image"',
 			'tool sleep "Sleep 5s" succeeded',
 			`notice(info): ${NOTICE_WORDS.undrawn("Codex").text} ⟦codex 0.165.0 collabAgentToolCall item⟧`,
 			"assistant: All green.",
 			"turn-end completed 1200ms",
 			"user(person): Now the e2e suite",
-			'tool imageGeneration "Generate an image" failed -> "Image generation reached its usage limit."',
+			'tool imageGeneration "画像を生成" failed -> "画像生成が使用上限に達しました。"',
 			"turn-end failed 300ms",
 			"user(person): Deploy",
 			'tool commandExecution "make deploy" interrupted',

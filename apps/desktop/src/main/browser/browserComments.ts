@@ -243,12 +243,18 @@ export class BrowserComments {
 			throw new Error(
 				"There is no web page in front to comment on: open one in this workspace's browser first.",
 			);
+		// Its first page still loading: no debugger may attach yet
+		// (`WorkspaceBrowserImpl.handedOut`).
+		if (!browser.handedOut(tab))
+			throw new Error(
+				"前面のページはまだ読み込み中です。ページが出てから要素を選んでください。",
+			);
 		if (forExtension === undefined) {
 			const refused = addRefusal(this.list(workspaceId).length);
 			if (refused !== undefined) throw new Error(refused);
 		} else if (tab.container !== FULL_SESSION) {
 			throw new Error(
-				`The page in front is in ${containerWords(tab)}: nothing of it is handed to ${forExtension.title}. Open it outside the container to pick an element there.`,
+				`前面のページは ${containerWords(tab)} にあるため、${forExtension.title} には何も渡しません。要素を選ぶには、コンテナの外で開いてください。`,
 			);
 		}
 		this.stopPicking(workspaceId);

@@ -560,17 +560,16 @@ export function unauthenticatedFailure(
 	// DevHub reads tells which host's key that is.
 	const keychain =
 		platform === "darwin"
-			? `If your key for ${host} is already there and its passphrase is ` +
-				"kept in the macOS Keychain, DevHub's ssh cannot read it from the " +
-				"Keychain: load the key into your agent with " +
-				"/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<your key> (or " +
-				"/usr/bin/ssh-add --apple-load-keychain after each login), and " +
-				"reopen the workspace. Otherwise, set up"
-			: "Set up";
+			? `${host} 用の鍵がすでに登録済みで、パスフレーズを macOS のキーチェーンに保存している場合、` +
+				"DevHub の ssh はキーチェーンから読めません。" +
+				"/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<鍵> (またはログインのたびに " +
+				"/usr/bin/ssh-add --apple-load-keychain) で鍵をエージェントに読み込み、" +
+				"ワークスペースを開き直してください。そうでなければ、"
+			: "";
 	return new NamedFailure(
 		withSummary(
 			errorWireAt("workspace_unavailable"),
-			`パスワードなしでは ${host} でコマンドを実行できません。${keychain} ` +
+			`パスワードなしでは ${host} でコマンドを実行できません。${keychain}` +
 				`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。`,
 		),
 	);
@@ -615,18 +614,18 @@ export function configRejectedFailure(
 	);
 	const said =
 		keychain !== undefined
-			? `DevHub's ssh does not know UseKeychain, Apple's own ssh option ` +
-				`(${keychain}), so it did not connect to ${host}. Add ` +
-				"`IgnoreUnknown UseKeychain` as the first line of ~/.ssh/config " +
-				"(Apple's ssh accepts it too). DevHub's ssh still cannot read key " +
-				"passphrases from the Keychain: keep the key in your agent " +
-				"(/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<your key>)." +
+			? `DevHub の ssh は Apple 独自の ssh オプション UseKeychain を知らないため ` +
+				`(${keychain})、${host} に接続しませんでした。` +
+				"~/.ssh/config の最初の行に `IgnoreUnknown UseKeychain` を足してください " +
+				"(Apple の ssh もこれを受け付けます)。それでも DevHub の ssh はキーチェーンから" +
+				"パスフレーズを読めないので、鍵はエージェントに入れておいてください " +
+				"(/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<鍵>)。" +
 				(rejected.length > 1
-					? ` It also refused: ${rejected.filter((line) => line !== keychain).join("; ")}.`
+					? `ほかにも拒否されました: ${rejected.filter((line) => line !== keychain).join("; ")}。`
 					: "")
-			: `DevHub's ssh refused your ssh configuration, so it did not connect ` +
-				`to ${host}: ${rejected.length > 0 ? rejected.join("; ") : lastLine(stderr)}. ` +
-				"SSH Workspaces run DevHub's own OpenSSH, not the ssh on your PATH.";
+			: `DevHub の ssh があなたの ssh の設定を受け付けなかったため、` +
+				`${host} に接続しませんでした: ${rejected.length > 0 ? rejected.join("; ") : lastLine(stderr)}。` +
+				"SSH のワークスペースは PATH の ssh ではなく、DevHub 自身の OpenSSH で動きます。";
 	return new NamedFailure(
 		withSummary(errorWireAt("workspace_unavailable"), said),
 	);
@@ -1020,7 +1019,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					throw signInFailure(this.#host, signIn.reason);
 				throw portFailure("unavailable", {
 					detail: this.#connectionDetail(
-						`DevHub lost its connection to ${this.#host} while it ran a command there.`,
+						`${this.#host} でコマンドを実行中に、DevHub の接続が切れました。`,
 					),
 					cause: failure,
 				});
@@ -1549,8 +1548,8 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 */
 	#connectionDetail(otherwise: string): string {
 		return this.#signIn?.kind === "waiting"
-			? `${this.#host} is waiting for its Tailscale sign-in. Sign in from ` +
-					`the notice; DevHub connects once it is done.`
+			? `${this.#host} は Tailscale のサインイン待ちです。お知らせからサインインしてください。` +
+					`終われば DevHub が接続します。`
 			: otherwise;
 	}
 
@@ -1591,8 +1590,8 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		const settled = waits.length === 0 ? undefined : Promise.allSettled(waits);
 		throw portFailure("unavailable", {
 			detail: this.#connectionDetail(
-				`DevHub is opening its connection to ${this.#host}; the terminal ` +
-					`attaches once it is there.`,
+				`DevHub が ${this.#host} への接続を開いています。` +
+					`つながればターミナルが接続します。`,
 			),
 			...(settled === undefined ? {} : { settled }),
 		});

@@ -196,19 +196,23 @@ describe("the kind cards", () => {
     expect(charterKinds()).toMatch(
       /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
-    expect(charterKinds()).toContain(askHow("ja"));
+    expect(charterKinds()).toContain(askHow());
     expect(charterKinds()).toContain("種類を名前で選ぶことはない");
     expect(memberSkillText(CLI)).toContain(memberSkillKinds());
-    expect(memberSkillText(CLI)).toContain(askHow("en"));
+    expect(memberSkillText(CLI)).toContain(askHow());
     expect(memberSkillText(CLI)).not.toContain("--kind");
     // How to ask, in one line each: a plain question, a step's approval.
-    expect(askHow("en")).toMatch(
-      /^escalation new --title T --body - asks the master anything \(a plain question; .*\); add --step S to ask for the approval of your workflow's step S/u,
+    expect(askHow()).toMatch(
+      /^マスターに聞くことは escalation new --task N --title T --body - で上げる .*ワークフローの工程 S を通る許しなら --step S を足す/u,
     );
+    // The help's column wraps between wide characters: read with no spaces.
+    const flat = (text: string) => text.replace(/\s+/gu, "");
     const help = TELL_USAGE.replace(/\n {35}/gu, " ");
-    expect(help).toContain(askHow("en"));
+    expect(flat(help)).toContain(flat(askHow()));
     expect(help).not.toMatch(/escalation new --kind/u);
-    expect(INJECTED_TEXTS.decoy_wait_background.text).toContain(askHow("ja"));
+    expect(INJECTED_TEXTS.decoy_wait_background.text).toContain(
+      "escalation new で上げてください",
+    );
   });
 });
 

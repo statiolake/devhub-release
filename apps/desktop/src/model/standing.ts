@@ -17,8 +17,8 @@
  *   responder (`first`) and what tells it (`via`). There is no count and
  *   no "then": **the ladder** is fixed — member, leader, master — and an
  *   event starts on its first responder's rung (`nextRung`). Each rung is
- *   told once (`rungs`); the master's is a blocking bug report DevHub
- *   raises on the task (`model/bugReports.ts`).
+ *   told once (`rungs`); the master's is a blocking trouble DevHub
+ *   raises on the task (`model/troubles.ts`).
  *   - `event` kinds are the task's events: **one in flight per task**
  *     (`eventInFlight`), the rest waiting in its queue.
  *   - `screening` and `question` are an escalation's and a request's own
@@ -29,8 +29,21 @@
  *     DevHub's own to the main leader: `gate_removed`, `links_changed`,
  *     `workflow_reset`, and a script's `emitted` while off) is told once
  *     and gone: it has no condition that stands. The member's `comment`,
- *     `mention` and `pr_closed` are one-off occurrences too, each waiting
- *     its turn in the task's queue.
+ *     `mention`, `pr_closed`, `issue_closed`, `review_approved` and
+ *     `changes_requested` are one-off occurrences too, each waiting its
+ *     turn in the task's queue.
+ * - **A task's member is its primary** (`Task.primary`): what is the
+ *   member's goes to it alone; a task with no primary it can reach has
+ *   `start_member` (the leader chooses or starts one), and its closed
+ *   other agents `stale_members` (the leader takes them off or makes one
+ *   the primary).
+ * - **GitHub on a task's cards goes to its member** (statiolake/project-items#294):
+ *   every event observed on its Issues and pull requests (CI, reviews and
+ *   their verdicts, comments, conflicts, mentions, a pull request merged or
+ *   closed, an Issue closed) starts on the member's rung, saying what to do
+ *   next. A task with no member it can reach keeps its event waiting
+ *   (`eventInFlight`; the leader is asked for one by `start_member`). A comment
+ *   by the viewer (the person, or an agent on their token) is no event.
  *
  * Pure.
  */
@@ -42,6 +55,7 @@ import { taskSubject } from "./subject.js";
 
 export const STANDING_KINDS_LIST = [
   "start_member",
+  "stale_members",
   "no_progress",
   "start_failed",
   "wait_unrecorded",
@@ -69,12 +83,15 @@ export const STANDING_KINDS_LIST = [
   "conflict",
   "mention",
   "pr_closed",
+  "issue_closed",
+  "review_approved",
+  "changes_requested",
   "cards_closed",
 ] as const;
 
 export type StandingKind = (typeof STANDING_KINDS_LIST)[number];
 
-/** A rung of the ladder: whom an event is told to (the master's is a bug report). */
+/** A rung of the ladder: whom an event is told to (the master's is a trouble). */
 export type Rung = "member" | "leader" | "master";
 
 /** Who an event is told to first, and how. */
@@ -87,7 +104,7 @@ export interface KindRule {
    * What tells it: the task's ladder (`event`, one at a time per task), a
    * leader turn of its own (`screening`, `question`), or a turn or an act
    * its rule sends or does itself (`own`). Nothing of the ledger goes to the
-   * person: the master's rung is a bug report, and what needs the person's
+   * person: the master's rung is a trouble, and what needs the person's
    * decision is an escalation (`model/escalations.ts`).
    */
   readonly via: "event" | "screening" | "question" | "own";
@@ -102,8 +119,9 @@ export interface KindRule {
   /**
    * Told once per marks, no ladder past it: a duty on a clock (`gate_check`,
    * `illegal_wait`), or an occurrence that stands for nothing to make
-   * untrue (`comment`, `mention`, `pr_closed`: a member that does nothing
-   * about one leaves the task not moving, which is `no_progress`).
+   * untrue (`comment`, `mention`, `pr_closed`, `issue_closed`, a review's
+   * verdict: a member that does nothing about one leaves the task not
+   * moving, which is `no_progress`).
    */
   readonly once?: true;
 }
@@ -129,7 +147,10 @@ const leaderOneOff = (title: string, via: KindRule["via"]): KindRule => ({
 
 /** Every kind's rule: the one place a kind's handling is read from. */
 export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
-  start_member: leaderEvent("担当のメンバーがいない"),
+  start_member: leaderEvent("動ける主担当がいない"),
+  stale_members: leaderEvent(
+    "主担当でないエージェントが止まったまま残っている",
+  ),
   no_progress: memberEvent("前のターンから何も動いていない"),
   start_failed: leaderEvent("起動に失敗した"),
   wait_unrecorded: leaderEvent("待ちが記録されていない"),
@@ -145,7 +166,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   ),
   card_held: leaderOneOff("カードが保留・外す工程に移った", "event"),
   screening: {
-    title: "メンバーのエスカレーションの審査に判定が出ない",
+    title: "メンバーのエスカレーションにリーダーの代理判断が出ない",
     first: "leader",
     via: "screening",
   },
@@ -195,6 +216,9 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   conflict: memberEvent("PR が衝突している"),
   mention: memberEvent("メンション・レビュー依頼", true),
   pr_closed: memberEvent("PR が閉じた・マージされた", true),
+  issue_closed: memberEvent("Issue が閉じた", true),
+  review_approved: memberEvent("レビューで承認された", true),
+  changes_requested: memberEvent("レビューで修正を求められた", true),
   cards_closed: memberEvent("カードがすべて閉じた", true),
 };
 
@@ -211,6 +235,9 @@ export const OBSERVED_KINDS: ReadonlySet<StandingKind> = new Set<StandingKind>([
   "conflict",
   "mention",
   "pr_closed",
+  "issue_closed",
+  "review_approved",
+  "changes_requested",
   "cards_closed",
 ]);
 
@@ -245,8 +272,8 @@ export interface Standing {
 
 /**
  * A rung told: to whom, when, and what was said (the leader's audit quotes
- * the member's). The master's is recorded once the master closed its bug
- * report quietly (「閉じる」, `BugReportHandling`): the ladder is over for
+ * the member's). The master's is recorded once the master closed its trouble
+ * report quietly (「閉じる」, `TroubleHandling`): the ladder is over for
  * this event, told to nobody again while it stands as it is.
  */
 export interface RungTold {
@@ -638,7 +665,7 @@ export function taskStandings(
 }
 
 /**
- * The bug report DevHub raises on event `row` nobody on its ladder made
+ * The trouble DevHub raises on event `row` nobody on its ladder made
  * untrue (the master's rung): titled 「誰も解消できなかった: …」, with the
  * event, every rung told and when, and the facts DevHub believes (`facts`:
  * each with where and when it was read) — so the master can spot the wrong

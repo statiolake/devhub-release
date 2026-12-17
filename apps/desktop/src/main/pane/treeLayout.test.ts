@@ -332,7 +332,7 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 	it("refuses a layout call with no terminal, saying how to start one", async () => {
 		const { tree } = setup();
 		await expect(tree.zoom(W, "rnone0001")).rejects.toThrow(
-			/'pane tab new' starts a terminal/u,
+			/'pane tab new' でターミナルを始めてください/u,
 		);
 	});
 
@@ -765,7 +765,6 @@ function kind(
 	options: {
 		readonly makes?: boolean;
 		readonly refuse?: string;
-		readonly views?: true;
 	} = {},
 ) {
 	const pages = new Map<string, PageEntry>();
@@ -773,7 +772,6 @@ function kind(
 	let made = 0;
 	const port: PageKindPort = {
 		of,
-		...(options.views === true ? { views: true as const } : {}),
 		pages: async () => [...pages.values()],
 		...(options.makes === true
 			? {
@@ -866,7 +864,7 @@ describe("every kind of page, through its port", () => {
 				focus: true,
 				what: { kind: "existing", of: "agent", page: "ag-cli" },
 			}),
-		).rejects.toThrow(/never shown twice/u);
+		).rejects.toThrow(/2 か所には表示しません/u);
 		await tree.close(W, [made], false);
 		expect(agents.ended).toEqual(["agent-1"]);
 		expect(panesIn(layout()!).map((one) => one.id)).not.toContain(made);
@@ -901,12 +899,12 @@ describe("show: a page opened where the person is", () => {
 		).toEqual({ kind: "dimmed", at: other });
 		expect(await tree.show(W, "page", "me/pager")).toBe(other);
 		await expect(tree.show(W, "page", "me/gone")).rejects.toThrow(
-			"there is no page me/gone in this Workspace.",
+			"このワークスペースにページ me/gone はありません。",
 		);
 	});
 
 	it("a kind whose panes are views (a browser view): a page no pane shows goes into the tab's view, a second view is only made by a split, and a view whose page ended shows another", async () => {
-		const browser = kind("browser", { views: true });
+		const browser = kind("browser");
 		for (const id of ["1", "2", "3"])
 			browser.pages.set(id, { id, label: `web ${id}` });
 		const { tree } = setup(undefined, undefined, [browser.port]);
@@ -1278,8 +1276,7 @@ describe("a key is answered before the backend is", () => {
 		const files = await tree.split(W, below, "left", {
 			focus: true,
 			what: { kind: "new", of: "editor" },
-			edge: true,
-			size: { cells: 30 },
+			edge: { cells: 30 },
 		});
 		expect(writes.length).toBe(before + 1);
 		const panes = (await tree.list(W))!;

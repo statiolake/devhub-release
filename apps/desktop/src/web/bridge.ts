@@ -533,8 +533,10 @@ export function createWebBridge(options: {
     // Pictures go as their bytes: `{ "$bytes": … }` on the wire (`webWire.ts`).
     answerEscalation: (id, markdown, choice, pictures) =>
       call("answerEscalation", id, markdown, choice, pictures),
-    handleBugReport: (id, how) => call("handleBugReport", id, how),
+    handleTrouble: (id, how) => call("handleTrouble", id, how),
     sendOrchestratorRequest: (text) => call("sendOrchestratorRequest", text),
+    saveOrchestratorMemory: (text, digest) =>
+      call("saveOrchestratorMemory", text, digest),
     sendOrchestratorInstruction: (task, text, pictures) =>
       call("sendOrchestratorInstruction", task, text, pictures),
     setAgentDirect: (agentId, on) => call("setAgentDirect", agentId, on),
@@ -549,6 +551,7 @@ export function createWebBridge(options: {
       });
     },
     onOpenOrchestratorRequest: never,
+    onOpenOrchestratorMemory: never,
     onFocusStatusBar: never,
     onResumePicker: never,
 
@@ -670,6 +673,7 @@ export function createWebBridge(options: {
     resolveEscalationPaths: (cwd, paths) =>
       call("resolveEscalationPaths", cwd, paths),
     readEscalationEmbed: (path) => call("readEscalationEmbed", path),
+    resolveItemKinds: (items) => call("resolveItemKinds", items),
     escalationEmbedSignature: (path) => call("escalationEmbedSignature", path),
   };
 }

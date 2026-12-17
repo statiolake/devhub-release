@@ -464,9 +464,7 @@ describe("a host DevHub cannot log into", () => {
 		// the agent, not another copy of the key.
 		const mac = unauthenticatedFailure("build-box.example.com", "darwin").wire
 			.summary;
-		expect(mac).toContain(
-			"/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<your key>",
-		);
+		expect(mac).toContain("/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<鍵>");
 		expect(mac.indexOf("--apple-use-keychain")).toBeLessThan(
 			mac.indexOf("ssh-copy-id"),
 		);
@@ -489,7 +487,7 @@ describe("a host DevHub cannot log into", () => {
 		expect(failure).toBeInstanceOf(NamedFailure);
 		const said = (failure as NamedFailure).wire.summary;
 		expect(said).toContain("IgnoreUnknown UseKeychain");
-		expect(said).toContain("first line of ~/.ssh/config");
+		expect(said).toContain("~/.ssh/config の最初の行");
 		expect(said).not.toContain("cannot reach");
 		expect(runtime.reading().lastFailure).toContain(
 			"IgnoreUnknown UseKeychain",
@@ -524,7 +522,7 @@ exit 255
 			(error: unknown) => error,
 		);
 		const said = (failure as NamedFailure).wire.summary;
-		expect(said).toContain("refused your ssh configuration");
+		expect(said).toContain("ssh の設定を受け付けなかった");
 		expect(said).toContain("Bad key types '+ssh-dss'");
 		expect(said).not.toContain("cannot reach");
 	});
@@ -536,7 +534,7 @@ exit 255
 		const said = configRejectedFailure("build-box.example.com", 255, stderr)
 			?.wire.summary;
 		expect(said).toContain("Bad key types '+ssh-dss'");
-		expect(said).toContain("refused your ssh configuration");
+		expect(said).toContain("ssh の設定を受け付けなかった");
 		expect(
 			configRejectedFailure(
 				"build-box.example.com",
@@ -560,7 +558,7 @@ exit 255
 		expect(reading.id).toBe("ssh:build-box.example.com");
 		expect(reading.connected).toBe(false);
 		expect(reading.lastFailure).toContain(
-			"パスワードなしでは build-box.example.com でコマンドを実行できません。Set up build-box.example.com 用の鍵を登録し（ssh-copy-id build-box.example.com）、ワークスペースを開き直してください。",
+			"パスワードなしでは build-box.example.com でコマンドを実行できません。build-box.example.com 用の鍵を登録し（ssh-copy-id build-box.example.com）、ワークスペースを開き直してください。",
 		);
 	});
 });
@@ -2326,7 +2324,7 @@ describe("the scratch directory on a host", () => {
 		await mkdir(directory, { recursive: true });
 		await chmod(directory, 0o755);
 		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
-			/no one else can read or write \(mode 0700\).*drwxr-xr-x.*Make it one with: chmod 700 /u,
+			/ほかの人が読み書きできないフォルダ \(mode 0700\).*drwxr-xr-x.*chmod 700 .* で権限を直してください/u,
 		);
 		expect((await stat(directory)).mode & 0o777).toBe(0o755);
 	});
@@ -2339,7 +2337,7 @@ describe("the scratch directory on a host", () => {
 		await expect(runtimeHere().scratchDirectory()).resolves.toBe(directory);
 		await chmod(directory, 0o2750);
 		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
-			/Make it one with: chmod 700 /u,
+			/chmod 700 .* で権限を直してください/u,
 		);
 	});
 
@@ -2380,7 +2378,7 @@ describe("the scratch directory on a host", () => {
 			await expect(
 				placeSecret(runtimeHere(), "openai-key", VALUE),
 			).rejects.toThrow(
-				/^DevHub could not put the secret openai-key in ~\/\.devhub\/secrets on build-box\.example\.com: .*is a symlink/u,
+				/^DevHub はシークレット openai-key を build-box\.example\.com の ~\/\.devhub\/secrets に置けませんでした: .*はシンボリックリンクです/u,
 			);
 			expect(existsSync(elsewhere)).toBe(false);
 		});
@@ -2391,7 +2389,7 @@ describe("the scratch directory on a host", () => {
 			await chmod(directory, 0o755);
 			await expect(
 				placeSecret(runtimeHere(), "openai-key", VALUE),
-			).rejects.toThrow(/Make it one with: chmod 700 /u);
+			).rejects.toThrow(/chmod 700 .* で権限を直してください/u);
 			expect((await stat(directory)).mode & 0o777).toBe(0o755);
 			expect(existsSync(join(directory, "openai-key"))).toBe(false);
 		});
@@ -2432,7 +2430,7 @@ describe("the scratch directory on a host", () => {
 		await mkdir(join(remoteHome, ".devhub"));
 		await symlink(elsewhere, join(remoteHome, ".devhub", "tmp"));
 		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
-			/a link or a file in the folder.s place: l.*Move it out of the way/u,
+			/フォルダの場所にあるのはリンクかファイルです: l.*ほかへ移せば/u,
 		);
 	});
 });

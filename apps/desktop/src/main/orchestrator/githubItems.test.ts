@@ -236,7 +236,6 @@ describe("the GitHub items", () => {
 				last: {
 					url: `${url(1, "issues")}#issuecomment-1`,
 					author: ME.toUpperCase(),
-					excerpt: "ここも直して",
 					devhub: false,
 					mine: true,
 				},
@@ -246,7 +245,6 @@ describe("the GitHub items", () => {
 				last: {
 					url: `${url(2, "issues")}#issuecomment-1`,
 					author: "carol",
-					excerpt: "[devhub] 進捗",
 					devhub: true,
 					mine: false,
 				},

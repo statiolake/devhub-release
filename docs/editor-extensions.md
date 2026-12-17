@@ -1248,9 +1248,11 @@ language's, or the global one ([`editor.md`](editor.md) "Settings").
   refused (`… does not serve …`), as for any server not given the
   document.
 - **Status**: the language item names a gated-off server `copilot: オフ`
-  and, in its tooltip, where it is set off (`オフ: typescript,
-editor-settings.toml`, `this buffer`, `set for this run`), the words of
-  `:set`'s sources.
+  and, in its tooltip, where it is set off (`オフ: typescript、
+editor-settings.toml`, `このバッファ`, `この実行のあいだ`), the words
+  `:set` shows for its sources (`sourceLabel`). `ActiveEditor.settings`'
+  `from` keeps the English words (`sourceWords`), a value an extension
+  may compare.
 - **Composition with `setStatus`**: the part's `serving: false` stays the
   server-wide switch (signed out: the whole server provides nothing).
   Serving is both: the server serves a document only when it is serving

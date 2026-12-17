@@ -72,7 +72,7 @@ if (TOGGLE_LABEL === undefined)
  * what to do — ask the person, in words it can pass on as they are, never a
  * browser of its own (Playwright, puppeteer, a headless one) instead.
  */
-export const OFF_MESSAGE = `the person has this workspace's browser switched off for agents (its mode is ${browserModeLabel("off")}): it accepts nothing from an agent until they choose ${browserModeLabel("full")} or ${browserModeLabel("secret")} for this workspace. Do not use a browser of your own instead (no Playwright, puppeteer or headless browser, no browser script): ask the person, in these words, and go on once they have: 「このワークスペースのブラウザをエージェントが使えるようにしてください: ブラウザのペインを選び、ステータスバー右のブラウザのスイッチで ${browserModeLabel("full")} か ${browserModeLabel("secret")} を選びます (コマンドラインの「${TOGGLE_LABEL}」でも切り替えられます)。」`;
+export const OFF_MESSAGE = `このワークスペースのブラウザはエージェントに許可されていません (${browserModeLabel("off")})。自前のブラウザ (Playwright・puppeteer・ヘッドレス) は使わず、マスターにこう頼み、許可されてから続けてください: 「このワークスペースのブラウザをエージェントが使えるようにしてください: ブラウザのペインを選び、ステータスバー右のブラウザのスイッチで ${browserModeLabel("full")} か ${browserModeLabel("secret")} を選びます (コマンドラインの「${TOGGLE_LABEL}」でも切り替えられます)。」`;
 
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";

@@ -285,7 +285,6 @@ export class ExtensionEditor {
     const added = addList(s, {
       title: params.title,
       text: params.text,
-      ...(from === undefined ? {} : { from }),
       ...(params.language === undefined ? {} : { language: params.language }),
       ...(params.follow === true ? { follow: true } : {}),
     });

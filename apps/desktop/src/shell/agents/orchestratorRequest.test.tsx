@@ -37,7 +37,16 @@ vi.stubGlobal(
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
 let openComposer: (() => void) | undefined;
+let openMemory: (() => void) | undefined;
+const saveOrchestratorMemory = vi.fn(() => Promise.resolve());
 window.devhub = {
+  saveOrchestratorMemory,
+  onOpenOrchestratorMemory: (listener: () => void) => {
+    openMemory = listener;
+    return () => {
+      openMemory = undefined;
+    };
+  },
   openLink: vi.fn(() => Promise.resolve()),
   setOrchestratorMode,
   sendOrchestratorRequest,
@@ -175,5 +184,36 @@ describe("a request on the board", () => {
     expect(
       document.querySelector(".orchestrator-reading"),
     ).not.toHaveTextContent("送信待ち");
+  });
+});
+
+describe("the leader's memory editor", () => {
+  it("opens from the command with the list as text, saves with ⌘Return on the digest it opened on, and shows a refusal", async () => {
+    mount({ memory: { text: "本番はマスターに聞く", digest: "d1" } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => {
+      openMemory?.();
+    });
+    const field = screen.getByRole("textbox", { name: "リーダーの記憶" });
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("本番はマスターに聞く");
+    fireEvent.change(field, { target: { value: "ログは 30 日残す" } });
+    saveOrchestratorMemory.mockImplementationOnce(() =>
+      Promise.reject(new Error("開いている間にリーダーの記憶が変わりました。")),
+    );
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      await Promise.resolve();
+    });
+    expect(saveOrchestratorMemory).toHaveBeenCalledWith(
+      "ログは 30 日残す",
+      "d1",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("記憶が変わりました");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("dialog", { name: "リーダーの記憶" })).toBeNull();
   });
 });

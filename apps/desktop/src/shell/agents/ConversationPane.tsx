@@ -28,6 +28,7 @@ import type {
   SlidesPdfRequestWire,
 } from "../../ipc/contract";
 import type { FileRange } from "../../ipc/conversation";
+import type { CliSetting } from "../../model/cliDefaults";
 import {
   UNREAD_TRANSCRIPT,
   TranscriptFold,
@@ -174,7 +175,7 @@ export function ConversationPane({
       setSetting: (setting: "model" | "effort" | "mode", id: string) =>
         bridge.conversation.setSetting(agentId, setting, id),
       cliDefaults: () => bridge.conversation.cliDefaults(agentId),
-      setCliDefault: (setting: "model" | "effort", value: string) =>
+      setCliDefault: (setting: CliSetting, value: string) =>
         bridge.conversation.setCliDefault(agentId, setting, value),
       profileChoices: () => bridge.conversation.profileChoices(agentId),
       switchProfile: (profileId: string) =>

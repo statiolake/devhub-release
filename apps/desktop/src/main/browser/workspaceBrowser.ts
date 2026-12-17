@@ -15,17 +15,20 @@
  *
  * A tab is made in two steps. DevHub decides it (`make`): it has an id and a
  * partition, and the document is told to make its `<webview>` (`guests`).
- * The document says when the guest is there (`attachGuest`), and it becomes
- * a tab — in the strip, in every list, told to every listener (the CDP
- * endpoint, an Agent) — only once its first page has committed: its
- * element's own empty page settles, then the page it is made for is loaded
- * and commits (measured: a guest sent elsewhere while that first
- * `about:blank` is still loading crashes, its renderer gone with SIGSEGV;
- * sent before it commits, the load is aborted by it; a debugger attached
- * while the first page loads crashes it too). Until then nothing can name
- * it, so nothing touches it; each step is bounded by `FIRST_PAGE_MS`. When the document starts over (a
- * reload, a crash), every tab is made again the same way, on the page it
- * had (`documentRestarted`).
+ * The document says when the guest is there (`attachGuest`). Once its
+ * element's own empty page has settled (measured: a guest sent elsewhere
+ * while that first `about:blank` is still loading crashes, its renderer
+ * gone with SIGSEGV; sent before it commits, the load is aborted by it), it
+ * is a tab of the person's — in the strip, in front, shown with the address
+ * it is loading — and the page it is made for is loaded in it. The person
+ * waits for nothing more: a server's time to its first byte is the page's
+ * own, drawn as it loads (#330). It is handed to Agents — their lists,
+ * their listeners, the CDP endpoint — only once that first page has
+ * committed, or its load ended without (`firstPageEnded`): a debugger
+ * attached while the first page loads crashes it too. Each step is bounded
+ * by `FIRST_PAGE_MS`. When the document starts over (a reload, a crash),
+ * every tab is made again the same way, on the page it had
+ * (`documentRestarted`).
  *
  * A tab lives in a container. Container 0 is the full session (DevHub's kept
  * profile). Containers 1, 2, 3 … are secret: each an in-memory profile of its
@@ -50,7 +53,7 @@ import { AuditLog } from "./audit.js";
 import { AgentCursor } from "./agentCursor.js";
 import { CommentPins } from "./commentPins.js";
 import { BrowserControl } from "./control.js";
-import { DebuggerMux } from "./debuggerMux.js";
+import { DebuggerMux, pageGoneWords } from "./debuggerMux.js";
 import { pageNavigable } from "./session.js";
 import { linkTabAction } from "./tabReuse.js";
 import type {
@@ -255,36 +258,36 @@ interface PendingTab {
 	 * or DevHub's last run): still that tab to whatever names it.
 	 */
 	readonly again: boolean;
-	/** The page it is made for, loaded before it is a tab (`attachGuest`). */
+	/** The page it is made for, loaded once it is a tab (`attachGuest`). */
 	readonly first?: {
 		readonly url: string;
 		readonly options?: Electron.LoadURLOptions;
 	};
 	/**
-	 * Its guest, once the document has made it and until its first page has
-	 * committed (`attachGuest`): not a tab yet.
+	 * Its guest, once the document has made it and until its empty page has
+	 * settled (`attachGuest`): not a tab yet.
 	 */
 	settling?: Electron.WebContents;
-	/** It is a tab, and `loaded` settles once its first page has loaded or failed. */
+	/** It is a tab: `committed` and `loaded` settle as its first page does (`Made`). */
 	readonly attached: (made: Made) => void;
 	/** It will not be a tab: why, by name. */
 	readonly failed: (error: Error) => void;
 }
 
-/** How a first page's load ended: nothing, or why it failed. */
-type LoadOutcome = unknown;
-
-/** A tab just made, and its first page's load. */
 /**
  * When an opened tab is handed back: once its page has loaded (`loaded`,
- * what an Agent's verb waits for), or once its first page has committed
- * (`committed`: a tab the person opened is shown at once, and draws its page
- * as it loads; a page that fails is its problem all the same, `adopt`).
+ * what an Agent's verb waits for); once its first page has committed, when
+ * Agents have it too (`committed`, the tabs kept from the last run, opened
+ * again one after another); or as soon as it is a tab (`shown`: a tab the
+ * person opened is in front at once, with the address it is loading, and
+ * draws its page as it comes; a page that fails is its problem all the same).
  */
-export type OpenedWhen = "loaded" | "committed";
+export type OpenedWhen = "loaded" | "committed" | "shown";
 
+/** A tab just made, and its first page: committed (or ended without), and loaded. */
 interface Made {
 	readonly tab: Tab;
+	readonly committed: Promise<void>;
 	readonly loaded: Promise<void>;
 }
 
@@ -535,14 +538,16 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			readonly until?: OpenedWhen;
 		} = {},
 	): Promise<BrowserTab> {
-		const { tab, loaded } = await this.make({
+		const { tab, committed, loaded } = await this.make({
 			container: this.containerFor(options),
 			activate: options.activate !== false,
 			url,
 			...(options.id === undefined ? {} : { id: options.id }),
 			...(options.at === undefined ? {} : { at: options.at }),
 		});
-		if (options.until !== "committed") await loaded;
+		const until = options.until ?? "loaded";
+		if (until === "loaded") await loaded;
+		else if (until === "committed") await committed;
 		return tab;
 	}
 
@@ -587,16 +592,17 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			url,
 			container,
 		);
-		// The person waits for it: the tab is shown once its page has
-		// committed, and draws itself as it loads (its toolbar says it is
-		// loading), never after its last image has come.
+		// The person waits for it: the tab is in front as soon as it is a
+		// tab, with the address it is loading, and draws its page as it
+		// comes — never after the server's first byte (#330), nor its last
+		// image.
 		if (action.kind === "open")
-			return this.openTab(url, { container, until: "committed" });
+			return this.openTab(url, { container, until: "shown" });
 		if (!this.tabList.some((one) => one.id === action.id)) await this.reopening;
 		const tab = this.tabList.find((one) => one.id === action.id);
 		// A kept tab that could not be made again: the page in a tab of its own.
 		if (tab === undefined)
-			return this.openTab(url, { container, until: "committed" });
+			return this.openTab(url, { container, until: "shown" });
 		this.activate(tab.id);
 		if (action.navigate !== undefined) {
 			void this.load(tab, action.navigate);
@@ -718,10 +724,10 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		readonly named?: string;
 	}): number {
 		if (options.named !== undefined)
-			throw new Error("Only an Agent's own containers have names.");
+			throw new Error("名前があるのは、エージェント自身のコンテナだけ。");
 		if (options.container !== undefined) {
 			if (!Number.isInteger(options.container) || options.container < 0)
-				throw new Error("A container is 0 (the full session) or 1, 2, 3 ….");
+				throw new Error("コンテナは 0 (Full Session) か 1, 2, 3 …。");
 			return options.container;
 		}
 		if (options.incognito === true) return this.freeContainer();
@@ -747,7 +753,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		readonly at?: number;
 		/**
 		 * The page it is made for: its zoom is the element's from the start,
-		 * and it is loaded before the tab is handed to anyone.
+		 * and it is loaded in the tab before the tab is handed to Agents.
 		 */
 		readonly url?: string;
 		readonly options?: Electron.LoadURLOptions;
@@ -810,23 +816,18 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			throw new Error(
 				`Tab ${id}'s page is not a webview in its own profile (a ${contents.getType()}, ${contents.session === pending.session ? "in" : "not in"} ${pending.partition}).`,
 			);
-		// Not a tab until its first page has committed: in no list, told to
-		// no one, so nothing can name it — the one place that window is
-		// closed. Two steps. Its element's own empty page settles (sent
-		// elsewhere before that, the load is aborted or the guest crashes);
-		// then the page it is made for is loaded, and the tab is handed out
-		// once that has committed. Measured: a debugger attached to a guest
-		// while its first load is under way — Playwright's `newPage`, a CDP
-		// client's `createTarget`, attached as soon as it hears of the tab —
-		// crashes its renderer (SIGSEGV), every few tabs. A guest that goes
+		// Not a tab until its element's own empty page has settled: in no
+		// list, told to no one, so nothing can name it — the one place that
+		// window is closed (sent elsewhere before that, the load is aborted
+		// or the guest crashes). Then it is the person's tab, and the page it
+		// is made for is loaded in it (`loadFirst`). A guest that goes
 		// meanwhile (the document went) is waited for again; one whose
 		// renderer goes, or whose empty page does not settle in time, is
-		// given up by name; a first page that does not commit in time is
-		// stopped, and the tab is there with that as its problem.
+		// given up by name.
 		pending.settling = contents;
-		let timer = setTimeout(() => {
+		const timer = setTimeout(() => {
 			giveUp(
-				`did not settle its first empty page within ${String(FIRST_PAGE_MS / 1000)} s`,
+				`、${String(FIRST_PAGE_MS / 1000)} 秒たっても最初の空のページが落ち着かなかった`,
 			);
 		}, FIRST_PAGE_MS);
 		timer.unref?.();
@@ -835,8 +836,6 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			contents.off("did-stop-loading", stopped);
 			contents.off("render-process-gone", crashed);
 			contents.off("destroyed", gone);
-			contents.off("did-navigate", committed);
-			contents.off("will-redirect", redirected);
 		};
 		const take = (): boolean => {
 			end();
@@ -847,68 +846,25 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		};
 		const giveUp = (why: string) => {
 			if (!take()) return;
-			pending.failed(new Error(`Tab ${id}'s page ${why}.`));
+			pending.failed(new Error(`タブ ${id} のページは${why}。`));
 			this.options.changed();
 		};
-		let loading: Promise<LoadOutcome> = Promise.resolve(undefined);
-		let sent = false;
-		let timedOut = false;
-		/**
-		 * Where its first page's load went instead of a page, when it was
-		 * redirected out of the web (a link's page that sends to `slack:`):
-		 * held here, and handed out once it is a tab (`adopt`, `handOut`).
-		 */
-		let leftFor: string | undefined;
-		const redirected = (event: Electron.Event, url: string) => {
-			const where = this.whereTo(pending.container, url);
-			if (where === "go") return;
-			event.preventDefault();
-			if (where === "external") leftFor = url;
-		};
-		const committed = () => {
-			// The element's empty page is not the tab's: gone from its
-			// history, so Back never shows it.
-			contents.navigationHistory.clear();
-			if (take())
-				this.adopt(pending, contents, { loading, timedOut, committed: true });
-		};
 		const stopped = () => {
-			if (sent) return;
 			if (contents.getURL() === "" || contents.isLoadingMainFrame()) return;
-			if (pending.first === undefined) {
-				if (take()) this.adopt(pending, contents);
-				return;
-			}
-			sent = true;
-			clearTimeout(timer);
-			timer = setTimeout(() => {
-				timedOut = true;
-				contents.stop();
-			}, FIRST_PAGE_MS);
-			timer.unref?.();
-			contents.on("did-navigate", committed);
-			contents.on("will-redirect", redirected);
-			loading = contents.loadURL(pending.first.url, pending.first.options).then(
-				(): LoadOutcome => undefined,
-				(error: unknown): LoadOutcome => error,
+			if (!take()) return;
+			const tab = this.adopt(pending, contents);
+			const settled = Promise.resolve();
+			pending.attached(
+				pending.first === undefined
+					? { tab, committed: settled, loaded: settled }
+					: { tab, ...this.loadFirst(tab, pending.first) },
 			);
-			// A load that failed, was stopped or was superseded before it
-			// committed: the tab is there all the same, on its empty page.
-			void loading.then(() => {
-				if (take())
-					this.adopt(pending, contents, {
-						loading,
-						timedOut,
-						committed: false,
-						...(leftFor === undefined ? {} : { leftFor }),
-					});
-			});
 		};
 		const crashed = (
 			_event: Electron.Event,
 			details: Electron.RenderProcessGoneDetails,
 		) => {
-			giveUp(`went (${details.reason}) before its first page was there`);
+			giveUp(`最初のページが出る前に${pageGoneWords(details.reason)}`);
 		};
 		const gone = () => {
 			end();
@@ -921,22 +877,120 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	}
 
 	/**
-	 * A guest whose first page has committed (or whose load of it ended
-	 * without) becomes its tab, for everyone. `first` is that load, when it
-	 * was made for a page; one that failed is its problem, as `did-fail-load`
-	 * makes it later on (`wire`). One whose first load left the web
-	 * (`leftFor`) is handed out from here, as a tab's navigation is.
+	 * What a tab shows the person (the strip, the address, a pane's name):
+	 * its page's address and title, or — while its element's empty page
+	 * still stands — the address it is loading, with no title yet.
 	 */
-	private adopt(
-		pending: PendingTab,
-		contents: Electron.WebContents,
-		first?: {
-			readonly loading: Promise<LoadOutcome>;
-			readonly timedOut: boolean;
-			readonly committed: boolean;
-			readonly leftFor?: string;
-		},
-	): void {
+	shownPage(tab: BrowserTab): { readonly url: string; readonly title: string } {
+		if (tab.contents.isDestroyed()) return { url: "", title: "" };
+		const url = tab.contents.getURL();
+		const own = this.tabList.find((one) => one === tab);
+		const asked = own === undefined ? url : shownOrAsked(own);
+		return asked === url
+			? { url, title: tab.contents.getTitle() }
+			: { url: asked, title: "" };
+	}
+
+	/**
+	 * The tabs whose first page is loading: the person's already, no
+	 * Agent's yet (`firstPageEnded`).
+	 */
+	private readonly loadingFirst = new Set<BrowserTab>();
+
+	/**
+	 * Whether `tab` is handed to Agents: its first page has committed, or
+	 * its load ended without. Before that a debugger attached to it crashes
+	 * its renderer (measured), so no road of theirs, nor DevHub's own
+	 * debugger, may touch it.
+	 */
+	handedOut(tab: BrowserTab): boolean {
+		return !this.loadingFirst.has(tab);
+	}
+
+	/**
+	 * Load a new tab's first page in it. The tab is handed to Agents once
+	 * that page has committed, or its load ended without — failed, stopped,
+	 * superseded (`firstPageEnded`); a load that does not commit in
+	 * `FIRST_PAGE_MS` is stopped, and the tab has that as its problem. Its
+	 * other failures are its problem as any page's are (`did-fail-load`,
+	 * `wire`), and a redirect out of the web is handed out from there
+	 * (`handOut`), closing the tab made for a page that never came.
+	 */
+	private loadFirst(
+		tab: Tab,
+		first: { readonly url: string; readonly options?: Electron.LoadURLOptions },
+	): { readonly committed: Promise<void>; readonly loaded: Promise<void> } {
+		const contents = tab.contents;
+		this.loadingFirst.add(tab);
+		let timedOut = false;
+		const timer = setTimeout(() => {
+			timedOut = true;
+			contents.stop();
+		}, FIRST_PAGE_MS);
+		timer.unref?.();
+		let ended = (): void => undefined;
+		const committed = new Promise<void>((resolve) => {
+			ended = resolve;
+		});
+		const end = (didCommit: boolean) => {
+			clearTimeout(timer);
+			contents.off("did-navigate", onCommit);
+			this.firstPageEnded(tab, didCommit);
+			ended();
+		};
+		const onCommit = () => {
+			end(true);
+		};
+		contents.on("did-navigate", onCommit);
+		// A failure is the page's to say (`did-fail-load`, `wire`), as for
+		// every later load; only the time-out is said here.
+		const loaded = contents
+			.loadURL(first.url, first.options)
+			.then(
+				() => undefined,
+				() => undefined,
+			)
+			.then(() => {
+				if (this.loadingFirst.has(tab)) end(false);
+				if (timedOut && !contents.isDestroyed())
+					this.setProblem(tab, {
+						kind: "failed",
+						url: first.url,
+						code: -7,
+						error: `did not answer within ${String(FIRST_PAGE_MS / 1000)} s`,
+					});
+			});
+		return { committed, loaded };
+	}
+
+	/**
+	 * A new tab's first page committed (`didCommit`), or its load ended
+	 * without: the element's empty page leaves its history — now, or as a
+	 * page of its own first commits — and the tab, if it is still there, is
+	 * handed to Agents.
+	 */
+	private firstPageEnded(tab: Tab, didCommit: boolean): void {
+		if (!this.loadingFirst.delete(tab)) return;
+		const contents = tab.contents;
+		if (!contents.isDestroyed()) {
+			if (didCommit) contents.navigationHistory.clear();
+			else
+				contents.once("did-navigate", () => {
+					contents.navigationHistory.clear();
+				});
+		}
+		if (!this.tabList.includes(tab)) return;
+		for (const listener of [...this.added]) listener(tab);
+		this.options.changed();
+	}
+
+	/**
+	 * A guest whose element's empty page has settled becomes its tab, the
+	 * person's: in the strip, in front when made so. One made for a page
+	 * (`first`) waits for it (`awaitingFirstPage`) and is handed to Agents
+	 * once it comes (`loadFirst`); any other is theirs at once.
+	 */
+	private adopt(pending: PendingTab, contents: Electron.WebContents): Tab {
 		const opener = this.tabList.find((one) => one.id === pending.openerId);
 		const tab: Tab = {
 			id: pending.id,
@@ -962,48 +1016,12 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			this.active = tab;
 			this.placeOverlay();
 		}
-		const asked = pending.first?.url;
-		if (asked !== undefined) tab.requested = asked;
-		if (asked !== undefined && first?.committed !== true)
+		if (pending.first !== undefined) {
+			tab.requested = pending.first.url;
 			tab.awaitingFirstPage = true;
-		// No page of its own committed yet: that empty page is the
-		// element's, gone from its history once one has.
-		if (first?.committed !== true)
-			contents.once("did-navigate", () => {
-				contents.navigationHistory.clear();
-			});
-		for (const listener of [...this.added]) listener(tab);
+		} else for (const listener of [...this.added]) listener(tab);
 		this.options.changed();
-		const loaded = (first?.loading ?? Promise.resolve(undefined)).then(
-			(error) => {
-				if (
-					first === undefined ||
-					asked === undefined ||
-					contents.isDestroyed()
-				)
-					return;
-				if (first.timedOut)
-					this.setProblem(tab, {
-						kind: "failed",
-						url: asked,
-						code: -7,
-						error: `did not answer within ${String(FIRST_PAGE_MS / 1000)} s`,
-					});
-				else if (error !== undefined) {
-					const code = (error as { errno?: unknown }).errno;
-					// -3 is ERR_ABORTED: superseded or stopped, nothing failed.
-					if (typeof code === "number" && code !== -3)
-						this.setProblem(tab, {
-							kind: "failed",
-							url: asked,
-							code,
-							error: String((error as { code?: unknown }).code ?? error),
-						});
-				}
-			},
-		);
-		pending.attached({ tab, loaded });
-		if (first?.leftFor !== undefined) this.handOut(tab, first.leftFor);
+		return tab;
 	}
 
 	/**
@@ -1123,6 +1141,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 					overrideBrowserWindowOptions: popupWindowOptions(
 						this.options.popupParent(),
 						details.features,
+						tab.mux.agentInputActive() || this.operatorOf(tab) !== undefined,
 					),
 				};
 			}
@@ -1150,6 +1169,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		});
 		// A popup's window: a tab of this browser, held to the same roads.
 		contents.on("did-create-window", (popup) => {
+			// One an Agent opened comes without the focus (`popupWindowOptions`).
+			if (!popup.isVisible()) popup.showInactive();
 			this.adoptPopup(popup, tab);
 		});
 		// A right click on a link: the menu of the link, native.
@@ -1167,12 +1188,13 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			if (where === "external") this.handOut(tab, url);
 		};
 		contents.on("will-navigate", guard);
+		// A frame's too: a launcher page's hidden frame sent to `slack:` is
+		// the same link out of the page, asked as the page's own is.
 		contents.on("will-frame-navigate", (details) => {
 			const where = this.whereTo(tab.container, details.url);
 			if (where === "go") return;
 			details.preventDefault();
-			if (where === "external" && details.isMainFrame)
-				this.handOut(tab, details.url);
+			if (where === "external") this.handOut(tab, details.url);
 		});
 		contents.on("will-redirect", guard);
 		for (const event of [
@@ -1340,6 +1362,23 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * which is then asked in the tab left in front (a blank one only when
 	 * none is left, `BrowserHost.askExternal`).
 	 */
+	/**
+	 * `contents`' page goes to `url`, another app's, by a road no guard of
+	 * its tab heard (Chromium's own launch, `handlePermissions`): handed out
+	 * as its tab's every other link out is. False when `contents` is no tab
+	 * of this browser's.
+	 */
+	leave(contents: Electron.WebContents, url: string): boolean {
+		const tab = this.tabList.find((one) => one.contents === contents);
+		if (tab === undefined) return false;
+		if (pageNavigable(url) === "external") this.handOut(tab, url);
+		else
+			console.error(
+				`[devhub] browser: Chromium asked to open ${url} outside; it is never opened from a page`,
+			);
+		return true;
+	}
+
 	private handOut(tab: Tab, url: string): void {
 		// A navigation heard twice (`will-navigate`, `will-frame-navigate`)
 		// after its tab closed for the first: handed out already.
@@ -1465,7 +1504,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	dispose(): void {
 		this.control.switchOff();
 		for (const one of this.pending.splice(0))
-			one.failed(new Error(`Tab ${String(one.id)}'s browser closed.`));
+			one.failed(new Error(`タブ ${String(one.id)} のブラウザは閉じた。`));
 		this.leaving = undefined;
 		for (const tab of [...this.tabList]) this.closeTab(tab.id);
 		this.cursor.dispose();
@@ -1563,7 +1602,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	sendFiles(): Promise<readonly string[]> {
 		return Promise.reject(
-			new Error("files are sent by an Agent's view of the browser only"),
+			new Error("ファイルを送れるのは、エージェントから見たブラウザだけ。"),
 		);
 	}
 
@@ -1582,7 +1621,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			request.node === undefined ? this.choosers.get(tab.id) : undefined;
 		if (request.node === undefined && chooser === undefined)
 			throw new Error(
-				"no file chooser is open in this tab: press the page's upload control first (its chooser waits for you), or give the input's --ref.",
+				"このタブで開いているファイル選択はない。先にページのアップロードのボタンを押す (ファイル選択は開いたまま待つ) か、入力欄の --ref を渡す。",
 			);
 		const files = await this.options.files.approve({
 			agent,
@@ -1659,6 +1698,8 @@ export class AgentBrowser implements WorkspaceBrowser {
 	}
 
 	private visible(tab: BrowserTab): boolean {
+		// Its first page still loading: the person's, no Agent's yet.
+		if (!this.browser.handedOut(tab)) return false;
 		if (tab.container === FULL_SESSION) return this.fullAccess();
 		return (
 			tab.folder !== undefined ||
@@ -1684,19 +1725,19 @@ export class AgentBrowser implements WorkspaceBrowser {
 		if (named === FULL_SESSION_NAME) {
 			if (!this.fullAccess())
 				throw new Error(
-					"The full-session container needs the mode Full: the person chooses it in the status bar while a browser pane has the keys.",
+					"Full Session を使うには、ブラウザのモードが Full である必要がある。マスターがブラウザのペインで、ステータスバーから Full を選ぶ。",
 				);
 			return FULL_SESSION;
 		}
 		const at = named.lastIndexOf(":");
 		if (at >= 0 && named.slice(0, at) !== this.agent.label)
 			throw new Error(
-				`${named} is not a container of yours: you use your own only (${this.agent.label}:<name>, or the bare name).`,
+				`${named} はあなたのコンテナではない。使えるのは自分のコンテナだけ (${this.agent.label}:<name>、または名前だけ)。`,
 			);
 		const name = named.slice(at + 1);
 		if (!CONTAINER_NAME.test(name) || name === FULL_SESSION_NAME)
 			throw new Error(
-				"A container's name is letters, digits, '.', '_' and '-', 32 at most.",
+				"コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の 32 文字まで。",
 			);
 		return this.browser.containerNamed(this.agent, name);
 	}
@@ -1768,7 +1809,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 
 	sendFiles(tab: BrowserTab, request: FileRequest): Promise<readonly string[]> {
 		if (!this.visible(tab))
-			return Promise.reject(new Error("that tab is not one of yours."));
+			return Promise.reject(new Error("そのタブはあなたのものではない。"));
 		return this.browser.sendFilesAs(this.agent, tab, request);
 	}
 

@@ -7,11 +7,18 @@
  */
 
 import {
+	hangUpHostGroup,
 	reapHostGroups,
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,7 +32,9 @@ import {
 	guiAgentCli,
 	hostSessionCommand,
 } from "./hostCommand.js";
-import { HostLink } from "./hostLink.js";
+import { HostLink, type RestartedCli } from "./hostLink.js";
+import { startsAnotherHost, type HostStart } from "./hostStart.js";
+import { AgentProfile, agentProfileId } from "../../../model/domain.js";
 import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
@@ -255,6 +264,114 @@ describe("Restart session through a real host", () => {
 			conversation,
 			(transcript) => idle(transcript) && lines(transcript).includes("< One."),
 		);
+		await conversation.stop();
+	}, 30_000);
+	it("starts the CLI under the next account's CLAUDE_CONFIG_DIR when the account moves: in a host of its own, the in-place restart keeping the old one", async () => {
+		mkdirSync(SCRATCH_ROOT, { recursive: true });
+		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-restart-"));
+		scratch.push(home);
+		const directory = agentStateDirectory(
+			home,
+			"0123456789ab",
+			"00000000-0000-4000-8000-0000000000e7",
+		);
+		mkdirSync(directory, { recursive: true });
+		const seen = join(home, "config-dirs.seen");
+		// The fake Claude, writing down the account its environment names.
+		const wrapper = join(home, "fake-claude.sh");
+		writeFileSync(
+			wrapper,
+			`printf '%s\\n' "$CLAUDE_CONFIG_DIR" >>${JSON.stringify(seen)}\nexec /bin/sh ${JSON.stringify(FAKE_AGENT)} "$@"\n`,
+		);
+		const profile = {
+			kind: "claude",
+			command: "/bin/sh",
+			args: [wrapper],
+		} as const;
+		const domainProfile = AgentProfile.create(
+			agentProfileId("claude"),
+			"Claude",
+			"claude",
+			"/bin/sh",
+		);
+		// What `ClaudeAccounts` says the Agent is on: a, then b once moved.
+		let account = "a";
+		const composed = (session?: readonly string[]): RestartedCli => ({
+			...guiAgentCli(
+				profile,
+				{
+					env: {
+						CLAUDE_CONFIG_DIR: `/accounts/${account}`,
+						FAKE_AGENT_SCRIPT: join(FIXTURES, "claude-restart.first.ndjson"),
+						FAKE_AGENT_RESUME_SCRIPT: join(
+							FIXTURES,
+							"claude-restart.restarted.ndjson",
+						),
+						FAKE_AGENT_RESUME_SESSION: SESSION,
+					},
+				},
+				session,
+			),
+		});
+		const started = (cli: RestartedCli) => {
+			const command = hostSessionCommand(directory, {
+				file: cli.file,
+				args: cli.args,
+				env: cli.env ?? {},
+			});
+			return spawnHostGroup(command.file, command.args, {
+				env: { ...process.env, ...command.env },
+			});
+		};
+		const now = (): HostStart => ({ profile: domainProfile, account });
+		let hostStart = now();
+		let host = started(composed());
+		const link = new HostLink(new LocalRuntime(), directory);
+		const conversation = new AgentConversation(
+			hostOn(
+				link,
+				(session) => ({
+					...composed(session),
+					...(startsAnotherHost(hostStart, now())
+						? { freshHost: true as const }
+						: {}),
+				}),
+				// As main's `replaceHost`: the pane respawned with a new host.
+				async (cli, mark) => {
+					await link.beginReplacement(mark);
+					hangUpHostGroup(host);
+					host = started(cli);
+					hostStart = now();
+				},
+			),
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await until(conversation, idle);
+		await conversation.command({
+			kind: "send",
+			images: [],
+			text: "Say one",
+			origin: "person",
+		});
+		await until(
+			conversation,
+			(transcript) => idle(transcript) && lines(transcript).includes("< One."),
+		);
+
+		// The account it was on is out: it is moved, and restarted.
+		account = "b";
+		await conversation.restart();
+		await until(conversation, (transcript) =>
+			lines(transcript).includes(`-- ${NOTICE_WORDS.restarted().text}`),
+		);
+		expect(readFileSync(seen, "utf8").trim().split("\n")).toEqual([
+			"/accounts/a",
+			"/accounts/b",
+		]);
+		expect(conversation.reading().transcript.session.sessionId).toBe(SESSION);
 		await conversation.stop();
 	}, 30_000);
 });

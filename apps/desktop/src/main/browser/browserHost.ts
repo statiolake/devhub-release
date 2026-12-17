@@ -262,11 +262,10 @@ export function keptTabs(
 	};
 }
 
-/** What a pane showing a tab is called: its title, else its address. */
-function tabLabel(tab: BrowserTab): string {
+/** What a pane showing a tab is called: its title, else its address (`shownPage`). */
+function tabLabel(browser: WorkspaceBrowserImpl, tab: BrowserTab): string {
 	if (tab.contents.isDestroyed()) return "";
-	const title = tab.contents.getTitle();
-	const url = tab.contents.getURL();
+	const { url, title } = browser.shownPage(tab);
 	return title !== "" && title !== url
 		? title
 		: url === "" || url === "about:blank"
@@ -637,7 +636,10 @@ export class BrowserHost {
 				.map((tab) => ({
 					id: tab.id,
 					container: tab.container,
-					url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
+					// The page it shows, or the one it is loading: a link's tab
+					// is kept from the moment it is in front, not once its
+					// server has answered (#330).
+					url: browser.shownPage(tab).url,
 					front: tab === active,
 				})),
 		);
@@ -744,12 +746,24 @@ export class BrowserHost {
 		this.publishGuests(workspaceId);
 	}
 
+	/**
+	 * The kept profile's cookie jar: where the person's import from Chrome
+	 * or Edge is set (`cookieImport.ts`), the same one every full-session
+	 * tab uses.
+	 */
+	keptCookies(): Electron.Cookies {
+		return this.profile().cookies;
+	}
+
 	private profile(): Electron.Session {
 		this.session ??= browserSession({
 			askPermission: (contents, permission, origin) =>
 				this.askPermission(contents, permission, origin),
 			rememberedPermission: (origin, permission) =>
 				this.stored.permissions?.[origin]?.[permission],
+			outside: (contents, url) => {
+				this.pageLeaves(contents, url);
+			},
 			downloads: this.downloadHooks(),
 		});
 		return this.session;
@@ -969,6 +983,23 @@ export class BrowserHost {
 			(contents, permission, origin) =>
 				this.askPermission(contents, permission, origin),
 			() => undefined,
+			(contents, url) => {
+				this.pageLeaves(contents, url);
+			},
+		);
+	}
+
+	/**
+	 * Chromium would have launched another app for `contents`' page
+	 * (`handlePermissions`): the tab's own road, as every link out of a page
+	 * takes (`WorkspaceBrowserImpl.leave`). A page that is no tab of any
+	 * Workspace's is said, not asked about.
+	 */
+	private pageLeaves(contents: Electron.WebContents, url: string): void {
+		for (const browser of this.browsers.values())
+			if (browser.leave(contents, url)) return;
+		console.error(
+			`[devhub] browser: a page that is no tab's asked to open ${url} in another app; refused`,
 		);
 	}
 
@@ -1236,8 +1267,7 @@ export class BrowserHost {
 			connections: state.connections,
 			tabs: browser.tabs().map((tab) => ({
 				id: tab.id,
-				title: tab.contents.isDestroyed() ? "" : tab.contents.getTitle(),
-				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
+				...browser.shownPage(tab),
 				loading: !tab.contents.isDestroyed() && tab.contents.isLoading(),
 				canGoBack:
 					!tab.contents.isDestroyed() &&
@@ -1255,8 +1285,9 @@ export class BrowserHost {
 				...((name) => (name === undefined ? {} : { actor: name }))(nameOf(tab)),
 			})),
 			...(active === undefined ? {} : { activeTab: active.id }),
-			url: active?.contents.getURL() ?? "",
-			title: active?.contents.getTitle() ?? "",
+			...(active === undefined
+				? { url: "", title: "" }
+				: browser.shownPage(active)),
 			loading: active?.contents.isLoading() ?? false,
 			canGoBack: active?.contents.navigationHistory.canGoBack() ?? false,
 			canGoForward: active?.contents.navigationHistory.canGoForward() ?? false,
@@ -1420,10 +1451,14 @@ export class BrowserHost {
 	 * on the full session: the tab already showing the page brought to the
 	 * front, else a new tab in front (`openOrActivate`, `docs/browser.md`).
 	 * Only a web page: any other scheme is the system's (`opensInTheBrowser`).
+	 * The click is the person's: a link to another app its page then asks
+	 * for (a launcher page's) is asked again, though they answered it before
+	 * (`OutsideQuestions.personActed`).
 	 */
 	async openLink(workspaceId: string, url: string): Promise<void> {
 		if (!opensInTheBrowser(url))
 			throw new Error(`${url} is not a web page DevHub's browser can open.`);
+		this.outside.personActed();
 		await this.browser(workspaceId).openOrActivate(url, FULL_SESSION);
 		this.publish(workspaceId);
 		this.showFront(workspaceId, true);
@@ -1490,9 +1525,15 @@ export class BrowserHost {
 	): readonly { readonly id: string; readonly label: string }[] {
 		const browser = this.browsers.get(workspaceId);
 		const open = [
-			...(browser?.tabs() ?? [])
-				.filter((tab) => tab.popupWindow === undefined)
-				.map((tab) => ({ id: String(tab.id), label: tabLabel(tab) })),
+			...(browser === undefined
+				? []
+				: browser
+						.tabs()
+						.filter((tab) => tab.popupWindow === undefined)
+						.map((tab) => ({
+							id: String(tab.id),
+							label: tabLabel(browser, tab),
+						}))),
 			// Gone with the document and being made again: the same tabs.
 			...(browser?.comingBack() ?? []).map((tab) => ({
 				id: String(tab.id),
@@ -1523,9 +1564,9 @@ export class BrowserHost {
 
 	/** A new tab in a Workspace's browser, for a pane, at `url` (absent: blank): its id. */
 	async newTab(workspaceId: string, url = "about:blank"): Promise<number> {
-		// For a pane the person opened: shown once its page has committed.
+		// For a pane the person opened: shown as soon as it is a tab.
 		const tab = await this.browser(workspaceId).openTab(url, {
-			until: "committed",
+			until: "shown",
 		});
 		return tab.id;
 	}
@@ -1989,7 +2030,7 @@ export class BrowserHost {
 		const read = readJsonFile(
 			this.storePath,
 			decodeStored,
-			"the browser's site permissions, kept tabs and zoom start empty",
+			"ブラウザのサイトの許可、残したタブ、ズームは空から始めます",
 		);
 		return { stored: read.value ?? {}, refused: read.refused };
 	}

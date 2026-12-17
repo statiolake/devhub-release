@@ -90,7 +90,7 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			const read = await readJsonFileAsync(
 				path,
 				(value) => value,
-				"token usage is read again from the transcripts",
+				"トークン使用量はトランスクリプトから読み直します",
 			);
 			if (read.refused !== undefined)
 				console.error(`[devhub] token usage: ${read.refused}`);

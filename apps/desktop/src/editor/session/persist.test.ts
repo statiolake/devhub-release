@@ -167,7 +167,6 @@ describe("a list buffer (P2's result list)", () => {
     const added = addList(must(openPath(s, { path: "a" })), {
       title: "Grep: foo",
       text: "a.ts:1:2: foo\nb.ts:3:1: foo",
-      from: 1,
     });
     return {
       s: made(added.session, { buffer: added.buffer, from: 1 }),
@@ -184,7 +183,7 @@ describe("a list buffer (P2's result list)", () => {
     expect(bufferName(s, entry)).toBe("Grep: foo");
   });
 
-  it("survives a round trip: its kind, title, text, window and read-only", () => {
+  it("survives a round trip: its kind, title, text and read-only", () => {
     const { s, buffer } = withList();
     const r = parseSession(serializeSession(s), "/work").session;
     const entry = bufferOf(r, buffer);
@@ -196,7 +195,6 @@ describe("a list buffer (P2's result list)", () => {
       list: {
         title: "Grep: foo",
         text: "a.ts:1:2: foo\nb.ts:3:1: foo",
-        from: 1,
       },
     });
     expect(bufferName(r, entry)).toBe("Grep: foo");

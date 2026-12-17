@@ -812,7 +812,7 @@ describe("the LSP client", () => {
         name: "fake",
         state: "none",
         reason:
-          "/elsewhere/a.rs is in no mount of the container, so no server in it can be given it",
+          "/elsewhere/a.rs はコンテナのどのマウントにもないため、コンテナの言語サーバーには渡せません",
       });
     // No notice: the fake server's own `configured …` message alone.
     expect(
@@ -1019,7 +1019,7 @@ describe("the LSP client", () => {
         from: "settings",
         state: "failed",
         message:
-          "fake: no-such-language-server was not found on PATH (searched /nowhere/a, /nowhere/b)",
+          "fake: no-such-language-server が PATH にありません (探した場所: /nowhere/a, /nowhere/b)",
       });
     // And so it stands for the document, with why.
     await expect
@@ -1027,7 +1027,7 @@ describe("the LSP client", () => {
       .toMatchObject({
         state: "failed",
         reason:
-          "fake: no-such-language-server was not found on PATH (searched /nowhere/a, /nowhere/b)",
+          "fake: no-such-language-server が PATH にありません (探した場所: /nowhere/a, /nowhere/b)",
       });
   });
   it("asks again, once spawned, when trust changed while it was asked", async () => {
@@ -1068,7 +1068,7 @@ describe("the LSP client", () => {
         SLOW,
       )
       .toBe(
-        "fake is stopped: its folder's trust was taken back (starting it again, :lsp restart, asks again)",
+        "fake を停止しました: its folder's trust was taken back (:lsp restart で起動し直すと、もう一度確かめます)",
       );
   });
 
@@ -1151,7 +1151,7 @@ describe("the LSP client", () => {
         SLOW,
       )
       .toBe(
-        "fake: ./node_modules/.bin/planted is a relative path, which names a program wherever the server starts; a server's program is an absolute path or a name on PATH",
+        "fake: ./node_modules/.bin/planted は相対パスで、言語サーバーが起動する場所によって指すプログラムが変わります。言語サーバーのプログラムは、絶対パスか PATH 上の名前で指定してください",
       );
     expect(asked).toEqual([]);
   });
@@ -1267,7 +1267,7 @@ describe("the LSP client", () => {
     await expect
       .poll(async () => (await first())?.message, SLOW)
       .toBe(
-        "fake is not started: it is in an untrusted work tree (starting it again, :lsp restart, asks again)",
+        "fake を起動しません: it is in an untrusted work tree (:lsp restart で起動し直すと、もう一度確かめます)",
       );
     // The name as found on PATH, an absolute path: the path spawned.
     const node = resolveProgram("node", process.env);
@@ -1284,7 +1284,7 @@ describe("the LSP client", () => {
     await expect
       .poll(async () => (await first())?.message, SLOW)
       .toBe(
-        "fake is stopped: its folder's trust was taken back (starting it again, :lsp restart, asks again)",
+        "fake を停止しました: its folder's trust was taken back (:lsp restart で起動し直すと、もう一度確かめます)",
       );
   });
 
@@ -1878,7 +1878,7 @@ describe("a part's word on its server (CP2)", () => {
       .toMatchObject({
         state: "off",
         reason:
-          "its extension withholds it: Not signed in (You are not signed into GitHub.)",
+          "拡張機能が止めています: Not signed in (You are not signed into GitHub.)",
       });
     // Serving again, with nothing to say: its features are back.
     hooks(null);
@@ -2198,7 +2198,7 @@ describe("roots and features a server's settings choose (LS16)", () => {
       .toEqual({
         name: "fake",
         state: "none",
-        reason: `root_required: none of deno.json is in ${join(dir, "plain")} or a folder above it`,
+        reason: `root_required: deno.json のどれも ${join(dir, "plain")} とその上のフォルダにありません`,
       });
     await expect
       .poll(() => standing(heard, 2, "fake"), SLOW)
@@ -2479,7 +2479,7 @@ describe("the settings tree (decisions 23 and 24)", () => {
         SLOW,
       )
       .toBe(
-        "fake: its extension's part did not resolve its launch: no venv here",
+        "fake: 拡張機能のパートが起動のしかたを決められませんでした: no venv here",
       );
   });
 });
@@ -2527,7 +2527,7 @@ describe("a server's gate (enabledBy): the documents withheld from it", () => {
       .toEqual({
         name: "fake",
         state: "off",
-        reason: "fake.enabled is false for this document",
+        reason: "この文書では fake.enabled が false です",
       });
     expect((await page.request("lsp/servers", null)).servers[0]?.state).toBe(
       "idle",

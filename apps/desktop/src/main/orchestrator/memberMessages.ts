@@ -1,13 +1,19 @@
 /**
  * Every text DevHub itself puts into a member's conversation, in one place.
  *
- * The team is an organisation, and each member-bound text says who speaks,
- * by role, as its first words (`<role>より: `, or `システム通知: `):
+ * The team is an organisation. Words someone in it said start with who
+ * said them, by role (`<role>より: `):
  *
  * - マスター: the person — their own words and answers, quoted;
  * - リーダー: the router (the orchestrator's own session) and every fork of
- *   it — a leader turn is a fork, so it shares the leader's mind and name;
- * - システム通知: DevHub's own rule-based notice no role owns.
+ *   it — a leader turn is a fork, so it shares the leader's mind and name.
+ *
+ * DevHub's own rule-based notice starts with the one word 「システム: 」
+ * (`notice`, `system_prefix`) — so who gave an instruction can be audited
+ * later — and nothing longer: it reads as an instruction — the fact and the
+ * one next step — and ends with the one line on 困りごと (`trouble_line`),
+ * and, for an event that can be muted, how to ask to mute it
+ * (`suppress_line`).
  *
  * The member is a メンバー; the master's word wins (its skill says so).
  * Nobody but the master speaks in the person's name: a decision taken
@@ -20,21 +26,37 @@ import { injected } from "../../model/injectedTexts.js";
 
 export const MASTER = "マスター";
 export const LEADER = "リーダー";
-export const SYSTEM_NOTICE = "システム通知";
 
 /** Every speaker a member-bound text may start with. */
-export const MEMBER_SPEAKERS = [MASTER, LEADER, SYSTEM_NOTICE] as const;
+export const MEMBER_SPEAKERS = [MASTER, LEADER] as const;
 export type MemberSpeaker = (typeof MEMBER_SPEAKERS)[number];
 
 /** `text`, said by `speaker`. */
 export function spoken(speaker: MemberSpeaker, text: string): string {
-	return `${injected(
-		speaker === MASTER
-			? "master_prefix"
-			: speaker === LEADER
-				? "leader_prefix"
-				: "system_prefix",
-	)}${text}`;
+	return `${injected(speaker === MASTER ? "master_prefix" : "leader_prefix")}${text}`;
+}
+
+/**
+ * DevHub's own notice `text`, as it goes: after 「システム: 」, then the one
+ * line on 困りごと; for event `mute` of task `mute.task` (one `escalation new
+ * --event` takes), how to ask the master to mute it.
+ */
+export function notice(
+	text: string,
+	mute?: { readonly task: number; readonly kind: string },
+): string {
+	return [
+		`${injected("system_prefix")}${text}`,
+		...(mute === undefined
+			? []
+			: [
+					injected("suppress_line", {
+						TASK: String(mute.task),
+						KIND: mute.kind,
+					}),
+				]),
+		injected("trouble_line", { WHAT: "通知" }),
+	].join("\n");
 }
 
 /** The speaker of an answer DevHub's orchestrator side gave. */
@@ -54,6 +76,8 @@ export const VAGUE_FRAMINGS: readonly RegExp[] = [
 	/人の代わり/u,
 	/\[DevHub\]/u,
 	/DevHub より/u,
+	/システム通知/u,
+	/この指示どおりに進めてください/u,
 	/from the orchestrator/iu,
 ];
 
@@ -78,23 +102,14 @@ export const HEARSAY_FORMS: readonly RegExp[] = [
 	/\b(answered|says|said|reports|reported) that (it|they|he|she|the|this|a|an|no)\b/iu,
 ];
 
-/**
- * Said with the first message of a member started for a task on a profile
- * of `[orchestrator] plan_first` (`planFirstProfile`): settle a large
- * change's plan with the leader first. Every other member is not told.
- */
-export function planFirstMessage(): string {
-	return spoken(SYSTEM_NOTICE, injected("plan_first"));
-}
-
 /** Said as the person starts talking with the agent directly. */
 export function directEnterMessage(): string {
-	return spoken(SYSTEM_NOTICE, injected("direct_enter"));
+	return notice(injected("direct_enter"));
 }
 
 /** Said as the person leaves direct talk. */
 export function directLeaveMessage(): string {
-	return spoken(SYSTEM_NOTICE, injected("direct_leave"));
+	return notice(injected("direct_leave"));
 }
 
 /** The leader's decision on the member's question (`escalation answer`). */
@@ -123,25 +138,18 @@ export function decidedWords(
 	});
 }
 
-/** The leader returned an escalation to its writer, to be written again. */
-export function returnedMessage(
-	id: number,
-	title: string,
-	why: string,
-): string {
-	return spoken(LEADER, returnedWords(id, title, why));
-}
-
-/** `returnedMessage`'s words, without the speaker: a leader's instruction. */
+/**
+ * The screener returned an escalation to its writer, to be written again:
+ * DevHub's notice (`notice`, via the task's words from DevHub).
+ */
 export function returnedWords(id: number, title: string, why: string): string {
 	return injected("sent_back", { ID: String(id), TITLE: title, WHY: why });
 }
 
 /**
  * The fact of `no_progress` (docs/orchestrator.md, "Who is told first"):
- * nothing about task `task` moved since its member's last turn, with its
- * workflow state's instruction when it has one. What to do about it is the
- * member's skill's (the standing rule), never this text's.
+ * nothing about task `task` moved since its member's last turn, and the one
+ * next step, with its workflow state's instruction when it has one.
  */
 export function noProgressFact(
 	task: { readonly id: number; readonly title: string },
@@ -162,16 +170,17 @@ export function noProgressFact(
 
 /**
  * The one event DevHub tells task `task`'s member (docs/orchestrator.md,
- * "One event at a time"): its fact, as read (`fact`), alone in its
- * message; a gated task's `gated` (what it waits for) said first.
+ * "One event at a time"): its fact and next step (`fact`), alone in its
+ * message; a gated task's `gated` (what it waits for) said first. `kind`:
+ * the event's, when one can be muted (`escalation new --event`).
  */
 export function eventMessage(
 	task: { readonly id: number; readonly title: string },
 	fact: string,
 	gated?: string,
+	kind?: string,
 ): string {
-	return spoken(
-		SYSTEM_NOTICE,
+	return notice(
 		[
 			...(gated === undefined
 				? []
@@ -182,6 +191,7 @@ export function eventMessage(
 				EVENT: fact,
 			}),
 		].join("\n"),
+		kind === undefined ? undefined : { task: task.id, kind },
 	);
 }
 
@@ -193,8 +203,7 @@ export function limitResumeMessage(
 	task: { readonly id: number; readonly title: string },
 	cli: string,
 ): string {
-	return spoken(
-		SYSTEM_NOTICE,
+	return notice(
 		injected("limit_resume", {
 			TASK: String(task.id),
 			TITLE: task.title,

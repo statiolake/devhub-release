@@ -65,7 +65,7 @@ function notOpened(detail: string): NamedFailure {
 
 /** Why a file outside the Workspace's folder is not opened in a browser. */
 export function outsideFolder(path: string, folder: string): string {
-	return `${path} は Workspace のフォルダ（${folder}）の外にあるため、ブラウザでは開きません。ブラウザで開けるのは、信頼したフォルダの中のファイルだけです。`;
+	return `${path} はワークスペースのフォルダ（${folder}）の外にあるため、ブラウザでは開きません。ブラウザで開けるのは、信頼したフォルダの中のファイルだけです。`;
 }
 
 /** Why a file in a folder not trusted is not opened in a browser. */
@@ -75,7 +75,7 @@ export function folderNotTrusted(folder: string): string {
 
 /** Why a file of no Workspace's folder is not opened in a browser. */
 export const NO_FOLDER =
-	"このファイルを開く Workspace のフォルダがないため、ブラウザでは開きません。";
+	"このファイルを開くワークスペースのフォルダがないため、ブラウザでは開きません。";
 
 /** Why a file on another machine is not opened in a browser. */
 export const NOT_ON_THIS_MACHINE =

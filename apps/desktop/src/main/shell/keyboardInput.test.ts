@@ -133,6 +133,7 @@ function host(zoomActs = true) {
 		pickOrchestratorMode: record("setOrchestratorMode"),
 		restartOrchestrator: record("restartOrchestrator"),
 		openOrchestratorRequest: record("openOrchestratorRequest"),
+		openOrchestratorMemory: record("openOrchestratorMemory"),
 		interacted: (surface) => {
 			interactions.push(surface);
 		},
@@ -192,6 +193,7 @@ function host(zoomActs = true) {
 		openTaskManager: record("openTaskManager"),
 		openTokenManager: record("openTokenManager"),
 		installCli: record("installCli"),
+		importBrowserCookies: record("importBrowserCookies"),
 		restartTerminals: record("restartTerminals"),
 		continueAgent: record("continueAgent"),
 		toggleDirectTalk: record("toggleDirectTalk"),

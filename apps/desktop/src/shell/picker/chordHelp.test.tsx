@@ -136,7 +136,7 @@ describe("the chord help", () => {
     expect(screen.getByText(displayKeys("⌘Q ⌘N"))).toBeInTheDocument();
     // The pane keys are rows too, each named by the line it runs.
     expect(
-      screen.getByText(":pane split right --same --focus"),
+      screen.getByText(":pane split right --choose --focus"),
     ).toBeInTheDocument();
     expect(screen.getByText(displayKeys("⌘Q v"))).toBeInTheDocument();
     expect(describeKeys(parseKeys("<D-q>{"))).toBe(displayKeys("⌘Q {", "mac"));

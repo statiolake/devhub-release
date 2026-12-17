@@ -345,7 +345,6 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			eventPrompt: config.orchestrator.event_prompt,
 			initPrompt: config.orchestrator.init_prompt,
 			workerGuide: config.orchestrator.worker_guide,
-			planFirst: [...config.orchestrator.plan_first],
 			texts: { ...config.orchestrator.texts },
 			events: config.orchestrator.events,
 			permissions: config.orchestrator.permissions,
@@ -358,7 +357,6 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			timers: config.orchestrator.timers,
 		},
 		agents: {
-			defaultPresentation: config.agents.default_presentation,
 			resumeAfterLimit: config.agents.resume_after_limit,
 			resumeAfterLimitMessage: config.agents.resume_after_limit_message,
 			autoCompactBeforeCacheExpiry:
@@ -387,7 +385,6 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			args: [...profile.args],
 			env: { ...profile.env },
 			secrets: { ...profile.secrets },
-			presentation: profile.presentation ?? "default",
 			hidden: profile.hidden === true,
 			description: profile.description ?? "",
 			advisor: profile.advisor ?? "",
@@ -531,7 +528,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			event_prompt: wire.orchestrator.eventPrompt,
 			init_prompt: wire.orchestrator.initPrompt,
 			worker_guide: wire.orchestrator.workerGuide,
-			plan_first: [...wire.orchestrator.planFirst],
 			texts: { ...wire.orchestrator.texts },
 			events: wire.orchestrator.events,
 			permissions: wire.orchestrator.permissions,
@@ -546,7 +542,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			timers: wire.orchestrator.timers,
 		},
 		agents: {
-			default_presentation: wire.agents.defaultPresentation,
 			resume_after_limit: wire.agents.resumeAfterLimit,
 			resume_after_limit_message: wire.agents.resumeAfterLimitMessage,
 			auto_compact_before_cache_expiry:
@@ -581,8 +576,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			...(Object.keys(profile.secrets).length === 0
 				? {}
 				: { secrets: { ...profile.secrets } }),
-			presentation:
-				profile.presentation === "default" ? undefined : profile.presentation,
 			...(profile.hidden ? { hidden: true } : {}),
 			...(profile.description.trim() === ""
 				? {}

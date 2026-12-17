@@ -13,7 +13,7 @@
  */
 
 import type { ExtensionCommandWire } from "./extensionBroker.js";
-import { checkValue, type Schema } from "../model/schema.js";
+import { checkValue, sentence, type Schema } from "../model/schema.js";
 import {
 	LANGUAGE_SECTION,
 	type FileValues,
@@ -761,7 +761,7 @@ class Checker {
 		allowed: readonly string[],
 	): Record<string, Json> | undefined {
 		if (typeof value !== "object" || value === null || Array.isArray(value)) {
-			this.refuse(path, "must be an object");
+			this.refuse(path, "オブジェクトにしてください");
 			return undefined;
 		}
 		const record = value as Record<string, Json>;
@@ -769,7 +769,7 @@ class Checker {
 			if (!allowed.includes(key)) {
 				this.refuse(
 					join(path, key),
-					`is not a key here (${allowed.join(", ")})`,
+					`ここに置けるキーではありません（置けるキー: ${allowed.join(", ")}）`,
 				);
 			}
 		}
@@ -783,11 +783,14 @@ class Checker {
 		what?: string,
 	): string | undefined {
 		if (typeof value !== "string" || value.length === 0) {
-			this.refuse(path, "must be a non-empty string");
+			this.refuse(path, "空でない文字列にしてください");
 			return undefined;
 		}
 		if (pattern && !pattern.test(value)) {
-			this.refuse(path, `must be ${what ?? `like ${pattern.source}`}`);
+			this.refuse(
+				path,
+				sentence(what ?? `${pattern.source} に合う文字列`, "にしてください"),
+			);
 			return undefined;
 		}
 		return value;
@@ -799,7 +802,7 @@ class Checker {
 		each?: (item: string, path: string) => boolean,
 	): string[] {
 		if (!Array.isArray(value)) {
-			this.refuse(path, "must be a list of strings");
+			this.refuse(path, "文字列のリストにしてください");
 			return [];
 		}
 		const out: string[] = [];
@@ -809,7 +812,7 @@ class Checker {
 			if (text === undefined) return;
 			if (each && !each(text, at)) return;
 			if (out.includes(text)) {
-				this.refuse(at, `repeats "${text}"`);
+				this.refuse(at, `"${text}" が重複しています`);
 				return;
 			}
 			out.push(text);
@@ -819,7 +822,7 @@ class Checker {
 
 	boolean(value: Json, path: string): boolean {
 		if (typeof value !== "boolean") {
-			this.refuse(path, "must be true or false");
+			this.refuse(path, "true か false にしてください");
 			return false;
 		}
 		return value;
@@ -839,7 +842,10 @@ function packagePath(
 	const text = checker.string(value, path);
 	if (text === undefined) return undefined;
 	if (text.startsWith("/") || text.split(/[\\/]/u).includes("..")) {
-		checker.refuse(path, "must be a path inside the extension, without `..`");
+		checker.refuse(
+			path,
+			"拡張機能の中のパスにしてください（`..` は使えません）",
+		);
 		return undefined;
 	}
 	return text;
@@ -853,14 +859,17 @@ function placePath(checker: Checker, text: string, path: string): boolean {
 	if (text.includes(GIT_DIRECTORIES)) {
 		if (text === GIT_DIRECTORIES && /\.fs\.read\[\d+\]$/u.test(path))
 			return true;
-		checker.refuse(path, "${git} is only a whole entry of node.fs.read");
+		checker.refuse(
+			path,
+			"${git} は node.fs.read の 1 項目全体としてだけ使えます",
+		);
 		return false;
 	}
 	for (const match of text.matchAll(VARIABLE)) {
 		if (!PLACE_VARIABLES.has(match[1] ?? "")) {
 			checker.refuse(
 				path,
-				`names \${${match[1]}}; only \${root} and \${extension} are known`,
+				`\${${match[1]}} は使えません。使えるのは \${root} と \${extension} です`,
 			);
 			return false;
 		}
@@ -872,7 +881,7 @@ function placePath(checker: Checker, text: string, path: string): boolean {
 	) {
 		checker.refuse(
 			path,
-			"must be absolute, or start with ${root} or ${extension}",
+			"絶対パスにするか、${root} か ${extension} で始めてください",
 		);
 		return false;
 	}
@@ -888,7 +897,7 @@ function program(checker: Checker, text: string, path: string): boolean {
 /** A path on this Mac: absolute or under `~/`; no variables. */
 function macPath(checker: Checker, text: string, path: string): boolean {
 	if (text.includes("${") || !(text.startsWith("/") || text.startsWith("~/"))) {
-		checker.refuse(path, "must be a path on this Mac: absolute, or under ~/");
+		checker.refuse(path, "この Mac のパス（絶対パスか ~/ の下）にしてください");
 		return false;
 	}
 	return true;
@@ -963,7 +972,10 @@ function hostDeclarations(
 				? []
 				: checker.strings(record.net, join(path, "net"), (text, at) => {
 						if (ORIGIN.test(text)) return true;
-						checker.refuse(at, "must be an origin, as https://api.github.com");
+						checker.refuse(
+							at,
+							"https://api.github.com のようなオリジンにしてください",
+						);
 						return false;
 					}),
 	};
@@ -976,7 +988,7 @@ function servers(
 ): ServerDeclaration[] {
 	if (value === undefined) return [];
 	if (!Array.isArray(value)) {
-		checker.refuse(path, "must be a list of servers");
+		checker.refuse(path, "サーバーのリストにしてください");
 		return [];
 	}
 	const out: ServerDeclaration[] = [];
@@ -1013,15 +1025,15 @@ function servers(
 				? undefined
 				: checker.string(record.version, join(at, "version"));
 		if (version !== undefined && record.package === undefined)
-			checker.refuse(join(at, "version"), "needs a package");
+			checker.refuse(join(at, "version"), "package も指定してください");
 		const section = record.initOptionsSection;
 		if (section !== undefined && typeof section !== "string")
-			checker.refuse(join(at, "initOptionsSection"), "must be a string");
+			checker.refuse(join(at, "initOptionsSection"), "文字列にしてください");
 		const id = checker.string(
 			record.id,
 			join(at, "id"),
 			ID,
-			"an id (a letter, then letters, digits, `.`, `_`, `-`)",
+			"id（英字で始まり、英字・数字・`.`・`_`・`-` が続くもの）",
 		);
 		const command =
 			record.command === undefined && pkg !== undefined
@@ -1032,7 +1044,10 @@ function servers(
 			Array.isArray(record.command) &&
 			pkg === undefined
 		) {
-			checker.refuse(join(at, "command"), "must name the program to run");
+			checker.refuse(
+				join(at, "command"),
+				"実行するプログラムを指定してください",
+			);
 		}
 		// A word in the extension's directory is DevHub's own
 		// (`extensionWords`): one that climbs out of it is not.
@@ -1040,12 +1055,12 @@ function servers(
 			if (word.startsWith("${extension}") && word.split("/").includes(".."))
 				checker.refuse(
 					`${join(at, "command")}[${String(index)}]`,
-					"names ${extension} with a `..`, which may leave the extension's directory",
+					"${extension} に `..` を付けています。拡張機能のディレクトリの外に出るおそれがあります",
 				);
 		});
 		const languages = checker.strings(record.languages, join(at, "languages"));
 		if (languages.length === 0 && Array.isArray(record.languages)) {
-			checker.refuse(join(at, "languages"), "must name at least one language");
+			checker.refuse(join(at, "languages"), "言語を 1 つ以上指定してください");
 		}
 		const initializationOptions = serverOptions(
 			checker,
@@ -1065,7 +1080,7 @@ function servers(
 			if (key.split(".").some((part) => part === ""))
 				checker.refuse(
 					`${join(at, "personOnly")}[${index}]`,
-					"must be a settings key (dotted, no empty part)",
+					"設定のキー（ドット区切りで、空の部分がないもの）にしてください",
 				);
 		});
 		if (id !== undefined)
@@ -1099,7 +1114,7 @@ function serverOptions(
 ): { readonly [key: string]: ManifestJson } {
 	if (value === undefined) return {};
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		checker.refuse(path, "must be an object");
+		checker.refuse(path, "オブジェクトにしてください");
 		return {};
 	}
 	return manifestJson(checker, value, path) as {
@@ -1115,7 +1130,7 @@ function manifestJson(
 	if (value === null || typeof value === "boolean") return value;
 	if (typeof value === "number") {
 		if (Number.isFinite(value)) return value;
-		checker.refuse(path, "must be a finite number");
+		checker.refuse(path, "有限の数にしてください");
 		return undefined;
 	}
 	if (typeof value === "string") {
@@ -1123,7 +1138,7 @@ function manifestJson(
 			if (!SERVER_VARIABLES.has(match[1] ?? "")) {
 				checker.refuse(
 					path,
-					`names \${${match[1]}}; only ${SERVER_OPTION_VARIABLES.map((one) => `\${${one}}`).join(" and ")} are known`,
+					`\${${match[1]}} は使えません。使えるのは ${SERVER_OPTION_VARIABLES.map((one) => `\${${one}}`).join(" と ")} です`,
 				);
 				return undefined;
 			}
@@ -1146,7 +1161,7 @@ function manifestJson(
 		}
 		return out;
 	}
-	checker.refuse(path, "must be JSON");
+	checker.refuse(path, "JSON にしてください");
 	return undefined;
 }
 
@@ -1172,9 +1187,9 @@ function part(
 			.entries()) {
 			const at = `${join(path, "capabilities")}[${index}]`;
 			if (!isCapability(name)) {
-				checker.refuse(at, `"${name}" is not a capability`);
+				checker.refuse(at, `"${name}" という capability はありません`);
 			} else if (UI_ONLY.has(name) && role !== "ui") {
-				checker.refuse(at, `"${name}" is a ui part's only`);
+				checker.refuse(at, `"${name}" は ui パートだけが宣言できます`);
 			} else {
 				capabilities.push(name);
 			}
@@ -1185,7 +1200,7 @@ function part(
 		if (role === "ui") {
 			checker.refuse(
 				join(path, "node"),
-				"a ui part has no Node: it is a Worker with no node flags",
+				"ui パートは Node を持たない Worker のため、node は書けません",
 			);
 		} else {
 			node = nodeFlags(checker, record.node, join(path, "node"));
@@ -1210,19 +1225,19 @@ function part(
 		if (capabilities.includes(capability) && !has) {
 			checker.refuse(
 				at,
-				`"${capability}" reaches only what is declared here, and nothing is`,
+				`"${capability}" が届くのはここで宣言したものだけですが、何も宣言されていません`,
 			);
 		} else if (!capabilities.includes(capability) && has) {
 			checker.refuse(
 				at,
-				`declares what "${capability}" reaches, and the part does not declare "${capability}"`,
+				`"${capability}" が届く先を宣言していますが、このパートは "${capability}" を宣言していません`,
 			);
 		}
 	}
 	if (capabilities.includes("languages") && declared.length === 0) {
 		checker.refuse(
 			join(path, "capabilities"),
-			`"languages" reaches the part's own servers, and it declares none`,
+			`"languages" が届くのはこのパート自身のサーバーですが、サーバーを 1 つも宣言していません`,
 		);
 	}
 	if (main === undefined) return undefined;
@@ -1241,14 +1256,14 @@ function part(
  * naming the fix.
  */
 const NO_WHEN =
-	"is not a manifest's any more: a page is shown when the person opens it (show_page:<owner/repo>, a pane of its own), and a palette entry is listed wherever the extension runs; remove it";
+	"マニフェストにはもう書けません。ページは人が開いたときに表示され（show_page:<owner/repo>、専用のペーン）、パレットの項目は拡張機能が動く場所ならどこでも並びます。削除してください";
 
 /**
  * Where a page goes is no manifest's either: it is a pane's page, one
  * placement for every extension (`docs/decisions/layout.md`).
  */
 const NO_PLACEMENT =
-	"is not a manifest's any more: a page has one placement, a pane of its own, opened by show_page:<owner/repo> (or the extension's ex command) right of the focused pane; remove it";
+	"マニフェストにはもう書けません。ページの置き場所は専用のペーン 1 つだけで、show_page:<owner/repo>（または拡張機能の ex コマンド）でフォーカス中のペーンの右に開きます。削除してください";
 
 function activation(
 	checker: Checker,
@@ -1262,13 +1277,13 @@ function activation(
 		if (text === "page" || text === "command") {
 			checker.refuse(
 				at,
-				`"${text}" is implied: every extension starts when its page is opened or one of its commands runs; remove it (activation lists only what starts it earlier: startup, language:<id>)`,
+				`"${text}" は書かなくても含まれます。どの拡張機能もページが開かれたときやコマンドが実行されたときに起動します。削除してください（activation に書くのは、それより早く起動させるもの: startup、language:<id>）`,
 			);
 			return false;
 		}
 		checker.refuse(
 			at,
-			`"${text}" is not an activation event (startup, language:<id>)`,
+			`"${text}" は activation のイベントではありません（使えるもの: startup、language:<id>）`,
 		);
 		return false;
 	}) as DeclaredActivationEvent[];
@@ -1295,7 +1310,7 @@ function setting(
 	if (scope !== "person" && scope !== "workspace") {
 		checker.refuse(
 			join(path, "scope"),
-			"must be person or workspace: whether only the person sets it, or a Workspace's own files may too",
+			"person か workspace にしてください（人だけが設定するか、ワークスペース自身のファイルでも設定できるか）",
 		);
 		return undefined;
 	}
@@ -1307,7 +1322,7 @@ function setting(
 	if (schema === undefined) {
 		checker.refuse(
 			join(path, "type"),
-			"must be string, integer, number or boolean",
+			"string、integer、number、boolean のどれかにしてください",
 		);
 		return undefined;
 	}
@@ -1316,11 +1331,11 @@ function setting(
 		typeof fallback !== "number" &&
 		typeof fallback !== "boolean"
 	) {
-		checker.refuse(at, `must be a ${String(type)}`);
+		checker.refuse(at, sentence(String(type), "にしてください"));
 		return undefined;
 	}
 	if ("error" in checkValue(schema, fallback)) {
-		checker.refuse(at, `must be a ${String(type)}`);
+		checker.refuse(at, sentence(String(type), "にしてください"));
 		return undefined;
 	}
 	const scopes = valueScopes(checker, record.scopes, join(path, "scopes"));
@@ -1346,17 +1361,20 @@ function valueScopes(
 	const words = EXTENSION_VALUE_SCOPES.join(", ");
 	for (const name of names)
 		if (!(EXTENSION_VALUE_SCOPES as readonly string[]).includes(name)) {
-			checker.refuse(path, `${JSON.stringify(name)} is not a scope (${words})`);
+			checker.refuse(
+				path,
+				`${JSON.stringify(name)} は範囲ではありません（使える範囲: ${words}）`,
+			);
 			return undefined;
 		}
 	if (new Set(names).size !== names.length) {
-		checker.refuse(path, "names a scope twice");
+		checker.refuse(path, "同じ範囲を 2 回指定しています");
 		return undefined;
 	}
 	if (!names.includes("global")) {
 		checker.refuse(
 			path,
-			"must include global: every setting has a value in the settings files",
+			"global を含めてください。どの設定も設定ファイルに値を持ちます",
 		);
 		return undefined;
 	}
@@ -1405,7 +1423,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		record.name,
 		"name",
 		NAME,
-		"lower case letters, digits and `-`, a letter first",
+		"英小文字・数字・`-`（先頭は英字）",
 	);
 	if (record.apiVersion !== EXTENSION_API_VERSION) {
 		const needs =
@@ -1414,7 +1432,7 @@ export function validateManifest(value: unknown): ManifestResult {
 				: JSON.stringify(record.apiVersion);
 		checker.refuse(
 			"apiVersion",
-			`"${name ?? "this extension"}" is written for DevHub's extension API ${needs}, and this DevHub has API ${EXTENSION_API_VERSION}: it needs a release written for API ${EXTENSION_API_VERSION}`,
+			`"${name ?? "この拡張機能"}" は DevHub の拡張 API ${needs} 向けです。この DevHub は API ${EXTENSION_API_VERSION} のため、API ${EXTENSION_API_VERSION} 向けの版が必要です`,
 			typeof record.apiVersion === "number" ? record.apiVersion : undefined,
 		);
 	}
@@ -1423,7 +1441,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		record.version,
 		"version",
 		VERSION,
-		"a version, as 1.2.0",
+		"1.2.0 のようなバージョン",
 	);
 
 	const parts: Partial<Record<PartRole, PartManifest>> = {};
@@ -1435,7 +1453,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			if (read) parts[role] = read;
 		}
 		if (Object.keys(partsRecord).length === 0)
-			checker.refuse("parts", "must have at least one part");
+			checker.refuse("parts", "パートを 1 つ以上書いてください");
 	}
 	const has = (role: PartRole) => partsRecord?.[role] !== undefined;
 
@@ -1446,7 +1464,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			if (other) {
 				checker.refuse(
 					join(join("parts", role), "servers"),
-					`server "${server.id}" is declared by the ${other} part too`,
+					`サーバー "${server.id}" は ${other} パートでも宣言されています`,
 				);
 			}
 			serverIds.set(server.id, role);
@@ -1456,7 +1474,7 @@ export function validateManifest(value: unknown): ManifestResult {
 	let editor = false;
 	if (record.editor !== undefined) {
 		if (typeof record.editor === "boolean") editor = record.editor;
-		else checker.refuse("editor", "must be true or false");
+		else checker.refuse("editor", "true か false にしてください");
 	}
 	let page: PageManifest | undefined;
 	if (record.page !== undefined) {
@@ -1478,12 +1496,12 @@ export function validateManifest(value: unknown): ManifestResult {
 			if (!has("ui"))
 				checker.refuse(
 					"page",
-					"a page is drawn by a ui part, and there is none",
+					"ページを描くのは ui パートですが、ui パートがありません",
 				);
 			else if (!parts.ui?.capabilities.includes("page") && parts.ui) {
 				checker.refuse(
 					"parts.ui.capabilities",
-					`the page needs the ui part's "page" capability`,
+					`ページには ui パートの "page" capability が必要です`,
 				);
 			}
 			if (pageTitle !== undefined) {
@@ -1496,7 +1514,7 @@ export function validateManifest(value: unknown): ManifestResult {
 	} else if (parts.ui?.capabilities.includes("page")) {
 		checker.refuse(
 			"parts.ui.capabilities",
-			`"page" is declared, and the manifest has no page`,
+			`"page" を宣言していますが、マニフェストに page がありません`,
 		);
 	}
 
@@ -1515,12 +1533,12 @@ export function validateManifest(value: unknown): ManifestResult {
 					commandRecord.ex,
 					"command.ex",
 					EX,
-					"an ex command's name: an upper-case letter, then letters and digits",
+					"ex コマンドの名前（英大文字で始まり、英字と数字が続くもの）",
 				);
 				if (ex !== undefined && !editor) {
 					checker.refuse(
 						"command.ex",
-						'only an Editor extension ("editor": true) may add an ex command; use command.palette',
+						'ex コマンドを足せるのはエディタの拡張機能（"editor": true）だけです。command.palette を使ってください',
 					);
 					ex = undefined;
 				}
@@ -1531,17 +1549,23 @@ export function validateManifest(value: unknown): ManifestResult {
 				typeof owner !== "string" ||
 				!(PART_ROLES as readonly string[]).includes(owner)
 			) {
-				checker.refuse("command.part", "must be ui, machine or toolchain");
+				checker.refuse(
+					"command.part",
+					"ui、machine、toolchain のどれかにしてください",
+				);
 			} else if (!has(owner as PartRole)) {
 				checker.refuse(
 					"command.part",
-					`names the ${owner} part, and there is none`,
+					`${owner} パートを指定していますが、そのパートはありません`,
 				);
 			}
 			const palette: PaletteEntryManifest[] = [];
 			if (commandRecord.palette !== undefined) {
 				if (!Array.isArray(commandRecord.palette)) {
-					checker.refuse("command.palette", "must be a list of { id, title }");
+					checker.refuse(
+						"command.palette",
+						"{ id, title } のリストにしてください",
+					);
 				} else {
 					commandRecord.palette.forEach((item, index) => {
 						const at = `command.palette[${index}]`;
@@ -1553,7 +1577,7 @@ export function validateManifest(value: unknown): ManifestResult {
 							entry.id,
 							join(at, "id"),
 							ID,
-							"a subcommand id",
+							"サブコマンドの id",
 						);
 						const entryTitle = checker.string(entry.title, join(at, "title"));
 						if (id !== undefined && entryTitle !== undefined)
@@ -1566,7 +1590,7 @@ export function validateManifest(value: unknown): ManifestResult {
 				if (!Array.isArray(commandRecord.task)) {
 					checker.refuse(
 						"command.task",
-						"must be a list of { id, title, key?, when? }",
+						"{ id, title, key?, when? } のリストにしてください",
 					);
 				} else {
 					const ids = new Set(palette.map((entry) => entry.id));
@@ -1584,12 +1608,12 @@ export function validateManifest(value: unknown): ManifestResult {
 							entry.id,
 							join(at, "id"),
 							ID,
-							"a subcommand id",
+							"サブコマンドの id",
 						);
 						if (id !== undefined && ids.has(id)) {
 							checker.refuse(
 								join(at, "id"),
-								`${id} is already a subcommand of this manifest's command.palette or command.task: one id runs one subcommand`,
+								`${id} はこのマニフェストの command.palette か command.task で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです`,
 							);
 							return;
 						}
@@ -1601,18 +1625,18 @@ export function validateManifest(value: unknown): ManifestResult {
 								entry.key,
 								join(at, "key"),
 								TASK_KEY,
-								"one lower-case letter or digit",
+								"英小文字か数字 1 文字",
 							);
 							if (key !== undefined && RESERVED_TASK_KEYS.includes(key)) {
 								checker.refuse(
 									join(at, "key"),
-									`${key} is the task action area's own key`,
+									`${key} はタスクの操作欄が使うキーです`,
 								);
 								key = undefined;
 							} else if (key !== undefined && keys.has(key)) {
 								checker.refuse(
 									join(at, "key"),
-									`${key} is already another command.task entry's key`,
+									`${key} は既に別の command.task の項目のキーです`,
 								);
 								key = undefined;
 							}
@@ -1631,7 +1655,7 @@ export function validateManifest(value: unknown): ManifestResult {
 								) {
 									checker.refuse(
 										join(at, "when.taskHas"),
-										`must be ${TASK_HAS.join(" or ")}`,
+										sentence(TASK_HAS.join(" か "), "にしてください"),
 									);
 								} else {
 									taskWhen = { taskHas: has as TaskHas };
@@ -1676,7 +1700,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		if (!Array.isArray(record.secrets)) {
 			checker.refuse(
 				"secrets",
-				"must be a list of { slot, description, part }",
+				"{ slot, description, part } のリストにしてください",
 			);
 		} else {
 			record.secrets.forEach((item, index) => {
@@ -1687,7 +1711,7 @@ export function validateManifest(value: unknown): ManifestResult {
 					entry.slot,
 					join(at, "slot"),
 					ID,
-					"a slot name",
+					"スロット名",
 				);
 				const description = checker.string(
 					entry.description,
@@ -1697,7 +1721,7 @@ export function validateManifest(value: unknown): ManifestResult {
 				if (typeof owner !== "string" || !has(owner as PartRole)) {
 					checker.refuse(
 						join(at, "part"),
-						"must name one of the extension's parts",
+						"拡張機能のパートのどれかを指定してください",
 					);
 					return;
 				}
@@ -1707,11 +1731,11 @@ export function validateManifest(value: unknown): ManifestResult {
 				) {
 					checker.refuse(
 						join(at, "part"),
-						`the ${owner} part does not declare "secrets"`,
+						`${owner} パートは "secrets" を宣言していません`,
 					);
 				}
 				if (slot !== undefined && slots.has(slot)) {
-					checker.refuse(join(at, "slot"), `repeats "${slot}"`);
+					checker.refuse(join(at, "slot"), `"${slot}" が重複しています`);
 					return;
 				}
 				if (slot !== undefined && description !== undefined) {
@@ -1728,7 +1752,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		) {
 			checker.refuse(
 				join(join("parts", role), "capabilities"),
-				`"secrets" is declared, and no slot names the ${role} part`,
+				`"secrets" を宣言していますが、${role} パートを指定するスロットがありません`,
 			);
 		}
 	}
@@ -1742,7 +1766,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		);
 		for (const [key, entry] of Object.entries(settingsRecord ?? {})) {
 			if (!ID.test(key)) {
-				checker.refuse(join("settings", key), "must be named by an id");
+				checker.refuse(join("settings", key), "設定名は id の形にしてください");
 				continue;
 			}
 			const read = setting(checker, entry, join("settings", key));
@@ -1758,10 +1782,13 @@ export function validateManifest(value: unknown): ManifestResult {
 			if (gate === undefined)
 				checker.refuse(
 					at,
-					`names ${JSON.stringify(server.enabledBy)}, which is not one of this extension's settings`,
+					`${JSON.stringify(server.enabledBy)} を指定していますが、この拡張機能の設定ではありません`,
 				);
 			else if (gate.schema.type !== "boolean")
-				checker.refuse(at, `names ${server.enabledBy}, which is not a boolean`);
+				checker.refuse(
+					at,
+					`${server.enabledBy} を指定していますが、boolean の設定ではありません`,
+				);
 		});
 	// A server's status command is one of the extension's palette entries.
 	const paletteIds = new Set(command?.palette.map((entry) => entry.id) ?? []);
@@ -1771,7 +1798,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			if (!paletteIds.has(server.statusCommand))
 				checker.refuse(
 					`parts.${role}.servers[${String(index)}].statusCommand`,
-					`names ${JSON.stringify(server.statusCommand)}, which is not one of this extension's command.palette ids`,
+					`${JSON.stringify(server.statusCommand)} を指定していますが、この拡張機能の command.palette の id ではありません`,
 				);
 		});
 
@@ -1810,7 +1837,10 @@ export function parseManifest(text: string): ManifestResult {
 		return {
 			ok: false,
 			problems: [
-				{ path: "", message: `is not JSON: ${(error as Error).message}` },
+				{
+					path: "",
+					message: `JSON として読めません: ${(error as Error).message}`,
+				},
 			],
 		};
 	}
@@ -1821,7 +1851,7 @@ export function parseManifest(text: string): ManifestResult {
 export function describeProblems(problems: readonly ManifestProblem[]): string {
 	return problems
 		.map((p) =>
-			p.path === "" ? `manifest ${p.message}` : `${p.path}: ${p.message}`,
+			p.path === "" ? `マニフェスト: ${p.message}` : `${p.path}: ${p.message}`,
 		)
 		.join("\n");
 }
@@ -1942,21 +1972,25 @@ export function parseHostGrants(value: unknown): {
 		) {
 			checker.refuse(
 				path,
-				"must be a host's name, or <name>/toolchain for its containers",
+				"ホスト名にするか、そのコンテナなら <name>/toolchain にしてください",
 			);
 			continue;
 		}
 		if (key === "local") {
 			checker.refuse(
 				path,
-				"parts on this Mac have their capabilities at approval; local/toolchain names its containers",
+				"この Mac のパートの capability は許可のときに決まります。コンテナには local/toolchain を使ってください",
 			);
 			continue;
 		}
 		const capabilities: Capability[] = [];
 		for (const [index, name] of checker.strings(list, path).entries()) {
 			if (isCapability(name)) capabilities.push(name);
-			else checker.refuse(`${path}[${index}]`, `"${name}" is not a capability`);
+			else
+				checker.refuse(
+					`${path}[${index}]`,
+					`"${name}" という capability はありません`,
+				);
 		}
 		grants.set(key, capabilities);
 	}
@@ -1985,7 +2019,7 @@ export function checkHostGrants(
 			if (!HOST_SENSITIVE.has(capability)) {
 				problems.push({
 					path,
-					message: `"${capability}" is granted at approval; a host grants only host-sensitive capabilities`,
+					message: `"${capability}" は許可のときに与えられます。ホストごとに与えるのは、ホストによって変わる capability だけです`,
 				});
 				return;
 			}
@@ -1999,7 +2033,7 @@ export function checkHostGrants(
 			if (!declared) {
 				problems.push({
 					path,
-					message: `no ${roles.join(" or ")} part of "${manifest.name}" declares "${capability}"; it grants nothing`,
+					message: `"${manifest.name}" の ${roles.join(" か ")} パートは "${capability}" を宣言していないため、何も与えません`,
 				});
 			}
 		});

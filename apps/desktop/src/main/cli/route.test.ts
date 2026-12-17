@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { routeAgentOpen, routeOpen, type RoutableWorkspace } from "./route.js";
+import {
+	askingAgent,
+	routeAgentOpen,
+	routeOpen,
+	type RoutableWorkspace,
+} from "./route.js";
 
 function workspace(
 	workspaceId: string,
@@ -409,5 +414,14 @@ describe("an open and the Workspace on screen", () => {
 		expect(
 			routeOpen("/elsewhere/f.ts", "local", open, undefined, "beta"),
 		).toEqual({ kind: "scratch", reason: "no-containing-workspace" });
+	});
+});
+
+describe("askingAgent", () => {
+	it("names the Agent whose pane an open came from: its act, which takes no keyboard (#335)", () => {
+		expect(askingAgent("local\tw1\tagent-1")).toBe("agent-1");
+		expect(askingAgent("local\tw1\tnone")).toBeUndefined();
+		expect(askingAgent(undefined)).toBeUndefined();
+		expect(askingAgent("garbled")).toBeUndefined();
 	});
 });

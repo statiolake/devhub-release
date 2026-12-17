@@ -157,7 +157,7 @@ function message(error: unknown): string {
 
 /** The words of a refused control request. */
 export function unsupportedOnSdk(subtype: string): string {
-	return `${subtype} is not available while this Agent runs on the API key (the Agent SDK backend)`;
+	return `このエージェントは API キー (Agent SDK バックエンド) で動いているため、${subtype} は使えません`;
 }
 
 export interface BridgeDependencies {
@@ -242,7 +242,7 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 				message:
 					typeof response.error === "string"
 						? response.error
-						: "DevHub gave no answer",
+						: "DevHub から答えがありませんでした",
 			};
 		},
 		onElicitation: async (request, { signal }) => {

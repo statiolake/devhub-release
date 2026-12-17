@@ -224,7 +224,7 @@ describe("an MCP sign-in", () => {
 		const ended = await started.finished;
 		expect(ended.phase).toBe("succeeded");
 		expect(ended.failure).toBe(
-			"Signed in, but the server could not be reconnected: The conversation has stopped taking input",
+			"サインインしましたが、サーバーに再接続できませんでした: The conversation has stopped taking input",
 		);
 	});
 
@@ -267,7 +267,7 @@ describe("an MCP sign-in", () => {
 		expect(on.closed).toEqual([43117]);
 		expect(ended.phase).toBe("failed");
 		expect(ended.failure).toBe(
-			`\`${program} mcp login linear\` ended with exit code 3.`,
+			`\`${program} mcp login linear\` が終了コード 3 で終了しました。`,
 		);
 	});
 
@@ -293,7 +293,7 @@ describe("an MCP sign-in", () => {
 		started.cancel();
 		const ended = await started.finished;
 		expect(ended.phase).toBe("failed");
-		expect(ended.failure).toBe("The sign-in was cancelled.");
+		expect(ended.failure).toBe("サインインは取り消されました。");
 		expect(on.closed).toEqual([43117]);
 		expect(() => started.input("late")).toThrow(
 			"the sign-in to linear is not running",

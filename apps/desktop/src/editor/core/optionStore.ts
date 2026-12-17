@@ -274,9 +274,9 @@ export class OptionStore {
     scope: SettingScope,
   ): string | undefined {
     const entry = this.find(name);
-    if (!entry) return `no setting ${name}`;
+    if (!entry) return `${name} という設定はありません`;
     if (!entry.scopes.includes(scope))
-      return `${name} has no ${scope} value (it admits ${entry.scopes.join(", ")})`;
+      return scopeRefusal(name, scope, entry.scopes);
     if (entry.info) return readOnly(entry.name);
     const checked = checkValue(entry.schema, value);
     if ("error" in checked) return `${name}: ${checked.error}`;
@@ -386,12 +386,12 @@ export class OptionStore {
       const why = this.refusal(name, value, scope);
       if (why !== undefined) return why;
     } else if (!entry.scopes.includes(scope)) {
-      return `${name} has no ${scope} value (it admits ${entry.scopes.join(", ")})`;
+      return scopeRefusal(name, scope, entry.scopes);
     }
     const bound = this.bound.get(entry.name);
     if (bound) {
       if (value === undefined)
-        return `${name} is the buffer's own: it has no value to drop`;
+        return `${name} はバッファ自身の値のため、外せる値はありません`;
       const why = bound.set(buffer, value);
       // A new language: the values looked up by it.
       if (why === undefined) this.sync(buffer, true);
@@ -498,5 +498,14 @@ export interface OptionBinding {
 
 /** Why a fact of the buffer (`editor.line_ending`, `editor.bom`) is not set. */
 function readOnly(name: string): string {
-  return `${name} is the file's own, kept as it was read: it is shown, not set`;
+  return `${name} はファイルから読んだままの値で、表示するだけです。設定はできません`;
+}
+
+/** A setting asked for at a scope it does not admit (`buffer`, `global`, …: the scopes' names). */
+export function scopeRefusal(
+  name: string,
+  scope: string,
+  scopes: readonly string[],
+): string {
+  return `${name} は ${scope} の範囲に値を持ちません（持てる範囲: ${scopes.join(", ")}）`;
 }

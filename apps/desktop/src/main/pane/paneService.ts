@@ -407,10 +407,10 @@ export function keyStrokes(words: readonly string[]): readonly KeyStroke[] {
 			const parts = keyParts(spelled);
 			if (parts.modifiers.has("D"))
 				throw new Error(
-					`${spelled}: a terminal has no Cmd key (C- is Control, M- is Alt)`,
+					`${spelled}: ターミナルに Cmd キーはありません (C- は Control、M- は Alt)`,
 				);
 			if (parts.name === "Char" || parts.name === "Commit")
-				throw new Error(`${spelled} is no key to press`);
+				throw new Error(`${spelled} は押せるキーではありません`);
 			return {
 				spelled,
 				ctrl: parts.modifiers.has("C"),
@@ -512,11 +512,13 @@ export class PaneService {
 			return findWorkspace(all, "scratch", undefined);
 		if (caller.actor.kind === "external")
 			throw new Error(
-				"this needs --workspace <w>: this devhub does not run in DevHub, so there is no Workspace to default to.",
+				"--workspace <w> を付けてください。この devhub は DevHub の中で動いていないので、既定のワークスペースがありません。",
 			);
 		const viewed = this.ports.viewedWorkspace();
 		if (viewed === undefined)
-			throw new Error("no Workspace is on screen: give --workspace <w>.");
+			throw new Error(
+				"画面にワークスペースがありません。--workspace <w> を付けてください。",
+			);
 		return findWorkspace(all, viewed, undefined);
 	}
 
@@ -539,7 +541,7 @@ export class PaneService {
 		const panes = await this.allPanes(workspace);
 		if (panes.length === 0)
 			throw new Error(
-				`${workspace.name} has nothing laid out: 'pane tab new' starts a terminal.`,
+				`${workspace.name} には何も並んでいません。pane tab new でターミナルを始めてください。`,
 			);
 		return panes;
 	}
@@ -594,13 +596,14 @@ export class PaneService {
 				const pane = panes.find((one) => one.id === selector.id);
 				if (pane === undefined)
 					throw new Error(
-						`there is no pane ${selector.id} in this Workspace ('pane list' lists them).`,
+						`このワークスペースにペーン ${selector.id} はありません (pane list で一覧できます)。`,
 					);
 				return pane;
 			}
 			case "focused": {
 				const pane = panes.find((one) => one.tabActive && one.active);
-				if (pane === undefined) throw new Error("no pane has the keyboard.");
+				if (pane === undefined)
+					throw new Error("キーボードを持つペーンがありません。");
 				return pane;
 			}
 			case "page": {
@@ -611,14 +614,14 @@ export class PaneService {
 					shows.find((one) => one.rendering.kind === "live") ?? shows[0];
 				if (pane === undefined)
 					throw new Error(
-						`no pane shows ${selector.of} ${selector.page} ('pane list' lists them).`,
+						`${selector.of} ${selector.page} を表示しているペーンはありません (pane list で一覧できます)。`,
 					);
 				return pane;
 			}
 			case "relative": {
 				const tab = panes.filter((one) => one.tabActive);
 				const at = tab.findIndex((one) => one.active);
-				if (at < 0) throw new Error("no pane has the keyboard.");
+				if (at < 0) throw new Error("キーボードを持つペーンがありません。");
 				const count = tab.length;
 				switch (selector.which) {
 					case "next":
@@ -633,12 +636,12 @@ export class PaneService {
 						const pane = tab.find((one) => one.previous === true);
 						if (pane === undefined)
 							throw new Error(
-								"back: no other pane of this tab has had the keyboard.",
+								"back: このタブでほかにキーボードを持ったペーンがありません。",
 							);
 						return pane;
 					}
 				}
-				throw new Error(`there is no ${String(selector.which)} pane.`);
+				throw new Error(`${String(selector.which)} のペーンはありません。`);
 			}
 			case "self": {
 				const pane =
@@ -650,8 +653,8 @@ export class PaneService {
 				if (pane === undefined)
 					throw new Error(
 						caller.actor.kind === "agent"
-							? "self: an Agent's own pane is not a pane of this Workspace; give a pane's id, or 'term run' / 'pane split' one of your own."
-							: "self: this devhub does not run in a pane of this Workspace.",
+							? "self: エージェント自身のペーンはこのワークスペースのペーンではありません。ペーンの id を渡すか、term run / pane split で自分のものを作ってください。"
+							: "self: この devhub はこのワークスペースのペーンで動いていません。",
 					);
 				return pane;
 			}
@@ -660,7 +663,7 @@ export class PaneService {
 					selector.tab === undefined ? one.tabActive : one.tab === selector.tab,
 				);
 				if (tabPanes.length === 0)
-					throw new Error(`there is no tab ${String(selector.tab)}.`);
+					throw new Error(`タブ ${String(selector.tab)} はありません。`);
 				const matches = tabPanes.filter(
 					(one) => paneWhere(one, tabPanes) === selector.where,
 				);
@@ -670,8 +673,8 @@ export class PaneService {
 					.join(", ");
 				throw new Error(
 					matches.length === 0
-						? `no pane is ${selector.where} there: ${listed}.`
-						: `${selector.where} names ${String(matches.length)} panes; use an id: ${listed}.`,
+						? `そこの ${selector.where} にペーンはありません: ${listed}。`
+						: `${selector.where} は ${String(matches.length)} 個のペーンに当たります。id で指定してください: ${listed}。`,
 				);
 			}
 		}
@@ -681,14 +684,14 @@ export class PaneService {
 
 	/** An owner record as the person reads it: an Agent by its Sidebar name. */
 	private ownerText(owner: string | undefined): string {
-		if (owner === undefined) return "the person";
+		if (owner === undefined) return "マスター";
 		const [kind, ...rest] = owner.split(":");
 		const name = rest.join(":");
-		if (kind !== "agent") return `${name} (outside DevHub)`;
+		if (kind !== "agent") return `${name} (DevHub の外)`;
 		const known = this.ports.agentName(name);
 		return known === undefined
-			? `an Agent DevHub does not know (${name})`
-			: `Agent ${known}`;
+			? `DevHub の知らないエージェント (${name})`
+			: `エージェント ${known}`;
 	}
 
 	/**
@@ -716,7 +719,7 @@ export class PaneService {
 		if (this.ports.agentName(id) !== undefined || this.unknown.has(id)) return;
 		this.unknown.add(id);
 		this.ports.anomaly(
-			`devhub --tell pane/term came from Agent ${id}, which DevHub does not have (DEVHUB_ORIGIN names it): it is treated as an Agent, so it asks before acting in the person's panes.`,
+			`devhub --tell pane/term が、DevHub にないエージェント ${id} から来ました (DEVHUB_ORIGIN の名前)。エージェントとして扱うので、マスターのペーンで動く前に聞きます。`,
 		);
 	}
 
@@ -848,7 +851,7 @@ export class PaneService {
 		});
 		if (answer === "once" || answer === "pane") return answer;
 		throw new Error(
-			`the person did not allow it (${ask.what}${ask.pane === "" ? "" : ` in ${ask.pane}`}); do not ask again in a loop: ask them in your conversation.`,
+			`マスターは許しませんでした (${ask.what}${ask.pane === "" ? "" : ` (${ask.pane})`})。繰り返し聞かず、会話の中でマスターに聞いてください。`,
 		);
 	}
 
@@ -924,7 +927,7 @@ export class PaneService {
 		const one = shown.find((each) => `${each.of}:${each.page}` === answer);
 		if (one !== undefined)
 			return { kind: "existing", of: one.of, page: one.page };
-		throw new Error(`nothing was chosen for the new pane (${where}).`);
+		throw new Error(`新しいペーンに置くものが選ばれませんでした (${where})。`);
 	}
 
 	/**
@@ -957,7 +960,7 @@ export class PaneService {
 		if (page.kind !== "terminal") {
 			if (!this.ports.layout.makeable().includes(page.kind))
 				throw new Error(
-					`--kind ${page.kind}: a ${page.kind} is not made on demand; '--choose' offers the Workspace's own.`,
+					`--kind ${page.kind}: ${page.kind} は頼んで作るものではありません。--choose ならワークスペースのものから選べます。`,
 				);
 			return {
 				kind: "new",
@@ -1067,7 +1070,9 @@ export class PaneService {
 			});
 			// Kept, or left unanswered: the panes stay, as the person left them.
 			if (answer !== "close")
-				throw new Declined("Nothing was closed: the person kept the panes.");
+				throw new Declined(
+					"何も閉じていません。マスターはペーンを残しました。",
+				);
 			await this.ports.layout.close(workspace.id, ids, true, top, alone);
 		}
 		for (const id of ids) this.ports.owners.forget(id);
@@ -1202,7 +1207,7 @@ export class PaneService {
 		caller.gone?.removeEventListener("abort", onGone);
 		if (declined)
 			throw new Declined(
-				`Nothing was done: the person chose nothing (${ask.what}).`,
+				`何もしていません。マスターは何も選びませんでした (${ask.what})。`,
 			);
 		return answer;
 	}
@@ -1231,7 +1236,7 @@ export class PaneService {
 			case "show":
 				await this.ports.showPage(ws, request.page, request.focus);
 				return {
-					message: `${workspace.name}'s ${request.page} is on screen.`,
+					message: `${workspace.name} の ${request.page} を表示しました。`,
 					data: { workspaceId: ws, page: request.page, focus: request.focus },
 					output: false,
 				};
@@ -1324,20 +1329,20 @@ export class PaneService {
 				await port.renameTab(ws, request.name);
 				return done(
 					request.name.trim() === ""
-						? "The tab on screen is called by its pane again."
-						: `The tab on screen is ${request.name.trim()}.`,
+						? "画面のタブの名前をペーンのものに戻しました。"
+						: `画面のタブの名前を ${request.name.trim()} にしました。`,
 				);
 			case "tab-select":
 				await panesOf();
 				await port.selectTab(ws, request.tab);
-				return done(`Tab ${String(request.tab)} is on screen.`);
+				return done(`タブ ${String(request.tab)} を表示しました。`);
 			case "tab-move":
 				await panesOf();
 				await port.moveTab(ws, request.to);
 				return done(
 					typeof request.to === "number"
-						? `The tab on screen is tab ${String(request.to)} now.`
-						: `The tab on screen moved one pane ${request.to === "next" ? "on" : "back"}.`,
+						? `画面のタブを ${String(request.to)} 番目にしました。`
+						: `画面のタブを 1 つ${request.to === "next" ? "先" : "後"}に動かしました。`,
 				);
 			case "tab-join": {
 				const panes = await this.panesOf(workspace);
@@ -1353,8 +1358,8 @@ export class PaneService {
 				await port.joinTab(ws, request.tab, request.side, of?.id);
 				return done(
 					of === undefined
-						? `Tab ${String(request.tab)} joined the tab on screen, at its ${request.side} edge.`
-						: `Tab ${String(request.tab)} went ${request.side} of ${of.id}.`,
+						? `タブ ${String(request.tab)} を画面のタブの ${request.side} の端に入れました。`
+						: `タブ ${String(request.tab)} を ${of.id} の ${request.side} に入れました。`,
 				);
 			}
 			case "focus-choose": {
@@ -1374,9 +1379,9 @@ export class PaneService {
 					})),
 				});
 				const pane = panes.find((each) => each.id === answer);
-				if (pane === undefined) throw new Error("no pane was chosen.");
+				if (pane === undefined) throw new Error("ペーンが選ばれませんでした。");
 				await port.focus(ws, pane.id);
-				return done(`${pane.id} has the keyboard.`, pane.id);
+				return done(`${pane.id} にキーボードを渡しました。`, pane.id);
 			}
 			case "move-choose": {
 				const pane = await one(request.pane);
@@ -1410,7 +1415,7 @@ export class PaneService {
 						: tabs
 								.filter((tab) => `t${String(tab)}` === answer)
 								.map((tab) => ({ tab }))[0];
-				if (to === undefined) throw new Error("no tab was chosen.");
+				if (to === undefined) throw new Error("タブが選ばれませんでした。");
 				await this.permit(
 					caller,
 					workspace,
@@ -1423,12 +1428,12 @@ export class PaneService {
 			case "focus": {
 				const pane = await one(request.pane);
 				await port.focus(ws, pane.id);
-				return done(`${pane.id} has the keyboard.`, pane.id);
+				return done(`${pane.id} にキーボードを渡しました。`, pane.id);
 			}
 			case "go":
 				await panesOf();
 				await port.go(ws, request.direction);
-				return done(`The keyboard went ${request.direction}.`);
+				return done(`キーボードを ${request.direction} に移しました。`);
 			case "move": {
 				const pane = await one(request.pane);
 				const to =
@@ -1455,19 +1460,19 @@ export class PaneService {
 						: (await one(request.with)).id;
 				if (partner === undefined)
 					throw new Error(
-						`${pane.id} is alone in its tab: name the pane to swap it with (--with).`,
+						`${pane.id} はタブに 1 つだけです。入れ替える相手を --with で指定してください。`,
 					);
 				const other = await one({ kind: "id", id: partner });
 				await this.permit(caller, workspace, pane, "ペーンを入れ替える");
 				await this.permit(caller, workspace, other, "ペーンを入れ替える");
 				await port.swap(ws, pane.id, other.id);
-				return done(`${pane.id} and ${other.id} swapped panes.`, pane.id);
+				return done(`${pane.id} と ${other.id} を入れ替えました。`, pane.id);
 			}
 			case "rotate": {
 				const pane = await one(request.pane);
 				await this.permit(caller, workspace, pane, "ペーンを回す");
 				await port.rotate(ws, pane.id, request.reverse);
-				return done(`The split holding ${pane.id} rotated.`, pane.id);
+				return done(`${pane.id} を含む分割を回しました。`, pane.id);
 			}
 			case "resize": {
 				const pane = await one(request.pane);
@@ -1495,7 +1500,7 @@ export class PaneService {
 						break;
 					}
 				await port.equalize(ws);
-				return done("The panes of the tab on screen are equal.");
+				return done("画面のタブのペーンを等しくしました。");
 			}
 			case "broadcast": {
 				const panes = await panesOf();
@@ -1516,12 +1521,12 @@ export class PaneService {
 				const on = await port.broadcast(ws, request.tab, request.to);
 				const which =
 					request.tab === undefined
-						? "the tab on screen"
-						: `tab ${String(request.tab)}`;
+						? "画面のタブ"
+						: `タブ ${String(request.tab)}`;
 				return done(
 					on
-						? `Broadcast is on in ${which}: what the person types in one of its terminals goes to all of them.`
-						: `Broadcast is off in ${which}.`,
+						? `${which} のブロードキャストをオンにしました。1 つのターミナルに打ったものがすべてに送られます。`
+						: `${which} のブロードキャストをオフにしました。`,
 				);
 			}
 			case "switch": {
@@ -1539,7 +1544,7 @@ export class PaneService {
 					"ペーンに重ねたものを隣に出す",
 				);
 				await port.detach(ws, pane.id);
-				return done(`${pane.id} is a pane of its own.`, pane.id);
+				return done(`${pane.id} を自分のペーンにしました。`, pane.id);
 			}
 			case "zoom": {
 				const pane = await one(request.pane);
@@ -1552,8 +1557,8 @@ export class PaneService {
 				await port.zoom(ws, pane.id);
 				return done(
 					pane.zoomed
-						? `${pane.id} is back in its pane.`
-						: `${pane.id} fills its tab.`,
+						? `${pane.id} をペーンに戻しました。`
+						: `${pane.id} でタブを埋めました。`,
 					pane.id,
 				);
 			}
@@ -1563,7 +1568,7 @@ export class PaneService {
 				const closing = closeSet(all, pane, request.scope);
 				if (closing.length === 0)
 					throw new Error(
-						`${pane.id}'s tab is the only one: nothing else to close.`,
+						`${pane.id} のタブは 1 つだけで、ほかに閉じるものがありません。`,
 					);
 				for (const one of closing)
 					await this.permit(
@@ -1583,20 +1588,20 @@ export class PaneService {
 					request.alone,
 				);
 				return closing.length === 1
-					? done(`${closing[0]!.id} is closed.`, closing[0]!.id)
-					: done(`${closing.map((one) => one.id).join(", ")} are closed.`);
+					? done(`${closing[0]!.id} を閉じました。`, closing[0]!.id)
+					: done(`${closing.map((one) => one.id).join(", ")} を閉じました。`);
 			}
 			case "share": {
 				if (caller.actor.kind !== "person")
-					throw new Error("only the person shares their pane.");
+					throw new Error("ペーンを共有できるのはマスターだけです。");
 				if (this.ports.agentName(request.with) === undefined)
 					throw new Error(
-						`there is no Agent ${request.with} ('devhub --tell agent list' lists them).`,
+						`エージェント ${request.with} はいません (devhub --tell agent list で一覧できます)。`,
 					);
 				const pane = await one(request.pane);
 				this.ports.owners.grant(ws, pane.id, `agent:${request.with}`);
 				return done(
-					`${this.ownerText(`agent:${request.with}`)} may run and stop things in ${pane.id}.`,
+					`${this.ownerText(`agent:${request.with}`)} が ${pane.id} でものを動かしたり止めたりできるようにしました。`,
 					pane.id,
 				);
 			}
@@ -1612,12 +1617,13 @@ export class PaneService {
 				await (
 					await this.ports.ptys(ws)
 				).input(pane.id, { kind: "text", text: request.text });
-				return done(`Typed into ${pane.id}.`, pane.id);
+				return done(`${pane.id} に入力しました。`, pane.id);
 			}
 			case "keys": {
 				const pane = this.live(await one(request.pane));
 				const keys = keyStrokes(request.keys);
-				if (keys.length === 0) throw new Error("keys takes at least one key.");
+				if (keys.length === 0)
+					throw new Error("keys にはキーを 1 つ以上付けてください。");
 				const risky = keys.filter((key) => !harmless(key));
 				await this.permit(
 					caller,
@@ -1646,7 +1652,7 @@ export class PaneService {
 				await (
 					await this.ports.ptys(ws)
 				).input(pane.id, { kind: "paste", text: request.text });
-				return done(`Pasted into ${pane.id}.`, pane.id);
+				return done(`${pane.id} に貼り付けました。`, pane.id);
 			}
 			case "capture": {
 				const pane = await one(request.pane);
@@ -1673,7 +1679,7 @@ export class PaneService {
 				);
 				await (await this.ports.ptys(ws)).signal(pane.id, request.signal);
 				return done(
-					`Sent ${request.signal} to what runs in front in ${pane.id}.`,
+					`${pane.id} の前面で動くものに ${request.signal} を送りました。`,
 					pane.id,
 				);
 			}
@@ -1686,16 +1692,16 @@ export class PaneService {
 	): PaneAnswer {
 		if (caller.actor.kind !== "person")
 			throw new Error(
-				"only the person answers a question: from their own terminal, or in the window.",
+				"質問に答えるのはマスターだけです (自分のターミナルか、ウィンドウで)。",
 			);
 		const waiting = this.waiting.get(request.ask);
 		if (waiting === undefined)
 			throw new Error(
-				`there is no question ${request.ask} waiting ('pane asks' lists them).`,
+				`待っている質問 ${request.ask} はありません (pane asks で一覧できます)。`,
 			);
 		if (!waiting.words.includes(request.answer))
 			throw new Error(
-				`${request.answer} does not answer ${request.ask}: ${waiting.words.join(", ")} ${waiting.words.length === 1 ? "does" : "do"}.`,
+				`${request.answer} は ${request.ask} の答えではありません。答えは ${waiting.words.join(", ")} です。`,
 			);
 		waiting.settle(request.answer);
 		return {
@@ -1733,7 +1739,7 @@ export class PaneService {
 		const program = programOf(pane);
 		if (program.dead)
 			throw new Error(
-				`${pane.id}'s program has ended (${endText(program)}): nothing reads what is sent to it.`,
+				`${pane.id} のプログラムは終わっていて (${endText(program)})、送っても読むものがありません。`,
 			);
 		return { ...pane, program };
 	}
@@ -1749,13 +1755,13 @@ export class PaneService {
 		const pane = (await this.panesOf(workspace)).find((one) => one.id === id);
 		if (pane === undefined)
 			throw new Error(
-				"the new pane ended before it could be read (its command exited at once?).",
+				"新しいペーンは読む前に終わりました (コマンドがすぐ終了したかもしれません)。",
 			);
 		if (owner !== undefined)
 			this.ports.owners.setOwner(workspace.id, pane.id, owner);
 		this.touch(workspace, pane, caller);
 		return {
-			message: `${pane.id}: a new ${how === "split" ? "pane" : "tab"} (${pane.program?.command ?? pane.of}).`,
+			message: `${pane.id}: 新しい${how === "split" ? "ペーン" : "タブ"} (${pane.program?.command ?? pane.of})。`,
 			data: { pane: pane.id, tab: pane.tab },
 			output: false,
 		};
@@ -1805,16 +1811,16 @@ export class PaneService {
 		});
 		const access = this.ports.terminalAccess(workspace.id);
 		const lines = [
-			`${workspace.name}: ${panes.length === 0 ? "no panes ('pane tab new' starts a terminal)" : `${String(tabs.length)} tab(s)`}; terminal access for agents: ${terminalAccessLabel(access)} (${terminalAccessOf(access).reach})`,
+			`${workspace.name}: ${panes.length === 0 ? "ペーンなし (pane tab new でターミナルを始められます)" : `タブ ${String(tabs.length)} 個`}。エージェントのターミナルへのアクセス: ${terminalAccessLabel(access)} (${terminalAccessOf(access).reach})`,
 		];
 		for (const tab of tabs) {
 			const inTab = described.filter((pane) => pane.tab === tab);
 			lines.push(
-				`t${String(tab)}${inTab[0]?.onScreen === true ? " (on screen)" : ""}${inTab.some((pane) => pane.broadcast) ? " (broadcast: typing in one terminal goes to all of its terminals)" : ""}`,
+				`t${String(tab)}${inTab[0]?.onScreen === true ? " (表示中)" : ""}${inTab.some((pane) => pane.broadcast) ? " (ブロードキャスト: 1 つのターミナルへの入力がすべてに送られる)" : ""}`,
 			);
 			for (const pane of inTab)
 				lines.push(
-					`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)} ${pane.cwd ?? ""}  ${pane.yours ? "yours" : this.ownerText(this.ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (shared with you)" : ""}`,
+					`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)} ${pane.cwd ?? ""}  ${pane.yours ? "あなたのもの" : this.ownerText(this.ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (あなたに共有)" : ""}`,
 				);
 		}
 		return {
@@ -1851,7 +1857,7 @@ export class PaneService {
 		let quietSince = this.clock.now();
 		for (;;) {
 			if (caller.gone?.aborted === true)
-				throw new Error("the asking command went away.");
+				throw new Error("頼んだコマンドがなくなりました。");
 			const pane = (await port.list(workspace.id))?.find(
 				(one) => one.id === first.id,
 			);
@@ -1859,7 +1865,7 @@ export class PaneService {
 				const program = pane === undefined ? undefined : programOf(pane);
 				if (program === undefined || program.dead)
 					return {
-						message: `${first.id} ended${program === undefined ? " and closed" : ` (${endText(program)})`}.`,
+						message: `${first.id} は終わりました${program === undefined ? " (閉じました)" : ` (${endText(program)})`}。`,
 						data: {
 							pane: first.id,
 							ended: true,
@@ -1870,7 +1876,7 @@ export class PaneService {
 					};
 			} else {
 				if (pane === undefined)
-					throw new Error(`${first.id} closed while waiting.`);
+					throw new Error(`${first.id} は待っている間に閉じました。`);
 				const text = await this.capture(workspace.id, pane.id, "screen", false);
 				if (pattern !== undefined) {
 					const found = pattern.exec(text);
@@ -1889,7 +1895,7 @@ export class PaneService {
 						request.until.seconds * 1000
 					)
 						return {
-							message: `${first.id} has been quiet for ${String(request.until.seconds)} s.`,
+							message: `${first.id} は ${String(request.until.seconds)} 秒静かです。`,
 							data: { pane: first.id, idle: true },
 							output: true,
 						};
@@ -1897,13 +1903,13 @@ export class PaneService {
 			}
 			if (this.clock.now() >= until)
 				throw new Error(
-					`waited ${String(request.timeoutSeconds)} s and ${first.id} still ${
+					`${String(request.timeoutSeconds)} 秒待ちましたが、${first.id} は${
 						request.until.kind === "exit"
-							? "runs"
+							? "まだ動いています"
 							: request.until.kind === "text"
-								? `does not show /${request.until.pattern}/`
-								: "is not quiet"
-					} (--timeout gives it longer).`,
+								? `まだ /${request.until.pattern}/ を表示していません`
+								: "まだ静かになっていません"
+					} (--timeout で長くできます)。`,
 				);
 			await this.clock.sleep(POLL_MS);
 		}
@@ -1939,7 +1945,7 @@ export class PaneService {
 		const id = (opened.data as { pane: string }).pane;
 		if (request.detach)
 			return {
-				message: `${id}: ${request.command.join(" ")} runs in a tab of its own ('term capture ${id}', 'term wait ${id} --exit', 'pane close ${id}').`,
+				message: `${id}: ${request.command.join(" ")} を自分のタブで動かしています (term capture ${id}、term wait ${id} --exit、pane close ${id})。`,
 				data: { pane: id, detached: true },
 				output: true,
 			};
@@ -1950,7 +1956,7 @@ export class PaneService {
 			);
 			if (pane === undefined)
 				throw new Error(
-					`${id} closed before its command ended: its output is gone.`,
+					`${id} はコマンドが終わる前に閉じたので、出力はもうありません。`,
 				);
 			const program = programOf(pane);
 			if (program.dead) {
@@ -1963,7 +1969,7 @@ export class PaneService {
 					this.ports.owners.forget(id);
 				}
 				return {
-					message: `${output}\n[${endText(program)}${request.keep ? `; kept as ${id}` : ""}]`,
+					message: `${output}\n[${endText(program)}${request.keep ? `。${id} として残しました` : ""}]`,
 					data: {
 						pane: request.keep ? id : null,
 						output,
@@ -1975,7 +1981,7 @@ export class PaneService {
 			}
 			if (caller.gone?.aborted === true || this.clock.now() >= until)
 				throw new Error(
-					`${request.command.join(" ")} still runs after ${String(request.timeoutSeconds)} s, in ${id} ('term wait ${id} --exit', 'term capture ${id}', 'pane close ${id}').`,
+					`${request.command.join(" ")} は ${String(request.timeoutSeconds)} 秒たっても ${id} で動いています (term wait ${id} --exit、term capture ${id}、pane close ${id})。`,
 				);
 			await this.clock.sleep(POLL_MS);
 		}
@@ -2003,7 +2009,9 @@ function withStdin<R extends PaneRequest>(
 	if (request.kind !== "type" && request.kind !== "paste") return request;
 	if (request.text !== "-") return request;
 	if (stdin === undefined)
-		throw new Error("- reads the text from stdin, and nothing was piped in.");
+		throw new Error(
+			"- は標準入力からテキストを読みますが、何もパイプで渡されていません。",
+		);
 	return {
 		...request,
 		text: request.kind === "type" ? stdin.replace(/\n$/u, "") : stdin,
@@ -2029,7 +2037,7 @@ export function terminalFolder(
 	if (posix.isAbsolute(requested)) return requested;
 	if (here === undefined)
 		throw new Error(
-			`--cwd ${requested}: a relative folder needs the asking command's own, on ${workspace.name}'s machine; give an absolute one.`,
+			`--cwd ${requested}: 相対パスには頼んだコマンド自身のフォルダ (${workspace.name} のマシンの) が要ります。絶対パスで渡してください。`,
 		);
 	return posix.join(here, requested);
 }
@@ -2076,26 +2084,24 @@ function moveText(to: MoveTo): string {
 		return `${to.side} of ${to.beside}`;
 	if (typeof to === "object")
 		return to.side === undefined
-			? `into tab ${String(to.tab)}`
-			: `to the ${to.side} edge of tab ${String(to.tab)}`;
-	if (to === "new-tab") return "to a tab of its own";
-	return (DIRECTIONS as readonly string[]).includes(to)
-		? `to the ${to} edge`
-		: to;
+			? `タブ ${String(to.tab)} に`
+			: `タブ ${String(to.tab)} の ${to.side} の端に`;
+	if (to === "new-tab") return "自分のタブに";
+	return (DIRECTIONS as readonly string[]).includes(to) ? `${to} の端に` : to;
 }
 
 function endText(program: PaneProgram): string {
-	if (program.exitSignal !== undefined) return `ended by ${program.exitSignal}`;
+	if (program.exitSignal !== undefined) return `${program.exitSignal} で終了`;
 	if (program.exitStatus !== undefined)
-		return `exit ${String(program.exitStatus)}`;
-	return "ended";
+		return `終了 ${String(program.exitStatus)}`;
+	return "終了";
 }
 
 /** What runs in a pane whose page is a program in a terminal; throws for another. */
 function programOf(pane: Pane): PaneProgram {
 	if (pane.program === undefined)
 		throw new Error(
-			`${pane.id} is ${KIND_LABELS[pane.of]} (${pane.of}), not a program in a terminal: 'term' acts on a terminal's pane.`,
+			`${pane.id} は ${KIND_LABELS[pane.of]} (${pane.of}) で、ターミナルのプログラムではありません。term はターミナルのペーンに使ってください。`,
 		);
 	return pane.program;
 }
@@ -2104,9 +2110,9 @@ function programOf(pane: Pane): PaneProgram {
 function paneLine(pane: Pane): string {
 	const program = pane.program;
 	if (program === undefined)
-		return `${pane.of}: ${pane.label}${pane.rendering.kind === "dimmed" ? ` (shown in ${pane.rendering.at})` : ""}`;
+		return `${pane.of}: ${pane.label}${pane.rendering.kind === "dimmed" ? ` (${pane.rendering.at} に表示)` : ""}`;
 	return program.dead
-		? `(ended: ${endText(program)})`
+		? `(終了: ${endText(program)})`
 		: (program.argv ?? program.command);
 }
 
@@ -2131,7 +2137,7 @@ function asksAnswer(asks: readonly PendingAsk[]): PaneAnswer {
 	return {
 		message:
 			asks.length === 0
-				? "No question is waiting."
+				? "待っている質問はありません。"
 				: asks
 						.map(
 							(ask) =>

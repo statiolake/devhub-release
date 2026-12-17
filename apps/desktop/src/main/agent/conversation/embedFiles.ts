@@ -23,6 +23,7 @@ import { posix } from "node:path";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { PathMachine } from "./pathLinks.js";
+import { machinePrefix } from "../../runtime/runtime.js";
 
 /** The most an embed reads: a big chart or deck, not a data set. */
 export const MAX_EMBED_BYTES = 20 * 1024 * 1024;
@@ -68,7 +69,7 @@ export function embedPath(path: unknown): string {
 	}
 	if (embedType(path) === undefined) {
 		throw new Error(
-			`${posix.basename(path)} is not a kind of file DevHub embeds`,
+			`${posix.basename(path)} は DevHub が埋め込める種類のファイルではありません`,
 		);
 	}
 	return posix.normalize(path);
@@ -128,12 +129,12 @@ async function ask(
 	if (result.code === 4) {
 		const size = Number(signature.split(" ")[0]);
 		throw new Error(
-			`${posix.basename(path)} is too large to embed (${Math.round(size / 1024 / 1024)} MB; at most ${MAX_EMBED_BYTES / 1024 / 1024} MB).`,
+			`${posix.basename(path)} は大きすぎて埋め込めません (${Math.round(size / 1024 / 1024)} MB。上限は ${MAX_EMBED_BYTES / 1024 / 1024} MB)。`,
 		);
 	}
 	if (result.code !== 0 || newline < 0) {
 		throw new Error(
-			`DevHub could not read${machine.where} ${path} (exit ${String(result.code ?? result.signal)}): ${result.stderr.toString("utf8").trim()}`,
+			`DevHub は ${machinePrefix(machine.where)}${path} を読めませんでした (exit ${String(result.code ?? result.signal)}): ${result.stderr.toString("utf8").trim()}`,
 		);
 	}
 	return { signature, bytes: result.stdout.subarray(newline + 1) };

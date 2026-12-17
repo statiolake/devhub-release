@@ -138,9 +138,9 @@ The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `h` `j` `k` `l`                    | go to the pane that way                                                                                                                                                                                     | `pane go <direction>`                                                                |
 | `H` `J` `K` `L`                    | move the focused pane to that edge of its tab                                                                                                                                                               | `pane move focused <direction>`                                                      |
-| `v` / `s`                          | "the same" to the right / below                                                                                                                                                                             | `pane split right --same`, `pane split down --same`                                  |
-| `V` / `S`                          | choose what opens to the right / below (the picker)                                                                                                                                                         | `pane split right --choose`, `pane split down --choose`                              |
-| `c` / `C`                          | a new tab with "the same" / choosing                                                                                                                                                                        | `pane tab new --same` / `--choose`                                                   |
+| `v` / `s`                          | choose what opens to the right / below (the picker)                                                                                                                                                         | `pane split right --choose`, `pane split down --choose`                              |
+| `V` / `S`                          | "the same" to the right / below                                                                                                                                                                             | `pane split right --same`, `pane split down --same`                                  |
+| `c` / `C`                          | a new tab, choosing / with "the same"                                                                                                                                                                       | `pane tab new --choose` / `--same`                                                   |
 | `n` `p`, `<D-n>` `<D-p>`           | the next / previous tab (on the Sidebar: row)                                                                                                                                                               | `next_tab`, `previous_tab`                                                           |
 | `N` / `P`                          | move the tab right / left                                                                                                                                                                                   | `pane tab move next`, `pane tab move prev`                                           |
 | `x` / `X`                          | close the pane / its tab (asking, when its kind would lose)                                                                                                                                                 | `close_selection` / `pane close --scope tab`                                         |
@@ -231,11 +231,11 @@ No old key is kept beside its new one.
 | ----------------------------- | ----------------------------------------------------------- | ------------------------------------------------- |
 | `wh` `wj` `wk` `wl`           | `h` `j` `k` `l`                                             | go to the pane that way                           |
 | `wH` `wJ` `wK` `wL`           | `H` `J` `K` `L`                                             | move the pane to that edge                        |
-| `sh` `sj` `sk` `sl`           | none: `:pane split <direction>`, the first row of `V` / `S` | split with a terminal                             |
-| `st`                          | none: `c` in a terminal, the first row of `C`               | a new tab with a terminal                         |
-| `Sl` / `Sj`                   | `V` / `S`                                                   | choose what opens right / below                   |
+| `sh` `sj` `sk` `sl`           | none: `:pane split <direction>`, the first row of `v` / `s` | split with a terminal                             |
+| `st`                          | none: `C` in a terminal, the first row of `c`               | a new tab with a terminal                         |
+| `Sl` / `Sj`                   | `v` / `s`                                                   | choose what opens right / below                   |
 | `Sh` / `Sk`                   | none: `:pane split left --choose`                           | choose what opens left / above                    |
-| `St`                          | `C`                                                         | a new tab, choosing                               |
+| `St`                          | `c`                                                         | a new tab, choosing                               |
 | `wt`                          | `T`                                                         | the pane to a tab of its own                      |
 | `wz`                          | `z`                                                         | zoom                                              |
 | `w=`                          | `=`                                                         | equalize                                          |
@@ -247,6 +247,8 @@ No old key is kept beside its new one.
 | `N` / `P`                     | move the tab right / left                                   | `pane tab move next`, `pane tab move prev`        |
 | `]` / `[`                     | `<D-]>` / `<D-[>` alone                                     | next / previous Agent (they had both)             |
 | `,`                           | `r`                                                         | rename                                            |
+| `v` `s` `c` (the same)        | `V` `S` `C`                                                 | "the same" right / below / in a new tab           |
+| `V` `S` `C` (choosing)        | `v` `s` `c`                                                 | choose what opens right / below / in a new tab    |
 | `r`                           | `<D-r>`                                                     | refresh branches, pull requests and issues        |
 | `<C-b>` (Editor, normal mode) | none: `<D-b>` in the Editor, no prefix                      | the file tree                                     |
 | `c`                           | `A`                                                         | a new Agent in this Workspace                     |
@@ -439,8 +441,7 @@ Every command is also run by name, with one grammar
   that takes a value takes `--name=value` or the next token. Any argument
   or flag may tell the signatures apart; the first has no special
   standing. If none accepts, the error is the nearest signature's: the
-  argument, what it expected, and where (`value: "mac" is not "unix" |
-"dos"`). If more than one accepts, the line is refused as ambiguous,
+  argument, what it expected, and where (`value: "mac" は "unix"、"dos" のいずれかではありません`). If more than one accepts, the line is refused as ambiguous,
   naming them: no signature has precedence, as no binding has.
 - **A command that interprets its own line** is a kind of command, decided
   by its name before the rest is lexed: the Editor's ex commands

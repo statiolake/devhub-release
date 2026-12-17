@@ -99,8 +99,6 @@ export interface ItemComments {
 	readonly last?: {
 		readonly url?: string;
 		readonly author?: string;
-		/** Its first words. */
-		readonly excerpt: string;
 		/**
 		 * Written by DevHub's side (an agent, as the person): it starts with a
 		 * bracketed marker line (`[devhub]`) — recognisable, so no event.
@@ -108,7 +106,8 @@ export interface ItemComments {
 		readonly devhub: boolean;
 		/**
 		 * Its author is the viewer — the person's own login, whoever typed it
-		 * (the person, or an agent with their token): no event either.
+		 * (the person, or an agent with their token): no event. Who typed it
+		 * cannot be told apart, so it is never carried as the master's words.
 		 */
 		readonly mine: boolean;
 	};
@@ -579,6 +578,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				gaps.push({ kind: "ci_failing", card: one.key });
 			if (one.pull.awaiting === undefined)
 				gaps.push({ kind: "review_comments", card: one.key });
+			if (one.pull.review === undefined) {
+				gaps.push({ kind: "review_approved", card: one.key });
+				gaps.push({ kind: "changes_requested", card: one.key });
+			}
 		}
 		const openKeys = new Set(open.map((one) => one.key));
 		for (const item of linkedItems(task)) {
@@ -634,8 +637,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		// Its cards' conversation comments: a new one is said, unless DevHub's
-		// side or the person (the viewer: the person, or an agent with their
-		// token) wrote it. The count is the mark; none yet is a baseline.
+		// side or the viewer (the person, or an agent with their token: GitHub
+		// tells them apart by nothing) wrote it — said, it would make the
+		// member run and withdraw the escalation shown. The count is the mark;
+		// none yet is a baseline.
 		for (const item of linkedItems(task)) {
 			const comments = item.comments;
 			if (comments === undefined) continue;
@@ -649,7 +654,6 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				text: injected("event_comment", {
 					WHERE: last?.url ?? where,
 					WHO: last?.author ?? "?",
-					EXCERPT: last?.excerpt ?? "",
 				}),
 				...(last === undefined || last.devhub || last.mine
 					? { quiet: true as const }
@@ -684,25 +688,58 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		// Its pull requests closed without merging, or merged while the
-		// Issue stays open.
-		const issueOpen = linkedItems(task).some(
-			(item) => item.kind === "issue" && item.state === "open",
-		);
+		// A review's verdict on an open pull request: approved, or changes
+		// requested — once each time GitHub's decision turns to it.
+		for (const one of open) {
+			const review = one.pull.review;
+			if (review !== "approved" && review !== "changes_requested") continue;
+			seen.push({
+				subject,
+				kind: review === "approved" ? "review_approved" : "changes_requested",
+				marks: one.key,
+				text: injected(
+					review === "approved"
+						? "event_review_approved"
+						: "event_changes_requested",
+					{ PR: one.pull.url ?? one.ref },
+				),
+			});
+		}
+		// Its pull requests merged or closed without merging: each once, with
+		// what the member does next.
 		for (const [key, one] of pulls) {
 			const state = one.pull.state;
-			if (state !== "closed" && !(state === "merged" && issueOpen)) continue;
+			if (state !== "closed" && state !== "merged") continue;
 			seen.push({
 				subject,
 				kind: "pr_closed",
 				marks: `${key} ${state}`,
-				text: injected("event_pr_closed", {
-					PR: one.pull.url ?? one.ref,
-					WHAT:
-						state === "closed"
-							? "マージされずに閉じられました"
-							: "マージされましたが、Issue はまだ開いています",
-				}),
+				text: injected(
+					state === "merged" ? "event_pr_merged" : "event_pr_closed",
+					{ PR: one.pull.url ?? one.ref },
+				),
+			});
+		}
+		// Each of its Issues closed: once, with what the member does next — by
+		// why it was closed, as GitHub says.
+		for (const item of linkedItems(task)) {
+			if (item.kind !== "issue" || item.state === "open") continue;
+			const url = item.item.url ?? issueToken(item.item);
+			const dropped =
+				item.stateReason === "not_planned" || item.stateReason === "duplicate";
+			seen.push({
+				subject,
+				kind: "issue_closed",
+				marks: issueUrlKey(url),
+				text: injected(
+					dropped ? "event_issue_dropped" : "event_issue_closed",
+					dropped
+						? {
+								ISSUE: url,
+								WHY: item.stateReason === "duplicate" ? "重複" : "対応しない",
+							}
+						: { ISSUE: url },
+				),
 			});
 		}
 		// Every card closed or merged, each one read, and the task still open

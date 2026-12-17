@@ -33,16 +33,18 @@ describe("a gate's conditions (task gate new --until)", () => {
       kind: "changed",
       item: "https://github.com/acme/web/pull/7",
     });
-    expect(() => condition("changed:")).toThrow(/changed: needs an item/u);
+    expect(() => condition("changed:")).toThrow(
+      /changed: には項目を付けてください/u,
+    );
     expect(() => condition("changed:#12")).toThrow(
-      /not an Issue or a pull request/u,
+      /は Issue でも pull request でもありません/u,
     );
   });
 
   it("refuses the checks, listing the kinds a gate takes", () => {
     for (const text of ["checks-passed:acme/web#7", "checks-failed:acme/web#7"])
       expect(() => condition(text)).toThrow(
-        /is gone\. A pull request's checks .*A gate takes cmd:, external:, time: and changed:\./u,
+        /はなくなりました。pull request のチェック.*ゲートに使えるのは cmd:、external:、time:、changed: です。/u,
       );
   });
 
@@ -58,7 +60,7 @@ describe("a gate's conditions (task gate new --until)", () => {
     ]) {
       expect(() => condition(`${kind}:acme/web#7`)).toThrow(
         new RegExp(
-          `${kind}: is gone\\. A change to an Issue or a pull request`,
+          `${kind}: はなくなりました。Issue や pull request の変化`,
           "u",
         ),
       );
@@ -141,16 +143,20 @@ describe("a gate's conditions (task gate new --until)", () => {
       throw new Error(`${text} was taken`);
     };
     expect(refused("deploy-done:x")).toMatch(
-      /not a gate condition\. It takes cmd:, time:, external:, changed:/u,
+      /はゲートの条件ではありません。cmd:、time:、external:、changed: のどれか/u,
     );
     // Another task is an edge, not a condition.
-    expect(refused("task-done:7")).toMatch(/an edge of the plan: task after/u);
-    expect(refused("external:")).toMatch(/says what is waited for/u);
-    expect(refused("lane-left:")).toMatch(/lane-left: is gone/u);
-    expect(refused("changed:web#1")).toMatch(/not an Issue or a pull request/u);
-    expect(refused("cmd:true every=30s")).toMatch(/at least 1m/u);
-    expect(refused("cmd:true every=soon")).toMatch(/not a duration/u);
-    expect(refused("cmd:''")).toMatch(/needs a command/u);
+    expect(refused("task-done:7")).toMatch(/計画の辺です: task after/u);
+    expect(refused("external:")).toMatch(/には待つものを書いてください/u);
+    expect(refused("lane-left:")).toMatch(/lane-left: はなくなりました/u);
+    expect(refused("changed:web#1")).toMatch(
+      /は Issue でも pull request でもありません/u,
+    );
+    expect(refused("cmd:true every=30s")).toMatch(/1m 以上にしてください/u);
+    expect(refused("cmd:true every=soon")).toMatch(
+      /は時間の長さではありません/u,
+    );
+    expect(refused("cmd:''")).toMatch(/にはコマンドを付けてください/u);
   });
 
   it("says each the way a line and the card do", () => {
@@ -173,7 +179,7 @@ describe("a gate's conditions (task gate new --until)", () => {
 
   it("refuses lane-left: (gone), and leaves a stored one out", () => {
     expect(() => condition("lane-left:acme/web#123")).toThrow(
-      /lane-left: is gone/u,
+      /lane-left: はなくなりました/u,
     );
     expect(
       conditionFrom({
@@ -243,9 +249,11 @@ describe("a gate's conditions (task gate new --until)", () => {
       "master",
     ])
       expect(() => parseSatisfier(person)).toThrow(
-        /does not wait on the person/u,
+        /ゲートでマスターを待つことはできません/u,
       );
-    expect(() => parseSatisfier("  ")).toThrow(/--by names who satisfies/u);
+    expect(() => parseSatisfier("  ")).toThrow(
+      /--by にはゲートを満たす者を付けてください/u,
+    );
     expect(satisfierWords({ kind: "task", task: 7 })).toBe("%7");
     expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
     expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();

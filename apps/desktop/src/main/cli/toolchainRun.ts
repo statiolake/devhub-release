@@ -52,14 +52,14 @@ export async function toolchainTargetFor(
 	const root = workspaceRootFor(here, roots);
 	if (root === undefined) {
 		throw new Error(
-			`${here} is not inside any open DevHub workspace, so there is no toolchain for it. Open the folder first with 'devhub <folder>'.`,
+			`${here} は開いているどのワークスペースにも入っていないので、ツールチェーンがありません。先に 'devhub <folder>' でフォルダを開いてください。`,
 		);
 	}
 	const toolchain = await toolchainOf(root);
 	const cwd = toolchain.paths.toToolchain(here);
 	if (cwd === undefined) {
 		throw new Error(
-			`${here} is not in the container of the workspace at ${root}.`,
+			`${here} は ${root} のワークスペースのコンテナの中にありません。コンテナから見えるディレクトリで実行してください。`,
 		);
 	}
 	return { toolchain, cwd };

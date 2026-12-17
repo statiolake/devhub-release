@@ -49,7 +49,7 @@ describe("a file DevHub reads a secret from", () => {
 			// Set after: the umask takes bits off a mode given at creation.
 			chmodSync(path, mode);
 			expect(refusal(path)).toContain(
-				`(mode ${mode.toString(8).padStart(4, "0")}); DevHub reads a secret only from a 0600 file`,
+				`(mode ${mode.toString(8).padStart(4, "0")})。DevHub はシークレットを 0600 のファイルからだけ読みます`,
 			);
 		}
 	});
@@ -59,10 +59,10 @@ describe("a file DevHub reads a secret from", () => {
 		writeFileSync(target, "sk-x", { mode: 0o600 });
 		const link = join(directory, "link");
 		symlinkSync(target, link);
-		expect(refusal(link)).toContain("is a symlink");
+		expect(refusal(link)).toContain("はシンボリックリンクです");
 		const folder = join(directory, "folder");
 		mkdirSync(folder, { mode: 0o700 });
-		expect(refusal(folder)).toContain("is not a file");
+		expect(refusal(folder)).toContain("はファイルではありません");
 	});
 
 	it("is not another login's", () => {
@@ -70,7 +70,7 @@ describe("a file DevHub reads a secret from", () => {
 		writeFileSync(path, "sk-x", { mode: 0o600 });
 		const stat = lstatSync(path);
 		expect(secretFileRefusal(path, stat, stat.uid + 1)).toContain(
-			"belongs to another login",
+			"は別のログイン",
 		);
 	});
 
@@ -99,7 +99,7 @@ describe("a file DevHub reads a secret from", () => {
 			writeFileSync(path, "k".repeat(SECRET_FILE_BYTES + 1));
 			expect(await readSecretFile(path)).toEqual({
 				kind: "refused",
-				why: `${path} is over the ${String(SECRET_FILE_BYTES)} bytes DevHub reads a secret from`,
+				why: `${path} は DevHub がシークレットを読む上限 ${String(SECRET_FILE_BYTES)} バイトを超えています`,
 			});
 		});
 
@@ -111,7 +111,7 @@ describe("a file DevHub reads a secret from", () => {
 			symlinkSync(target, link);
 			expect(await readSecretFile(link)).toEqual({
 				kind: "refused",
-				why: `${link} is a symlink; DevHub reads a secret only from a file of its own`,
+				why: `${link} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
 			});
 		});
 
@@ -120,7 +120,9 @@ describe("a file DevHub reads a secret from", () => {
 			expect(spawnSync("mkfifo", ["-m", "600", path]).status).toBe(0);
 			const read = await readSecretFile(path);
 			expect(read).toMatchObject({ kind: "refused" });
-			expect(read.kind === "refused" && read.why).toContain("is not a file");
+			expect(read.kind === "refused" && read.why).toContain(
+				"はファイルではありません",
+			);
 		});
 
 		it("says why one cannot be opened", async (context) => {
@@ -131,7 +133,7 @@ describe("a file DevHub reads a secret from", () => {
 			const read = await readSecretFile(path);
 			expect(read).toMatchObject({ kind: "refused" });
 			expect(read.kind === "refused" && read.why).toContain(
-				`${path} could not be opened (EACCES`,
+				`${path} を開けませんでした (EACCES`,
 			);
 		});
 	});

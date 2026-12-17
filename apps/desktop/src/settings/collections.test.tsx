@@ -275,7 +275,6 @@ describe("a collection of agent profiles", () => {
       args: [],
       env: {},
       secrets: {},
-      presentation: "tui",
       hidden: false,
       description: "",
       advisor: "",
@@ -289,7 +288,6 @@ describe("a collection of agent profiles", () => {
       args: ["--verbose"],
       env: { TOKEN: "x" },
       secrets: {},
-      presentation: "tui",
       hidden: false,
       description: "",
       advisor: "",
@@ -321,7 +319,6 @@ describe("a collection of agent profiles", () => {
             args: [],
             env: { FIRST: "1", SECOND: "2" },
             secrets: {},
-            presentation: "tui",
             hidden: false,
             description: "",
             advisor: "",
@@ -343,74 +340,26 @@ describe("a collection of agent profiles", () => {
     });
   });
 
-  it("sets how a profile's agents are shown", async () => {
-    const { saves } = await open(
-      "エージェント",
-      testConfig({ agentProfiles: PROFILES }),
-    );
-    const popup = screen.getByLabelText("エージェントの表示方法");
-    expect(popup).toHaveValue("tui");
-    fireEvent.change(popup, { target: { value: "gui" } });
-    await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentProfiles[0]?.presentation).toBe("gui");
-    });
+  // statiolake/project-items#337: nothing chooses a terminal or a GUI.
+  it("offers no choice of how a profile's agents are shown, in the profile or app-wide", async () => {
+    await open("エージェント", testConfig({ agentProfiles: PROFILES }));
+    expect(screen.queryByLabelText("エージェントの表示方法")).toBeNull();
   });
 
-  it("offers no GUI for a kind that has none, and takes a GUI profile back to the terminal", async () => {
-    const { saves } = await open(
-      "エージェント",
-      testConfig({
-        agentProfiles: [{ ...PROFILES[0]!, presentation: "gui" }],
-      }),
-    );
-    fireEvent.change(screen.getByLabelText("エージェントのランタイム"), {
-      target: { value: "custom" },
-    });
-    await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentProfiles[0]).toMatchObject({
-        kind: "custom",
-        presentation: "tui",
-      });
-    });
-    const popup = screen.getByLabelText("エージェントの表示方法");
+  it("offers no app-wide default of how agents are shown", async () => {
+    await open("一般", testConfig({}));
     expect(
-      within(popup)
-        .getAllByRole("option")
-        .map((one) => one.textContent),
-    ).toEqual(["デフォルト（ターミナル（TUI））", "ターミナル（TUI）"]);
+      screen.queryByLabelText("エージェントのデフォルトの表示方法"),
+    ).toBeNull();
   });
 
-  it("offers the app-wide default for a profile, saying what it comes to", async () => {
-    const { saves } = await open(
-      "エージェント",
-      testConfig({
-        agents: {
-          defaultPresentation: "gui",
-          resumeAfterLimit: true,
-          resumeAfterLimitMessage: "続けて",
-          autoCompactBeforeCacheExpiry: true,
-          autoCompactLeadSeconds: 60,
-          autoCompactMinTokens: 100_000,
-          sleepIdleAfterSeconds: 3600,
-          groupBudget: 2,
-          claude: BUILT_IN_CLI_DEFAULTS.claude,
-          codex: BUILT_IN_CLI_DEFAULTS.codex,
-        },
-        agentProfiles: [
-          { ...PROFILES[0]!, kind: "claude", presentation: "tui" },
-        ],
-      }),
-    );
-    const popup = screen.getByLabelText("エージェントの表示方法");
+  it("says in the runtime's help that every kind but custom starts as a GUI", async () => {
+    await open("エージェント", testConfig({ agentProfiles: PROFILES }));
     expect(
-      within(popup)
-        .getAllByRole("option")
-        .map((one) => one.textContent),
-    ).toEqual(["デフォルト（GUI）", "ターミナル（TUI）", "GUI"]);
-    fireEvent.change(popup, { target: { value: "default" } });
-    await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentProfiles[0]?.presentation).toBe("default");
-    });
+      screen.getByText(
+        "DevHub が状態を読み取る方法を決める。その他（custom）はターミナルで、それ以外は GUI で起動する。",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("turns going on after a usage limit off, and edits its message, refusing an empty one", async () => {
@@ -433,30 +382,6 @@ describe("a collection of agent profiles", () => {
     });
   });
 
-  it("edits the app-wide default in General", async () => {
-    const { saves } = await open("一般", testConfig({}));
-    fireEvent.change(
-      screen.getByLabelText("エージェントのデフォルトの表示方法"),
-      {
-        target: { value: "gui" },
-      },
-    );
-    await vi.waitFor(() => {
-      expect(saves.at(-1)?.agents).toEqual({
-        defaultPresentation: "gui",
-        resumeAfterLimit: true,
-        resumeAfterLimitMessage: "続けて",
-        autoCompactBeforeCacheExpiry: true,
-        autoCompactLeadSeconds: 60,
-        autoCompactMinTokens: 100_000,
-        sleepIdleAfterSeconds: 3600,
-        groupBudget: 2,
-        claude: BUILT_IN_CLI_DEFAULTS.claude,
-        codex: BUILT_IN_CLI_DEFAULTS.codex,
-      });
-    });
-  });
-
   it("edits the model and effort new sessions start on, refusing what the CLI does not take", async () => {
     const { saves } = await open("一般", testConfig({}));
     const model = screen.getByLabelText("Claude Code のモデル");
@@ -476,7 +401,20 @@ describe("a collection of agent profiles", () => {
       expect(saves.at(-1)?.agents.claude).toEqual({
         model: "sonnet",
         effort: "max",
+        mode: "auto",
       });
+    });
+    const mode = screen.getByLabelText("Claude Code の権限モード");
+    expect(mode).toHaveValue("auto");
+    fireEvent.change(mode, { target: { value: "plan" } });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.claude.mode).toBe("plan");
+    });
+    fireEvent.change(screen.getByLabelText("Codex の権限モード"), {
+      target: { value: "read-only" },
+    });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.codex.mode).toBe("read-only");
     });
     const codexEffort = screen.getByLabelText("Codex の Effort");
     fireEvent.change(codexEffort, { target: { value: "HIGH" } });

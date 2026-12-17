@@ -46,7 +46,7 @@ describe("the completion keys", () => {
     expect(none.menu.done).toEqual(["open"]);
     none.v.keys("<Esc>:set editor.completion.preselect<CR>");
     expect(none.v.engine.message?.text).toBe(
-      "editor.completion.preselect = false (the default)",
+      "editor.completion.preselect = false（デフォルト）",
     );
     const first = setup("|", ["completion"], {
       "editor.completion.preselect": true,

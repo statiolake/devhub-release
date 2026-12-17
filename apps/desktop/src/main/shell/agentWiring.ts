@@ -66,6 +66,10 @@ import {
 	HostLinkFailure,
 	type RestartedCli,
 } from "../agent/conversation/hostLink.js";
+import {
+	type HostStart,
+	startsAnotherHost,
+} from "../agent/conversation/hostStart.js";
 import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
 import {
 	ConversationRefused,
@@ -271,6 +275,15 @@ export interface AgentWiringOptions {
 	 * nothing. Asked at each start of its host's CLI, with the session it
 	 * resumes.
 	 */
+	/**
+	 * The Claude account a GUI Agent on this Mac runs on now
+	 * (`ClaudeAccounts.accountOf`), when the accounts manage it; undefined:
+	 * none. Read only: what a host's environment was composed from.
+	 */
+	readonly claudeAccount?: (
+		agentId: AgentId,
+		profile: string,
+	) => string | undefined;
 	readonly claudeLaunchEnv?: (
 		agentId: AgentId,
 		profile: string,
@@ -601,8 +614,29 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					: [codexOrchestratorInstructions(orchestrator)],
 			);
 		};
-		const replace: ReplaceHost = (cli, mark, why) =>
-			replaceHost(machine, agentId, profileNow(), root, cli, mark, why);
+		/** The Claude account it runs on now (`claudeAccounts.ts`); undefined: none managed. */
+		const accountNow = (profile: AgentProfile): string | undefined =>
+			profile.kind === "claude" && machine === "local"
+				? options.claudeAccount?.(agentId, profile.id)
+				: undefined;
+		const startNow = (): HostStart => {
+			const profile = profileNow();
+			return { profile, account: accountNow(profile) };
+		};
+		/**
+		 * What the running host's environment was composed from: a start of
+		 * the CLI in place keeps it, so one composed from another profile or
+		 * account needs a host of its own (`hostStart.ts`). Asked once the
+		 * start's account is decided (`claudeLaunchEnv` may move it).
+		 */
+		let hostStart: HostStart = startNow();
+		const fresh = (): { freshHost?: true } =>
+			startsAnotherHost(hostStart, startNow()) ? { freshHost: true } : {};
+		const replace: ReplaceHost = async (cli, mark, why) => {
+			const now = startNow();
+			await replaceHost(machine, agentId, now.profile, root, cli, mark, why);
+			hostStart = now;
+		};
 		/** The host as main opens it: for a conversation run here, or the engine's on another machine. */
 		const mainsHost = () =>
 			openedLater(async () => {
@@ -621,18 +655,21 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						// A start after a switch of profile composes the new one.
 						const profile = profileNow();
 						const now = profile === opened ? skilled : await skilledProfile();
-						return billed(
-							profile,
-							agentId,
-							machine,
-							guiAgentCli(
-								now,
-								await profileProcess(profile, () =>
-									options.machineRuntime(machine),
+						return {
+							...billed(
+								profile,
+								agentId,
+								machine,
+								guiAgentCli(
+									now,
+									await profileProcess(profile, () =>
+										options.machineRuntime(machine),
+									),
+									session,
 								),
-								session,
 							),
-						);
+							...fresh(),
+						};
 					},
 					replace,
 				);
@@ -688,6 +725,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 								bare: skilled.bare,
 							};
 						},
+						freshHost: () => fresh().freshHost === true,
 						replaceHost: replace,
 						processEnv: async () =>
 							(
@@ -820,7 +858,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			const running = signIns.get(agentId);
 			if (running?.state.phase === "running") {
 				throw new ConversationRefused(
-					`The sign-in to ${running.server} is still running. Cancel it first.`,
+					`${running.server} へのサインインがまだ続いています。先に取り消してください。`,
 				);
 			}
 			const listed = conversation
@@ -828,7 +866,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				.mcpServers?.find((each) => each.name === server);
 			if (listed === undefined || !listed.actions.includes("sign-in")) {
 				throw new ConversationRefused(
-					`${agent.displayName} offers no sign-in to an MCP server named ${server} now.`,
+					`${agent.displayName} はいま ${server} という MCP サーバーへのサインインを出していません。`,
 				);
 			}
 			// Declared before it is made: the run shows itself as it starts,
@@ -863,7 +901,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		async signInInput(agentId, text) {
 			const run = signIns.get(agentId);
 			if (run === undefined) {
-				throw new ConversationRefused("No MCP sign-in is running.");
+				throw new ConversationRefused(
+					"動いている MCP サインインはありません。",
+				);
 			}
 			run.input(text);
 		},
@@ -875,7 +915,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			if (run === undefined) return;
 			if (run.state.phase === "running") {
 				throw new ConversationRefused(
-					`The sign-in to ${run.server} is still running. Cancel it first.`,
+					`${run.server} へのサインインがまだ続いています。先に取り消してください。`,
 				);
 			}
 			signIns.delete(agentId);
@@ -898,7 +938,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			// would end it again.
 			if (ended.has(agentId) || endings.has(agentId)) {
 				throw new ConversationStopped(
-					`${agent.displayName} has ended, so there is no conversation to show.`,
+					`${agent.displayName} は終了したため、表示する会話はありません。`,
 				);
 			}
 			const machine = machineOfAgent(agentId);

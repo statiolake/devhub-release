@@ -297,7 +297,7 @@ describe("SessionMetaKeeper", () => {
 		).resolves.toEqual({});
 		expect(kept.index.of("claude", "c-old")).toBeUndefined();
 		await expect(kept.set("claude", "c-old", "1bad", "x")).rejects.toThrow(
-			/not a metadata key/,
+			/メタデータのキーにできません/,
 		);
 		await expect(kept.set("claude", "c-live", "k", "v")).rejects.toThrow(
 			/agent live's, running now: use 'agent meta live'/,

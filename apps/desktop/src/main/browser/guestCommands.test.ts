@@ -91,7 +91,7 @@ describe("an Agent's keys, by the page's own input", () => {
 			GuestRefusal,
 		);
 		expect(() => keyEvents({ type: "keyPress", key: "a" })).toThrow(
-			/keyDown, rawKeyDown, char, keyUp/,
+			/keyDown、rawKeyDown、char、keyUp/,
 		);
 	});
 
@@ -124,7 +124,7 @@ describe("an Agent's keys, by the page's own input", () => {
 				key: "x",
 				commands: ["transpose"],
 			}),
-		).rejects.toThrow(/"transpose" is not offered/);
+		).rejects.toThrow(/"transpose" は DevHub のブラウザのページでは使えない/);
 	});
 
 	it("never sends a keyboard command to the page's debugger, whichever road asks", async () => {

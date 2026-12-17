@@ -49,7 +49,7 @@ function board(): OrchestratorBoardWire {
 		}) as unknown as TaskWire;
 	return {
 		answer: [task(7, "Fix the login", onTask)],
-		inProgress: [task(8, "DevHub の不具合: x を追跡", tracking)],
+		inProgress: [task(8, "困りごと: x を追跡", tracking)],
 		waiting: [],
 	} as unknown as OrchestratorBoardWire;
 }
@@ -136,7 +136,7 @@ describe("escalation notifications", () => {
 		step(n);
 		tracking.set(3, "open");
 		step(n);
-		expect(sent[0]?.body).toBe("DevHub の不具合: x を追跡: Merge **now**?");
+		expect(sent[0]?.body).toBe("困りごと: x を追跡: Merge **now**?");
 	});
 
 	it("does not notify a withdrawal, and notifies its reraise again", () => {

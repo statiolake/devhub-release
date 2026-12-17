@@ -321,7 +321,7 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`%${String(made.id)} マスターからの依頼 (タスク %${String(made.id)} を作りました):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`%${String(made.id)} マスターからの依頼 (タスクを作成済み):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		// Taken (`sentAt`) once the turn that carried it is over: here the
 		// main leader's, over at the next reading.

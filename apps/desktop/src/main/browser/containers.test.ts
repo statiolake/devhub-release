@@ -20,7 +20,13 @@ class FakeContents extends EventEmitter {
 	setWindowOpenHandler = () => undefined;
 	loadURL = (_url: string) => Promise.resolve();
 	stop = () => undefined;
-	navigationHistory = { clear: () => undefined };
+	navigationHistory = {
+		clear: () => undefined,
+		getActiveIndex: () => 0,
+		getEntryAtIndex: () => undefined,
+		removeEntryAtIndex: () => undefined,
+	};
+	getTitle = () => "";
 	close = () => {
 		this.destroyed = true;
 	};
@@ -178,7 +184,7 @@ describe("containers", () => {
 			expect(view.activeTab()).toBeUndefined();
 			await expect(
 				view.openTab("about:blank", { named: "full" }),
-			).rejects.toThrow(/needs the mode Full/);
+			).rejects.toThrow(/ブラウザのモードが Full である必要がある/);
 			const opened = await view.openTab("about:blank");
 			expect(opened).toMatchObject({
 				container: 1,
@@ -230,10 +236,10 @@ describe("containers", () => {
 			).toBe(3);
 			await expect(
 				view.openTab("about:blank", { named: "Codex:admin" }),
-			).rejects.toThrow(/not a container of yours/);
+			).rejects.toThrow(/はあなたのコンテナではない/);
 			await expect(
 				view.openTab("about:blank", { named: "a b" }),
-			).rejects.toThrow(/name is letters/);
+			).rejects.toThrow(/コンテナの名前に使えるのは/);
 		});
 
 		it("never sees another Agent's containers nor the person's secret ones, even in Full; the person sees every tab, each saying whose it is", async () => {
@@ -437,7 +443,7 @@ describe("a tab's first page", () => {
 		expect(made).toHaveLength(1);
 		made[0]!.emit("render-process-gone", {}, { reason: "crashed" });
 		await expect(tab).rejects.toThrow(
-			/page went \(crashed\) before its first page was there/u,
+			/のページは最初のページが出る前にクラッシュした/u,
 		);
 		expect([impl.tabs(), impl.guests()]).toEqual([[], []]);
 	});
@@ -458,11 +464,15 @@ describe("a tab's first page", () => {
 		expect(impl.tabs()).toHaveLength(1);
 	});
 
-	it("is handed to no one while its first page loads: a tab once that page has committed", async () => {
+	it("is the person's tab, in front with the address it loads, as soon as its empty page settles: handed to Agents once its first page has committed (#330)", async () => {
 		const { impl, made } = settling();
 		const heard: number[] = [];
 		impl.onTabAdded((one) => heard.push(one.id));
-		const tab = impl.openTab("https://example.com/");
+		const agent = new AgentBrowser(impl, () => true, {
+			id: "a1",
+			label: "%1",
+		});
+		const tab = impl.openTab("https://example.com/", { until: "shown" });
 		await new Promise((done) => setTimeout(done, 10));
 		let finish = () => undefined as void;
 		const loads: string[] = [];
@@ -475,37 +485,95 @@ describe("a tab's first page", () => {
 		made[0]!.isLoadingMainFrame = () => false;
 		made[0]!.emit("did-stop-loading");
 		expect(loads).toEqual(["https://example.com/"]);
-		// Its first load is under way: in no list, told to no one (measured:
-		// a debugger attached now crashes the guest).
-		made[0]!.emit("did-stop-loading");
-		expect([impl.tabs(), heard]).toEqual([[], []]);
+		// The person waits for no server: the tab is there, in front, saying
+		// the address it loads while its element's empty page still stands.
+		const shown = await tab;
+		expect(impl.tabs()).toEqual([shown]);
+		expect(impl.activeTab()).toBe(shown);
+		expect(impl.shownPage(shown)).toEqual({
+			url: "https://example.com/",
+			title: "",
+		});
+		// No Agent's while its first page loads (measured: a debugger
+		// attached now crashes the guest).
+		expect([impl.handedOut(shown), heard, agent.tabs()]).toEqual([
+			false,
+			[],
+			[],
+		]);
 		made[0]!.emit("did-navigate");
-		expect(impl.tabs()).toHaveLength(1);
-		expect(heard).toEqual([1]);
+		expect([impl.handedOut(shown), heard]).toEqual([true, [1]]);
+		expect(agent.tabs()).toEqual([shown]);
+		finish();
+	});
+
+	it("waits, opened for an Agent, until its first page has loaded: by then it is the Agent's", async () => {
+		const { impl, made } = settling();
+		const agent = new AgentBrowser(impl, () => true, {
+			id: "a1",
+			label: "%1",
+		});
+		const tab = agent.openTab("https://example.com/");
+		await new Promise((done) => setTimeout(done, 10));
+		let finish = () => undefined as void;
+		made[0]!.loadURL = () =>
+			new Promise<void>((done) => {
+				finish = done;
+			});
+		made[0]!.isLoadingMainFrame = () => false;
+		made[0]!.emit("did-stop-loading");
 		let opened = false;
 		void tab.then(() => {
 			opened = true;
 		});
+		made[0]!.emit("did-navigate");
 		await new Promise((done) => setTimeout(done, 10));
-		// Opening still waits for the page to load, as it always has.
 		expect(opened).toBe(false);
 		finish();
-		await expect(tab).resolves.toMatchObject({ id: 1 });
+		const one = await tab;
+		expect(agent.tabs()).toEqual([one]);
+	});
+
+	it("is handed to Agents when its first page's load ends without committing (superseded, stopped): nothing failed", async () => {
+		const { impl, made } = settling();
+		const heard: number[] = [];
+		impl.onTabAdded((one) => heard.push(one.id));
+		const tab = impl.openTab("https://example.com/");
+		await new Promise((done) => setTimeout(done, 10));
+		made[0]!.loadURL = () =>
+			Promise.reject(
+				Object.assign(new Error("ERR_ABORTED (-3)"), {
+					errno: -3,
+					code: "ERR_ABORTED",
+				}),
+			);
+		made[0]!.isLoadingMainFrame = () => false;
+		made[0]!.emit("did-stop-loading");
+		const one = await tab;
+		expect([impl.handedOut(one), heard, one.problem]).toEqual([
+			true,
+			[1],
+			undefined,
+		]);
 	});
 
 	it("is a tab with its first page's failure as its problem when that page fails before it commits", async () => {
 		const { impl, made } = settling();
 		const tab = impl.openTab("https://nowhere.invalid/");
 		await new Promise((done) => setTimeout(done, 10));
-		made[0]!.loadURL = () =>
-			Promise.reject(
+		const guest = made[0]!;
+		// As Chromium does: the page says it failed, then the load's promise.
+		guest.loadURL = (url: string) => {
+			guest.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", url, true);
+			return Promise.reject(
 				Object.assign(new Error("ERR_NAME_NOT_RESOLVED (-105)"), {
 					errno: -105,
 					code: "ERR_NAME_NOT_RESOLVED",
 				}),
 			);
-		made[0]!.isLoadingMainFrame = () => false;
-		made[0]!.emit("did-stop-loading");
+		};
+		guest.isLoadingMainFrame = () => false;
+		guest.emit("did-stop-loading");
 		const one = await tab;
 		expect(one.problem).toEqual({
 			kind: "failed",
@@ -553,7 +621,7 @@ describe("a tab's first page", () => {
 			});
 		link.isLoadingMainFrame = () => false;
 		link.emit("did-stop-loading");
-		// The site sends it to the app: not followed by the page, held.
+		// The site sends it to the app: not followed by the page, and asked.
 		let prevented = false;
 		link.emit(
 			"will-redirect",
@@ -564,7 +632,7 @@ describe("a tab's first page", () => {
 			},
 			"slack://channel?id=C1",
 		);
-		expect([prevented, handed]).toEqual([true, []]);
+		expect([prevented, handed]).toEqual([true, ["slack://channel?id=C1"]]);
 		abort(
 			Object.assign(new Error("ERR_ABORTED (-3)"), {
 				errno: -3,

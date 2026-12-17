@@ -6,7 +6,12 @@
 
 import { describe, expect, it } from "vitest";
 
-import { hostOn, type HostOnLink, type ReplaceHost } from "./conversation.js";
+import {
+	FRESH_HOST_WHY,
+	hostOn,
+	type HostOnLink,
+	type ReplaceHost,
+} from "./conversation.js";
 import { HostLinkFailure, type RestartedCli } from "./hostLink.js";
 
 const NOT_IN_PLACE =
@@ -121,5 +126,34 @@ describe("hostOn", () => {
 			code: "host_gone",
 		});
 		expect(calls).toEqual([]);
+	});
+	it("starts another profile's CLI in a host of its own, never in place where the old profile's environment stays (statiolake/project-items#331)", async () => {
+		const asked: RestartedCli[] = [];
+		const { calls, replace } = replacing();
+		// The CLI after a switch of profile: its account's variables, which
+		// the running host was not started with.
+		const switched = (session: readonly string[]): RestartedCli => ({
+			file: "claude",
+			args: ["--print", ...session],
+			env: { CLAUDE_CONFIG_DIR: "/other-account" },
+			freshHost: true,
+		});
+		const host = hostOn(
+			linkThat((cli) => {
+				asked.push(cli);
+				return Promise.resolve();
+			}),
+			switched,
+			replace,
+		);
+		await host.restart(["--resume", "s1"], ["mark"]);
+		expect(asked).toEqual([]);
+		expect(calls).toEqual([
+			{
+				cli: switched(["--resume", "s1"]),
+				mark: ["mark"],
+				why: FRESH_HOST_WHY,
+			},
+		]);
 	});
 });

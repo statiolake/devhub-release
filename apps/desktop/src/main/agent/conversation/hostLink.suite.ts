@@ -339,9 +339,9 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const rest = await readAll(lines);
 			expect(rest.map((each) => each.line)).toEqual(['{"mark":"here"}']);
 			const ending = await link.ending();
-			expect(ending.stderrTail).toContain("DevHub could not read K from");
+			expect(ending.stderrTail).toContain("から K を読めなかったため");
 			expect(ending.stderrTail).toContain(
-				"it is not a 0600 file of this login's own, so it did not start the command",
+				"(このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした",
 			);
 		}, 20_000);
 
@@ -466,7 +466,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				readAll(link.lines(first[0]!.offset - 1, new CancellationToken())),
 			);
 			expect(failure.code).toBe("journal_truncated");
-			expect(failure.message).toContain("does not end a line");
+			expect(failure.message).toContain("で行を終えていません");
 		}, 20_000);
 
 		it("starts the CLI again as the whole argv it is given, the mark in the journal between the two", async () => {
@@ -752,6 +752,50 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(again?.line).toBe('{"mark":"in place"}');
 		}, 30_000);
 
+		it("keeps the environment it was started with on a restart in place, and a host started in its place runs the next CLI under another (statiolake/project-items#331)", async () => {
+			const directory = stateDirectory();
+			const seen = join(directory, "profile.seen");
+			// A CLI that writes down the profile its environment is, then is
+			// the fake agent.
+			const cli = {
+				file: "/bin/sh",
+				args: [
+					"-c",
+					`printf '%s' "$DEVHUB_TEST_PROFILE" >"$1"; exec /bin/sh "$0"`,
+					FAKE_AGENT,
+					seen,
+				],
+			};
+			const started = (env: Record<string, string>) => {
+				const command = hostSessionCommand(directory, { ...cli, env });
+				return spawnHostGroup(command.file, command.args, {
+					env: { ...process.env, ...command.env },
+				});
+			};
+			const host = started({ DEVHUB_TEST_PROFILE: "old" });
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (got) => got.length === 1);
+			expect(readFileSync(seen, "utf8")).toBe("old");
+			// In place, the new profile's variables do not reach the CLI.
+			await link.restart({ ...cli, env: { DEVHUB_TEST_PROFILE: "new" } }, [
+				'{"mark":"in place"}',
+			]);
+			await readUntil(lines, (got) => got.length === 2);
+			expect(readFileSync(seen, "utf8")).toBe("old");
+			// A host started in the place of this running one does.
+			expect(await link.beginReplacement(['{"mark":"in its place"}'])).toBe(
+				"identified",
+			);
+			const oldCli = identifyFromFile(join(directory, "cli"));
+			hangUp(host);
+			started({ DEVHUB_TEST_PROFILE: "new" });
+			const [mark] = await readUntil(lines, (got) => got.length === 2);
+			expect(mark?.line).toBe('{"mark":"in its place"}');
+			expect(readFileSync(seen, "utf8")).toBe("new");
+			expect(await stopsRunning(oldCli, 5_000)).toBe(true);
+		}, 30_000);
+
 		it("stops a CLI that outlived the hang-up before the host in its place starts another", async () => {
 			const directory = stateDirectory();
 			// A CLI no hang-up or SIGTERM ends: only what was read of it
@@ -930,7 +974,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			// Far more than any pipe holds, so the write has to wait for a reader.
 			const failure = await failureOf(link.write("x".repeat(1024 * 1024), 0));
 			expect(failure.code).toBe("write_failed");
-			expect(failure.message).toContain("did not take a line");
+			expect(failure.message).toContain("行を受け取りませんでした");
 		}, 20_000);
 
 		it("fails visibly when the journal is truncated under it", async () => {
@@ -1066,7 +1110,9 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				new HostLink(make(), directory, TEST_POLL).sentLog(),
 			);
 			expect(failure.code).toBe("unreadable");
-			expect(failure.message).toContain("line 2 of the input log");
+			expect(failure.message).toContain(
+				"入力ログの 2 行目にジャーナルの位置がありません",
+			);
 		}, 20_000);
 
 		it("refuses an offset that is not one", () => {

@@ -17,7 +17,7 @@
  * word that cannot be read as another flag.
  */
 
-import { argumentValue } from "./cliDefaults.js";
+import { argumentValue, namedOnCommandLine } from "./cliDefaults.js";
 
 /**
  * The model a start runs on over its profile's own, and whether the start
@@ -40,7 +40,7 @@ const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,127}$/u;
 export function modelProblem(name: string): string | undefined {
   return MODEL_NAME.test(name)
     ? undefined
-    : `--model takes a model name: ${MODEL_ALIASES.join(", ")}, or a full model id such as claude-sonnet-4-5 (one word, at most 128 characters), not ${JSON.stringify(name)}`;
+    : `--model にはモデル名を渡してください: ${MODEL_ALIASES.join("、")}、または claude-sonnet-4-5 のような完全なモデル id (1 語、128 文字まで)。${JSON.stringify(name)} は使えません`;
 }
 
 /**
@@ -54,7 +54,7 @@ export function modelKindProblem(
   profile: string,
 ): string | undefined {
   if (kind === "claude") return undefined;
-  return `--model is for Claude profiles: '${profile}' runs ${kind}, whose model DevHub does not choose (set it in the profile's own arguments, or leave --model out)`;
+  return `--model は Claude のプロファイル用です。'${profile}' は ${kind} を動かし、そのモデルは DevHub が選びません (プロファイル自身の引数で設定するか、--model を外してください)`;
 }
 
 /** The model `args` start Claude on (the last `--model`), if they name one. */
@@ -98,4 +98,24 @@ export function modelOverride(
   return profileArgs !== undefined && modelOf(profileArgs) === model
     ? undefined
     : model;
+}
+
+/**
+ * The model a session goes on on once its Agent is switched to a `kind`
+ * profile with `args` (`agent restart --profile`, a resume under another
+ * profile): the profile's own `--model`, else `defaultModel`
+ * (`[agents.claude]`'s). Named on the command line because a resumed
+ * Claude session keeps its transcript's model unless `--model` names one;
+ * never the model the session ran on, which session-meta keeps (DevHub's
+ * default included, as an override of a profile that names none) and
+ * which would otherwise replace the new profile's own. Undefined for
+ * another CLI: DevHub names no model over its profile's.
+ */
+export function switchedModel(
+  kind: string,
+  args: readonly string[],
+  defaultModel: string,
+): string | undefined {
+  if (kind !== "claude") return undefined;
+  return namedOnCommandLine("claude", args, "model") ?? defaultModel;
 }

@@ -14,19 +14,16 @@ import type { Key, Pos } from "../../core/types";
 import type { monaco } from "../../monaco/load";
 import {
   currentWindowIfAny,
-  andThen,
   bufferName,
   bufferOf,
-  currentWindowId,
   failed,
-  ok,
   type BufferNumber,
   type Session,
   type Step,
+  windowsShowing,
   type WindowId,
 } from "../../session/model";
-import { openPath } from "../../session/open";
-import { goToWindow } from "../../session/windows";
+import { openOutside, type OutsideOpener } from "../openOutside";
 import { previewOf, previewWindow, togglePreview } from "../../session/preview";
 import type { Mounted } from "../controller";
 import {
@@ -37,7 +34,7 @@ import {
 } from "../floatParts";
 
 /** What the preview needs of the page's controller. */
-export interface PreviewController {
+export interface PreviewController extends OutsideOpener {
   readonly session: Session;
   modelOf(buffer: BufferNumber): monaco.editor.ITextModel | undefined;
   mountedWindows(): ReadonlyMap<WindowId, Mounted>;
@@ -107,20 +104,21 @@ export class MarkdownPreview {
 
   /**
    * A file a link in a preview names (relative to its file's folder, found
-   * on the machine), opened in the Editor window the preview is bound to,
-   * which takes the keys (the pair's own ordinary open); that window gone,
-   * in the current one.
+   * on the machine): in the Editor window last used (`openOutside`), which
+   * switches its buffer and takes the keys; the preview itself is never
+   * replaced (it draws what its bound window shows when that is Markdown,
+   * else what it drew last: `source`). With no Editor window in the
+   * tab, the window that shows the file, else a new one right of the
+   * preview.
    */
   open(preview: BufferNumber, path: string, at: Pos | undefined): void {
-    const s = this.controller.session;
-    const bound = previewOf(s, preview);
-    const window =
-      bound !== undefined && s.windows.has(bound) ? bound : currentWindowId(s);
+    const own = windowsShowing(this.controller.session, preview)[0];
     this.controller.runStep(
-      andThen(
-        openPath(s, { path, window, ...(at === undefined ? {} : { at }) }),
-        (t) => (t.windows.has(window) ? goToWindow(t, window) : ok(t)),
-      ),
+      openOutside(this.controller, {
+        path,
+        ...(own === undefined ? {} : { beside: own }),
+        ...(at === undefined ? {} : { at }),
+      }),
     );
   }
 

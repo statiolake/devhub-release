@@ -342,7 +342,7 @@ describe("an agent declared by its ACP command alone", () => {
 		});
 		const detail =
 			broken.state.phase === "broken" ? broken.state.failure.detail : "";
-		expect(detail).toContain("Fake ACP Agent 0.0.1 is not signed in");
+		expect(detail).toContain("Fake ACP Agent 0.0.1 はサインインしていません");
 		expect(detail).toContain(
 			"`fake-login` (Fake login: Run `fake-acp-agent --login` in a terminal)",
 		);

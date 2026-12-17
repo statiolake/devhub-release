@@ -134,14 +134,14 @@ export function opencodeRewindMark(from: EntryId, fresh: boolean): string {
 const RESUME_COMMAND: SlashCommand = {
 	trigger: "/",
 	name: "resume",
-	description: "Go on with an earlier session in this Workspace",
+	description: "このワークスペースの以前のセッションを続ける",
 	argumentHint: undefined,
 	route: "resume",
 };
 const RESTART_COMMAND: SlashCommand = {
 	trigger: "/",
 	name: "restart",
-	description: "Restart the session: start the CLI again",
+	description: "セッションを再起動する: CLI を始め直す",
 	argumentHint: undefined,
 	route: "restart",
 };
@@ -151,11 +151,11 @@ const ACP_AUTH_REQUIRED = -32000;
 
 /** How to sign Cursor in, in its documented command. */
 const CURSOR_SIGN_IN =
-	"Sign in with `cursor-agent login` in a terminal on this Agent's machine (or set CURSOR_API_KEY), then restart the session.";
+	"このエージェントのマシンのターミナルで `cursor-agent login` を実行してサインインし (または CURSOR_API_KEY を設定し)、セッションを再起動してください。";
 
 /** How to sign OpenCode in, in its documented command. */
 const OPENCODE_SIGN_IN =
-	"Sign in with `opencode auth login` in a terminal on this Agent's machine (for OpenCode Go, choose OpenCode Go and paste its API key), then restart the session.";
+	"このエージェントのマシンのターミナルで `opencode auth login` を実行してサインインし (OpenCode Go なら OpenCode Go を選んで API キーを貼り付け)、セッションを再起動してください。";
 
 type JsonObject = { readonly [key: string]: JsonValue };
 
@@ -850,16 +850,16 @@ export class AcpAdapter implements ProtocolAdapter {
 			case "acp": {
 				const offered =
 					this.authMethods.length === 0
-						? "It advertised no sign-in method in `initialize`."
-						: `It advertised these sign-in methods: ${this.authMethods
+						? "`initialize` でサインイン方法を示していません。"
+						: `示しているサインイン方法: ${this.authMethods
 								.map(
 									(method) =>
 										`\`${method.id}\` (${[method.name, method.description]
 											.filter((part) => part !== undefined && part !== "")
 											.join(": ")})`,
 								)
-								.join(", ")}.`;
-				return `${offered} Sign it in as its own documentation says, in a terminal on this Agent's machine, then restart the session.`;
+								.join(", ")}。`;
+				return `${offered}このエージェントのマシンのターミナルで、そのエージェントの説明書どおりにサインインし、セッションを再起動してください。`;
 			}
 		}
 	}
@@ -1308,8 +1308,8 @@ export class AcpAdapter implements ProtocolAdapter {
 					failure: {
 						code: auth ? "not_signed_in" : "refused",
 						detail: auth
-							? `${this.name} is not signed in: ${words}. ${this.signIn}`
-							: `${this.name} refused \`${method}\`: ${words}`,
+							? `${this.name} はサインインしていません: ${sentence(words)}。${this.signIn}`
+							: `${this.name} が \`${method}\` を拒否しました: ${words}`,
 					},
 				});
 				return;
@@ -1332,7 +1332,7 @@ export class AcpAdapter implements ProtocolAdapter {
 						phase: "broken",
 						failure: {
 							code: "not_signed_in",
-							detail: `${this.name} is not signed in: ${words}. ${this.signIn}`,
+							detail: `${this.name} はサインインしていません: ${sentence(words)}。${this.signIn}`,
 						},
 					});
 				}
@@ -1395,11 +1395,11 @@ export class AcpAdapter implements ProtocolAdapter {
 				detail:
 					detail ??
 					(stopReason === "max_tokens"
-						? "The model reached its output limit."
+						? "モデルが出力の上限に達しました。"
 						: stopReason === "max_turn_requests"
-							? "The turn reached its limit of model requests."
+							? "ターンがモデルへのリクエストの上限に達しました。"
 							: stopReason === "refusal"
-								? "The model refused."
+								? "モデルが応答を拒否しました。"
 								: undefined),
 				usage: turnUsage,
 				durationMs:
@@ -2069,4 +2069,9 @@ function toolChange(
 		];
 	});
 	return diffs.length === 0 ? undefined : diffs;
+}
+
+/** An agent's words as a clause: a closing full stop of its own dropped, before DevHub's 「。」. */
+function sentence(words: string): string {
+	return words.trimEnd().replace(/[.。]$/u, "");
 }

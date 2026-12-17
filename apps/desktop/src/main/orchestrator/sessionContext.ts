@@ -1,10 +1,11 @@
 /**
  * What a session DevHub started is for: its role and its subject. One
- * module, because three things read it the same way — the environment a
- * session is started with (`DEVHUB_CONTEXT`), the defaults a `devhub
- * --tell` from it gets (`withContextDefaults`), and the rule table of what
- * each role may do (`ROLE_RULES`, `judge`) — and the records of what a call
- * did carry it (`contextWords`, the one reader).
+ * module, because two things read it the same way — the environment a
+ * session is started with (`DEVHUB_CONTEXT`) and the rule table of what
+ * each role's acts lead to (`ROLE_RULES`, `judge`) — and the records of
+ * what a call did carry it (`contextWords`, the one reader). It never
+ * fills an argument a call left out: the CLI is strict, every argument
+ * given (docs/devhub-cli.md).
  *
  * `DEVHUB_CONTEXT` is space-separated `key=value` words:
  *
@@ -22,7 +23,11 @@
  */
 
 import type { TellCommand } from "../cli/tell/command.js";
-import { verbsOfClass } from "../../model/ruleCards.js";
+import {
+	VERB_CARDS,
+	verbsOfClass,
+	type CardedVerb,
+} from "../../model/ruleCards.js";
 import {
 	isQuestion,
 	isScreening,
@@ -187,29 +192,36 @@ export function contextWords(
 // --- the rule table --------------------------------------------------------
 
 /**
- * What each role may do, in one place (summarised in docs/orchestrator.md
- * and in each role's charter section):
+ * What each role's acts lead to, in one place (summarised in
+ * docs/orchestrator.md and in each role's charter section). **No state of
+ * the plan refuses an act** (the owner: an agent is never left stuck by a
+ * rule): what is outside a role's lane runs, and the leader is told; only
+ * what is the master's alone is refused.
  *
- * - worker: anything about its own task (link, escalation new / reraise,
- *   its own draft's words by escalation edit, task done, its own
- *   sub-agents); nothing about another task, no plan upkeep, no screening
- *   or withdrawing escalations, no orchestrator controls.
- * - gate-check: read; say a gate met or still waiting (pass / wait).
- *   Nothing else: whether a gate is right is the plan review's.
- * - leader turn: anything. Its subject is a focus (the default for what is left
- *   out, and what it must see handled), not a limit; an act on another
- *   subject is recorded as "also acted on". While it screens an escalation
- *   (`screening`), never an agent's conversation (`TRANSCRIPT_VERBS`): it
- *   judges the report from what it says.
+ * - worker: its own task's work. Plan upkeep, another task, a leader's
+ *   verb (`task workflow enter`, `agent forward`, …): run, recorded as
+ *   also acted on, and the leader told (`route: "tell"`). Dropping or
+ *   cleaning up a task (`task drop`, `task cleanup`), which discards its
+ *   agents and worktrees: not run — a request to the leader
+ *   (`route: "request"`). Screening an escalation (its own past the
+ *   screener) and the master's own verbs (`orchestrator …`, `workspace
+ *   manage`, `agent manage`): refused.
+ * - gate-check: says whether each gate is met (task gate pass / wait);
+ *   anything else runs, recorded as also acted on.
+ * - leader turn: anything. Its subject is a focus (what it must see
+ *   handled), not a limit; an act on another subject is recorded as "also
+ *   acted on". While it screens an escalation (`screening`), never an
+ *   agent's conversation (`TRANSCRIPT_VERBS`): it judges the report from
+ *   what it says.
  * - router: anything; recorded.
  */
 export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 	worker:
-		"its own task only: link, escalation new / reraise, escalation edit (its own draft), task done, its own agents; no other task, no task edit / workflow enter (the leader's), no plan order, no escalation withdraw/screen, no orchestrator controls",
+		"its own task's work; plan upkeep, another task's acts and a leader's verbs run and the leader is told; task drop / task cleanup become a request to the leader; escalation screen and the master's own verbs (orchestrator, workspace manage, agent manage) are refused",
 	"gate-check":
-		"whether each gate is met (task gate pass / wait); otherwise read-only — whether a gate is right is the plan review's",
+		"whether each gate is met (task gate pass / wait); anything else runs, recorded as also acted on",
 	handler:
-		"anything; its subject is the default and a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on); while it screens an escalation, never an agent's conversation",
+		"anything; its subject is a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on); while it screens an escalation, never an agent's conversation",
 	router:
 		"anything; every act recorded. Like every leader session (a fork too), it drops a task without the master's OK (task drop), for housekeeping that changes no work",
 };
@@ -226,11 +238,35 @@ const READ_ONLY: ReadonlySet<string> = verbsOfClass("read", "transcript");
  */
 export const TRANSCRIPT_VERBS: ReadonlySet<string> = verbsOfClass("transcript");
 
-/** Verbs that are the orchestrator's upkeep, never a member's. */
+/** Verbs that are the orchestrator's upkeep: a member's runs, and the leader is told. */
 const UPKEEP: ReadonlySet<string> = verbsOfClass("upkeep", "gate");
 
-/** The gate verbs a gate-check handler may use on its own gate. */
+/** The gate verbs a gate-check handler is started for. */
 const GATE_VERBS: ReadonlySet<string> = verbsOfClass("gate");
+
+/** A leader's own verbs, of class `act`: a member's runs, and the leader is told. */
+const LEADER_ACTS: ReadonlySet<string> = new Set([
+	"agent-forward",
+	"task-workflow-enter",
+]);
+
+/** What a member asks of the leader instead of running it: it discards work. */
+const MEMBER_REQUESTS: ReadonlySet<string> = new Set([
+	"task-drop",
+	"task-cleanup",
+]);
+
+/** Whether `verb` is the master's alone (its card for the person only) and changes something. */
+export function mastersOwn(verb: string): boolean {
+	if (!Object.hasOwn(VERB_CARDS, verb)) return false;
+	const card = VERB_CARDS[verb as CardedVerb];
+	return (
+		card.for.length === 1 &&
+		card.for[0] === "person" &&
+		card.class !== "read" &&
+		card.class !== "transcript"
+	);
+}
 
 export function isReadOnly(command: TellCommand): boolean {
 	return READ_ONLY.has(command.verb);
@@ -271,10 +307,21 @@ export function commandSubjects(command: TellCommand): {
 }
 
 export interface Judgement {
-	/** Set: the role may not do this; the words say why. */
+	/** Set: refused; the words say why and what to do instead. */
 	readonly refusal?: string;
 	/** Allowed, and about another subject as well as the caller's own. */
 	readonly also: boolean;
+	/**
+	 * A member's act outside its own lane: `tell` — it runs, and the leader
+	 * is told; `request` — it is not run, and the leader is asked to
+	 * (`MEMBER_REQUESTS`).
+	 */
+	readonly route?: "tell" | "request";
+}
+
+/** The line every refusal of the rule table ends with: the way to say it is wrong. */
+export function troubleLine(task: number | undefined): string {
+	return `断られたのがおかしいと思うなら devhub --tell trouble new "<題>" --body - --task ${task === undefined ? "<タスク>" : String(task)} で困りごととして知らせてください。`;
 }
 
 /** What the rule table says of `command` from a session of `context`. */
@@ -293,7 +340,7 @@ export function judge(
 		const own = (context.screening ?? []).map(String);
 		return {
 			also: false,
-			refusal: `a leader turn screening !${own.join(", !")} (${contextWords(context)}) does not read an agent's conversation (${command.verb}): judge the report from what it says, its attachments and links, the task's Issue and pull requests and the decision log. What the report lacks is for its member to add: escalation screen ${own.join(",")} send-back --reason "<what is missing>".`,
+			refusal: `代理判断中のリーダーの番 (!${own.join(", !")}) は会話を読みません (${command.verb})。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen ${own.join(",")} answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。${troubleLine(context.task)}`,
 		};
 	}
 	if (isReadOnly(command)) return { also: false };
@@ -309,95 +356,35 @@ export function judge(
 		otherTasks.length > 0 ||
 		otherEscalations.length > 0 ||
 		otherGates.length > 0;
-	const who = contextWords(context);
 	switch (context.role) {
 		case "router":
 			return { also: false };
 		case "handler":
+		case "gate-check":
 			return { also };
-		case "gate-check": {
-			// Met or not, of any gate the check names; nothing else. Whether a
-			// gate is still right (project-items#49) is the plan review's.
-			if (
-				command.verb === "task-gate-pass" ||
-				command.verb === "task-gate-wait"
-			)
-				return { also };
-			return {
-				also,
-				refusal: `the gate checker (${who}) only says whether a gate is met (task gate pass / wait); ${command.verb} is not that. ${ROLE_RULES["gate-check"]}.`,
-			};
-		}
 		case "worker": {
-			if (UPKEEP.has(command.verb))
+			// The master's own controls and DevHub's records of them.
+			if (mastersOwn(command.verb))
 				return {
 					also,
-					refusal: `a member (${who}) does not do the orchestrator's upkeep: ${command.verb} is the orchestrator's. Ask it (escalation new, or say so in your reply).`,
+					refusal: `${VERB_CARDS[command.verb as CardedVerb].spelled} はマスターの操作なので、メンバーからは実行しません。必要なら escalation new --task ${String(context.task ?? "<タスク>")} でマスターに頼んでください。${troubleLine(context.task)}`,
 				};
-			if (otherTasks.length > 0)
+			// Its own escalation past the screener: the double check stays.
+			if (command.verb === "escalation-screen")
 				return {
 					also,
-					refusal: `a member (${who}) acts on its own task only: %${String(otherTasks[0])} is another task's. Leave --task out to mean your own.`,
+					refusal: `escalation screen はリーダーの代理判断の番が使います。メンバーは escalation new で上げ、答えを待たずに進められる作業を続けてください。${troubleLine(context.task)}`,
 				};
+			if (MEMBER_REQUESTS.has(command.verb)) return { also, route: "request" };
+			if (
+				UPKEEP.has(command.verb) ||
+				LEADER_ACTS.has(command.verb) ||
+				otherTasks.length > 0
+			)
+				return { also, route: "tell" };
 			return { also: false };
 		}
 	}
-}
-
-// --- defaults --------------------------------------------------------------
-
-/** Words (`devhub --tell …`) that take `--task`, by their first two words. */
-const TAKES_TASK = new Set(["agent new", "escalation new"]);
-
-/** Whether `words[at]` is a positional (not a flag), i.e. given. */
-function given(words: readonly string[], at: number): boolean {
-	const word = words[at];
-	return word !== undefined && !word.startsWith("--");
-}
-
-/**
- * `argv` with what the context names put where it was left out: `--task`
- * (its task), the escalation id of `escalation withdraw|edit`, the gate id
- * of `task gate pass|wait|edit`, and a
- * member's own id as `escalation new --agent`. An argument given is kept:
- * a different `--task` acts on that task as well, judged by `judge`.
- */
-export function withContextDefaults(
-	argv: readonly string[],
-	context: SessionContext | undefined,
-	self: string | undefined,
-): readonly string[] {
-	if (context === undefined) return argv;
-	const out = [...argv];
-	const head = `${out[0] ?? ""} ${out[1] ?? ""}`;
-	if (
-		TAKES_TASK.has(head) &&
-		context.task !== undefined &&
-		!out.includes("--task")
-	)
-		out.push("--task", String(context.task));
-	if (
-		head === "escalation new" &&
-		context.role === "worker" &&
-		self !== undefined &&
-		!out.includes("--agent")
-	)
-		out.push("--agent", self);
-	if (
-		(head === "escalation withdraw" || head === "escalation edit") &&
-		context.escalation !== undefined &&
-		!given(out, 2)
-	)
-		out.splice(2, 0, String(context.escalation));
-	if (
-		out[0] === "task" &&
-		out[1] === "gate" &&
-		["pass", "wait", "edit"].includes(out[2] ?? "") &&
-		context.gate !== undefined &&
-		!given(out, 3)
-	)
-		out.splice(3, 0, String(context.gate));
-	return out;
 }
 
 // --- a delivery's context ----------------------------------------------------

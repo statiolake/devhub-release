@@ -337,7 +337,7 @@ try {
   for (let round = 0; round < ROUNDS; round += 1) {
     // A split, and a character typed after it as a person would.
     await page.evaluate("window.__paneLatency.keys.length = 0");
-    const split = await press("v", async (down) => {
+    const split = await press("shift+v", async (down) => {
       await sleep(Math.max(0, TYPED_AFTER_MS - (now() - down)));
       xdotool("key", "a");
     });
@@ -380,7 +380,7 @@ try {
     await sleep(600);
     took.unzoom.push((await press("z")).ms);
     await sleep(600);
-    took.tab.push((await press("c")).ms);
+    took.tab.push((await press("shift+c")).ms);
     await sleep(900);
     took.closeTab.push((await press("x")).ms);
     await sleep(800);
@@ -432,7 +432,16 @@ try {
     const before = await page.evaluate(
       "window.__paneLatency.frames.at(-1).pages",
     );
-    xdotool("key", "--delay", "0", "super+q", "v", "super+q", "v", "x");
+    xdotool(
+      "key",
+      "--delay",
+      "0",
+      "super+q",
+      "shift+v",
+      "super+q",
+      "shift+v",
+      "x",
+    );
     await sleep(1500);
     const state = await page.evaluate(`(() => {
       const m = window.__paneLatency;

@@ -278,7 +278,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 		expect(all.seen).toHaveLength(1);
 		expect(all.seen[0]!.marks).toBe(`${ISSUE_KEY} closed,${PR_KEY} merged`);
 		expect(all.seen[0]!.text).toBe(
-			`タスクのカードがすべて閉じましたが、タスクは開いたままです: Issue ${URL} (クローズ済み)、PR ${PR} (マージ済み)`,
+			`タスクのカードがすべて閉じました (Issue ${URL} (クローズ済み)、PR ${PR} (マージ済み))。残作業は自分で判断して進め、なければ task done で完了を報告してください。`,
 		);
 		// The Issue open (the pull request's merge is `pr_closed`'s to say),
 		// or the pull request open (`pr_under_closed_issue`'s): not this.
@@ -415,7 +415,7 @@ describe("a task's observations: what its member must hear (its rows to the memb
 					issue({
 						comments: {
 							count: 4,
-							last: { author: "carol", excerpt: "質問です", devhub, mine },
+							last: { author: "carol", devhub, mine },
 						},
 					}),
 				],
@@ -434,6 +434,154 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		expect(commented(true)[0]!.quiet).toBe(true);
 		// The viewer's own: whoever typed it, the same author — said to nobody.
 		expect(commented(false, true)[0]!.quiet).toBe(true);
+	});
+});
+
+describe("GitHub on a task's cards goes to its member, with what to do next (statiolake/project-items#294)", () => {
+	const texts = (input: InvariantInput, kind: string) =>
+		(readInvariant(input).observations.get(7)?.seen ?? [])
+			.filter((one) => one.kind === kind)
+			.map((one) => [one.marks, one.text]);
+
+	it("says a review's verdict on an open pull request, each its own event", () => {
+		expect(texts(withPull({ review: "approved" }), "review_approved")).toEqual([
+			[
+				PR,
+				`${PR} がレビューで承認されました。次の工程は自分で判断して進めてください。マージなどマスターの判断が要ることは、エスカレーションで頼んでください。`,
+			],
+		]);
+		expect(
+			texts(withPull({ review: "changes_requested" }), "changes_requested"),
+		).toEqual([
+			[
+				PR,
+				`${PR} にレビューで変更を求められました。各指摘が妥当かどうかを確認した上で対応し、各スレッドに返信してください。設計上いまのままのほうがよいときは、理由を説明してください。`,
+			],
+		]);
+		for (const review of ["review_required", "none"] as const)
+			expect(
+				observed(readInvariant(withPull({ review }))).filter(
+					([key]) =>
+						String(key).includes("review_approved") ||
+						String(key).includes("changes_requested"),
+				),
+			).toEqual([]);
+	});
+
+	it("says a pull request merged, whether or not its Issue is open, and one closed unmerged", () => {
+		expect(
+			texts(
+				withPull({ state: "merged" }, { cardUrls: [URL, PR] }),
+				"pr_closed",
+			),
+		).toEqual([
+			[
+				`${PR} merged`,
+				`${PR} がマージされました。残作業は自分で判断して進め、なければ task done で完了を報告してください。`,
+			],
+		]);
+		expect(texts(withPull({ state: "closed" }), "pr_closed")).toEqual([
+			[
+				`${PR} closed`,
+				`${PR} がマージされずに閉じられました。理由を確かめ、続けるかをエスカレーションで質問してください。`,
+			],
+		]);
+	});
+
+	it("says each Issue of the task closed, by why it was closed", () => {
+		const closed = (over: Partial<ItemFacts>): InvariantInput => ({
+			items: [issue({ state: "closed", comments: { count: 0 }, ...over })],
+			agents: [agent({ status: "idle" })],
+			tasks: [task()],
+		});
+		expect(texts(closed({ stateReason: "completed" }), "issue_closed")).toEqual(
+			[
+				[
+					URL,
+					`${URL} が閉じられました。残作業は自分で判断して進め、なければ task done で完了を報告してください。`,
+				],
+			],
+		);
+		expect(
+			texts(closed({ stateReason: "not_planned" }), "issue_closed"),
+		).toEqual([
+			[
+				URL,
+				`${URL} が閉じられました (理由: 対応しない)。理由を確かめ、続けるかをエスカレーションで質問してください。`,
+			],
+		]);
+		expect(
+			texts(closed({ stateReason: "duplicate" }), "issue_closed")[0]![1],
+		).toContain("(理由: 重複)");
+		// Open: nothing.
+		expect(
+			texts(
+				{
+					items: [issue({ comments: { count: 0 } })],
+					agents: [agent({ status: "idle" })],
+					tasks: [task()],
+				},
+				"issue_closed",
+			),
+		).toEqual([]);
+	});
+
+	it("marks the viewer's own comment quiet, never as the master's words", () => {
+		const seen = readInvariant({
+			items: [
+				issue({
+					comments: {
+						count: 2,
+						last: {
+							url: `${URL}#issuecomment-2`,
+							author: "me",
+							devhub: false,
+							mine: true,
+						},
+					},
+				}),
+			],
+			agents: [agent({ status: "idle" })],
+			tasks: [task()],
+		}).observations.get(7)!.seen;
+		expect(seen.filter((one) => one.kind === "comment")).toEqual([
+			expect.objectContaining({
+				quiet: true,
+				text: `${URL}#issuecomment-2 に me のコメントがあります。読んで、妥当かどうかを確認した上で対応してください。設計上いまのままのほうがよいときは、理由を説明してください。`,
+			}),
+		]);
+		expect(seen.find((one) => one.kind === "comment")).not.toHaveProperty(
+			"fromMaster",
+		);
+	});
+
+	it("keeps a review's verdict unread while the pull request's details are not read", () => {
+		const { review: _r, ...known } = {
+			number: 9,
+			url: PR,
+			state: "open" as const,
+			review: "approved" as const,
+		};
+		const notRead = readInvariant({
+			items: [
+				issue({ comments: { count: 0 }, asked: null }),
+				{
+					item: { repo: "acme/app", number: 9, title: "fix", url: PR },
+					kind: "pr",
+					state: "open",
+					assignedToMe: true,
+					projects: [],
+					pull: known,
+					comments: { count: 0 },
+					asked: null,
+					conflict: false,
+				},
+			],
+			agents: [],
+			tasks: [task({ cardUrls: [URL, PR] })],
+		}).observations.get(7)!.notRead;
+		for (const kind of ["review_approved", "changes_requested"] as const)
+			expect(notRead({ subject: "task 7", kind, marks: PR }), kind).toBe(true);
 	});
 });
 

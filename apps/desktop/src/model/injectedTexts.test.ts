@@ -13,10 +13,18 @@ afterEach(() => applyInjectedTexts({}));
 describe("DevHub's injected texts", () => {
   it("fills each default's placeholders, and takes the person's text by name", () => {
     expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
-      /^!3「t」を差し戻します。.*: w$/u,
+      /^!3「t」はまだマスターに上げていません: w\n/u,
     );
     applyInjectedTexts({ leader_prefix: "リーダー: " });
     expect(injected("leader_prefix")).toBe("リーダー: ");
+  });
+
+  it("says a held card by its state's rules, never of a gate (statiolake/project-items#333)", () => {
+    const locked = injected("card_held_locked", { TASK: "7", STEP: "release" });
+    expect(locked).toContain("自分では戻さないでください");
+    expect(locked).toContain('--task 7 --step "release"');
+    for (const rule of [locked, injected("card_held_free", { TASK: "7" })])
+      expect(rule).not.toContain("ゲート");
   });
 
   it("uses in each default only the placeholders it declares", () => {
@@ -28,12 +36,14 @@ describe("DevHub's injected texts", () => {
   });
 
   it("refuses an unknown name or a placeholder the text does not take", () => {
-    expect(injectedTextProblem("nope", "x")).toMatch(/no injected text/u);
+    expect(injectedTextProblem("nope", "x")).toMatch(
+      /という差し込み文面はありません/u,
+    );
     expect(injectedTextProblem("sent_back", "{ID} {TASK}")).toMatch(
-      /\{TASK\} is not a placeholder of sent_back \(it takes \{ID\}, \{TITLE\}, \{WHY\}\)/u,
+      /\{TASK\} は sent_back のプレースホルダーではありません \(使えるのは \{ID\}, \{TITLE\}, \{WHY\}\)/u,
     );
     expect(injectedTextProblem("leader_prefix", "{X}")).toMatch(
-      /it takes none/u,
+      /プレースホルダーはありません/u,
     );
   });
 

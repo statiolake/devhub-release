@@ -39,7 +39,7 @@ import {
   type StatusItem,
 } from "../statusBar/registry";
 import { askingTask, questionWire, taskWire } from "./taskFixture";
-import { bugStopped } from "../components/StatusMark";
+import { troubleStopped } from "../components/StatusMark";
 import {
   itemIdentity,
   liveFirst,
@@ -338,7 +338,7 @@ function mount(
 }
 
 describe("the Orchestrator board", () => {
-  it("shows a task's open bug reports in its graph popover, with the master's buttons — alone, never beside an escalation on its task", () => {
+  it("shows a task's open troubles in its graph popover, with the master's buttons — alone, never beside an escalation on its task", () => {
     motion(true);
     const report = {
       blocking: true,
@@ -350,7 +350,7 @@ describe("the Orchestrator board", () => {
       ...BOARD,
       answer: [
         askingTask(1, {
-          bugReports: [
+          troubles: [
             {
               ...report,
               id: 1,
@@ -361,7 +361,7 @@ describe("the Orchestrator board", () => {
         taskWire({
           id: 7,
           state: "answer",
-          bugReports: [
+          troubles: [
             {
               ...report,
               id: 2,
@@ -372,7 +372,7 @@ describe("the Orchestrator board", () => {
       ],
     });
     // The bar counts the tasks stopped on a report, apart from the states.
-    expect(barItem("orchestrator.bug-stopped")).toMatchObject({
+    expect(barItem("orchestrator.trouble-stopped")).toMatchObject({
       count: 2,
       tone: "error",
       side: "left",
@@ -390,10 +390,10 @@ describe("the Orchestrator board", () => {
       const popover = document.querySelector<HTMLElement>(
         ".orchestrator-graph-popover",
       )!;
-      const bug = popover.querySelector<HTMLElement>(
-        `.orchestrator-bug[data-bug-id="${String(id)}"]`,
+      const trouble = popover.querySelector<HTMLElement>(
+        `.orchestrator-trouble[data-trouble-id="${String(id)}"]`,
       );
-      expect(bug).toHaveTextContent(title);
+      expect(trouble).toHaveTextContent(title);
       // Its buttons are its composer's quick replies, at the popover's foot.
       expect(
         within(
@@ -409,11 +409,11 @@ describe("the Orchestrator board", () => {
     }
   });
 
-  it("gives a bug report no words of its own: the master's words go by the task's bar, which carries its two buttons as quick replies — 「再試行」 and 「閉じる」, every report alike — the popover and the task page alike", async () => {
+  it("gives a trouble no words of its own: the master's words go by the task's bar, which carries its two buttons as quick replies — 「再試行」 and 「閉じる」, every report alike — the popover and the task page alike", async () => {
     motion(true);
-    const handleBugReport = vi.fn(() => Promise.resolve());
-    (window.devhub as { handleBugReport?: unknown }).handleBugReport =
-      handleBugReport;
+    const handleTrouble = vi.fn(() => Promise.resolve());
+    (window.devhub as { handleTrouble?: unknown }).handleTrouble =
+      handleTrouble;
     const base = {
       blocking: true,
       markdown: "本文",
@@ -426,7 +426,7 @@ describe("the Orchestrator board", () => {
           id: 7,
           title: "止まる",
           state: "answer",
-          bugReports: [
+          troubles: [
             {
               ...base,
               id: 2,
@@ -466,8 +466,8 @@ describe("the Orchestrator board", () => {
       popover.querySelector(".orchestrator-task-head .orchestrator-node-id"),
     ).toHaveTextContent(/^%7$/u);
     expect(
-      popover.querySelector(".orchestrator-report .orchestrator-card-id"),
-    ).toHaveTextContent("bug 2");
+      popover.querySelector(".orchestrator-report .orchestrator-report-kind"),
+    ).toHaveTextContent(/^困りごと 2$/u);
     const foot = popover.querySelector(".orchestrator-popover-foot")!;
     expect(options(foot)).toEqual(["再試行", "閉じる"]);
     expect(bars(popover)).toEqual(["%7 についての指示"]);
@@ -475,7 +475,7 @@ describe("the Orchestrator board", () => {
     fireEvent.click(
       within(foot as HTMLElement).getByRole("button", { name: "再試行" }),
     );
-    expect(handleBugReport).toHaveBeenCalledWith(2, "retry");
+    expect(handleTrouble).toHaveBeenCalledWith(2, "retry");
     await act(async () => {
       await Promise.resolve();
     });
@@ -487,7 +487,7 @@ describe("the Orchestrator board", () => {
     });
     const card = (id: number) =>
       document.querySelector<HTMLElement>(
-        `.orchestrator-reading .orchestrator-bug[data-bug-id="${String(id)}"]`,
+        `.orchestrator-reading .orchestrator-trouble[data-trouble-id="${String(id)}"]`,
       )!;
     expect({ rule: options(card(2)), agent: options(card(3)) }).toEqual({
       rule: ["再試行", "閉じる"],
@@ -506,11 +506,11 @@ describe("the Orchestrator board", () => {
     expect(page).not.toHaveTextContent("このタスクは進行中です");
   });
 
-  it("draws a bug report in an escalation's own format (one component, its kind an attribute), in the popover and on the task page, and closes it quietly by its special action; never beside an escalation on its task", async () => {
+  it("draws a trouble in an escalation's own format (one component, its kind an attribute), in the popover and on the task page, and closes it quietly by its special action; never beside an escalation on its task", async () => {
     motion(true);
-    const handleBugReport = vi.fn(() => Promise.resolve());
-    (window.devhub as { handleBugReport?: unknown }).handleBugReport =
-      handleBugReport;
+    const handleTrouble = vi.fn(() => Promise.resolve());
+    (window.devhub as { handleTrouble?: unknown }).handleTrouble =
+      handleTrouble;
     mount({
       ...BOARD,
       answer: [
@@ -524,7 +524,7 @@ describe("the Orchestrator board", () => {
           // A wire carrying both (never sent so): what stands is the
           // report alone (`whatStands`).
           escalations: [questionWire({ id: 2, taskId: 41 })],
-          bugReports: [
+          troubles: [
             {
               id: 4,
               blocking: true,
@@ -538,12 +538,12 @@ describe("the Orchestrator board", () => {
       ],
     });
     toGraph();
-    // The shape of a raised thing, as both kinds draw it: what sits where.
+    // The shape of a raised thing, as both kinds draw it: what sits where
+    // (its number aside: an escalation's !N chip, a trouble's in its label).
     const shape = (one: Element) =>
       [...one.querySelectorAll("*")]
         .filter(
           (each) =>
-            each.classList.contains("orchestrator-card-id") ||
             each.classList.contains("orchestrator-popover-title") ||
             each.classList.contains("orchestrator-popover-heading") ||
             each.classList.contains("orchestrator-popover-ask") ||
@@ -574,25 +574,27 @@ describe("the Orchestrator board", () => {
     const popover = document.querySelector<HTMLElement>(
       ".orchestrator-graph-popover",
     )!;
-    expect(reports(popover)).toEqual([{ kind: "bug", tag: "SECTION" }]);
-    const bug = popover.querySelector('.orchestrator-report[data-kind="bug"]')!;
-    expect(shape(bug)).toEqual(escalationShape);
+    expect(reports(popover)).toEqual([{ kind: "trouble", tag: "SECTION" }]);
+    const trouble = popover.querySelector(
+      '.orchestrator-report[data-kind="trouble"]',
+    )!;
+    expect(shape(trouble)).toEqual(escalationShape);
     // Its body is Markdown, drawn as an escalation's is.
     expect(
-      bug.querySelector(".orchestrator-entry-body strong"),
+      trouble.querySelector(".orchestrator-entry-body strong"),
     ).toHaveTextContent("太字");
-    // What marks it: its own number and its label.
-    expect(bug.querySelector(".orchestrator-card-id")).toHaveTextContent(
-      "bug 4",
-    );
-    expect(bug).toHaveTextContent("不具合報告");
+    // What marks it: its label with its own number, in the danger's colour.
+    expect(
+      trouble.querySelector(".orchestrator-report-kind"),
+    ).toHaveTextContent(/^困りごと 4$/u);
+    expect(trouble.querySelector(".orchestrator-card-id")).toBeNull();
     // 「閉じる」: one click, the report's special action, nothing typed.
     fireEvent.click(
       within(
         popover.querySelector<HTMLElement>(".orchestrator-popover-foot")!,
       ).getByRole("button", { name: "閉じる" }),
     );
-    expect(handleBugReport).toHaveBeenCalledWith(4, "close");
+    expect(handleTrouble).toHaveBeenCalledWith(4, "close");
     await act(async () => {
       await Promise.resolve();
     });
@@ -601,9 +603,9 @@ describe("the Orchestrator board", () => {
       moveTo!(41);
     });
     const page = document.querySelector<HTMLElement>(".orchestrator-reading")!;
-    expect(reports(page)).toEqual([{ kind: "bug", tag: "ARTICLE" }]);
-    const bugPage = shape(
-      page.querySelector('.orchestrator-report[data-kind="bug"]')!,
+    expect(reports(page)).toEqual([{ kind: "trouble", tag: "ARTICLE" }]);
+    const troublePage = shape(
+      page.querySelector('.orchestrator-report[data-kind="trouble"]')!,
     );
     act(() => {
       moveTo!(1);
@@ -614,24 +616,24 @@ describe("the Orchestrator board", () => {
       shape(
         other.querySelector('.orchestrator-report[data-kind="escalation"]')!,
       ),
-    ).toEqual(bugPage);
+    ).toEqual(troublePage);
   });
 
   // statiolake/project-items#191: 「完了、直してほしいとかと同じスタイルで
-  // 来てくれる想定」. A bug report is laid out as an escalation is, wherever
+  // 来てくれる想定」. A trouble is laid out as an escalation is, wherever
   // either is drawn: the popover's head names it beside the task, its facts
   // say what it is, who raised it and when; its card holds no buttons; its
   // buttons are the quick replies over the composer at the popover's foot,
   // and on the task page the composer under its card — differing only in
   // the words (kind label, number, which buttons).
-  it("lays a bug report out exactly as a 完了 or 直してほしい escalation: head, facts, card, quick replies over the composer — the popover and the task page alike", () => {
+  it("lays a trouble out exactly as a 完了 or 直してほしい escalation: head, facts, card, quick replies over the composer — the popover and the task page alike", () => {
     motion(true);
-    (window.devhub as { handleBugReport?: unknown }).handleBugReport = vi.fn(
-      () => Promise.resolve(),
+    (window.devhub as { handleTrouble?: unknown }).handleTrouble = vi.fn(() =>
+      Promise.resolve(),
     );
-    const bug = (
+    const trouble = (
       id: number,
-      over: Partial<NonNullable<TaskWire["bugReports"]>[number]>,
+      over: Partial<NonNullable<TaskWire["troubles"]>[number]>,
     ) => ({
       id,
       blocking: true,
@@ -678,16 +680,16 @@ describe("the Orchestrator board", () => {
             }),
           ],
         }),
-        taskWire({ id: 13, state: "answer", bugReports: [bug(3, {})] }),
+        taskWire({ id: 13, state: "answer", troubles: [trouble(3, {})] }),
         taskWire({
           id: 14,
           state: "answer",
-          bugReports: [bug(4, { origin: "rule" })],
+          troubles: [trouble(4, { origin: "rule" })],
         }),
         taskWire({
           id: 15,
           state: "answer",
-          bugReports: [bug(5, { blocking: false, about: 3 })],
+          troubles: [trouble(5, { blocking: false, about: 3 })],
         }),
       ],
     });
@@ -703,15 +705,13 @@ describe("the Orchestrator board", () => {
       return {
         head: head?.textContent
           ?.replace(/!\d+/u, "<ref>")
-          .replace(/bug \d+/u, "<ref>")
+          .replace(/困りごと \d+/u, "<ref>")
           .replace(/\d+/gu, "N"),
         facts: [...root.querySelectorAll(".orchestrator-popover-facts dt")]
           .slice(0, 2)
           .map((one, index) =>
             index === 0
-              ? ["エスカレーション", "不具合報告"].includes(
-                  one.textContent ?? "",
-                )
+              ? ["エスカレーション", "困りごと"].includes(one.textContent ?? "")
               : one.textContent,
           ),
         card: card.tagName,
@@ -896,6 +896,44 @@ describe("the Orchestrator board", () => {
     expect(
       within(view).getByRole("link", { name: /retry-fix/u }),
     ).toHaveTextContent("停止中 · 再開可能");
+  });
+
+  it("marks the task's primary member 主担当, and only it", () => {
+    motion(true);
+    mount({
+      ...BOARD,
+      inProgress: [
+        {
+          ...BOARD.inProgress[0]!,
+          primaryAgentId: "p1",
+          agents: [
+            {
+              agentId: "p1",
+              name: "main-fix",
+              live: false,
+              resumable: true,
+              stoppedAt: NOW,
+            },
+            {
+              agentId: "v1",
+              name: "verifier",
+              live: false,
+              resumable: true,
+              stoppedAt: NOW,
+            },
+          ],
+        },
+      ],
+    });
+    toGraph();
+    openFull(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
+    const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
+    const primary = within(view).getByRole("link", { name: /main-fix/u });
+    expect(primary).toHaveTextContent("主担当 · 停止中 · 再開可能");
+    expect(primary.getAttribute("title")).toMatch(/^主担当: /u);
+    expect(
+      within(view).getByRole("link", { name: /verifier/u }),
+    ).not.toHaveTextContent("主担当");
   });
 
   it("shows a stopped agent whose resume would be refused as stopped, saying what is in the way, and a press asks main, which says it", async () => {
@@ -2455,11 +2493,11 @@ describe("the answer composer", () => {
   }
 
   /**
-   * A question with options arriving used to lift the composer's top edge
-   * by the replies' row in one frame (docs/motion.md): the row is there,
-   * empty and nameless, while there are no replies to put in it.
+   * A question with no options and no recommendation still has one quick
+   * reply, 「OK」 (statiolake/project-items#306): one press answers it, and
+   * the field still takes words.
    */
-  it("keeps the quick replies' row while there are none", () => {
+  it("offers 「OK」 as the one quick reply of a question with no options", () => {
     motion(true);
     mount({
       ...BOARD,
@@ -2477,9 +2515,15 @@ describe("the answer composer", () => {
       ".orchestrator-composer > .orchestrator-options",
     );
     expect(row).not.toBeNull();
-    expect(row).toBeEmptyDOMElement();
-    expect(row).not.toHaveAttribute("aria-label");
-    expect(row).toHaveAttribute("data-empty");
+    expect(row).not.toHaveAttribute("data-empty");
+    expect(
+      [...row!.querySelectorAll(".orchestrator-option")].map(
+        (one) => one.textContent,
+      ),
+    ).toEqual(["OK"]);
+    expect(
+      screen.getByRole("textbox", { name: "!1 への回答" }),
+    ).toBeInTheDocument();
   });
 
   it("offers one obvious button for what is recommended: the option itself, marked 推奨, never a separate yes beside すすめてよい", () => {
@@ -3957,10 +4001,10 @@ describe("the グラフ tab", () => {
       agentId: "a",
     });
     // A stopped question's agent: still its Workspace, none beside.
-    expect(target(task({ agents, pickedAgentId: "a" }), "c")).toEqual({
+    expect(target(task({ agents, primaryAgentId: "a" }), "c")).toEqual({
       workspaceId: "wc",
     });
-    expect(target(task({ agents, pickedAgentId: "a" }), "x")).toEqual({
+    expect(target(task({ agents, primaryAgentId: "a" }), "x")).toEqual({
       workspaceId: "wa",
       agentId: "a",
     });
@@ -5587,11 +5631,11 @@ describe("a popover while the board keeps updating", () => {
   });
 });
 
-describe("a task stopped on a bug report (statiolake/project-items#227)", () => {
+describe("a task stopped on a trouble (statiolake/project-items#227)", () => {
   it("says so on its node, by the failed mark and its own words; a question, or a report apart from it, does not", () => {
-    const bug = (
+    const trouble = (
       id: number,
-      over: Partial<NonNullable<TaskWire["bugReports"]>[number]>,
+      over: Partial<NonNullable<TaskWire["troubles"]>[number]>,
     ) => ({
       id,
       blocking: true,
@@ -5605,11 +5649,11 @@ describe("a task stopped on a bug report (statiolake/project-items#227)", () => 
       {
         ...BOARD,
         answer: [
-          taskWire({ id: 13, state: "answer", bugReports: [bug(3, {})] }),
+          taskWire({ id: 13, state: "answer", troubles: [trouble(3, {})] }),
           taskWire({
             id: 15,
             state: "answer",
-            bugReports: [bug(5, { blocking: false, about: 3 })],
+            troubles: [trouble(5, { blocking: false, about: 3 })],
           }),
           askingTask(9, {}),
         ],
@@ -5621,12 +5665,12 @@ describe("a task stopped on a bug report (statiolake/project-items#227)", () => 
         `[data-task-id="${String(id)}"] .orchestrator-node-head .mac-status`,
       )!;
     expect(stateOf(13)).toHaveAttribute("data-status", "failed");
-    expect(stateOf(13)).toHaveTextContent("不具合報告で停止中");
+    expect(stateOf(13)).toHaveTextContent("困りごとで停止中");
     for (const id of [15, 9]) {
       expect(stateOf(id)).toHaveAttribute("data-status", "asking");
-      expect(stateOf(id)).not.toHaveTextContent("不具合報告");
+      expect(stateOf(id)).not.toHaveTextContent("困りごと");
     }
-    expect(bugStopped(taskWire({ id: 1, state: "answer" }))).toBe(false);
+    expect(troubleStopped(taskWire({ id: 1, state: "answer" }))).toBe(false);
   });
 });
 

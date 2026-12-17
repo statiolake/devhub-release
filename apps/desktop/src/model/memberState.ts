@@ -194,7 +194,7 @@ export function agentWatched(agent: MemberAgent): boolean {
  * An agent running, as an escalation on its task reads it
  * (docs/orchestrator.md, "An escalation and a running member"): a turn of
  * work (`agentWorks`; words merely queued are not one yet), not silent on
- * DevHub's words (a turn stuck so is a blocking bug report, `OrchestratorService`).
+ * DevHub's words (a turn stuck so is a blocking trouble, `OrchestratorService`).
  */
 export function agentRuns(
   agent: MemberAgent & { readonly silentSince?: number },

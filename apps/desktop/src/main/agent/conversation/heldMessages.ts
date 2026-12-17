@@ -45,11 +45,11 @@ export interface HeldRecord {
 
 /** What a held message read back with its write unfinished is held saying. */
 export const MAYBE_SENT =
-	"DevHub stopped while it was writing this message to the Agent, so the Agent may already have it. Check the conversation, then send it again or remove it.";
+	"このメッセージをエージェントに書き込んでいる途中で DevHub が止まったため、エージェントはもう受け取っているかもしれません。会話を確かめてから、送り直すか取り除いてください。";
 
 export const HELD_RECORDS: AgentRecordsKind<readonly HeldRecord[]> = {
 	key: "held",
-	lost: "the messages each GUI Agent held for later are gone (their words are in the moved file)",
+	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは消えました (本文は移したファイルにあります)",
 	decode: (value, agentId) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the held messages of ${agentId} are not a list`);
